@@ -73,32 +73,35 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   retained start. Clock skew and unusable clocks are covered in detail.
 - R-0STE1: The surface shows connecting, starting, ready, or failed-to-start status with a distinct ready transition
   (`/clear` and lost connection in detail).
-- R-N40W8: A pending permission request pins above the editor showing the exact untruncated action and options (details
-  the agent puts only in its private fields are not shown; accepted, detail); keys and clicks act only on the shown
-  request and option on the current connection after a 400 ms guard measured from an uncovered, visible presentation in
-  an active window, except that Escape's stop, which can only refuse, acts on the request shown without it (R-ATSYP),
-  though between turns not while an approval card waits, and they require fresh keypresses and ignore the second and
-  later clicks of a double-click. Restart the guard whenever the editor empties. Plain letters and digits type in chat.
-  Enter there never answers. Tab focuses the first answer without selecting one. Enter answers only on the option
-  selected with Up or Down while it still has focus. Clear the selection on a draft edit or send, loss of button focus,
-  window deactivation, covering or hiding the bar, a reconnect or a changed request. Direct shortcuts need no selection.
-  Escape returns to the draft. Alt or Option plus a digit still answers from the editor. The bar is dimmed and its line
-  of answer keys is blank while it takes no answer, except that the line says why while an approval card holds it back
-  (detail). An answer key consumed by dictation (R-6VHWT) neither answers nor selects an option. A permission request,
-  including one from a linked subagent, comes before any form. Each offered form action that sends an answer waits for
-  the same guard and ignores later clicks of a double-click (R-YC4WY). While these actions cannot run, their buttons dim
-  and the footer key hint goes blank without moving the buttons. On a live form with no answer on its way, a waiting
-  approval card is explained there, in hover help and in spoken names, leaving validation errors in place.
+- R-N40W8: A pending permission request pins above the editor or open form showing the exact untruncated action and
+  options (details the agent puts only in its private fields are not shown; accepted, detail); keys and clicks act only
+  on the shown request and option on the current connection after a 400 ms guard measured from an uncovered, visible
+  presentation in an active window, except that Escape's stop, which can only refuse, acts on the request shown without
+  it (R-ATSYP), though between turns not while an approval card waits, and they require fresh keypresses and ignore the
+  second and later clicks of a double-click. Restart the guard whenever the editor empties. Plain letters and digits
+  type in chat. Enter there never answers. Tab focuses the first answer without selecting one. Enter answers only on the
+  option selected with Up or Down while it still has focus. Clear the selection on a draft edit or send, loss of button
+  focus, window deactivation, covering or hiding the bar, a reconnect or a changed request. Direct shortcuts need no
+  selection. Escape returns to the active form field or draft. Alt or Option plus a digit still answers from the editor.
+  The bar is dimmed and its line of answer keys is blank while it takes no answer, except that the line says why while
+  an approval card holds it back (detail). An answer key consumed by dictation (R-6VHWT) neither answers nor selects an
+  option. A permission request, including one from a linked subagent, takes precedence over a form on the activity line
+  without taking focus. Each offered form action that sends an answer waits for the same guard and ignores later clicks
+  of a double-click (R-YC4WY). While these actions cannot run, their buttons dim and the footer key hint goes blank
+  without moving the buttons. On a live form with no answer on its way, a waiting approval card is explained there, in
+  hover help and in spoken names, leaving validation errors in place.
 - R-YC4WY: An agent can ask the user to fill in a form. The form takes the prompt editor's place, as escaped plain text
   without links, warns against secrets where it takes text, and offers only the actions that request supports. A
   nonblocking form stays put away until opened and never causes Waiting or holds up input. A blocking form opens by
   itself only the first time it is in view, uncovered, while focus is in an empty editor that has been left alone for
   400 ms, or at once when the user switches to a session whose form already waits and whose editor is empty, and what
-  the user types before taking it up stays their prompt. Otherwise the activity line says it waits and opens it. A
-  choice with an independent optional text can send both. A write-in alternative replaces a listed choice. A form that
-  could grant access requires explicit selection, review of the full scope and a separate Submit. Nothing is sent
-  without an explicit action after R-N40W8's guard. One row that opens keeps what was asked and answered. Chat stays
-  chat (detail).
+  the user types before taking it up stays their prompt. Otherwise the activity line offers Answer. While a permission
+  request waits, a closed form stays closed without Answer and any automatic opening decision waits. A permission
+  request leaves an open form visible and editable. Tab reaches the permission answers. Escape there or answering
+  returns to the same field if still current, keeping newer edits. A choice with an independent optional text can send
+  both. A write-in alternative replaces a listed choice. A form that could grant access requires explicit selection,
+  review of the full scope and a separate Submit. Nothing is sent without an explicit action after R-N40W8's guard. One
+  row that opens keeps what was asked and answered. Chat stays chat (detail).
 - R-ATSYP: The host refuses new prompts while 64 or more sent prompts have no sign of a read (R-ACCKR). Prompts typed in
   a connected session go straight to the host's single prompt queue, except while `/clear` opens a conversation. Then
   the app holds them for that conversation or gives them back (closing the app loses them). The host's queue survives
@@ -106,20 +109,20 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   ready or the turn ends, with two exceptions. Antigravity (Farhelm) takes a message at once and ends its open turn
   (R-7SXR6). In Codex (Farhelm) Enter steers the open turn and Queue or Ctrl+Enter waits for a new one (R-H7VBZ). A
   message for the open turn comes back if that turn ends before it goes out. From a focused permission answer Escape
-  only returns to the draft (R-N40W8). Otherwise Escape takes back the newest queued prompt shown (into the editor, or,
-  if the editor holds anything, its text, if any, into the prompt history). A newer prompt of the user's own still on
-  its way comes first. Escape takes it back if waiting and stops its turn if running. Skip prompts already asked for on
-  this attachment. With none, Escape stops the agent, whatever the editor holds and also while a form waits, one action
-  per fresh press (`Ctrl+C` and edge cases in detail). A stop or take-back interrupted by a reconnect leaves a note if
-  the refreshed session doesn't show that it worked. The note stays until the user acts or the session shows otherwise.
-  Nothing is retried (exceptions in R-A70GF). The built-in `/clear` never touches waiting prompts (R-QHC43). These key
-  actions apply only to presses and repeats that dictation has not consumed under R-6VHWT. While a blocking form waits
-  (R-YC4WY), Enter keeps the draft and says why and Ctrl+C doesn't stop the turn. Escape puts an open form away first. A
-  child permission alone leaves root messages free to go out. Restart starts with an empty queue. The host warns about
-  each prompt the agent did not get or may not have got and keeps its text for Up, even across Restart, until a new
-  conversation opens or the oldest entries give way with a warning (128 prompts, 1 MiB encoded, exceptions in detail).
-  After a host reboot the app keeps the last queue it saw in memory for copying, with delivery marked unknown when the
-  host cannot settle it.
+  only returns to the active form field or draft (R-N40W8). Otherwise Escape takes back the newest queued prompt shown
+  (into the editor, or, if the editor holds anything, its text, if any, into the prompt history). A newer prompt of the
+  user's own still on its way comes first. Escape takes it back if waiting and stops its turn if running. Skip prompts
+  already asked for on this attachment. With none, Escape stops the agent, whatever the editor holds and also while a
+  form waits, one action per fresh press (`Ctrl+C` and edge cases in detail). A stop or take-back interrupted by a
+  reconnect leaves a note if the refreshed session doesn't show that it worked. The note stays until the user acts or
+  the session shows otherwise. Nothing is retried (exceptions in R-A70GF). The built-in `/clear` never touches waiting
+  prompts (R-QHC43). These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
+  While a blocking form waits (R-YC4WY), Enter keeps the draft and says why and Ctrl+C doesn't stop the turn. Escape
+  puts an open form away first. A child permission alone leaves root messages free to go out. Restart starts with an
+  empty queue. The host warns about each prompt the agent did not get or may not have got and keeps its text for Up,
+  even across Restart, until a new conversation opens or the oldest entries give way with a warning (128 prompts, 1 MiB
+  encoded, exceptions in detail). After a host reboot the app keeps the last queue it saw in memory for copying, with
+  delivery marked unknown when the host cannot settle it.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to hover disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the terminals'
   web link choice. A shortened path or differing label only toggles the full line (the drawer for a tool title). Name
@@ -305,7 +308,8 @@ request comes first, whether or not a turn is open, and then a blocking or open 
 line then shows what the harness reports: the latest known unfinished tool action, then thinking if that is the current
 activity, and otherwise `Working` alone. With no open turn it shows a prompt on its way to the agent (below), and then a
 setting change or `/clear` unanswered for a second. Next comes `Working` with the count of confirmed background work
-(R-D2MYX) and no turn clock. A nonblocking form put away leaves Answer on the line even between turns.
+(R-D2MYX) and no turn clock. A nonblocking form put away leaves Answer on the line even between turns unless a
+permission request waits.
 
 Pin up to three linked subagents above the activity line, outside the scrolling transcript. Show each one's state, name,
 assignment when known and elapsed time when available. Count additional rows and say when the list may be incomplete.
@@ -537,21 +541,21 @@ open agent approval card, or a focus-taking dialog, menu or popover), while the 
 is hidden behind another tab or parked out of view. Returning to an uncovered, active view restarts the guard and
 requires each option to be shown again. The guard also starts again when the request is presented on a new connection or
 a new request, changed action, changed details or changed or reordered answers appear. Restart the guard whenever the
-editor empties (no text or completed attachments), however it happens. What the user types meanwhile goes to the editor.
-Otherwise an unchanged uncovered redraw in an active window leaves the guard alone.
+editor empties (no text or completed attachments), however it happens. Typing stays in the focused field. Otherwise an
+unchanged uncovered redraw in an active window leaves the guard alone.
 
 While the request takes neither keys nor clicks, the 400 ms guard included, its buttons are dimmed and the line naming
 the answer keys is blank, its room kept. This goes by the request as a whole: an option scrolled partly out of view, or
 one whose ID another option shares, keeps its ordinary look while the request takes answers. While an agent approval
 card waits, the line says to answer the approval above first instead of being blank. Each button's hover text says the
-same, and so does its spoken name, after the option's own name. The keys go to the editor meanwhile.
+same, and so does its spoken name, after the option's own name. The editor and form keep their keys meanwhile.
 
 A request doesn't take focus. Plain letters and digits type in the prompt editor even when empty. With the ask bar
-uncovered, the slash-command menu closed and no composition in progress, Tab from the editor visibly focuses the first
-answer, including on macOS. No answer starts selected. Moving focus alone never selects one. While an answer has focus,
-a fresh `y`, `a`, `n` or digit from 1 to 9 chooses the corresponding offered option even with a draft. Escape returns to
-the editor without answering, taking back a prompt or stopping a turn. Moving focus is possible during the 400 ms guard
-and never shortens it.
+uncovered, the slash-command menu closed and no composition in progress, Tab from the editor or active form field
+visibly focuses the first answer, including on macOS. No answer starts selected. Moving focus alone never selects one.
+While an answer has focus, a fresh `y`, `a`, `n` or digit from 1 to 9 chooses the corresponding offered option even with
+a draft. Escape returns focus to the active form field or draft without answering, closing the form, taking back a
+prompt or stopping a turn. Moving focus is possible during the 400 ms guard and never shortens it.
 
 Enter in chat never answers a permission request, even after the guard expires with the editor empty. In the answers,
 use Up or Down to select an option and Enter to answer while that option still has focus. Editing or sending a draft,
@@ -565,15 +569,20 @@ The second and later clicks of a double-click never answer a permission request 
 macOS's default double-click interval and slower accessibility settings outlast it) and never move focus onto an option
 button.
 
-A permission request comes before any form (R-YC4WY). Identify a request from a linked subagent as such. It needs the
-same guard and counts as Waiting even though it leaves the main agent free to take messages (R-ATSYP). An open form
-gives way to it, and the activity line counts both if the form blocks, so a form never hides one. Only one of the two is
-on screen at a time, so no key can mean an answer to either.
+A permission request takes precedence over a form on the activity line, which counts both if the form blocks. Identify a
+request from a linked subagent as such. It needs the same guard and counts as Waiting even though it leaves the main
+agent free to take messages (R-ATSYP).
 
-Submitting, declining or cancelling a form can't be taken back, so each waits for this guard, needs a fresh press or a
-whole click after it, and ignores the second and later clicks of a double-click (leaving step navigation such as Next,
-Back and Skip fast). For a form the guard also starts again when its review comes up. An app clock's tick leaves both
-alone.
+Keep an open form (R-YC4WY) visible and editable when a request arrives or changes. A key acts only on the form or
+permission answer that has focus. The empty editor still passes form keys to an automatically opened form as in R-YC4WY.
+On Escape from the permission answers or after answering the request, return focus to the same field if it is still
+current on the same form. Keep the latest edits. Never restore an older copy or move focus back after the user has moved
+on.
+
+Submitting, declining or cancelling a form can't be taken back, so each waits for the form's own 400 ms guard, needs a
+fresh press or a whole click after it, and ignores the second and later clicks of a double-click (leaving step
+navigation such as Next, Back and Skip fast). For a form the guard also starts again when its review comes up. An app
+clock's tick leaves both alone.
 
 While those actions cannot run (during the 400 ms guard, in an inactive or covered window, while an approval card waits,
 while sending or while disconnected), Submit or Submit answers, Decline and Cancel question, where offered, are dimmed.
@@ -594,7 +603,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_cover_cancels
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_waiting_approval_explains_blocked_form_actions,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::an_approval_does_not_mask_sending_or_disconnect,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_live_form_can_change_steps_and_type_under_an_approval,
-test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_permission_request_takes_the_place_of_an_open_form,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_permission_request_keeps_the_open_form,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_cover_restarts_the_forms_guard,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::what_ends_the_wait_needs_a_whole_click_after_the_guard,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_double_click_never_submits_declines_or_cancels_a_form_but_steps_stay_fast,
@@ -660,9 +669,11 @@ a text field also says not to enter passwords or other secrets.
 
 The form stands where the prompt editor is, never in a window over the session. The transcript above it scrolls on its
 own and part of it stays in view. In the smallest window and at the largest text size only the form's own text scrolls,
-and its buttons stay in reach. Permission requests come first (R-N40W8), then blocking forms, then nonblocking ones,
-oldest first within each group. Keep answers in progress when a form gives way. The activity line names a blocking wait,
-the turn's time and how many permission requests and blocking forms wait when there are several.
+and its buttons stay in reach. Offer blocking forms before nonblocking ones, oldest first within each group. Keep
+answers in progress when a form gives way. A permission request takes precedence on the activity line but leaves an open
+form in place. The activity line names a blocking wait, the turn's time and how many permission requests and blocking
+forms wait when there are several. While a permission request waits, a closed form of either kind stays closed. Omit
+Answer and defer any decision to open automatically until no permission request waits.
 
 A nonblocking form opens only through Answer, even on switching sessions. It never puts the session in Waiting. Whether
 a blocking form opens by itself is decided once, the first time its pane shows it in the open in an active window, and
@@ -673,14 +684,19 @@ Attachments, uploads, an open voice recording, marked text, a history walk and a
 editor holding something. A kept recording (R-3J7J9) does not. In every other case the form waits on the activity line
 with an Answer button, and nothing the user clears or finishes while they stay in the session opens it.
 
-Opening automatically takes no focus. Until the user acts on the form, with an arrow, Tab, a click, or Enter, Space or a
-number once the guard is over, what they type, paste or drop goes to the editor and puts the form away. Digits typed
-within the guard do too. So a prompt begun just as a form arrives stays that prompt, whole. Minimize and Escape put the
-form away and keep what was entered. The draft comes back with its attachments, cursor and place in the history.
+Opening automatically takes no focus. Tab goes to uncovered permission answers first. Until the user acts on the form,
+with an arrow, Tab into the form, a click, or Enter, Space or a number once the guard is over, what they type, paste or
+drop goes to the editor and puts the form away. Digits typed within the guard do too. So a prompt begun just as a form
+arrives stays that prompt, whole. Minimize and Escape put the form away and keep what was entered. The draft comes back
+with its attachments, cursor and place in the history.
 
-Up and Down move the highlight. Space, a number from 1 to 9 or a click picks, and picking sends nothing. Enter goes on
-to the next question, or submits a form that is one screen. In a text field, digits and letters are text. Escape leaves
-the text field first and puts the form away next. A further press is the editor's (R-ATSYP).
+When a permission request waits, Tab from the active field reaches its answers without submitting the form. Escape there
+or answering the request returns to that field with the latest partial answer if it is still current (R-N40W8). Keep the
+form's steps and controls reachable by keyboard throughout.
+
+In the form, Up and Down move the highlight. Space, a number from 1 to 9 or a click picks, and picking sends nothing.
+Enter goes on to the next question, or submits a form that is one screen. In a text field, digits and letters are text.
+Escape leaves the text field first and puts the form away next. A further press is the editor's (R-ATSYP).
 
 For ordinary questions, one field, or one choice and one independent optional text, make a single screen with one
 Submit. When both hold an answer, it says `Both answers will be sent`. Any other form shows one field at a time, with
@@ -715,6 +731,9 @@ is ever left out for looking alike. Going back over history never brings a form 
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_question_is_answered_in_the_editors_place,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_permission_request_keeps_the_open_form,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_permission_request_keeps_the_composing_field,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::permission_navigation_preserves_edits_across_requests,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::consent_requires_a_choice_and_an_explicit_submit,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_write_in_replaces_one_option_and_survives_a_blocking_question,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::an_optional_question_between_turns_keeps_answer_in_reach,
@@ -788,8 +807,8 @@ When the agent's protocol rejects a message, or the turn it was waiting to join 
 app that sent it as a refusal by ID (R-A70GF). If that attachment is gone, keep it as undelivered for Up instead, even
 if another viewer has taken over. Losing the answer alone leaves delivery uncertain.
 
-With focus on a permission answer, Escape returns to the draft and does nothing else (R-N40W8). The following rules
-describe Escape in the editor.
+With focus on a permission answer, Escape returns to the active form field or draft and does nothing else (R-N40W8). The
+following rules describe Escape in the editor.
 
 Escape skips prompts already asked for on this attachment. It retracts the newest queued prompt shown that remains, if
 it is still the newest such prompt shown when pressed and still queued when the host gets the request. Its text and
@@ -819,7 +838,7 @@ While a blocking form waits (R-YC4WY), open or put away, Enter keeps the draft a
 then takes back what is queued, then stops the turn, which withdraws the question. Ctrl+C clears the draft's text and
 otherwise does nothing. A permission request that waits alone leaves the editor's Escape and Ctrl+C behavior unchanged.
 A nonblocking form leaves Enter, Queue, Escape and Ctrl+C in the editor unchanged too. Once opened, either kind of form
-takes its own keys until put away (R-Y35VV).
+takes its own keys until put away (R-Y35VV), except while focus is in the permission answers (R-N40W8).
 
 After a stop the activity line says that the agent is stopping, and once the same turn has run ten seconds more, that it
 has not stopped and that Restart ends it, or Stop where Restart isn't offered (R-3XDE5).

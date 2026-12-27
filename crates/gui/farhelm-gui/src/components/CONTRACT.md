@@ -100,9 +100,10 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-4QMTF: An opted-in scrolling region scrolls with Page Up/Down, Home and End from a control inside it (exceptions in
   detail).
 - R-8AQQD: Arrows and Space stay the control's, and the keys scroll only the nearest region that takes them.
-- R-D4YBF: Only user edits in a focused `TextInput`, including composition changes to an escaped copy, trigger its
-  one-shot deferred reveal in enclosing `focus::scroll_region`s. Show the caret line in a growing box (bounds and
-  fallback in detail), the whole field otherwise. Leave focus and subsequent manual scrolling alone.
+- R-D4YBF: A focused `TextInput` gets a one-shot deferred reveal in enclosing `focus::scroll_region`s only on a user
+  edit (including composition changes to an escaped copy) or when a permission bar appears or changes above its form.
+  Show the caret line in a growing box (bounds and fallback in detail), the whole field otherwise. Leave focus and
+  subsequent manual scrolling alone.
 - R-ZXHK1: Colors come only from theme tokens, and each component and each dialog frame has a golden screenshot.
 - R-GN61V: One dialog frame pins the answers and scrolls the body; if those do not fit, the whole frame scrolls.
 - R-AXB3B: Command dialogs share one set of parts; callers supply only text and actions.
@@ -458,8 +459,10 @@ enforced_by: review
 
 Inside a `focus::scroll_region`, a focused `TextInput` defers one reveal with `window.defer` from the render after a
 user edit. That way the bounds include any wrapping, even of an escaped copy above the field (R-YC4WY). An input method
-changing that copy during composition counts too. The reveal moves no focus and leaves subsequent manual scrolling
-alone. A pointer press, moving the caret alone, programmatic `set_text`, idle redraws and timer ticks never trigger it.
+changing that copy during composition counts too. A newly presented or replaced permission request above an open form
+can push the typing line out of view without an edit. On that draw the form also requests a reveal after layout. The
+reveal moves no focus and leaves subsequent manual scrolling alone. A pointer press, moving the caret alone,
+programmatic `set_text`, idle redraws and timer ticks never trigger it.
 
 For a growing box (`Field::Area` or `Field::Composer`), pass the caret line to `focus::reveal_bounds` (R-3ZXYP). Use
 Kit's documented `range_to_bounds` at the end of the selection, clamped vertically to `input_bounds()` so the outer
@@ -472,6 +475,7 @@ test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::a_dialog_keeps_the_u
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::the_form_follows_the_typing_line_across_wraps_and_shift_enter,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_wrapping_escaped_answer_keeps_the_typing_line_in_view,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::cancelling_a_composition_keeps_the_typing_line_in_view,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_long_permission_request_leaves_the_answer_in_view,
 review
 
 ### R-ZXHK1: Theme tokens only

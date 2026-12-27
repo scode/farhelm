@@ -461,11 +461,12 @@ moves focus, except that plain Tab completes the highlighted choice while the su
 surface's own permission request answers to its keys only as R-N40W8 says.
 
 A form open in the editor's place (R-YC4WY) has its own keys once the user takes it up, and Escape then leaves its text
-field or puts it away. Before that it takes only what can't be typing: the arrows, Enter, Tab, Escape, and Space and the
-numbers after R-N40W8's guard. Everything else goes to the editor and puts the form away. With the form put away the
-editor's keys work as R-ATSYP says for a blocking form. A nonblocking form leaves the editor's keys alone until the user
-opens it. When an answer could grant access, Enter can advance to review but cannot submit from the review body. The
-user must move to Submit answers to activate it by keyboard.
+field or puts it away. Before that it takes only what can't be typing: the arrows, Enter, Tab unless it reaches
+uncovered permission answers (R-N40W8), Escape, and Space and the numbers after R-N40W8's guard. Everything else goes to
+the editor and puts the form away. With the form put away the editor's keys work as R-ATSYP says for a blocking form. A
+nonblocking form leaves the editor's keys alone until the user opens it. When an answer could grant access, Enter can
+advance to review but cannot submit from the review body. The user must move to Submit answers to activate it by
+keyboard.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_prompt_begun_as_a_form_arrives_stays_that_prompt,

@@ -9,6 +9,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-26 (R-N40W8, R-YC4WY, R-ATSYP) Saving a partial answer still interrupted the user if a permission request put
+  the form away mid-sentence. The maintainer chose to leave the form in place and let the user Tab to the request.
+  Escape there or answering returns to the same field if it still belongs to the active form. See
+  `permission-interrupts-form-answer.md` in #6855.
+
 - 2026-12-26 (R-N40W8) A message objecting to a command can still be queued when the user presses Enter again. The 400
   ms pause only caught a quick second press. The maintainer chose to keep Enter in chat from answering at all. Tab
   focuses the answers with none selected, and Enter there requires a deliberate arrow choice. Direct shortcuts stay

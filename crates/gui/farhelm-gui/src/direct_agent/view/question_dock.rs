@@ -4,11 +4,11 @@
 //! can't know: whether the dock is open, which keys are its own, what the user has had time to read, and what is on
 //! its way to the supervisor.
 //!
-//! ## One form at a time, and never over a permission
+//! ## One form at a time
 //!
-//! The dock shows the oldest blocking question, then the oldest optional one. A permission takes the prompt area,
-//! since it can be holding up a command, and an open form shrinks to its strip then. The activity line counts
-//! permissions and blocking forms together (R-N40W8).
+//! The dock shows the oldest blocking question, then the oldest optional one. A permission takes priority on the
+//! activity line, which counts both waits, but leaves an open form in place (R-N40W8).
+//! A closed form waits without an Answer button until the request clears. Only then can it decide whether to open.
 //!
 //! ## Opening by itself, and giving way
 //!
@@ -20,10 +20,10 @@
 //! again, whether that builds a new view or finds this one kept ([`DirectAgentView::left_for_another_session`]).
 //!
 //! Opening by itself doesn't move focus. The editor keeps it, drawn at no height, until the user does something that
-//! can only be meant for the form ([`Dock::engaged`]): an arrow, Tab, a click, or Enter, Space or a digit once the form
-//! has been in view for the guard. Until then anything typed, pasted or dropped goes to the editor and shrinks the form
-//! to its strip. So a prompt whose first letters cross the form's arrival is still that prompt, whole, and none of its
-//! digits picks an answer.
+//! can only be meant for the form ([`Dock::engaged`]). An arrow, Tab into the form or a click takes it up immediately.
+//! Enter, Space and digits wait for the guard. Until then anything typed, pasted or dropped goes to the editor and
+//! shrinks the form to its strip. So a prompt whose first letters cross the form's arrival is still that prompt,
+//! whole, and none of its digits picks an answer.
 //!
 //! ## What the guard protects
 //!
@@ -151,6 +151,9 @@ pub(super) struct Dock {
     pressed: Option<(Act, Point<Pixels>)>,
     /// The text box on screen and the field it is for.
     input: Option<FieldInput>,
+    /// A text field can share its step with choices. Remember which had focus before visiting the permission
+    /// answers. The field itself stays mounted, so returning never writes back a stale copy of the answer.
+    return_to_text: bool,
     /// Focus can reach a new field before it has bounds. Its first draw gets one chance to reveal it.
     input_unseen: bool,
     /// On the whole dock, to tell whether focus is anywhere in it. No tab stop.
@@ -208,6 +211,7 @@ impl Dock {
             guard: AnswerGuard::default(),
             pressed: None,
             input: None,
+            return_to_text: false,
             input_unseen: false,
             frame: cx.focus_handle(),
             controls: cx.focus_handle(),
@@ -350,10 +354,36 @@ impl DirectAgentView {
         self.dock.as_ref().is_some_and(|dock| dock.open)
     }
 
-    /// Whether the form is on screen. A permission request takes its place until that is answered, although the form
-    /// only gives way at the next draw.
-    pub(super) fn form_shown(&self) -> bool {
-        self.dock_open() && self.transcript.ask().is_none()
+    /// Keep the current choice or typing line visible when the bar first takes room from the question.
+    pub(super) fn reveal_question(&self, window: &mut Window, cx: &mut App) {
+        if let Some(dock) = &self.dock
+            && dock.body.is_focused(window)
+            && dock.form.choice_on_screen().is_some()
+        {
+            dock.scroll
+                .scroll_to_item(dock.first_row + dock.form.cursor());
+        } else if let Some(input) = self.question_input_state() {
+            input.reveal_after_layout(window, cx);
+        }
+    }
+
+    /// Tab reaches the request from each step's main focus target. The other controls keep their normal tab order.
+    pub(super) fn form_can_tab_to_answer(&self, window: &mut Window, cx: &mut App) -> bool {
+        self.dock.as_ref().is_some_and(|dock| {
+            dock.open
+                && (match dock.form.stage() {
+                    Stage::Review if !dock.form.request().consequential => {
+                        dock.submit.is_focused(window)
+                    }
+                    Stage::Review => dock.body.is_focused(window),
+                    Stage::Fill => {
+                        dock.form.choice_on_screen().is_some() && dock.body.is_focused(window)
+                    }
+                } || dock.input.as_ref().is_some_and(|input| {
+                    input.state.focus_handle(cx).is_focused(window)
+                        && !input.state.is_composing(window, cx)
+                }))
+        })
     }
 
     /// Whether an answer is on its way, which only this view can see settled (R-CZFGC).
@@ -465,7 +495,7 @@ impl DirectAgentView {
         }
     }
 
-    /// Before each draw: show the first eligible form, decide whether it opens, give way to what comes first, and
+    /// Before each draw: show the first eligible form, decide whether it opens, and
     /// start its guard.
     pub(super) fn follow_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let was_answering = self
@@ -500,15 +530,13 @@ impl DirectAgentView {
         let rested = self.last_editor_activity.is_none_or(|at| {
             cx.background_executor().now().saturating_duration_since(at) >= IDLE_AFTER
         });
+        if asked {
+            self.remember_answer_field(window, cx);
+        }
         let Some(dock) = &mut self.dock else {
             return;
         };
         let mut keep = false;
-        if asked && dock.open {
-            // A form the user hadn't taken up has nothing to keep, and may open by itself another time.
-            keep = dock.engaged;
-            dock.shrink();
-        }
         if !dock.decided && uncovered && !asked {
             dock.decided = true;
             dock.open = dock.form.request().blocking && in_editor && !busy && rested;
@@ -524,7 +552,7 @@ impl DirectAgentView {
                 dock.shrink();
             }
         }
-        if !uncovered || asked {
+        if !uncovered {
             // Even a frame still waiting for presentation must lose its callback on cover.
             dock.disarm();
         } else if dock.open {
@@ -592,6 +620,7 @@ impl DirectAgentView {
             .then(|| dock.form.text_on_screen())
             .flatten();
         if dock.input.as_ref().map(|input| input.field) != wanted {
+            dock.return_to_text = false;
             dock.input_unseen = wanted.is_some();
             dock.input = wanted.map(|field| {
                 let state = if dock.form.takes_lines(field) {
@@ -717,7 +746,7 @@ impl DirectAgentView {
 
     /// The user took up the form: it has the keys from here on.
     fn engage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.inert || self.transcript.ask().is_some() {
+        if self.inert || (self.transcript.ask().is_some() && !self.dock_open()) {
             return;
         }
         let Some(dock) = &mut self.dock else {
@@ -750,6 +779,36 @@ impl DirectAgentView {
         cx.notify();
     }
 
+    /// A pointer can leave the field before the click reaches the permission button. Remember the
+    /// field on draw too, and check again on Tab in case focus moved since that draw.
+    pub(super) fn remember_answer_field(&mut self, window: &Window, cx: &mut App) {
+        let Some(dock) = &mut self.dock else {
+            return;
+        };
+        if dock.body.is_focused(window) {
+            dock.return_to_text = false;
+        } else if dock
+            .input
+            .as_ref()
+            .is_some_and(|input| input.state.focus_handle(cx).is_focused(window))
+        {
+            dock.return_to_text = true;
+        }
+    }
+
+    /// Only a detour to permission answers returns to the optional text box. Choosing the session
+    /// itself still puts the user on the choices of a mixed step (R-40VYY).
+    pub(super) fn return_from_answers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(dock) = &self.dock
+            && dock.return_to_text
+            && let Some(input) = self.question_input_state()
+        {
+            focus::focus_control(&input.focus_handle(cx), &focus::Mark::take(cx), window, cx);
+        } else {
+            self.forward_focus(window, cx);
+        }
+    }
+
     /// A review that can grant access lands on the question itself. Another Enter mustn't grant anything.
     /// Ordinary reviews still land on Submit.
     pub(super) fn focus_dock(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -773,7 +832,6 @@ impl DirectAgentView {
         self.dock
             .as_ref()
             .is_some_and(|dock| dock.open && !dock.engaged)
-            && self.transcript.ask().is_none()
             && !self.editor_busy(window, cx)
     }
 
@@ -967,7 +1025,6 @@ impl DirectAgentView {
             && !dock.sending
             && first_question(self.transcript.questions())
                 .is_some_and(|front| dock.form.is_for(front))
-            && self.transcript.ask().is_none()
             && self.ask_uncovered(window, cx)
     }
 
@@ -1004,6 +1061,7 @@ impl DirectAgentView {
             Go::Step(index) => dock.form.go_to(index),
             Go::Edit(index) => dock.form.edit(index),
             Go::Pick(row) => {
+                dock.return_to_text = false;
                 if dock.form.pick(row)
                     && dock
                         .input
@@ -1018,6 +1076,7 @@ impl DirectAgentView {
                 moved = false;
             }
             Go::Clear(field) => {
+                dock.return_to_text = false;
                 dock.form.clear(field);
                 if dock.form.write_in(field) {
                     dock.input = None;
@@ -1141,7 +1200,7 @@ impl DirectAgentView {
 
     /// The controls at the end of the activity line while a form waits: Stop turn, which needs no presses to put the
     /// form away and take waiting prompts back first, as Escape does (R-ATSYP), and the way into the form or out of it.
-    /// While a permission request has the prompt area there is no way in, but the turn can still be stopped.
+    /// A request keeps a closed form on its strip. An open one can still be minimized.
     /// An optional question may outlive that turn. Then only Answer or Minimize remains.
     pub(super) fn dock_controls(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.inert {
@@ -1201,7 +1260,7 @@ impl DirectAgentView {
             .children(
                 (self.transcript.turn().is_some() || dock.form.request().blocking).then_some(stop),
             )
-            .children((!asked).then_some(toggle));
+            .children((!asked || dock.open).then_some(toggle));
         Some(focus::track(controls, &dock.controls, focus::OnPress::Keep).into_any_element())
     }
 
@@ -1228,7 +1287,7 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.inert || self.transcript.ask().is_some() || !self.dock_open() {
+        if self.inert || !self.dock_open() {
             return None;
         }
         let (body, first_row) = self.dock_body(window, cx)?;
@@ -1964,7 +2023,15 @@ impl DirectAgentView {
                                 .child(
                                     div()
                                         .truncate()
-                                        .when(!ready, |hint| hint.invisible())
+                                        .when(
+                                            !ready
+                                                || self
+                                                    .rendered_ask
+                                                    .as_ref()
+                                                    .and_then(|ask| ask.focused_button(window))
+                                                    .is_some(),
+                                            |hint| hint.invisible(),
+                                        )
                                         .child(keys),
                                 )
                                 .when(card_waits, |slot| {
@@ -1997,6 +2064,7 @@ impl DirectAgentView {
                 "↑↓ Move · Space Toggle · Esc Minimize"
             }
             (Stage::Fill, Some(_)) => "↑↓ Move · Space Select · Esc Minimize",
+            (Stage::Fill, None) if self.transcript.ask().is_some() => "Esc Minimize",
             (Stage::Fill, None) => "Tab Answer · Esc Minimize",
         }
     }

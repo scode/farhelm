@@ -28,7 +28,8 @@
 //! A user edit in a focused field asks each enclosing [`crate::focus::scroll_region`] to show the typing line
 //! (R-D4YBF). For a single line that means the whole field. A growing box may be taller than the panel, so it asks
 //! for just the caret line, measured after the edit has wrapped. The request lasts one draw so the user can scroll
-//! away and read the rest of the form until the next edit.
+//! away and read the rest of the form. A permission bar taking space above an open form can also ask for one
+//! reveal after layout, even when the user hasn't typed another character.
 //!
 //! ## Line breaks
 //!
@@ -823,6 +824,21 @@ impl TextInputState {
             Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
                 area.read(cx).focus_handle(cx)
             }
+        }
+    }
+
+    /// Keep the focused typing line visible across a single layout change, such as a permission
+    /// bar opening above the field. Call from the affected draw so the scroll uses the new bounds.
+    /// A later manual scroll stands until another edit or explicit reveal.
+    pub(crate) fn reveal_after_layout(&self, window: &mut Window, cx: &mut App) {
+        let target = self.focus_handle(cx);
+        if target.is_focused(window) {
+            let field = self.0.clone();
+            window.defer(cx, move |window, cx| {
+                if target.is_focused(window) {
+                    field.reveal_edit(&target, window, cx);
+                }
+            });
         }
     }
 
@@ -2175,14 +2191,8 @@ impl RenderOnce for TextInput {
         // Consume the edit even if focus has left. Later draws (including a manual scroll) must leave the panel
         // alone. Defer from this render so Kit and the surrounding regions have both laid out the edited text
         // and a scroll can request a redraw outside prepaint.
-        if self.state.7.take() && handle.is_focused(window) {
-            let field = self.state.0.clone();
-            let target = handle.clone();
-            window.defer(cx, move |window, cx| {
-                if target.is_focused(window) {
-                    field.reveal_edit(&target, window, cx);
-                }
-            });
+        if self.state.7.take() {
+            self.state.reveal_after_layout(window, cx);
         }
         let wrapper = crate::focus::record_position(wrapper, &handle);
         let wrapper = super::with_hover_help(

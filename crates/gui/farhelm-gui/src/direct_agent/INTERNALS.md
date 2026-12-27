@@ -10,15 +10,16 @@ links are found and followed.
 **Prompts**
 
 - R-DBDAA: Beyond R-ATSYP, once past the guard and active dictation (R-Y35VV), a fresh Escape from a permission answer
-  returns to the draft without answering or stopping. Otherwise a fresh press of Escape puts an open form away, then
-  takes back the user's newest prompt still on its way if it waits (locally during a clear) or stops its turn if it
-  runs. Skip take-backs already requested on this attachment. Otherwise retract the newest queued prompt shown,
-  restoring it on confirmation. With none, stop what is shown, the turn of a prompt on its way to the agent (one the
-  supervisor echoed included), or else the open turn, or with no turn a permission request or a pending change (a stale
-  press is a no-op). Ctrl+C clears draft text first and otherwise stops the turn, except while a blocking form waits. A
-  stop names its target at once, even before the turn's start (detail). After a reconnect use those targets only for the
-  note (R-A70GF). See detail for matching reused numbers, requests and pending changes. Match a prompt to the open turn
-  by membership in the complete record for steerable turns, otherwise by the newest sent entry, even if the row was cut.
+  returns to the active form field or draft without answering or stopping. Otherwise a fresh press of Escape puts an
+  open form away, then takes back the user's newest prompt still on its way if it waits (locally during a clear) or
+  stops its turn if it runs. Skip take-backs already requested on this attachment. Otherwise retract the newest queued
+  prompt shown, restoring it on confirmation. With none, stop what is shown, the turn of a prompt on its way to the
+  agent (one the supervisor echoed included), or else the open turn, or with no turn a permission request or a pending
+  change (a stale press is a no-op). Ctrl+C clears draft text first and otherwise stops the turn, except while a
+  blocking form waits. A stop names its target at once, even before the turn's start (detail). After a reconnect use
+  those targets only for the note (R-A70GF). See detail for matching reused numbers, requests and pending changes. Match
+  a prompt to the open turn by membership in the complete record for steerable turns, otherwise by the newest sent
+  entry, even if the row was cut.
 
 **The transcript**
 
@@ -90,13 +91,14 @@ links are found and followed.
 
 **Keys, attachments, drafts and copy**
 
-- R-K1HWE: Beyond R-N40W8, take plain answer letters and digits only with focus on the permission answers. Enter answers
-  only on the button selected with Up or Down while it still has focus. Start with no selection and clear it on blur,
-  draft edit or send, cover, inactivity, hiding, reconnect or request change. Show the arrow hint only in the answers
-  with the slash menu closed. Keep Alt or Option plus a digit from chat. Check all answer keys against the executor
-  clock's 400 ms guard. Ignore repeats, IME composition, and plain answer letters and digits without native key identity
-  (mapping, cover, inactivity and hide resets in detail). Keys and clicks require a wholly visible, presented option in
-  an uncovered, active window, and permission options plus form Submit/Decline/Cancel buttons set
+- R-K1HWE: Beyond R-N40W8, when the permission bar and form are both visible, only the focused one gets the key. Check
+  presentation and answers separately. Take plain answer letters and digits only with focus on the permission answers.
+  Enter answers only on the button selected with Up or Down while it still has focus. Start with no selection and clear
+  it on blur, draft edit or send, cover, inactivity, hiding, reconnect or request change. Show the arrow hint only in
+  the answers with the slash menu closed. Keep Alt or Option plus a digit from chat. Check all answer keys against the
+  executor clock's 400 ms guard. Ignore repeats, IME composition, and plain answer letters and digits without native key
+  identity (mapping, cover, inactivity and hide resets in detail). Keys and clicks require a wholly visible, presented
+  option in an uncovered, active window, and permission options plus form Submit/Decline/Cancel buttons set
   `Button::first_click_only(true)` (with `click_count <= 1` in their capture press checks) while form navigation stays
   fast. A key scrolls to a hidden answer without taking it. Draw the buttons busy and hide the line of keys while
   `ask_ready` refuses; an approval card puts its reason there (detail). What sends or refuses a form (R-YC4WY) keeps the
@@ -169,9 +171,9 @@ its queue, a prompt it sends to the agent included, ahead of that prompt's `User
 `UserPrompt` takes a held prompt off the list by its text, so neither a load's replay nor the launch prompt, which the
 supervisor sends apart from its queue, can make the view read that queue as emptier than it is.
 
-From a focused permission answer a fresh Escape returns to the prompt editor without acting on the request, queue or
-turn. In the editor each press of Escape does the first of these that the frame on screen showed, whatever the editor
-holds. The draft stays as it is.
+From a focused permission answer a fresh Escape returns to the active form field or draft without acting on the request,
+form, queue or turn. In the editor each press of Escape does the first of these that the frame on screen showed,
+whatever the editor holds. The draft stays as it is.
 
 1. Put an open form away (R-YC4WY).
 2. Take back the user's newest prompt still on its way. If the app holds it for a clear, take it back locally. Otherwise
@@ -654,6 +656,7 @@ the body instead (R-K1HWE). When the form goes, whoever settled it, focus that w
 Minimize does the same. A form that only opened by itself leaves the editor focused, so home is still the editor.
 
 enforced_by: test:tests/questions.rs::a_question_is_answered_in_the_editors_place,
+test:tests/questions.rs::choosing_the_session_returns_to_choices_after_editing_optional_text,
 test:tests/questions.rs::the_next_form_follows_the_one_just_answered,
 test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
 test:tests.rs::a_failed_setup_replaces_the_editor_and_keeps_the_waiting_prompts,
@@ -1008,7 +1011,7 @@ asks for a redraw when a request or form waits. The bar's answer buttons are dra
 its room kept, whenever `ask_ready` refuses. What refuses only one option or one key changes neither: a clipped option,
 an option ID that another option shares, a composing input method. The look follows at the next draw, so every handler
 still checks for itself. A card can wait for long with the bar in plain sight and the editor focused, so meanwhile the
-line says why, as do the buttons' help and names. The keys then go to the editor. A ticker deadline (R-2HHWP) that
+line says why, as do the buttons' help and names. The editor and form keep their keys. A ticker deadline (R-2HHWP) that
 starts with the guard and is cancelled with it asks for the draw that ends the pause; it decides nothing about an
 answer. Identical uncovered redraws in an active window keep the guard, unless the draft is gone since the last one:
 that restarts it and drops a click begun before it, but keeps what the user has already seen of the options. Comparing
@@ -1031,10 +1034,10 @@ answer key for a partly or wholly hidden option and scroll to it without answeri
 cannot be chosen until it fits. Require a fresh press after presentation. Scrolling alone changes neither the highlight
 nor the guard. This exception to R-P2EH0 leaves slash-menu choices alone (R-51AQN).
 
-From the permission answers Escape only returns to the draft (R-DBDAA). In the editor Escape's stop is not an answer key
-and waits for no answer guard, but needs a fresh press and the request shown on this connection. With no turn open it
-refuses no request while an agent approval card waits (R-WSGMQ). A stop of an open turn still goes out then, and cancels
-what that turn has asked (R-HCKBW).
+From the permission answers Escape only returns to the active form field or draft (R-DBDAA). In the editor Escape's stop
+is not an answer key and waits for no answer guard, but needs a fresh press and the request shown on this connection.
+With no turn open it refuses no request while an agent approval card waits (R-WSGMQ). A stop of an open turn still goes
+out then, and cancels what that turn has asked (R-HCKBW).
 
 Only a fresh press answers or moves the highlighted answer. The listener reads the key-down's `is_held`. With focus in
 the editor, an auto-repeat, Alt with a digit included, goes on to the editor unanswered. The `Submitted` event carries
@@ -1055,15 +1058,19 @@ straight to the editor without reaching the listener. X11 never sets the flag. I
 it means revisiting this rule.
 
 A form (R-YC4WY) reads its keys in the same `capture_key_down`, the editor's hooks and, once it has focus, its scrolling
-body (`view/question_dock.rs`). A form and a permission request are never drawn together, so their keys can't be
-mistaken for each other. Submit, Decline and Cancel question check the same clock, from the first uncovered frame shown
-in an active window, and need the same connection and the very form that waits. The guard starts over after everything
-that restarts a permission's but the editor emptying, after a reconnect that shows the form again, and when the form
-changes between its steps and its review, where the button in that place means something else. A press counts only if
-the button was usable when it began and its `click_count` is at most 1; both permission option buttons (`ask_bar`) and
-form Submit, Decline and Cancel buttons (`act_button_with`) also set `Button::first_click_only(true)` so later clicks of
-a double-click neither answer nor move focus on Linux. Arrows, options, steps, Minimize and Stop turn wait for nothing
-and keep accepting rapid clicks: none of them answers.
+body (`view/question_dock.rs`). When the permission bar and form are both visible, dispatch to the focused one only,
+including the editor's usual delegation to an automatically opened form (R-Y35VV). Tab into the permission answers
+leaves the form's field and partial answer intact. On Escape or answer restore focus only while the same field is still
+current on the same form (R-N40W8, R-40VYY).
+
+Keep presentation and answer checks separate for the bar and form. Submit, Decline and Cancel question check the same
+clock, from the first uncovered frame shown in an active window, and need the same connection and the very form that
+waits. Apply the same restart conditions to the form itself, except for the editor emptying. Restart after a reconnect
+that shows the form again, and when the form changes between its steps and its review, where the button in that place
+means something else. A press counts only if the button was usable when it began and its `click_count` is at most 1;
+both permission option buttons (`ask_bar`) and form Submit, Decline and Cancel buttons (`act_button_with`) also set
+`Button::first_click_only(true)` so later clicks of a double-click neither answer nor move focus on Linux. Arrows,
+options, steps, Minimize and Stop turn wait for nothing and keep accepting rapid clicks: none of them answers.
 
 Show only actions the form accepts. A submit-only request has neither Decline nor Cancel, and minimizing never answers
 it. When the answer could grant access, show the whole scope on the review, including every field, option and
@@ -1079,10 +1086,11 @@ overlay `DOCK_BLOCKED_ID` there as status text and give the same reason in the b
 approval card waiting.
 
 A form that opened by itself leaves focus in the editor, which stays laid out at no height so the platform's input
-method keeps its target. It is taken up by an arrow, Tab, a click in it, or focus arriving in it, and by Enter, Space or
-a digit only after the guard. Judge that at the key, not at the last frame, since a second letter can come before the
-frame that shows the first. A held key, a digit without a native key identity and marked text are typing. Whatever ends
-up in the editor puts the form away at the next frame, so nothing typed is ever out of sight.
+method keeps its target. It is taken up by an arrow, Tab unless it reaches uncovered permission answers, a click in it,
+or focus arriving in it, and by Enter, Space or a digit only after the guard. Judge that at the key, not at the last
+frame, since a second letter can come before the frame that shows the first. A held key, a digit without a native key
+identity and marked text are typing. Whatever ends up in the editor puts the form away at the next frame, so nothing
+typed is ever out of sight.
 
 enforced_by: test:tests/questions.rs::what_ends_the_wait_needs_a_whole_click_after_the_guard,
 test:tests/questions.rs::consent_requires_a_choice_and_an_explicit_submit,
@@ -1101,7 +1109,7 @@ test:tests/questions.rs::a_prompt_begun_as_a_form_arrives_stays_that_prompt,
 test:tests/questions.rs::whatever_fills_the_editor_puts_the_form_away,
 test:tests/questions.rs::only_fresh_presses_of_real_keys_pick_and_send,
 test:tests/questions.rs::an_input_method_in_the_form_keeps_its_keys,
-test:tests/questions.rs::a_permission_request_takes_the_place_of_an_open_form,
+test:tests/questions.rs::a_permission_request_keeps_the_open_form,
 test:tests.rs::ask_keys_wait_out_the_guard_and_a_draft_takes_only_alt_digits,
 test:tests.rs::ask_shortcuts_reveal_hidden_answers_and_wait_for_presentation,
 test:tests.rs::ask_last_answer_at_fractional_scale_uses_the_drawn_edge,
@@ -1261,7 +1269,7 @@ test:tests/questions.rs::a_reopened_session_keeps_the_answers_of_the_same_form_o
 test:tests/action_notes.rs::a_switch_preserves_only_interrupted_actions,
 test:tests/action_notes.rs::a_delivered_message_outlives_the_run,
 test:tests/action_notes.rs::a_second_drop_during_catch_up_survives_switching,
-test:tests/questions.rs::a_form_put_away_keeps_what_was_being_composed_and_stays_away,
+test:tests/questions.rs::a_permission_request_keeps_the_composing_field,
 test:tests/questions.rs::what_became_of_an_answer_outlives_the_view,
 test:tests/questions.rs::a_form_goes_with_its_agent,
 test:tests/undelivered.rs::up_recalls_undelivered_prompts_in_place_until_clear,

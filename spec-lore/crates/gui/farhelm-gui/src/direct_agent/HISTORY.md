@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-F20D9, R-P8XKC, R-K1HWE, R-DBDAA) The permission request keeps priority on the activity line while the
+  form keeps the user's input. With both visible the same Enter could mean submit or grant permission, so only the
+  focused one gets the key and each needs its own presentation. See R-N40W8 in the root history.
+
 - 2026-12-26 (R-P8XKC, R-K1HWE, R-7Q1B1) The first option can grant permission, so the editor and Tab must leave every
   option unselected. Only an arrow choice in the answers enables Enter. Leaving the answers ends that choice, including
   when a cover or reconnect interrupts the request. Keeping the highlight through those interruptions used to keep

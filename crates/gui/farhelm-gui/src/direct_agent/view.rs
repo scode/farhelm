@@ -155,9 +155,9 @@
 //!
 //! While a permission request waits, the view's own key listener (never a keymap binding, R-AMSNJ) answers it: `y`
 //! allows once, `a` allows always, `n` rejects, a digit picks that option, and Up, Down and Enter pick and answer.
-//! Letters and digits answer only on the option buttons. Tab from chat reaches them even on Mac, and Escape
-//! returns to the draft. Enter in chat never answers. On a button it needs an explicit arrow choice since
-//! focus arrived (R-N40W8). Alt with a digit answers even with a draft. The bar's hints
+//! Letters and digits answer only on the option buttons. Tab from chat or a form reaches them even on Mac.
+//! Escape returns to the active field or the draft. Enter in chat never answers. On a button it needs an explicit
+//! arrow choice since focus arrived (R-N40W8). Alt with a digit answers from chat even with a draft. The bar's hints
 //! say which keys apply. Every key and every click on an answer waits out a short guard after the request is shown
 //! ([`ASK_GUARD`]), so a key or click already on its way as it arrived lands on nothing rather than approving something
 //! unread. Past the guard only a fresh press answers: a held key's auto-repeat, Alt with a digit included, goes on to
@@ -4456,7 +4456,7 @@ impl DirectAgentView {
             Some(shown) => self.escape_shown(&shown, window, cx),
             // The latest frame is not on screen: what the user saw is unknown.
             None if self.conversation_uncovered() => true,
-            None if self.form_shown() => {
+            None if self.dock_open() => {
                 self.minimize(window, cx);
                 true
             }
@@ -4476,8 +4476,8 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if shown.form || self.form_shown() {
-            if shown.form && self.form_shown() {
+        if shown.form || self.dock_open() {
+            if shown.form && self.dock_open() {
                 self.minimize(window, cx);
             }
             return true;
@@ -4562,7 +4562,7 @@ impl DirectAgentView {
     fn stoppable_drawn(&self, naming_unanswered: bool) -> Stoppable {
         let turn = self.transcript.turn().map(|turn| turn.turn);
         Stoppable {
-            form: self.form_shown(),
+            form: self.dock_open(),
             sending: self.sending_newest(),
             held: self.held_newest(),
             starting: self.starting(),
@@ -4871,7 +4871,7 @@ impl DirectAgentView {
         drawing: u64,
         index: usize,
         event: &gpui::ClickEvent,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(ask) = self
@@ -4899,7 +4899,7 @@ impl DirectAgentView {
     /// Answer the request the ask bar drew with its `index`th option as drawn (see "Answering by key"), if the drawing
     /// may be answered now ([`Self::ask_ready`]). An option whose ID another option of the request shares is ambiguous:
     /// the supervisor would take the first with that ID, which may not be the one chosen, so it answers nothing.
-    fn answer_rendered(&mut self, index: usize, window: &Window, cx: &mut Context<Self>) {
+    fn answer_rendered(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if !self.ask_ready(window, cx) {
             return;
         }
@@ -4924,6 +4924,10 @@ impl DirectAgentView {
             return;
         }
         self.answer(ask.request.request_id.clone(), option.id.clone(), cx);
+        // Return on dispatch. Waiting for the acknowledgement could take focus back from a newer edit.
+        if self.dock_engaged() && self.answering.is_some() {
+            self.return_from_answers(window, cx);
+        }
     }
 
     /// Whether the editor holds a draft as the answer keys see it: any text, even a space, or a completed attachment.
@@ -5011,15 +5015,16 @@ impl DirectAgentView {
         }
     }
 
-    /// Tab from chat visits each answer even when the platform normally skips buttons. They are drawn
-    /// before the editor, so resume the window's walk from the editor after the last one. Otherwise
-    /// Tab would cycle from the last answer to the editor and back into the same request forever.
+    /// Tab from chat or the open question visits each answer even when the platform skips buttons.
+    /// Resume the window's walk from the field after the last answer. Otherwise Tab would cycle
+    /// from the last button to the field and back into the same request forever.
     fn tab_to_answer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(ask) = &self.rendered_ask else {
             return false;
         };
         let next = match ask.focused_button(window) {
             Some(index) => index + 1,
+            None if self.form_can_tab_to_answer(window, cx) && self.ask_uncovered(window, cx) => 0,
             None if self.editor_has_focus(window, cx)
                 && self.ask_uncovered(window, cx)
                 && self
@@ -5030,13 +5035,14 @@ impl DirectAgentView {
             }
             None => return false,
         };
-        if let Some(button) = ask.buttons.get(next) {
-            focus::focus_control(button, &focus::Mark::take(cx), window, cx);
+        if let Some(button) = ask.buttons.get(next).cloned() {
+            self.remember_answer_field(window, cx);
+            focus::focus_control(&button, &focus::Mark::take(cx), window, cx);
             cx.notify();
             return true;
         }
         if next != 0 {
-            self.forward_focus(window, cx);
+            self.return_from_answers(window, cx);
         }
         false
     }
@@ -5053,7 +5059,7 @@ impl DirectAgentView {
             return false;
         }
         if !focus::key_held(cx) {
-            self.forward_focus(window, cx);
+            self.return_from_answers(window, cx);
             cx.notify();
         }
         true
@@ -5083,7 +5089,8 @@ impl DirectAgentView {
             || !self.ask_ready(window, cx)
             || self
                 .composer_state()
-                .is_none_or(|state| state.is_composing(window, cx))
+                .or_else(|| self.question_input_state())
+                .is_some_and(|state| state.is_composing(window, cx))
         {
             return true;
         }
@@ -5129,8 +5136,8 @@ impl DirectAgentView {
         }
     }
 
-    /// Which drawn option `keystroke` answers with, if it answers at all: Alt with a digit at any time, the plain
-    /// letters and digits only on an answer button, and nothing while an input method composes or
+    /// Alt with a digit works from chat. Plain letters and digits work only on an answer button.
+    /// No shortcut works while an input method composes or
     /// before the guard. It reads the keystroke alone, so it cannot tell a repeat from a press: the caller
     /// ([`Self::key_down`]) asks only for fresh presses.
     fn ask_key(
@@ -5145,7 +5152,9 @@ impl DirectAgentView {
         let ask = self.rendered_ask.as_ref()?;
         let options = &ask.request.options;
         let composer = self.composer.as_ref()?;
-        if composer.state.is_composing(window, cx) {
+        if (self.dock_engaged() && ask.focused_button(window).is_none())
+            || composer.state.is_composing(window, cx)
+        {
             return None;
         }
         let modifiers = keystroke.modifiers;
@@ -9090,7 +9099,7 @@ impl DirectAgentView {
         }
         let turn = self.transcript.turn();
         let question =
-            self.transcript.ask().is_none() && (self.blocking_question() || self.form_shown());
+            self.transcript.ask().is_none() && (self.blocking_question() || self.dock_open());
         if turn.is_none() && self.transcript.ask().is_none() && !question {
             return if self.prompt_on_its_way() {
                 ActivityLine {
@@ -9353,8 +9362,8 @@ impl DirectAgentView {
         Some((width, time.label(row, text, zone, window, cx)))
     }
 
-    /// Pin the oldest waiting request above the editor (R-N40W8), showing the action exactly as the request carries
-    /// it: its title, paths and body, never the call's drawer, whose copy may be cut, trimmed away or describe the
+    /// Pin the oldest waiting request above the editor or open form (R-N40W8). Show the request's own title,
+    /// paths and body, never the call's drawer, whose copy may be cut, trimmed away or describe the
     /// call before the request changed it (R-2G0T3). Its title alone can wrap past the bottom of the pane. Scroll it
     /// together with the whole action, keeping the answers and their keys in reach.
     ///
@@ -9389,6 +9398,10 @@ impl DirectAgentView {
             .as_ref()
             .filter(|rendered| rendered.request.same_ask_content(&ask));
         if same_request.is_none_or(|rendered| rendered.connection != self.connection) {
+            // The bar takes space from the scrolling question. A field that was in view at the
+            // bottom can now be entirely below it, without an edit or focus move to reveal it.
+            // Wait for the new bounds and leave subsequent manual scrolling alone.
+            self.reveal_question(window, cx);
             self.rendered_ask = Some(RenderedAsk {
                 connection: self.connection,
                 request: ask.clone(),
@@ -9478,6 +9491,7 @@ impl DirectAgentView {
                 )
                 .into_any_element()
             });
+        let beside_form = self.dock_open();
         let request = {
             // A keyboard user must be able to inspect the whole call before deciding (R-A06TZ, R-N40W8).
             let region = div()
@@ -9588,6 +9602,7 @@ impl DirectAgentView {
                         div()
                             .w(width)
                             .flex_none()
+                            .when(self.dock_engaged() && !focused, |key| key.invisible())
                             // Fainter than the name it stands beside, but not on a busy button: its name is the
                             // fainter of the two there, and a key that does nothing would stand out.
                             .when(!primary && !busy, |key| {
@@ -9643,11 +9658,40 @@ impl DirectAgentView {
             .when(self.clear_refusal.is_none(), |list| list.pl(self.gutter()))
             .children(options);
         let scroll = &rendered.options;
-        let hint = ask_hint(
-            &ask.options,
-            focused,
-            self.slash_shown_open(window, cx).is_some(),
-        );
+        let options = focus::scroll_region(scroll_from_controls(list, scroll), scroll);
+        let content = if beside_form {
+            // At minimum height keep one line of the action and two compact rows of answers.
+            // Share extra room with the form. A single budget lets the action shrink first,
+            // so a wrapped answer can still fit without scrolling (R-F20D9).
+            let gap = if self.use_padding() { px(4.) } else { px(1.) };
+            let extra = (self.pane_height - px(420.)).max(px(0.)) * 0.5;
+            let compact = div()
+                .flex()
+                .flex_col()
+                .gap(gap)
+                .max_h(self.metrics.line_height() + gap + px(2. * 23. + 6.) + extra)
+                .child(request)
+                .child(options);
+            [Some(compact.into_any_element()), None]
+        } else {
+            [
+                Some(request.into_any_element()),
+                Some(options.into_any_element()),
+            ]
+        };
+        let hint = if self.dock_engaged() && !focused && !ask.options.is_empty() {
+            if self.form_can_tab_to_answer(window, cx) {
+                "Tab to answers".to_owned()
+            } else {
+                String::new()
+            }
+        } else {
+            ask_hint(
+                &ask.options,
+                focused,
+                self.slash_shown_open(window, cx).is_some(),
+            )
+        };
         Some(
             div()
                 .id(ASK_BAR_ID)
@@ -9660,6 +9704,8 @@ impl DirectAgentView {
                 .min_h_0()
                 .flex()
                 .flex_col()
+                // The compact bar has its own budget. Keep its keys clear of a long form.
+                .when(beside_form, |bar| bar.flex_none())
                 .gap(px(4.))
                 .px(px(PANE_PADDING))
                 // The three pane rules share the ask bar's old padding budget at the minimum window.
@@ -9670,11 +9716,7 @@ impl DirectAgentView {
                 .when(self.clear_refusal.is_some(), |bar| bar.py(px(0.)))
                 .border_t_1()
                 .border_color(warning)
-                .child(request)
-                .child(focus::scroll_region(
-                    scroll_from_controls(list, scroll),
-                    scroll,
-                ))
+                .children(content.into_iter().flatten())
                 .child(
                     div()
                         .id(ASK_KEYS_ID)
@@ -11598,8 +11640,8 @@ impl Render for DirectAgentView {
                     // (R-7Q1B1).
                     .capture_action(cx.listener(|view, _: &actions::FocusNext, window, cx| {
                         if view.complete_slash(window, cx)
-                            || view.dock_tab(window, cx)
                             || view.tab_to_answer(window, cx)
+                            || view.dock_tab(window, cx)
                         {
                             cx.stop_propagation();
                         }
