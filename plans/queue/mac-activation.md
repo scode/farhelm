@@ -206,3 +206,22 @@ and required history entries.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-27 (claim 4ecedd).
+
+### Mac needed to verify the click that raises Farhelm
+
+Can we restore access to the shared test Mac or use another approved Mac for this check?
+
+A click meant to bring Farhelm forward could press Stop without a question, open a link, send input to a terminal or
+replace the clipboard. You chose to make that click only raise the window, while still allowing title-bar drags.
+
+The fix includes a change to the Mac window code. It marked the activating press too late for Control-click, so the
+terminal could get a right click and the next ordinary click could go missing. Simulated clicks on Linux cannot check
+how macOS delivers those events. The shared Mac timed out over SSH. The project requires building and running changes to
+this code on a Mac, including the text-rendering tests for changes to the window library.
+
+I recommend keeping the draft open until the Mac is reachable, then running those checks and trying Control-click
+followed by a normal click. Dropping the Mac change would leave that combination unprotected.
