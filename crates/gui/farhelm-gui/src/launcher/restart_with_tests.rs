@@ -387,7 +387,7 @@ fn grok_build_command_restart_with_needs_more_than_an_id() {
         "Grok Build 2.x",
         "ID at startup",
         "first reply",
-        "confirm Grok's saved conversation",
+        "Farhelm verifies the saved conversation",
         "feedback",
     ] {
         assert!(installed.contains(text), "missing {text} in {installed}");

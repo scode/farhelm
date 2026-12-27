@@ -3333,6 +3333,7 @@ async fn agent_restart(
     crate::sessions::require_restartable_launch(
         &shown,
         "start a new session with another agent or command",
+        Some("Start a new session with --agent grok-build."),
     )?;
     crate::sessions::check_launch_endpoint(state, target.host, &shown).await?;
     let description = crate::approvals::describe_session(state, target, &claim.entry_uuid).await;
@@ -12576,7 +12577,8 @@ mod tests {
 
     /// An explicit old Grok choice and an inherited declaration both have
     /// to fail before approval. A command that never opted into Resume
-    /// must get that reason even though its agent is also retired.
+    /// must get that reason even though its agent is also retired. The
+    /// remedy names the agent a new session can actually launch.
     #[farhelm_testtrace::test]
     async fn grok_requests_are_refused_before_agent_approval() {
         check_retired_requests(
@@ -12720,6 +12722,10 @@ mod tests {
             let (kind, message) = refused(outcome);
             if old_grok_restart {
                 assert_eq!(kind, ErrorKind::Conflict, "{request}: {message}");
+                assert!(
+                    message.contains("new session with --agent grok-build"),
+                    "{message}"
+                );
                 assert!(
                     !message.contains("saved command and permissions"),
                     "{message}"

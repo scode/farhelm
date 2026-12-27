@@ -3338,7 +3338,7 @@ fn grok_build_restart_help_keeps_the_feedback_invitation_visible() {
         for part in [
             "ID at startup",
             "after the first reply",
-            "on load",
+            "when an existing conversation opens",
             "send feedback",
         ] {
             assert!(words.contains(part), "{target}: {words}");

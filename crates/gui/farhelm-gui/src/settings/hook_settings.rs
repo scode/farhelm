@@ -5,7 +5,7 @@ use gpui::{App, Div, FocusHandle, ParentElement as _, Styled as _, Window, div, 
 use super::{card, choices, configured};
 use crate::hook_setup::HookAgent;
 
-pub(super) const LABEL: &str = "Set up conversation hooks on all hosts";
+pub(super) const LABEL: &str = "Set up conversation hooks on all hosts at launch";
 pub(super) const TOOLTIP: &str = "Automatically install Farhelm's conversation hooks in this agent's configuration when starting a session";
 
 /// The switch keeps its focus target stable while the radio group, read, or save changes.
