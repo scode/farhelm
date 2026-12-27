@@ -25,6 +25,11 @@ tag = "permanent"
 reason = "process-level test of this module through the real farhelm binary; stays in the CLI crate's tests"
 
 [[owns]]
+path = "crates/farhelm/tests/e2e/host_relaunches.rs"
+tag = "permanent"
+reason = "process-level test of this module through the real farhelm binary; stays in the CLI crate's tests"
+
+[[owns]]
 path = "crates/farhelm/tests/e2e/host_tabs.rs"
 tag = "permanent"
 reason = "process-level test of this module through the real farhelm binary; stays in the CLI crate's tests"

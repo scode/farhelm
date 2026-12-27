@@ -105,19 +105,15 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_
 
 ### R-6EKEX: Unusable hosts get an unavailable handle
 
-At reload the causes are no answer, another protocol version, busy, a tag this build cannot read, a tag naming another
-launch, a running child whose process cannot be read to pin, a socket directory that cannot be scanned, or a launch
-record that cannot be read. Such a host is left as it is. The session holds a handle that answers as unavailable, never
-as no terminal, and that handle records nothing durable, not even a launch sentinel, also in later observations.
+Reload leaves a host alone on no answer, protocol mismatch, busy, an unreadable or wrong-launch tag, an unpinnable
+running child, a failed socket scan or an unreadable launch record. Its unavailable handle never means absence or
+records anything durable, even a sentinel in a later observation.
 
-A row that an older database left behind can have a later launch whose host cannot be read or adopted, whose first stage
-has not ended, or to which the row cannot be moved. A launch directory that cannot be listed in full counts as such a
-launch for every session, since the listing may have missed the newest record. What the row records may then describe an
-earlier launch, so the reload treats the row, in memory only, as launching with no address and no proof that a host is
-gone. `serve`'s second reload keeps that treatment with the handle (R-T4JF9). Its unknown is authoritative (R-PR742). A
-direct agent's row is treated the same and gets no runtime. A Restart that can read that agent's host again carries its
-transcript, after moving the row to its launch so that the new launch takes a later number. A Restart that is refused,
-or that fails definitively and is undone (R-C0AHZ), leaves the session treated the same.
+A later launch may resist adoption, reading or a row move, or still have a first stage. An incomplete launch listing
+counts for all sessions. Reload treats the row as launching without address or proof of absence in memory only, even
+on the second reload (R-T4JF9). Unknown is authoritative (R-PR742). Direct agents get no runtime. Restart carries their
+transcript if readable. Refusal or definitive undo (R-C0AHZ) keeps this treatment in memory. If Restart kept a later
+host, undo also leaves the row launching without address so startup finds the host below the new number (R-KZ016).
 
 R-NNGTQ allows an unconditional Delete to end the host. A Delete requiring only that no tabs be open can end an
 unreadable main terminal through its pinned host process identity from adoption (including a handle kept after a failed
@@ -129,6 +125,8 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unre
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_later_terminal_launch_is_unknown_whatever_the_backup_says,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unreadable_later_direct_launch_is_unknown_whatever_the_backup_says,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_carries_a_later_launch_that_was_unread_at_the_start,
+test:crates/farhelm/tests/e2e/host_relaunches.rs::undo_after_restore_keeps_the_surviving_later_terminal,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_after_undo_recovers_the_later_transcript_on_reload,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_keeps_the_history_of_a_session_the_start_could_not_judge,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_launch_record_leaves_its_session_unavailable,
 test:crates/farhelm/tests/e2e/host_restarts.rs::an_unreadable_host_is_left_alone_and_adopted_once_readable

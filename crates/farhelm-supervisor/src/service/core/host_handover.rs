@@ -1265,7 +1265,7 @@ impl LaterLaunches<'_> {
         }
         let moved = self
             .store
-            .adopt_later_launch(&row.id, row.generation, generation, self.scoped, false)
+            .adopt_later_launch(&row.id, row.generation, generation, self.scoped)
             .await;
         match moved {
             Ok(Some(moved)) => {

@@ -4684,6 +4684,10 @@ struct RestartWithBundle {
 /// lifecycle claim; the spawned task owns the rest of the restart even if its
 /// client disconnects.
 struct RelaunchPlan {
+    /// Settlement precedes the stop. Keep its evidence until the claim,
+    /// even if the intervening cleanup has removed some records.
+    highest: Option<i64>,
+    kept_later: bool,
     /// The helm's current opt-in, independent of the stored launch and the previous run's setup result.
     setup_persistent_hooks: bool,
     /// The helm's extra instructions for this relaunch (`ControlMsg::RestartSession::extra_instructions`), never stored.
@@ -14452,6 +14456,8 @@ impl Supervisor {
                 &entry_for_task,
                 &snapshot,
                 RelaunchPlan {
+                    highest: outstanding.highest,
+                    kept_later: outstanding.kept_later,
                     setup_persistent_hooks: setup_persistent_hooks.allows(snapshot.kind),
                     extra_instructions,
                     clear_capture,
@@ -14498,6 +14504,8 @@ impl Supervisor {
     /// A definitive failure establishes that the replacement did not start
     /// or that cleanup has settled it. Its program may have run briefly.
     /// Restore the previous run's outcome with [`SessionStore::abort_relaunch`].
+    /// If settlement kept a later host, leave the row launching with no
+    /// address so startup can find that host again (R-6EKEX).
     /// That makes item 4's
     /// "only a successful restart clears the annotation" true rather than
     /// merely intended. A failure that is AMBIGUOUS about a spawned agent
@@ -14536,6 +14544,8 @@ impl Supervisor {
         plan: RelaunchPlan,
     ) -> anyhow::Result<SessionInfo> {
         let RelaunchPlan {
+            highest,
+            kept_later,
             setup_persistent_hooks,
             extra_instructions,
             clear_capture,
@@ -14575,10 +14585,11 @@ impl Supervisor {
                 // admission reads the conversation-reporting setting from the
                 // row. A definitive failure's abort restores the old launch.
                 restart_with.as_ref().map(|bundle| &bundle.launch),
+                highest,
             )
             .await
             .context("opening a new launch generation for this restart")?;
-        let claim = match claim {
+        let mut claim = match claim {
             crate::store::RelaunchDecision::Claimed(claim) => claim,
             crate::store::RelaunchDecision::OfferChanged => {
                 return Err(RequestError::new(
@@ -14601,6 +14612,9 @@ impl Supervisor {
                 .into());
             }
         };
+        if kept_later {
+            claim.prior.keep_later_host();
+        }
         // When a restart withdraws the durable capture (a fresh Claude start,
         // or a named start), give publication its own cleared mirror; late
         // observers of the prior run must never be able to put the old
@@ -14903,23 +14917,27 @@ impl Supervisor {
                     previous.abort();
                 }
                 if still_exists {
-                    sessions.insert(
-                        id.clone(),
-                        relaunched_entry(
-                            entry,
-                            recovered_info,
-                            terminal,
-                            claim.generation,
-                            scope,
-                            entry
-                                .run
-                                .outcome
-                                .lock()
-                                .expect("outcome mutex poisoned")
-                                .clone(),
-                            launch_boot_ended,
-                        ),
+                    let mut recovered = relaunched_entry(
+                        entry,
+                        recovered_info,
+                        terminal,
+                        claim.generation,
+                        scope,
+                        entry
+                            .run
+                            .outcome
+                            .lock()
+                            .expect("outcome mutex poisoned")
+                            .clone(),
+                        launch_boot_ended,
                     );
+                    if previous_launch_restored && entry.run.later_launch_unread {
+                        Arc::get_mut(&mut recovered)
+                            .expect("not published yet")
+                            .run
+                            .later_launch_unread = true;
+                    }
+                    sessions.insert(id.clone(), recovered);
                 }
                 drop(sessions);
                 if dropped.is_some() {
@@ -20824,6 +20842,19 @@ pub(crate) mod tests {
         PathBuf::from("/nonexistent/farhelm")
     }
 
+    /// Arm a single obstruction between settlement and publication. A file
+    /// placed before settlement would reserve its number and be skipped.
+    fn obstruct_next_spec(seams: &mut SupervisorSeams) -> Arc<std::sync::Mutex<Option<PathBuf>>> {
+        let path = Arc::new(std::sync::Mutex::new(None::<PathBuf>));
+        let armed = Arc::clone(&path);
+        seams.faults.restart_stopped = Some(Arc::new(move || {
+            if let Some(file) = armed.lock().unwrap().take() {
+                std::fs::File::create_new(file).expect("occupy the next launch spec");
+            }
+        }));
+        path
+    }
+
     /// The default seams with real terminal hosts for a unit test: new
     /// terminals, as a shipped supervisor creates, started from this test
     /// binary ([`crate::hosts::test_program`]), which runs a host when the
@@ -24256,18 +24287,16 @@ pub(crate) mod tests {
         std::fs::write(&shim, "#!/bin/sh\nexec sleep 300\n").expect("write restart stand-in");
         std::fs::set_permissions(&shim, std::os::unix::fs::PermissionsExt::from_mode(0o755))
             .expect("make restart stand-in executable");
-        let sup = Supervisor::new_with_seams(
-            state.path(),
-            shim,
-            SupervisorTimeouts::default(),
-            SupervisorSeams {
-                launch_shell: Some("/bin/sh".into()),
-                agent_hooks,
-                ..scopeless_seams()
-            },
-        )
-        .await
-        .expect("supervisor");
+        let mut seams = SupervisorSeams {
+            launch_shell: Some("/bin/sh".into()),
+            agent_hooks,
+            ..scopeless_seams()
+        };
+        let collision = obstruct_next_spec(&mut seams);
+        let sup =
+            Supervisor::new_with_seams(state.path(), shim, SupervisorTimeouts::default(), seams)
+                .await
+                .expect("supervisor");
         let cwd = state.path().join("work");
         std::fs::create_dir(&cwd).expect("private session directory");
         let launch = SessionLaunch::Agent {
@@ -24441,7 +24470,7 @@ pub(crate) mod tests {
         // distinguishes rollback from a refusal during admission.
         let obstruction =
             crate::launch::spec_path_for_launch(state.path(), &created.id, before.generation + 1);
-        drop(std::fs::File::create_new(&obstruction).expect("occupy next launch spec"));
+        *collision.lock().unwrap() = Some(obstruction.clone());
         let error = sup
             .restart_session_named(
                 None,
@@ -27838,7 +27867,7 @@ await new Promise(() => {});
             .as_ref()
             .expect("supervisor")
             .store
-            .adopt_later_launch(&id, 0, 1, false, false)
+            .adopt_later_launch(&id, 0, 1, false)
             .await
             .expect("move the row");
         assert!(moved.is_some(), "premise: the row was at launch 0");
@@ -43045,6 +43074,8 @@ kill -9 "$$"
                 &entry,
                 &snapshot,
                 RelaunchPlan {
+                    highest: None,
+                    kept_later: false,
                     extra_instructions: None,
                     setup_persistent_hooks: false,
                     clear_capture: false,

@@ -128,8 +128,8 @@ test:crates/farhelm-supervisor/src/store.rs::the_agent_host_kind_migration_rebui
 Beyond R-HSF8C: neither `sessions` nor `create_reservations` has a tmux name column.
 
 Why: every rule about the address is the same for every kind: written with the confirmation, emptied by a relaunch,
-restored by an abort together with the kind, and empty meaning "launch not confirmed" (on a row schema 42 rewrote from
-`tmux`, no recorded terminal: R-4XKDA).
+restored by an abort together with the kind unless Restart kept a later launch's host (R-N0C8H), and empty meaning
+"launch not confirmed" (on a row schema 42 rewrote from `tmux`, no recorded terminal: R-4XKDA).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/store.rs::schema_34_drops_tmux_names_and_keeps_every_session_and_reservation, review

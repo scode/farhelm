@@ -4149,6 +4149,7 @@ async fn a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_genera
             false,
             Some(crate::store::TerminalKind::AgentHost),
             None,
+            None,
         )
         .await
         .expect("claim a generation")
@@ -14668,7 +14669,7 @@ async fn a_later_direct_launch_that_cannot_be_recorded_is_found_at_the_next_star
 /// checkpoint with one prompt sent and one waiting, whose record names a first
 /// stage that still runs and a socket nothing serves when the supervisor
 /// starts. Once the record names the host, a Restart whose database write is
-/// refused fails, and leaves that host running and the session still standing
+/// refused leaves the backup row unchanged, that host running and the session still standing
 /// for a later launch. The next one works: it shows the sent prompt and the
 /// agent's last words above the separator, names the waiting prompt as not
 /// delivered, runs as launch 2 with the saved model and effort, and ends launch
@@ -14714,14 +14715,19 @@ async fn a_restart_carries_a_later_launch_that_was_unread_at_the_start() {
     assert!(unread().await, "premise: the start could not read launch 1");
 
     let record = write_agent_launch_record(&state, &id, 1, &socket);
+    // Allow a move to launch 1 so the test catches any such write before
+    // the refused claim. The backup must still describe launch 0 afterward.
+    let before = sup.store.session(&id).await.unwrap().unwrap();
+    assert_eq!(before.generation, 0);
     db().execute_batch(
         "CREATE TRIGGER refuse_generation BEFORE UPDATE OF generation ON sessions \
-         BEGIN SELECT RAISE(ABORT, 'refused generation'); END;",
+         WHEN NEW.generation > 1 BEGIN SELECT RAISE(ABORT, 'refused generation'); END;",
     )
     .unwrap();
     sup.restart_session(&id, true, None, None)
         .await
         .expect_err("the launch cannot be recorded");
+    assert_eq!(sup.store.session(&id).await.unwrap().unwrap(), before);
     assert!(unread().await, "the session still stands for launch 1");
     assert!(agent_host_answers(&socket).await, "its host is left");
     assert!(record.exists(), "and so is its record");
@@ -14757,6 +14763,102 @@ async fn a_restart_carries_a_later_launch_that_was_unread_at_the_start() {
     );
     assert!(agent_host_ended(&socket).await, "launch 1's host ended");
     assert!(!record.exists(), "and its record went");
+}
+
+/// A database restore can strand just one file from a later attempt.
+/// Each suffix must independently advance the floor. A tab and another
+/// session have their own numbering, even in the same directory.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_chat_restart_skips_every_kind_of_launch_artifact() {
+    let state = StateDir::new();
+    let stored = stored_direct_session_shaped(
+        &state,
+        SH_AGENT,
+        launch(None),
+        Some("s1"),
+        FaultHooks::default(),
+        true,
+        Some(RestartPrograms::running(&state, &resuming_agent())),
+        || {},
+    )
+    .await;
+    let id = &stored.id;
+    let sup = &stored.sup;
+    until_caught_up(&published_runtime(sup, id).await, "the first run").await;
+    let dir = state.path().join("launch");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{id}.tab-90.host")), "").unwrap();
+    std::fs::write(dir.join("other.80.json"), "").unwrap();
+    for (number, suffix) in [
+        (2, "json"),
+        (3, "status"),
+        (4, "waypoint"),
+        (5, "codex-profile"),
+    ] {
+        std::fs::write(dir.join(format!("{id}.{number}.{suffix}")), "leftover").unwrap();
+        assert_eq!(
+            sup.launch_files_of(id).await.unwrap().highest,
+            Some(number),
+            "{suffix}"
+        );
+    }
+    write_agent_launch_record(&state, id, 6, &unserved_agent_socket(&state));
+    sup.restart_session(id, true, None, None)
+        .await
+        .expect("restart");
+    assert_eq!(sup.store.session(id).await.unwrap().unwrap().generation, 7);
+}
+
+/// A definitive undo must keep the host holding the only copy of a chat
+/// discoverable. Its launch is now below the claimed number, so treating
+/// the backup's old address as confirmed would discard the transcript.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_chat_restart_after_undo_recovers_the_later_transcript_on_reload() {
+    use crate::direct_agent::runtime::tests::{
+        agent_host_in, last_words_agent, run_checkpoint, until_agent_host_has_output,
+    };
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = agent_host_in(
+        state.path(),
+        &id,
+        1,
+        &last_words_agent("last words"),
+        run_checkpoint("sent", "waiting"),
+    )
+    .await;
+    until_agent_host_has_output(&socket).await;
+    let (_first_stage, starter) = running_first_stage();
+    write_agent_launch_record_from(&state, &id, 1, &unserved_agent_socket(&state), starter);
+    let mut row = confirmed_direct_row(&id, Path::new("/hosts/ABCDEFGH"));
+    row.captured_conversation = Some("s1".to_string());
+    plant_row(&state, row, None).await;
+    let broken = state.path().join("broken");
+    let programs = || breakable_programs(&state, &broken);
+    let (sup, _) = restarting_supervisor(&state, programs(), FaultHooks::default()).await;
+    assert!(sup.sessions.lock().await[&id].run.later_launch_unread);
+    let record = write_agent_launch_record(&state, &id, 1, &socket);
+    std::fs::write(&broken, "").unwrap();
+    sup.restart_session(&id, true, None, None)
+        .await
+        .expect_err("host refused");
+    let undone = sup.store.session(&id).await.unwrap().unwrap();
+    assert_eq!(undone.generation, 2);
+    assert_eq!(undone.outcome, LastOutcome::Launching);
+    assert!(undone.terminal_address.is_empty() && record.exists());
+    assert!(sup.sessions.lock().await[&id].run.later_launch_unread);
+    drop(sup);
+    std::fs::remove_file(&broken).unwrap();
+    let (sup, _) = restarting_supervisor(&state, programs(), FaultHooks::default()).await;
+    sup.restart_session(&id, true, None, None)
+        .await
+        .expect("retry after reload");
+    let transcript = shown_after_restart(&sup, &id).await;
+    let above = above_the_separator(&transcript);
+    assert_eq!(prompts_in(above), 1, "{transcript:?}");
+    assert_eq!(said(above), "last words", "{transcript:?}");
 }
 
 /// A Restart whose new agent failed to start keeps the history of a session

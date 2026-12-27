@@ -937,6 +937,18 @@ pub struct PriorRun {
     failed_before_host: bool,
 }
 
+impl PriorRun {
+    /// Once Restart claims a number past a host the backup never saw,
+    /// restoring the backup's address would mark that host superseded.
+    /// Leave the chooser at startup free to recover its screen or transcript.
+    pub(crate) fn keep_later_host(&mut self) {
+        self.outcome = LastOutcome::Launching;
+        self.terminal_address.clear();
+        self.failed_before_host = false;
+        self.launch_boot_ended = false;
+    }
+}
+
 /// The columns [`SessionStore::begin_relaunch`] reads before deciding
 /// whether it may open a new generation: the outcome quartet, the terminal
 /// address, the current generation, the captured conversation, the current
@@ -3785,8 +3797,8 @@ fn read_reservation(conn: &Connection, intent_key: &str) -> anyhow::Result<Optio
 /// every column that describes one launch cleared (R-N0C8H, R-CMP9H). Returns how many rows changed.
 ///
 /// Shared by the two ways a row takes a later generation, a Restart opening one
-/// ([`SessionStore::begin_relaunch_named`]) and a reload finding one that already runs, or a Restart moving past one
-/// the start could not read ([`SessionStore::adopt_later_launch`], R-6EKEX), so a new launch-scoped column cannot be cleared by one and missed by the
+/// ([`SessionStore::begin_relaunch_named`]) and a reload finding one that already runs
+/// ([`SessionStore::adopt_later_launch`]), so a new launch-scoped column cannot be cleared by one and missed by the
 /// other. The report pin (`codex_report_pin`, shared by every pinned kind), OMP's launch provenance and the hook flag
 /// describe the launch, not the conversation it resumes, so a launch must never inherit them. What each caller keeps
 /// or clears beside these (conversation, launch settings, a direct agent's choices) is its own.
@@ -5223,7 +5235,7 @@ impl SessionStore {
         basis: OfferBasis,
         scope_available: bool,
     ) -> anyhow::Result<RelaunchDecision> {
-        self.begin_relaunch_named(id, basis, scope_available, false, None, None)
+        self.begin_relaunch_named(id, basis, scope_available, false, None, None, None)
             .await
     }
 
@@ -5254,6 +5266,10 @@ impl SessionStore {
     /// clears the direct agent's choices, subject to that same abort rule.
     /// A plain Restart carries the choices into a fresh host, so only
     /// their reply position starts over.
+    ///
+    /// The caller lists launch artifacts while settling the previous hosts.
+    /// Their highest number is a floor even if settlement removed the files.
+    #[allow(clippy::too_many_arguments)]
     pub async fn begin_relaunch_named(
         &self,
         id: &str,
@@ -5262,6 +5278,7 @@ impl SessionStore {
         clear_capture: bool,
         kind: Option<TerminalKind>,
         replacement_launch: Option<&farhelm_proto::SessionLaunch>,
+        min_generation_floor: Option<i64>,
     ) -> anyhow::Result<RelaunchDecision> {
         let id = id.to_string();
         let kind = kind.map(TerminalKind::column);
@@ -5363,7 +5380,9 @@ impl SessionStore {
                         },
                     };
                     let opened_from = generation;
-                    let generation = generation + 1;
+                    let generation = opened_from.max(min_generation_floor.unwrap_or(opened_from))
+                        .checked_add(1)
+                        .context("no higher launch number is available for this session")?;
                     // Relaunches that resume keep capture. A fresh Claude
                     // start, or a named start without reports, withdraws it
                     // below, in this same transaction.
@@ -5414,8 +5433,7 @@ impl SessionStore {
             .await
     }
 
-    /// Move session `id` from launch `from` to its later launch `to`, which a reload found still running or a Restart
-    /// is about to replace because the start could not read it (R-6EKEX), and return the row as it then is; `None`, changing nothing, when the row is gone or no longer at `from`.
+    /// Record a later launch found during reload. If the row has moved or disappeared, return None.
     ///
     /// Only a database that went backwards has such a launch: an older `supervisor.db` put back from a backup
     /// describes the session as it was before a Restart whose agent still runs (R-PJ6RK, R-HQJ57). The row is
@@ -5428,16 +5446,13 @@ impl SessionStore {
     ///
     /// A direct agent's saved model and effort clear to SQL `NULL` instead (R-ZRWZT). The later launch may run
     /// with a pair this row never saw, and one it carried over from its Restart reports position zero
-    /// ([`DirectConfigOverrides::accepted_at`]), which would never replace a stored pair. `keep_choices` leaves the
-    /// pair alone, for a Restart: the agent of the launch it replaces has already been stopped, so no newer pair is
-    /// expected from it, and the new launch keeps the saved choices as any plain Restart does.
+    /// ([`DirectConfigOverrides::accepted_at`]), which would never replace a stored pair.
     pub async fn adopt_later_launch(
         &self,
         id: &str,
         from: i64,
         to: i64,
         scoped: bool,
-        keep_choices: bool,
     ) -> anyhow::Result<Option<StoredSession>> {
         let id = id.to_string();
         self.conn
@@ -5453,15 +5468,11 @@ impl SessionStore {
                     {
                         return Ok(None);
                     }
-                    if !keep_choices {
-                        tx.execute(
-                            "UPDATE sessions SET direct_config_overrides = NULL WHERE id = ?1",
-                            [&id],
-                        )
-                        .context(
-                            "clearing the saved model and effort of a session's earlier launch",
-                        )?;
-                    }
+                    tx.execute(
+                        "UPDATE sessions SET direct_config_overrides = NULL WHERE id = ?1",
+                        [&id],
+                    )
+                    .context("clearing the saved model and effort of a session's earlier launch")?;
                     // Read before the commit, so a row this cannot read back
                     // is not moved either.
                     let moved = read_session(&tx, &id)?;
@@ -7991,7 +8002,15 @@ mod tests {
         let open = async |replacement: Option<&farhelm_proto::SessionLaunch>| {
             claimed(
                 store
-                    .begin_relaunch_named(id, uncaptured_basis(), false, false, None, replacement)
+                    .begin_relaunch_named(
+                        id,
+                        uncaptured_basis(),
+                        false,
+                        false,
+                        None,
+                        replacement,
+                        None,
+                    )
                     .await
                     .unwrap(),
             )
@@ -8202,7 +8221,7 @@ mod tests {
         let open = async || {
             claimed(
                 store
-                    .begin_relaunch_named(id, uncaptured_basis(), false, false, None, None)
+                    .begin_relaunch_named(id, uncaptured_basis(), false, false, None, None, None)
                     .await
                     .unwrap(),
             )
@@ -8256,7 +8275,15 @@ mod tests {
         insert_reserved(&store, "untouched", "untouched-key", "fp").await;
         claimed(
             store
-                .begin_relaunch_named("restarted", uncaptured_basis(), false, false, None, None)
+                .begin_relaunch_named(
+                    "restarted",
+                    uncaptured_basis(),
+                    false,
+                    false,
+                    None,
+                    None,
+                    None,
+                )
                 .await
                 .unwrap(),
         );
@@ -8327,7 +8354,7 @@ mod tests {
         let restart = async || {
             claimed(
                 store
-                    .begin_relaunch_named(id, uncaptured_basis(), false, false, None, None)
+                    .begin_relaunch_named(id, uncaptured_basis(), false, false, None, None, None)
                     .await
                     .unwrap(),
             )
@@ -8417,17 +8444,11 @@ mod tests {
                 .unwrap()
         );
 
-        let stale = store
-            .adopt_later_launch(id, 1, 2, true, false)
-            .await
-            .unwrap();
+        let stale = store.adopt_later_launch(id, 1, 2, true).await.unwrap();
         assert_eq!(stale, None, "the row was not at launch 1");
         assert_eq!(store.session(id).await.unwrap().as_ref(), Some(&before));
 
-        let moved = store
-            .adopt_later_launch(id, 0, 2, true, false)
-            .await
-            .unwrap();
+        let moved = store.adopt_later_launch(id, 0, 2, true).await.unwrap();
         assert_eq!(
             moved,
             Some(StoredSession {
@@ -8460,11 +8481,83 @@ mod tests {
         };
         let restarted = claimed(
             store
-                .begin_relaunch_named(id, basis, false, false, None, None)
+                .begin_relaunch_named(id, basis, false, false, None, None, None)
                 .await
                 .unwrap(),
         );
         assert_eq!(restarted.direct_config_overrides, Some(pair("running", 0)));
+    }
+
+    /// An undo must recover the user's settings without reviving the
+    /// backup's proof that no host survived. That proof describes another run.
+    #[farhelm_testtrace::test]
+    async fn undo_with_a_later_host_clears_both_finality_marks() {
+        let (_dir, store) = fresh_store().await;
+        let id = "restored";
+        store
+            .insert_session(
+                StoredSession {
+                    outcome: LastOutcome::Error {
+                        detail: "earlier failure".into(),
+                    },
+                    terminal_address: "ABCDEFGH".into(),
+                    captured_conversation: Some("pi:c-1".into()),
+                    launch_boot_ended: true,
+                    failed_before_host: true,
+                    ..direct_launching_row(id)
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        let choices = DirectConfigOverrides {
+            model: Some("chosen".into()),
+            effort: Some("high".into()),
+            accepted_at: 0,
+        };
+        assert!(
+            store
+                .record_direct_config_overrides(id, 0, &choices)
+                .await
+                .unwrap()
+        );
+        let before = store.session(id).await.unwrap().unwrap();
+        assert!(before.failed_before_host && before.launch_boot_ended);
+        let basis = OfferBasis {
+            captured_conversation: before.captured_conversation.clone(),
+            capture_ownership_version: before.capture_ownership_version,
+        };
+        let mut claim = claimed(
+            store
+                .begin_relaunch_named(
+                    id,
+                    basis.clone(),
+                    false,
+                    true,
+                    None,
+                    Some(&before.launch),
+                    Some(1),
+                )
+                .await
+                .unwrap(),
+        );
+        assert_eq!(claim.generation, 2);
+        claim.prior.keep_later_host();
+        assert!(
+            store
+                .abort_relaunch(id, claim.generation, &claim.prior)
+                .await
+                .unwrap()
+        );
+        let row = store.session(id).await.unwrap().unwrap();
+        assert_eq!(row.outcome, LastOutcome::Launching);
+        assert!(
+            row.terminal_address.is_empty() && !row.failed_before_host && !row.launch_boot_ended
+        );
+        assert_eq!(row.launch, before.launch);
+        assert_eq!(row.captured_conversation, before.captured_conversation);
+        let next = claimed(store.begin_relaunch(id, basis, false).await.unwrap());
+        assert_eq!(next.direct_config_overrides, Some(choices));
     }
 
     /// Restart with's launch is stored with the generation that will run it,
@@ -8519,7 +8612,7 @@ mod tests {
         let open = async |launch: Option<&farhelm_proto::SessionLaunch>| {
             claimed(
                 store
-                    .begin_relaunch_named(id, uncaptured_basis(), false, false, None, launch)
+                    .begin_relaunch_named(id, uncaptured_basis(), false, false, None, launch, None)
                     .await
                     .expect("open a generation"),
             )
@@ -11629,6 +11722,7 @@ mod tests {
                 false,
                 Some(TerminalKind::AgentHost),
                 None,
+                None,
             )
             .await
             .unwrap()
@@ -11660,7 +11754,7 @@ mod tests {
         );
 
         let RelaunchDecision::Claimed(_) = store
-            .begin_relaunch_named("moving", basis(), false, false, None, None)
+            .begin_relaunch_named("moving", basis(), false, false, None, None, None)
             .await
             .unwrap()
         else {
@@ -18662,6 +18756,35 @@ mod tests {
         assert_eq!(relaunching.agent_kind(), stopped.agent_kind());
     }
 
+    /// Exhaustion of launch numbers must leave the running session intact.
+    /// Even a file the backup never saw can reserve the last number.
+    #[farhelm_testtrace::test]
+    async fn a_relaunch_generation_cannot_wrap_or_move_the_row_on_overflow() {
+        let (_dir, store) = fresh_store().await;
+        insert_running(&store, "s1").await;
+        let before = store.session("s1").await.unwrap().unwrap();
+        assert!(
+            store
+                .begin_relaunch_named(
+                    "s1",
+                    uncaptured_basis(),
+                    false,
+                    false,
+                    None,
+                    None,
+                    Some(i64::MAX)
+                )
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("no higher launch number")
+        );
+        let after = store.session("s1").await.unwrap().unwrap();
+        assert_eq!(before.generation, after.generation);
+        assert_eq!(before.outcome, after.outcome);
+        assert_eq!(before.terminal_address, after.terminal_address);
+    }
+
     /// A named restart without a replacement report cannot leave plain Restart aimed at the
     /// previous conversation. Withdrawal belongs to the generation transaction,
     /// while a proven pre-spawn abort must recover the exact old capture.
@@ -18688,6 +18811,7 @@ mod tests {
                     },
                     false,
                     true,
+                    None,
                     None,
                     None,
                 )

@@ -1333,6 +1333,142 @@ async fn restart_after_a_backup(restarts: usize, ended: bool, interrupted: bool)
     }
 }
 
+/// A failure left by an unrecorded launch must never become the new
+/// terminal's exit diagnosis. Check the live screen after another reload,
+/// where the supervisor reconstructs the run from disk alone.
+#[farhelm_testtrace::test]
+async fn a_terminal_restart_steps_past_a_later_status_file() {
+    let stack = Stack::new().await;
+    let state = stack.state.path();
+    let (sup, client) = stack.supervisor(host_seams()).await;
+    let (session, original) = history_session(&client, &sup, stack.work.path()).await;
+    drop(original);
+    let id = &session.id;
+    let launch = state.join("launch");
+    for (generation, suffix) in [
+        (1, "status"),
+        (2, "json"),
+        (3, "waypoint"),
+        (4, "codex-profile"),
+        (5, "status"),
+    ] {
+        std::fs::write(
+            launch.join(format!("{id}.{generation}.{suffix}")),
+            "earlier failure",
+        )
+        .unwrap();
+    }
+    client.restart_session(id, true).await.expect("restart");
+    let host = agent_host(&sup, id).await;
+    wait_for_screen(&host, RESUMED).await;
+    let socket = host.socket().to_path_buf();
+    let pid = host_process(&socket).unwrap();
+    assert_eq!(stored_row(state, id).await.generation, 6);
+    drop(host);
+    retire(state, sup, client).await;
+    let (sup, _client) = stack.supervisor(host_seams()).await;
+    let back = agent_host(&sup, id).await;
+    assert_eq!(back.socket(), socket);
+    wait_for_screen(&back, RESUMED).await;
+    assert_eq!(stored_row(state, id).await.outcome, LastOutcome::Running);
+    end_runtime(&back, pid).await;
+}
+
+/// A failed replacement must preserve the last surviving terminal, even
+/// when two restarts happened after the backup. The newer host initially
+/// prevents adoption of the older one, then dies before the retry. Restoring
+/// the backup's address on undo would make the remaining screen look obsolete.
+#[farhelm_testtrace::test]
+async fn undo_after_restore_keeps_the_surviving_later_terminal() {
+    let stack = Stack::new().await;
+    let state = stack.state.path();
+    let (sup, client) = stack.supervisor(host_seams()).await;
+    let (session, original) = history_session(&client, &sup, stack.work.path()).await;
+    let id = &session.id;
+    drop(original);
+    retire(state, sup, client).await;
+    let backup = farhelm_teststate::tempdir().unwrap();
+    back_up_database(state, backup.path());
+
+    let (sup, client) = stack.supervisor(host_seams()).await;
+    client
+        .restart_session(id, true)
+        .await
+        .expect("first restart");
+    let survivor = agent_host(&sup, id).await;
+    wait_for_screen(&survivor, RESUMED).await;
+    let socket = survivor.socket().to_path_buf();
+    let pid = host_process(&socket).unwrap();
+    drop(survivor);
+    retire(state, sup, client).await;
+
+    let (crash, fired) = crash_once_at(HostRestartStage::BeforeOldHostEnded);
+    let (sup, client) = stack.supervisor(crashing_seams(crash)).await;
+    client.restart_session(id, true).await.expect_err("crash");
+    assert!(fired.load(Ordering::SeqCst));
+    let newest = agent_host(&sup, id).await;
+    wait_for_screen(&newest, RESUMED).await;
+    let newest_pid = host_process(newest.socket()).unwrap();
+    drop(newest);
+    retire(state, sup, client).await;
+    restore_database(state, backup.path());
+    assert_eq!(stored_row(state, id).await.generation, 0);
+    assert!(record_path(state, id, 1).exists() && record_path(state, id, 2).exists());
+
+    let flag = stack.work.path().join("refuse");
+    let stopped = Stopped::stop(newest_pid);
+    let (sup, client) = stack
+        .supervisor(SupervisorSeams {
+            host_program: Some(failing_host_program(stack.work.path(), &flag, None)),
+            ..host_seams()
+        })
+        .await;
+    let placeholder = agent_host(&sup, id).await;
+    assert!(placeholder.is_placeholder());
+    assert!(placeholder.liveness().may_readopt());
+    // SAFETY: the stopped process is the second replacement host we started.
+    assert_eq!(unsafe { libc::kill(newest_pid as i32, libc::SIGKILL) }, 0);
+    drop(stopped);
+    wait_until_pid_gone(newest_pid, WAIT_SECS).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(WAIT_SECS);
+    while let Some(host) = sup.agent_host_for_test(id).await {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "retry still holds {:?}, survivor gone: {}",
+            host.liveness(),
+            process_is_gone(pid)
+        );
+        // sleep-ok: re-adoption removes the placeholder without a runtime status event.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!process_is_gone(pid));
+    std::fs::write(&flag, b"").unwrap();
+    let error = client
+        .restart_session(id, true)
+        .await
+        .expect_err("host refused");
+    assert!(format!("{error:#}").contains("terminal host"), "{error:#}");
+    let undone = stored_row(state, id).await;
+    assert_eq!(
+        undone.generation, 3,
+        "both later launches reserve their numbers"
+    );
+    assert_eq!(undone.outcome, LastOutcome::Launching);
+    assert!(
+        !record_path(state, id, 3).exists(),
+        "a definitive failure retired the replacement record"
+    );
+    assert!(undone.terminal_address.is_empty());
+    retire(state, sup, client).await;
+
+    let (sup, _client) = stack.supervisor(host_seams()).await;
+    let back = agent_host(&sup, id).await;
+    assert_eq!(back.socket(), socket);
+    crate::host_restarts::wait_until_caught_up(&back).await;
+    assert!(back.screen_tail(4096).contains(RESUMED));
+    end_runtime(&back, pid).await;
+}
+
 /// Require that a supervisor started on `restored` finds the agent the last
 /// Restart started, lists it as working, protects it like any working agent
 /// and restarts it when told to.
