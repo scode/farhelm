@@ -26,6 +26,7 @@ fn opt_in_column(kind: AgentKind) -> Option<&'static str> {
         | AgentKind::Omp
         | AgentKind::Muse
         | AgentKind::AntigravityAcp
+        | AgentKind::CodexDirect
         | AgentKind::Custom
         | AgentKind::Generic => None,
     }

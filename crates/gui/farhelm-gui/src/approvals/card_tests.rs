@@ -72,6 +72,7 @@ fn launch(host: &str) -> PendingApproval {
                     permission_flags: None,
                     wrapper_prefix: None,
                     container: None,
+                    guarded_reviewer: None,
                     workspace_trust: None,
                 },
                 start: vec!["claude".to_owned()],

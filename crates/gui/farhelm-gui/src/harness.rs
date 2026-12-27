@@ -29,6 +29,7 @@ pub(crate) const fn command_hint(harness: LaunchHarness) -> Option<&'static str>
              Passing --settings yourself can disable Restart, and hiding it in a wrapper can override your settings.",
         ),
         LaunchHarness::Codex
+        | LaunchHarness::CodexDirect
         | LaunchHarness::Antigravity
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Muse
@@ -61,7 +62,7 @@ pub(crate) fn custom_name(
 #[warn(clippy::wildcard_enum_match_arm)]
 pub(crate) const fn glyph(harness: LaunchHarness) -> HarnessGlyph {
     match harness {
-        LaunchHarness::Codex => HarnessGlyph::Codex,
+        LaunchHarness::Codex | LaunchHarness::CodexDirect => HarnessGlyph::Codex,
         LaunchHarness::Claude => HarnessGlyph::Claude,
         // The ACP variant is the same vendor's agent, so it draws the same mark; its experimental status is
         // shown in words, never by a different picture.
@@ -87,7 +88,7 @@ pub(crate) const fn kind_glyph(kind: AgentKind) -> HarnessGlyph {
     match kind {
         AgentKind::Claude => HarnessGlyph::Claude,
         AgentKind::Antigravity | AgentKind::AntigravityAcp => HarnessGlyph::Antigravity,
-        AgentKind::Codex => HarnessGlyph::Codex,
+        AgentKind::Codex | AgentKind::CodexDirect => HarnessGlyph::Codex,
         AgentKind::Goose => HarnessGlyph::Goose,
         AgentKind::Pi => HarnessGlyph::Pi,
         AgentKind::Omp => HarnessGlyph::Omp,
@@ -124,6 +125,7 @@ pub(crate) const fn name(harness: LaunchHarness) -> &'static str {
 pub(crate) const fn settings_button_id(harness: LaunchHarness) -> &'static str {
     match harness {
         LaunchHarness::Codex => "settings-section-codex",
+        LaunchHarness::CodexDirect => "settings-section-codex-direct",
         LaunchHarness::Claude => "settings-section-claude",
         LaunchHarness::Antigravity => "settings-section-antigravity",
         LaunchHarness::AntigravityAcp => "settings-section-antigravity-acp",
@@ -149,7 +151,7 @@ pub(crate) const fn settings_button_id(harness: LaunchHarness) -> &'static str {
 /// `status_line_yolo` in `crates/farhelm-supervisor/src/agent_kind/screen_reader.rs`, which the GUI cannot depend on:
 /// a reader added there and not here would have its evidence ignored by the row.
 ///
-/// A directly integrated agent (Antigravity (Farhelm)) has no status line, so it is `None` here, yet its evidence still
+/// A directly integrated agent has no status line, so it is `None` here, yet its evidence still
 /// counts: its protocol reports the switch, and [`crate::permission::observed_yolo`] reads that by the agent's stream
 /// kind rather than through this table.
 #[warn(clippy::wildcard_enum_match_arm)]
@@ -160,6 +162,7 @@ pub(crate) const fn screen_yolo_mode(harness: LaunchHarness) -> Option<&'static 
         LaunchHarness::Muse => Some("YOLO"),
         LaunchHarness::Cursor => Some("Run Everything"),
         LaunchHarness::Codex
+        | LaunchHarness::CodexDirect
         | LaunchHarness::Goose
         | LaunchHarness::Pi
         | LaunchHarness::Omp

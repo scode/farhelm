@@ -532,6 +532,7 @@ fn wrapped_agent_launch(conversation: Option<&str>) -> SessionLaunch {
             permission_flags: None,
             wrapper_prefix: Some(wrapper.clone()),
             container: None,
+            guarded_reviewer: None,
             workspace_trust: None,
         },
         start: match conversation {

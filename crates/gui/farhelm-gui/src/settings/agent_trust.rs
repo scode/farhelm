@@ -119,7 +119,8 @@ impl TrustAgent {
         }
     }
 
-    /// Which pages have a workspace trust switch. Settings has a page for every agent even if it has no trust control.
+    /// Which Settings page owns each trust switch. Codex (Farhelm) shares terminal Codex's switch (R-8WHZV)
+    /// so mapping both here would also give the direct launch a terminal hint in [`Self::asking`].
     #[warn(clippy::wildcard_enum_match_arm)]
     pub(super) const fn for_harness(harness: LaunchHarness) -> Option<Self> {
         match harness {
@@ -129,6 +130,7 @@ impl TrustAgent {
             LaunchHarness::Pi => Some(Self::Pi),
             LaunchHarness::Antigravity => Some(Self::Antigravity),
             LaunchHarness::AntigravityAcp
+            | LaunchHarness::CodexDirect
             | LaunchHarness::Cursor
             | LaunchHarness::Goose
             | LaunchHarness::Omp

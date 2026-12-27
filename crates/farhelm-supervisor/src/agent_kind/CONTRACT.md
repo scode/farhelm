@@ -84,18 +84,19 @@ run. The map of where each per-harness answer lives is the module docs of
 
 - R-V7NRR: At spawn `{farhelm_args}` follows the declared harness and phase. Only Claude checks for literal `--settings`
   or `--settings=…` before `--` past any agent wrapper to skip hooks (R-ESR6G). No YOLO, agent type or resume inference.
-  Only the agent gets reporter settings after scrubbing.
-- R-B4ZCE: At spawn the supervisor fills `{cwd}` and the Codex trust markers in any launch that contains them, command
-  launches included.
+  Only the agent gets reporter settings after scrubbing. Direct agents have no `{farhelm_args}`.
+- R-B4ZCE: At spawn fill `{cwd}` and Codex trust markers in all launches, commands included. Codex (Farhelm) gets a
+  trusted `-c` override only when trust is on. Off adds no override. Codex itself can save a missing trust choice
+  (R-ZED3J).
 - R-9YE65: Antigravity's `{antigravity:trusted-cwd}` is filled only in a structured Antigravity launch's trust option
   and stays literal in a command launch.
-- R-ZW5KV: Codex's `{farhelm_args}` always starts with `--no-daemon`, even when its hook is disabled or skipped.
-- R-46AQ9: Codex's `{farhelm_args}` carries its hooks, a structured launch's effort, trust and Guarded overrides and the
-  custom endpoint a recipe or SSH host selects in a per-launch profile the shim writes before exec, only when non-empty;
-  argv holds only `--no-daemon`, `--dangerously-bypass-hook-trust`, `--enable hooks` and `--profile <name>`.
-- R-FMHBT: Every spawn re-expands the stored `{farhelm_args}`, so an existing Codex agent session or declared-Codex
-  command session (not legacy sessions, R-89EZQ; see R-RA9ED) gains `--no-daemon` at its next start, restart or resume;
-  a running process keeps its old command.
+- R-ZW5KV: Terminal Codex's `{farhelm_args}` always starts with `--no-daemon`. Codex (Farhelm) gets the flag in its
+  argv.
+- R-46AQ9: Terminal Codex's `{farhelm_args}` carries hooks, a structured launch's effort, trust and Guarded overrides
+  and the custom endpoint a recipe or SSH host selects in a per-launch profile the shim writes before exec, only when
+  non-empty; argv holds only `--no-daemon`, `--dangerously-bypass-hook-trust`, `--enable hooks` and `--profile <name>`.
+- R-FMHBT: Terminal Codex gains `--no-daemon` when Start, Restart or Resume next expands `{farhelm_args}` (R-RA9ED).
+  Running processes keep their command.
 - R-Y307A: A Goose resume carries no reporter argument, because Goose persists its reporter in the conversation;
   `FARHELM_GOOSE_REPORTER_ENABLED` switches that reporter through the environment, R-SRHNS's one named exception.
 - R-1555T: A custom agent uses the generic screen reader and gets no injected arguments or hook assets.
@@ -140,7 +141,8 @@ run. The map of where each per-harness answer lives is the module docs of
 
 On start and resume, skip hooks for a visible `--settings` in a declared Claude command or stored Claude agent launch
 (R-ESR6G). Only agent launches exclude `wrapper_prefix_words` (R-85Y2P). Even harnesses sharing a generic kind can need
-distinct arguments (OpenCode). The shim scrubs inherited reporter variables before applying `LaunchSpec.env`.
+distinct arguments (OpenCode). The shim scrubs inherited reporter variables before applying `LaunchSpec.env`. Direct
+agents, including Codex (Farhelm), have no hook arguments to expand.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::farhelm_args_expand_at_the_placeholder_per_kind_phase_and_setting,
@@ -148,19 +150,17 @@ test:crates/farhelm-supervisor/src/launch.rs::preparation_scrubs_inherited_autho
 
 ### R-B4ZCE: `{cwd}` and the Codex trust markers
 
-The Codex trust markers are `{codex:trusted-cwd}` and `{codex:untrusted-cwd}`. They predate launch kinds and are filled
-in any launch that contains one, a command launch included.
+Fill `{codex:trusted-cwd}` and `{codex:untrusted-cwd}` for the final host directory even in copied commands. In terminal
+Codex a stored `-c` marker outranks and matches the composed profile's trust (R-46AQ9).
 
-Why: a command copied from a composed Codex launch keeps working.
-
-A composed Codex launch also gets its selected trust in its per-launch profile (R-46AQ9), for the same directory
-resolved the same way on the target host; where its stored command still carries a marker, that marker's `-c` argument
-outranks the profile and holds the same value.
+Codex (Farhelm) gets only `-c` with the trusted marker when on, no override when off. Farhelm never edits saved trust.
+Codex itself can save a missing choice before the first message in a writable thread with an explicit directory.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::cwd_fills_every_matching_slot_and_only_whole_elements,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_overrides_come_from_the_stored_selection_alone,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_project_trust_uses_the_final_cwd_as_one_config_argument,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::codex_direct_trust_uses_only_the_launch_directory,
 review
 
 ### R-9YE65: Antigravity's trust marker
@@ -173,25 +173,19 @@ test:crates/farhelm-supervisor/src/agent_kind/mod.rs::antigravity_trust_encodes_
 
 ### R-ZW5KV: `--no-daemon` leads every Codex `{farhelm_args}`
 
-Beyond R-07Q6M (Codex gets `--no-daemon` even with hooks off): the flag leads Codex's `{farhelm_args}` in every case,
-including when its hook is disabled or skipped.
-
-Why: a shared server keeps the environment of the client that started it, possibly another session's
-`FARHELM_SESSION_ID` and `FARHELM_SESSION_TOKEN`, and its commands, hooks, MCP servers and helpers belong to that server
-rather than to each attaching terminal client, which breaks Farhelm's session attribution and stop boundary. The flag is
-passed explicitly because the hook flags keep Codex off the shared server only as a side effect, which does not hold
-with hooks off and which a future Codex could change.
+Even with hooks off or skipped (R-07Q6M), pass the flag explicitly. The helm puts it before `app-server` for Codex
+(Farhelm). Hook flags only incidentally prevent sharing. A shared server owns commands, hooks, MCP servers and helpers
+and keeps its first client's environment, possibly another session's `FARHELM_SESSION_ID` and `FARHELM_SESSION_TOKEN`.
+That breaks attribution and Stop.
 
 enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_no_daemon_preserves_the_hook_decision
 
 ### R-46AQ9: Codex's per-launch profile
 
-Beyond R-T7RS3 (the profile's lifecycle): the settings go into a profile because Codex deprecated its `-c` overrides.
-The integration returns them as a generic `LaunchSpec.profile` payload the shim writes knowing nothing of Codex. The
-effort, trust and Guarded overrides are always the stored selection's: no command is read for them, a structured
-launch's included (R-V7NRR). Settings an earlier helm left on a launch's command line outrank the profile and match it,
-bar the reviewer that older Guarded flags lack (R-ANTM3). The profile's name carries the session and generation, so a
-Restart never reuses its predecessor's path.
+Only terminal Codex gets a profile (R-T7RS3), since Codex deprecated `-c`. The shim writes a generic
+`LaunchSpec.profile`. Effort, trust and Guarded come solely from the stored selection (R-V7NRR). Older helm flags
+outrank and match the profile except for the missing Guarded reviewer (R-ANTM3). Naming it by session and generation
+keeps Restart paths unique.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_profile_carries_each_override_only_when_present,
@@ -201,7 +195,8 @@ test:crates/farhelm-supervisor/src/service/core.rs::farhelm_args_expand_at_the_p
 
 ### R-FMHBT: Existing sessions gain the flag at their next spawn
 
-This covers an agent session and a command session that declared Codex, not a legacy session (R-89EZQ).
+This covers terminal Codex agent sessions and command sessions that declared Codex. Legacy sessions (R-89EZQ) and Codex
+(Farhelm) have no such placeholder.
 
 enforced_by: review
 

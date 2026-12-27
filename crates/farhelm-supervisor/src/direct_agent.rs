@@ -65,13 +65,13 @@ pub fn takes_prompt_mid_turn_for_test(kind: AgentKind) -> bool {
 
     match direct_driver(kind) {
         Some(DirectDriver::AntigravityAcp) => ANTIGRAVITY_ACP.takes_prompt_mid_turn(),
-        None => false,
+        Some(DirectDriver::CodexDirect) | None => false,
     }
 }
 
 /// A driver with nothing sent yet for a session of `kind`, and the
-/// protocol name its checkpoints record; `None` for a kind that runs in a
-/// terminal.
+/// protocol name its checkpoints record. Terminal agents and integrations
+/// with no driver yet return `None`.
 ///
 /// `run_tag` sets this run's tool call IDs apart from every other run's
 /// (`acp::AcpState::run_tag`, R-5B6V2): [`fresh_run_tag`] for a real run,
@@ -82,6 +82,7 @@ pub(crate) fn new_driver(
     run_tag: u64,
 ) -> Option<(Box<dyn DirectAgentDriver>, &'static str)> {
     match direct_driver(kind)? {
+        DirectDriver::CodexDirect => None,
         DirectDriver::AntigravityAcp => Some((
             Box::new(acp::AcpDriver::new(&ANTIGRAVITY_ACP, run_tag)),
             PROTOCOL_ACP,
@@ -134,6 +135,9 @@ pub(crate) fn restore_driver(
         )));
     };
     match driver {
+        DirectDriver::CodexDirect => Err(Unreadable::Bound(
+            "This supervisor cannot run Codex (Farhelm) yet.".into(),
+        )),
         DirectDriver::AntigravityAcp => {
             if protocol != PROTOCOL_ACP {
                 return Err(Unreadable::Bound(format!(
@@ -200,8 +204,8 @@ pub(crate) fn driver_state_fits_format(
 
 /// The initial checkpoint a direct agent's host is spawned with: the
 /// launch plan, and for a Restart the transcript and prompt record. Every agent
-/// host starts with one (`runtime`'s module docs, "Adoption"). `None` for a
-/// kind that runs in a terminal. `run_tag` is the run's ([`new_driver`]).
+/// host starts with one (`runtime`'s module docs, "Adoption"). `None` when
+/// [`new_driver`] has no driver for this kind. `run_tag` is the run's.
 pub(crate) fn initial_checkpoint(
     kind: AgentKind,
     plan: LaunchPlan,

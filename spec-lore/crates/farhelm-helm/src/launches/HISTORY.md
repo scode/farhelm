@@ -23,6 +23,12 @@ nothing here is a current rule.
 
 ## Launch compilation
 
+- 2026-12-27 (R-HZQNR, R-Q3STY, R-ZH1FF): The app server takes the trust override directly, so the terminal profile
+  change in protocol 106 does not apply to Codex (Farhelm). With no override, starting a writable thread with an
+  explicit cwd saved a previously unset trust choice in isolated homes on Codex 0.177.4 through 0.180.0. The maintainer
+  accepted that behavior in the direct-agent-codex plan. Forcing an untrusted override would also suppress project
+  instructions in folders the user already trusted.
+
 - undated (R-1BHCK, R-1HHAJ, R-4HZX0, R-BW4QS, R-QVD9Y, R-DN4FH, R-EQPCN, R-JB7V7, R-KAHKF, R-RW6WD, R-S3SEB, R-S701A,
   R-Y5W0R, R-YC8TH, R-YPZ4N, R-Z7D9B): helm schema 36 dropped the `profiles` catalog and its remembered default with no
   conversion; helm schema 37 converted every cached session for launch kinds; source: I0512.1.

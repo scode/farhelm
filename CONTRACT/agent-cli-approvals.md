@@ -672,7 +672,8 @@ test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::a_command_launch_card_
 
 A trusted launch card names the agent's Settings switch and automatic trust in a session's own sandbox or container. A
 trusted Restart card says the choice was saved with the session's launch. Both say repository hooks, settings and
-commands can run without asking.
+commands can run without asking. Both Codex agents use the Codex switch. Its off position means Farhelm supplies no
+trust override. For Codex (Farhelm), Codex itself can save trust (R-ZED3J).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::launch_and_restart_cards_explain_stored_workspace_trust

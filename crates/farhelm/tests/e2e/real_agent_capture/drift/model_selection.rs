@@ -16,7 +16,7 @@ fn uses_openrouter(harness: LaunchHarness) -> bool {
     match harness {
         Goose | Pi | Omp => true,
         Claude | Codex | Antigravity | Muse | Cursor | OpenCode | GrokBuild | Grok | Bash | Zsh
-        | Custom | AntigravityAcp => false,
+        | Custom | AntigravityAcp | CodexDirect => false,
     }
 }
 
@@ -85,6 +85,7 @@ async fn check_launch(
         model: model.map(str::to_owned),
         effort: None,
         permissions: None,
+        guarded_reviewer: None,
         permission_flags: None,
         wrapper_prefix: None,
         container: None,
@@ -160,7 +161,7 @@ fn model_cols(harness: LaunchHarness) -> u16 {
     match harness {
         Muse => MUSE_MODEL_COLS,
         Claude | Codex | Antigravity | Cursor | OpenCode | Goose | Pi | Omp | GrokBuild | Grok
-        | Bash | Zsh | Custom | AntigravityAcp => COLS,
+        | Bash | Zsh | Custom | AntigravityAcp | CodexDirect => COLS,
     }
 }
 
@@ -232,7 +233,7 @@ fn screen_proves_model(harness: LaunchHarness, screen: &str, expected: Option<&s
                 })
                 .is_some_and(|model| display_matches(model, id))
         }),
-        Cursor | GrokBuild | Grok | Bash | Zsh | Custom | AntigravityAcp => false,
+        Cursor | GrokBuild | Grok | Bash | Zsh | Custom | AntigravityAcp | CodexDirect => false,
     })
 }
 

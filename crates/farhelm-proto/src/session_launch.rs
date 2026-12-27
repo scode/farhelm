@@ -465,7 +465,8 @@ impl SessionLaunch {
     pub fn integration_display_name(&self) -> Option<&'static str> {
         match self.compatibility() {
             LaunchCompatibility::OldGrok => Some(LaunchHarness::Grok.display_name()),
-            LaunchCompatibility::Ordinary
+            LaunchCompatibility::Unavailable
+            | LaunchCompatibility::Ordinary
             | LaunchCompatibility::Retired
             | LaunchCompatibility::UnifiedGrok => self.agent_kind().display_name(),
         }
@@ -477,6 +478,7 @@ impl SessionLaunch {
     #[warn(clippy::wildcard_enum_match_arm)]
     pub fn require_start_supported(&self) -> Result<(), String> {
         match self.compatibility() {
+            LaunchCompatibility::Unavailable => LaunchHarness::CodexDirect.require_offered(),
             LaunchCompatibility::OldGrok => LaunchHarness::Grok.require_offered(),
             LaunchCompatibility::Ordinary
             | LaunchCompatibility::Retired
@@ -491,6 +493,9 @@ impl SessionLaunch {
     #[warn(clippy::wildcard_enum_match_arm)]
     pub fn restart_compatibility_refusal(&self) -> Option<&'static str> {
         match self.compatibility() {
+            LaunchCompatibility::Unavailable => {
+                Some("Restart unavailable. Choose a different agent type.")
+            }
             LaunchCompatibility::OldGrok if !self.has_resume() => {
                 Some("Restart unavailable. This session has no stored resume command.")
             }
@@ -507,7 +512,8 @@ impl SessionLaunch {
     pub fn reports_before_records(&self) -> bool {
         match self.compatibility() {
             LaunchCompatibility::UnifiedGrok => true,
-            LaunchCompatibility::Ordinary
+            LaunchCompatibility::Unavailable
+            | LaunchCompatibility::Ordinary
             | LaunchCompatibility::Retired
             | LaunchCompatibility::OldGrok => false,
         }
@@ -653,7 +659,7 @@ impl SessionLaunch {
     /// before composing a new launch. Running that check here would also reject
     /// a launch an older helm already composed, including the original request
     /// a checkout reservation needs for replay. The supervisor separately refuses
-    /// to start old Grok.
+    /// to start old Grok and agents whose wire identity is reserved before launch support ships.
     pub fn validate_new(&self) -> Result<(), String> {
         match self {
             SessionLaunch::Agent {
@@ -680,6 +686,7 @@ impl SessionLaunch {
                 } else if selection.custom_agent.is_some() || custom_reporting.is_some() {
                     return Err("custom agent: these fields need the custom agent type".into());
                 }
+                selection.validate_guarded_reviewer()?;
                 crate::check_permission_flags(
                     selection.permissions,
                     selection.permission_flags.as_deref(),
@@ -688,9 +695,18 @@ impl SessionLaunch {
                     container.validate()?;
                 }
                 if self.resumable_without_cli_template() {
-                    // A directly integrated agent's argv carries none of
-                    // Farhelm's markers: there is no hook expansion to place
-                    // and no CLI resume to fill.
+                    // Direct agents take permissions over their protocol. A caller must not override them
+                    // with Custom flags, even if the flags and the permission agree with each other.
+                    if let Some(permission) = selection.permissions
+                        && !selection.harness.offers_permission(permission)
+                    {
+                        return Err(format!(
+                            "{} does not support {} permissions",
+                            selection.harness.display_name(),
+                            permission.wire_word()
+                        ));
+                    }
+                    // Trust arguments may name the working directory, but there is no hook expansion or CLI resume.
                     check_argv("the agent launch's start command", start)?;
                     refuse_present(
                         "the agent launch's start command",
@@ -1252,6 +1268,7 @@ mod tests {
         );
         let selection = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::Claude,
             model: None,
@@ -1308,6 +1325,7 @@ mod tests {
             custom_reporting: None,
             selection: LaunchSelection {
                 custom_agent: None,
+                guarded_reviewer: None,
                 permission_flags: None,
                 harness: LaunchHarness::Claude,
                 model: None,
@@ -1396,6 +1414,7 @@ mod tests {
     fn pre_launch_kind_rows_convert_by_shape() {
         let selection = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::Claude,
             model: None,
@@ -1696,6 +1715,7 @@ mod tests {
     fn selection_for_muse() -> LaunchSelection {
         LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::Muse,
             model: None,
@@ -1852,7 +1872,7 @@ mod tests {
             agent: Some(LaunchHarness::Custom),
             resume: None,
         };
-        for reserved in ["antigravity-acp", "grok-build"] {
+        for reserved in ["antigravity-acp", "codex-direct", "grok-build"] {
             assert!(
                 crate::custom_agents::validate_id(reserved).is_err(),
                 "premise: the word is reserved for catalog writes"
@@ -1869,7 +1889,102 @@ mod tests {
         assert!(command("Not-An-Id").validate_stored().is_err());
     }
 
-    /// Spec: a command launch cannot declare Antigravity (Farhelm) as its agent type, in the
+    /// Keep the compiled command fixed so the tests isolate admission of the structured choices.
+    fn direct_codex_launch(selection: LaunchSelection) -> SessionLaunch {
+        SessionLaunch::Agent {
+            selection,
+            start: vec![
+                "codex".into(),
+                "--no-daemon".into(),
+                "app-server".into(),
+                "--listen".into(),
+                "stdio://".into(),
+            ],
+            resume: None,
+            custom_reporting: None,
+        }
+    }
+
+    /// The terminal launch is part of existing create fingerprints. Its exact bytes must keep decoding
+    /// as terminal Codex, even though the direct launch borrows its models and folder-trust switch.
+    #[test]
+    fn codex_direct_has_a_separate_unoffered_identity() {
+        let terminal = r#"{"harness":"codex","model":null,"effort":null,"permissions":"guarded"}"#;
+        let selection: LaunchSelection = serde_json::from_str(terminal).unwrap();
+        assert_eq!(selection.harness.agent_kind(), AgentKind::Codex);
+        assert_eq!(selection.guarded_reviewer, None);
+        assert_eq!(serde_json::to_string(&selection).unwrap(), terminal);
+        assert_eq!(AgentKind::Codex.validate_codex_endpoint(true), Ok(()));
+
+        let direct = LaunchHarness::CodexDirect;
+        assert!(direct.require_offered().is_err());
+        assert!(!LaunchHarness::BUILT_INS.contains(&direct));
+        assert!(direct.offers_workspace_trust());
+        assert!(direct.guarded_flags().is_empty());
+        assert_eq!(direct.agent_kind(), AgentKind::CodexDirect);
+        assert_eq!(direct.display_name(), "Codex (Farhelm)");
+        assert_eq!(direct.agent_kind().validate_codex_endpoint(false), Ok(()));
+        assert!(direct.agent_kind().validate_codex_endpoint(true).is_err());
+        let direct_json = terminal.replace("codex", "codex-direct");
+        let direct_selection: LaunchSelection = serde_json::from_str(&direct_json).unwrap();
+        assert_eq!(direct_selection.harness, direct);
+        assert_eq!(
+            serde_json::to_string(&direct_selection).unwrap(),
+            direct_json
+        );
+        let launch = direct_codex_launch(direct_selection);
+        assert_eq!(launch.validate_new(), Ok(()));
+        assert_eq!(launch.require_start_supported(), direct.require_offered());
+        assert!(launch.restart_compatibility_refusal().is_some());
+    }
+
+    /// A reviewer cannot follow a switch to another agent. A forged selection must fail admission
+    /// instead of accepting human review and silently letting Codex decide.
+    #[test]
+    fn guarded_reviewer_is_specific_to_direct_codex() {
+        use crate::GuardedReviewer;
+        let mut selection = LaunchSelection {
+            harness: LaunchHarness::CodexDirect,
+            permissions: Some(LaunchPermission::Guarded),
+            ..selection_for_muse()
+        };
+        let validate =
+            |selection: &LaunchSelection| direct_codex_launch(selection.clone()).validate_new();
+        for (reviewer, word) in [
+            (GuardedReviewer::AutoReview, "auto_review"),
+            (GuardedReviewer::User, "user"),
+        ] {
+            selection.guarded_reviewer = Some(reviewer);
+            let json = serde_json::to_value(&selection).unwrap();
+            assert_eq!(json["guarded_reviewer"], word);
+            assert_eq!(
+                serde_json::from_value::<LaunchSelection>(json).unwrap(),
+                selection
+            );
+        }
+        selection.guarded_reviewer = Some(GuardedReviewer::User);
+        assert!(validate(&selection).unwrap_err().contains("Human review"));
+        selection.guarded_reviewer = Some(GuardedReviewer::AutoReview);
+        assert_eq!(validate(&selection), Ok(()));
+        let (mut terminal, _) = crate::launcher::reconcile_harness_selection(
+            selection.clone(),
+            None,
+            LaunchHarness::Codex,
+            &[],
+        );
+        assert_eq!(terminal.guarded_reviewer, None);
+        terminal.guarded_reviewer = selection.guarded_reviewer;
+        assert!(terminal.validate_guarded_reviewer().is_err());
+        selection.permissions = Some(LaunchPermission::Yolo);
+        assert!(validate(&selection).is_err());
+        selection.guarded_reviewer = None;
+        assert_eq!(validate(&selection), Ok(()));
+        selection.permissions = Some(LaunchPermission::Custom);
+        selection.permission_flags = Some(vec!["--approve-for-me".into()]);
+        assert!(validate(&selection).unwrap_err().contains("custom"));
+    }
+
+    /// Spec: a command launch cannot declare a direct integration as its agent type, in the
     /// launcher, the agent CLI and the supervisor alike, because all three call
     /// [`CommandLaunch::validate`].
     ///
@@ -1878,21 +1993,22 @@ mod tests {
     /// arbitrary command line.
     #[test]
     fn command_launches_refuse_direct_agents() {
-        let error = command(
-            "agy acp {farhelm_args}",
-            Some(LaunchHarness::AntigravityAcp),
-            None,
-        )
-        .validate_new()
-        .unwrap_err();
-        assert!(
-            error.contains("Antigravity (Farhelm) cannot be declared on a command launch"),
-            "{error}"
-        );
-        assert!(
-            error.contains("as an agent launch (the launcher's Agent tab)"),
-            "{error}"
-        );
+        for harness in [LaunchHarness::AntigravityAcp, LaunchHarness::CodexDirect] {
+            let error = command("program {farhelm_args}", Some(harness), None)
+                .validate_new()
+                .unwrap_err();
+            assert!(
+                error.contains(&format!(
+                    "{} cannot be declared on a command launch",
+                    harness.display_name()
+                )),
+                "{error}"
+            );
+            assert!(
+                error.contains("as an agent launch (the launcher's Agent tab)"),
+                "{error}"
+            );
+        }
     }
 
     /// Spec: existing launches decode and re-encode to exactly the bytes they were stored

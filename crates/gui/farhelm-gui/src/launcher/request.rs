@@ -602,6 +602,7 @@ impl LaunchDraft {
             effort: agent.effort_value(),
             permissions,
             permission_flags,
+            guarded_reviewer: None,
             workspace_trust: None,
             wrapper_prefix,
             container: agent.container.clone(),
@@ -1068,6 +1069,7 @@ pub(super) const fn conversation_name(harness: LaunchHarness) -> &'static str {
         LaunchHarness::Goose | LaunchHarness::OpenCode => "session ID",
         LaunchHarness::Claude
         | LaunchHarness::Codex
+        | LaunchHarness::CodexDirect
         | LaunchHarness::Muse
         | LaunchHarness::Antigravity
         | LaunchHarness::AntigravityAcp

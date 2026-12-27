@@ -28,6 +28,7 @@ impl HookAgent {
             AgentKind::Claude
             | AgentKind::AntigravityAcp
             | AgentKind::Codex
+            | AgentKind::CodexDirect
             | AgentKind::Goose
             | AgentKind::Pi
             | AgentKind::Omp

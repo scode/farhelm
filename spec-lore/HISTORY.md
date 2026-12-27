@@ -9,6 +9,12 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-27 (R-ZED3J, R-3WWNF, R-HMFAM, R-JQ5EK, R-04E0J) The maintainer chose to let Codex (Farhelm) use the
+  destination's existing sign-in. The app-server guide allows continued use by local or open-source apps but leaves the
+  case of a new local app unclear. With the trust switch off, the maintainer chose to let Codex save trust for a project
+  with no recorded choice. Forcing an untrusted override would also suppress settings in projects the user already
+  trusts. Source: the two answers in plan `direct-agent-codex`.
+
 - 2026-12-26 (R-4B1FS, R-CH7N8) A missing conversation can cost a session its Resume offer even after the file returns.
   The maintainer chose to apply the ordinary replacement question and Skip rules to the next press. The first refusal
   gives no permission to start over. See `repeated-restart-replace-deletes-refused-session.md` in #6855.

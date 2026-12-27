@@ -27,6 +27,7 @@ fn selection(harness: LaunchHarness, permissions: Option<LaunchPermission>) -> L
         effort: None,
         permissions,
         permission_flags: None,
+        guarded_reviewer: None,
         workspace_trust: None,
         wrapper_prefix: None,
         container: None,

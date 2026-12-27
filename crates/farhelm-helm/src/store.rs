@@ -13161,6 +13161,7 @@ mod tests {
         let mut entry = session("repo-first", 100);
         entry.launch = crate::launches::test_agent_launch(LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: farhelm_proto::LaunchHarness::Codex,
             model: None,
@@ -13307,6 +13308,7 @@ mod tests {
     fn environment_history_selection() -> LaunchSelection {
         LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: farhelm_proto::LaunchHarness::Codex,
             model: Some("gpt-6-astra".into()),
@@ -14948,6 +14950,7 @@ mod tests {
             creation_seq: Some(7),
             launch: crate::launches::test_agent_launch(LaunchSelection {
                 custom_agent: None,
+                guarded_reviewer: None,
                 permission_flags: None,
                 harness: farhelm_proto::LaunchHarness::Codex,
                 model: Some("gpt-6-astra".to_string()),
@@ -15068,6 +15071,7 @@ mod tests {
     ) -> LaunchSelection {
         LaunchSelection {
             custom_agent: custom_agent.map(str::to_owned),
+            guarded_reviewer: None,
             permission_flags: None,
             harness,
             model: None,
@@ -15328,6 +15332,7 @@ mod tests {
             creation_seq: Some(seq),
             launch: crate::launches::test_agent_launch(LaunchSelection {
                 custom_agent: None,
+                guarded_reviewer: None,
                 permission_flags: None,
                 harness: farhelm_proto::LaunchHarness::Codex,
                 model: None,
@@ -15551,6 +15556,7 @@ mod tests {
             model: None,
             effort: None,
             permissions: Some(farhelm_proto::LaunchPermission::Custom),
+            guarded_reviewer: None,
             permission_flags: Some(vec!["--mode".into(), "ask me".into()]),
             wrapper_prefix: None,
             container: None,
@@ -15596,6 +15602,7 @@ mod tests {
         };
         let submitted = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: farhelm_proto::LaunchHarness::Codex,
             model: None,
@@ -15654,6 +15661,7 @@ mod tests {
                 creation_seq: Some(index as u64 + 3),
                 launch: crate::launches::test_agent_launch(LaunchSelection {
                     custom_agent: None,
+                    guarded_reviewer: None,
                     permission_flags: None,
                     harness: farhelm_proto::LaunchHarness::Goose,
                     model: Some("z-ai/glm-5.3".into()),
@@ -15951,6 +15959,7 @@ mod tests {
                 creation_seq: Some(seq),
                 launch: crate::launches::test_agent_launch(LaunchSelection {
                     custom_agent: None,
+                    guarded_reviewer: None,
                     permission_flags: None,
                     harness,
                     model: None,
@@ -16167,6 +16176,7 @@ mod tests {
         let host = host_with_identity(&store, "aliases.example", "identity-a").await;
         let selection = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: farhelm_proto::LaunchHarness::Codex,
             model: None,
@@ -16510,6 +16520,7 @@ mod tests {
             creation_seq: Some(1),
             launch: crate::launches::test_agent_launch(LaunchSelection {
                 custom_agent: None,
+                guarded_reviewer: None,
                 permission_flags: None,
                 harness: farhelm_proto::LaunchHarness::Codex,
                 model: None,
@@ -16589,6 +16600,7 @@ mod tests {
             creation_seq: Some(1),
             launch: crate::launches::test_agent_launch(LaunchSelection {
                 custom_agent: None,
+                guarded_reviewer: None,
                 permission_flags: None,
                 harness: farhelm_proto::LaunchHarness::Codex,
                 model: None,
@@ -16738,6 +16750,7 @@ mod tests {
             creation_seq: Some(1),
             launch: crate::launches::test_agent_launch(LaunchSelection {
                 custom_agent: None,
+                guarded_reviewer: None,
                 permission_flags: None,
                 harness: farhelm_proto::LaunchHarness::Codex,
                 model: None,
@@ -16819,6 +16832,7 @@ mod tests {
         let host = host_with_identity(&store, "eviction.example", "identity-a").await;
         let selection = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: farhelm_proto::LaunchHarness::Claude,
             model: None,
@@ -16887,6 +16901,7 @@ mod tests {
             creation_seq: Some(sequence),
             launch: crate::launches::test_agent_launch(LaunchSelection {
                 custom_agent: None,
+                guarded_reviewer: None,
                 permission_flags: None,
                 harness: farhelm_proto::LaunchHarness::Codex,
                 model: None,
@@ -17202,6 +17217,7 @@ mod tests {
         let host = host_with_identity(&store, "reopen.example", "identity-a").await;
         let selection = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: farhelm_proto::LaunchHarness::Muse,
             model: None,
@@ -17408,6 +17424,7 @@ mod tests {
         let host = host_with_identity(&store, "dual-frontier.example", "identity-a").await;
         let selection = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: farhelm_proto::LaunchHarness::Codex,
             model: None,
@@ -17546,6 +17563,7 @@ mod tests {
         let host = host_with_identity(&store, "rollback.example", "identity-a").await;
         let selection = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: farhelm_proto::LaunchHarness::Codex,
             model: None,
@@ -17614,6 +17632,7 @@ mod tests {
         let host = host_with_identity(&store, "adopt-history.example", "identity-a").await;
         let selection = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: farhelm_proto::LaunchHarness::Claude,
             model: None,
@@ -24827,6 +24846,7 @@ mod tests {
             creation_seq: Some(2),
             launch: crate::launches::test_agent_launch(LaunchSelection {
                 custom_agent: None,
+                guarded_reviewer: None,
                 permission_flags: None,
                 harness: farhelm_proto::LaunchHarness::Codex,
                 model: None,

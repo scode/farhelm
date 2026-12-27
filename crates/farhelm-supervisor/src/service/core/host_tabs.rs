@@ -2372,6 +2372,7 @@ mod tests {
         // a shell from an agent.
         let launch = |harness| SessionLaunch::Agent {
             selection: LaunchSelection {
+                guarded_reviewer: None,
                 harness,
                 custom_agent: None,
                 model: None,

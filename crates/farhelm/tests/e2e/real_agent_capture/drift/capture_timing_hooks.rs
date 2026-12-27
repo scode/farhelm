@@ -171,7 +171,7 @@ fn checks(harness: LaunchHarness) -> HarnessChecks {
             ..none
         },
         Antigravity | Muse | Grok | Pi | Cursor | OpenCode | Bash | Zsh | Custom
-        | AntigravityAcp => none,
+        | AntigravityAcp | CodexDirect => none,
     }
 }
 
@@ -182,7 +182,7 @@ fn identity_is_resume_selector(kind: AgentKind) -> bool {
     match kind {
         Grok => true,
         Claude | Codex | Goose | Pi | Omp | Antigravity | Muse | Custom | AntigravityAcp
-        | Generic => false,
+        | CodexDirect | Generic => false,
     }
 }
 
@@ -253,7 +253,8 @@ fn turn_reports(harness: LaunchHarness) -> &'static [&'static str] {
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
         | LaunchHarness::Custom
-        | LaunchHarness::AntigravityAcp => &[],
+        | LaunchHarness::AntigravityAcp
+        | LaunchHarness::CodexDirect => &[],
     }
 }
 

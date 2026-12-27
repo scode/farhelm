@@ -49,3 +49,7 @@ retired: R-EDHH3
   tested. The 2026-12-08 entry said that only the stored dismissal shows; that holds for a choice made in Settings. The
   maintainer's principle that a control may show its own pending choice covers the band's button; source: triage outcome
   `unsaved-setting-rules-disagree.md`.
+- 2026-12-27 (R-8WHZV): the maintainer confirmed one folder-trust switch for both Codex launch types and a terminal-only
+  hint. The maintainer accepted that with the switch off, the app server itself can save trust for a project without a
+  recorded choice before the first message. Source: `direct-agent-codex`, Decision 1 and the 2026-12-27 decision on
+  automatic folder trust.

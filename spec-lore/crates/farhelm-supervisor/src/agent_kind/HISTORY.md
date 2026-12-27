@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-27 (R-B4ZCE) The maintainer accepted that with folder trust off, Codex (Farhelm) can save trust for a project
+  with no saved choice. Forcing an untrusted override also suppressed project settings in already trusted folders.
+  Source: the folder trust decision in the direct-agent-codex plan.
 - 2026-12-08 (R-Y307A): the maintainer decided that `FARHELM_GOOSE_REPORTER_ENABLED` may switch Goose's saved reporter
   on resume, as a named exception for Goose and not a preferred mechanism, because a Goose resume takes no arguments,
   settling the open question between P0128.11 (integration is never switched through the environment) and I0855.10

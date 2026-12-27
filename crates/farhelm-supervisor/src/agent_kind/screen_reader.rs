@@ -84,6 +84,7 @@ pub(crate) fn status_line_yolo(harness: farhelm_proto::LaunchHarness, text: &str
         | LaunchHarness::Pi
         | LaunchHarness::Omp
         | LaunchHarness::Antigravity
+        | LaunchHarness::CodexDirect
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::OpenCode
         | LaunchHarness::Bash
@@ -127,6 +128,7 @@ pub fn status_line_yolo_support_for_test(
         | LaunchHarness::Pi
         | LaunchHarness::Omp
         | LaunchHarness::Antigravity
+        | LaunchHarness::CodexDirect
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::OpenCode
         | LaunchHarness::Bash
@@ -184,6 +186,7 @@ pub(crate) fn workspace_trust_prompt(
             LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom
+            | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp,
         ) => false,
     }
@@ -490,7 +493,8 @@ pub(crate) fn reader_for(kind: AgentKind) -> &'static dyn ScreenReader {
         AgentKind::Antigravity => &AntigravityReader,
         // No screen reader: a directly integrated agent's status comes from
         // its protocol, and the generic reader never sees a screen for it.
-        AgentKind::AntigravityAcp
+        AgentKind::CodexDirect
+        | AgentKind::AntigravityAcp
         | AgentKind::Goose
         | AgentKind::Pi
         | AgentKind::Omp
@@ -563,6 +567,7 @@ pub fn recognizes_trust_prompt_for_test(harness: farhelm_proto::LaunchHarness) -
         LaunchHarness::Bash
         | LaunchHarness::Zsh
         | LaunchHarness::Custom
+        | LaunchHarness::CodexDirect
         | LaunchHarness::AntigravityAcp => false,
     }
 }

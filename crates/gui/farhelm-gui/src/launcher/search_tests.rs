@@ -1265,6 +1265,7 @@ fn launch(cwd: &str, harness: LaunchHarness, model: Option<&str>) -> LaunchHisto
             effort: None,
             permissions: None,
             permission_flags: None,
+            guarded_reviewer: None,
             workspace_trust: None,
             wrapper_prefix: None,
             container: None,

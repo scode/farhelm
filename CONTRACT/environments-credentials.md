@@ -41,6 +41,7 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
 **Choosing credentials in a recipe**
 
 - R-4GJDX: Each agent's recipe credential choice is None or API endpoint (base URL plus optional named endpoint token).
+  A Codex endpoint is for terminal Codex and prevents a Codex (Farhelm) launch (R-JQ5EK).
 - R-R7KJH: Switching a recipe agent's credential mode keeps the endpoint draft but saves only the selected choice.
 - R-CZ971: Recipes and ordinary SSH hosts select credentials by name; setup, connection, host-save and replacement
   delivery resolve the current saved values.
@@ -51,12 +52,14 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
 
 - R-WTKZZ: Ordinary SSH hosts (not local or recipe-backed hosts) offer a Host settings Credentials section (GitHub token
   and Claude/Codex None or API endpoint) with explicit Save, 20 s supervisor push, private-state-only delivery, and
-  nonfatal warning surfacing, always in Host details (rail and attention list per R-B3HPR; detail).
+  nonfatal warning surfacing, always in Host details (rail and attention list per R-B3HPR; detail). The same Codex
+  restriction applies as in recipes (R-4GJDX).
 
 **Delivery to hosts**
 
 - R-MQEMM: Farhelm keeps launch credential variables in a private file in the host's supervisor state directory and
-  reads it for every new process it starts, including terminal tabs and Restart.
+  reads it for every new process it starts, including terminal tabs and Restart. Never pass
+  `FARHELM_CODEX_ENDPOINT_TOKEN` to Codex (Farhelm) (R-JQ5EK).
 - R-GGTZ5: Credential changes do not alter running processes; they keep the environment they started with.
 - R-D20J7: Choosing None for an agent removes that agent's Farhelm-managed entries from the private state file.
 - R-JGYNP: If Farhelm cannot read Claude's or Codex's selected credential (from a recipe or an ordinary SSH host), the

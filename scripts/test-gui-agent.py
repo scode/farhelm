@@ -1302,8 +1302,11 @@ class ScenarioTest(unittest.TestCase):
         # (`fn program`, keyed here by the harness's snake_case wire name), or the launch would miss the replay.
         source = (pathlib.Path(__file__).resolve().parent.parent / "crates/farhelm-helm/src/launches.rs").read_text()
         body = source[source.index("fn program(harness: LaunchHarness)"):]
+        # Terminal and direct launches can share one executable. Read
+        # every alternative, including those before the last vertical bar.
         programs = {re.sub(r"(?<!^)([A-Z])", r"_\1", variant).lower(): name
-                    for variant, name in re.findall(r'LaunchHarness::(\w+) => "([^"]+)"', body[: body.index("\n}\n")])}
+                    for arm, name in re.findall(r'([^\n]+) => "([^"]+)"', body[: body.index("\n}\n")])
+                    for variant in re.findall(r'LaunchHarness::(\w+)', arm)}
         self.assertEqual({wrapper: programs[harness] for wrapper, harness in gui_agent.SCENARIO_HARNESSES.items()},
                          {wrapper: wrapper for wrapper in gui_agent.SCENARIO_HARNESSES})
 
@@ -1459,9 +1462,9 @@ class ScenarioTest(unittest.TestCase):
     def test_the_launch_choices_are_the_wires(self):
         """The app reads staged history using the wire names from crates/farhelm-proto/src/launch.rs. A mismatch
         would break app startup. Include every `LaunchHarness` except `custom`, which needs a registered agent, and
-        the retired `cursor` and `grok`, whose setups are hidden. Include every `LaunchEffort` and `LaunchPermission` except
-        `custom`, which needs flags a scenario cannot give. The wire uses snake_case unless the variant has a
-        `#[serde(rename = "...")]` (Antigravity (Farhelm)'s `antigravity-acp`)."""
+        the hidden choices (retired Cursor and Grok, unoffered direct Codex). Include every `LaunchEffort` and
+        `LaunchPermission` except `custom`, which needs flags a scenario cannot give. The wire uses snake_case unless
+        the variant has a `#[serde(rename = "...")]` (Antigravity (Farhelm)'s `antigravity-acp`)."""
         source = (REPO / "crates/farhelm-proto/src/launch.rs").read_text()
 
         def variants(name: str) -> list[str]:
@@ -1481,7 +1484,7 @@ class ScenarioTest(unittest.TestCase):
                     rename = None
             return names
 
-        omitted = ("custom", "cursor", "grok")
+        omitted = ("custom", "cursor", "grok", "codex-direct")
         self.assertEqual(sorted(gui_agent.LAUNCH_HARNESSES + omitted), sorted(variants("LaunchHarness")))
         self.assertEqual(sorted(gui_agent.LAUNCH_EFFORTS), sorted(variants("LaunchEffort")))
         self.assertEqual(sorted(gui_agent.LAUNCH_PERMISSIONS + ("custom",)), sorted(variants("LaunchPermission")))

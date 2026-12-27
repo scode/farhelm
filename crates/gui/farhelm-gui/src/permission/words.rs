@@ -145,6 +145,10 @@ const fn guarded_mode(harness: LaunchHarness) -> Option<&'static str> {
              or ask. For later conversations in the same session, a trusted project's own Codex settings can \
              override this, and managed policy can limit automatic review.",
         ),
+        LaunchHarness::CodexDirect => Some(
+            "Guarded · Codex workspace sandbox\nCodex can write in the workspace and automatically reviews \
+             requests to act outside its sandbox.",
+        ),
         LaunchHarness::Grok => Some(
             "Guarded · Grok auto-review\nGrok's auto-review classifier approves or blocks actions instead of asking \
              about every action.",

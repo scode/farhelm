@@ -4989,6 +4989,7 @@ mod tests {
                 crate::agent_kind::CONVERSATION_PLACEHOLDER.to_string(),
             ]),
             Some(LaunchSelection {
+                guarded_reviewer: None,
                 custom_agent: None,
                 permission_flags: None,
                 harness: LaunchHarness::Codex,

@@ -2664,6 +2664,15 @@ impl CredentialDelivery {
         bindings
     }
 
+    /// Launch admission needs the saved selection even before a connection
+    /// exists. It must never resolve a token or start a delivery pass.
+    pub(crate) async fn codex_endpoint_configured(&self, row: &HostRow) -> Result<bool, String> {
+        if row.kind.credential_source().is_none() {
+            return Ok(false);
+        }
+        Ok(self.read_bindings(row).await?.codex.is_some())
+    }
+
     /// Load only credential selections, without build state or vendor auth:
     /// an environment host's from its recipe, an ordinary SSH host's from its
     /// own `hosts.credentials_json` (NULL selects nothing). The host read

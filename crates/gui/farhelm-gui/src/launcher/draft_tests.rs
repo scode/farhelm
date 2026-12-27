@@ -81,6 +81,7 @@ pub(super) fn selection(harness: LaunchHarness) -> LaunchSelection {
         effort: None,
         permissions: None,
         permission_flags: None,
+        guarded_reviewer: None,
         workspace_trust: None,
         wrapper_prefix: None,
         container: None,

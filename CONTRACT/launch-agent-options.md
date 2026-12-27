@@ -155,12 +155,13 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 **Workspace trust**
 
 - R-3WWNF: Codex, Muse and Pi workspace trust comes from the destination policy and off-by-default Settings switches;
-  there is no per-launch trust choice, and the old remembered trust value is ignored.
+  there is no per-launch trust choice, and the old remembered trust value is ignored. Both Codex agents share the
+  switch. With it off, Codex (Farhelm) can still save project trust (R-ZED3J).
 - R-ZTZX0: New, Clone, Restart with, Replace with and agent-requested launches use the destination's workspace trust
   policy.
 - R-VP1QF: An inherited spawn uses the same destination trust policy as Clone.
 - R-WCNA4: Structured launches in a session's own sandbox or container trust the workspace automatically where Claude
-  Code, Codex, Muse, Pi or Antigravity (TUI) support it.
+  Code, either Codex agent, Muse, Pi or Antigravity (TUI) support it.
 - R-DAWVX: Local hosts, SSH hosts and persistent hosts created with Add host follow Settings for workspace trust.
 - R-6CA7Y: For launches with Custom permission flags, Farhelm best-effort detects trust overrides and then skips its own
   per-launch trust override (Antigravity (TUI)'s CLI flag, the per-session profile for Codex; known gap in detail).
@@ -180,8 +181,8 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 **Workspace trust hints**
 
 - R-ND4KD: Farhelm offers Claude's trust hint for a structured Claude launch.
-- R-AB9VF: Codex, Muse and Antigravity (TUI) show a nonmodal discovery hint while their recognized trust question is
-  current, their switch is off and their hint is not dismissed.
+- R-AB9VF: Terminal Codex, Muse and Antigravity (TUI) show a nonmodal discovery hint while their recognized trust
+  question is current, their switch is off and their hint is not dismissed.
 - R-HBHEW: All workspace trust hints apply only on hosts where trust follows Settings.
 - R-45MFK: While Claude's trust question is visible, the setting is off and the hint is not dismissed, an informational
   band appears above the terminal, below its tabs.
@@ -744,8 +745,9 @@ review
 
 ### R-3WWNF: Where workspace trust comes from
 
-The switches add per-launch trust overrides (CLI flags for Muse/Pi, per-session profile for Codex). The old remembered
-trust value is neither read nor written. Claude's separate switch edits its own configuration (the harness-claude part).
+The switches add per-launch trust overrides (CLI flags for Muse, Pi and Codex (Farhelm), per-session profile for
+terminal Codex). The old remembered trust value is neither read nor written. Claude's separate switch edits its own
+configuration (the harness-claude part).
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::workspace_trust_memory_is_inert_for_all_admitted_launches,
 test:crates/farhelm-helm/src/sessions.rs::settings_supply_workspace_trust_for_new_launches,
@@ -774,7 +776,8 @@ test:crates/farhelm-helm/src/sessions_tests.rs::disposable_restart_with_and_repl
 
 ### R-DAWVX: Other hosts follow Settings
 
-The per-agent switches in Settings decide.
+The per-agent switches in Settings decide which overrides Farhelm supplies. For both Codex agents this is the Codex
+switch (R-ZED3J).
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_persistent_sandbox_uses_its_workspace_trust_setting,
 test:crates/farhelm-helm/src/sessions.rs::settings_supply_workspace_trust_for_new_launches

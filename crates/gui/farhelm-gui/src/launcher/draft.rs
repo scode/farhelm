@@ -1163,6 +1163,7 @@ impl LaunchDraft {
             effort: agent.effort_value(),
             permissions: agent.permissions,
             permission_flags: farhelm_proto::split_permission_flags(&agent.permission_flags).ok(),
+            guarded_reviewer: None,
             workspace_trust: None,
             wrapper_prefix: None,
             container: None,
@@ -1816,9 +1817,10 @@ pub const fn harness_label(harness: LaunchHarness) -> &'static str {
         LaunchHarness::Codex => "Codex",
         LaunchHarness::Claude => "Claude",
         LaunchHarness::Antigravity => "Antigravity",
-        LaunchHarness::AntigravityAcp | LaunchHarness::Grok | LaunchHarness::GrokBuild => {
-            harness.display_name()
-        }
+        LaunchHarness::CodexDirect
+        | LaunchHarness::AntigravityAcp
+        | LaunchHarness::Grok
+        | LaunchHarness::GrokBuild => harness.display_name(),
         LaunchHarness::Muse => "Muse",
         LaunchHarness::Cursor => "Cursor",
         LaunchHarness::Goose => "Goose",

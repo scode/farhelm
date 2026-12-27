@@ -42,6 +42,9 @@ crate::enum_with_all! {
         /// Earlier sessions and templates retain the original Grok choice. A stored
         /// `grok` must never silently select the unified CLI.
         Grok,
+        /// The app-server integration has its own wire identity. A stored `codex` always opens a terminal.
+        #[serde(rename = "codex-direct")]
+        CodexDirect,
         Codex,
         Claude,
         Muse,
@@ -87,6 +90,8 @@ crate::enum_with_all! {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum LaunchCompatibility {
     Ordinary,
+    /// Reserve the wire word without permitting a new launch or starting a saved one.
+    Unavailable,
     /// Hidden from new launches, but an already composed request can still start.
     Retired,
     /// A completed request can replay. Starting the old command is unsafe.
@@ -101,7 +106,7 @@ impl LaunchCompatibility {
     pub(crate) const fn is_old_grok(self) -> bool {
         match self {
             Self::OldGrok => true,
-            Self::Ordinary | Self::Retired | Self::UnifiedGrok => false,
+            Self::Unavailable | Self::Ordinary | Self::Retired | Self::UnifiedGrok => false,
         }
     }
 
@@ -109,7 +114,7 @@ impl LaunchCompatibility {
     pub(crate) const fn is_grok_build(self) -> bool {
         match self {
             Self::UnifiedGrok => true,
-            Self::Ordinary | Self::Retired | Self::OldGrok => false,
+            Self::Unavailable | Self::Ordinary | Self::Retired | Self::OldGrok => false,
         }
     }
 
@@ -118,7 +123,7 @@ impl LaunchCompatibility {
     const fn replacement_flag_value(self) -> Option<&'static str> {
         match self {
             Self::OldGrok => Some("grok-build"),
-            Self::Ordinary | Self::Retired | Self::UnifiedGrok => None,
+            Self::Unavailable | Self::Ordinary | Self::Retired | Self::UnifiedGrok => None,
         }
     }
 }
@@ -139,9 +144,15 @@ impl LaunchHarness {
     /// The fixed choices for new launches, including the shells. Keep them together in declaration
     /// order so the picker checks still catch a missing harness when one is added.
     pub const BUILT_INS: &'static [Self] = match Self::ALL {
-        [Self::Cursor, Self::Grok, built_ins @ .., Self::Custom] => built_ins,
+        [
+            Self::Cursor,
+            Self::Grok,
+            Self::CodexDirect,
+            built_ins @ ..,
+            Self::Custom,
+        ] => built_ins,
         _ => panic!(
-            "the built-in choices must sit between retired types and the custom catalog marker"
+            "the built-in choices must sit between unavailable types and the custom catalog marker"
         ),
     };
 
@@ -151,6 +162,7 @@ impl LaunchHarness {
         match self {
             Self::Cursor => LaunchCompatibility::Retired,
             Self::Grok => LaunchCompatibility::OldGrok,
+            Self::CodexDirect => LaunchCompatibility::Unavailable,
             Self::GrokBuild => LaunchCompatibility::UnifiedGrok,
             Self::Codex
             | Self::Claude
@@ -167,11 +179,14 @@ impl LaunchHarness {
         }
     }
 
+    /// Covers both retired choices and a reserved choice that is not yet available.
     /// The helm refuses this agent type on a new launch, including a command declaration.
     /// Recovering an existing result still needs the original shape and permissions.
     pub const fn is_retired(self) -> bool {
         match self.compatibility() {
-            LaunchCompatibility::Retired | LaunchCompatibility::OldGrok => true,
+            LaunchCompatibility::Unavailable
+            | LaunchCompatibility::Retired
+            | LaunchCompatibility::OldGrok => true,
             LaunchCompatibility::Ordinary | LaunchCompatibility::UnifiedGrok => false,
         }
     }
@@ -181,7 +196,8 @@ impl LaunchHarness {
     pub const fn requires_unified_version_check(self) -> bool {
         match self.compatibility() {
             LaunchCompatibility::UnifiedGrok => true,
-            LaunchCompatibility::Ordinary
+            LaunchCompatibility::Unavailable
+            | LaunchCompatibility::Ordinary
             | LaunchCompatibility::Retired
             | LaunchCompatibility::OldGrok => false,
         }
@@ -197,20 +213,33 @@ impl LaunchHarness {
         self.compatibility().is_grok_build()
     }
 
+    /// A refusal without advice, for callers that know which field to change.
+    /// An agent reserved for a future launch has no previous release to refer to.
+    pub fn unoffered_reason(self) -> Option<String> {
+        let reason = match self.compatibility() {
+            LaunchCompatibility::Ordinary | LaunchCompatibility::UnifiedGrok => return None,
+            LaunchCompatibility::Unavailable => "is unavailable",
+            LaunchCompatibility::Retired | LaunchCompatibility::OldGrok => "is no longer offered",
+        };
+        Some(format!("{} {reason}", self.display_name()))
+    }
+
     /// The same refusal applies to a new agent choice and to a declaration on an authored
     /// command. The caller names the field or flag that supplied the choice.
     ///
     /// The app shows these words too, so they name no command-line option. A caller that answers flags adds the
     /// option from [`Self::replacement_flag_value`].
     pub fn require_offered(self) -> Result<(), String> {
-        let remedy = match self.compatibility() {
-            LaunchCompatibility::Ordinary | LaunchCompatibility::UnifiedGrok => return Ok(()),
-            LaunchCompatibility::Retired => "",
-            LaunchCompatibility::OldGrok => " Choose Grok Build 2.x instead.",
+        let Some(reason) = self.unoffered_reason() else {
+            return Ok(());
+        };
+        let remedy = if self.compatibility().is_old_grok() {
+            " Choose Grok Build 2.x instead."
+        } else {
+            ""
         };
         Err(format!(
-            "{} is no longer offered. Change or remove the agent type.{remedy}",
-            self.display_name()
+            "{reason}. Change or remove the agent type.{remedy}"
         ))
     }
 
@@ -228,6 +257,7 @@ impl LaunchHarness {
         match self {
             Self::Cursor => "Cursor",
             Self::Codex => "Codex",
+            Self::CodexDirect => "Codex (Farhelm)",
             Self::Claude => "Claude Code",
             Self::Muse => "Muse Code",
             Self::Goose => "Goose",
@@ -259,6 +289,7 @@ impl LaunchHarness {
             | Self::Grok
             | Self::GrokBuild
             | Self::Antigravity
+            | Self::CodexDirect
             | Self::AntigravityAcp
             | Self::Bash
             | Self::Zsh => false,
@@ -281,6 +312,7 @@ impl LaunchHarness {
             | Self::Grok
             | Self::GrokBuild
             | Self::Antigravity
+            | Self::CodexDirect
             | Self::AntigravityAcp
             | Self::Custom => false,
         }
@@ -290,7 +322,7 @@ impl LaunchHarness {
     /// (part `direct-agents`); this answer is the one place an integration is marked experimental.
     pub const fn is_experimental(self) -> bool {
         match self {
-            Self::AntigravityAcp => true,
+            Self::CodexDirect | Self::AntigravityAcp => true,
             Self::Cursor
             | Self::Codex
             | Self::Claude
@@ -318,6 +350,7 @@ impl LaunchHarness {
     /// ([`crate::launcher::LaunchCatalogModel::offered_by`]) rather than comparing its `harness` with this one.
     pub const fn model_catalog(self) -> LaunchHarness {
         match self {
+            Self::CodexDirect => Self::Codex,
             Self::AntigravityAcp => Self::Antigravity,
             Self::Cursor
             | Self::Codex
@@ -344,7 +377,7 @@ impl LaunchHarness {
     /// its integration is a protocol Farhelm cannot speak to an arbitrary command line (R-YHNGN).
     pub const fn declarable_by_command(self) -> bool {
         match self {
-            Self::Bash | Self::Zsh | Self::AntigravityAcp => false,
+            Self::Bash | Self::Zsh | Self::CodexDirect | Self::AntigravityAcp => false,
             Self::Cursor
             | Self::Codex
             | Self::Claude
@@ -382,6 +415,7 @@ impl LaunchHarness {
             | LaunchHarness::Grok
             | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
+            | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp => true,
         }
     }
@@ -397,7 +431,7 @@ impl LaunchHarness {
     /// skipped the stream-kind dispatch and must not silently run the agent without the user's message.
     pub fn initial_prompt_arguments(self, prompt: &str) -> Result<Vec<String>, String> {
         match self {
-            LaunchHarness::AntigravityAcp => Err(format!(
+            LaunchHarness::CodexDirect | LaunchHarness::AntigravityAcp => Err(format!(
                 "{} takes its initial prompt as the first protocol turn, not as an argument",
                 self.display_name()
             )),
@@ -469,6 +503,7 @@ impl LaunchHarness {
         use crate::AgentKind;
         match self {
             LaunchHarness::Codex => AgentKind::Codex,
+            LaunchHarness::CodexDirect => AgentKind::CodexDirect,
             LaunchHarness::Claude => AgentKind::Claude,
             LaunchHarness::Muse => AgentKind::Muse,
             LaunchHarness::Cursor
@@ -505,6 +540,7 @@ impl LaunchHarness {
             | LaunchHarness::Grok
             | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
+            | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
@@ -521,6 +557,7 @@ impl LaunchHarness {
     pub const fn offers_workspace_trust(self) -> bool {
         match self {
             LaunchHarness::Claude
+            | LaunchHarness::CodexDirect
             | LaunchHarness::Codex
             | LaunchHarness::Muse
             | LaunchHarness::Pi
@@ -557,6 +594,7 @@ impl LaunchHarness {
             | LaunchHarness::Omp
             | LaunchHarness::OpenCode
             | LaunchHarness::Antigravity
+            | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Custom => true,
             LaunchHarness::Grok
@@ -587,7 +625,9 @@ impl LaunchHarness {
             LaunchHarness::OpenCode if !model.contains('/') => {
                 Cow::Owned(format!("opencode/{model}"))
             }
-            LaunchHarness::AntigravityAcp => self.model_catalog().catalog_model_id(model),
+            LaunchHarness::CodexDirect | LaunchHarness::AntigravityAcp => {
+                self.model_catalog().catalog_model_id(model)
+            }
             LaunchHarness::OpenCode
             | LaunchHarness::Cursor
             | LaunchHarness::Codex
@@ -621,6 +661,7 @@ impl LaunchHarness {
             | LaunchHarness::Pi
             | LaunchHarness::Omp
             | LaunchHarness::Antigravity
+            | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Custom => true,
             LaunchHarness::Cursor
@@ -653,6 +694,7 @@ impl LaunchHarness {
             | LaunchHarness::Grok
             | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
+            | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp => Some(LaunchPermission::Guarded),
         }
     }
@@ -725,10 +767,9 @@ impl LaunchHarness {
     ///
     /// These flags select the vendor's automatic guarded mode over a bypass
     /// default. They do not override allow rules, plugins or later mode
-    /// switches. Empty slices name harnesses without this offered mode, and
-    /// Antigravity (Farhelm), whose Guarded is a protocol mode the supervisor
-    /// sets after the session starts rather than a flag; callers must still
-    /// validate the requested permission before compiling it.
+    /// switches. Direct integrations negotiate Guarded over their protocol,
+    /// so they return the same empty slice as agents without Guarded.
+    /// Check the requested permission separately before compiling.
     pub const fn guarded_flags(self) -> &'static [&'static str] {
         match self {
             LaunchHarness::Claude | LaunchHarness::Grok | LaunchHarness::GrokBuild => {
@@ -750,6 +791,7 @@ impl LaunchHarness {
             | LaunchHarness::Goose
             | LaunchHarness::Pi
             | LaunchHarness::OpenCode
+            | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
@@ -769,6 +811,7 @@ impl LaunchHarness {
             | LaunchHarness::Grok
             | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
+            | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Goose
             | LaunchHarness::Pi
@@ -793,6 +836,7 @@ impl LaunchHarness {
             | LaunchHarness::Grok
             | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
+            | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Goose
             | LaunchHarness::Muse
@@ -815,6 +859,7 @@ impl LaunchHarness {
             | LaunchHarness::Grok
             | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
+            | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Pi
             | LaunchHarness::Omp
@@ -873,9 +918,8 @@ impl LaunchHarness {
                 permission,
                 LaunchPermission::Yolo | LaunchPermission::Custom
             ),
-            // Guarded is a protocol mode and YOLO one flag; there is no Custom, because the supervisor owns the
-            // protocol mode a Custom flag set could contradict.
-            LaunchHarness::AntigravityAcp => {
+            // The supervisor negotiates the protocol mode. Arbitrary permission flags could contradict it.
+            LaunchHarness::CodexDirect | LaunchHarness::AntigravityAcp => {
                 matches!(
                     permission,
                     LaunchPermission::Yolo | LaunchPermission::Guarded
@@ -1033,6 +1077,15 @@ impl LaunchPermission {
     }
 }
 
+/// Who reviews requests that need approval under Guarded. This choice is local to one launch.
+/// Keeping an unavailable choice distinct lets admission refuse it instead of silently changing reviewers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GuardedReviewer {
+    AutoReview,
+    User,
+}
+
 /// The full structured intent for one launch, before catalog compilation.
 ///
 /// `model` remains a literal identifier so a release catalog can recognize
@@ -1051,6 +1104,10 @@ pub struct LaunchSelection {
     pub model: Option<String>,
     pub effort: Option<LaunchEffortValue>,
     pub permissions: Option<LaunchPermission>,
+    /// Omitted for earlier selections so their serialized create fingerprints stay byte-for-byte identical.
+    /// For Codex (Farhelm) in Guarded mode, omission selects automatic review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guarded_reviewer: Option<GuardedReviewer>,
     /// Literal permission arguments, present exactly for a Custom choice.
     /// Stored as words so clones and resumes preserve argument boundaries;
     /// quoting style and shell expansion have no part in the persisted intent.
@@ -1080,6 +1137,49 @@ pub struct LaunchSelection {
     /// JSON because that encoding also serves as a durable launch fingerprint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_trust: Option<bool>,
+}
+
+impl LaunchSelection {
+    /// The helm checks the resolved mode before compiling. The supervisor checks again on the stored launch.
+    /// A human review request needs the complete set of permissions and decisions to present to the user.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub fn validate_guarded_reviewer(&self) -> Result<(), String> {
+        let Some(reviewer) = self.guarded_reviewer else {
+            return Ok(());
+        };
+        match self.harness {
+            LaunchHarness::CodexDirect => {
+                if self.permissions != Some(LaunchPermission::Guarded) {
+                    return Err("A reviewer can only be selected with Guarded permissions.".into());
+                }
+                match reviewer {
+                    GuardedReviewer::AutoReview => Ok(()),
+                    GuardedReviewer::User => Err(
+                        "Human review is unavailable because Farhelm cannot verify that Codex reports every \
+                         requested permission and decision. Choose automatic review.".into(),
+                    ),
+                }
+            }
+            LaunchHarness::Cursor
+            | LaunchHarness::Grok
+            | LaunchHarness::Codex
+            | LaunchHarness::Claude
+            | LaunchHarness::Muse
+            | LaunchHarness::Goose
+            | LaunchHarness::Pi
+            | LaunchHarness::Omp
+            | LaunchHarness::OpenCode
+            | LaunchHarness::GrokBuild
+            | LaunchHarness::Antigravity
+            | LaunchHarness::AntigravityAcp
+            | LaunchHarness::Bash
+            | LaunchHarness::Zsh
+            | LaunchHarness::Custom => Err(format!(
+                "{} does not support choosing a reviewer.",
+                self.harness.display_name()
+            )),
+        }
+    }
 }
 
 /// The supervisor-outside container model remains readable for deletion only.
@@ -1407,7 +1507,9 @@ mod tests {
                     super::LaunchHarness::Antigravity => {
                         assert_eq!(args, [format!("--prompt-interactive={text}")])
                     }
-                    super::LaunchHarness::AntigravityAcp => unreachable!(),
+                    super::LaunchHarness::CodexDirect | super::LaunchHarness::AntigravityAcp => {
+                        unreachable!()
+                    }
                     super::LaunchHarness::Goose
                     | super::LaunchHarness::Pi
                     | super::LaunchHarness::Bash
@@ -1472,6 +1574,7 @@ mod tests {
         for harness in [
             LaunchHarness::Claude,
             LaunchHarness::Codex,
+            LaunchHarness::CodexDirect,
             LaunchHarness::Muse,
             LaunchHarness::Grok,
             LaunchHarness::GrokBuild,
@@ -1645,6 +1748,13 @@ mod tests {
         let expected = [
             (Cursor, true, false, Some(LaunchPermission::Yolo), false),
             (Codex, true, true, Some(LaunchPermission::Guarded), false),
+            (
+                CodexDirect,
+                true,
+                true,
+                Some(LaunchPermission::Guarded),
+                false,
+            ),
             (Claude, true, true, Some(LaunchPermission::Guarded), false),
             (Muse, true, true, Some(LaunchPermission::Guarded), false),
             (Goose, true, true, Some(LaunchPermission::Yolo), false),
@@ -1715,6 +1825,7 @@ mod tests {
             | LaunchHarness::Grok
             | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
+            | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
@@ -1728,6 +1839,7 @@ mod tests {
             ),
             (LaunchHarness::Omp, &[Guarded, Yolo, Custom, Approve][..]),
             (LaunchHarness::Codex, &[Guarded, Yolo, Custom][..]),
+            (LaunchHarness::CodexDirect, &[Guarded, Yolo][..]),
             (LaunchHarness::Claude, &[Guarded, Yolo, Custom][..]),
             (LaunchHarness::Muse, &[Guarded, Yolo, Custom][..]),
             (LaunchHarness::Cursor, &[Yolo, Custom][..]),
@@ -1757,6 +1869,7 @@ mod tests {
     fn omitted_optional_choices_round_trip_as_none() {
         let selection = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::OpenCode,
             model: None,
@@ -2016,6 +2129,7 @@ mod tests {
     fn explicit_workspace_trust_values_serialize() {
         let mut selection = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::Muse,
             model: None,
@@ -2148,13 +2262,13 @@ mod tests {
     /// efforts of the agent it drives, without becoming a second owner of them; a second owner
     /// would make a bare `--model gemini-4-neon` ambiguous (R-CYK8Y).
     ///
-    /// Specification: only Antigravity (Farhelm) borrows another harness's catalog rows, and it
-    /// borrows Antigravity's; only it is experimental; and no command launch may declare it,
-    /// a shell, or anything else that is not an ordinary agent type.
+    /// Each direct variant borrows its terminal counterpart's rows. Both are experimental and neither can be
+    /// declared on a command launch.
     #[test]
     fn antigravity_acp_borrows_antigravity_models_and_is_experimental() {
         for &harness in LaunchHarness::ALL {
-            let borrowed = harness == LaunchHarness::AntigravityAcp;
+            let borrowed =
+                [LaunchHarness::CodexDirect, LaunchHarness::AntigravityAcp].contains(&harness);
             assert_eq!(harness.model_catalog() != harness, borrowed, "{harness:?}");
             assert_eq!(harness.is_experimental(), borrowed, "{harness:?}");
             assert_eq!(
@@ -2163,6 +2277,10 @@ mod tests {
                 "{harness:?}"
             );
         }
+        assert_eq!(
+            LaunchHarness::CodexDirect.model_catalog(),
+            LaunchHarness::Codex
+        );
         assert_eq!(
             LaunchHarness::AntigravityAcp.model_catalog(),
             LaunchHarness::Antigravity

@@ -1173,6 +1173,7 @@ pub(crate) fn agent_kind_column(kind: farhelm_proto::AgentKind) -> &'static str 
     match kind {
         K::Claude => "claude",
         K::Codex => "codex",
+        K::CodexDirect => "codex-direct",
         K::Goose => "goose",
         K::Pi => "pi",
         K::Omp => "omp",
@@ -1201,6 +1202,7 @@ fn agent_kind_from_column(text: &str) -> anyhow::Result<farhelm_proto::AgentKind
     Ok(match text {
         "claude" => K::Claude,
         "codex" => K::Codex,
+        "codex-direct" => K::CodexDirect,
         "goose" => K::Goose,
         "pi" => K::Pi,
         "omp" => K::Omp,
@@ -7884,6 +7886,7 @@ mod tests {
         row.terminal_kind = TerminalKind::AgentHost;
         row.launch = farhelm_proto::SessionLaunch::Agent {
             selection: farhelm_proto::LaunchSelection {
+                guarded_reviewer: None,
                 harness: farhelm_proto::LaunchHarness::AntigravityAcp,
                 custom_agent: None,
                 model: Some("original".into()),
@@ -8460,6 +8463,7 @@ mod tests {
         };
         let before = read().await;
         let selection = farhelm_proto::LaunchSelection {
+            guarded_reviewer: None,
             custom_agent: None,
             permission_flags: None,
             harness: farhelm_proto::LaunchHarness::Claude,
@@ -9773,6 +9777,7 @@ mod tests {
             SessionLaunch::Agent {
                 custom_reporting: None,
                 selection: LaunchSelection {
+                    guarded_reviewer: None,
                     custom_agent: None,
                     harness,
                     permissions,
@@ -13491,6 +13496,7 @@ mod tests {
     async fn work_start_provenance_and_launch_survive_both_session_readers() {
         let (_dir, store) = fresh_store().await;
         let launch = farhelm_proto::LaunchSelection {
+            guarded_reviewer: None,
             custom_agent: None,
             permission_flags: None,
             harness: farhelm_proto::LaunchHarness::Codex,
@@ -13639,6 +13645,7 @@ mod tests {
         ] {
             let (_dir, store) = fresh_store().await;
             let launch = farhelm_proto::LaunchSelection {
+                guarded_reviewer: None,
                 custom_agent: None,
                 permission_flags: None,
                 harness,
@@ -13723,6 +13730,7 @@ mod tests {
             .await
             .expect("create fixture");
         let launch = farhelm_proto::LaunchSelection {
+            guarded_reviewer: None,
             custom_agent: None,
             permission_flags: None,
             harness: farhelm_proto::LaunchHarness::Omp,
@@ -17542,6 +17550,7 @@ mod tests {
         );
         let agent_form = farhelm_proto::SessionLaunch::Agent {
             selection: farhelm_proto::LaunchSelection {
+                guarded_reviewer: None,
                 custom_agent: Some(reserved.into()),
                 permission_flags: None,
                 harness: farhelm_proto::LaunchHarness::Custom,
@@ -17973,6 +17982,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let db_path = dir.path().join("supervisor.db");
         let selection = farhelm_proto::LaunchSelection {
+            guarded_reviewer: None,
             custom_agent: None,
             permission_flags: None,
             harness: farhelm_proto::LaunchHarness::Codex,
@@ -18069,6 +18079,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("supervisor.db");
         let selection = farhelm_proto::LaunchSelection {
+            guarded_reviewer: None,
             custom_agent: None,
             permission_flags: None,
             harness: farhelm_proto::LaunchHarness::Claude,

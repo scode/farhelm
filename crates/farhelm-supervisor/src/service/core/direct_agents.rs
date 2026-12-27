@@ -98,6 +98,7 @@ use crate::hosts::{
     HostProcess, HostRole, HostTag, SpawnError,
 };
 use crate::launch::LaunchArtifacts;
+use crate::recipe_credentials::{CODEX_ENDPOINT_TOKEN_ENV, RecipeCredentials};
 use crate::store::LastOutcome;
 
 /// The notice a Restart puts below the transcript it carries into the new
@@ -1842,6 +1843,20 @@ pub(super) struct DirectStart {
     pub(super) restart: bool,
 }
 
+/// A supervisor started from another session can inherit its endpoint
+/// token even when this host has no configured endpoint. Apply the
+/// launch restriction to the entire child environment after injection.
+pub(super) fn inject_direct_credentials(
+    kind: AgentKind,
+    credentials: RecipeCredentials,
+    env: &mut Vec<(OsString, OsString)>,
+) {
+    credentials.inject(env);
+    if kind.refuses_codex_endpoint() {
+        env.retain(|(name, _)| name != CODEX_ENDPOINT_TOKEN_ENV);
+    }
+}
+
 /// The initial checkpoint of one run of a direct agent, a create's or a
 /// Restart's, as its new host is spawned with it
 /// ([`crate::direct_agent::initial_checkpoint`]).
@@ -1867,6 +1882,20 @@ pub(super) fn run_initial_checkpoint(
 }
 
 impl Supervisor {
+    /// Restart must reject an incompatible endpoint while the old agent is
+    /// still running. Use the checked snapshot for the spawn too. A credential
+    /// sync in between must not introduce a token we never checked.
+    pub(super) async fn direct_credentials(
+        &self,
+        kind: AgentKind,
+    ) -> anyhow::Result<RecipeCredentials> {
+        let credentials =
+            RecipeCredentials::read(&crate::recipe_credentials::host_file(&self.state_dir)).await?;
+        kind.validate_codex_endpoint(credentials.codex_endpoint.is_some())
+            .map_err(|reason| super::RequestError::new(super::ErrorKind::Conflict, reason))?;
+        Ok(credentials)
+    }
+
     /// Start one launch's direct agent in a new agent host, tagged with its
     /// session and launch generation, and start its runtime.
     ///
@@ -1893,7 +1922,7 @@ impl Supervisor {
         reason = "one launch per call, never a hot path; the failure hands the caller the \
                   launch's artifact owner by value, as spawn_agent_in_host's does"
     )]
-    pub(super) async fn spawn_direct_agent_in_host(
+    async fn spawn_direct_agent_in_host(
         &self,
         id: &str,
         session_token: &str,
@@ -1906,12 +1935,8 @@ impl Supervisor {
         scope: Option<&str>,
         preparation: Option<crate::launch::CheckoutPreparation>,
         start: DirectStart,
+        mut credentials: RecipeCredentials,
     ) -> Result<SpawnedDirect, HostSpawnFailure> {
-        let mut credentials = crate::recipe_credentials::RecipeCredentials::read(
-            &crate::recipe_credentials::host_file(&self.state_dir),
-        )
-        .await
-        .map_err(HostSpawnFailure::Spec)?;
         let selection = match shell_source {
             Some(ShellSource::Agent(selection)) => Some(selection.clone()),
             Some(ShellSource::Command(_)) | None => None,
@@ -1967,8 +1992,8 @@ impl Supervisor {
                 model,
                 effort,
                 exact_config_overrides,
-                // Guarded unless the launch asked for YOLO, which its command
-                // line carries as the agent's own flag.
+                // The saved permission is authoritative. A protocol can
+                // request YOLO without a corresponding command-line flag.
                 guarded: selection.as_ref().is_none_or(|selection| {
                     selection.permissions != Some(farhelm_proto::LaunchPermission::Yolo)
                 }),
@@ -2021,7 +2046,7 @@ impl Supervisor {
                 left: HostLeft::Nothing,
             });
         }
-        credentials.inject(&mut env);
+        inject_direct_credentials(snapshot.kind, credentials, &mut env);
         env.sort();
         let child = AgentChildSpec {
             argv: crate::launch::protocol_stdio_command(&self.farhelm_exe, cmd)
@@ -2163,6 +2188,10 @@ impl Supervisor {
         preparation: Option<crate::launch::CheckoutPreparation>,
         start: DirectStart,
     ) -> anyhow::Result<Result<super::StartedLaunch, super::FailedStart>> {
+        let credentials = match self.direct_credentials(snapshot.kind).await {
+            Ok(credentials) => credentials,
+            Err(error) => return Ok(Err(super::FailedStart::Spec(error))),
+        };
         let spawned = self
             .spawn_direct_agent_in_host(
                 id,
@@ -2176,6 +2205,7 @@ impl Supervisor {
                 scope,
                 preparation,
                 start,
+                credentials,
             )
             .await;
         match spawned {
@@ -3970,6 +4000,10 @@ impl Supervisor {
             )
             .into());
         }
+        let credentials = self.direct_credentials(launch.agent_kind()).await?;
+        launch
+            .require_start_supported()
+            .map_err(|reason| RequestError::new(ErrorKind::Conflict, reason))?;
         let old = entry.direct.clone();
         let old_status = old.as_ref().map(DirectAgentHandle::status);
         let named_given = named.is_some();
@@ -4375,6 +4409,7 @@ impl Supervisor {
                     carried,
                     restart: true,
                 },
+                credentials,
             )
             .await;
         let SpawnedDirect {

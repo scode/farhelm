@@ -23,6 +23,25 @@ const FIRST: &str = "fictional-first-endpoint-token";
 const SECOND: &str = "fictional-replacement-endpoint-token";
 const THIRD: &str = "fictional-third-endpoint-token";
 
+/// A saved endpoint can change during approval, before any delivery pass.
+/// Admission must see that edit for both kinds of destination and must
+/// leave a Claude endpoint and GitHub token usable with Codex (Farhelm).
+#[farhelm_testtrace::test]
+async fn saved_codex_endpoint_tracks_host_and_recipe_edits_before_delivery() {
+    let recipe = Fixture::new(false).await;
+    recipe.github_credential().await;
+    let ssh = SshFixture::new().await;
+    for configured in [false, true, false] {
+        recipe.select_codex(configured, true).await;
+        ssh.choose(Some("https://first.example/v1"), configured, true)
+            .await;
+        for (delivery, row) in [(&recipe.delivery, &recipe.row), (&ssh.delivery, &ssh.row)] {
+            let selected = delivery.codex_endpoint_configured(row).await.unwrap();
+            assert_eq!(selected, configured, "{:?}", row.kind);
+        }
+    }
+}
+
 /// A broken first-run document must leave the current credentials usable.
 /// Reconnection retries the seed once the user repairs the file, then leaves later edits alone.
 #[farhelm_testtrace::test]

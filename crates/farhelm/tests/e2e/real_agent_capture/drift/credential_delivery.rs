@@ -25,8 +25,8 @@ fn endpoint(harness: LaunchHarness) -> Option<Endpoint> {
     match harness {
         Claude => Some(Endpoint::Messages),
         Codex => Some(Endpoint::Responses),
-        Antigravity | AntigravityAcp | Bash | Cursor | Custom | Goose | Grok | GrokBuild | Muse
-        | Omp | OpenCode | Pi | Zsh => None,
+        Antigravity | AntigravityAcp | CodexDirect | Bash | Cursor | Custom | Goose | Grok
+        | GrokBuild | Muse | Omp | OpenCode | Pi | Zsh => None,
     }
 }
 

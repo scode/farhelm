@@ -353,6 +353,7 @@ fn resolve_with(
             LaunchRequest::Agent {
                 selection: LaunchSelection {
                     custom_agent: state.custom_agent,
+                    guarded_reviewer: None,
                     permission_flags: state.permission_flags,
                     wrapper_prefix: state.wrapper_prefix,
                     container: state.container,

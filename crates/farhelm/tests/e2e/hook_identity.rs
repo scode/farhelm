@@ -2446,6 +2446,7 @@ read -r finish
                 model: None,
                 effort: None,
                 permissions: Some(LaunchPermission::Yolo),
+                guarded_reviewer: None,
                 permission_flags: None,
                 wrapper_prefix,
                 container: None,

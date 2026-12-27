@@ -101,6 +101,7 @@ pub(crate) const fn copy_hint(kind: AgentKind) -> Option<&'static str> {
         | AgentKind::Grok
         | AgentKind::Antigravity
         | AgentKind::AntigravityAcp
+        | AgentKind::CodexDirect
         | AgentKind::Muse
         | AgentKind::Custom
         | AgentKind::Generic => None,

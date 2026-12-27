@@ -332,7 +332,7 @@ fn profile(kind: LaunchHarness) -> Option<Harness> {
             false,
             None,
         ),
-        Cursor | Grok | Bash | Zsh | Custom | AntigravityAcp => return None,
+        Cursor | Grok | Bash | Zsh | Custom | AntigravityAcp | CodexDirect => return None,
     };
     Some(Harness {
         binary,
@@ -362,6 +362,7 @@ fn ordinary_selection(harness: LaunchHarness, profile: &Harness) -> LaunchSelect
         model: profile.model.map(str::to_owned),
         effort: profile.effort.map(Into::into),
         permissions: None,
+        guarded_reviewer: None,
         permission_flags: None,
         wrapper_prefix: None,
         container: None,
@@ -489,7 +490,7 @@ async fn untracked_selector(env: &DriftEnv<'_>, profile: &Harness) -> Result<Str
             "32",
         ],
         Cursor | Claude | Codex | Antigravity | Goose | GrokBuild | Grok | Muse | Pi | Omp
-        | Bash | Zsh | Custom | AntigravityAcp => {
+        | Bash | Zsh | Custom | AntigravityAcp | CodexDirect => {
             return Err(anyhow::anyhow!(
                 "no way to find an uncaptured conversation for {:?}",
                 env.harness
@@ -1227,7 +1228,7 @@ fn hook_protocol_reply(harness: LaunchHarness) -> Option<&'static str> {
         // Antigravity's hook answers on stdout with `{}`.
         Antigravity => Some("{}"),
         Claude | Codex | Goose | GrokBuild | Grok | Muse | Pi | Omp | Cursor | OpenCode | Bash
-        | Zsh | Custom | AntigravityAcp => None,
+        | Zsh | Custom | AntigravityAcp | CodexDirect => None,
     }
 }
 
@@ -1802,7 +1803,7 @@ fn drift_launch_env(harness: LaunchHarness, model: Option<&str>) -> Vec<String> 
             vec![shell_words::quote(&entry).into_owned()]
         }
         OpenCode | Claude | Codex | Antigravity | Goose | GrokBuild | Grok | Muse | Pi | Omp
-        | Cursor | Bash | Zsh | Custom | AntigravityAcp => Vec::new(),
+        | Cursor | Bash | Zsh | Custom | AntigravityAcp | CodexDirect => Vec::new(),
     }
 }
 

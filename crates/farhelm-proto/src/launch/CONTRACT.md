@@ -69,14 +69,15 @@ rule here names the shared type or function every side uses, so no side keeps it
 - R-JQWJZ: For an agent create from launch flags, the helm resolves launcher edits (R-H2DPE) into a `LaunchRequest`. The
   agent never supplies composed argv. For inheritance the supervisor supplies the stored launch (R-N7W3Q).
 - R-CDEEH: No client supplies the structured launch snapshot as compiler input; the supervisor reads the stored
-  selection wherever its own work needs it (Codex's per-launch effort and trust among it), and old sessions without one
-  stay without one.
+  selection wherever its own work needs it. Terminal Codex and Codex (Farhelm) have distinct launch and session
+  identities. Old sessions without a selection stay without one.
 - R-1JE66: A supervisor keeps the structured launch snapshot beside the resolved invocation, so an older peer that
   cannot decode a new enum value in it refuses the connection rather than silently losing the selection.
 - R-5XAQR: Stored `ContainerConfig`, including legacy `image_file`, stays decodable so sessions, templates, recent
   setups and history remain readable.
 - R-0HJQN: `LaunchSelection.workspace_trust` stays on the wire and in stored selections, and selection JSON without it
-  still decodes.
+  still decodes. Both Codex integrations share the trust switch. With it off, Codex (Farhelm) can still cause Codex to
+  save trust for a project with no recorded choice.
 - R-NQHRB: `LaunchSelection.wrapper_prefix` stores optional raw shell words before both composed commands (capped at 16
   KiB total UTF-8 bytes and 256 words on newly composed launches, templates, remembered prefixes, and configuration
   bundles; supervisor launch preparation checks shape only); it is omitted when absent, and the protocol bump refuses
@@ -96,6 +97,8 @@ rule here names the shared type or function every side uses, so no side keeps it
   on older wire or cached rows.
 - R-50PZM: `LaunchHarness::guarded_flags` is the single source for both the compiled Guarded argv and the launcher's
   help text; a directly integrated agent's Guarded is a protocol mode with no flags.
+- R-NW17G: Only Guarded Codex (Farhelm) takes a reviewer. Omission means automatic review. Refuse an unavailable
+  reviewer even when automatic review would work.
 - R-EQTSB: A Guarded resume copies the Guarded flags before its conversation selector, including before Codex's resume
   subcommand.
 - R-MWNX1: The helm's remembered permission discards a permission equal to the harness's omitted mode; explicit YOLO on
@@ -212,10 +215,18 @@ enforced_by: review
 
 The durable optional structured launch snapshot travels with a create and with `SessionInfo`, beside the resolved
 invocation. Old sessions stay without one rather than being reconstructed from a command. The supervisor reads the
-stored selection wherever its own work needs it (for example the custom program, `{farhelm_args}` and Codex's per-launch
-profile, R-46AQ9), and no client supplies it as compiler input.
+stored selection wherever its own work needs it (for example the custom program, `{farhelm_args}` and terminal Codex's
+per-launch profile, R-46AQ9), and no client supplies it as compiler input.
 
-enforced_by: test:crates/farhelm-proto/src/lib.rs::old_shape_session_info_rows_decode_with_defaulted_new_fields, review
+`codex` continues to mean terminal Codex. Both the launch harness and the session kind reserve `codex-direct` for Codex
+(Farhelm), an experimental direct agent. Keep it out of the offered choices and refuse starts and restarts until the
+integration is available. Its structured launch carries the protocol choices. There is no command declaration, CLI
+resume template or Custom permission mode. A configured Farhelm Codex endpoint precludes using this integration because
+it uses the host's own sign-in.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::old_shape_session_info_rows_decode_with_defaulted_new_fields,
+test:crates/farhelm-proto/src/session_launch.rs::codex_direct_has_a_separate_unoffered_identity,
+test:crates/farhelm-proto/src/session_launch.rs::command_launches_refuse_direct_agents, review
 
 ### R-1JE66: The snapshot is kept so old peers refuse
 
@@ -235,6 +246,12 @@ test:crates/farhelm-proto/src/session_launch.rs::only_a_stored_container_choice_
 ### R-0HJQN: Workspace trust stays in selections
 
 Why: supervisors persist selections, and their strict decoding must still accept older fields.
+
+Both Codex integrations record `true` when the Codex trust switch is on or the session owns its disposable environment.
+Otherwise the field is absent and Farhelm supplies no override. For Codex (Farhelm), starting a writable thread with an
+explicit working directory can cause Codex itself to save trust for a project with no recorded choice before the first
+message. Later sessions can load the project's settings. Leave explicit saved choices alone. Farhelm makes no edits to
+Codex's settings.
 
 enforced_by: test:crates/farhelm-proto/src/launch.rs::older_selection_without_workspace_trust_decodes_as_unset,
 test:crates/farhelm-proto/src/launch.rs::explicit_workspace_trust_values_serialize
@@ -302,11 +319,22 @@ test:crates/farhelm-proto/src/yolo.rs::structured_selections_are_classified_by_p
 
 Why: so the compiled command and the help shown to the user cannot describe different flags.
 
-Antigravity (Farhelm)'s `guarded_flags` is empty: its Guarded is the agent's protocol mode, which the supervisor sets
-once the agent starts (R-X38P6).
+Antigravity (Farhelm) and Codex (Farhelm) both return an empty slice. The supervisor selects Guarded over the agent's
+protocol (R-X38P6 for Antigravity).
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::guarded_modes_pin_fresh_and_resume_argv,
 test:crates/farhelm-helm/src/launches.rs::antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data, review
+
+### R-NW17G: The reviewer belongs to one Guarded launch
+
+`LaunchSelection.guarded_reviewer` is optional. Leave it out when unset so earlier selections keep their exact
+serialized create fingerprints. On Guarded Codex (Farhelm), omission and `auto_review` both select automatic review.
+Decode `user` but refuse it at admission because Farhelm cannot verify that Codex reports every requested permission and
+available decision. Reject an explicit reviewer on any other harness or permission mode. Clear it when switching
+harnesses. Templates and the remembered permission do not supply it.
+
+enforced_by: test:crates/farhelm-proto/src/session_launch.rs::guarded_reviewer_is_specific_to_direct_codex,
+test:crates/farhelm-proto/src/session_launch.rs::codex_direct_has_a_separate_unoffered_identity, review
 
 ### R-EQTSB: Permission flags precede the resume selector
 
@@ -434,10 +462,12 @@ model does not offer. On a change of agent type, a matching destination catalog 
 including an older entry; otherwise a custom model owned by the old agent type is cleared. With no agent type chosen, a
 model only one agent type offers picks that type. Models are compared in the agent type's own catalog spelling, as the
 launcher and the helm's compiler compare them. An agent type that borrows another's catalog rows
-(`LaunchHarness::model_catalog`: Antigravity (Farhelm) reads Antigravity (TUI)'s) is compared against those rows but
-never owns them, so a model alone still picks the lending type and a model survives a switch between the two.
+(`LaunchHarness::model_catalog`) is compared against those rows but never owns them, so a model alone still picks the
+lending type and a model survives a switch between the two. Antigravity (Farhelm) borrows Antigravity (TUI)'s rows and
+Codex (Farhelm) borrows terminal Codex's.
 
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::setting_a_model_reconciles_as_choosing_it_by_hand,
+test:crates/farhelm-proto/src/launch.rs::antigravity_acp_borrows_antigravity_models_and_is_experimental,
 test:crates/farhelm-proto/src/launcher.rs::older_catalog_models_pick_their_agent_for_templates_and_flags,
 test:crates/farhelm-proto/src/launcher.rs::a_direct_variant_shares_its_drivers_models_without_owning_them,
 test:crates/farhelm-proto/src/launcher.rs::a_custom_model_survives_switching_between_a_direct_variant_and_its_driver

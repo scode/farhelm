@@ -77,7 +77,7 @@ fn wrapper(kind: LaunchHarness) -> Wrapper {
         Claude | Muse | Antigravity => Wrapper::Resident,
         Codex => Wrapper::ResidentWithProbe,
         GrokBuild | Omp | Pi | Goose => Wrapper::Exec,
-        Bash | Zsh | OpenCode | Custom | Grok | Cursor | AntigravityAcp => {
+        Bash | Zsh | OpenCode | Custom | Grok | Cursor | AntigravityAcp | CodexDirect => {
             panic!("no tracked terminal for {kind:?}")
         }
     }

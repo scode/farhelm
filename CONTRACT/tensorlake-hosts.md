@@ -139,7 +139,8 @@ the environments-sandbox-sessions part.
   including in folded progress.
 - R-Q9K79: New hosts on every base use the snapshot path; reruns on existing hosts and Update keep the ordinary install
   path; interrupted creates recover their own saved facts (detail).
-- R-BZABV: Claude Code and Codex get recipe API endpoint authentication through Farhelm-launched processes.
+- R-BZABV: Claude Code and terminal Codex get recipe API endpoint authentication through Farhelm-launched processes. A
+  Codex API endpoint precludes Codex (Farhelm) (R-JQ5EK).
 - R-CVCVV: Credential delivery runs before each connection becomes usable and when a named token is replaced; updates
   rely on it; credential files are private from upload start.
 - R-DMMTA: A sandbox whose user-supplied base already holds Farhelm supervisor state is refused, and Farhelm never

@@ -57,10 +57,9 @@ leftover-sandbox list (each read of that list is a round, R-KB023 in `tensorlake
   configuration import that may have committed or a UI-session reset. Keep the busy button focusable. If the focused
   button disappears or becomes disabled, prefer Settings search for recovery. Each status names the host for assistive
   technology.
-- R-8WHZV: A trust hint's dismissal is a field of the pushed preference row that Settings and the hint band both read;
-  trust and dismissal saves share the preference row's operation key, so one made while another is in flight is refused,
-  and the hint band follows only the stored dismissal, except that its own Don't show again hides it while that save is
-  out.
+- R-8WHZV: Both Codex launch types share one switch. The Codex hint is terminal-only. Trust and dismissal saves share
+  the preference row's operation key and refuse a concurrent save. Settings and the hint band read dismissals from the
+  pushed row. Only the band's own Don't show again hides it before the save succeeds.
 
 **Tensorlake key and leftover-sandbox list**
 
@@ -290,6 +289,10 @@ test:checkouts.rs::clear_cache_refuses_import_but_allows_close,
 test:checkouts.rs::clear_cache_started_during_a_closing_save_keeps_settings_open, review
 
 ### R-8WHZV: How agent trust and its hint dismissal save
+
+Settings → Agents → Codex owns the switch for both terminal Codex and Codex (Farhelm). Only terminal Codex can show the
+hint, so its dismissal stays specific to the terminal. With the switch off, Codex (Farhelm) can still save trust for a
+project without a recorded choice (R-ZED3J).
 
 The trust switches are helm configuration behind their own routes. Whether a hint was dismissed is a field of the pushed
 preference row, which the session pane's hint band reads too, so the dismissal switches are ordinary Settings switches.

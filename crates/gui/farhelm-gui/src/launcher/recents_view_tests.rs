@@ -36,6 +36,7 @@ pub(super) fn chosen(
         effort: effort.map(Into::into),
         permissions,
         permission_flags: None,
+        guarded_reviewer: None,
         workspace_trust: None,
         wrapper_prefix: None,
         container: None,

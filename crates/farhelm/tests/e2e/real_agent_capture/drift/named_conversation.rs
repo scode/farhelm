@@ -19,6 +19,7 @@ async fn execute(harness: LaunchHarness) -> DriftResult {
         model: profile.model.map(str::to_owned),
         effort: profile.effort.map(Into::into),
         permissions: None,
+        guarded_reviewer: None,
         permission_flags: None,
         wrapper_prefix: None,
         container: None,

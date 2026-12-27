@@ -204,16 +204,18 @@ fn permission_advice(selection: &farhelm_proto::LaunchSelection) -> String {
     } else {
         harness.display_name()
     };
-    if harness.is_retired() || !harness.offers_non_yolo_mode() {
-        let reason = if harness.is_retired() {
-            "is no longer available for new launches"
+    let refusal = harness.unoffered_reason().or_else(|| {
+        if harness.offers_non_yolo_mode() {
+            None
         } else if harness.offers_only_yolo() {
-            "only supports YOLO in Farhelm"
+            Some(format!("{name} only supports YOLO in Farhelm"))
         } else {
-            "has no non-YOLO mode for new launches"
-        };
+            Some(format!("{name} has no non-YOLO mode for new launches"))
+        }
+    });
+    if let Some(reason) = refusal {
         return format!(
-            "{name} {reason}. If a different agent fits, use \
+            "{reason}. If a different agent fits, use \
              farhelm agent create with an agent that offers a non-YOLO mode."
         );
     }
@@ -292,6 +294,7 @@ mod tests {
                 custom_agent: None,
                 harness,
                 permissions,
+                guarded_reviewer: None,
                 permission_flags: None,
                 model: None,
                 effort: None,
@@ -325,6 +328,7 @@ mod tests {
         let host = crate::rest_harness::local_id(&harness.store).await;
         let old = crate::launches::test_agent_launch(farhelm_proto::LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: farhelm_proto::LaunchHarness::Claude,
             model: None,
@@ -370,6 +374,7 @@ mod tests {
             model: None,
             effort: None,
             permissions: Some(farhelm_proto::LaunchPermission::Custom),
+            guarded_reviewer: None,
             permission_flags: Some(vec!["--permission-mode".into(), "auto".into()]),
             wrapper_prefix: None,
             container: None,
@@ -436,6 +441,7 @@ mod tests {
             harness: LaunchHarness::Goose,
             permissions: None,
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             model: None,
             effort: None,
@@ -499,6 +505,7 @@ mod tests {
             harness: LaunchHarness::Pi,
             permissions: None,
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             model: None,
             effort: None,
@@ -580,6 +587,7 @@ mod tests {
         let local = crate::rest_harness::local_id(&harness.store).await;
         let selection = farhelm_proto::LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: farhelm_proto::LaunchHarness::Claude,
             model: None,
@@ -633,6 +641,7 @@ mod tests {
             .unwrap();
         let selection = farhelm_proto::LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: farhelm_proto::LaunchHarness::Claude,
             model: None,
@@ -678,6 +687,7 @@ mod tests {
             harness: LaunchHarness::Codex,
             permissions: Some(LaunchPermission::Guarded),
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             model: None,
             effort: None,
@@ -751,6 +761,7 @@ mod tests {
             model: None,
             effort: None,
             permissions: None,
+            guarded_reviewer: None,
             permission_flags: None,
             wrapper_prefix: Some(vec!["with-endpoint".into(), "--".into()]),
             container: None,
