@@ -84,3 +84,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`launcher-labels`](reports/launcher-labels.report.md) landed 2026-12-27 in #7006: Match launcher, template and accessibility labels to the controls.
 - [`restart-and-teardown-follow-ups`](reports/restart-and-teardown-follow-ups.report.md) landed 2026-12-27 in #6997, #7001, #7004, #7007, #7009, #7014: Grok version isolation, Restart read-retry guard, macOS process CI tests, Linux sudo Delete order, Podman warnings, and agent ID labels.
 - [`agent-command-guidance`](reports/agent-command-guidance.report.md) landed 2026-12-27 in #7005, #7015, #7017: Clarify agent command help, restart guidance and checkout errors.
+- [`chat-and-file-guidance`](reports/chat-and-file-guidance.report.md) landed 2026-12-27 in #7003, #7010, #7013: Clarify chat status, credential settings and file errors.
