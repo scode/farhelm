@@ -13,4 +13,4 @@ Priority: direct-agent-codex expedited f9e85cb0b703d79c
 - [pending] `confirm-stop-work.md` — Ask before stopping busy agents or live shells. (after `confirm-interrupted.md`)
 - [in-flight c40942] `sandbox-reconnect.md` — Recheck deletion after a sandbox reconnects. (after `confirm-interrupted.md`)
 - [pending] `permanent-refusals-and-missing-hosts.md` — Explain lasting terminal and chat refusals and point to Delete when a sandbox or container is gone. (after `terminal-lost-input-warnings.md`)
-- [complete] `spec-for-enforced-by-lookup.md` — Show rules enforced by tests in changed files in spec-for.
+- [landing f5099e] `spec-for-enforced-by-lookup.md` — Show rules enforced by tests in changed files in spec-for.
