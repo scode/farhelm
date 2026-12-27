@@ -62,11 +62,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Protect unrelated commands in Mac uninstall advice.** Qualify all three remaining lock refusals so users remove the
-  command only if it belongs to this installation. Preserve other links and wrappers. Add no ownership probe on lockless
-  volumes. From plan `host-setup-update-and-uninstall-follow-ups`. Plan:
-  `plans/queue/qualify-uninstall-link-removal.md`.
-
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to

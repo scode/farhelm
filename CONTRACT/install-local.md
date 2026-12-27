@@ -147,7 +147,8 @@ uninstall command's own contract (`crates/farhelm/src/uninstall/CONTRACT.md`) an
 - R-6W247: On a volume where the locks cannot be taken, uninstall refuses and says how to remove Farhelm by hand.
 - R-99RQA: Every Mac refusal that tells the user to remove Farhelm by hand first says that Farhelm's background service
   keeps running after the app quits, and to restart the Mac with reopening windows turned off and not open Farhelm again
-  until removal is finished.
+  until removal is finished. When a lock refusal gives these steps, it tells the user to remove the Terminal command
+  only if it belongs to this installation and to keep other links and wrappers.
 - R-81WC2: Uninstall neither forcibly terminates agents nor claims all processes stopped, and explains the stopping
   prerequisite before removal, even with `--yes`.
 

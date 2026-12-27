@@ -172,22 +172,26 @@ fn a_fresh_install_builds_the_app_with_a_new_installation_id() {
 }
 
 /// On a volume without locks, the installer leaves the app usable. Only
-/// someone choosing manual removal needs to restart before deleting it.
+/// someone choosing manual removal needs to restart before deleting it. Check the full advice
+/// so an earlier unconditional instruction cannot contradict the command ownership check.
 #[farhelm_testtrace::test]
 fn an_unsupported_volume_refusal_puts_the_restart_before_deletion() {
     let refusal = unsupported_refusal(Path::new("/example/Applications"));
-    assert!(
-        refusal
-            .message
-            .starts_with("/example/Applications is on a volume where files cannot be locked")
+    assert_eq!(
+        refusal.message,
+        "/example/Applications is on a volume where files cannot be locked, which installing or updating \
+         Farhelm safely needs; nothing was changed"
     );
     let advice = refusal.advice.join(" ");
-    assert!(
-        advice.contains(&format!(
-            "To remove it, quit Farhelm and everything started from it. \
-             {MAC_MANUAL_REMOVAL_RESTART_STEP} Then delete ~/Applications/Farhelm.app"
-        )),
-        "{advice}"
+    assert_eq!(
+        advice,
+        "The installed Farhelm, if any, keeps working on its current version. \
+         To remove it, quit Farhelm and everything started from it. \
+         Farhelm's background service keeps running after you quit the app, so reboot your Mac \
+         with \"Reopen windows when logging back in\" turned off. Don't open Farhelm again until \
+         you've finished removing it. Then delete ~/Applications/Farhelm.app. \
+         Remove the command at ~/.local/bin/farhelm only if it belongs to this installation. \
+         Leave other links and wrappers alone."
     );
 }
 
