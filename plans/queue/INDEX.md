@@ -25,7 +25,7 @@ Priority: direct-agent-codex expedited 2594497fc7ffd397
 - [pending] `confirm-stop-work.md` — Ask before stopping busy agents or live shells. (after `confirm-interrupted.md`)
 - [pending] `sandbox-reconnect.md` — Recheck deletion after a sandbox reconnects. (after `confirm-interrupted.md`)
 - [in-flight 8a3989] `preserve-final-screen.md` — Keep the last screen after an agent crashes. (after `resize-history.md`)
-- [complete] `hooks-quiet-after-uninstall.md` — Keep Grok and Antigravity hooks quiet when Farhelm is gone.
+- [landing 1b5c28] `hooks-quiet-after-uninstall.md` — Keep Grok and Antigravity hooks quiet when Farhelm is gone.
 - [pending] `terminal-lost-input-warnings.md` — Keep input-loss warnings after reconnect and refuse terminal pastes over 8 MiB before sending. (after `chat-reconnect-and-reload-warnings.md`)
 - [pending] `permanent-refusals-and-missing-hosts.md` — Explain lasting terminal and chat refusals and point to Delete when a sandbox or container is gone. (after `terminal-lost-input-warnings.md`)
 - [complete] `startup-duplicate-and-version-recovery.md` — Open the app for a duplicate local host and explain how to recover from incompatible versions without rebooting.
