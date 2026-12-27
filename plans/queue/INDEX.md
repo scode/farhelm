@@ -4,4 +4,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [in-flight 3708c9] `stay-put-on-close-save.md` — Keep the user's place when a closing Save stops and show the failure even during search.
 - [complete] `check-paired-rule-citations.md` — Check explicit file and rule pairs for stale paths.
-- [complete] `handle-closed-session-output.md` — Exit normally when a reader closes a plain or JSON agent session listing.
+- [landing a88b88] `handle-closed-session-output.md` — Exit normally when a reader closes a plain or JSON agent session listing.
