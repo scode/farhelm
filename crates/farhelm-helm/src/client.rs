@@ -4879,10 +4879,24 @@ impl UploadGuard {
     pub async fn send_upload_chunk(&mut self, bytes: &[u8]) -> Result<(), String> {
         for chunk in bytes.chunks(UPLOAD_CHUNK_BYTES) {
             self.wait_for_credit(chunk.len() as u64).await?;
-            let allowance = Arc::clone(&self.client.upload_enqueue)
-                .acquire_owned()
-                .await
-                .map_err(|_| "supervisor connection lost".to_string())?;
+            // A supervisor can refuse the upload while the writer is
+            // blocked on earlier frames. Neither a bulk permit nor a
+            // queue slot may become available in time to tell the HTTP
+            // client why. Race both waits against that refusal, before
+            // counting any bytes for a frame we might still abandon.
+            let (allowance, slot) = tokio::select! {
+                biased;
+                end = wait_ended(&mut self.progress) => return Err(end.reason),
+                permits = async {
+                    let allowance = Arc::clone(&self.client.upload_enqueue)
+                        .acquire_owned()
+                        .await
+                        .map_err(|_| "supervisor connection lost")?;
+                    let slot = self.client.writer_tx.reserve().await
+                        .map_err(|_| "supervisor connection lost")?;
+                    Ok::<_, &str>((allowance, slot))
+                } => permits?,
+            };
             // Counted before the frame is enqueued, so `sent` is never
             // behind what the supervisor could already have acknowledged
             // — an ack past it has to stay a genuine protocol violation
@@ -4892,9 +4906,7 @@ impl UploadGuard {
                 frame: Frame::data(self.channel, chunk.to_vec()),
                 _allowance: Some(allowance),
             };
-            if self.client.writer_tx.send(frame).await.is_err() {
-                return Err("supervisor connection lost".to_string());
-            }
+            slot.send(frame);
         }
         Ok(())
     }
