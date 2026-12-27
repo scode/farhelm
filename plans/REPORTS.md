@@ -131,3 +131,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`confirm-retry-replace`](reports/confirm-retry-replace.report.md) landed 2026-12-27 in #6964: Ask again when retrying would replace a session.
 - [`failed-first-message`](reports/failed-first-message.report.md) landed 2026-12-27 in #6968: Recover the first message after a failed start.
 - [`confirm-interrupted`](reports/confirm-interrupted.report.md) landed 2026-12-27 in #6969: Ask before deleting interrupted sessions.
+- [`tab-to-answer`](reports/tab-to-answer.report.md) landed 2026-12-27 in #6974: Use Tab to move from chat to answers.

@@ -48,3 +48,32 @@ Enter can still approve the highlighted choice in an empty editor. The decision 
 Opus High prompted layout fixes, stronger traversal tests, updated pictures and clearer documentation. A second reader
 checked the focus order and layout. Applied both Antigravity wording suggestions to clarify how to answer with the menu
 open. Spec review deferred to landing (#6855).
+
+### Landing
+
+This round also covers lost terminal input and warnings after a launch or restart loses its reply. Chat shares the
+reconnect code. Returning to a live chat resets the guard and creates fresh answer buttons, even for the same request.
+The first-message recovery that landed since this work started adds a separate Copy action. Neither path moves typing to
+the answers. The new confirmation for deleting interrupted sessions doesn't change chat shortcuts.
+
+The independent cross-plan review and both parts of the full spec review found no behavior to change here. I corrected a
+test comment about input methods and pointed the Enter rule at the test that actually picks an answer and presses Enter.
+I verified both locally. The keyboard and session guides still need the new shortcuts at the next docs refresh because
+code plans leave those pages alone.
+
+On the combined tree at `aefe2c75`, the aarch64 test worker passed all 6,460 selected tests in
+`bda3966a-18d3-420f-886d-3db6c3c42e1e` with no runtime skips. The recorder ran
+`cargo nextest run --locked -p farhelm-gui -p farhelm-helm -p farhelm-helm-client -p farhelm-proto -p farhelm-supervisor --lib -E 'test(/direct_agent|focus::|session_list|session_pane|launcher|terminal|paste|grid_stream|notices|restart|launch|protocol_version|tensorlake_add|input_warning/)'`.
+That covers the shared chat, terminal and launcher paths. I skipped live agents and the full workspace because the
+fixtures exercise focus and failure orderings directly.
+
+`cargo fmt --all -- --check`, `git diff --check`, `dprint check` on changed Markdown outside the historical archive, a
+separate comparison of its new entry with dprint output, `python3 scripts/check-agents-md.py`,
+`python3 releasing/check-changelog.py format`, `python -B scripts/check-test-sleeps.py` and
+`python3 -B scripts/spec-for check` passed. The archive has unrelated historical formatting differences. The spec
+checker reported 384 warnings on the first two plans and 382 on the combined tree.
+
+The x86_64 boat passed the full desktop comparison (`python3 scripts/check-gui-goldens.py --jobs 16`, recorder
+`d77fbaad-4fa6-4cc1-abb1-a6546bdfe7e3`) at the same combined revision. I reused the results for unchanged paths and
+scenes. Later changes corrected a comment and a test reference in chat and handled terminal write failures and multiple
+concurrent warnings, which the screenshots don't exercise.
