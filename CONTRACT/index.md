@@ -204,6 +204,11 @@ reason = "the always-read product constraints with their exceptions and accepted
 
 [[allowance]]
 file = "CONTRACT/attachments.md"
+kind = "size"
+reason = "R-DMFXM distinguishes the original clipboard size from the terminal's encoded input budget alongside paste routing and filtering"
+
+[[allowance]]
+file = "CONTRACT/attachments.md"
 kind = "summary"
 reason = "when an uploaded path is shown and not typed, in the summary wording the maintainer approved for R-FSQB0, R-PGWZB and R-ZQQ17, takes the part just past the 5.0 KB summary cap"
 

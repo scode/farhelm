@@ -2776,9 +2776,8 @@ consequences.
 - [`steady-block-cursor-blinks.md`](steady-block-cursor-blinks.md) — A user whose editor or shell asks for a steady
   block cursor still sees it blink in Farhelm, and no setting stops it apart from reduced motion.
 
-- [`undelivered-input-never-reported.md`](undelivered-input-never-reported.md) — A paste over 8 MiB, or typing and
-  pastes cut short when a terminal's process loses its connection, are dropped. Farhelm words the loss, but the window
-  shows only a brief reconnect card and then a normal terminal.
+- [`undelivered-input-never-reported.md`](undelivered-input-never-reported.md) — A terminal can lose typing or part of a
+  paste while the window shows only a brief reconnect card.
 
 - [`combined-emoji-split-in-terminal.md`](combined-emoji-split-in-terminal.md) — In a terminal, a thumbs-up with a skin
   tone, a woman technologist or a flag shows as its separate parts. Joined and skin-tone emoji take four or more

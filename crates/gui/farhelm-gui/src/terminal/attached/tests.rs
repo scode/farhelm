@@ -11268,6 +11268,60 @@ fn a_paste_sends_the_clipboards_text_as_a_paste(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), [(paste(copied, true), true)], "the action");
 }
 
+/// Count bytes before the supervisor can strip controls or fold CRLF. Sending even the first
+/// part of an oversized command could leave a runnable prefix at the prompt. All three paste
+/// paths must refuse the whole item, leave one remedy visible and keep the attachment usable.
+#[gpui::test]
+fn the_paste_limit_counts_original_utf8_bytes(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_showing("screen");
+    let owner = h.owner.clone();
+    h.choose(&owner);
+    let limit = 8 * 1024 * 1024;
+    let prefix = "é".repeat(limit / 2 - 1);
+    let item = ClipboardItem::new_string(format!("{prefix}\r\n\u{1b}"));
+    for route in 0..3 {
+        h.cx.write_to_clipboard(ClipboardItem::new_string(format!("{prefix}\r\n\u{1b}")));
+        match route {
+            0 => keys(h.cx, paste_chords()[0]),
+            1 => h.cx.dispatch_action(actions::Paste),
+            _ => {
+                h.cx.update(|_, cx| owner.update(cx, |terminal, cx| terminal.paste_item(&item, cx)))
+            }
+        }
+        settle(h.cx);
+        assert!(h.sent().is_empty());
+        assert_eq!(
+            h.read(|terminal, cx| terminal.attachments().read(cx).lines_shown()),
+            [gpui::SharedString::from(
+                "Nothing pasted. The limit is 8 MiB. Try Paste via file upload."
+            )]
+        );
+        h.cx.write_to_clipboard(ClipboardItem::new_string("ok".into()));
+        h.cx.dispatch_action(actions::Paste);
+        settle(h.cx);
+        assert_eq!(h.sent(), [(paste("ok", true), true)]);
+        assert!(h.read(|terminal, cx| terminal.attachments().read(cx).lines_shown().is_empty()));
+    }
+
+    // The app permits both sizes. A real host may still have earlier input waiting.
+    for suffix in ["x", "é"] {
+        let text = format!("{prefix}{suffix}");
+        h.cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        h.cx.dispatch_action(actions::Paste);
+        settle(h.cx);
+        let mut joined = String::new();
+        for (input, delivered) in h.sent() {
+            assert!(delivered);
+            let GridInput::Paste { data, .. } = input else {
+                panic!("expected paste")
+            };
+            joined.push_str(&data);
+        }
+        assert!(joined == text);
+    }
+}
+
 /// A paste is input the user sends, like a key, so it clears the local selection: the highlight would otherwise stay
 /// on text the program may already have redrawn, and the next copy would take that stale range (the paste half of the
 /// old app's "typing and pasting clear the selection"; typing is `a_drag_selects_and_copies_and_a_click_does_not`'s).
