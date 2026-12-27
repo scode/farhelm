@@ -2,28 +2,31 @@
 
 [Effort brief](../user-experience-tweaks.md)
 
-- [Agent commands](#agent-commands) (20)
-- [Agent setup and restart](#agent-setup-and-restart) (16)
+- [Agent commands](#agent-commands) (21)
+- [Agent setup and restart](#agent-setup-and-restart) (17)
 - [Checkouts and trash](#checkouts-and-trash) (13)
 - [Containers and sandboxes](#containers-and-sandboxes) (36)
 - [Conversations and agent activity](#conversations-and-agent-activity) (42)
 - [Credentials and sign-in](#credentials-and-sign-in) (14)
 - [Dictation](#dictation) (8)
 - [Files and attachments](#files-and-attachments) (9)
-- [Host setup and connections](#host-setup-and-connections) (54)
-- [Installation and updates](#installation-and-updates) (26)
+- [Host setup and connections](#host-setup-and-connections) (56)
+- [Installation and updates](#installation-and-updates) (27)
 - [Keyboard and accessibility](#keyboard-and-accessibility) (26)
 - [Launch templates](#launch-templates) (21)
-- [Launcher](#launcher) (52)
+- [Launcher](#launcher) (58)
 - [Notifications and feedback](#notifications-and-feedback) (14)
-- [Prompts and forms](#prompts-and-forms) (29)
+- [Prompts and forms](#prompts-and-forms) (30)
 - [Requests and approvals](#requests-and-approvals) (7)
-- [Sessions and window controls](#sessions-and-window-controls) (72)
-- [Settings and configuration transfer](#settings-and-configuration-transfer) (17)
+- [Sessions and window controls](#sessions-and-window-controls) (73)
+- [Settings and configuration transfer](#settings-and-configuration-transfer) (20)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (25)
 - [Tunnels](#tunnels) (7)
 
 ## Agent commands
+
+- [`checkout-list-temporary-hosts.md`](checkout-list-temporary-hosts.md) — Checkout settings show temporary hosts as if
+  they were permanent machines.
 
 - [`agent-help-prints-developer-notes.md`](agent-help-prints-developer-notes.md) — `farhelm agent --help` and
   `farhelm agent create --help` print source-code notes (a Rust attribute, "a plain `String`, not a `PathBuf`"), and the
@@ -106,6 +109,9 @@
   not repeat the request" and gives no next step.
 
 ## Agent setup and restart
+
+- [`skipped-hook-instructions.md`](skipped-hook-instructions.md) — When launch hooks fail the notice omits which
+  instructions the agent missed.
 
 - [`missing-agent-shows-raw-exec-error.md`](missing-agent-shows-raw-exec-error.md) — Starting an agent that is not
   installed on the host shows `exec_failed argv0=claude errno=2: No such file or directory (os error 2)`
@@ -655,6 +661,12 @@
 
 ## Host setup and connections
 
+- [`logout-warning-recheck.md`](logout-warning-recheck.md) — A saved logout warning can look like a fresh check after
+  the user fixes the problem.
+
+- [`duplicate-host-step-advice.md`](duplicate-host-step-advice.md) — An expanded host can repeat the saved warning word
+  for word.
+
 - [`version-mismatch-advice-in-hosts.md`](version-mismatch-advice-in-hosts.md) — Version mismatch advice sends users
   away from Update in Hosts.
 
@@ -869,6 +881,9 @@
   sections.
 
 ## Installation and updates
+
+- [`installer-denies-cleanup.md`](installer-denies-cleanup.md) — The Mac installer can say nothing changed after it
+  cleaned up an interrupted install.
 
 - [`linux-uninstall-names-missing-menu.md`](linux-uninstall-names-missing-menu.md) — Linux uninstall sends sandbox users
   to a menu item that does not exist.
@@ -1154,6 +1169,24 @@
 
 ## Launcher
 
+- [`recent-setups-read-status.md`](recent-setups-read-status.md) — An unread Recent list can look like a host with no
+  saved setups.
+
+- [`neutral-launch-cancellation.md`](neutral-launch-cancellation.md) — The launcher blames the user for a setup change
+  that may have arrived from elsewhere.
+
+- [`reopen-focused-path-lists.md`](reopen-focused-path-lists.md) — Clicking back into a focused Folder or Repository
+  field can leave its list closed.
+
+- [`sandbox-size-needs-label.md`](sandbox-size-needs-label.md) — A sandbox recipe without a description can hide its
+  size.
+
+- [`wake-warning-scrolls-away.md`](wake-warning-scrolls-away.md) — The launch button stays visible when the warning that
+  it will wake a host scrolls away.
+
+- [`host-name-clips-state.md`](host-name-clips-state.md) — A long host name can hide Suspended or Stopped in New and
+  Clone.
+
 - [`launch-wait-looks-like-folder-lookup.md`](launch-wait-looks-like-folder-lookup.md) — A queued launch looks like an
   ordinary checkout folder lookup.
 
@@ -1420,6 +1453,9 @@
 
 ## Prompts and forms
 
+- [`attachment-refusal-count.md`](attachment-refusal-count.md) — The free file count in an attachment refusal goes stale
+  when attachments change.
+
 - [`restored-prompt-caret-at-start.md`](restored-prompt-caret-at-start.md) — After a switch back to a half-written
   prompt, an Up recall or a take-back, the caret sits before the first letter, so what you type next lands in front of
   the text.
@@ -1565,6 +1601,9 @@
   switcher. To see why an agent asks, the user must hunt for it by title.
 
 ## Sessions and window controls
+
+- [`new-group-refusal-loses-marks.md`](new-group-refusal-loses-marks.md) — A refused New group loses the marked sessions
+  even though none moved.
 
 - [`mac-window-forgets-second-display.md`](mac-window-forgets-second-display.md) — A Mac user who keeps Farhelm on a
   second monitor finds it on the primary display after every relaunch or update restart, often also shrunk to the
@@ -1852,6 +1891,15 @@
   session does not have.
 
 ## Settings and configuration transfer
+
+- [`search-inherits-saving-advice.md`](search-inherits-saving-advice.md) — Settings search can show saving advice from
+  the page you left.
+
+- [`settings-header-update-claims.md`](settings-header-update-claims.md) — Page badges promise live changes even on
+  pages that read once.
+
+- [`discard-busy-message.md`](discard-busy-message.md) — Discard leaves a retry message for an edit that no longer
+  exists.
 
 - [`settings-scrolls-past-refused-save.md`](settings-scrolls-past-refused-save.md) — When a switch fails to save on
   close, Settings can scroll the explanation out of view.

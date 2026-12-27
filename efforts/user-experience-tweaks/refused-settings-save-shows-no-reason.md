@@ -47,3 +47,8 @@ that the second save worked. That one saved only the command, and new checkouts 
 field drops its draft (`crates/gui/farhelm-gui/src/settings/checkout_field.rs:534-541`), so `page_answers`
 (`settings/editing.rs:757-770`) finds no edit and removes Discard and Save as after a success. The lost draft itself is
 recorded in `refused-checkout-save-erases-typed-text.md`.
+
+## Follow-up
+
+Reveal the error on ordinary Save if the user stayed, and when opening a page marked red. Avoid moving focus or
+scrolling a different page after the user moved on. The checkout draft itself needs a separate fix.

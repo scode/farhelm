@@ -30,3 +30,11 @@ or older prompts.
 
 This came from the whole-product user-experience review at the commit above. It is source analysis only: nothing was
 built or run. Line numbers are at that commit.
+
+## Follow-up
+
+Show a keyboard-reachable Stop turn on the activity line throughout a running turn, with Escape in the help. Explain
+beside queued prompts that Escape takes back the newest while Stop turn leaves the queue to run next. Include both
+actions in Keyboard shortcuts. The
+[Stop control finding](../../review_feedback_queue/running-turn-shows-no-stop-control.md) covers the missing control
+outside forms.

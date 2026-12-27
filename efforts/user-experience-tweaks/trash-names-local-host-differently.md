@@ -50,3 +50,8 @@ cleanups. Changing both together keeps a notice and the dialog it opens alike.
 Confidence: confirmed from source; not executed.
 
 Possible cover: none found.
+
+## Follow-up
+
+Use the registry's local flag in both Trash and Notifications. Keep the chosen alias, otherwise show “Local (this
+machine)” only for the local host. Include a remote host literally named “this machine” in the checks.
