@@ -1043,12 +1043,13 @@ fn band(palette: &Palette) -> gpui::Div {
         .border_color(theme::color(palette.danger))
 }
 
-/// The confirmation for `batches`, frozen with their targets, in the prompt's plain look inside the dialog's own band:
-/// the old band's words, its first line as the question's title as the old band had no heading of its own; then
-/// Cancel and Delete permanently, where focus starts (R-YNKQ8).
+/// Freeze the question and both answers with the targets. The band has no separate heading, so its
+/// first line becomes the title. Mixed batches name unchecked entries below it. Delete permanently
+/// takes initial focus for both per-host and global cleanup (R-YNKQ8).
 fn confirmation(batches: &[Batch]) -> Question<Selection> {
     let targets = batches.iter().map(|batch| batch.target.clone()).collect();
-    let mut lines = listing::confirmation_text(batches).into_iter();
+    let listing::ConfirmationText { lines, help } = listing::confirmation_text(batches);
+    let mut lines = lines.into_iter();
     // A batch always lists something, so there is a first line; the fallback names the band as the old one did.
     let title: Line = match lines.next() {
         Some(first) => first.into(),
@@ -1058,9 +1059,8 @@ fn confirmation(batches: &[Batch]) -> Question<Selection> {
         title,
         Answer::new(
             "Delete permanently",
-            HoverHelp::tooltip(
-                "Permanently delete these folders. Uncommitted or unpushed work in them will be lost.",
-            ),
+            // The short tooltip can cut off the verification caveat or the warning about lost work.
+            HoverHelp::paragraphs(help),
             Tier::Danger,
         ),
         Selection::Bulk(targets),

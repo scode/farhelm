@@ -1543,6 +1543,75 @@ fn deletes(commands: &[FakeCommand]) -> Vec<(i64, Value)> {
         .collect()
 }
 
+/// Read the confirm button's actual hover help. GPUI's driver doesn't expose the accessible description,
+/// but the tooltip reports the same paragraphs, including the final warning about lost work.
+fn deletion_help(cx: &mut VisualTestContext) -> String {
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    let confirm = test_support::center(cx, "prompt-confirm");
+    cx.simulate_mouse_move(confirm, None, gpui::Modifiers::none());
+    test_support::advance(cx, crate::layers::HOVER_DELAY);
+    cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+        .expect("Delete permanently should explain the frozen selection")
+        .text
+        .to_string()
+}
+
+/// A single unchecked entry is easy to mistake for another checkout. Per-host help must describe just
+/// that entry, while the global question must keep it separate from the other host's one checkout.
+#[gpui::test]
+fn unchecked_folders_can_stay_on_disk_in_both_delete_scopes(cx: &mut TestAppContext) {
+    let (mut helm, _button, cx) =
+        open_button(cx, vec![crate::hosts::tests::hosts(&[local(), remote()])]);
+    let listed = |host| {
+        if host == 1 {
+            let mut reply = listing(&[], false);
+            reply["issues"] =
+                json!([{ "id": "u", "path": "/work/.farhelm-trash/u", "message": "unreadable" }]);
+            reply
+        } else {
+            archives(host)
+        }
+    };
+    answer_reads(&mut helm, listed);
+    test_support::settle(cx);
+    test_support::click(cx, BUTTON_ID);
+    answer_reads(&mut helm, listed);
+    test_support::advance(cx, SETTLE);
+    let nodes = frame(cx);
+    assert!(pressable(&nodes, "trash-host-delete-1"));
+    assert!(pressable(&nodes, "trash-delete-all"));
+    let caveat = "Farhelm deletes only folders it can verify. An unchecked entry may disappear from Trash \
+                  while its folder stays on disk.";
+    let loss = "Uncommitted or unpushed work in deleted folders is permanently lost.";
+    let unchecked = format!("Try to delete 1 unchecked entry. {caveat}\n\n{loss}");
+    test_support::click(cx, "trash-host-delete-1");
+    let nodes = frame(cx);
+    assert!(node(&nodes, "trash-confirm-checkouts").is_none());
+    assert_eq!(
+        label(&nodes, "trash-confirm-unchecked"),
+        "Try to delete 1 unchecked entry on this machine?"
+    );
+    assert_eq!(label(&nodes, "trash-confirm-unchecked-rest"), caveat);
+    assert_eq!(deletion_help(cx), unchecked);
+    test_support::click(cx, "prompt-cancel");
+
+    test_support::click(cx, "trash-delete-all");
+    let nodes = frame(cx);
+    assert_eq!(
+        label(&nodes, "trash-confirm-checkouts"),
+        "Delete 1 trashed checkout (46.0 MiB measured · partial) on build-box?"
+    );
+    assert_eq!(
+        label(&nodes, "trash-confirm-unchecked"),
+        "Also try to delete 1 unchecked entry on this machine?"
+    );
+    assert_eq!(label(&nodes, "trash-confirm-warning"), loss);
+    assert_eq!(
+        deletion_help(cx),
+        format!("Delete 1 checkout.\n\n{unchecked}")
+    );
+}
+
 /// Why this matters: Delete all removes work for good on several hosts at once, so it must delete exactly what its
 /// question named, even when a listing changes while the user reads it (R-3Q9K1: "Confirming a bulk trash delete closes
 /// the dialog and sends one request per host with frozen IDs"; "The hosts progress independently"), and its words must
@@ -1564,7 +1633,7 @@ fn delete_all_sends_one_frozen_delete_per_reachable_host(cx: &mut TestAppContext
     assert_eq!(label(&nodes, "trash-confirm-checkouts"), asked);
     assert_eq!(
         label(&nodes, "trash-confirm-warning"),
-        "Work in them that was never committed or pushed is lost permanently."
+        "Uncommitted or unpushed work in deleted folders is permanently lost."
     );
 
     push_hosts(&mut helm, &[epoch(local(), 1), remote(), down()]);
@@ -1587,6 +1656,10 @@ fn delete_all_sends_one_frozen_delete_per_reachable_host(cx: &mut TestAppContext
         "the premise: the listing moved under the question"
     );
     assert_eq!(label(&nodes, "trash-confirm-checkouts"), asked);
+    assert_eq!(
+        deletion_help(cx),
+        "Delete 3 checkouts.\n\nUncommitted or unpushed work in deleted folders is permanently lost."
+    );
     let freeing = |cx: &mut VisualTestContext| -> Vec<i64> {
         let shown = snapshot(&button, cx);
         shown.freeing().iter().map(|host| host.id).collect()
@@ -1652,6 +1725,10 @@ fn a_hosts_delete_all_asks_inside_its_card_and_deletes_only_there(cx: &mut TestA
     assert_eq!(
         label(&nodes, "trash-confirm-checkouts"),
         "Delete 1 trashed checkout (46.0 MiB) on build-box?"
+    );
+    assert_eq!(
+        deletion_help(cx),
+        "Delete 1 checkout.\n\nUncommitted or unpushed work in deleted folders is permanently lost."
     );
     let bounds = |id: &str| match node(&nodes, id) {
         Some(node) => node.bounds,

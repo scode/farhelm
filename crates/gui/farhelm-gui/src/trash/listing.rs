@@ -238,15 +238,19 @@ pub(crate) struct Batch {
     pub totals: Totals,
 }
 
-/// The confirmation's lines for `batches` (the old `ConfirmBand`'s paragraphs): the checkouts, their size and the hosts
-/// they are on, then the warning that work never committed or pushed is lost; and, when a host listed entries it could
-/// not check, what cleanup does with those. The checkout lines are left out when every batch holds only unchecked
-/// entries.
-///
-/// NOTE: Each old paragraph is two lines here, split where its host names end: a host sentence draws each of its parts
-/// as a block of its own, so the text after a list of hosts started a new line anyway, with its "?" alone at its start.
-/// Recorded in the parity file.
-pub(crate) fn confirmation_text(batches: &[Batch]) -> Vec<HostSentence> {
+/// Both surfaces can be visible together, so the button help needs its own paragraph IDs even where
+/// it repeats a warning from the question.
+pub(crate) struct ConfirmationText {
+    pub lines: Vec<HostSentence>,
+    pub help: Vec<HostSentence>,
+}
+
+/// Build the question and button help from the same frozen batches. A later listing may have
+/// different counts, or no longer show the unchecked entries whose folders might stay on disk.
+pub(crate) fn confirmation_text(batches: &[Batch]) -> ConfirmationText {
+    const VERIFY: &str = "Farhelm deletes only folders it can verify. An unchecked entry may disappear from Trash \
+                          while its folder stays on disk.";
+    const LOSS: &str = "Uncommitted or unpushed work in deleted folders is permanently lost.";
     let count: usize = batches.iter().map(|batch| batch.totals.count).sum();
     let unchecked: usize = batches.iter().map(|batch| batch.totals.unchecked).sum();
     let bytes = batches
@@ -266,6 +270,7 @@ pub(crate) fn confirmation_text(batches: &[Batch]) -> Vec<HostSentence> {
         sentence
     };
     let mut lines = Vec::new();
+    let mut help = Vec::new();
     if count > 0 {
         lines.push(
             names(
@@ -278,9 +283,9 @@ pub(crate) fn confirmation_text(batches: &[Batch]) -> Vec<HostSentence> {
             )
             .text("?"),
         );
-        lines.push(
-            HostSentence::new("trash-confirm-warning")
-                .text("Work in them that was never committed or pushed is lost permanently."),
+        help.push(
+            HostSentence::new("trash-help-checkouts")
+                .text(format!("Delete {count} {}.", checkouts(count))),
         );
     }
     if unchecked > 0 {
@@ -296,12 +301,14 @@ pub(crate) fn confirmation_text(batches: &[Batch]) -> Vec<HostSentence> {
             )
             .text("?"),
         );
-        lines.push(HostSentence::new("trash-confirm-unchecked-rest").text(
-            "Farhelm will delete any of these it can verify, permanently losing any uncommitted or unpushed work in \
-             them. Anything it can't verify stays on disk and may disappear from Trash.",
-        ));
+        lines.push(HostSentence::new("trash-confirm-unchecked-rest").text(VERIFY));
+        help.push(HostSentence::new("trash-help-unchecked").text(format!(
+            "Try to delete {unchecked} unchecked {noun}. {VERIFY}"
+        )));
     }
-    lines
+    lines.push(HostSentence::new("trash-confirm-warning").text(LOSS));
+    help.push(HostSentence::new("trash-help-warning").text(LOSS));
+    ConfirmationText { lines, help }
 }
 
 /// What a delete's answer was, as the button applies it: the host's cleanup report, or the words of an answer that
