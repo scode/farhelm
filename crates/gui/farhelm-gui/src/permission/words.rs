@@ -119,7 +119,7 @@ pub(crate) fn permission_help(
     help.push_str(
         "\n\nFarhelm starts the agent with this mode, but can't guarantee what it allows once it's running. Your own \
          allow rules, hooks, plugins, always-allow answers, sandbox settings or switching modes inside the session can \
-         loosen it, and agents change between versions. See \"About permission modes\" in the docs.",
+         loosen it, and agents change between versions. See \"Permission modes\" in the docs.",
     );
     help
 }

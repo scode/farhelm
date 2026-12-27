@@ -15,7 +15,7 @@
 //!   the first colon leaves the whole query unlabelled, so `vendor:model:v2` still finds that model.
 //! - **A chosen harness scopes.** Models and efforts follow the draft's agent type; before one is chosen only YOLO and
 //!   Guarded are offered as permissions, and only on the Agent tab. Effort and permission words with no harness say
-//!   "Choose a harness first" rather than becoming a session name. An agent type Farhelm no longer offers counts as
+//!   "Choose an agent first" rather than becoming a session name. An agent type Farhelm no longer offers counts as
 //!   none for every word, because nobody can launch it (R-5N5HH, R-6HS4Y), except that YOLO and Guarded are held back
 //!   while its saved Custom flags are shown (R-P2C21). A shell counts as none for agent and model words only: it takes
 //!   no permission or effort (R-8TXJ4), so those words must not put one on its draft.
@@ -318,7 +318,7 @@ impl Group {
         match self {
             Group::Names => "Session name",
             Group::Hosts => "Hosts",
-            Group::Harnesses => "Harnesses",
+            Group::Harnesses => "Agents",
             Group::CustomAgents => "Custom agents",
             Group::Shells => "Shells",
             Group::Templates => "Templates",
@@ -366,11 +366,7 @@ impl Row {
                 .host(&HostText::from_host(name.as_str())),
             Row::Host { label, .. } => sentence.text("Host: ").host(label),
             Row::Harness(harness) => {
-                let label = if harness.is_shell() {
-                    "Shell"
-                } else {
-                    "Harness"
-                };
+                let label = if harness.is_shell() { "Shell" } else { "Agent" };
                 sentence.text(format!("{label}: {}", harness_label(*harness)))
             }
             Row::CustomAgent { id, label } => sentence
@@ -1072,13 +1068,13 @@ fn empty_message(
         return None;
     }
     let (text, warning) = if needs_harness {
-        ("Choose a harness first", true)
+        ("Choose an agent first", true)
     } else {
         match scope {
             Scope::All => ("Type to filter options, or clear this box to launch", false),
             Scope::Name => ("Type a session name after name:", false),
             Scope::Host => ("No host matches", true),
-            Scope::Harness => ("No harness matches", true),
+            Scope::Harness => ("No agent or shell matches", true),
             Scope::Model if inputs.catalog_pending => ("Loading models…", false),
             Scope::Model if model_field(inputs) => (
                 "No model matches. Enter a custom model ID in the Model field instead.",

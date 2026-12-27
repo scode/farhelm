@@ -191,7 +191,7 @@ pub(crate) const CAP_NOTICE: &str =
 pub(crate) const NEW_ROW_ID: &str = "quick-switcher-new";
 
 /// The New row's hover help, the old row's `data-tooltip`.
-pub(crate) const NEW_ROW_HELP: &str = "Open the session launcher with this title (won't start yet)";
+pub(crate) const NEW_ROW_HELP: &str = "Open the session launcher with this name (won't start yet)";
 
 /// The Quick launch row's element id (the old `.quick-switcher-quick-launch`).
 pub(crate) const QUICK_ROW_ID: &str = "quick-switcher-quick-launch";
@@ -1321,7 +1321,10 @@ impl Render for QuickSwitcher {
             .footer_lead(footer_hints(self.mode, palette))
             .close(
                 "Close",
-                HoverHelp::tooltip("Close the quick switcher"),
+                HoverHelp::tooltip(match self.mode {
+                    Mode::Sessions => "Close the quick switcher",
+                    Mode::Templates => "Close the template launcher",
+                }),
                 false,
                 move |_, window, cx| {
                     let _ = weak.update(cx, |switcher, cx| switcher.close(window, cx));

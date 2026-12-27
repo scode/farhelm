@@ -218,7 +218,7 @@ fn exact_family_words_preselect_current_models_without_reordering() {
             .words("agent", &Default::default())
             .accessible_name()
             .as_ref(),
-        "Harness: Grok Build 2.x"
+        "Agent: Grok Build 2.x"
     );
     for query in ["grok-", "grok-4.6", "model:grok"] {
         let result = draft.search(query);
@@ -368,7 +368,7 @@ fn choice_words_treat_a_retired_agent_as_none_but_not_a_shell() {
             assert!(results.rows.is_empty(), "{query}: {results:?}");
             assert_eq!(
                 results.message.map(|message| message.text),
-                Some("Choose a harness first"),
+                Some("Choose an agent first"),
                 "{query}"
             );
         }
@@ -394,7 +394,7 @@ fn saved_custom_flags_of_a_retired_agent_hold_back_permission_words() {
         assert_eq!(
             results.message,
             Some(Message {
-                text: "Choose a harness first",
+                text: "Choose an agent first",
                 warning: true
             }),
             "{query}"
@@ -700,7 +700,7 @@ fn only_unmatched_unlabelled_text_falls_back_to_a_name() {
 }
 
 /// On the Agent tab with no agent type, an effort or permission word (whole, any case) and every `effort:` or `perms:`
-/// query offers nothing and says "Choose a harness first" as a warning; on the Command tab the same bare words name
+/// query offers nothing and says "Choose an agent first" as a warning; on the Command tab the same bare words name
 /// the session. Why: the user typed a choice that cannot apply yet, and turning it into a session name would hide that
 /// (old `search_choice_words_explain_the_missing_harness`).
 #[test]
@@ -716,7 +716,7 @@ fn choice_words_before_a_harness_say_to_choose_one() {
         ..Draft::command()
     };
     let warning = Some(Message {
-        text: "Choose a harness first",
+        text: "Choose an agent first",
         warning: true,
     });
     for query in [
@@ -763,7 +763,7 @@ fn empty_results_say_why_and_warn_only_on_a_miss() {
         ),
         ("name:", "Type a session name after name:", false),
         ("host:nope", "No host matches", true),
-        ("harness:nope", "No harness matches", true),
+        ("harness:nope", "No agent or shell matches", true),
         (
             "model:nope",
             "No model matches. Enter a custom model ID in the Model field instead.",
@@ -1415,7 +1415,7 @@ fn an_agent_found_only_in_parentheses_ranks_below_folders_and_setups() {
             .words("w", &Default::default())
             .accessible_name()
             .as_ref(),
-        "Harness: Codex (Farhelm)",
+        "Agent: Codex (Farhelm)",
         "the premise"
     );
     let entry = launch("/home/dev/farhelm", LaunchHarness::Codex, None);
@@ -1486,13 +1486,13 @@ fn agents_that_match_by_name_keep_the_group_in_its_place() {
     assert!(by_name.contains(&Row::Harness(LaunchHarness::Claude)));
     assert!(by_name.contains(&Row::Harness(LaunchHarness::AntigravityAcp)));
     let listed = groups("l");
-    assert_eq!(listed.first(), Some(&"Harnesses"), "{listed:?}");
+    assert_eq!(listed.first(), Some(&"Agents"), "{listed:?}");
     assert_eq!(
-        listed.iter().filter(|label| **label == "Harnesses").count(),
+        listed.iter().filter(|label| **label == "Agents").count(),
         1,
         "{listed:?}"
     );
-    assert_eq!(groups("("), ["Folders", "Harnesses"]);
+    assert_eq!(groups("("), ["Folders", "Agents"]);
 }
 
 /// `folder:` offers only folders and `recent:` only recent setups, while unlabelled text offers both. Why: a label
@@ -2002,7 +2002,7 @@ fn experimental_rows_are_flagged_named_and_explained() {
         latest: true,
     };
     for (row, named) in [
-        (Row::Harness(acp), "Harness: Antigravity (Farhelm)"),
+        (Row::Harness(acp), "Agent: Antigravity (Farhelm)"),
         (model(acp), "Model: gemini-4-neon · Antigravity (Farhelm)"),
         (
             history_model("gemini-3-pro", acp),

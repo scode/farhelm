@@ -1159,9 +1159,6 @@ fn action_button(
     if split {
         button = button.split(SplitPart::Main);
     }
-    if action == Action::Restart {
-        button = button.accessible_name(restart::offer_label(row));
-    }
     // A busy button keeps its explanation reachable by keyboard.
     let wait = availability.is_focusable_wait();
     button

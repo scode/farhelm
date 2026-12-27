@@ -62,7 +62,7 @@ fn a_word_and_enter_choose_it_and_empty_the_box(cx: &mut TestAppContext) {
     assert!(search_focused(cx), "focus starts in the search box");
     type_in(cx, "codex");
     assert!(results_shown(cx), "typing shows the results");
-    assert_eq!(option_name(cx, 0).as_deref(), Some("Harness: Codex"));
+    assert_eq!(option_name(cx, 0).as_deref(), Some("Agent: Codex"));
     keys(cx, "enter");
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Codex));
     assert_eq!(search_text(cx), "", "the box is emptied");
@@ -301,7 +301,7 @@ fn yolo_from_search_leaves_a_retired_agents_custom_flags_shown(cx: &mut TestAppC
     assert!(results.rows.is_empty(), "{results:?}");
     assert_eq!(
         results.message.map(|message| message.text),
-        Some("Choose a harness first")
+        Some("Choose an agent first")
     );
     keys(cx, "enter");
     assert_eq!(draft(cx).agent.permission_flags, "--keep-me");
@@ -433,7 +433,7 @@ fn arrows_move_the_highlight_and_enter_or_a_click_takes_a_row(cx: &mut TestAppCo
     type_in(cx, "c");
     assert_eq!(
         option_name(cx, 1).as_deref(),
-        Some("Harness: Codex (Farhelm) · Experimental"),
+        Some("Agent: Codex (Farhelm) · Experimental"),
         "the direct choice follows terminal Codex and announces its badge"
     );
     keys(cx, "down enter");
@@ -3047,8 +3047,8 @@ fn result_named(cx: &mut VisualTestContext, name: &str) -> Option<String> {
 /// experimental one without ever seeing the warning the chip shows.
 ///
 /// Specified, at 1080 by 900 (the command pane) and at the minimum window size (the popover): typing `antigravity`
-/// lists a result named "Harness: Antigravity (Farhelm) · Experimental" that paints the word Experimental after its
-/// words, and a result named "Harness: Antigravity" that paints no badge. Highlighted with Down, where the wide row
+/// lists a result named "Agent: Antigravity (Farhelm) · Experimental" that paints the word Experimental after its
+/// words, and a result named "Agent: Antigravity" that paints no badge. Highlighted with Down, where the wide row
 /// also makes room for its Enter cap, the ACP result still paints its badge and "Antigravity (Farhelm)" whole, so the
 /// badge never stands beside a name the row cut away.
 #[gpui::test]
@@ -3070,14 +3070,14 @@ fn an_experimental_agents_result_is_badged_wide_and_narrow(cx: &mut TestAppConte
             "{layout}: the premise: the command field has focus"
         );
         type_in(cx, "antigravity");
-        let acp = result_named(cx, "Harness: Antigravity (Farhelm) · Experimental")
+        let acp = result_named(cx, "Agent: Antigravity (Farhelm) · Experimental")
             .unwrap_or_else(|| panic!("{layout}: the ACP result is named with its badge"));
         assert!(
             super::view_tests::shows_badge(cx, &acp),
             "{layout}: the ACP result paints its badge: {:?}",
             super::view_tests::painted_under(cx, &acp)
         );
-        let plain = result_named(cx, "Harness: Antigravity")
+        let plain = result_named(cx, "Agent: Antigravity")
             .unwrap_or_else(|| panic!("{layout}: the terminal-mode result is listed"));
         assert!(
             !super::view_tests::painted_under(cx, &plain)

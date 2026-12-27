@@ -167,7 +167,7 @@ fn each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone() {
         ("Sessions", "Rename session", "Ctrl+Shift+L"),
         ("Sessions", "Focus approval dialog", "Ctrl+Shift+A"),
         ("Sessions", "Keyboard shortcuts", "Ctrl+Shift+/"),
-        ("Launching", "Templates", "Ctrl+Shift+J"),
+        ("Launching", "Template launcher", "Ctrl+Shift+J"),
         ("Launching", "Quick launch: none marked", "Ctrl+Shift+P"),
         ("Launching", "Launch a numbered template", "Ctrl+Shift+0–9"),
         ("Launching", "Begin launch sequence", "Ctrl+Shift+X"),
@@ -204,7 +204,7 @@ fn each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone() {
         ("Sessions", "Rename session", "⌘L"),
         ("Sessions", "Focus approval dialog", "⌘+Shift+A"),
         ("Sessions", "Keyboard shortcuts", "⌘/"),
-        ("Launching", "Templates", "⌘J"),
+        ("Launching", "Template launcher", "⌘J"),
         ("Launching", "Quick launch: none marked", "⌘P"),
         ("Launching", "Launch a numbered template", "⌘0–9"),
         ("Launching", "Begin launch sequence", "⌘X"),
@@ -253,7 +253,7 @@ fn the_template_rows_name_the_marked_template_and_each_assigned_key_in_order() {
             .map(|(_, name, keys)| (name, keys))
             .collect();
         let expected: Vec<(String, String)> = [
-            ("Templates", "J"),
+            ("Template launcher", "J"),
             ("Quick launch: ⚡ deploy", "P"),
             ("Launch a numbered template", "0–9"),
             ("1 · api", "1"),
@@ -312,7 +312,7 @@ fn runs(platform: Platform, name: &Name) -> Runs {
         Name::Words(
             "Launch a numbered template" | "In a sequence: add a numbered template while typing",
         ) => Runs::NumberKeys,
-        Name::Words("Templates") => action(&TemplateList),
+        Name::Words("Template launcher") => action(&TemplateList),
         // The ⚡ chord inside an armed sequence is the same chord: the sequence's key rules read it from the constants
         // the binding is built from.
         Name::QuickLaunch(_) | Name::Words("In a sequence: add the ⚡ template") => {

@@ -79,18 +79,6 @@ pub(crate) fn compatibility_refusal(row: &SessionRow) -> Option<String> {
     ))
 }
 
-/// Restart's accessible name for `row`. While it is offered that is the offer rather than the action, because "Restart"
-/// alone would leave the user guessing whether the conversation survives, which R-3XDE5 requires an honest answer to
-/// before the click. When it is not, the name is the visible label: the button itself reports that it is unavailable
-/// (R-R6TZG), and [`hover_help`] says why.
-pub(crate) fn offer_label(row: &SessionRow) -> &'static str {
-    if offered(row) {
-        "Resume conversation"
-    } else {
-        "Restart"
-    }
-}
-
 /// A conversation can resume even though the build the agent started is gone. Idle and exited agents
 /// get no confirmation, so every enabled Restart needs this warning in its help. The marked action
 /// adds what Replace does to those same tabs.
@@ -127,7 +115,7 @@ fn offer_continuation(sentence: HostSentence, row: &SessionRow, menu: bool) -> H
         sentence
     } else {
         let opening = if offered(row) {
-            offer_label(row)
+            "Resume conversation"
         } else {
             "Restart unavailable"
         };

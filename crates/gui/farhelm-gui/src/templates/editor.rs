@@ -1234,7 +1234,7 @@ impl Editor {
     /// The quick-launch line (`.templates-quick-state`): whether the saved template holds ⚡, and otherwise whether the
     /// draft could. A marked template is judged as the store has it now, since that is what the shortcut uses until
     /// Save, also after an agent changed it while it is open here; an unmarked one on the draft, which is what the user
-    /// is preparing to mark.
+    /// is preparing to mark. The bolt acts on the saved copy, so a draft may need saving first.
     fn quick_state(
         &self,
         bindings: &Bindings,
@@ -1242,6 +1242,7 @@ impl Editor {
         cx: &App,
     ) -> impl IntoElement + use<> {
         let stored = self.stored(cx);
+        let can_mark_now = stored.as_ref().is_some_and(shortcuts::may_mark);
         let stored = stored
             .as_ref()
             .map_or(&self.baseline.fields, |template| &template.fields);
@@ -1272,6 +1273,10 @@ impl Editor {
             {
                 "Change or remove the agent type before using quick launch.".to_owned()
             }
+            _ if quick_launch_eligible(&self.draft.fields) && !can_mark_now => {
+                "Save this template, then click ⚡ in the list to mark it for quick launch."
+                    .to_owned()
+            }
             _ if quick_launch_eligible(&self.draft.fields) => {
                 "Not marked for quick launch. Click ⚡ in the list to mark it.".to_owned()
             }
@@ -1281,6 +1286,9 @@ impl Editor {
             ),
         };
         div()
+            .id("templates-quick-state")
+            .role(Role::Label)
+            .aria_label(text.clone())
             .debug_selector(|| "templates-quick-state".into())
             .text_size(metrics::TEXT_SM)
             .text_color(theme::color(palette.fg_2))

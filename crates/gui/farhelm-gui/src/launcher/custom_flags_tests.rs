@@ -129,7 +129,7 @@ fn reset_then_another_agents_custom_starts_empty(cx: &mut TestAppContext) {
     type_in(cx, "harness:codex");
     assert_eq!(
         option_name(cx, 0).as_deref(),
-        Some("Harness: Codex"),
+        Some("Agent: Codex"),
         "the premise: search offers Codex"
     );
     keys(cx, "enter");
@@ -196,7 +196,7 @@ fn same_agent_choices_keep(cx: &mut TestAppContext, typed: &str, words: Option<&
     }
     for (query, row) in [
         ("model:sonnet", "Model: sonnet · Claude"),
-        ("harness:claude", "Harness: Claude"),
+        ("harness:claude", "Agent: Claude"),
     ] {
         assert!(search_focused(cx), "the premise: the search box has focus");
         type_in(cx, query);

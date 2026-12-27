@@ -2550,7 +2550,7 @@ fn assert_missing_custom_on_both_tabs(cx: &mut TestAppContext, availability: Opt
             None => "Loading custom agents…",
             Some(Availability::Unavailable { .. }) => "Couldn't load custom agents",
             Some(Availability::Available) if tab == Tab::Agent => {
-                "The selected custom agent is no longer registered"
+                "This custom agent was deleted. Choose another agent to launch."
             }
             Some(Availability::Available) => {
                 "This custom agent was deleted. Choose Custom to keep running this command."
@@ -3678,7 +3678,7 @@ fn leaving_the_model_field_closes_its_list(cx: &mut TestAppContext) {
         "the premise: Tab left the field"
     );
     assert!(!has_node(cx, "launcher-model-list"), "the list closed");
-    assert_eq!(model_text(cx), "Harness default");
+    assert_eq!(model_text(cx), "Agent default");
     assert_eq!(draft(cx).agent.model, None, "browsing chose nothing");
 }
 
@@ -4546,7 +4546,7 @@ fn a_family_word_highlights_and_applies_only_the_current_model(cx: &mut TestAppC
     assert_eq!(draft(cx).agent.model, None);
     assert_eq!(
         name_of(cx, "launcher-model-error").as_deref(),
-        Some("Choose a harness for this model family")
+        Some("Choose an agent for this model family")
     );
 
     keys(cx, "backspace backspace backspace f a b l e enter");
@@ -4772,7 +4772,7 @@ fn a_family_word_waits_for_the_release_catalog(cx: &mut TestAppContext) {
 /// (closing the list, and switching the agent from the full list) instead of toggling Show all (R-95K17: Enter acts on
 /// the arrow-highlighted row; R-0S9JG, R-ZQ9X6, R-98DHP).
 ///
-/// Specified, with Codex chosen and the catalog not yet answered: opening the model field lists Harness default and
+/// Specified, with Codex chosen and the catalog not yet answered: opening the model field lists Agent default and
 /// Show all, and Up highlights Show all. When the catalog answers with a Codex model, Show all is still the selected
 /// row and the new model is not; Enter then switches the list to every agent's models, choosing no model and leaving
 /// the list open.

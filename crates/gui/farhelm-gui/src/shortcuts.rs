@@ -222,7 +222,7 @@ fn sections(platform: Platform, bindings: &Bindings, voice: &str) -> Vec<Section
     ]);
 
     let mut launching = vec![
-        words("Templates", app("J")),
+        words("Template launcher", app("J")),
         row(Name::QuickLaunch(bindings.marked.clone()), app("P")),
         words("Launch a numbered template", app("0–9")),
     ];

@@ -589,7 +589,7 @@ fn guarded_codex_help() -> Vec<HostSentence> {
         HostSentence::new("golden-help-caveat").text(
             "Farhelm starts the agent with these choices, but can't guarantee how it behaves. Your own allow \
              rules, hooks, plugins, always-allow answers, sandbox settings or switching modes inside the session \
-             can loosen it, and agents change between versions. See About permission modes in the agent \
+             can loosen it, and agents change between versions. See Permission modes in the agent \
              documentation.",
         ),
         HostSentence::new("golden-help-command")

@@ -156,10 +156,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   reports named in the plan and their small presentation fixes. Effort: `efforts/user-experience-tweaks.md`. Plan:
   `plans/queue/host-install-guidance.md`.
 
-- **Accessibility, templates and launcher.** Match launcher, template and accessibility labels to the controls. Limit
-  work to the 9 reports named in the plan and their small presentation fixes. Effort:
-  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/launcher-labels.md`.
-
 - **Notifications, prompts, approvals and sessions.** Explain notifications, prompt limits, approvals and session
   actions. Limit work to the 9 reports named in the plan and their small presentation fixes. Effort:
   `efforts/user-experience-tweaks.md`. Plan: `plans/queue/session-action-wording.md`.

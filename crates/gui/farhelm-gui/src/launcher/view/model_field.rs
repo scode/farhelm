@@ -4,11 +4,11 @@
 //!
 //! How it behaves, as the old one did:
 //!
-//! - **Closed**, the field shows the chosen model, or "Harness default", with a label note saying how many catalog
+//! - **Closed**, the field shows the chosen model, or "Agent default", with a label note saying how many catalog
 //!   models the agent type has. The field grows within the model and permissions row, and the list matches its width.
 //! - **Focusing it**, or a click, Up or Down in the focused field while its list is closed, empties it for typing,
 //!   unless it holds typed text that could not be applied, and opens the list (R-CE2QH). Typing opens it too. The list
-//!   has the default, the agent type's catalog models (or every type's, after the "Show every harness's models"
+//!   has the default, the agent type's catalog models (or every type's, after the "Show models from all agents"
 //!   row), filtered by what is typed. The list is the layer manager's non-focusing popover, so focus and every key stay
 //!   in the field; Up and Down move the highlighted row (the field hands them over instead of moving its caret), which
 //!   the list scrolls into view, at most 260 pixels tall; a click on a row picks it.
@@ -34,7 +34,7 @@
 //! - **Escape** closes the list and puts the chosen model back in the field, discarding what was typed.
 //! - **The chosen model shown to a user still in the field** is selected, so the next key replaces it, and a click
 //!   into the field empties it as focusing does. Otherwise typing would join that text and leaving would apply both.
-//!   Moving the caret first edits the id in place. Words that are no id ("Harness default", or an id's spelled-out
+//!   Moving the caret first edits the id in place. Words that are no id ("Agent default", or an id's spelled-out
 //!   form) are only the focused field's placeholder, so no key can make them part of a typed id
 //!   ([`Launcher::shown_model`]).
 //!
@@ -67,7 +67,7 @@ use crate::launcher::words::{EXPERIMENTAL_BADGE, EXPERIMENTAL_HINT};
 use crate::theme;
 
 /// What the model field and its first row say for the agent type's own configured model.
-pub(super) const HARNESS_DEFAULT: &str = "Harness default";
+pub(super) const HARNESS_DEFAULT: &str = "Agent default";
 /// The list's element id, which tests find it by.
 const MODEL_LIST: &str = "launcher-model-list";
 
@@ -193,7 +193,7 @@ fn refusal(target: &ModelEnterTarget) -> Option<String> {
         | ModelEnterTarget::Custom { .. } => None,
         ModelEnterTarget::NeedsHarness(_) => Some(NEEDS_HARNESS.to_owned()),
         ModelEnterTarget::NeedsHarnessForFamily => {
-            Some("Choose a harness for this model family".to_owned())
+            Some("Choose an agent for this model family".to_owned())
         }
         ModelEnterTarget::OwnedElsewhere { id, chosen, owners } => {
             Some(owned_elsewhere_message(id, *chosen, owners))
@@ -536,7 +536,7 @@ impl Launcher {
     }
 
     /// The text the closed field holds while nothing typed waits in it: the chosen model in words, or nothing when those
-    /// words are no id and the user is in the field. "Harness default" and the spelled-out form of an id with invisible
+    /// words are no id and the user is in the field. "Agent default" and the spelled-out form of an id with invisible
     /// characters would otherwise become part of what is typed next, or be saved as an id (R-3K9DF); the placeholder
     /// shows them there instead.
     fn shown_model(&self, window: &Window, cx: &App) -> String {
@@ -762,7 +762,7 @@ impl Launcher {
                     .count();
                 format!("{count} for {}", harness_label(harness))
             }
-            None => "Choose a harness".to_owned(),
+            None => "Choose an agent".to_owned(),
         };
         let weak = cx.weak_entity();
         let field = self
