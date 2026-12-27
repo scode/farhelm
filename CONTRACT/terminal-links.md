@@ -215,6 +215,7 @@ note. When the user pastes again while an earlier paste is still on its way, the
 (accepted). The app does not change the clipboard for this.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_late_paste_is_dropped_once_the_user_moved_on_and_one_that_lands_is_kept,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_the_closing_agent_cuts_off_stays_out_of_the_draft_and_says_so,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::text_that_arrives_before_the_closing_is_drawn_stays_out_too,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_the_closing_agent_did_not_cut_off_gets_no_note,

@@ -640,6 +640,7 @@ one-second clock notifies each view that shows one on the same terms (active or 
 has its own loop, so a view that shows only ages is never woken every second.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_recording_beside_reply_ages_shares_the_one_second_clock,
 test:crates/gui/farhelm-gui/src/ticker_tests.rs::a_second_clock_redraws_its_view_every_second_in_an_inactive_window,
 test:crates/gui/farhelm-gui/src/ticker_tests.rs::the_second_clock_runs_until_its_last_holder_goes_and_starts_again,
 test:crates/gui/farhelm-gui/src/ticker_tests.rs::the_second_clock_and_the_age_clock_keep_separate_loops

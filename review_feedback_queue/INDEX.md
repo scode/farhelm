@@ -967,15 +967,6 @@ consequences.
   (`CONTRACT/launch-agent-options.md:104`) says that Reset choices returns to remembered values, but in Restart with it
   restores the session's own settings (`launcher/draft.rs:1001`), as its help says.
 
-- [`rule-says-silent-microphone-unnoticed.md`](rule-says-silent-microphone-unnoticed.md) — R-AM9XZ
-  (`CONTRACT/environments-sandbox-sessions.md:505`) accepts that a microphone gone silent keeps a sandbox awake without
-  limit, but the recording loop fails after five seconds without audio (`farhelm-desktop/src/voice.rs:751`).
-
-- [`uninstall-misses-app-with-override.md`](uninstall-misses-app-with-override.md) — On a Mac, an app opened with
-  `FARHELM_DESKTOP_FARHELM` and another data folder holds no lock that `lock_and_recheck` or `hold_versions`
-  (`farhelm/src/uninstall.rs:358`, `:264`) tries, so uninstall removes Farhelm while it is open (R-KRH2Q, R-NZQBG; needs
-  a small decision).
-
 - [`launcher-rules-not-shown-for-view.md`](launcher-rules-not-shown-for-view.md) — Maintainer tooling:
   `scripts/spec-for` on `launcher/view.rs` does not list `launcher/search/INTERNALS.md`, whose R-RJ347, R-SSYB3, R-N11WK
   and R-GCKJP that file helps implement.
@@ -1720,8 +1711,8 @@ consequences.
   to do.
 
 - [`extra-step-flagged-as-undelivered-credentials.md`](extra-step-flagged-as-undelivered-credentials.md) — A sandbox or
-  container is flagged 'Credentials not delivered' when only Claude's first-run setting or gh's Git setup failed, even
-  if the recipe selects no credentials.
+  container is flagged 'Credentials not delivered' when only Claude's first-run setting, Git helper setup or cleanup of
+  old temporary copies failed. The first can happen even with no credentials selected.
 
 - [`rotated-token-blames-valid-recipe.md`](rotated-token-blames-valid-recipe.md) — After a recipe moves to a new token
   and the old one is deleted, the next token replacement flags connected sandboxes with 'could not resolve the recipe's
