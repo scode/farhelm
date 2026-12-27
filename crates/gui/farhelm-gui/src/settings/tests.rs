@@ -5426,8 +5426,8 @@ fn a_folder_save_in_flight_holds_settings_open_until_done(cx: &mut TestAppContex
 /// The spare switch follows Agent trust's rules: a failed read never counts as off, a flip saves at once through its
 /// own route, and a refusal restores the stored choice with the helm's reason (the old "prepared checkout settings
 /// preserve saved choices across reads, refusals and close"). R-A4C2C also has the help link "the full earlier-clone
-/// caveats". Specified: a refused read leaves the switch taking no click, with "Could not load or save the cached
-/// checkout setting:" and the helm's words; in a new opening, read on, the documentation link is drawn as a link; a
+/// caveats". Specified: a refused read leaves the switch taking no click and shows the switch's label with the
+/// helm's words. In a new opening, read on, the documentation link is drawn as a link. A
 /// click sends `PUT /api/checkout-spare` with `{"enabled": false}` under the preference row's key and shows off while
 /// it is in flight; the helm's refusal shows on again with the reason; the next click, done, shows off.
 #[gpui::test]
@@ -5454,7 +5454,9 @@ fn the_spare_switch_saves_through_its_route_and_a_refusal_restores_it(cx: &mut T
     assert_eq!(sent(&mut helm), [], "no toggle over an unknown choice");
     assert_eq!(
         label_of(cx, super::checkouts::SPARE_ERROR_ID).as_deref(),
-        Some("Could not load or save the cached checkout setting: fixture spare read refused")
+        Some(
+            "Could not load or save “Keep a checkout ready for faster launches”: fixture spare read refused"
+        )
     );
 
     keys(cx, "escape");
@@ -5488,7 +5490,9 @@ fn the_spare_switch_saves_through_its_route_and_a_refusal_restores_it(cx: &mut T
     );
     assert_eq!(
         label_of(cx, super::checkouts::SPARE_ERROR_ID).as_deref(),
-        Some("Could not load or save the cached checkout setting: fixture spare save refused")
+        Some(
+            "Could not load or save “Keep a checkout ready for faster launches”: fixture spare save refused"
+        )
     );
     click_spare(cx);
     let (id, _) = one_put(&mut helm, "/api/checkout-spare");

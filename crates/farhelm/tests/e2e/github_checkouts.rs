@@ -782,8 +782,10 @@ impl CheckoutStack {
         .await;
         let shown = checkout_config(self.supervisor.state.path(), [OsString::from("show")]).await;
         assert!(
-            shown.contains(&format!("root: {}", self.root_a.path().display()))
-                && shown.contains(self.hook_a().to_string_lossy().as_ref()),
+            shown.contains(&format!(
+                "default checkout folder: {}",
+                self.root_a.path().display()
+            )) && shown.contains(self.hook_a().to_string_lossy().as_ref()),
             "checkout config must report root A and hook A: {shown}"
         );
     }
@@ -799,8 +801,10 @@ impl CheckoutStack {
         .await;
         let shown = checkout_config(self.supervisor.state.path(), [OsString::from("show")]).await;
         assert!(
-            shown.contains(&format!("root: {}", self.root_b.path().display()))
-                && shown.contains(self.hook_b().to_string_lossy().as_ref())
+            shown.contains(&format!(
+                "default checkout folder: {}",
+                self.root_b.path().display()
+            )) && shown.contains(self.hook_b().to_string_lossy().as_ref())
                 && !shown.contains(self.hook_a().to_string_lossy().as_ref()),
             "checkout config must report only root B and hook B: {shown}"
         );
@@ -1591,7 +1595,7 @@ async fn a_fresh_checkout_creates_the_missing_root_and_parents_on_first_use() {
     .await;
     let shown = checkout_config(stack.supervisor.state.path(), [OsString::from("show")]).await;
     assert!(
-        shown.contains(&format!("root: {}", root.display())),
+        shown.contains(&format!("default checkout folder: {}", root.display())),
         "saved future root: {shown}"
     );
     assert!(!root.exists(), "configuration must not create directories");

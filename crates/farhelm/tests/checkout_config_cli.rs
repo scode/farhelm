@@ -128,12 +128,16 @@ async fn checkout_config_set_show_clear_round_trip_through_the_binary() {
         .expect("register the fixture host");
     drop(store);
 
-    // Nothing is set yet: the global view is unset at revision 0.
+    // Both scopes must explain the same exception (R-04S18).
+    let unset = "unset (new managed checkouts require a default or per-host folder \
+                 unless the session has its own sandbox or container)";
     let (ok, stdout, stderr) = checkout_config(&state_dir, &["show"]);
     assert!(ok, "{stderr}");
     assert_eq!(
         stdout,
-        "scope: global\nroot: unset\npost-clone: unset\nrevision: 0\n"
+        format!(
+            "scope: global\ndefault checkout folder: {unset}\npost-clone command: unset\nrevision: 0\n"
+        )
     );
 
     // Global settings, one mutation at a time, each visible in `show`.
@@ -146,7 +150,7 @@ async fn checkout_config_set_show_clear_round_trip_through_the_binary() {
     assert!(ok, "{stderr}");
     assert_eq!(
         stdout,
-        "scope: global\nroot: ~/worktrees\npost-clone: make sync\nrevision: 2\n"
+        "scope: global\ndefault checkout folder: ~/worktrees\npost-clone command: make sync\nrevision: 2\n"
     );
 
     // A host override wins per field; the other field inherits.
@@ -156,7 +160,7 @@ async fn checkout_config_set_show_clear_round_trip_through_the_binary() {
     assert!(ok, "{stderr}");
     assert!(
         stdout.starts_with(&format!(
-            "host {host} (checkout.example): set checkout root: /host/root\n"
+            "host {host} (checkout.example): set checkout folder: /host/root\n"
         )),
         "{stdout}"
     );
@@ -165,8 +169,8 @@ async fn checkout_config_set_show_clear_round_trip_through_the_binary() {
     assert_eq!(
         stdout,
         format!(
-            "scope: host {host} (checkout.example)\nroot: /host/root (host override)\n\
-             post-clone: make sync (inherited from global)\nrevision: 3\n"
+            "scope: host {host} (checkout.example)\ncheckout folder: /host/root (host override)\n\
+             post-clone command: make sync (inherited from global)\nrevision: 3\n"
         )
     );
 
@@ -176,18 +180,26 @@ async fn checkout_config_set_show_clear_round_trip_through_the_binary() {
     let (ok, stdout, stderr) = checkout_config(&state_dir, &["show", "--host", &host_arg]);
     assert!(ok, "{stderr}");
     assert!(
-        stdout.contains("root: ~/worktrees (inherited from global)"),
+        stdout.contains("checkout folder: ~/worktrees (inherited from global)"),
         "{stdout}"
     );
 
-    // Global clear unsets for everyone.
+    // The host has no override, so clearing the default leaves both views without a folder.
     let (ok, _stdout, stderr) = checkout_config(&state_dir, &["clear-root"]);
     assert!(ok, "{stderr}");
     let (ok, stdout, stderr) = checkout_config(&state_dir, &["show"]);
     assert!(ok, "{stderr}");
     assert_eq!(
         stdout,
-        "scope: global\nroot: unset\npost-clone: make sync\nrevision: 5\n"
+        format!(
+            "scope: global\ndefault checkout folder: {unset}\npost-clone command: make sync\nrevision: 5\n"
+        )
+    );
+    let (ok, stdout, stderr) = checkout_config(&state_dir, &["show", "--host", &host_arg]);
+    assert!(ok, "{stderr}");
+    assert!(
+        stdout.contains(&format!("\ncheckout folder: {unset}\n")),
+        "{stdout}"
     );
 
     // Clear the rest so the revision ledger above stays the whole story.

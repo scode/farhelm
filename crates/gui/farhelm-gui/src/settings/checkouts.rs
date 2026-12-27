@@ -106,7 +106,7 @@ pub(super) fn spare(
     .on_click(|_, _, cx| cx.open_url(SPARE_DOCS));
     let failure = configured::failure(
         SPARE_ERROR_ID,
-        "Could not load or save the cached checkout setting: ".to_owned(),
+        format!("Could not load or save “{SPARE_LABEL}”: "),
         spare,
         cx,
     );

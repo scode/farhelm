@@ -2019,21 +2019,21 @@ fn resolve_snapshot(snapshot: &CheckoutConfigSnapshot) -> ResolvedCheckoutConfig
 /// refused with a message that says what IS accepted.
 fn validate_root_path(path: &str) -> anyhow::Result<()> {
     if path.is_empty() {
-        anyhow::bail!("checkout root must not be empty; use clear-root to unset it");
+        anyhow::bail!("Checkout folder must not be empty. Use an absolute path, ~ or ~/...");
     }
     if path == "~" || path.starts_with("~/") {
         return Ok(());
     }
     if path.starts_with('~') {
         anyhow::bail!(
-            "checkout root does not support ~user paths; use an absolute path, ~, or ~/..."
+            "Checkout folder does not support ~user paths. Use an absolute path, ~ or ~/..."
         );
     }
     if Path::new(path).is_absolute() {
         return Ok(());
     }
     anyhow::bail!(
-        "checkout root must be an absolute path (or ~, ~/...), not the relative path '{path}'"
+        "Checkout folder must be an absolute path (or ~, ~/...), not the relative path '{path}'."
     )
 }
 
@@ -2043,7 +2043,7 @@ pub(crate) fn validate_root(root: &str) -> anyhow::Result<()> {
     validate_root_path(root)?;
     if root.len() > MAX_ROOT_BYTES {
         anyhow::bail!(
-            "checkout root is {} bytes; the limit is {MAX_ROOT_BYTES} bytes",
+            "Checkout folder path is {} bytes. The limit is {MAX_ROOT_BYTES} bytes.",
             root.len()
         );
     }
@@ -2128,11 +2128,17 @@ pub async fn checkout_config_cli(
         CheckoutConfigAction::SetRoot { path } => {
             validate_root_path(&path)?;
             store.set_checkout_root(host, &path).await?;
-            after_write(&store, host, &scope, &format!("set checkout root: {path}")).await
+            after_write(
+                &store,
+                host,
+                &scope,
+                &format!("set checkout folder: {path}"),
+            )
+            .await
         }
         CheckoutConfigAction::ClearRoot => {
             store.clear_checkout_root(host).await?;
-            after_write(&store, host, &scope, "cleared checkout root").await
+            after_write(&store, host, &scope, "cleared checkout folder").await
         }
         CheckoutConfigAction::SetPostClone { command } => {
             store.set_checkout_post_clone(host, &command).await?;
@@ -2140,9 +2146,9 @@ pub async fn checkout_config_cli(
             // its own command, so its confirmation must not say "this host".
             let described = match (command.is_empty(), host) {
                 (true, Some(_)) => {
-                    "set post-clone override to empty (disables the hook for this host)".to_string()
+                    "set post-clone command to empty (disabled for this host)".to_string()
                 }
-                (true, None) => "set post-clone command to empty (disables the hook for hosts \
+                (true, None) => "set post-clone command to empty (disabled for hosts \
                                  without their own command)"
                     .to_string(),
                 (false, _) => format!("set post-clone command: {command}"),
@@ -2151,7 +2157,7 @@ pub async fn checkout_config_cli(
         }
         CheckoutConfigAction::ClearPostClone => {
             store.clear_checkout_post_clone(host).await?;
-            after_write(&store, host, &scope, "cleared post-clone").await
+            after_write(&store, host, &scope, "cleared post-clone command").await
         }
     }
 }
@@ -2183,6 +2189,10 @@ async fn after_write(
     Ok(format!("{scope}: {what}\nrevision is now {revision}\n"))
 }
 
+/// Explain the launch exception (R-04S18) without treating a fallback as a stored setting in `show`.
+const UNSET_FOLDER: &str = "unset (new managed checkouts require a default or per-host folder \
+                           unless the session has its own sandbox or container)";
+
 /// Render `show`: the stored values plus the effective inheritance for the
 /// selected scope, and the revision. `host` is the selected host's
 /// [`host_label`]; without one the scope is global. The post-clone command
@@ -2194,19 +2204,22 @@ fn render_show(snapshot: &CheckoutConfigSnapshot, host: Option<&str>) -> String 
         Some(host) => {
             out.push_str(&format!("scope: host {host}\n"));
             out.push_str(&format!(
-                "root: {}\n",
+                "checkout folder: {}\n",
                 root_line(&snapshot.host_override, snapshot)
             ));
             out.push_str(&format!(
-                "post-clone: {}\n",
+                "post-clone command: {}\n",
                 post_clone_line(&snapshot.host_override, snapshot)
             ));
         }
         None => {
             out.push_str("scope: global\n");
-            out.push_str(&format!("root: {}\n", global_line(&snapshot.global_root)));
             out.push_str(&format!(
-                "post-clone: {}\n",
+                "default checkout folder: {}\n",
+                snapshot.global_root.as_deref().unwrap_or(UNSET_FOLDER)
+            ));
+            out.push_str(&format!(
+                "post-clone command: {}\n",
                 global_line_disabled_aware(&snapshot.global_post_clone)
             ));
         }
@@ -2224,7 +2237,7 @@ fn root_line(
         Some(root) => format!("{root} (host override)"),
         None => match &snapshot.global_root {
             Some(root) => format!("{root} (inherited from global)"),
-            None => "unset".to_string(),
+            None => UNSET_FOLDER.to_string(),
         },
     }
 }
@@ -2254,17 +2267,11 @@ fn post_clone_line(
 
 /// The global row's own value: an empty stored post-clone reads as an
 /// explicit "disabled".
-fn global_line(value: &Option<String>) -> String {
-    match value {
-        Some(value) => value.clone(),
-        None => "unset".to_string(),
-    }
-}
-
 fn global_line_disabled_aware(value: &Option<String>) -> String {
     match value {
         Some(value) if value.is_empty() => "disabled".to_string(),
-        other => global_line(other),
+        Some(value) => value.clone(),
+        None => "unset".to_string(),
     }
 }
 
@@ -3627,7 +3634,7 @@ mod tests {
                 .expect_err("a rejected root shape must be refused");
             let message = format!("{error:#}");
             assert!(
-                message.contains("absolute path") || message.contains("clear-root"),
+                message.contains("Checkout folder") && message.contains("absolute path"),
                 "the refusal must say what is accepted: {message}"
             );
         }
@@ -4489,7 +4496,7 @@ mod tests {
             // revision, so BOTH views report revision 2 here.
             assert_eq!(
                 global,
-                "scope: global\nroot: /global/root\npost-clone: unset\nrevision: 2\n"
+                "scope: global\ndefault checkout folder: /global/root\npost-clone command: unset\nrevision: 2\n"
             );
             let host_view = checkout_config_cli(
                 Some(state_dir.clone()),
@@ -4501,8 +4508,8 @@ mod tests {
             assert_eq!(
                 host_view,
                 format!(
-                    "scope: host {host} (render.example)\nroot: /global/root (inherited from global)\n\
-                     post-clone: disabled by host override\nrevision: 2\n"
+                    "scope: host {host} (render.example)\ncheckout folder: /global/root (inherited from global)\n\
+                     post-clone command: disabled by host override\nrevision: 2\n"
                 )
             );
 
@@ -4553,13 +4560,13 @@ mod tests {
                 Some(host),
                 "",
                 format!(
-                    "host {host} (render.example): set post-clone override to empty (disables the hook for this host)\n"
+                    "host {host} (render.example): set post-clone command to empty (disabled for this host)\n"
                 ),
             ),
             (
                 None,
                 "",
-                "global: set post-clone command to empty (disables the hook for hosts without their own command)\n"
+                "global: set post-clone command to empty (disabled for hosts without their own command)\n"
                     .to_owned(),
             ),
             (
