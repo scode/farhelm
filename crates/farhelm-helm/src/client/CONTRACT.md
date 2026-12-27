@@ -127,8 +127,10 @@ starts "Beyond R-..." adds only what the client does past that product rule.
   in through an interactive client that leaves an authenticated master behind; every other client keeps `BatchMode=yes`.
 - R-Q7XMP: Container routes leave sign-in to the host owning the connection; an over-long or `${` socket path takes the
   unshared batch path with no sign-in, and a failure before reaching the host names the state-directory constraint.
-- R-MX1T3: The sessions actor shows the waiting stage while a sign-in question is open; cancellation, expiry or failure
-  after a question ends the attempt and freezes it until an explicit retry, and a helm restart does not lift the freeze.
+- R-MX1T3: The sessions actor shows the waiting stage while a sign-in question is open. Cancellation, expiry or failure
+  after a question freezes the attempt until Retry or a connection settings edit, even across a helm restart. An actor
+  that knows the wait has ended tries to clear a leftover saved mark on its next connection attempt without another
+  Retry.
 - R-CGPVE: SSH preflight starts with 20 seconds for sessions or 15 for setup. Each question or notice gets two minutes,
   except that replacement browser-check links share the first link's deadline. After an answer or a notice ending while
   SSH continues without another link, SSH keeps the longer of the remaining question time and its ordinary allowance.
@@ -434,6 +436,10 @@ Beyond R-K0SBY (after a cancelled, expired or failed sign-in the host shows Sign
 retry): the actor publishes the waiting stage while a question is open. Cancellation, expiry or failure after a question
 ends the attempt and freezes it until an explicit retry or an edit of the host's connection settings (R-SKZ9H). The
 freeze outlives the running helm: a restarted helm starts such a host frozen, not trying it.
+
+Clearing the saved **Sign-in needed** mark can fail after the wait ends. On its next connection attempt the running
+actor tries to clear that stale mark again and proceeds with the connection even if the write fails. A newly started
+helm has no evidence that the wait ended and honors the saved mark.
 
 enforced_by:
 test:/crates/farhelm-helm/src/ssh_sign_in/tests.rs::cancellation_kills_the_owned_process_and_revokes_the_question,
