@@ -516,13 +516,15 @@ fn place(pill: Stateful<Div>, terminal: bool, frame: Option<theme::Token>, opaci
 }
 
 /// What a kept recording is waiting for, and what the user can do about it, or only that it's uploading. `accepts` is
-/// the surface's own answer to whether its agent can take the recording now. Every button acts on the recording drawn
+/// the surface's answer to whether it can take the existing WAV. Only recording more requires current model support.
+/// Every button acts on the recording drawn
 /// here, even if another one has become the oldest by the time of the press.
 ///
 /// It takes no key and never focus by itself: the user has stopped dictating and is back at the agent.
 pub(crate) fn kept_bar(
     kept: Kept,
     accepts: Result<(), Refusal>,
+    model_ready: Result<(), String>,
     placement: &Placement<'_>,
     cx: &App,
 ) -> Stateful<Div> {
@@ -616,7 +618,7 @@ pub(crate) fn kept_bar(
         Ok(()) if controller::draining(cx) => {
             Err("Wait for the previous recording to finish".to_owned())
         }
-        accepts => accepts.clone(),
+        accepts => accepts.clone().and(model_ready),
     };
     let ink = palette.fg_0;
     // The next recording's bar can take this one's place while a button is held down. A press counts only if it began

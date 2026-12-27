@@ -221,7 +221,7 @@ impl Surface {
         }
     }
 
-    /// Whether a kept recording can be sent to this surface or continued on it. Unlike a fresh press, this doesn't
+    /// Whether a kept recording can be sent to this surface. Unlike a fresh press, this doesn't
     /// depend on focus: the user pressed a button that names what it does.
     fn accepts_kept(&self, cx: &App) -> Result<(), Refusal> {
         match self {
@@ -779,6 +779,12 @@ fn reopen(id: RecordingId, uid: Option<String>, cx: &mut App) {
         let status = Status::for_kept(surface.id(), uid);
         if let Err(refusal) = surface.accepts_kept(cx) {
             state.message(status, Phase::Error(refusal.help()), cx);
+            return;
+        }
+        if let Surface::Direct(view) = &surface
+            && let Err(reason) = view.read(cx).voice_model_ready()
+        {
+            state.message(status, Phase::Error(reason), cx);
             return;
         }
         let Some(destination) = state.destination(&status, agent.key, agent.host, cx) else {

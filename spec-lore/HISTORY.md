@@ -9,6 +9,12 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-27 (R-ATSYP, R-QHC43, R-H7VBZ) The maintainer chose Enter to steer Codex (Farhelm) without restarting the turn
+  or its clock. Queue waits for a new turn. That distinction matters if the old turn ends before the message reaches
+  Codex. A steer can come back even after a write. A pending model or effort change waits for a new turn too, since
+  Codex takes those settings only when starting one. See plan `direct-agent-codex` and the Codex section of
+  `efforts/direct-agent-experience.md`.
+
 - 2026-12-27 (R-072SE, R-X3YRS, R-ANJE2, R-035YF, R-WZ1M0, R-ZWYMS, R-3XDE5, R-S249S) The maintainer chose automatic
   review for Guarded Codex (Farhelm), with human review conditional on being able to show the full permissions and
   decisions. A switch to unrestricted access ends the protocol run because interrupting a turn alone cannot establish

@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use agent_host::protocol::{ChildExit, Stream};
 use farhelm_proto::direct_agent::{
-    ContextUsage, DirectAgentInput, DirectAgentOutput, DirectAgentPhase, NoticeKind, PendingKind,
-    PermissionOutcome, RESTART_SEPARATOR, StopReason,
+    ContextUsage, DirectAgentInput, DirectAgentOutput, DirectAgentPhase, MidTurnBehavior,
+    NoticeKind, PendingKind, PermissionOutcome, RESTART_SEPARATOR, StopReason,
 };
 use farhelm_proto::{AgentKind, SessionStatus};
 use tokio::sync::broadcast;
@@ -121,6 +121,286 @@ fn restored_codex_core(body: CheckpointV1Out, offset: u64) -> Core {
     )
     .expect("driver");
     Core::restore(saved, offset, driver, protocol).expect("restored")
+}
+
+/// Keep setup independent of the handshake sequence. An adopted
+/// unsolicited turn has no user row to infer membership from.
+fn steering_session() -> DirectAgentHandle {
+    let mut body = guarded_codex_core().checkpoint_body();
+    body.driver["root"] = "019435b7-ae5c-7be2-b081-dc2e37731aa7".into();
+    body.driver["next_id"] = 6.into();
+    body.driver["provider"] = "openai".into();
+    body.driver["active_turn"] = "active".into();
+    let mut core = restored_codex_core(body, 0);
+    core.reconcile(&adoption_info(0, None));
+    assert_eq!(core.direct_agent_phase(), DirectAgentPhase::Ready);
+    serving(core)
+}
+
+/// Same words for every send. The one written steer and the one
+/// still held must settle independently, even on the same step.
+fn steer(id: &str) -> DirectAgentInput {
+    DirectAgentInput::SendPrompt {
+        text: "again".into(),
+        attachments: vec!["/file".into()],
+        recordings: vec![],
+        prompt_id: id.into(),
+        intent: Default::default(),
+        steer_turn: Some(1),
+    }
+}
+
+/// A rejection racing takeover must never go to the new viewer's
+/// editor. Losing the private refusal after the decision is different:
+/// the sender can recover its copy from the saved Refused state.
+/// Generate both orders of turn completion and a steer's answer,
+/// with a held steer and explicit Queue competing for release. A
+/// rejected start after Queue must go back to the same sender too.
+#[test]
+fn one_prompt_has_one_fate_with_steering() {
+    use farhelm_proto::direct_agent::{PromptIntent, PromptState as State};
+    use serde_json::json;
+
+    for reject in [false, true] {
+        for early_end in [false, true] {
+            for takeover in [false, true] {
+                let handle = steering_session();
+                let (_, _, seen, _) = handle.attach().unwrap();
+                let (tx, mut rx) = mpsc::channel(4);
+                let send = |input| {
+                    handle
+                        .viewer_input_with_refusals(seen, input, tx.downgrade())
+                        .unwrap()
+                };
+                send(steer("first"));
+                send(DirectAgentInput::SendPrompt {
+                    prompt_id: "later".into(),
+                    text: "again".into(),
+                    attachments: vec![],
+                    recordings: vec![],
+                    intent: PromptIntent::Queue,
+                    steer_turn: None,
+                });
+                if early_end {
+                    send(steer("held"));
+                }
+                let request = with_core(&handle, |core| {
+                    assert_eq!(core.intents.len(), 1);
+                    let request: serde_json::Value =
+                        serde_json::from_slice(&core.intents[0].bytes).unwrap();
+                    assert_eq!(request["method"], "turn/steer");
+                    assert!(core.driver.queued("later"));
+                    assert_eq!(core.driver.queued("held"), early_end);
+                    core.assign(0);
+                    core.recorded_through(core.input_mark());
+                    all_written(core);
+                    assert!(core.record.get("first").unwrap().open());
+                    request
+                });
+                if takeover {
+                    // Keep the displaced sender alive through the reply.
+                    handle.attach().unwrap();
+                }
+                with_core(&handle, |core| {
+                    let before = core.input_mark();
+                    if early_end {
+                        let end = json!({"method":"turn/completed","params":{
+                            "threadId":"019435b7-ae5c-7be2-b081-dc2e37731aa7",
+                            "turn":{"id":"active","status":"completed"}
+                        }});
+                        stdout(core, format!("{end}\n").as_bytes(), now_ms());
+                        assert!(!core.driver.queued("held"));
+                    }
+                    let reply = if reject {
+                        json!({"id":request["id"],"error":{"code":-32600,"message":"refused"}})
+                    } else {
+                        json!({"id":request["id"],"result":{"turnId":"active"}})
+                    };
+                    stdout(core, format!("{reply}\n").as_bytes(), now_ms());
+                    assert_eq!(core.driver.queued("later"), !early_end);
+                    core.recorded_through(before);
+                });
+                publish(&handle);
+                assert!(rx.try_recv().is_err(), "older checkpoint");
+                with_core(&handle, |core| {
+                    core.assign(0);
+                    core.recorded_through(core.input_mark());
+                });
+                publish(&handle);
+                let saved = with_core(&handle, |core| {
+                    if early_end {
+                        let start: serde_json::Value =
+                            serde_json::from_slice(&core.intents[0].bytes).unwrap();
+                        assert_eq!(start["method"], "turn/start");
+                        all_written(core);
+                        let rejection =
+                            json!({"id":start["id"],"error":{"code":-32602,"message":"refused"}});
+                        stdout(core, format!("{rejection}\n").as_bytes(), now_ms());
+                        core.recorded_through(core.input_mark());
+                    }
+                    (core.checkpoint_body(), core.offset())
+                });
+                publish(&handle);
+                let mut refused = Vec::new();
+                while let Ok(event) = rx.try_recv() {
+                    let DirectAgentOutput::PromptRefused { prompt_id, .. } = event else {
+                        panic!("unexpected private event")
+                    };
+                    refused.push(prompt_id);
+                }
+                // Discard the live channel. Only the replacement
+                // supervisor's snapshot is available to the app now.
+                let restored = restored_codex_core(saved.0, saved.1);
+                let (_, _, _, frames) = serving(restored).attach().unwrap();
+                let [
+                    DirectAgentOutput::Prompts {
+                        record,
+                        undelivered,
+                        ..
+                    },
+                ] = frames.as_slice()
+                else {
+                    panic!("expected one record")
+                };
+                assert_eq!(record.len(), 2 + usize::from(early_end));
+                let first = &record[0];
+                assert_eq!(first.read, !reject);
+                assert_eq!(first.turn, (!reject && !early_end).then_some(1));
+                if !reject {
+                    assert_eq!(first.state, State::Sent);
+                }
+                if !early_end {
+                    assert_eq!(record[1].state, State::Waiting);
+                }
+                let count = usize::from(reject) + 2 * usize::from(early_end);
+                assert_eq!(refused.len(), if takeover { 0 } else { count });
+                assert_eq!(undelivered.len(), if takeover { count } else { 0 });
+                for entry in record.iter().filter(|e| {
+                    if e.prompt_id == "first" {
+                        reject
+                    } else {
+                        early_end
+                    }
+                }) {
+                    assert!(entry.saved);
+                    if takeover {
+                        assert_eq!(entry.state, State::Undelivered);
+                        let loss = undelivered
+                            .iter()
+                            .find(|u| u.prompt_id == entry.prompt_id)
+                            .unwrap();
+                        assert!(!loss.uncertain);
+                        assert_eq!(loss.text.as_deref(), Some("again"));
+                        if entry.prompt_id == "later" {
+                            assert!(loss.attachments.is_empty());
+                        } else {
+                            assert_eq!(loss.attachments, ["/file"]);
+                        }
+                    } else {
+                        assert_eq!(entry.state, State::Refused);
+                        assert!(refused.contains(&entry.prompt_id));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A slow attachment can fill its private queue before a reply.
+/// The runtime must force a fresh snapshot in that case. A sender
+/// already gone at the decision needs the host's copy instead.
+#[test]
+fn a_refusal_survives_a_full_or_closed_private_channel() {
+    use farhelm_proto::direct_agent::PromptState as State;
+
+    for detached in [false, true] {
+        let handle = steering_session();
+        let (_, mut public, seen, _) = handle.attach().unwrap();
+        let (tx, rx) = mpsc::channel(1);
+        handle
+            .viewer_input_with_refusals(seen, steer("first"), tx.downgrade())
+            .unwrap();
+        tx.try_send(DirectAgentOutput::PromptRefused {
+            prompt_id: "earlier".into(),
+            text: "busy".into(),
+        })
+        .unwrap();
+        if detached {
+            drop(tx);
+        }
+        with_core(&handle, |core| {
+            let request: serde_json::Value =
+                serde_json::from_slice(&core.intents[0].bytes).unwrap();
+            assert_eq!(request["method"], "turn/steer");
+            core.assign(0);
+            core.recorded_through(core.input_mark());
+            all_written(core);
+            let rejection =
+                serde_json::json!({"id":request["id"],"error":{"code":-32600,"message":"refused"}});
+            stdout(core, format!("{rejection}\n").as_bytes(), now_ms());
+            core.recorded_through(core.input_mark());
+        });
+        publish(&handle);
+        assert_eq!(rx.len(), 1);
+        assert_eq!(public.is_closed(), !detached);
+        while let Ok(batch) = public.try_recv() {
+            assert!(
+                !batch
+                    .iter()
+                    .any(|event| matches!(event, DirectAgentOutput::PromptRefused { .. }))
+            );
+        }
+        let (_, _, _, frames) = handle.attach().unwrap();
+        let [
+            DirectAgentOutput::Prompts {
+                record,
+                undelivered,
+                ..
+            },
+        ] = frames.as_slice()
+        else {
+            panic!("expected one record")
+        };
+        assert!(record[0].saved);
+        assert_eq!(
+            record[0].state,
+            if detached {
+                State::Undelivered
+            } else {
+                State::Refused
+            }
+        );
+        assert_eq!(undelivered.len(), usize::from(detached));
+    }
+}
+
+/// An unanswered steer has no transcript row. A local failure
+/// proves it never arrived, while a lost reply leaves that in doubt.
+/// Both cases require the original text and files for recall.
+#[test]
+fn an_unanswered_steer_is_recoverable_on_either_side_of_handoff() {
+    for written in [false, true] {
+        let handle = steering_session();
+        let (_, _, seen, _) = handle.attach().unwrap();
+        handle.viewer_input(seen, steer("pending")).unwrap();
+        with_core(&handle, |core| {
+            assert!(core.assign(0));
+            core.recorded_through(core.input_mark());
+            if written {
+                all_written(core);
+                core.settle_prompts();
+            } else {
+                core.refused_input(0, now_ms());
+            }
+            let [loss] = core.undelivered.0.as_slice() else {
+                panic!("expected one loss")
+            };
+            assert_eq!(loss.prompt_id, "pending");
+            assert_eq!(loss.text.as_deref(), Some("again"));
+            assert_eq!(loss.attachments, ["/file"]);
+            assert_eq!(loss.uncertain, written);
+        });
+    }
 }
 
 /// Adoption must neither restart the timeout nor give up before a
@@ -403,6 +683,8 @@ fn a_replacement_learns_what_no_accepted_checkpoint_holds() {
     assert_eq!(core.status().phase, DriverPhase::Ready);
     let before = core.input_mark();
     let prompt = |text: &str| DirectAgentInput::SendPrompt {
+        intent: Default::default(),
+        steer_turn: None,
         text: text.to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
@@ -474,6 +756,8 @@ fn waiting_for_start(id: &str, text: &str) -> Core {
     let mut core = core();
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: text.into(),
             attachments: vec![],
             recordings: vec![],
@@ -533,6 +817,8 @@ fn a_prompt_held_behind_a_turn_is_in_the_snapshot_until_it_is_sent() {
         3,
     );
     let prompt = |text: &str| DirectAgentInput::SendPrompt {
+        intent: Default::default(),
+        steer_turn: None,
         text: text.to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
@@ -649,6 +935,8 @@ fn a_request_past_the_event_bound_reaches_viewers_whole() {
     );
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -784,6 +1072,8 @@ fn input_is_refused_after_64_unread_prompts() {
 /// not catch the driver settling the wrong prompt on a split turn.
 fn identified(id: &str) -> DirectAgentInput {
     DirectAgentInput::SendPrompt {
+        intent: Default::default(),
+        steer_turn: None,
         prompt_id: id.into(),
         text: "go".into(),
         attachments: vec![],
@@ -807,6 +1097,8 @@ fn an_exit_keeps_the_unwritten_prompt_and_the_whole_waiting_queue() {
     ] {
         core.on_input(
             DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: text.into(),
                 attachments: if id == "files" {
                     vec!["/three".into()]
@@ -873,6 +1165,8 @@ fn restart_counts_files_after_the_unanswered_prompts_have_trimmed_out() {
     all_written(&mut core);
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             prompt_id: "files".into(),
             text: String::new(),
             attachments: vec!["/one".into(), "/two".into()],
@@ -1473,7 +1767,7 @@ fn a_refused_handoff_never_becomes_an_uncertain_delivery() {
         let end = core.intents[0].end().unwrap();
         core.mark_sent(100);
         if local {
-            core.refused_input(100);
+            core.refused_input(100, 6);
             assert!(core.assign(100));
             assert_eq!(core.next_unsent().unwrap().0, 100);
         } else {
@@ -1701,6 +1995,8 @@ fn agent_output_waits_at_the_first_line_without_room_under_either_bound() {
         assert_eq!(core.offset(), base + at as u64, "{what}");
         assert!(core.exit.is_none(), "{what}: the exit waits too");
         let prompt = DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "more".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -1787,6 +2083,8 @@ fn a_step_that_lets_every_held_prompt_go_waits_for_room_for_all_of_them() {
     for text in &held {
         core.on_input(
             DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: text.clone(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -1944,6 +2242,8 @@ fn a_restored_conversation_past_the_id_bound_names_its_held_prompts_in_the_trans
     let refused = restored
         .on_input(
             DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "more".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -1970,6 +2270,8 @@ fn a_prompt_held_while_starting_is_dropped_with_a_warning_when_the_session_fails
     core.begin(1);
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "early".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -2999,6 +3301,8 @@ fn a_load_issues_the_restarts_warnings_again_after_its_replay() {
     );
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "typed meanwhile".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -3721,6 +4025,8 @@ fn status_follows_the_session_state() {
     );
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -3826,6 +4132,8 @@ fn a_start_whose_input_breaks_fails_unless_the_agent_ends() {
         core.mark_sent(start);
         core.on_input(
             DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "early".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -3909,6 +4217,8 @@ fn a_start_whose_input_breaks_fails_unless_the_agent_ends() {
     ready
         .on_input(
             DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "later".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -4439,6 +4749,8 @@ fn idle_with_history() -> Core {
     );
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "first".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -4945,6 +5257,8 @@ fn only_what_the_agent_does_dates_its_activity() {
         if matches!(from, Start::Turn | Start::TurnWithQuestion) {
             core.on_input(
                 DirectAgentInput::SendPrompt {
+                    intent: Default::default(),
+                    steer_turn: None,
                     text: "go".into(),
                     attachments: vec![],
                     recordings: Vec::new(),
@@ -5118,6 +5432,8 @@ fn lost_history_dates_activity_only_when_it_releases_a_prompt() {
                 original
                     .on_input(
                         DirectAgentInput::SendPrompt {
+                            intent: Default::default(),
+                            steer_turn: None,
                             text: "working".into(),
                             attachments: vec![],
                             recordings: Vec::new(),
@@ -5209,6 +5525,8 @@ fn snapshots_distinguish_a_trimmed_gap_from_trimming_alone() {
         let mut core = ready_core();
         core.on_input(
             DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "go".into(),
                 attachments: vec![],
                 recordings: Vec::new(),
@@ -5470,6 +5788,8 @@ fn viewer_ended(viewer: &mut broadcast::Receiver<DirectEventBatch>) -> bool {
 fn queue_behind_question(core: &mut Core) {
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "working".into(),
             attachments: vec![],
             recordings: Vec::new(),
@@ -5481,6 +5801,8 @@ fn queue_behind_question(core: &mut Core) {
     stdout(core, PERMISSION_REQUEST, 6);
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "held".into(),
             attachments: vec!["/one".into(), "/two".into()],
             recordings: Vec::new(),
@@ -5668,6 +5990,8 @@ fn a_waiting_form_reads_as_waiting_until_it_is_settled() {
     let send = |core: &mut Core, text: &str| {
         core.on_input(
             DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: text.to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -6067,6 +6391,8 @@ fn a_retraction_is_taken_while_the_agent_is_not_reading_its_input() {
     assert_eq!(
         core.on_input(
             DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "more".into(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -6109,6 +6435,8 @@ fn a_retraction_is_taken_while_the_agent_closes_its_output() {
     queue_behind_question(&mut core);
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "later".into(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -6132,6 +6460,8 @@ fn a_retraction_is_taken_while_the_agent_closes_its_output() {
     assert_eq!(
         core.on_input(
             DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "more".into(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -6259,6 +6589,8 @@ fn two_retractions_across_a_disconnect(delayed: bool) {
     let core = state.core.as_mut().expect("core");
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "newer".into(),
             attachments: vec![],
             recordings: Vec::new(),
@@ -6379,6 +6711,8 @@ fn a_prompt_and_its_turn_start_reach_a_viewer_in_one_batch() {
         .expect("core")
         .on_input(
             DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "next".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -6697,6 +7031,8 @@ fn replay_can_release_a_prompt_before_a_take_back_is_saved() {
         );
         core.on_input(
             DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "held".into(),
                 attachments: vec![],
                 recordings: Vec::new(),
@@ -6777,6 +7113,8 @@ fn a_replayed_opening_keeps_each_lost_prompt_warning() {
         let mut restored = from_checkpoint(core.checkpoint_body(), core.offset());
         core.on_input(
             DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "later".into(),
                 attachments: vec![],
                 recordings: Vec::new(),
@@ -7030,6 +7368,8 @@ fn a_published_clear_survives_a_reconnect_whose_journal_lost_the_answer() {
     rebuilt
         .on_input(
             DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "next".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -7846,6 +8186,8 @@ fn a_clear_that_does_not_happen_keeps_the_transcript_and_its_viewers() {
     let mut busy = idle_with_history();
     busy.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "busy".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -7943,6 +8285,8 @@ fn a_clear_the_host_discards_ends_in_the_old_conversation() {
             .expect("an idle session clears");
         core.on_input(
             DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "after the clear".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -8245,6 +8589,8 @@ fn a_late_clear_reply_cannot_release_a_prompt_held_for_a_retry() {
     let text = "after the retry";
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: text.into(),
             attachments: vec![],
             recordings: Vec::new(),
@@ -8543,6 +8889,8 @@ fn an_overlong_answer_to_a_clear_ends_the_clear() {
         .expect("an idle session clears");
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "after the clear".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -8854,6 +9202,8 @@ fn an_overlong_update_mid_turn_keeps_the_waiting_question() {
     let mut core = ready_core();
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -8928,6 +9278,8 @@ fn a_request_about_an_overlong_tool_call_is_cancelled() {
     let mut core = ready_core();
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -9476,6 +9828,8 @@ fn an_unanswered_change_reaches_viewers_through_snapshots_and_live_changes_alone
     assert_eq!(core.status().phase, DriverPhase::Ready, "premise");
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -9612,6 +9966,8 @@ fn an_agent_that_reuses_a_waiting_request_id_loses_its_session() {
     all_written(&mut core);
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -10546,6 +10902,8 @@ async fn a_fresh_run_starts_its_protocol_and_serves_viewers() {
 
     handle
         .input(DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "again".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -10714,6 +11072,8 @@ async fn input_from_before_a_readoption_is_refused_and_changes_nothing() {
         option_id: shown.options[0].id.clone(),
     };
     let prompt = |text: &str| DirectAgentInput::SendPrompt {
+        intent: Default::default(),
+        steer_turn: None,
         text: text.to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
@@ -11643,6 +12003,8 @@ async fn prompt_answered(
 ) -> Vec<DirectAgentOutput> {
     handle
         .input(DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: text.to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -12793,6 +13155,8 @@ async fn the_yolo_latch_survives_a_lost_connection_and_a_supervisor_restart_clea
     // the stored checkpoint holds the latch and the mode switched back.
     handle
         .input(DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "again".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -13371,6 +13735,8 @@ pub(crate) fn run_checkpoint(asked: &str, waiting: &str) -> Vec<u8> {
     let send = |core: &mut Core, text: &str, id: &str| {
         core.on_input(
             DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: text.to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -13645,6 +14011,8 @@ fn a_restart_counts_discarded_and_unsent_prompts_together() {
     core.on_input(identified("discarded"), 3).unwrap();
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             prompt_id: "unsent".into(),
             text: "second".into(),
             attachments: vec!["/one".into(), "/two".into()],
@@ -14262,6 +14630,8 @@ impl ScriptedAgent {
     /// Keep payloads identical across senders to rule out settlement by text.
     fn prompt(id: &str, text: &str) -> DirectAgentInput {
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             prompt_id: id.into(),
             text: text.into(),
             attachments: vec![],
@@ -14295,7 +14665,10 @@ impl ScriptedAgent {
         let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
             unreachable!()
         };
-        let frames = core.record.messages(&core.undelivered).unwrap();
+        let frames = core
+            .record
+            .messages(&core.undelivered, |id| core.driver.prompt_turn(id))
+            .unwrap();
         let [
             DirectAgentOutput::Prompts {
                 ledger,
@@ -14763,7 +15136,13 @@ impl ScriptedAgent {
             Send | LoseSend => {
                 let id = self.id();
                 self.mine.insert(id.clone());
-                let dispatch = self.outbox.send(id.clone(), "again");
+                let dispatch = self.outbox.send(
+                    id.clone(),
+                    "again",
+                    Default::default(),
+                    None,
+                    MidTurnBehavior::Wait,
+                );
                 if self.opening.is_some() {
                     assert!(!dispatch);
                     assert!(self.outbox.entries.iter().any(|p| p.id == id && p.held()));
@@ -14874,7 +15253,13 @@ impl ScriptedAgent {
                 // A final viewer send crosses the exit on the wire.
                 // Its refusal can arrive after the closed phase.
                 let id = self.id();
-                assert!(self.outbox.send(id.clone(), "again"));
+                assert!(self.outbox.send(
+                    id.clone(),
+                    "again",
+                    Default::default(),
+                    None,
+                    MidTurnBehavior::Wait
+                ));
                 assert!(
                     core.on_viewer_input(Self::prompt(&id, "again"), 10)
                         .is_err()

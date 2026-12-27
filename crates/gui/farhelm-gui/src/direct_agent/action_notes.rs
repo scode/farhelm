@@ -171,7 +171,8 @@ impl Actions {
             .config_options
             .iter()
             .find(|option| option.id == id);
-        let already_displayed = option.is_some_and(|option| option.current == value);
+        let already_displayed = option
+            .is_some_and(|option| option.pending.as_deref().unwrap_or(&option.current) == value);
         if replacing || !already_displayed {
             self.track(Action::Setting {
                 id: id.into(),
@@ -314,21 +315,31 @@ impl Actions {
                 turn,
                 started_at_ms,
             } => {
-                for (_, action) in &mut self.items {
-                    if let Action::Prompt { id, escape, .. } = action
-                        && starting == Some(id.as_str())
-                    {
-                        let key = TurnKey {
+                if let Some(id) = starting {
+                    self.joined(
+                        id,
+                        TurnKey {
                             turn: *turn,
                             started_at_ms: *started_at_ms,
-                        };
-                        *action = escape
-                            .take()
-                            .map_or(Action::Turn(key), |label| Action::SentWithStop(key, label));
-                    }
+                        },
+                    );
                 }
             }
             _ => {}
+        }
+    }
+
+    /// A stop by prompt ID now names this exact turn, whether the prompt
+    /// started it or joined it later. No second interrupt goes to the host.
+    pub(super) fn joined(&mut self, prompt: &str, key: TurnKey) {
+        for (_, action) in &mut self.items {
+            if let Action::Prompt { id, escape, .. } = action
+                && id == prompt
+            {
+                *action = escape
+                    .take()
+                    .map_or(Action::Turn(key), |label| Action::SentWithStop(key, label));
+            }
         }
     }
 
@@ -421,13 +432,10 @@ impl Actions {
                     wait_ruled_out,
                     ..
                 } => {
-                    if chat
-                        .transcript
-                        .meta()
-                        .config_options
-                        .iter()
-                        .any(|option| option.id == *id && option.current == *value)
-                    {
+                    if chat.transcript.meta().config_options.iter().any(|option| {
+                        option.id == *id
+                            && option.pending.as_ref().unwrap_or(&option.current) == value
+                    }) {
                         if !*already_displayed {
                             return false;
                         }
@@ -480,9 +488,21 @@ impl Actions {
     }
 }
 
-/// Match the open turn to the last sent prompt (R-6A50T). A later
-/// queued prompt may still be waiting.
+/// The complete record can identify the open turn even if the row is
+/// gone (R-6A50T). Only a single-prompt turn can use the last send.
 fn own_turn(id: &str, record: &[PromptEntry], chat: &Chat<'_>) -> Option<TurnKey> {
+    // The last send could be a different steer, even one the agent refused.
+    if chat.transcript.meta().mid_turn_behavior
+        == farhelm_proto::direct_agent::MidTurnBehavior::Steer
+    {
+        return chat.turn().filter(|turn| {
+            record.iter().any(|entry| {
+                entry.prompt_id == id
+                    && entry.state == PromptState::Sent
+                    && entry.turn == Some(turn.turn)
+            })
+        });
+    }
     let sent = record
         .iter()
         .rfind(|entry| entry.state == PromptState::Sent)?;

@@ -189,7 +189,7 @@ use farhelm_proto::direct_agent::{
     QueuedPrompt, StopTarget,
 };
 use farhelm_proto::{FailedRun, SessionStatus};
-use tokio::sync::{Notify, broadcast, watch};
+use tokio::sync::{Notify, broadcast, mpsc, watch};
 
 use super::checkpoint::{
     self, CheckpointV1Out, ExitV1, IntentV1, MAX_INTENT_BYTES, MAX_INTENTS, MAX_PARTIAL,
@@ -333,6 +333,10 @@ type Attachment = (
     CoreInstall,
     Vec<DirectAgentOutput>,
 );
+
+/// A private return path that dies with the input side of the attachment.
+/// No new viewer, including a reconnect by the same app, inherits it.
+type RefusalRoute = mpsc::WeakSender<DirectAgentOutput>;
 
 // ---- The core ------------------------------------------------------------------
 
@@ -619,6 +623,12 @@ pub(crate) struct Core {
     /// checkpoint containing the opening has been accepted.
     before_clear_list: Option<UndeliveredList>,
     unsaved_losses: std::collections::HashMap<String, u64>,
+    /// Only open prompts have a return path. The attachment owns the
+    /// outbox copy, so neither an adoption nor a takeover inherits it.
+    prompt_senders: std::collections::HashMap<String, RefusalRoute>,
+    /// A prompt can be refused while still queued. Wait for the same
+    /// checkpoint as a take-back before returning it to the editor.
+    pending_refusals: Vec<(RefusalRoute, String)>,
     /// A Restart reading an old host takes the warnings below its
     /// separator, where replay of the previous history cannot drop them.
     prompt_warnings: Option<LossWarnings>,
@@ -809,6 +819,8 @@ impl Core {
             undelivered: UndeliveredList::default(),
             before_clear_list: None,
             unsaved_losses: Default::default(),
+            prompt_senders: Default::default(),
+            pending_refusals: Vec::new(),
             prompt_warnings: None,
             conversation: 0,
             unconfirmed: false,
@@ -868,18 +880,6 @@ impl Core {
         mut driver: Box<dyn DirectAgentDriver>,
         protocol: &'static str,
     ) -> Result<Self, Unreadable> {
-        // Format 11 reserves Refused. Until viewers can distinguish it
-        // from delivery, leave any host that needs it untouched.
-        if restored
-            .record
-            .entries
-            .iter()
-            .any(|entry| entry.state == PromptState::Refused)
-        {
-            return Err(Unreadable::Body(
-                "this build cannot display a refused steer".into(),
-            ));
-        }
         driver
             .restore_prompts(&mut restored)
             .map_err(Unreadable::Body)?;
@@ -910,6 +910,8 @@ impl Core {
             undelivered: restored.undelivered,
             before_clear_list: None,
             unsaved_losses: Default::default(),
+            prompt_senders: Default::default(),
+            pending_refusals: Vec::new(),
             prompt_warnings: None,
             conversation: restored.conversation,
             protocol,
@@ -1817,7 +1819,8 @@ impl Core {
     }
 
     /// Recover text before losing the queue, transcript or evidence of
-    /// handoff. A dropped queue entry never had a transcript row. A
+    /// handoff. A driver that waits for acceptance before echoing a
+    /// prompt may still have the only copy, even after a write. A
     /// pre-10 row may have no usable ID, but the following turn still
     /// identifies it within this run. Never borrow from a previous run.
     fn prompt_losses(
@@ -1883,12 +1886,16 @@ impl Core {
         entries
             .map(|entry| {
                 let id = &entry.prompt_id;
+                // Pending steers have no echo until accepted. A driver
+                // that supplied a dropped prompt has already let it go.
                 let (text, attachments) = if let Some(q) = held
                     .iter()
                     .chain(dropped.iter().map(|(p, _)| p))
                     .find(|p| &p.prompt_id == id)
                 {
                     (Some(q.text.clone()), q.attachments.clone())
+                } else if let Some(q) = self.driver.pending_prompt(id) {
+                    (Some(q.text), q.attachments)
                 } else if entry.state == PromptState::Waiting {
                     // The launch's initial prompt is the only waiting
                     // prompt kept outside the queue.
@@ -1911,6 +1918,7 @@ impl Core {
                     text,
                     attachments,
                     uncertain: only.is_none()
+                        && !dropped.iter().any(|(p, _)| &p.prompt_id == id)
                         && entry.state == PromptState::Sent
                         && !unsent.contains(id.as_str()),
                     after: after.clone(),
@@ -2045,6 +2053,9 @@ impl Core {
             return;
         }
         self.record.finish(&losses, self.next_input_seq);
+        for loss in &losses {
+            self.prompt_senders.remove(&loss.prompt_id);
+        }
         if let Some(held) = &mut self.prompt_warnings {
             held.record(&losses, dropped);
             held.eviction(self.undelivered.append(&losses));
@@ -2440,12 +2451,12 @@ impl Core {
         self.next_input_seq
     }
 
-    /// The host's client refused to send the intent starting at `start` (a
-    /// bug: every message is bounded far below the host's `MAX_INPUT`). It
+    /// The runtime refused the intent at `start` locally (a file went
+    /// missing, or the host's client refused the message). It
     /// can never be sent, so it is dropped with a notice, and the intents
     /// after it, none of them sent yet, lose their positions: they are given
     /// new ones, and checkpointed again, before anything else is sent.
-    pub(crate) fn refused_input(&mut self, start: u64) {
+    pub(crate) fn refused_input(&mut self, start: u64, now_ms: u64) {
         let Some(index) = self
             .intents
             .iter()
@@ -2454,7 +2465,17 @@ impl Core {
             return;
         };
         let intent = self.intents.remove(index).expect("just found");
-        self.undelivered_prompt(intent.prompt_id);
+        if let Some(id) = intent.prompt_id {
+            // Recover text and files while the driver still has them. A
+            // pending steer, for example, has no transcript row to copy.
+            self.report_losses(&[], Some(&id), false);
+            let mut out = Effects::observed(now_ms);
+            self.driver.on_prompt_lost(&id, now_ms, &mut out);
+            debug_assert!(out.outbound.is_empty());
+            if !out.is_empty() {
+                self.apply(out, now_ms);
+            }
+        }
         for later in &mut self.intents {
             if later.delivery.waits_to_send() {
                 later.delivery = Delivery::Unassigned;
@@ -2540,21 +2561,43 @@ impl Core {
             fresh_transcript,
             queue_removed,
             read_prompts,
+            refused_prompts,
             taken_back,
             dropped_prompts,
             protocol_broken,
         } = out;
         for id in read_prompts {
+            self.prompt_senders.remove(&id);
             self.record.read(&id);
         }
         if let Some(id) = taken_back {
+            self.prompt_senders.remove(&id);
             self.record
                 .change(&id, PromptState::TakenBack, self.next_input_seq);
+        }
+        let mut dropped_prompts = dropped_prompts;
+        let mut returning = false;
+        for prompt in refused_prompts {
+            let id = &prompt.prompt_id;
+            if !self.record.get(id).is_some_and(|entry| entry.open()) {
+                continue;
+            }
+            if let Some(route) = self.prompt_senders.remove(id)
+                && route.upgrade().is_some_and(|sender| !sender.is_closed())
+            {
+                self.record
+                    .change(id, PromptState::Refused, self.next_input_seq);
+                self.pending_refusals.push((route, prompt.prompt_id));
+                returning = true;
+            } else {
+                // A different viewer has no outbox copy to give back.
+                dropped_prompts.push((prompt, "the agent didn't take the message".into()));
+            }
         }
         // A removal at the user's request waits for a checkpoint before any
         // viewer sees it (module docs, "Publishing a removal from the
         // queue"), so the step asks for one at once.
-        if queue_removed {
+        if queue_removed || returning {
             self.unsaved_queue_change = Some(self.next_input_seq);
             self.next_input_seq += 1;
             self.urgent = true;
@@ -2671,7 +2714,11 @@ impl Core {
             }
             self.emit(event);
         }
-        debug_assert!(dropped.is_none(), "a dropped prompt needs a queue update");
+        // A submission rejected after it went out no longer occupies
+        // a queue slot. Its reply needn't change the queue at all.
+        if let Some(batch) = dropped {
+            self.report_losses(&batch, None, false);
+        }
         if withdraw_unsent {
             self.withdraw_unsent();
         }
@@ -2957,8 +3004,8 @@ impl Core {
     /// A later response on this run must never mark discarded input read.
     fn undelivered_prompt(&mut self, id: Option<String>) {
         if let Some(id) = id {
-            self.driver.forget_prompt(&id);
             self.report_losses(&[], Some(&id), false);
+            self.driver.forget_prompt(&id);
         }
     }
 
@@ -3839,6 +3886,10 @@ impl DirectStatus {
 
 /// What the task and the handle share.
 struct Shared {
+    /// The session whose published files this driver may ask the agent
+    /// to open. Taken from the supervisor's expected tag, never a path,
+    /// session ID or checkpoint supplied by the agent.
+    upload_session: Option<String>,
     /// Shared by the host task and the session entry. Only runtimes
     /// in isolated protocol tests have no session to update.
     capture: Option<crate::service::DirectCapture>,
@@ -3861,6 +3912,22 @@ struct Shared {
     socket: PathBuf,
 }
 
+const UPLOAD_REFUSAL: &str = "An attachment is missing or isn't a completed upload for this session. Remove it and attach it again.";
+
+impl Shared {
+    /// The agent socket is always under `<state>/agents/` (checked by
+    /// `hosts::check_agent_socket` before connection). A bad layout
+    /// must never turn a missing state directory into permission.
+    fn valid_uploads(&self, session: &str, paths: &[String]) -> bool {
+        paths.is_empty()
+            || self
+                .socket
+                .parent()
+                .and_then(Path::parent)
+                .is_some_and(|state| crate::attachments::are_published(state, session, paths))
+    }
+}
+
 /// Which core and conversation a viewer saw. Both installing another
 /// core and opening a new conversation invalidate earlier input. A
 /// clear can switch before the checkpoint that ends the old receivers,
@@ -3873,7 +3940,7 @@ struct Shared {
 /// something else, most dangerously an Allow. The old viewers are ended at
 /// the swap, but one that is slow or paused can keep its attachment for a
 /// while, and what it sends then has to be refused
-/// ([`DirectAgentHandle::viewer_input`], R-HCKBW).
+/// ([`DirectAgentHandle::viewer_input_with_refusals`], R-HCKBW).
 ///
 /// It means nothing outside the runtime that gave it. A Restart's or a
 /// reopened session's runtime counts again from the start, but nothing can
@@ -4252,6 +4319,8 @@ impl DirectAgentHandle {
             refused_before: known.refused,
         });
         let shared = Arc::new(Shared {
+            upload_session: super::requires_session_uploads(config.kind)
+                .then(|| config.tag.session_id.clone()),
             capture: config.capture.take(),
             stop_deadline: watch::channel(None).0,
             state: Mutex::new(SharedState {
@@ -4296,6 +4365,7 @@ impl DirectAgentHandle {
         let last_named = Self::named_in(&status);
         let (viewers, _) = broadcast::channel(VIEWER_BACKLOG);
         let shared = Arc::new(Shared {
+            upload_session: None,
             capture: None,
             stop_deadline: watch::channel(None).0,
             state: Mutex::new(SharedState {
@@ -4566,7 +4636,7 @@ impl DirectAgentHandle {
     /// A viewer's snapshot and prompt record, the live events after them in batches
     /// of whole runtime steps ([`DirectEventBatch`]), and which core both
     /// are from, for the viewer's input to carry back
-    /// ([`Self::viewer_input`]). Refused unless the runtime is connected to
+    /// ([`Self::viewer_input_with_refusals`]). Refused unless the runtime is connected to
     /// its host, with the link's reason, and while a cleared conversation or
     /// a removal from the queue waits for a checkpoint (module docs). The
     /// receiver closes on re-adoption,
@@ -4592,7 +4662,7 @@ impl DirectAgentHandle {
         if link != Link::Connected {
             return Err(NotServing(unserved_link(&link)));
         }
-        match &state.core {
+        match &mut state.core {
             // The core already holds the cleared conversation, which a
             // reconnect could still take back: no snapshot of it goes out
             // until a checkpoint holding it is accepted (`sync_viewers`).
@@ -4609,9 +4679,16 @@ impl DirectAgentHandle {
                     .to_string(),
             )),
             Some(core) => {
-                let messages = core.record.messages(&core.undelivered).map_err(|error| {
-                    NotServing(format!("cannot show the agent's prompts: {error}"))
-                })?;
+                let messages = core
+                    .record
+                    .messages(&core.undelivered, |id| core.driver.prompt_turn(id))
+                    .map_err(|error| {
+                        NotServing(format!("cannot show the agent's prompts: {error}"))
+                    })?;
+                // The service holds the attachment lock across takeover.
+                // The displaced input can still be alive until teardown,
+                // but its outbox no longer owns any new refusal.
+                core.prompt_senders.clear();
                 Ok((
                     core.snapshot(),
                     state.viewers.subscribe(),
@@ -4634,20 +4711,28 @@ impl DirectAgentHandle {
     /// is the exception. It is dropped without a word, like any retraction
     /// that finds nothing. A rebuilt queue can still hold the same ID,
     /// but only a viewer of this core can change it (R-ACCKR).
-    pub(crate) fn viewer_input(
+    pub(crate) fn viewer_input_with_refusals(
         &self,
         seen: CoreInstall,
         input: DirectAgentInput,
+        route: RefusalRoute,
     ) -> Result<(), String> {
-        self.deliver(Some(seen), input)
+        self.deliver(Some(seen), input, Some(route))
+    }
+
+    /// Runtime-only tests can exercise the install fence without
+    /// constructing a live attachment's private refusal channel.
+    #[cfg(test)]
+    fn viewer_input(&self, seen: CoreInstall, input: DirectAgentInput) -> Result<(), String> {
+        self.deliver(Some(seen), input, None)
     }
 
     /// Hand the agent input that comes from no attachment, a prompt another
     /// agent sent. It is about the session and not about anything a screen
     /// showed, so it goes to whichever core is there (R-D4659). What a viewer
-    /// sends goes through [`Self::viewer_input`].
+    /// sends goes through [`Self::viewer_input_with_refusals`].
     pub(crate) fn input(&self, input: DirectAgentInput) -> Result<(), String> {
-        self.deliver(None, input)
+        self.deliver(None, input, None)
     }
 
     /// The one way in for input: judge it and hand it to the core under one
@@ -4662,7 +4747,12 @@ impl DirectAgentHandle {
     /// it says `Closed` only once the task notices. This is also what lets a
     /// Restart's last consent check stand (`close_if`): no prompt can start
     /// a turn in the old run after that check let the run close.
-    fn deliver(&self, seen: Option<CoreInstall>, input: DirectAgentInput) -> Result<(), String> {
+    fn deliver(
+        &self,
+        seen: Option<CoreInstall>,
+        input: DirectAgentInput,
+        route: Option<RefusalRoute>,
+    ) -> Result<(), String> {
         let result = {
             let mut state = self.shared.state.lock().expect("direct agent state lock");
             // The closed flag comes first: once closed, the task soon
@@ -4697,8 +4787,26 @@ impl DirectAgentHandle {
                     "The agent process isn't connected right now. Try again shortly.".to_string(),
                 );
             }
+            // Refuse the whole prompt while its sender can still recover
+            // it by ID. No file content is read under the lock.
+            if let Some(session) = &self.shared.upload_session
+                && let DirectAgentInput::SendPrompt { attachments, .. } = &input
+                && !self.shared.valid_uploads(session, attachments)
+            {
+                return Err(UPLOAD_REFUSAL.to_string());
+            }
             match state.core.as_mut() {
-                Some(core) if seen.is_some() => core.on_viewer_input(input, now_ms()),
+                Some(core) if seen.is_some() => {
+                    let prompt = match &input {
+                        DirectAgentInput::SendPrompt { prompt_id, .. } => Some(prompt_id.clone()),
+                        _ => None,
+                    };
+                    core.on_viewer_input(input, now_ms()).inspect(|()| {
+                        if let (Some(id), Some(route)) = (prompt, route) {
+                            core.prompt_senders.insert(id, route);
+                        }
+                    })
+                }
                 Some(core) => core.on_input(input, now_ms()),
                 None => Err("The agent process isn't ready yet. Try again shortly.".to_string()),
             }
@@ -4962,6 +5070,22 @@ fn publish(core: &mut Core, viewers: &broadcast::Sender<DirectEventBatch>) {
     if !fresh.is_empty() {
         let _ = viewers.send(DirectEventBatch::from(fresh));
     }
+    // The sender drains batches already published before a private
+    // refusal. Otherwise a late queue listing could put a returned
+    // steer back among the messages the app thinks are waiting.
+    for (route, prompt_id) in core.pending_refusals.drain(..) {
+        if let Some(sender) = route.upgrade()
+            && let Err(mpsc::error::TrySendError::Full(_)) =
+                sender.try_send(DirectAgentOutput::PromptRefused {
+                    prompt_id,
+                    text: "The agent didn't take this message.".into(),
+                })
+        {
+            // A fresh attachment settles even a lost refusal from
+            // the saved record. Never block a driver on a slow viewer.
+            core.reset_viewers = true;
+        }
+    }
 }
 
 /// Bring the viewers up to date with the core; the caller holds the state
@@ -4989,12 +5113,15 @@ fn sync_viewers(state: &mut SharedState) {
     if core.opening_unsaved() || core.queue_change_unsaved() {
         return;
     }
+    if !core.reset_viewers {
+        publish(core, &state.viewers);
+    }
     if core.take_reset_viewers() {
         core.take_fresh();
+        core.pending_refusals.clear();
+        core.prompt_senders.clear();
         let (viewers, _) = broadcast::channel(VIEWER_BACKLOG);
         state.viewers = viewers;
-    } else {
-        publish(core, &state.viewers);
     }
 }
 
@@ -6376,6 +6503,23 @@ fn take_input(shared: &Shared, next: u64) -> Result<Option<(u64, Vec<u8>)>, Ende
             "the next input would start at {next}, not at {start}"
         )));
     }
+    // The check on receipt may predate a long wait in the queue or
+    // even a supervisor restart. Recheck the driver's original paths
+    // before the handoff, never paths from transcript or agent output.
+    if let Some(session) = &shared.upload_session
+        && intent.kind == OutboundKind::Prompt
+        && !intent
+            .prompt_id
+            .as_deref()
+            .and_then(|id| core.driver.pending_prompt(id))
+            .is_some_and(|prompt| shared.valid_uploads(session, &prompt.attachments))
+    {
+        core.refused_input(start, now_ms());
+        core.notice(NoticeKind::Warning, UPLOAD_REFUSAL.to_string());
+        drop(state);
+        refresh(shared);
+        return Ok(None);
+    }
     intent.delivery = Delivery::Handing { start };
     Ok(Some((start, intent.bytes.clone())))
 }
@@ -6392,7 +6536,7 @@ fn finish_input(feed: Feed<'_>, start: u64, sent: &Result<u64, ClientError>) -> 
         if let Some(core) = &mut state.core {
             match sent {
                 Ok(_) => core.mark_sent(start),
-                Err(ClientError::InvalidRequest(_)) => core.refused_input(start),
+                Err(ClientError::InvalidRequest(_)) => core.refused_input(start, now_ms()),
                 // A transport error leaves delivery for adoption to resolve.
                 Err(_) => {}
             }

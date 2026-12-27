@@ -4652,6 +4652,7 @@ mod voice {
                         attachments,
                         recordings,
                         prompt_id,
+                        ..
                     },
                 delivered: true,
             }) = sent.pop()

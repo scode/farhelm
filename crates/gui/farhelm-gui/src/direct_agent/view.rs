@@ -57,12 +57,14 @@
 //! The view holds no prompt queue of its own. The supervisor keeps the session's one queue (R-ATSYP, R-ACCKR): the
 //! view draws what it holds (`◌ … queued`) from the snapshot's list, replaced whole by each live queue update
 //! ([`Transcript::held`]). Enter requires a live connection. A session's [`Outbox`] keeps the
-//! original message until the host saves it or hands it back. Only messages typed while a
+//! original message until the host saves it or hands it back. A steering agent's starts and steers also need its
+//! answer, since the host can save it before the agent refuses it. Only messages typed while a
 //! new conversation opens wait here to go out later. That first send requires a snapshot
 //! proving the clear opened a new conversation in the same run.
 //!
-//! The supervisor sends `TurnStarted` right after a `UserPrompt`, but the two can reach the view in different
-//! deliveries. A live echo with an ID marks a turn about to start, even during startup. A load's history has no ID.
+//! For single-prompt turns the supervisor sends `TurnStarted` right after a `UserPrompt`, but the two can reach the
+//! view in different deliveries. A steering agent echoes a prompt inside the turn it started or joined, once the
+//! agent accepts it. A load's history has no ID.
 //! That distinction feeds an early stop (R-DBDAA) and the guess at send time of whether the supervisor will send a
 //! prompt at once or queue it, which only a stop and the full-queue check below read.
 //!
@@ -432,9 +434,10 @@ use farhelm_proto::approvals::PendingApproval;
 use farhelm_proto::direct_agent::{
     ClearObstacle, ConfigCategory, DIRECT_AGENT_MAX_ATTACHMENTS,
     DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentInput,
-    DirectAgentOutput, DirectAgentPhase, IfWaiting, NoticeKind, PendingChange, PendingKind,
-    PermissionOption, PermissionOptionKind, PermissionRequest, PromptRecording, QueuedPrompt,
-    StopTarget, clear_refused, diff_common_lines, queued_prompt_bytes,
+    DirectAgentOutput, DirectAgentPhase, IfWaiting, MidTurnBehavior, NoticeKind, PendingChange,
+    PendingKind, PermissionOption, PermissionOptionKind, PermissionRequest, PromptIntent,
+    PromptRecording, QueuedPrompt, StopTarget, clear_refused, diff_common_lines,
+    queued_prompt_bytes_with_intent,
 };
 use farhelm_proto::host_appearance::HostColor;
 use farhelm_proto::launch::LaunchHarness;
@@ -1162,6 +1165,7 @@ pub(crate) const POSSIBLE_TEXT: &str = "This prompt may have reached the agent";
 /// While `closed`, keep the file count but omit both actions until the editor returns.
 fn before_quote(
     lead: HandedBack,
+    steer: bool,
     prompt: &Handed,
     more: Counts,
     closed: bool,
@@ -1169,6 +1173,7 @@ fn before_quote(
 ) -> String {
     let (words, hints_up) = match lead {
         HandedBack::Retracted => (RETRACTED_NAMED_TEXT, true),
+        HandedBack::Refused if steer => ("Couldn't join the current turn", true),
         HandedBack::Refused => (REFUSED_NAMED_TEXT, true),
         HandedBack::CutOff => (UNSENT_NAMED_TEXT, false),
         HandedBack::Possible => (POSSIBLE_TEXT, true),
@@ -1637,7 +1642,7 @@ struct Stoppable {
     sending: Option<String>,
     /// The newest prompt the supervisor holds. This stop can only take it back.
     held: Option<String>,
-    /// The newest prompt whose turn the view has not seen start ([`DirectAgentView::starting`]).
+    /// The prompt whose turn is still unconfirmed ([`DirectAgentView::starting`]).
     starting: Option<String>,
     /// The open turn's number.
     turn: Option<u64>,
@@ -2255,6 +2260,10 @@ pub struct DirectAgentView {
     /// ([`DirectAgentView::tab_hidden`]), inert, cut off from its stream or under the reconnect card. The frame that
     /// uncovers it usually shows the same things, and would otherwise count as on screen before it is.
     escape_frame: ActionFrame<Stoppable, u64>,
+    /// Only the turn and connection affect where Enter goes. A second steer
+    /// needn't wait for the first one's sending row to reach the screen.
+    prompt_frame: ActionFrame<Option<u64>, u64>,
+    queue_focus: FocusHandle,
     /// The prompt that a press last asked to stop and whose turn hasn't been seen to start, with when it was first
     /// asked. The next press goes on to what else is shown, since the supervisor may have refused the prompt without
     /// the view ever hearing of it (R-A70GF). Its turn takes the time over ([`Self::stopping`]).
@@ -2435,7 +2444,8 @@ pub struct DirectAgentView {
     /// Installed when the editor takes over the kept draft. A recording's instruction needs the window to edit it.
     upload_subscription: Option<Subscription>,
     /// Changes when a recording already sent may no longer submit itself: the view was lost, even for a moment (a
-    /// parked set stays live), or the user ran `/clear` (R-27FD6). It doesn't say that the user left.
+    /// parked set stays live), or the user ran `/clear` (R-27FD6). A steer also loses permission when
+    /// the target turn or draft changes during upload, even if the editor ends up empty again.
     voice_generation: u64,
     /// Nothing has drawn this view since [`Self::tab_hidden`]. A recording that lands now would go into a draft that the
     /// user can't see, so it waits at its session's bar instead (R-27FD6).
@@ -2523,6 +2533,8 @@ impl DirectAgentView {
             live: false,
             transcript: Transcript::default(),
             escape_frame: ActionFrame::default(),
+            prompt_frame: ActionFrame::default(),
+            queue_focus: cx.focus_handle().tab_stop(true),
             stopped_prompt: None,
             stopping: None,
             unanswered: None,
@@ -2670,6 +2682,7 @@ impl DirectAgentView {
         // Coming back to the tab is not typing in it, so a form found waiting then may open at once.
         self.last_editor_activity = None;
         self.escape_frame.clear();
+        self.prompt_frame.clear();
         self.interrupt_voice(Stopped::Switched, cx);
         self.cancel_gesture(cx);
         self.tables.let_go();
@@ -2703,6 +2716,7 @@ impl DirectAgentView {
         if inert {
             self.interrupt_voice(Stopped::Disconnected, cx);
             self.escape_frame.clear();
+            self.prompt_frame.clear();
             // An inert surface takes no paste, as an inert terminal takes none: a read still in flight goes nowhere.
             // One already with the editor is the editor's to land or drop. One that the closing agent cut off can no
             // longer put anything anywhere, but the user is still owed the note, so only its answer is waited for.
@@ -2973,7 +2987,7 @@ impl DirectAgentView {
             .iter()
             .filter(|e| e.sending())
             .enumerate()
-            .map(|(i, _)| !self.takes_at(i))
+            .map(|(i, e)| !self.takes_at(i, e.intent))
             .collect()
     }
 
@@ -3084,8 +3098,7 @@ impl DirectAgentView {
         self.slash.visible_rows(draft, false)
     }
 
-    /// The prompt editor's focus handle, for tests; `None` before the first draw.
-    #[cfg(test)]
+    /// The prompt editor's focus handle. `None` before the first draw.
     pub(crate) fn composer_focus(&self, cx: &App) -> Option<FocusHandle> {
         self.composer
             .as_ref()
@@ -3342,6 +3355,13 @@ impl DirectAgentView {
             .before(&output, self.transcript.starting());
         // The stop already went out by prompt ID. Its clock needs the turn number.
         let stopped = match (&output, &self.stopped_prompt) {
+            (
+                DirectAgentOutput::UserPrompt {
+                    prompt_id: Some(prompt),
+                    ..
+                },
+                Some((id, at)),
+            ) if id == prompt => self.busy_steer().map(|turn| (turn, *at)),
             (DirectAgentOutput::TurnStarted { turn, .. }, Some((id, at)))
                 if self.transcript.starting() == Some(id.as_str()) =>
             {
@@ -3392,6 +3412,12 @@ impl DirectAgentView {
                     self.actions.borrow_mut().echoed_escape(id, label);
                 }
                 outbox.echo(id);
+                // The start event already happened for both starts and steers.
+                if self.steers()
+                    && let Some(turn) = self.transcript.turn()
+                {
+                    self.actions.borrow_mut().joined(id, turn.into());
+                }
             }
             DirectAgentOutput::PromptRefused { prompt_id, .. } => {
                 self.outbox.borrow_mut().refused(prompt_id)
@@ -3443,6 +3469,22 @@ impl DirectAgentView {
             self.remember_queue(prompts);
         }
         let was_open = self.closed().is_none();
+        // Even two transitions that cancel each other can leave a recording
+        // addressing a different turn. Keep the chip for manual review.
+        if self.steers()
+            && matches!(
+                &output,
+                DirectAgentOutput::TurnStarted { .. }
+                    | DirectAgentOutput::TurnFinished { .. }
+                    | DirectAgentOutput::QueueUpdated { .. }
+                    | DirectAgentOutput::UserPrompt { .. }
+                    | DirectAgentOutput::Snapshot(_)
+                    | DirectAgentOutput::PermissionRequested(_)
+                    | DirectAgentOutput::QuestionRequested(_)
+            )
+        {
+            self.voice_generation = self.voice_generation.wrapping_add(1);
+        }
         self.transcript.apply(output);
         if !snapshot {
             self.actions.borrow_mut().settle(self.chat(), between_turns);
@@ -3715,12 +3757,16 @@ impl DirectAgentView {
                     &message.attachments,
                     &message.recordings,
                     &id,
+                    entry.intent,
+                    entry.steer_turn,
                 ) {
                     // The host never sees this prompt, so there won't be a transcript warning to say why.
                     self.refusal = Some(ViewRefusal::Static(reason));
                     None
                 } else {
                     Some(DirectAgentInput::SendPrompt {
+                        intent: entry.intent,
+                        steer_turn: entry.steer_turn,
                         text: message.text.clone(),
                         attachments: message.attachments.clone(),
                         recordings: message.recordings.clone(),
@@ -3797,6 +3843,7 @@ impl DirectAgentView {
         self.live = false;
         self.forget_stops();
         self.escape_frame.clear();
+        self.prompt_frame.clear();
         self.caught_up = false;
         self.catch_up = None;
         if let StreamState::Attached(attachment) = state {
@@ -3976,30 +4023,40 @@ impl DirectAgentView {
 
     /// Judge capacity from the queue shown and each submission's position among those
     /// still on their way. An echo or refusal can change that estimate for later sends.
-    fn takes_at(&self, index: usize) -> bool {
-        self.ready()
-            && self.transcript.held().is_empty()
+    fn takes_at(&self, index: usize, intent: PromptIntent) -> bool {
+        intent == PromptIntent::Default
+            && self.ready()
             && self.transcript.ask().is_none()
             && !self
                 .unanswered
                 .as_ref()
                 .is_some_and(|u| matches!(u.change.kind, PendingKind::Clear { .. }))
             && !self.outbox.borrow().opening()
-            && (self.transcript.meta().mid_turn_prompts
-                || (index == 0
-                    && self.transcript.starting().is_none()
-                    && self.transcript.turn().is_none()))
+            && match self.transcript.meta().mid_turn_behavior {
+                MidTurnBehavior::Split => self.transcript.held().is_empty(),
+                // A steer can pass queued starts. An earlier steer might still
+                // be awaiting its answer, so budget room for the next one.
+                MidTurnBehavior::Steer if self.transcript.turn().is_some() => index == 0,
+                MidTurnBehavior::Wait | MidTurnBehavior::Steer => {
+                    index == 0
+                        && self.transcript.held().is_empty()
+                        && self.transcript.starting().is_none()
+                        && self.transcript.turn().is_none()
+                }
+            }
     }
 
     /// Only prompts expected to wait are subject to the host's queue bounds.
-    fn takes_prompt_now(&self) -> bool {
+    fn takes_prompt_now(&self, intent: PromptIntent) -> bool {
         self.takes_at(
             self.outbox
                 .borrow()
                 .entries
                 .iter()
                 .filter(|e| e.sending())
+                .filter(|e| e.intent != PromptIntent::Queue)
                 .count(),
+            intent,
         )
     }
 
@@ -4019,7 +4076,7 @@ impl DirectAgentView {
 
     /// Why the supervisor's queue would refuse a prompt of `text` and `attachments` bound for it, if it would: it holds
     /// [`DIRECT_AGENT_MAX_QUEUED_PROMPTS`] already, or this one would take what it holds past
-    /// [`DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`], measured as the supervisor measures it ([`queued_prompt_bytes`]).
+    /// [`DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`], measured as the supervisor measures it ([`queued_prompt_bytes_with_intent`]).
     /// Prompts of ours on their way to the queue count as held, as they will be by the time this one arrives.
     ///
     /// Check before emptying the editor for a prompt expected to wait ([`Self::takes_prompt_now`]), and again
@@ -4031,6 +4088,8 @@ impl DirectAgentView {
         attachments: &[String],
         recordings: &[PromptRecording],
         id: &str,
+        intent: PromptIntent,
+        steer_turn: Option<u64>,
     ) -> Option<&'static str> {
         let held = self.transcript.held();
         let outbox = self.outbox.borrow();
@@ -4042,7 +4101,7 @@ impl DirectAgentView {
                 .take_while(|e| e.id != id)
                 .filter(|e| e.sending())
                 .enumerate()
-                .filter_map(|(index, entry)| (!self.takes_at(index)).then_some(entry))
+                .filter_map(|(index, entry)| (!self.takes_at(index, entry.intent)).then_some(entry))
         };
         if held.len() + waiting().count() >= DIRECT_AGENT_MAX_QUEUED_PROMPTS {
             return Some(QUEUE_FULL_TEXT);
@@ -4051,15 +4110,24 @@ impl DirectAgentView {
             .iter()
             .map(QueuedPrompt::checkpoint_bytes)
             .chain(waiting().map(|in_flight| {
-                queued_prompt_bytes(
+                queued_prompt_bytes_with_intent(
                     &in_flight.payload.text,
                     &in_flight.payload.attachments,
                     &in_flight.payload.recordings,
                     Some(&in_flight.id),
+                    in_flight.intent,
+                    in_flight.steer_turn,
                 )
             }))
             .fold(
-                queued_prompt_bytes(text, attachments, recordings, Some(id)),
+                queued_prompt_bytes_with_intent(
+                    text,
+                    attachments,
+                    recordings,
+                    Some(id),
+                    intent,
+                    steer_turn,
+                ),
                 usize::saturating_add,
             );
         (bytes > DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES).then_some(QUEUE_TOO_LARGE_TEXT)
@@ -4100,14 +4168,28 @@ impl DirectAgentView {
     /// While a form that opened by itself stands in the editor's place, Enter is the form's
     /// (`DirectAgentView::dock_enter`).
     pub(crate) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dock_enter(window, cx) {
+        self.submit_as(PromptIntent::Default, window, cx);
+    }
+
+    /// Queue uses the same draft and slash-menu checks as Enter. It never
+    /// answers a question or executes a built-in, even on an empty draft.
+    fn submit_as(&mut self, intent: PromptIntent, window: &mut Window, cx: &mut Context<Self>) {
+        if intent == PromptIntent::Queue {
+            if self.busy_steer().is_none() || self.dock_open() {
+                return;
+            }
+        } else if self.dock_enter(window, cx) {
             return;
         }
         let Some(composer) = &self.composer else {
             return;
         };
         let state = composer.state.clone();
-        if !self.has_draft(cx) && !state.is_composing(window, cx) && self.ask_ready(window, cx) {
+        if intent == PromptIntent::Default
+            && !self.has_draft(cx)
+            && !state.is_composing(window, cx)
+            && self.ask_ready(window, cx)
+        {
             if let Some(pick) = self.rendered_ask.as_ref().map(|ask| ask.pick) {
                 self.answer_rendered(pick, window, cx);
             }
@@ -4142,7 +4224,31 @@ impl DirectAgentView {
             }
             run
         };
-        self.run_slash(run, &state, window, cx);
+        if intent == PromptIntent::Queue {
+            if let Run::Prompt(text) = run {
+                self.send_prompt(text, intent, &state, window, cx);
+            } else {
+                self.refusal = Some(ViewRefusal::Static(
+                    "Only messages can be queued. Press Enter to run this command.",
+                ));
+                cx.notify();
+            }
+        } else {
+            self.run_slash(run, &state, window, cx);
+        }
+    }
+
+    /// Queue exists only while Enter would address a particular turn.
+    fn busy_steer(&self) -> Option<u64> {
+        self.transcript
+            .turn()
+            .filter(|_| self.steers())
+            .map(|turn| turn.turn)
+    }
+
+    /// Only this policy gives a message sent during a turn a specific destination.
+    fn steers(&self) -> bool {
+        self.transcript.meta().mid_turn_behavior == MidTurnBehavior::Steer
     }
 
     /// Submit the complete draft. An unnamed clear holds it locally until a snapshot proves
@@ -4154,6 +4260,7 @@ impl DirectAgentView {
     fn send_prompt(
         &mut self,
         text: String,
+        intent: PromptIntent,
         state: &TextInputState,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -4186,6 +4293,35 @@ impl DirectAgentView {
             cx.notify();
             return;
         }
+        // A dirty frame can be drawn for the key itself. Never turn Enter on
+        // a finished turn into a fresh start or steer an unseen replacement.
+        let turn = self.busy_steer();
+        if self.steers() {
+            let frame = self.prompt_frame.current();
+            let reason = if frame.as_ref().and_then(ShownAction::shown) != Some(&turn) {
+                Some("The conversation changed. Check it before sending again.")
+            } else if intent == PromptIntent::Default
+                && turn.is_some()
+                && self.stopping.map(|(n, _)| n) == turn
+            {
+                Some("The turn is stopping. Queue your message or wait for it to finish.")
+            } else if intent == PromptIntent::Default
+                && !self.recordings.is_empty()
+                && !self.transcript.meta().audio_supported
+            {
+                Some(
+                    "Audio support isn't confirmed. Choose a model that accepts audio or remove the recording.",
+                )
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
+                self.refusal = Some(ViewRefusal::Static(reason));
+                cx.notify();
+                return;
+            }
+        }
+        let steer_turn = turn.filter(|_| intent == PromptIntent::Default);
         // A kept draft from before the check in `offer` may already have too many chips. Refuse it intact before
         // encoding, or the codec's failure would tell the user the prompt was too long. A refusal on that draft
         // already says to remove files. Keep its count of the files that never uploaded too.
@@ -4206,6 +4342,8 @@ impl DirectAgentView {
         // Random, so neither another window nor another app can pick the same one, and there is no counter to save.
         let id = uuid::Uuid::new_v4().to_string();
         let input = DirectAgentInput::SendPrompt {
+            intent,
+            steer_turn,
             text: text.clone(),
             attachments: attachments.clone(),
             recordings: recordings.clone(),
@@ -4216,9 +4354,11 @@ impl DirectAgentView {
             cx.notify();
             return;
         }
-        let queued = !self.takes_prompt_now();
+        let queued = !self.takes_prompt_now(intent);
         if let Some(reason) = queued
-            .then(|| self.queue_would_refuse(&text, &attachments, &recordings, &id))
+            .then(|| {
+                self.queue_would_refuse(&text, &attachments, &recordings, &id, intent, steer_turn)
+            })
             .flatten()
         {
             self.refusal = Some(ViewRefusal::Static(reason));
@@ -4226,6 +4366,9 @@ impl DirectAgentView {
             return;
         }
         // Keep the only local copy before emptying the draft, including during an unnamed clear.
+        if self.steers() {
+            self.voice_generation = self.voice_generation.wrapping_add(1);
+        }
         self.actions.borrow_mut().acted(self.chat());
         let dispatch = self.outbox.borrow_mut().send(
             id,
@@ -4236,6 +4379,9 @@ impl DirectAgentView {
                 names,
                 place: None,
             },
+            intent,
+            steer_turn,
+            self.transcript.meta().mid_turn_behavior,
         );
         if dispatch && let Some(handle) = &self.handle {
             handle.input(attachment, vec![input]);
@@ -4416,8 +4562,8 @@ impl DirectAgentView {
         }
     }
 
-    /// The prompt whose turn is about to start, for a stop to name: ours still on its way, or one the supervisor
-    /// echoed.
+    /// The prompt whose turn is still unconfirmed, for a stop to name. A
+    /// steer names the running turn only if the agent ends up accepting it.
     ///
     /// Ours is the newer, except that one bound for the queue will wait behind the turn of the other: an echoed one's,
     /// or that of an earlier one of ours that went straight to the agent.
@@ -4431,11 +4577,11 @@ impl DirectAgentView {
             .filter(|e| e.sending() && !e.held())
             .enumerate()
         {
-            if entry.requested() {
+            if entry.requested() || entry.intent == PromptIntent::Queue {
                 continue;
             }
             newest = Some(&entry.id);
-            if self.takes_at(index) {
+            if self.takes_at(index, entry.intent) {
                 first = Some(&entry.id);
             }
         }
@@ -4498,6 +4644,7 @@ impl DirectAgentView {
         match draft {
             Some(state) => {
                 self.sync_draft(cx);
+                self.invalidate_voice_steer();
                 state.set_text("", window, cx);
                 self.end_history_walk(HistoryExit::Interrupt, cx);
                 // set_text raises no edit. A menu left open here would take the next Escape
@@ -4976,6 +5123,20 @@ impl DirectAgentView {
             self.copy_selection(cx);
             return;
         }
+        // A Mac leaves Ctrl+Enter unbound. Linux can deliver it as Kit's
+        // secondary Enter action instead (caught on the same root below).
+        if self.steers()
+            && modifiers.control
+            && !(modifiers.alt || modifiers.shift || modifiers.platform || modifiers.function)
+            && keystroke.key == "enter"
+            && self.editor_has_focus(window, cx)
+        {
+            cx.stop_propagation();
+            if !event.is_held {
+                self.submit_as(PromptIntent::Queue, window, cx);
+            }
+            return;
+        }
         if self.dock_key(event, window, cx) {
             cx.stop_propagation();
             return;
@@ -5268,6 +5429,7 @@ impl DirectAgentView {
         cx: &mut Context<Self>,
     ) {
         self.editor_used(cx);
+        self.invalidate_voice_steer();
         self.apply_draft_edit(start, cx);
         self.clear_refusal = None;
         self.late_paste = false;
@@ -5522,7 +5684,9 @@ impl DirectAgentView {
         cx: &mut Context<Self>,
     ) {
         let input = match run {
-            Run::Prompt(text) => return self.send_prompt(text, state, window, cx),
+            Run::Prompt(text) => {
+                return self.send_prompt(text, PromptIntent::Default, state, window, cx);
+            }
             // The refusal sits beside the note about a prompt that may not have gone rather than replacing it: that
             // note can be the only trace of the prompt (R-A70GF), and a command that ran nothing settles nothing.
             Run::Refuse(refusal) if self.closed().is_none() && self.ready() => {
@@ -5621,6 +5785,11 @@ impl DirectAgentView {
         }
         self.clear_refusal = None;
         handle.input(attachment, vec![input]);
+        if !clear {
+            // Executing a setting clears its text without an edit callback,
+            // just like Ctrl+C. A pending WAV now needs a manual send.
+            self.invalidate_voice_steer();
+        }
         state.set_text("", window, cx);
         self.end_history_walk(
             if clear {
@@ -5834,7 +6003,27 @@ impl DirectAgentView {
         if !self.is_live() || self.inert || self.composer.is_none() {
             return Err("Not connected to the agent. Try again once it reconnects.".into());
         }
+        self.voice_model_ready()?;
         self.voice_slot(cx).map_err(Refusal::help)
+    }
+
+    /// A model change can withdraw audio support between recording and
+    /// Continue. Keep the existing WAV available for the draft, but check
+    /// again before opening a microphone, including from the device picker.
+    pub(crate) fn voice_model_ready(&self) -> Result<(), String> {
+        if self.steers() && !self.transcript.meta().audio_supported {
+            return Err("Audio support isn't confirmed. Choose a model that accepts audio before recording.".into());
+        }
+        Ok(())
+    }
+
+    /// An empty editor after an edit is not permission to send a pending
+    /// recording into a live turn. Clearing text and removing a chip can
+    /// both bypass the editor's ordinary change callback.
+    fn invalidate_voice_steer(&mut self) {
+        if self.steers() {
+            self.voice_generation = self.voice_generation.wrapping_add(1);
+        }
     }
 
     /// A recording needs an attachment slot. Say so before the user dictates into a full prompt, and on a kept
@@ -5846,7 +6035,7 @@ impl DirectAgentView {
         Ok(())
     }
 
-    /// Whether a kept recording can be sent here or continued.
+    /// Whether a kept recording can be attached. Continue also checks the model.
     pub(crate) fn voice_accepts_kept(&self, cx: &App) -> Result<(), Refusal> {
         if self.closed().is_some() {
             return Err(Refusal::AgentEnded);
@@ -6005,6 +6194,17 @@ impl DirectAgentView {
         let empty = self.slash.draft.text.is_empty();
         append(&mut self.slash.draft);
         let send = same_surface
+            && (!self.steers()
+                || (self.voice_focused(window, cx)
+                    && window.is_window_active()
+                    && self.ready()
+                    && self.transcript.held().is_empty()
+                    && !self
+                        .outbox
+                        .borrow()
+                        .entries
+                        .iter()
+                        .any(|entry| entry.sending())))
             && self.is_live()
             && !self.inert
             && self.closed().is_none()
@@ -6018,7 +6218,13 @@ impl DirectAgentView {
         self.follow_slash(false, window, cx);
         if send {
             self.keep_current_ranges(cx);
-            self.send_prompt(preamble.to_owned(), &state, window, cx);
+            self.send_prompt(
+                preamble.to_owned(),
+                PromptIntent::Default,
+                &state,
+                window,
+                cx,
+            );
         }
     }
 
@@ -6379,6 +6585,7 @@ impl DirectAgentView {
     /// Remove just the chip the user saw, if still there. The upload stays on the host (R-1S9PD).
     fn remove_chip(&mut self, id: usize, cx: &mut Context<Self>) {
         if let Some(index) = self.chips.iter().position(|chip| chip.id == id) {
+            self.invalidate_voice_steer();
             self.chips.remove(index);
             // Wire indices count all chips, ordinary uploads included.
             self.recordings.retain_mut(|record| {
@@ -8902,7 +9109,7 @@ impl DirectAgentView {
                     .iter()
                     .filter(|e| e.sending())
                     .enumerate()
-                    .any(|(index, e)| e.id == *id && (self.takes_at(index) || idle));
+                    .any(|(index, e)| e.id == *id && (self.takes_at(index, e.intent) || idle));
             if coming {
                 return Some(*at);
             }
@@ -9494,7 +9701,11 @@ impl DirectAgentView {
             COMPOSER_ID,
             &composer.state,
             "Prompt",
-            HoverHelp::tooltip("Enter sends, Shift+Enter adds a new line"),
+            HoverHelp::tooltip(if self.busy_steer().is_some() {
+                "Enter steers the current turn, Ctrl+Enter queues, Shift+Enter adds a new line"
+            } else {
+                "Enter sends, Shift+Enter adds a new line"
+            }),
         )
         .monospace()
         .line_text_size(self.metrics.font_size())
@@ -9823,6 +10034,103 @@ impl DirectAgentView {
         Some(HostText::from_host(name))
     }
 
+    /// The active model and effort stay in the strip. Show the pending
+    /// choices separately, even between turns, until the host settles them.
+    fn next_turn_settings(&self) -> Option<HostSentence> {
+        let mut line = HostSentence::new("direct-agent-next-settings").text("Next turn");
+        let mut any = false;
+        for (category, label) in [
+            (ConfigCategory::Model, " · Model "),
+            (ConfigCategory::Effort, " · Effort "),
+        ] {
+            let Some(option) = self
+                .transcript
+                .meta()
+                .config_options
+                .iter()
+                .find(|option| option.category == category)
+            else {
+                continue;
+            };
+            let Some(id) = option.pending.as_deref() else {
+                continue;
+            };
+            let name = option
+                .choices
+                .iter()
+                .find(|choice| choice.id == id)
+                .map_or(id, |choice| shown_name(&choice.name, id));
+            line = line.text(label).host(&HostText::from_host(name));
+            any = true;
+        }
+        any.then_some(line)
+    }
+
+    /// Keep the two destinations visible even when the settings and queue
+    /// count fill the strip. Announce just the shortcuts, under a stable id
+    /// so updates to the turn don't repeat them. Only the button takes a
+    /// focus stop.
+    fn steering_controls(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        if self.busy_steer().is_none()
+            || !self.conversation_uncovered()
+            || self.closed().is_some()
+            || self.question_waits()
+            || self.dock_open()
+        {
+            if self.queue_focus.is_focused(window) {
+                self.forward_focus(window, cx);
+            }
+            return None;
+        }
+        let frame = self.prompt_frame.current();
+        let view = cx.weak_entity();
+        let button = Button::new(
+            "direct-agent-queue",
+            "Queue",
+            HoverHelp::tooltip("Send after the current turn finishes (Ctrl+Enter)"),
+            Role::Button,
+        )
+        .on_dark(true)
+        .tier(Tier::Neutral)
+        .compact()
+        .focus(&self.queue_focus)
+        .first_click_only(true)
+        .on_click(move |_, window, cx| {
+            let _ = view.update(cx, |view, cx| {
+                if frame
+                    .as_ref()
+                    .and_then(|shown| shown.shown_before_press(cx))
+                    == Some(&view.busy_steer())
+                    && let Some(editor) = view.composer_focus(cx)
+                {
+                    focus::focus_control(&editor, &focus::Mark::take(cx), window, cx);
+                    view.submit_as(PromptIntent::Queue, window, cx);
+                }
+            });
+        });
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(6.))
+                .px(px(PANE_PADDING))
+                .line_height(px(17.))
+                .text_size(theme::metrics::TEXT_SM)
+                .text_color(tone_color(Tone::Plain))
+                .child(button)
+                .child(
+                    HostSentence::new("direct-agent-steer-keys")
+                        .text("Enter steers · Ctrl+Enter queues")
+                        .announced(gpui::accesskit::Live::Polite),
+                ),
+        )
+    }
+
     /// A reattach can replace every transcript row. Keep the editor's own refusal
     /// beside it, separate from the host's refusal in the transcript.
     fn clear_notes(&self) -> impl Iterator<Item = gpui::Div> + use<> {
@@ -9956,21 +10264,25 @@ impl DirectAgentView {
     /// Restart can resolve any subset of them without leaving a stale count.
     fn recovery_note(&self, closed: bool) -> Option<RecoveryNote> {
         let outbox = self.outbox.borrow();
-        let entries = outbox
-            .entries
-            .iter()
-            .filter_map(|e| Some((e.returned()?, &e.payload, e.payload.place?)));
+        let entries = outbox.entries.iter().filter_map(|e| {
+            Some((
+                e.returned()?,
+                &e.payload,
+                e.payload.place?,
+                e.steer_turn.is_some(),
+            ))
+        });
         let lead = entries
             .clone()
-            .find(|(_, _, place)| *place == Place::Editor)
+            .find(|(_, _, place, _)| *place == Place::Editor)
             .or_else(|| {
                 entries
                     .clone()
-                    .find(|(_, _, place)| *place == Place::History)
+                    .find(|(_, _, place, _)| *place == Place::History)
             });
         let mut counts = Counts::default();
-        for (why, message, _) in entries {
-            if !lead.is_some_and(|(_, named, _)| std::ptr::eq(named, message)) {
+        for (why, message, _, _) in entries {
+            if !lead.is_some_and(|(_, named, _, _)| std::ptr::eq(named, message)) {
                 counts.add(why, &message.text, message.attachments.len());
             }
         }
@@ -9979,7 +10291,7 @@ impl DirectAgentView {
         // The lead's chips came back with it only if it went into the editor. All other
         // files are missing, even those on messages with no text for the history.
         let files = counts.files
-            + lead.map_or(0, |(_, message, place)| {
+            + lead.map_or(0, |(_, message, place, _)| {
                 if place == Place::Editor {
                     0
                 } else {
@@ -9989,7 +10301,7 @@ impl DirectAgentView {
         let reminder = (!closed && files > 0).then(|| {
             HostSentence::new(MISSING_FILES_ID).text(format!("Re-attach {}.", files_text(files)))
         });
-        let Some((why, message, place)) = lead else {
+        let Some((why, message, place, steer)) = lead else {
             return (counts.count > 0).then(|| RecoveryNote {
                 sentence: sentence.text(others_unsent_text(counts, closed || dock_open)),
                 quoted: false,
@@ -10000,6 +10312,9 @@ impl DirectAgentView {
             let text = match why {
                 HandedBack::Retracted if counts.count == 0 => return None,
                 HandedBack::Retracted => RETRACTED_TEXT,
+                HandedBack::Refused if steer => {
+                    "This message couldn't join the turn. It's back in the editor."
+                }
                 HandedBack::Refused => REFUSED_TEXT,
                 HandedBack::CutOff => UNSENT_TEXT,
                 HandedBack::Possible => unreachable!("possible delivery stays in history"),
@@ -10016,7 +10331,7 @@ impl DirectAgentView {
             });
         }
         let prompt = message.handed();
-        let words = before_quote(why, &prompt, counts, closed, dock_open);
+        let words = before_quote(why, steer, &prompt, counts, closed, dock_open);
         Some(RecoveryNote {
             sentence: named_prompt(sentence.text(words), &prompt),
             quoted: true,
@@ -10678,8 +10993,15 @@ impl Render for DirectAgentView {
         if self.conversation_uncovered() {
             let shown = self.stoppable_drawn(naming_unanswered);
             self.escape_frame.capture(shown, self.connection, window);
+            if self.steers() {
+                self.prompt_frame
+                    .capture(self.busy_steer(), self.connection, window);
+            } else {
+                self.prompt_frame.clear();
+            }
         } else {
             self.escape_frame.clear();
+            self.prompt_frame.clear();
         }
         self.note_conversation(window, cx);
         // Before any snapshot the pane says it is catching up, unless a notice says why it is not. A status, as the
@@ -11066,6 +11388,7 @@ impl Render for DirectAgentView {
                 crate::voice::overlay::kept_bar(
                     kept,
                     self.voice_accepts_kept(cx),
+                    self.voice_model_ready(),
                     &crate::voice::overlay::Placement::AboveComposer {
                         clock: None,
                         asking: compact_kept,
@@ -11078,12 +11401,29 @@ impl Render for DirectAgentView {
             .children(self.question_dock(window, cx))
             .children(warnings)
             .children(self.clear_notes());
+        let steering = self.steering_controls(window, cx);
+        let pending = self.next_turn_settings();
+        // Budget the compact button's line, padding and border separately
+        // from the one-line pending settings and the variable-height strip.
+        let settings_room =
+            if steering.is_some() { 23. } else { 0. } + if pending.is_some() { 17. } else { 0. };
         let prompt_area = if let Some(composer) = composer {
             prompt_area
                 .debug_selector(|| slash::ANCHOR_ID.into())
                 .relative()
                 .child(self.slash.track_anchor(window, cx))
                 .child(self.attach_strip(composer, attached, window, cx))
+                .children(steering)
+                .children(pending.map(|line| {
+                    div()
+                        .flex_none()
+                        .truncate()
+                        .px(px(PANE_PADDING))
+                        .line_height(px(17.))
+                        .text_size(theme::metrics::TEXT_SM)
+                        .text_color(tone_color(Tone::Plain))
+                        .child(line)
+                }))
                 .children(spelling)
                 .into_any_element()
         } else {
@@ -11121,7 +11461,8 @@ impl Render for DirectAgentView {
                             showing,
                         };
                         if view.still_shown(&measured) {
-                            let height = bounds.size.height - px(voice_room + spelling_room);
+                            let height =
+                                bounds.size.height - px(voice_room + spelling_room + settings_room);
                             view.fit_composer(bounds.size.width, height, window, cx);
                             cx.emit(measured);
                         }
@@ -11142,6 +11483,21 @@ impl Render for DirectAgentView {
             .when(!self.inert, |root| {
                 root.key_context(actions::DIRECT_AGENT_CONTEXT)
                     .capture_key_down(cx.listener(Self::key_down))
+                    .when(THIS_PLATFORM == Platform::Linux && self.steers(), |root| {
+                        root.capture_action(cx.listener(
+                            |view, enter: &gpui_component::input::Enter, window, cx| {
+                                if enter.secondary
+                                    && !enter.shift
+                                    && view.editor_has_focus(window, cx)
+                                {
+                                    cx.stop_propagation();
+                                    if !focus::key_held(cx) {
+                                        view.submit_as(PromptIntent::Queue, window, cx);
+                                    }
+                                }
+                            },
+                        ))
+                    })
                     // Plain Tab completes the open slash-command menu's highlighted row instead of moving focus
                     // (R-Y35VV's exception for the menu). Caught on its way down, before the root's focus step;
                     // Shift+Tab is another action and goes on untouched, so the transcript stays reachable backwards
@@ -11354,6 +11710,9 @@ mod history_exit_tests {
                     names: vec![],
                     place: Some(place),
                 },
+                PromptIntent::Default,
+                None,
+                MidTurnBehavior::Wait,
             );
             outbox.refused(id);
             if !history {

@@ -1,6 +1,6 @@
-//! Codex's opening exchange through the same agent host and journal as ACP.
+//! Codex's opening and first turn through the same agent host and journal as ACP.
 //! The only files the peer uses are in the host fixture's private directory.
-//! Paths in protocol messages are data from the golden launch, never opened.
+//! The peer never opens paths it receives in protocol messages.
 
 use super::*;
 
@@ -11,6 +11,8 @@ use super::*;
 /// For the successful opening, hold the reply inside the thread ID.
 /// Opening the FIFO for reading and writing before printing the
 /// prefix guarantees a reader is present when the test releases the reply.
+/// Accept one turn and leave it running so any replay would duplicate
+/// work that still belongs to the original host.
 const PEER: &str = r#"
 receive() {
     IFS= read -r line || exit 1
@@ -27,6 +29,8 @@ if [ "$scenario" = gateway ]; then
     exec cat >/dev/null
 fi
 reply '{"providerId":"openai","providerName":"OpenAI","required":false,"status":null,"error":null}'
+receive
+reply '{"data":[],"nextCursor":null}'
 receive
 reply '{"requirements":null}'
 receive
@@ -46,6 +50,10 @@ fi
 printf '%s' '-ae5c-7be2-b081-dc2e37731aa7","parentThreadId":null,"ephemeral":false,"modelProvider":"openai","cwd":"/home/user/project","source":"appServer","turns":[]},'
 printf '%s' '"model":"gpt-5.4","modelProvider":"openai","reasoningEffort":"high","cwd":"/home/user/project","approvalPolicy":"on-request","approvalsReviewer":"auto_review",'
 printf '"sandbox":{"type":"workspaceWrite","writableRoots":[],"networkAccess":%s,"excludeTmpdirEnvVar":false,"excludeSlashTmp":false}}}\n' "$network"
+if [ "$scenario" = adopt ]; then
+    receive
+    reply '{"turn":{"id":"first","items":[],"status":"inProgress"}}'
+fi
 exec cat >/dev/null
 "#;
 
@@ -92,6 +100,7 @@ fn check_exchange(host: &Host, info: &Info, gateway_refused: bool) {
         "initialize",
         "initialized",
         "account/gatewayOAuth/read",
+        "model/list",
         "configRequirements/read",
         "config/read",
         "thread/start",
@@ -115,10 +124,10 @@ fn check_exchange(host: &Host, info: &Info, gateway_refused: bool) {
     if gateway_refused {
         return;
     }
-    let config = &messages[4]["params"];
+    let config = &messages[5]["params"];
     assert_eq!(config["cwd"], "/home/user/project");
     assert_eq!(config["includeLayers"], true);
-    let start = &messages[5]["params"];
+    let start = &messages[6]["params"];
     assert_eq!(start["cwd"], config["cwd"]);
     assert_eq!(start["modelProvider"], "openai");
     assert_eq!(start["ephemeral"], false);
@@ -214,6 +223,134 @@ fn check_unconfirmed(handle: &DirectAgentHandle) {
             Some("019435b7-ae5c-7be2-b081-dc2e37731aa7")
         );
     });
+}
+
+/// The first accepted turn makes the root resumable. A replacement
+/// supervisor must restore both that decision and the viewer's receipt
+/// without asking the host to write the prompt a second time.
+#[tokio::test]
+async fn codex_adopts_the_first_accepted_turn_without_resending_it() {
+    let host = peer("adopt").await;
+    let handle = DirectAgentHandle::start(host.config.clone());
+    finish_codex_opening(&host, &handle).await;
+    until(&handle, "the unconfirmed thread", |s| {
+        s.link == Link::Connected && session(s) == SessionStatus::Idle
+    })
+    .await;
+    // Idle describes the agent. A viewer can attach only after the
+    // host saves the opening and the old capture has been withdrawn.
+    until_core(&handle, "the saved opening", |core| !core.opening_unsaved()).await;
+    check_unconfirmed(&handle);
+    let requests = host.dir.path().join("requests");
+    let opening = std::fs::read_to_string(&requests).unwrap();
+    let (_, _, seen, _) = handle.attach().unwrap();
+    assert_eq!(handle.status().agent_running(), Some(true));
+    handle
+        .viewer_input(seen, identified("viewer-first"))
+        .unwrap();
+    let root = "019435b7-ae5c-7be2-b081-dc2e37731aa7";
+    until(&handle, "the saved first turn", |s| {
+        s.core.as_ref().and_then(|c| c.conversation.as_deref()) == Some(root)
+    })
+    .await;
+    let saved = close_runtime(&host, &handle).await;
+    assert_eq!(saved.checkpoint_offset, saved.end);
+
+    // The peer logs just the first request after opening. The host's
+    // position also counts any extra writes that the peer discarded.
+    let raw = std::fs::read_to_string(requests).unwrap();
+    assert_eq!(saved.input_accepted, raw.len() as u64);
+    let start: serde_json::Value =
+        serde_json::from_str(raw.strip_prefix(&opening).unwrap()).unwrap();
+    assert_eq!(start["method"], "turn/start");
+    assert_eq!(start["params"]["threadId"], root);
+    assert_eq!(start["params"]["input"][0]["text"], "go");
+    assert!(start["params"]["clientUserMessageId"].is_string());
+    assert!(!raw.contains("viewer-first"));
+
+    let adopted = DirectAgentHandle::start(RuntimeConfig {
+        after_supervisor_start: true,
+        ..host.config.clone()
+    });
+    until(&adopted, "adoption of the accepted turn", |s| {
+        s.link == Link::Connected
+    })
+    .await;
+    assert_eq!(
+        adopted.status().core.unwrap().conversation.as_deref(),
+        Some(root)
+    );
+    let (snapshot, _, seen, _) = adopted.attach().unwrap();
+    let transcript = transcript_of(&snapshot);
+    let ids = transcript
+        .iter()
+        .filter_map(|event| match event {
+            DirectAgentOutput::UserPrompt { prompt_id, .. } => prompt_id.as_deref(),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(ids, ["viewer-first"]);
+    with_core(&adopted, |core| {
+        let entry = core.record.get("viewer-first").unwrap();
+        assert!(entry.saved && entry.read);
+    });
+    assert!(
+        adopted
+            .viewer_input(seen, identified("viewer-first"))
+            .is_err()
+    );
+    let after = close_runtime(&host, &adopted).await;
+    assert_eq!(after.child_pid, saved.child_pid);
+    assert_eq!(after.input_accepted, saved.input_accepted);
+}
+
+/// Admission checks the upload while it still exists. Hold the opening
+/// reply so the file disappears before dispatch. The host must receive
+/// no part of the prompt and the undelivered list must retain its path.
+#[tokio::test]
+async fn codex_rechecks_a_queued_upload_before_handoff() {
+    let host = peer("adopt").await;
+    let session = &host.config.tag.session_id;
+    crate::attachments::ensure_session_dirs(host.dir.path(), session)
+        .await
+        .unwrap();
+    let dir = crate::attachments::session_dir(host.dir.path(), session);
+    let path = dir.canonicalize().unwrap().join("notes.txt");
+    std::fs::write(&path, b"notes").unwrap();
+    let files = vec![path.to_str().unwrap().to_owned()];
+    let handle = DirectAgentHandle::start(host.config.clone());
+    until_core(&handle, "the held opening", |core| {
+        core.stdout
+            .partial
+            .ends_with(br#""thread":{"id":"019435b7"#)
+    })
+    .await;
+    let (_, _, seen, _) = handle.attach().unwrap();
+    assert_eq!(handle.status().agent_running(), Some(true));
+    let mut prompt = identified("removed");
+    let DirectAgentInput::SendPrompt { attachments, .. } = &mut prompt else {
+        unreachable!()
+    };
+    attachments.clone_from(&files);
+    handle.viewer_input(seen, prompt).unwrap();
+    with_core(&handle, |core| assert!(core.driver.queued("removed")));
+    std::fs::remove_file(path).unwrap();
+    finish_codex_opening(&host, &handle).await;
+    until_core(&handle, "the saved upload refusal", |core| {
+        core.undelivered.contains("removed") && !core.list_unsaved()
+    })
+    .await;
+    with_core(&handle, |core| {
+        let [loss] = core.undelivered.0.as_slice() else {
+            panic!("expected one undelivered prompt");
+        };
+        assert!(!loss.uncertain);
+        assert_eq!(loss.text.as_deref(), Some("go"));
+        assert_eq!(loss.attachments, files);
+    });
+    check_unconfirmed(&handle);
+    let info = close_runtime(&host, &handle).await;
+    check_exchange(&host, &info, false);
 }
 
 /// A gateway that needs sign-in ends setup before any authenticated RPC.

@@ -22,6 +22,13 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   would go on refusing a Delete the user had confirmed. The flag is separate from `DeleteGuard`, which Replace and agent
   approvals share and which must never force. Source is the `durable-launch-records-and-force-delete` plan.
 
+- 2026-12-27 (R-MG4R6, R-6A50T, R-77XBE, R-7KWMV, R-MQ6EB, R-BHMV9): the `direct-agent-codex` plan distinguishes a
+  prompt for the current turn from one explicitly queued for the next. An older peer could ignore the target and send a
+  stale steer as a new prompt, or lose a refusal after the supervisor wrote the prompt. The two sides also have to agree
+  on the extra bytes in the held prompt. These changes joined protocol 127 before it shipped. Session metadata
+  distinguishes confirmed and pending values and reports audio support. Codex (Farhelm) checks attachment provenance
+  because the agent can read a local media file named by the prompt.
+
 - 2026-12-26 (R-ATZEG, R-PEVNX, R-GHG95): an older peer can ignore a tab's number because Close and attach still name
   the tab by id. The protocol version stays the same. Source is the `shell-tab-numbers-guard-and-wording` plan.
 

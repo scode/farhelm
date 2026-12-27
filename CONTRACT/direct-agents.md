@@ -94,22 +94,22 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   a connected session go straight to the host's single prompt queue, except while `/clear` opens a conversation. Then
   the app holds them for that conversation or gives them back (closing the app loses them). The host's queue survives
   session switches, app restarts, disconnects and supervisor restarts. The host sends them in order once the agent is
-  ready or the turn ends, except that an agent that takes a prompt mid-turn (its harness part says which) gets each one
-  typed while ready and working at once, in order, ending its open turn there (exception in detail). From a focused
-  permission answer Escape only returns to the draft (R-N40W8). Otherwise Escape takes back the newest queued prompt
-  shown (into the editor, or, if the editor holds anything, its text, if any, into the prompt history). A newer prompt
-  of the user's own still on its way comes first. Escape takes it back if waiting and stops its turn if running. Skip
-  prompts already asked for on this attachment. With none, Escape stops the agent, whatever the editor holds and also
-  while a form waits, one action per fresh press (`Ctrl+C` and edge cases in detail). A stop or take-back interrupted by
-  a reconnect leaves a note if the refreshed session doesn't show that it worked. The note stays until the user acts or
-  the session shows otherwise. Nothing is retried (exceptions in R-A70GF). The built-in `/clear` never touches waiting
-  prompts (R-QHC43). These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
-  While a form waits (R-YC4WY), Enter keeps the draft and says why, Escape puts an open form away before it does
-  anything else, and Ctrl+C doesn't stop the turn. Restart starts with an empty queue. The host warns about each prompt
-  the agent did not get or may not have got and keeps its text for Up, even across Restart, until a new conversation
-  opens or the oldest entries give way with a warning (128 prompts, 1 MiB encoded, exceptions in detail). After a host
-  reboot the app keeps the last queue it saw in memory for copying, with delivery marked unknown when the host cannot
-  settle it.
+  ready or the turn ends, with two exceptions. Antigravity (Farhelm) takes a message at once and ends its open turn
+  (R-7SXR6). In Codex (Farhelm) Enter steers the open turn and Queue or Ctrl+Enter waits for a new one (R-H7VBZ). A
+  message for the open turn comes back if that turn ends before it goes out. From a focused permission answer Escape
+  only returns to the draft (R-N40W8). Otherwise Escape takes back the newest queued prompt shown (into the editor, or,
+  if the editor holds anything, its text, if any, into the prompt history). A newer prompt of the user's own still on
+  its way comes first. Escape takes it back if waiting and stops its turn if running. Skip prompts already asked for on
+  this attachment. With none, Escape stops the agent, whatever the editor holds and also while a form waits, one action
+  per fresh press (`Ctrl+C` and edge cases in detail). A stop or take-back interrupted by a reconnect leaves a note if
+  the refreshed session doesn't show that it worked. The note stays until the user acts or the session shows otherwise.
+  Nothing is retried (exceptions in R-A70GF). The built-in `/clear` never touches waiting prompts (R-QHC43). These key
+  actions apply only to presses and repeats that dictation has not consumed under R-6VHWT. While a form waits (R-YC4WY),
+  Enter keeps the draft and says why, Escape puts an open form away before it does anything else, and Ctrl+C doesn't
+  stop the turn. Restart starts with an empty queue. The host warns about each prompt the agent did not get or may not
+  have got and keeps its text for Up, even across Restart, until a new conversation opens or the oldest entries give way
+  with a warning (128 prompts, 1 MiB encoded, exceptions in detail). After a host reboot the app keeps the last queue it
+  saw in memory for copying, with delivery marked unknown when the host cannot settle it.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to hover disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the terminals'
   web link choice. A shortened path or differing label only toggles the full line (the drawer for a tool title). Name
@@ -164,7 +164,7 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   R-A70GF). The app can ask for a clear after Escape targeted a message on its way (the host still checks). If a
   reconnect leaves delivery uncertain, say so and keep the text under Up (R-A70GF). The prompt strip shows a pill naming
   a pick when the menu isn't drawn. Its Model, Effort and Permissions are what the agent reports, never what the launch
-  asked for (detail).
+  asked for (detail). Show pending next-turn choices separately in Codex (Farhelm).
 - R-3VV6W: While connected, ready and still open, Antigravity (Farhelm) shows the last available context reading for
   this run, conversation and model on the prompt strip, even when idle or waiting for an answer (resets and size limits
   in detail). Use spare space only, dropping the eight segments before the percentage (rounding in detail). Use dim fill
@@ -710,9 +710,14 @@ session and run in memory. After a host reboot show the count and copyable text 
 delivery unknown wherever the host cannot settle it. Tell the user to copy before restarting or replacing the session.
 Never resend from this copy. A message with only files counts in the warnings but has no text to recall.
 
-Which agents take a prompt mid-turn, and when such a prompt still waits, is their harness part's to say (Antigravity
-(Farhelm), R-7SXR6). A prompt waits while the agent starts and while a question is waiting, whatever its harness part
-says.
+A prompt waits while the agent starts and while a question is waiting. Otherwise a message sent during a turn waits for
+that turn to end unless the agent can take it now. Antigravity (Farhelm) ends its open turn at that point (R-7SXR6). In
+Codex (Farhelm), a message for the running turn can pass queued starts. It joins that turn or comes back, even if it had
+to wait (R-H7VBZ). Within each destination the host keeps arrival order.
+
+When the agent's protocol rejects a message, or the turn it was waiting to join ends first, return the message to the
+app that sent it as a refusal by ID (R-A70GF). If that attachment is gone, keep it as undelivered for Up instead, even
+if another viewer has taken over. Losing the answer alone leaves delivery uncertain.
 
 With focus on a permission answer, Escape returns to the draft and does nothing else (R-N40W8). The following rules
 describe Escape in the editor.
@@ -727,12 +732,12 @@ the agent, the press does nothing and never cancels the turn. A prompt the host 
 
 Escape names the user's newest prompt still on its way and takes it back if it waits by then. In an empty editor Ctrl+C
 names the prompt on its way to the agent first, ahead of one expected to wait behind it. Either key stops the turn of
-the prompt it names if it runs. Ctrl+C leaves a waiting prompt alone and stops the turn shown if it is still open. A
-second press while the same prompt still shows as on its way goes on to what else is shown. With no prompt to take back,
-Escape stops the turn shown, never a later one. With no turn it refuses the permission request shown, or gives up on a
-setting change or a `/clear` that the app shows as unanswered. The draft stays as it is throughout. Holding `Esc` or
-Ctrl+C in the editor acts once: each prompt taken back, draft cleared or turn cancelled needs a press of its own, while
-copying and typing keep their repeats.
+the prompt it names if it runs, including the turn an accepted steer joined. Ctrl+C leaves a waiting prompt alone and
+stops the turn shown if it is still open. A second press while the same prompt still shows as on its way goes on to what
+else is shown. With no prompt to take back, Escape stops the turn shown, never a later one. With no turn it refuses the
+permission request shown, or gives up on a setting change or a `/clear` that the app shows as unanswered. The draft
+stays as it is throughout. Holding `Esc` or Ctrl+C in the editor acts once: each prompt taken back, draft cleared or
+turn cancelled needs a press of its own, while copying and typing keep their repeats.
 
 The built-in `/clear` leaves the queue alone (R-QHC43). While it waits for a new conversation, the app holds the user's
 messages, shown as `sending…`. Escape can take them back here too. They go to the new conversation in order or come
@@ -756,6 +761,9 @@ stays until the user acts in the chat again or the session shows otherwise (R-A7
 cut off by a reconnect never turns into a stop.
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_survives_leaving_the_session,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::queue_is_a_busy_turn_action,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::a_stop_follows_a_steer_past_a_later_send,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_saved_steer_can_come_back_beside_a_newer_draft,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::tab_to_answers_enables_shortcuts_and_escape_returns_to_chat,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_follows_reconnect_and_an_empty_update,
 test:crates/farhelm/tests/e2e/direct_agents.rs::taking_back_and_stopping_clears_the_way_for_a_clear,
@@ -1054,9 +1062,9 @@ message's fate unknown, the app says so and keeps its text under Up (R-A70GF).
 
 When a reconnect cuts off a `/clear` or a setting change before its outcome is known, and the refreshed session shows it
 neither done nor pending, a note outside the transcript says that it may not have gone through, or gives the refusal
-that arrived. A setting change sent during a turn isn't shown as pending until that turn ends, so its note can appear
-while the change still waits. The note goes once the change shows as made or pending, or when the user acts in the chat
-again (R-A70GF).
+that arrived. Except for explicit next-turn choices (R-H7VBZ), a setting change sent during a turn isn't shown as
+pending until that turn ends, so its note can appear while the change still waits. The note goes once the change shows
+as made or pending, or when the user acts in the chat again (R-A70GF).
 
 An agent command whose name holds a space, a control character or an invisible or direction-changing character isn't
 listed. It can still be typed, as far as its characters can be (accepted gap).
@@ -1077,6 +1085,10 @@ naming the command and whose it is. The strip shows the settings the agent repor
 launch asked for never stands in for it, and the permissions are never inferred from the session's shield. The agent's
 mode counts as **Permissions** only where its modes are about permissions. A harness whose modes mean something else has
 to say what they are through its adapter. The strip only shows. Nothing on it is a button or a Tab stop.
+
+In Codex (Farhelm), show pending choices separately under the editor. Keep the menu's current marks on the reported
+settings. A choice for the next turn counts as accepted for persistence below only once Codex confirms it (R-H7VBZ).
+Queue never runs a built-in command.
 
 On one row each label stands before its value. In a pane 430 px wide or less, or where the settings don't fit on one
 row, each label goes above its value, in the same order. A label is never cut, since `Default` alone doesn't say which
@@ -1103,6 +1115,7 @@ prompt that comes back stays a message until its first word is edited (R-51AQN).
 
 enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::taking_back_and_stopping_clears_the_way_for_a_clear,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::commands_are_checked_against_the_new_session,
+test:crates/farhelm-supervisor/src/direct_agent/codex/settings.rs::only_a_confirmed_switch_replaces_the_saved_pair,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::a_change_during_a_turn_can_still_be_pending,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::refusal_text_survives_the_rebuilt_transcript,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::starting_another_turn_does_not_answer_a_setting,

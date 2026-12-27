@@ -10,6 +10,7 @@
 mod input;
 mod policy;
 mod rpc;
+mod settings;
 
 use farhelm_proto::{
     conversation::validate_named_conversation,
@@ -45,9 +46,12 @@ const RPC_MS: u64 = 60 * 1000;
 enum Call {
     Initialize,
     Gateway,
+    Models,
     Requirements,
     Config,
     Start,
+    TurnStart,
+    Steer,
     Interrupt,
 }
 
@@ -56,9 +60,12 @@ impl Call {
         match self {
             Self::Initialize => "initialize",
             Self::Gateway => "account/gatewayOAuth/read",
+            Self::Models => "model/list",
             Self::Requirements => "configRequirements/read",
             Self::Config => "config/read",
             Self::Start => "thread/start",
+            Self::TurnStart => "turn/start",
+            Self::Steer => "turn/steer",
             Self::Interrupt => "turn/interrupt",
         }
     }
@@ -66,6 +73,7 @@ impl Call {
     fn kind(&self) -> OutboundKind {
         match self {
             Self::Interrupt => OutboundKind::Cancel,
+            Self::TurnStart | Self::Steer => OutboundKind::Prompt,
             _ => OutboundKind::Protocol,
         }
     }
@@ -79,6 +87,18 @@ struct Pending {
     id: u64,
     call: Call,
     deadline_ms: u64,
+}
+
+/// A turn notification alone cannot distinguish a user turn from a
+/// goal turn. Remember which turns have already finished or
+/// received a containment interrupt. These are the same two slots the
+/// live driver uses while a start is pending.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FailedStart {
+    rpc: u64,
+    candidate: Option<String>,
+    successor: Option<String>,
 }
 
 /// Frozen driver state. Retain the selected provider's identity for
@@ -99,8 +119,17 @@ pub(super) struct CodexDriver {
     yolo: bool,
     initial_id: Option<String>,
     /// Only the root's turn can be the target of a containment interrupt.
+    /// A viewer's Stop also needs proof that a pending start got this ID.
     active_turn: Option<String>,
+    /// The prompt has already settled. The only work left for this
+    /// RPC is to identify a turn that may need interrupting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failed_start: Option<FailedStart>,
+    #[serde(default)]
     input: input::Input,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "settings::Settings::is_default")]
+    settings: settings::Settings,
     /// A settings report can beat thread/start. Until its reply identifies
     /// the root, keep only failed checks and the unrestricted bit by thread.
     /// A later, safer report cannot undo an earlier loss of containment.
@@ -149,7 +178,9 @@ impl CodexDriver {
             yolo: false,
             initial_id: None,
             active_turn: None,
+            failed_start: None,
             input: input::Input::default(),
+            settings: settings::Settings::default(),
             early_failures: Default::default(),
             warned: false,
         }
@@ -158,14 +189,27 @@ impl CodexDriver {
     /// Refuse ambiguous reply ownership and phases that could skip the
     /// gateway check. A ready stream is never initialized a second time.
     pub(super) fn restore(saved: Value) -> Result<Self, String> {
-        let state: Self =
+        let mut state: Self =
             serde_json::from_value(saved).map_err(|_| "invalid Codex driver state")?;
         if state.next_id == 0
+            || state.failed_start.as_ref().is_some_and(|start| {
+                state.failed.is_none()
+                    || state.root.is_none()
+                    || start.rpc == 0
+                    || start.rpc >= state.next_id
+                    || start
+                        .candidate
+                        .as_deref()
+                        .is_some_and(|id| !fits_stream_id(id))
+                    || start
+                        .successor
+                        .as_deref()
+                        .is_some_and(|id| !fits_stream_id(id))
+            })
             || state.early_failures.len() > MAX_PENDING
             || state.early_failures.keys().any(|id| !fits_stream_id(id))
             || (!state.early_failures.is_empty()
                 && !state.pending.iter().any(|p| p.call == Call::Start))
-            || !state.input.empty()
             || state.next_id > i64::MAX as u64
             || state.pending.len() > MAX_PENDING
             || state.pending.iter().enumerate().any(|(i, p)| {
@@ -203,15 +247,30 @@ impl CodexDriver {
             DriverPhase::Starting => match state.pending.as_slice() {
                 [p] if p.id + 1 == state.next_id => match p.call {
                     Call::Initialize | Call::Gateway => state.provider.is_empty(),
-                    Call::Requirements | Call::Config | Call::Start => !state.provider.is_empty(),
-                    Call::Interrupt => false,
+                    Call::Models | Call::Requirements | Call::Config | Call::Start => {
+                        !state.provider.is_empty()
+                    }
+                    Call::TurnStart | Call::Steer | Call::Interrupt => false,
                 },
                 _ => false,
             },
-            DriverPhase::Ready => !state.provider.is_empty() && state.pending.is_empty(),
+            DriverPhase::Ready => {
+                !state.provider.is_empty()
+                    && state
+                        .pending
+                        .iter()
+                        .all(|p| matches!(p.call, Call::Interrupt | Call::Steer | Call::TurnStart))
+            }
         };
         if !valid {
             return Err("inconsistent Codex checkpoint phase".into());
+        }
+        state.settings.validate()?;
+        state.input.queue.restore()?;
+        if state.active_turn.is_some() && state.input.active().is_none() {
+            // A checkpoint from before local turn numbering can still
+            // name running work. Keep it stoppable with an unknown age.
+            state.input.restore_unnumbered()?;
         }
         Ok(state)
     }
@@ -261,6 +320,75 @@ impl CodexDriver {
         Ok(())
     }
 
+    /// Nothing depends on this answer. In particular an interrupt timeout
+    /// mustn't issue another request or change the original failure.
+    fn containment_interrupt(&mut self, root: &str, turn: &str, out: &mut Effects) {
+        let _ = self.request(
+            Call::Interrupt,
+            json!({"threadId":root,"turnId":turn}),
+            0,
+            out,
+        );
+        self.pending.clear();
+    }
+
+    /// The RPC may have left the pending table through timeout or an
+    /// ambiguous error. Neither proves the start didn't reach Codex.
+    fn remember_start(&mut self, rpc: u64) {
+        self.failed_start = Some(FailedStart {
+            rpc,
+            candidate: self.active_turn.clone(),
+            successor: self.input.successor_id().map(str::to_owned),
+        });
+    }
+
+    /// A root notification can beat the reply, but it can also be a
+    /// goal turn. Interrupt it once and still honor a matching reply
+    /// that identifies different work. No ordinary input resumes.
+    fn late_start(&mut self, message: rpc::Message<'_>, out: &mut Effects) {
+        let (Some(start), Some(root)) = (&mut self.failed_start, self.root.as_deref()) else {
+            return;
+        };
+        let (turn, answered, finished) = match message {
+            rpc::Message::Reply(id, result) if id == start.rpc => match result {
+                Ok(reply) => (&reply["turn"]["id"], true, false),
+                Err(error) if input::refused(error) => {
+                    self.failed_start = None;
+                    return;
+                }
+                Err(_) => return,
+            },
+            rpc::Message::Notification(method @ ("turn/started" | "turn/completed"), params)
+                if params["threadId"].as_str() == Some(root) =>
+            {
+                (&params["turn"]["id"], false, method == "turn/completed")
+            }
+            _ => return,
+        };
+        let Some(id) = turn.as_str().filter(|id| fits_stream_id(id)) else {
+            return;
+        };
+        let known =
+            start.candidate.as_deref() == Some(id) || start.successor.as_deref() == Some(id);
+        if answered {
+            self.failed_start = None;
+        } else if known {
+            return;
+        } else if start.candidate.is_none() {
+            start.candidate = Some(id.to_owned());
+        } else if start.successor.is_none() {
+            // Bound unsolicited observations even if the reply never
+            // comes. Only the exact RPC can settle the start.
+            start.successor = Some(id.to_owned());
+        } else {
+            return;
+        }
+        if !known && !finished {
+            let root = root.to_owned();
+            self.containment_interrupt(&root, id, out);
+        }
+    }
+
     /// A containment failure is terminal even when interruption succeeds.
     /// The process and work it launched can outlive this protocol session.
     fn fail(&mut self, why: String, out: &mut Effects) {
@@ -269,18 +397,18 @@ impl CodexDriver {
         }
         out.withdraw_unsent = true;
         self.early_failures.clear();
+        if let Some(start) = self.pending.iter().find(|p| p.call == Call::TurnStart) {
+            self.remember_start(start.id);
+        }
         self.pending.clear();
+        let active = self
+            .input
+            .containment_turn(self.active_turn.as_deref())
+            .map(str::to_owned);
+        self.active_turn = None;
         let detail = if let Some(root) = self.root.clone() {
-            if let Some(turn) = self.active_turn.take() {
-                // This is the last request on the stream. Nothing depends
-                // on the answer, and a timeout mustn't trigger another one.
-                let _ = self.request(
-                    Call::Interrupt,
-                    json!({"threadId":root,"turnId":turn}),
-                    0,
-                    out,
-                );
-                self.pending.clear();
+            if let Some(turn) = active {
+                self.containment_interrupt(&root, &turn, out);
             }
             let actions = if self.confirmed {
                 "Stop, Restart or Replace"
@@ -296,6 +424,7 @@ impl CodexDriver {
         let detail = clamp_text(&detail, MAX_DETAIL);
         out.notice(NoticeKind::Error, detail.clone());
         self.failed = Some(detail);
+        self.end_input(out);
     }
 
     /// Advance only on a matching result. The gateway read gates *all*
@@ -308,7 +437,34 @@ impl CodexDriver {
         plan: &LaunchPlan,
         now_ms: u64,
         out: &mut Effects,
+        end_offset: u64,
     ) -> Result<(), String> {
+        match call {
+            Call::TurnStart | Call::Steer => return self.input_reply(call, result, now_ms, out),
+            Call::Interrupt => {
+                if result.is_err() {
+                    self.interrupt_failed(out, "Codex did not accept the stop request. You can ask to stop the turn again.");
+                }
+                return Ok(());
+            }
+            Call::Models => {
+                match result {
+                    Ok(page) => {
+                        if self.settings.page(page, out) {
+                            return self.request(
+                                Call::Models,
+                                self.settings.list(&self.provider),
+                                now_ms,
+                                out,
+                            );
+                        }
+                    }
+                    Err(_) => self.settings.list_failed(out),
+                }
+                return self.request(Call::Requirements, Value::Null, now_ms, out);
+            }
+            _ => {}
+        }
         // A missing instruction value omits that override. A failed
         // config/read also loses the provider check, so it stops setup.
         let result = result.map_err(|error| rpc::failure(call.method(), error))?;
@@ -327,7 +483,12 @@ impl CodexDriver {
             }
             Call::Gateway => {
                 self.provider = policy::gateway(result)?.to_owned();
-                self.request(Call::Requirements, Value::Null, now_ms, out)
+                self.request(
+                    Call::Models,
+                    self.settings.list(&self.provider),
+                    now_ms,
+                    out,
+                )
             }
             Call::Requirements => {
                 policy::requirements(result, plan)?;
@@ -341,6 +502,7 @@ impl CodexDriver {
             Call::Config => {
                 let mut params = json!({"cwd":plan.cwd,"ephemeral":false});
                 policy::configure(result, plan, &mut params, &self.provider)?;
+                self.settings.opening(plan, &mut params);
                 if let Some(instructions) = policy::instructions(result, plan) {
                     params["developerInstructions"] = Value::String(instructions);
                 }
@@ -355,9 +517,12 @@ impl CodexDriver {
                 }
                 policy::opened(result, plan, &self.provider)?;
                 self.root = Some(root.to_owned());
-                Ok(())
+                self.settings.opened(plan, result, end_offset, out);
+                self.opened_input(plan, now_ms, out)
             }
-            Call::Interrupt => Ok(()),
+            Call::Models | Call::Interrupt | Call::TurnStart | Call::Steer => {
+                unreachable!("handled above")
+            }
         }
     }
 
@@ -369,6 +534,8 @@ impl CodexDriver {
         params: &Value,
         plan: &LaunchPlan,
         out: &mut Effects,
+        now_ms: u64,
+        end_offset: u64,
     ) -> Result<(), String> {
         let Some(root) = self.root.as_deref() else {
             if method == "thread/settings/updated"
@@ -403,19 +570,15 @@ impl CodexDriver {
                 let settings = &params["threadSettings"];
                 self.yolo |= plan.guarded && policy::unrestricted(&settings["sandboxPolicy"]);
                 policy::updated(settings, plan, &self.provider)?;
+                self.settings
+                    .updated(settings, end_offset, self.input.active().is_some(), out);
             }
-            "turn/started" => {
-                let turn = params["turn"]["id"]
-                    .as_str()
-                    .filter(|s| fits_stream_id(s))
-                    .ok_or("Codex did not identify its running turn.")?;
-                self.active_turn = Some(turn.to_owned());
+            "turn/started" => self.turn_started(params, out)?,
+            "turn/completed" => self.turn_completed(params, now_ms, out)?,
+            "item/started" | "item/completed" if params["item"]["type"] == "userMessage" => {
+                self.user_message(params, now_ms, out)?;
             }
-            "turn/completed" => {
-                if self.active_turn.as_deref() == params["turn"]["id"].as_str() {
-                    self.active_turn = None;
-                }
-            }
+            "model/rerouted" => self.reroute_turn(params, out),
             "thread/status/changed" | "thread/tokenUsage/updated" | "thread/name/updated" => {}
             _ if !self.warned => {
                 self.warned = true;
@@ -450,11 +613,6 @@ impl DirectAgentDriver for CodexDriver {
         }
         if plan.conversation.is_some() {
             self.fail("Codex cannot resume this conversation.".into(), out);
-        } else if plan.model.is_some() || plan.effort.is_some() {
-            self.fail(
-                "This driver cannot apply a model or effort choice yet.".into(),
-                out,
-            );
         } else if let Err(reason) = self.request(
             Call::Initialize,
             initialize_params(),
@@ -466,11 +624,30 @@ impl DirectAgentDriver for CodexDriver {
     }
 
     fn next_deadline_ms(&self) -> Option<u64> {
-        self.pending.iter().map(|p| p.deadline_ms).min()
+        self.pending
+            .iter()
+            .map(|p| p.deadline_ms)
+            .chain(self.input.retry_ms)
+            .min()
     }
 
     fn on_deadline(&mut self, now_ms: u64, out: &mut Effects) {
-        if let Some(p) = self.pending.iter().find(|p| p.deadline_ms <= now_ms) {
+        if let Some(index) = self.pending.iter().position(|p| p.deadline_ms <= now_ms) {
+            let p = self.pending.remove(index);
+            if p.call == Call::Models {
+                self.settings.list_failed(out);
+                if let Err(reason) = self.request(Call::Requirements, Value::Null, now_ms, out) {
+                    self.fail(reason, out);
+                }
+                return;
+            }
+            if p.call == Call::Interrupt {
+                self.interrupt_failed(out, "Codex did not confirm the stop request. If work continues, you can ask to stop the turn again.");
+                return;
+            }
+            if p.call == Call::TurnStart {
+                self.remember_start(p.id);
+            }
             self.fail(
                 format!(
                     "Farhelm timed out waiting for Codex to answer {}. The request may have taken effect.",
@@ -478,6 +655,8 @@ impl DirectAgentDriver for CodexDriver {
                 ),
                 out,
             );
+        } else if self.input.retry_ms.is_some_and(|at| at <= now_ms) {
+            self.release(now_ms, out);
         }
     }
 
@@ -488,7 +667,7 @@ impl DirectAgentDriver for CodexDriver {
         plan: &LaunchPlan,
         now_ms: u64,
         out: &mut Effects,
-        _end_offset: u64,
+        end_offset: u64,
     ) {
         let value = rpc::decode(line).ok();
         let Some(message) = value.as_ref().and_then(rpc::classify) else {
@@ -507,10 +686,10 @@ impl DirectAgentDriver for CodexDriver {
             rpc::Message::Request(id, method, params) => {
                 return self.server_request(id, method, params, out);
             }
-            _ if self.failed.is_some() => return,
+            _ if self.failed.is_some() => return self.late_start(message, out),
             rpc::Message::UnmatchedReply => return,
             rpc::Message::Notification(method, params) => {
-                self.notification(method, params, plan, out)
+                self.notification(method, params, plan, out, now_ms, end_offset)
             }
             rpc::Message::Reply(id, result) => {
                 // A late or repeated reply settles nothing. In particular
@@ -519,7 +698,13 @@ impl DirectAgentDriver for CodexDriver {
                     return;
                 };
                 let pending = self.pending.remove(index);
-                self.reply(pending.call, result, plan, now_ms, out)
+                let reply = self.reply(pending.call, result, plan, now_ms, out, end_offset);
+                // A failure after acceptance (e.g. sending a deferred
+                // Stop) no longer has an outstanding start.
+                if reply.is_err() && pending.call == Call::TurnStart && self.input.starting() {
+                    self.remember_start(id);
+                }
+                reply
             }
         };
         if let Err(reason) = result {
@@ -531,13 +716,38 @@ impl DirectAgentDriver for CodexDriver {
         &mut self,
         input: DirectAgentInput,
         _plan: &LaunchPlan,
-        _now_ms: u64,
-        _out: &mut Effects,
+        now_ms: u64,
+        out: &mut Effects,
     ) -> Result<(), String> {
-        if matches!(input, DirectAgentInput::Stop { .. }) {
-            return Ok(());
+        match input {
+            DirectAgentInput::SendPrompt {
+                text,
+                attachments,
+                recordings,
+                prompt_id,
+                intent,
+                steer_turn,
+            } => self.submit(
+                super::prompts::QueuedPrompt {
+                    text,
+                    attachments,
+                    recordings: recordings.into_iter().map(Into::into).collect(),
+                    prompt_id: Some(prompt_id),
+                    intent: intent.into(),
+                    steer_turn,
+                },
+                now_ms,
+                out,
+            ),
+            DirectAgentInput::Stop { target } => self.stop_input(target, now_ms, out),
+            DirectAgentInput::SetConfigOption { option_id, value }
+                if self.phase() == DriverPhase::Ready =>
+            {
+                self.settings
+                    .select(&option_id, &value, self.input.active().is_some(), out)
+            }
+            _ => Err("Codex is not accepting that input.".into()),
         }
-        Err("Codex is not accepting input.".into())
     }
 
     /// Lost output can hide a policy change even if every request is
@@ -568,8 +778,9 @@ impl DirectAgentDriver for CodexDriver {
         self.on_gap(unsent, plan, now_ms, out);
     }
 
-    fn on_end(&mut self, _why: SessionEnd, _now_ms: u64, _out: &mut Effects) {
+    fn on_end(&mut self, _why: SessionEnd, _now_ms: u64, out: &mut Effects) {
         self.early_failures.clear();
+        self.failed_start = None;
         if matches!(
             self.phase(),
             DriverPhase::NotStarted | DriverPhase::Starting
@@ -579,11 +790,30 @@ impl DirectAgentDriver for CodexDriver {
         }
         self.active_turn = None;
         self.pending.clear();
+        self.end_input(out);
     }
 
     // The runtime gives a broken stdin five seconds to turn into a
     // normal exit. A lost setup message cannot be retried independently.
-    fn on_undelivered(&mut self, _kind: OutboundKind, _out: &mut Effects) {}
+    fn on_undelivered(&mut self, kind: OutboundKind, out: &mut Effects) {
+        if kind == OutboundKind::Prompt {
+            self.input_lost(None, out);
+        }
+    }
+
+    fn on_prompt_lost(&mut self, id: &str, now_ms: u64, out: &mut Effects) {
+        if self.input_pending(id).is_some() {
+            self.input_lost(Some(now_ms), out);
+        }
+    }
+
+    fn pending_prompt(&self, id: &str) -> Option<QueuedPrompt> {
+        self.input_pending(id)
+    }
+
+    fn prompt_turn(&self, id: &str) -> Option<u64> {
+        self.input_turn(id)
+    }
 
     fn prompt_ledger(&self) -> String {
         format!("{:016x}", self.run_tag)
@@ -591,8 +821,12 @@ impl DirectAgentDriver for CodexDriver {
     fn set_initial_id(&mut self, id: String) {
         self.initial_id = Some(id);
     }
+    // Only a matching RPC result or a start's exact client ID proves
+    // receipt. This driver never infers it from later output activity.
     fn on_prompt_written(&mut self, _id: &str, _ignore_through: Option<u64>) {}
     fn on_replay_start(&mut self, _end: u64) {}
+    // Keep the submission until on_undelivered or on_prompt_lost can
+    // retire the turn and return any held steers in the same step.
     fn forget_prompt(&mut self, _id: &str) {}
 
     fn restore_prompts(&mut self, restored: &mut Restored) -> Result<(), String> {
@@ -612,8 +846,10 @@ impl DirectAgentDriver for CodexDriver {
             {
                 return Err("Codex launch prompt is missing from the record".into());
             }
+            self.initial_id = Some(initial.clone());
+            return self.restore_input(restored, Some(&initial));
         }
-        Ok(())
+        self.restore_input(restored, None)
     }
 
     /// Initialization sends a small notification and the gateway read.
@@ -648,7 +884,7 @@ impl DirectAgentDriver for CodexDriver {
     }
     fn open_work(&self) -> OpenWork {
         OpenWork {
-            turn: None,
+            turn: self.input.active().map(|t| t.turn),
             waiting: 0,
         }
     }
@@ -656,10 +892,10 @@ impl DirectAgentDriver for CodexDriver {
         None
     }
     fn queued_prompts(&self) -> Vec<QueuedPrompt> {
-        Vec::new()
+        self.input.queue.listing()
     }
-    fn queued(&self, _prompt_id: &str) -> bool {
-        false
+    fn queued(&self, prompt_id: &str) -> bool {
+        self.input.queue.contains(prompt_id)
     }
 
     fn unconfirmed_conversation(&self) -> Option<&str> {
@@ -669,10 +905,10 @@ impl DirectAgentDriver for CodexDriver {
     fn view(&self) -> DriverView {
         DriverView {
             phase: self.phase(),
-            turn: None,
+            turn: self.input.active(),
             pending_permissions: Vec::new(),
             pending_questions: Vec::new(),
-            meta: Default::default(),
+            meta: self.settings.meta(self.input.active().is_some()),
             plan: Vec::new(),
             yolo_latched: self.yolo,
             conversation: self.root.clone().filter(|_| self.confirmed),
@@ -687,13 +923,13 @@ impl DirectAgentDriver for CodexDriver {
     }
 
     fn settled_config_overrides(&self) -> Option<DirectConfigOverrides> {
-        None
+        self.settings.settled()
     }
     fn prior_choices(&self) -> Option<DirectConfigOverrides> {
-        None
+        self.settings.settled()
     }
     fn config_accepted_at(&self) -> u64 {
-        0
+        self.settings.latest_position()
     }
 
     fn save(&self) -> Value {

@@ -115,7 +115,7 @@ pub const DIRECT_AGENT_MAX_UNDELIVERED: usize = 128;
 /// Measure the whole list as JSON, including escaped text and attachment paths.
 pub const DIRECT_AGENT_MAX_UNDELIVERED_BYTES: usize = 1024 * 1024;
 
-/// The most bytes the prompts the supervisor holds take together, each measured by [`queued_prompt_bytes`].
+/// The most bytes the prompts the supervisor holds take together, each measured by [`queued_prompt_bytes_with_intent`].
 ///
 /// Every viewer's catch-up snapshot lists them whole so it can take any one back (R-6A50T).
 /// An eighth of the stream's output bound leaves room for the pending
@@ -123,7 +123,8 @@ pub const DIRECT_AGENT_MAX_UNDELIVERED_BYTES: usize = 1024 * 1024;
 /// The wire reports each slot's cost because an older checkpoint can hold a different ID or none at all.
 pub const DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES: usize = 128 * 1024;
 
-/// Count the checkpoint entry's JSON bytes against [`DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`].
+/// Count an ordinary prompt's checkpoint bytes against [`DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`].
+/// For an explicit Queue or a steer use [`queued_prompt_bytes_with_intent`].
 /// An empty attachment list is written. An empty recording list is omitted, and so is an absent prompt ID.
 ///
 /// The viewer checks this before clearing the draft. It must agree with the supervisor to the byte,
@@ -135,6 +136,26 @@ pub fn queued_prompt_bytes(
     recordings: &[PromptRecording],
     prompt_id: Option<&str>,
 ) -> usize {
+    queued_prompt_bytes_with_intent(
+        text,
+        attachments,
+        recordings,
+        prompt_id,
+        PromptIntent::Default,
+        None,
+    )
+}
+
+/// The checkpoint includes a held steer's turn or an explicit Queue choice. Count those
+/// fields too so the composer and supervisor agree even at the last byte of queue space.
+pub fn queued_prompt_bytes_with_intent(
+    text: &str,
+    attachments: &[String],
+    recordings: &[PromptRecording],
+    prompt_id: Option<&str>,
+    intent: PromptIntent,
+    steer_turn: Option<u64>,
+) -> usize {
     /// The measured shape. Field order matters for nothing but readability; JSON length does not depend on it.
     #[derive(Serialize)]
     struct Measured<'a> {
@@ -144,12 +165,18 @@ pub fn queued_prompt_bytes(
         recordings: &'a [PromptRecording],
         #[serde(skip_serializing_if = "Option::is_none")]
         prompt_id: Option<&'a str>,
+        #[serde(skip_serializing_if = "PromptIntent::is_default")]
+        intent: PromptIntent,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        steer_turn: Option<u64>,
     }
     serde_json::to_vec(&Measured {
         text,
         attachments,
         recordings,
         prompt_id,
+        intent,
+        steer_turn,
     })
     .map_or(usize::MAX, |bytes| bytes.len())
 }
@@ -311,9 +338,9 @@ pub enum DirectAgentOutput {
         prompt_ids: Vec<String>,
         accepted: u64,
     },
-    /// A prompt as sent to the agent, including a launch's initial prompt. The supervisor echoes the prompt when
-    /// it goes to the agent, immediately followed by its `TurnStarted`. A load can also replay past prompts
-    /// without starting turns (R-6A50T).
+    /// ACP echoes a new turn's prompt immediately before `TurnStarted`. Codex announces the turn first
+    /// and echoes the prompt only on acceptance. A rejected start has no echo. An accepted steer appears
+    /// inside the open turn. A load can also replay past prompts without starting turns (R-6A50T).
     UserPrompt {
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -327,8 +354,8 @@ pub enum DirectAgentOutput {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt_id: Option<String>,
     },
-    /// The supervisor took no part of the prompt this viewer sent as `prompt_id`: it neither queued it nor gave it to
-    /// the agent. `text` is the reason, for the user. An input that has no ID to name is refused with a
+    /// The prompt was refused, either before dispatch or by the agent explicitly rejecting a steer.
+    /// `text` is the reason, for the user. An input that has no ID to name is refused with a
     /// [`NoticeKind::InputRefused`] notice.
     ///
     /// Live only, and sent only to the viewer whose prompt it was: [`DirectAgentOutput::validate`] refuses it inside
@@ -443,7 +470,7 @@ pub enum DirectAgentOutput {
         submission_id: String,
         text: String,
     },
-    /// The agent began working on a prompt.
+    /// A new turn, including one the agent started without a prompt.
     TurnStarted {
         /// Supervisor-minted, increasing within one agent run.
         turn: u64,
@@ -489,8 +516,8 @@ pub enum DirectAgentOutput {
     /// The prompts the supervisor holds for the agent changed: `prompts` is the whole queue after the change, oldest
     /// first, and replaces the list the snapshot or an earlier update gave. The supervisor sends one whenever a prompt
     /// joins the queue, leaves it for the agent, is taken back with [`DirectAgentInput::Stop`] or is dropped
-    /// because the agent can take no more work. On a dequeue it comes before the prompt's
-    /// [`DirectAgentOutput::UserPrompt`], so that echo and its `TurnStarted` stay adjacent (R-6A50T). Live only, like
+    /// because the agent can take no more work. The dequeue precedes any [`DirectAgentOutput::UserPrompt`]
+    /// echo. ACP keeps the echo adjacent to `TurnStarted`. Codex waits for acceptance to echo (R-6A50T). Live only, like
     /// a phase change: [`DirectAgentOutput::validate`] refuses it inside a snapshot's transcript, and a viewer that
     /// attaches later reads the queue from the snapshot's `queued_prompts`.
     QueueUpdated {
@@ -518,17 +545,23 @@ pub enum DirectAgentOutput {
 pub struct PromptEntry {
     pub prompt_id: String,
     pub state: PromptState,
+    /// The open turn this prompt started or joined. The last sent prompt needn't belong to
+    /// the open turn, since the agent can start one by itself and the transcript can be cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<u64>,
     pub read: bool,
     pub saved: bool,
 }
 
-/// A prompt moves out of `Waiting` on release or take-back. A run can end with no evidence either
-/// way about a prompt it handed off. Only `Undelivered` rules out delivery at that point.
+/// A prompt leaves `Waiting` on release, refusal or take-back. A run can end with no evidence either
+/// way about a prompt it handed off. A protocol refusal can establish non-delivery even after a write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PromptState {
     Waiting,
     Sent,
+    /// Give the prompt back from the sender's outbox, even if its live refusal was lost.
+    Refused,
     TakenBack,
     Undelivered,
     Uncertain,
@@ -1046,20 +1079,39 @@ pub struct SessionMeta {
     pub config_options: Vec<ConfigOption>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<CommandInfo>,
-    /// The agent takes a prompt while a turn is open, the supervisor's per-agent answer (R-MG4R6). What a prompt sent
-    /// during a turn then does, and when it is still held, is the supervisor's rule R-S4ME6
-    /// (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`).
-    ///
-    /// Additive (R-GHG95): absent when false, and a peer that does not know it behaves as false does, holding prompts
-    /// until the turn ends.
+    /// The supervisor's policy for a prompt sent during a turn (R-S4ME6).
+    #[serde(default, skip_serializing_if = "MidTurnBehavior::is_wait")]
+    pub mid_turn_behavior: MidTurnBehavior,
+    /// Positive evidence that the model for an immediate send takes audio. A queued prompt
+    /// may reach a different model, so the supervisor checks again on delivery.
     #[serde(default, skip_serializing_if = "is_false")]
-    pub mid_turn_prompts: bool,
+    pub audio_supported: bool,
     /// Display only. Older peers ignore this field, and the supervisor can omit it to fit the message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<ContextUsage>,
 }
 
-/// `skip_serializing_if` for [`SessionMeta::mid_turn_prompts`], which is absent when false.
+/// The viewer needs this distinction before sending. Only a steer targets an existing turn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MidTurnBehavior {
+    /// Hold the prompt until the turn ends.
+    #[default]
+    Wait,
+    /// Supersede the current turn and start another.
+    Split,
+    /// Join the observed turn without restarting its clock.
+    Steer,
+}
+
+impl MidTurnBehavior {
+    /// An absent policy never authorizes a mid-turn send.
+    fn is_wait(&self) -> bool {
+        *self == Self::Wait
+    }
+}
+
+/// Omit false flags so the default metadata and whole diffs stay compact.
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -1082,6 +1134,9 @@ pub struct ConfigOption {
     pub category: ConfigCategory,
     /// The current value's ID.
     pub current: String,
+    /// A requested next-turn value, separate from the last confirmed choice even after a steer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<String>,
     pub choices: Vec<ConfigChoice>,
 }
 
@@ -1455,6 +1510,9 @@ impl SessionMeta {
             check_id("configuration option id", &option.id)?;
             check_label("configuration option name", &option.name)?;
             check_id("configuration value id", &option.current)?;
+            if let Some(pending) = &option.pending {
+                check_id("pending configuration value id", pending)?;
+            }
             check_list("configuration choices", option.choices.len())?;
             for choice in &option.choices {
                 check_id("configuration value id", &choice.id)?;
@@ -1520,6 +1578,22 @@ fn validate_body(body: &[ToolBody]) -> Result<(), DirectAgentError> {
 
 // ---- Viewer to supervisor ------------------------------------------------------------------------------------------
 
+/// Explicit Queue always waits for a new turn, even on a session that normally steers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptIntent {
+    #[default]
+    Default,
+    Queue,
+}
+
+impl PromptIntent {
+    /// The ordinary send adds no bytes to a checkpoint queue entry.
+    pub fn is_default(&self) -> bool {
+        *self == Self::Default
+    }
+}
+
 /// One viewer-to-supervisor message on a direct-agent stream: what the user did in the direct surface.
 ///
 /// The helm reads only `t` (R-QFDQ8). The supervisor validates each message against the session's current state
@@ -1538,6 +1612,12 @@ pub enum DirectAgentInput {
         /// each. The supervisor returns it unchanged in every answer about the prompt and never gives it to the
         /// agent. It refuses an ID still in the prompt record (R-QEZRK).
         prompt_id: String,
+        #[serde(default, skip_serializing_if = "PromptIntent::is_default")]
+        intent: PromptIntent,
+        /// Only a steer names the turn the viewer saw. If it ended, refuse this prompt
+        /// instead of silently starting or steering a different turn.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        steer_turn: Option<u64>,
     },
     /// Stop the one thing the viewer was shown. Nothing happens, and nothing is said, when it is already over: what
     /// runs instead was not what the user asked to stop (R-HCKBW).
@@ -1581,11 +1661,12 @@ pub enum DirectAgentInput {
 pub enum StopTarget {
     /// The turn with this number, as [`DirectAgentOutput::TurnStarted`] and [`ActiveTurn`] give it.
     Turn { turn: u64 },
-    /// The turn this prompt started, for a viewer that sent the prompt and has not seen its turn yet.
+    /// The turn this prompt started or joined, even before the viewer sees its echo.
     Prompt {
         /// The ID the prompt was sent with.
         prompt_id: String,
-        /// What to do if the prompt is still waiting. Absent means leave it and any older turn alone.
+        /// For a waiting prompt, take it back or stop the named turn. A named turn also applies
+        /// to a steer still awaiting an answer on that turn, even if the steer is refused.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         if_waiting: Option<IfWaiting>,
     },
@@ -1599,7 +1680,7 @@ pub enum StopTarget {
     Pending { id: u64 },
 }
 
-/// The viewer hasn't seen whether its prompt started a turn. A single stop lets the supervisor decide against
+/// The viewer hasn't seen whether its prompt started or joined a turn. A single stop lets the supervisor decide against
 /// the queue and turn together, so release can't race a second request (R-HCKBW).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1664,7 +1745,12 @@ impl DirectAgentInput {
                 attachments,
                 recordings,
                 prompt_id,
+                intent,
+                steer_turn,
             } => {
+                if *intent == PromptIntent::Queue && steer_turn.is_some() {
+                    return Err(bound!("a queued prompt cannot target an open turn"));
+                }
                 validate_prompt(text, attachments, recordings)?;
                 check_prompt_id(Some(prompt_id))
             }

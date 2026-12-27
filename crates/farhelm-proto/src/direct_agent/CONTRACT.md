@@ -39,7 +39,8 @@ than a grid is R-HJEGZ.
   question and turn-finish times are live observations only (Unix ms, omissions in detail). Timing never identifies an
   approval or a question. Each live metadata update replaces the optional context reading. Tokens used and capacity are
   unsigned 64-bit counts with positive capacity and usage at most that capacity. Absence clears the reading. Omit it
-  before displacing other data.
+  before displacing other data. Metadata distinguishes waiting, splitting and steering, advertises audio support and
+  keeps pending next-turn choices separate from current settings. A prompt can explicitly queue or target a turn.
 - R-5B6V2: Each tool call gets a unique supervisor-minted `id` across `/clear`, Restart, and lost output (pre-format-3
   checkpoints and lost-output cases in detail); a start matching a running call's agent ID keeps its `id` unless an
   output gap retired that call.
@@ -55,7 +56,9 @@ than a grid is R-HJEGZ.
   checkout notices pinned before the newest suffix while starting or failed). No nested snapshot, replayed phase, queue,
   pending or uncertainty change, live question, refusal, prompt record or save notice. Replay and adoption never date
   history (ordering in detail). Snapshot metadata supplies the current run's context reading (R-MG4R6) when available
-  and space permits without displacing other data. Absence clears any prior reading, regardless of transcript history.
+  and space permits without displacing other data. Absence clears any prior reading, regardless of transcript history. A
+  steer joins an open turn without another start. An agent can start a turn without a prompt. The record identifies
+  prompts in the open turn and distinguishes a refused steer from one of uncertain delivery.
 - R-BGGMT: A viewer draws a diff as changed lines only. The supervisor drops only byte-identical surrounding lines so
   both draw identically (R-2G0T3), and shortens a tool call's diff, never a permission request's, only within its
   changed lines, marking that diff `truncated`. If any diff is marked or any part omitted, send the whole edit's line
@@ -75,12 +78,13 @@ than a grid is R-HJEGZ.
   every identifier, label and list bounded (a permission request or a choice offers at least one option, a question asks
   at least one field, a permission request has no shortened diff, and an event without a body has no counts for one);
   identifiers refuse control characters; a question's handles, answers and defaults are checked against its form
-  (detail).
+  (detail). Refuse a prompt that both queues and steers.
 - R-7KWMV: An output message is at most 1 MiB and an input message at most 64 KiB; an encoded prompt is held to 60 KiB,
   strictly below the input ceiling (R-4DZA6), by the composer and the supervisor both, and so is an encoded question
-  response. The prompt queue, record, undelivered list and waiting questions have shared bounds (detail).
+  response. The prompt queue (including intent and steer target), record, undelivered list and waiting questions have
+  shared bounds (detail).
 - R-MQ6EB: A prompt's attachments are at most 32 absolute host paths of at most 4096 bytes without control characters
-  (the app sends upload paths; nothing checks that), never file contents.
+  and never file contents. For Codex (Farhelm) the supervisor verifies they are completed uploads of this session.
 
 ## Rules
 
@@ -90,17 +94,24 @@ The vocabulary is what agent protocols share: text and thought deltas, tool call
 body, where an event with a body can mark its diffs as shortened and carry the whole edit's line counts and the number
 of parts left out (R-BGGMT, R-77XBE), a plan, permission requests with option IDs and labels, questions that ask the
 user to fill in a form, turns with a stop reason (including `superseded` when a newer prompt overtakes an open turn),
-the session's advertised modes, configuration options (model, effort and others) and commands, whether the agent takes a
-prompt while a turn is open, notices (checkout preparation, information, warnings, errors, and the refusal of any other
-input of a viewer that has no ID to name), an output gap, the user's prompt as sent or as a load replays it, the refusal
-of a prompt or of a `/clear` a viewer sent, the prompts waiting for the agent with each change to them (a queue update),
-what the supervisor waits for between turns (an unanswered mode or setting change, or a conversation clear) with each
-change of it, the agent's exit, and the phase of its protocol session with each change of it. The experimental callout
-is the viewer's own, not an event. Whether the agent takes a prompt mid-turn is the supervisor's answer for that agent,
-not something its protocol reports, and the session metadata carries it as a neutral flag. Each live metadata update
-replaces the optional context reading. It holds the agent's reported tokens used and capacity as unsigned 64-bit counts.
-Reject a zero capacity or usage above capacity on decode. Absence clears the reading. Omit the pair for space before
-displacing any other data.
+the session's advertised modes, configuration options (model, effort and others) and commands, its mid-turn policy,
+notices (checkout preparation, information, warnings, errors, and the refusal of any other input of a viewer that has no
+ID to name), an output gap, the user's prompt as sent or as a load replays it, the refusal of a prompt or of a `/clear`
+a viewer sent, the prompts waiting for the agent with each change to them (a queue update), what the supervisor waits
+for between turns (an unanswered mode or setting change, or a conversation clear) with each change of it, the agent's
+exit, and the phase of its protocol session with each change of it. The experimental callout is the viewer's own, not an
+event.
+
+The supervisor advertises `mid_turn_behavior`. With `wait` (the default) a prompt waits until the turn ends. With
+`split` it supersedes the turn. With `steer` the viewer can direct the prompt to the open turn (R-6A50T). A viewer
+choosing Queue sends `intent: "queue"` to wait for a new turn. Omission means `default`. For each configuration option
+`current` is the confirmed value and optional `pending` is the choice requested for the next turn. A steer does not
+apply that choice. Only `audio_supported: true` advertises support for audio on an immediate send. A prompt that waits
+can reach another model, so the supervisor checks support at delivery.
+
+Each live metadata update replaces the optional context reading. It holds the agent's reported tokens used and capacity
+as unsigned 64-bit counts. Reject a zero capacity or usage above capacity on decode. Absence clears the reading. Omit
+the pair for space before displacing any other data.
 
 A viewer learns what became of its prompts from the record on attach and from live events. `PromptsSaved` names the
 prompts first saved as waiting or sent and gives the number accepted at that checkpoint (R-650Q4). It also names a
@@ -161,9 +172,10 @@ question (`respond_question`), change the mode or a configuration option, and as
 running agent (R-119V8).
 
 A stop names a turn, a prompt, a permission request or a pending change. A stop aimed at a queued prompt takes it back
-if it still waits and never cancels a turn. One aimed at a prompt still on its way stops the turn it started if still
-open. If the prompt waits instead, `if_waiting` says to take it back or to stop the older turn it names. With no
-`if_waiting`, a waiting prompt and the older turn are both left alone.
+if it still waits and never cancels a turn. One aimed at a prompt still on its way stops the turn it started or joined
+if still open. If the prompt waits instead, `if_waiting` says to take it back or to stop the older turn it names. With
+no `if_waiting`, a waiting prompt and the older turn are both left alone. When `if_waiting` names the open turn of an
+unanswered steer, stop that turn regardless of whether the steer is accepted.
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::every_stop_reason_has_a_pinned_wire_tag,
@@ -173,7 +185,9 @@ test:crates/farhelm-proto/src/direct_agent/tests.rs::context_is_additive_in_snap
 test:crates/farhelm-proto/src/direct_agent/tests.rs::context_is_checked_on_both_metadata_paths,
 test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_prompt_is_named_and_other_refused_input_is_a_notice,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_is_covered,
-test:crates/farhelm-proto/src/direct_agent/tests.rs::the_mid_turn_flag_is_pinned_and_absent_when_clear,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::mid_turn_policy_and_audio_are_explicit,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::pending_choices_have_the_same_bounds_as_current_choices,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::queue_and_steer_are_mutually_exclusive,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::the_phase_is_pinned_and_required,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::the_restart_separator_text_is_pinned,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::every_input_variant_round_trips,
@@ -289,7 +303,7 @@ loss live via `TurnUncertain`. Trimming alone leaves continuity intact.
 
 Keep known times from checkpoints of format 5 or later. Clear older turn finishes because earlier supervisors could date
 them at reconnect. Neither `session/load` history nor the uncheckpointed journal tail gets new timestamps, even on a
-deferred read. A prompt actually sent during catch-up still starts a live turn. A request's time accompanies it in
+deferred read. A prompt starting a turn during catch-up still starts a live turn. A request's time accompanies it in
 `PermissionRequested` and survives in `pending_permissions` across checkpoints and reattachments when space permits. It
 is absent for requests recovered from the tail or older formats. Omit times across the list before displacing an exact
 request at the pending list's byte limit (sum of individual object sizes, R-2G0T3).
@@ -304,10 +318,12 @@ that took a prompt back at a viewer's request names its prompt ID in `retracted`
 to its editor. A queue update is live only, like a phase change. In a transcript it would put back prompts that have
 since left, and a snapshot whose transcript holds one is refused the same way.
 
-A prompt's `UserPrompt` comes when the prompt goes to the agent, directly followed by its turn's `TurnStarted`, with no
-event between them; a held prompt that goes to the agent leaves the held list by a queue update before its `UserPrompt`,
-and one taken back leaves by a queue update alone. A held prompt and its `UserPrompt` carry the same ID. A live-only
-refusal names the prompt to its sender.
+On ACP a prompt starting a turn has its `UserPrompt` directly followed by `TurnStarted`, with no event between them. An
+agent can start a turn on its own, with `TurnStarted` alone. Codex announces a start before acceptance and echoes the
+prompt only on acceptance. A steer names the observed turn in `SendPrompt.steer_turn` and can join only that turn. Only
+acceptance gives it a `UserPrompt`, inside that turn with no new start or clock reset. A held prompt leaves the held
+list by a queue update before its echo, and one taken back leaves by a queue update alone. A held prompt and its
+`UserPrompt` carry the same ID. A live-only refusal names the prompt to its sender.
 
 The snapshot, prompt record and list of undelivered prompts come from the same instant (R-ZE9PQ). The record and list
 follow in one or more `Prompts` messages before `ReplayComplete` and any live event. Each carries the same record ID
@@ -315,6 +331,12 @@ follow in one or more `Prompts` messages before `ReplayComplete` and any live ev
 settled ones by acceptance order, with state, evidence of a read and whether saved (R-ACCKR). Even an empty record ends
 with a message marked `last`. Until then the viewer settles nothing. After a reconnect it settles sends from that record
 by ID alone (R-A70GF). A transcript may have lost the row or replayed the same text for a different prompt.
+
+The record's `turn` names the open turn a prompt started or joined. A write alone leaves a steer `sent` without proof of
+a read. If the turn ends before dispatch or the agent rejects the steer, the sender can recover it from its outbox even
+after missing the live refusal. Its record entry says `refused`. If the sending attachment was already gone at refusal,
+the entry says `undelivered` and the host lists it instead (R-ACCKR). Losing the answer after a write does not prove
+refusal.
 
 The `undelivered` list in those messages carries the prompts the agent did not get or may not have got, oldest first.
 Each names its prompt, says whether delivery is uncertain and where the text belongs under Up (R-F8PMQ). Missing text
@@ -333,6 +355,7 @@ recognizes a live prompt sent during startup by its ID (R-QEZRK), so a stop need
 replay has no prompt ID.
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_clear_refusal,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::the_record_names_an_accepted_steers_turn_and_keeps_refusals,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::saved_choices_wait_for_catch_up_and_room_before_releasing_prompts,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unusable_saved_request_is_cancelled_before_the_first_snapshot,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_clear_names_the_conversation_boundary,
@@ -465,6 +488,9 @@ test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::an_enormous_line_
 
 ### R-77XBE: Hardened decode
 
+Reject a `steer_turn` alongside `intent: "queue"`. Whether a target is still steerable is the supervisor's decision.
+Pending configuration values are identifiers with the same bounds as current values.
+
 A permission request offers at least one option, and none of its diffs is marked `truncated`. What the user approves is
 never shortened (R-2G0T3). A tool call update or finish without a body carries neither `diff_totals` nor a nonzero
 `omitted_parts`, which describe a body. Free text (prompts, replies, diffs, notices) is bounded by the message size
@@ -486,6 +512,8 @@ none twice, and each such answer has its field's type. Decoding stops there: whe
 constraints is not a malformed message but the user's to correct (R-7KWMV's shared check).
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::malformed_messages_are_refused,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::queue_and_steer_are_mutually_exclusive,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::pending_choices_have_the_same_bounds_as_current_choices,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::permission_requests_reject_shortened_diffs,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::bodyless_events_reject_diff_totals_and_omitted_parts,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::prompt_updates_obey_the_same_bounds_as_catch_up,
@@ -505,10 +533,11 @@ it before sending, so a prompt it accepted never ends the attachment at the helm
 the same bound on decode.
 
 The supervisor's prompt-queue bounds (R-ACCKR: `DIRECT_AGENT_MAX_QUEUED_PROMPTS`,
-`DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`, each prompt measured by `queued_prompt_bytes`, the length of its checkpoint
-queue entry) live here too, so the composer refuses a prompt the queue would refuse before it clears the editor, while
-the supervisor's refusal stays the authority. A supervisor and a desktop of other builds meet at one protocol version
-(R-AF6SM), so changing a bound or the measure bumps the protocol (R-BHMV9).
+`DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`, each prompt measured by `queued_prompt_bytes_with_intent`, the length of its
+checkpoint queue entry including a non-default intent or a steer target) live here too, so the composer refuses a prompt
+the queue would refuse before it clears the editor, while the supervisor's refusal stays the authority. A supervisor and
+a desktop of other builds meet at one protocol version (R-AF6SM), so changing a bound or the measure bumps the protocol
+(R-BHMV9).
 
 Each listed prompt carries its share of the queue bound in bytes (`checkpoint_bytes`, 1 through 131072). The viewer
 counts that value. When an older checkpoint omitted or repeated an ID, the replacement lives in the prompt record and
@@ -543,7 +572,8 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_queue_entry_meas
 
 ### R-MQ6EB: Attachments
 
-Decoding checks only the shape the summary states. Nothing checks that a path came from the upload pipeline: the
-supervisor passes every path to the agent, because it trusts its owning helm (R-BN9KY).
+Decoding checks only the shape the summary states. For Codex (Farhelm) the supervisor also verifies a path against this
+session's completed uploads before handing it to the agent. A well-formed path alone cannot authorize use as a local
+image or audio file. For ACP the supervisor trusts the owning helm to supply upload paths (R-BN9KY).
 
-enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::attachments_are_host_paths
+enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::attachments_are_host_paths, review

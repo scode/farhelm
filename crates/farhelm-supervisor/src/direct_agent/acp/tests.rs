@@ -683,6 +683,8 @@ fn a_restart_whose_agent_cannot_continue_opens_no_conversation_and_fails() {
     assert!(
         agent
             .input(DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "hello".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -1678,6 +1680,8 @@ fn permission_answers_reach_the_request_with_the_option_shown() {
     agent.open(json!({}), json!({}));
     agent
         .input(DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "go".to_string(),
             attachments: vec!["/tmp/up/a b.png".to_string()],
             recordings: Vec::new(),
@@ -1769,6 +1773,8 @@ fn cancelling_answers_pending_requests_and_a_gap_makes_the_turn_cancellable_loca
     agent.open(json!({}), json!({}));
     agent
         .input(DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -1807,6 +1813,8 @@ fn cancelling_answers_pending_requests_and_a_gap_makes_the_turn_cancellable_loca
     // A gap mid-turn.
     agent
         .input(DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "again".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -1960,6 +1968,8 @@ fn a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn() {
     let sent = no_mode.sent.len();
     for input in [
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "go ahead".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -2005,6 +2015,8 @@ fn a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn() {
     let set_mode = refused.expect_request("session/set_config_option");
     refused
         .input(DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "and then this".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -3075,8 +3087,10 @@ fn a_restored_driver_answers_the_request_the_saved_one_held() {
 fn prompts_queue_behind_the_running_turn() {
     let mut agent = Agent::with_adapter(&BETWEEN_TURNS, plan());
     agent.open(json!({}), json!({}));
-    assert!(!agent.driver.view().meta.mid_turn_prompts);
+    assert!(agent.driver.view().meta.mid_turn_behavior == MidTurnBehavior::Wait);
     let prompt = |text: &str| DirectAgentInput::SendPrompt {
+        intent: Default::default(),
+        steer_turn: None,
         text: text.to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
@@ -3114,6 +3128,8 @@ fn id_of(text: &str) -> String {
 /// A prompt with no attachments.
 pub(crate) fn prompt(text: &str) -> DirectAgentInput {
     DirectAgentInput::SendPrompt {
+        intent: Default::default(),
+        steer_turn: None,
         text: text.to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
@@ -3357,10 +3373,10 @@ fn prompts_dropped_at_the_end_leave_with_a_warning_and_one_update() {
 fn a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one() {
     let mut agent = Agent::new(plan());
     agent.open(json!({}), json!({}));
-    assert!(agent.driver.view().meta.mid_turn_prompts);
+    assert!(agent.driver.view().meta.mid_turn_behavior == MidTurnBehavior::Split);
     assert!(agent.events.iter().any(|event| matches!(
         event,
-        DirectAgentOutput::SessionMetaUpdated(meta) if meta.mid_turn_prompts
+        DirectAgentOutput::SessionMetaUpdated(meta) if meta.mid_turn_behavior == MidTurnBehavior::Split
     )));
     agent.input(prompt("serve it")).expect("one");
     let first = agent.expect_request("session/prompt");
@@ -3491,6 +3507,8 @@ fn a_cancel_with_no_turn_open_does_nothing_and_a_turn_is_cancelled_once() {
 
     agent
         .input(DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -4566,21 +4584,28 @@ fn prompts_held_while_the_session_starts_follow_the_initial_prompt_in_order() {
 /// next start or Restart, rather than changing behavior under a viewer
 /// that was told otherwise.
 ///
-/// Specified: a saved state whose meta lacks the flag restores with it
-/// clear, and a prompt during the open turn is then held, not sent.
+/// The old true flag still splits turns. Without either spelling
+/// a prompt during the open turn stays in the queue.
 #[test]
 fn a_session_restored_from_before_the_flag_keeps_queueing() {
     let mut agent = Agent::new(plan());
     agent.open(json!({}), json!({}));
     agent.input(prompt("one")).expect("one");
     let mut saved = agent.driver.save();
-    assert_eq!(saved["meta"]["mid_turn_prompts"], json!(true));
+    assert_eq!(saved["meta"]["mid_turn_behavior"], json!("split"));
+    saved["meta"]
+        .as_object_mut()
+        .expect("meta is an object")
+        .remove("mid_turn_behavior");
+    saved["meta"]["mid_turn_prompts"] = json!(true);
+    let split = AcpDriver::restore(&ADAPTER, saved.clone()).expect("old flag");
+    assert_eq!(split.view().meta.mid_turn_behavior, MidTurnBehavior::Split);
     saved["meta"]
         .as_object_mut()
         .expect("meta is an object")
         .remove("mid_turn_prompts");
     agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
-    assert!(!agent.driver.view().meta.mid_turn_prompts);
+    assert!(agent.driver.view().meta.mid_turn_behavior == MidTurnBehavior::Wait);
     agent.input(prompt("two")).expect("held");
     assert_eq!(prompts_sent(&agent), ["one"]);
     assert_eq!(agent.driver.queued_prompts().len(), 1);
@@ -4601,6 +4626,8 @@ fn the_prompt_queue_has_a_byte_budget() {
     let mut agent = Agent::with_adapter(&BETWEEN_TURNS, plan());
     agent.open(json!({}), json!({}));
     let prompt = |text: String| DirectAgentInput::SendPrompt {
+        intent: Default::default(),
+        steer_turn: None,
         text,
         attachments: Vec::new(),
         recordings: Vec::new(),
@@ -5035,6 +5062,8 @@ fn the_agent_ending_resolves_everything_it_was_waiting_on() {
     agent.open(json!({}), json!({}));
     agent
         .input(DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -5047,6 +5076,8 @@ fn the_agent_ending_resolves_everything_it_was_waiting_on() {
     );
     agent
         .input(DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "next".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -5938,7 +5969,10 @@ fn a_clear_opens_a_fresh_conversation_without_a_second_startup() {
 #[test]
 fn a_clear_keeps_prompts_going_mid_turn_in_the_new_conversation() {
     let mut agent = idle(plan());
-    assert!(agent.driver.view().meta.mid_turn_prompts, "premise");
+    assert!(
+        agent.driver.view().meta.mid_turn_behavior == MidTurnBehavior::Split,
+        "premise"
+    );
     agent
         .input(DirectAgentInput::NewConversation)
         .expect("an idle session clears");
@@ -5953,7 +5987,7 @@ fn a_clear_keeps_prompts_going_mid_turn_in_the_new_conversation() {
         json!({ "sessionId": "s2", "configOptions": with_mode(config(), mode_option("default")) }),
     );
     assert!(
-        agent.driver.view().meta.mid_turn_prompts,
+        agent.driver.view().meta.mid_turn_behavior == MidTurnBehavior::Split,
         "the new conversation still takes prompts mid-turn"
     );
     assert_eq!(
@@ -7610,6 +7644,8 @@ fn costly_permission_request(index: usize) -> Value {
 fn costly_held_prompt(index: usize) -> DirectAgentInput {
     let path = format!("/{}", "é".repeat(120));
     DirectAgentInput::SendPrompt {
+        intent: Default::default(),
+        steer_turn: None,
         text: String::new(),
         attachments: vec![path; farhelm_proto::direct_agent::DIRECT_AGENT_MAX_ATTACHMENTS],
         recordings: Vec::new(),
@@ -11445,6 +11481,8 @@ fn recordings_reach_the_queue_and_echo_but_never_the_agent() {
             let attachments = vec!["/file.wav".to_owned()];
             agent
                 .input(DirectAgentInput::SendPrompt {
+                    intent: Default::default(),
+                    steer_turn: None,
                     text: text.clone(),
                     attachments: attachments.clone(),
                     recordings: recordings.clone(),
@@ -11494,6 +11532,8 @@ fn a_prompts_id_reaches_the_queue_and_echo_but_never_the_agent() {
     for id in ids {
         agent
             .input(DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "the same words".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),

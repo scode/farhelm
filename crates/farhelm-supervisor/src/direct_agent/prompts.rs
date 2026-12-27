@@ -11,6 +11,7 @@ use std::collections::{HashSet, VecDeque};
 use farhelm_proto::direct_agent::{
     self as wire, DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES as MAX_QUEUED_PROMPT_BYTES,
     DIRECT_AGENT_MAX_QUEUED_PROMPTS as MAX_QUEUED_PROMPTS, DirectAgentOutput, PromptRecording,
+    queued_prompt_bytes_with_intent,
 };
 use serde::{Deserialize, Serialize};
 
@@ -522,12 +523,11 @@ impl From<&PromptEntry> for wire::PromptEntry {
                 PromptState::TakenBack => wire::PromptState::TakenBack,
                 PromptState::Undelivered => wire::PromptState::Undelivered,
                 PromptState::Uncertain => wire::PromptState::Uncertain,
-                // No driver produces this state before steering is
-                // available and restore rejects it at the core boundary.
-                PromptState::Refused => unreachable!("steering is unavailable"),
+                PromptState::Refused => wire::PromptState::Refused,
             },
             read: entry.read,
             saved: entry.saved,
+            turn: None,
         }
     }
 }
@@ -555,11 +555,20 @@ impl PromptRecord {
     pub(crate) fn messages(
         &self,
         list: &UndeliveredList,
+        turn_for: impl Fn(&str) -> Option<u64>,
     ) -> Result<Vec<DirectAgentOutput>, wire::DirectAgentError> {
         wire::prompt_messages(
             &self.ledger,
             self.accepted,
-            self.entries.iter().map(Into::into).collect(),
+            // The driver alone knows which prompts joined the open
+            // turn. The transcript can have lost every one of them.
+            self.entries
+                .iter()
+                .map(|entry| wire::PromptEntry {
+                    turn: turn_for(&entry.prompt_id),
+                    ..entry.into()
+                })
+                .collect(),
             list.0.iter().map(Into::into).collect(),
         )
     }
@@ -601,6 +610,15 @@ impl PromptIntent {
     }
 }
 
+impl From<wire::PromptIntent> for PromptIntent {
+    fn from(intent: wire::PromptIntent) -> Self {
+        match intent {
+            wire::PromptIntent::Default => Self::Default,
+            wire::PromptIntent::Queue => Self::Queue,
+        }
+    }
+}
+
 /// Everything the driver needs to send a waiting prompt and echo it to
 /// viewers after a supervisor restart.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -613,7 +631,7 @@ pub(crate) struct QueuedPrompt {
     /// Format 7. The ID its sender gave it, which the queue listing and
     /// the `UserPrompt` return, so a viewer recognizes its prompt even
     /// after a supervisor restart. None for a prompt an older build
-    /// queued. It never enters an ACP message.
+    /// queued. It never enters an agent message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) prompt_id: Option<String>,
     #[serde(default, skip_serializing_if = "PromptIntent::is_default")]
@@ -659,10 +677,34 @@ impl QueuedPrompt {
     }
 
     /// What it counts against [`MAX_QUEUED_PROMPT_BYTES`]: its encoded
-    /// size, since escaping can multiply a prompt's length. Count even
-    /// the steering fields the driver alone needs after adoption.
+    /// size, since escaping can multiply a prompt's length. The protocol
+    /// crate's measure writes the same fields this entry's checkpoint
+    /// encoding does, so the desktop app's estimate agrees with this count
+    /// (`a_queue_entry_measures_as_the_protocol_measures_it` pins that).
     pub(crate) fn bytes(&self) -> usize {
-        serde_json::to_vec(self).map_or(usize::MAX, |bytes| bytes.len())
+        queued_prompt_bytes_with_intent(
+            &self.text,
+            &self.attachments,
+            &self.stream_recordings(),
+            self.prompt_id.as_deref(),
+            match self.intent {
+                PromptIntent::Default => wire::PromptIntent::Default,
+                PromptIntent::Queue => wire::PromptIntent::Queue,
+            },
+            self.steer_turn,
+        )
+    }
+
+    /// A prompt sent straight away can still be refused asynchronously.
+    /// Give the runtime the same recovery data as for a held prompt.
+    pub(crate) fn listing(&self, id: &str) -> wire::QueuedPrompt {
+        wire::QueuedPrompt {
+            checkpoint_bytes: self.bytes(),
+            text: self.text.clone(),
+            attachments: self.attachments.clone(),
+            recordings: self.stream_recordings(),
+            prompt_id: id.to_owned(),
+        }
     }
 }
 
@@ -737,6 +779,15 @@ impl PromptQueue {
         Some(held)
     }
 
+    /// A steer can pass an earlier request for a *new* turn. Leave
+    /// both kinds in arrival order for the viewer and for Escape.
+    pub(crate) fn dequeue_steer(&mut self, turn: u64) -> Option<QueuedPrompt> {
+        let index = self.held.iter().position(|p| p.steer_turn == Some(turn))?;
+        let mut prompt = self.held.remove(index)?;
+        prompt.prompt_id = self.ids.remove(index);
+        Some(prompt)
+    }
+
     /// A pre-10 queue can have a prefix intended only for a new
     /// conversation. Drain just that prefix if the opening fails.
     pub(crate) fn drop_first(&mut self, count: usize) -> Vec<wire::QueuedPrompt> {
@@ -800,13 +851,7 @@ impl PromptQueue {
         self.held
             .iter()
             .zip(&self.ids)
-            .map(|(prompt, id)| farhelm_proto::direct_agent::QueuedPrompt {
-                checkpoint_bytes: prompt.bytes(),
-                text: prompt.text.clone(),
-                attachments: prompt.attachments.clone(),
-                recordings: prompt.stream_recordings(),
-                prompt_id: id.clone(),
-            })
+            .map(|(prompt, id)| prompt.listing(id))
             .collect()
     }
 }

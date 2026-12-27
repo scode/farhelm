@@ -130,3 +130,9 @@ retired: R-BB46B
 - 2026-12-26 (R-1WTF6): supervisor schema 46 added separate fields for a dropped conversation's ID and the Podman
   container IDs a warning names. Earlier rows kept their text alone so Copy would never depend on parsing a message.
   Source: the TODO entry on copying the conversation ID and plan `delete-trash-and-bell-notices`.
+
+## Model and effort for Restart
+
+- 2026-12-27 (R-ZRWZT): Codex can acknowledge a turn without applying its requested settings. Restart keeps the last
+  confirmed choice. The settings report supplies the ordering position even when the turn's acceptance arrives later, so
+  replay cannot promote an older report over a newer one. Source: plan `direct-agent-codex`.

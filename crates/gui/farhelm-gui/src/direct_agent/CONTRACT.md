@@ -2,7 +2,7 @@
 summary = "A directly integrated agent's surface: the transcript view a session's terminal set shows in place of its main terminal, its own direct-agent stream, the prompt editor and what it shows of the host's prompt queue, the ask bar, and the escaping of everything the agent wrote."
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-input-mapping","crates/gui/farhelm-gui/src/voice"]
 wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/service"]
-implements = ["direct-agents","security","session-view","attachments","keyboard-focus","desktop-chrome-and-ui","file-links","terminal-links","open-url-and-tunnels","helm-connection","notifications-alerts","session-status-row","terminal-core","templates-quick-launch","harness-antigravity","checkouts","sessions-restart"]
+implements = ["direct-agents","security","session-view","attachments","keyboard-focus","desktop-chrome-and-ui","file-links","terminal-links","open-url-and-tunnels","helm-connection","notifications-alerts","session-status-row","terminal-core","templates-quick-launch","harness-antigravity","harness-codex","checkouts","sessions-restart"]
 implements_rules = ["R-SD8RV", "R-DKAHM", "R-M0DN7", "R-6VHWT", "R-EF4P7", "R-2P4J5", "R-3J7J9", "R-MC1DX", "R-27FD6", "R-WSGMQ", "R-B37QE","R-P62NG","R-1ZYR9"]
 
 [[owns]]
@@ -45,22 +45,23 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   actions a reconnect cut off (R-A70GF) never parks the set. An answer to a form (R-YC4WY) counts until its outcome is
   known. When protection ends only a recent hidden surface stays attached.
 - R-A70GF: Beyond R-PXT0D, nothing is resent. The app keeps a copy of each prompt until the supervisor says it is saved,
-  refused or taken back. Keep the last observed queue separately for reboot recovery (R-F20D9). A take-back waits for
-  its own answer. For a saved prompt listed as undelivered or uncertain, use the host's text under Up, keeping local
-  text if the host omitted it and only while listed. During a `/clear`, hold prompts for the new conversation. Send only
-  when live and able to send to that conversation, otherwise give them back as detailed below. On reattach, settle by ID
-  from the whole prompt record and undelivered list (table in detail). A prompt that never arrived goes back into an
-  empty editor of an open surface, otherwise to history. One that may have arrived goes to history as possibly
-  delivered. One note names the first and counts the others. Give missing files their own unclamped reminder directly
-  below it, even under an open form. While closed, count them in the note instead. Hide the Up hint while a form
-  replaces the editor and restore it when the editor returns. A put-back note retires when the editor empties (no text
-  or chips), when the closed status line replaces the editor, on `/clear`, or when an edit or paste ends a walk without
-  chips (keep the count of the others). Refused setting changes and ones leaving chips keep it. Setting changes leave
-  every other note about prompts intact. Give any count of others before the quote. While closed offer neither Up nor
-  re-attaching. No note says a prompt with only files is in history or Up recalls it. Unsaved copies go with the UI
-  session (replay and editing gaps in detail). After a reconnect, use one separate note for unresolved stops, setting
-  changes, `/clear` and take-backs. Quote refusals the reconnect would erase without guessing what they answered. Never
-  retry. See detail for pending changes, delivery, dismissal and run changes.
+  refused or taken back. With `Steer`, saved starts and steers still need an answer. Keep the last observed queue
+  separately for reboot recovery (R-F20D9). A take-back waits for its own answer. For a saved prompt listed as
+  undelivered or uncertain, use the host's text under Up, keeping local text if the host omitted it and only while
+  listed. During a `/clear`, hold prompts for the new conversation. Send only when live and able to send to that
+  conversation, otherwise give them back as detailed below. On reattach, settle by ID from the whole prompt record and
+  undelivered list (table in detail). A prompt that never arrived goes back into an empty editor of an open surface,
+  otherwise to history. One that may have arrived goes to history as possibly delivered. One note names the first and
+  counts the others. Give missing files their own unclamped reminder directly below it, even under an open form. While
+  closed, count them in the note instead. Hide the Up hint while a form replaces the editor and restore it when the
+  editor returns. A put-back note retires when the editor empties (no text or chips), when the closed status line
+  replaces the editor, on `/clear`, or when an edit or paste ends a walk without chips (keep the count of the others).
+  Refused setting changes and ones leaving chips keep it. Setting changes leave every other note about prompts intact.
+  Give any count of others before the quote. While closed offer neither Up nor re-attaching. No note says a prompt with
+  only files is in history or Up recalls it. Unsaved copies go with the UI session (replay and editing gaps in detail).
+  After a reconnect, use one separate note for unresolved stops, setting changes, `/clear` and take-backs. Quote
+  refusals the reconnect would erase without guessing what they answered. Never retry. See detail for pending changes,
+  delivery, dismissal and run changes.
 - R-48NJ4: An undecodable binary frame, a repeated ID in the undelivered list or a catch-up shape breach (one snapshot,
   then the complete prompt record and list before any live event or replay marker) is a protocol fault the surface
   restarts on the terminal's fault ladder, ending on a red "Agent stream error" band. If no snapshot arrives within 60 s
@@ -76,7 +77,10 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   checks pass. A still-matching typed fragment reopens the menu on Enter only after a close without Escape, with room
   and no form waiting. Shift+Enter breaks the line unless dictation takes it (R-6VHWT). The menu hint names Enter and
   Tab only with a highlight, otherwise just Esc. While a form waits (R-YC4WY), Enter sends no prompt and the ordinary
-  send hint stays hidden. With the form open Enter is the form's.
+  send hint stays hidden. With the form open Enter is the form's. During a steerable turn, show and announce that Enter
+  steers and Ctrl+Enter queues, alongside a Queue button, even when settings fill the strip. With `Steer`, keep the
+  draft if the shown destination changed and require confirmed audio support before recording and again before
+  auto-send. Keep the recording for manual submission if the voice checks below fail.
 - R-F20D9: Fold each uninterrupted stretch of thoughts and tool calls in a turn into one initially closed work-group row
   showing live counts (or `Thinking` / `Tool details`) and an inline amber failure count, settling on a matching normal
   turn end with a known duration to `Worked for <compact>` for a single uncut group or `Turn <compact>` on the last
@@ -192,10 +196,12 @@ test:tests.rs::a_save_that_ends_in_a_parked_chat_reports_in_a_notice, review
 Beyond R-PXT0D, a prompt goes out once, stamped for the live attachment. Several can be on their way at once. The outbox
 keeps each by ID (R-QEZRK), with its text, attachments, chip names and recordings. An echo, queue listing or entry in
 the undelivered list changes how it is drawn (R-F20D9). None proves that the host saved it. A saved notice for that ID
-lets the app drop its outbox copy unless it asked for the prompt back or needs to supply missing text (below). Keep the
-last observed waiting messages separately in desktop memory for recovery after a host reboot (R-F20D9). A refusal naming
-it gives it back at once. No answer to a later prompt settles an earlier one. A full refusal backlog ends the attachment
-(R-1RGP7).
+lets the app drop its outbox copy unless it asked for the prompt back, awaits acceptance or needs to supply missing text
+(below). With `Steer`, a saved start or steer can still be refused after the write. Keep it until its echo, refusal,
+confirmed take-back or listing as undelivered or uncertain. For a refused steer say that the message couldn't join the
+turn. Keep the last observed waiting messages separately in desktop memory for recovery after a host reboot (R-F20D9). A
+refusal naming a prompt gives it back at once. No answer to a later prompt settles an earlier one. A full refusal
+backlog ends the attachment (R-1RGP7).
 
 A take-back keeps its own copy until confirmed, even if the original send was saved. Use the queue listing if the outbox
 no longer has the prompt. A queue update confirming the take-back gives it back only to a viewer that asked. An echo
@@ -210,7 +216,9 @@ absent from both.
 
 | What the record says about this ID                       | What the app does                                                                   |
 | -------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Waiting or sent, saved                                   | Drop the copy. The note below says what became of a cut-off take-back.              |
+| `Steer` policy, saved waiting or unread send             | Keep the copy. The agent can still refuse it.                                       |
+| Other waiting or sent, saved                             | Drop the copy. The note below says what became of a cut-off take-back.              |
+| Refused, saved                                           | Give it back.                                                                       |
 | Any state, unsaved                                       | Keep the copy and wait. Show the text once under Up, by ID.                         |
 | Taken back, saved                                        | Give it back if this app asked for it, otherwise drop the copy.                     |
 | Undelivered or uncertain, saved, listed with text        | Drop the copy. Up uses the host's text.                                             |
@@ -318,6 +326,9 @@ test:tests/action_notes.rs::stopping_the_same_prompt_twice_says_it_once,
 test:tests/action_notes.rs::several_take_backs_share_one_note,
 test:outbox.rs::a_snapshot_accounts_for_each_id_even_after_close,
 test:outbox.rs::saved_list_needs_text_to_replace_the_local_copy,
+test:outbox.rs::a_saved_start_or_steer_survives_until_its_answer,
+test:outbox.rs::a_refused_queued_start_outlives_an_older_listing, test:tests.rs::a_saved_start_can_still_be_refused,
+test:tests.rs::a_saved_steer_can_come_back_beside_a_newer_draft,
 test:outbox.rs::the_window_starts_at_the_individual_send, test:outbox.rs::saving_the_send_cannot_swallow_a_take_back,
 test:outbox.rs::an_old_queue_listing_has_no_send_count, test:outbox.rs::a_saved_queue_entry_can_be_taken_back_again,
 test:tests/undelivered.rs::a_live_list_uses_local_text_only_while_its_id_survives,
@@ -478,6 +489,12 @@ test:tests.rs::the_experimental_notice_names_no_agent, review
 
 These keys reach the editor only when dictation has not taken them (R-6VHWT).
 
+With `Steer`, Enter on a message during a turn addresses the turn shown. Keep the draft if the destination changed
+before submission. Queue and Ctrl+Enter instead request a later turn. Only offer Queue during a turn, on a live
+uncovered composer with no form waiting. Give both shortcuts their own visible and accessible hint in place of the
+ordinary send hint, independent of settings and queue counts. The menu and permission answers retain their Enter keys.
+With `Split` or `Wait`, keep the ordinary send keys and hints.
+
 The prompt editor is a text field, not a terminal: R-869QJ's ESC CR applies to the session's shell tabs, and here
 Shift+Enter inserts a line break while Enter sends the editor's text as one prompt (the host gives it to the agent at
 once or queues it, R-ATSYP; while the app is not connected Enter refuses it and keeps the draft). When no slash-command
@@ -494,7 +511,9 @@ text nor completed attachments does Enter answer a waiting permission request wi
 (R-N40W8). A completed attachment alone is a prompt for Enter, sent as above.
 
 Farhelm inserts a voice preamble as literal prompt text (R-27FD6). When it supplies the first word the draft is a
-message (R-51AQN). Automatic submission bypasses the command menu entirely, even for `/clear`.
+message (R-51AQN). Automatic submission bypasses the command menu entirely, even for `/clear`. With `Steer`, require
+confirmed audio support before recording and again for an immediate send. Keep the recording for manual submission if
+the editor or turn changed after Send, a prompt or request intervened, focus is elsewhere or the queue is occupied.
 
 While a form waits (R-YC4WY), Enter with a draft, an attachment or a chosen agent command keeps everything and says to
 answer the question first. `/clear` is refused the same way (R-QHC43). `/model` and `/effort` still go to the host,
@@ -505,6 +524,8 @@ screen has a Submit. Shift+Enter breaks a line in a text field without a format.
 cancelled turn, so it is left out for as long as a form waits, unless the slash-command menu is drawn.
 
 enforced_by: test:tests/questions.rs::a_waiting_form_holds_back_a_prompt_and_a_clear,
+test:tests.rs::queue_is_a_busy_turn_action, test:tests.rs::a_saved_steer_can_come_back_beside_a_newer_draft,
+test:tests.rs::a_recording_cannot_steer_a_turn_that_has_ended, test:tests.rs::a_steer_requires_audio_support_at_send,
 test:tests/questions.rs::a_batch_is_answered_by_keyboard_and_reviewed_before_it_goes,
 test:tests/slash_menu.rs::the_key_hint_offers_only_escape_without_a_highlight,
 test:tests/slash_menu.rs::enter_never_runs_a_default_that_only_just_fits,

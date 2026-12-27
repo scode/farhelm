@@ -55,6 +55,8 @@ fn delta(text: &str) -> DirectAgentOutput {
 /// A prompt as the composer sends it.
 fn prompt(text: &str) -> DirectAgentInput {
     DirectAgentInput::SendPrompt {
+        intent: Default::default(),
+        steer_turn: None,
         text: text.into(),
         attachments: Vec::new(),
         recordings: Vec::new(),

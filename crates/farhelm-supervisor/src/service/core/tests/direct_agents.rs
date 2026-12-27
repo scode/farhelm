@@ -285,6 +285,8 @@ async fn a_viewer_attaches_a_direct_agent_and_drives_it() {
     peer.input(
         2,
         &DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "again".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -310,6 +312,8 @@ async fn a_viewer_attaches_a_direct_agent_and_drives_it() {
     peer.input(
         2,
         &DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "ask".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -391,6 +395,8 @@ async fn a_reattach_sees_input_accepted_while_waiting_to_take_over() {
     ));
     sup.sessions.lock().await.insert("s1".into(), original);
     let prompt = |text: &str| DirectAgentInput::SendPrompt {
+        intent: Default::default(),
+        steer_turn: None,
         text: text.into(),
         prompt_id: text.into(),
         attachments: vec![],
@@ -515,6 +521,8 @@ async fn an_answer_from_a_viewer_that_lost_a_takeover_never_reaches_the_agent() 
             .input(
                 channel,
                 &DirectAgentInput::SendPrompt {
+                    intent: Default::default(),
+                    steer_turn: None,
                     text: "ask".to_string(),
                     attachments: Vec::new(),
                     recordings: Vec::new(),
@@ -609,6 +617,8 @@ async fn a_full_refusal_backlog_detaches_for_a_new_snapshot() {
     };
     assert_eq!(record.len(), 1);
     let input = DirectAgentInput::SendPrompt {
+        intent: Default::default(),
+        steer_turn: None,
         prompt_id: record[0].prompt_id.clone(),
         text: "duplicate".into(),
         attachments: vec![],
@@ -5311,6 +5321,8 @@ async fn check_chat_after_folder_refusal(repoint: bool) {
         .input(
             2,
             &DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "after refusal".into(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -5902,6 +5914,8 @@ async fn a_restart_refuses_a_prompt_sent_while_it_settles_and_keeps_the_viewer()
             move || {
                 if let Some(runtime) = runtime_slot.get() {
                     let result = runtime.input(DirectAgentInput::SendPrompt {
+                        intent: Default::default(),
+                        steer_turn: None,
                         text: "hold".to_string(),
                         attachments: Vec::new(),
                         recordings: Vec::new(),
@@ -6048,6 +6062,8 @@ async fn a_restart_refuses_when_a_clear_finishing_while_it_settles_sets_the_agen
                     // supervisor's settle would surface as a confusing
                     // Restart failure instead of a failed premise.
                     let sent = runtime.input(DirectAgentInput::SendPrompt {
+                        intent: Default::default(),
+                        steer_turn: None,
                         text: "hold".to_string(),
                         attachments: Vec::new(),
                         recordings: Vec::new(),
@@ -6193,6 +6209,8 @@ async fn a_restart_keeps_a_prompt_a_clear_still_holds() {
         let send = |runtime: &DirectAgentHandle| {
             runtime
                 .input(DirectAgentInput::SendPrompt {
+                    intent: Default::default(),
+                    steer_turn: None,
                     text: "after the clear".into(),
                     attachments: vec![],
                     recordings: vec![],
@@ -6475,6 +6493,8 @@ async fn a_closed_runtime_refuses_input() {
     handle.close();
     let refused = handle
         .input(DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "late".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -6797,6 +6817,8 @@ async fn a_restart_after_a_failed_delete_ended_the_host_keeps_what_the_user_last
         .expect("begin the clear");
     runtime
         .input(DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "still held".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -8713,6 +8735,8 @@ async fn latched_unconfirmed_host(state: &StateDir, id: &str) -> PathBuf {
     // one that asks.
     first
         .input(DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "again".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -12848,6 +12872,8 @@ async fn lost_waiting_prompt(
     .await;
     runtime
         .input(DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "still waiting".into(),
             attachments: vec![],
             recordings: vec![],
@@ -12990,6 +13016,8 @@ fn failed_restarts_keep_waiting_prompts_the_surviving_host_never_saved() {
         let StoredDirect { sup, id, .. } = &stored;
         runtime
             .input(DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "only in memory".into(),
                 attachments: vec![],
                 recordings: vec![],
@@ -13139,6 +13167,8 @@ async fn check_conversation_survives_failed_restarts(supervisor_restarts: bool) 
     let send = |text: &str, id: &str| {
         runtime
             .input(DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: text.to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -13905,6 +13935,8 @@ async fn check_restart_after_unsaved_undo(after: AfterUnsavedUndo) {
     until_caught_up(&runtime, "the session to open").await;
     runtime
         .input(DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "hello".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),

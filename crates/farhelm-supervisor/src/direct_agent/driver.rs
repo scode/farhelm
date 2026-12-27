@@ -235,6 +235,11 @@ pub(crate) struct Effects {
     /// Prompt dispositions are independent of display events. Several
     /// older prompts can be proved read by a single reply.
     pub(crate) read_prompts: Vec<String>,
+    /// The agent rejected a submission, or its target turn ended
+    /// before it could go out. Only the originating attachment can
+    /// return it to the editor. Otherwise the runtime needs its text
+    /// and files for the undelivered list.
+    pub(crate) refused_prompts: Vec<QueuedPrompt>,
     pub(crate) taken_back: Option<String>,
     /// Once dropped, a waiting prompt has no transcript row. Give the
     /// runtime its whole contents along with the reason for the warning.
@@ -324,6 +329,7 @@ impl Effects {
             fresh_transcript,
             queue_removed,
             read_prompts,
+            refused_prompts,
             taken_back,
             dropped_prompts,
             protocol_broken,
@@ -335,6 +341,7 @@ impl Effects {
             && !fresh_transcript
             && !queue_removed
             && read_prompts.is_empty()
+            && refused_prompts.is_empty()
             && taken_back.is_none()
             && dropped_prompts.is_empty()
             && protocol_broken.is_none()
@@ -578,6 +585,26 @@ pub(crate) trait DirectAgentDriver: Send {
 
     /// Stop looking for a reply once delivery proved impossible.
     fn forget_prompt(&mut self, id: &str);
+
+    /// Which open turn a stop naming this prompt would address. The
+    /// prompt's echo may already have fallen out of the transcript.
+    fn prompt_turn(&self, id: &str) -> Option<u64>;
+
+    /// The original prompt behind an outbound request, including files
+    /// the runtime must recheck before handoff. Drivers that require
+    /// session uploads must supply this even for a text-only submission.
+    fn pending_prompt(&self, _id: &str) -> Option<QueuedPrompt> {
+        None
+    }
+
+    /// Nothing reached the agent, but stdin is still usable. Retire the
+    /// request and any provisional turn that waited for it. As with
+    /// [`Self::on_undelivered`], this can happen with output deferred and
+    /// must send nothing. A driver that can release more prompts as a
+    /// result must do so on a later admitted step.
+    fn on_prompt_lost(&mut self, id: &str, _now_ms: u64, _out: &mut Effects) {
+        self.forget_prompt(id);
+    }
 
     /// Supply the runtime's identities to a restored driver. An older
     /// checkpoint had no IDs on the launch or on some queued prompts.

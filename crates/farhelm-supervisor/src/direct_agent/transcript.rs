@@ -1545,6 +1545,7 @@ mod tests {
             current_mode: Some("mode-63".to_string()),
             config_options: (0..64)
                 .map(|option| ConfigOption {
+                    pending: None,
                     id: format!("option-{option}"),
                     name: label("option", option),
                     category: ConfigCategory::Other,
@@ -1563,7 +1564,8 @@ mod tests {
                     description: Some(label("does", index)),
                 })
                 .collect(),
-            mid_turn_prompts: true,
+            mid_turn_behavior: farhelm_proto::direct_agent::MidTurnBehavior::Split,
+            audio_supported: true,
             context: None,
         }
     }
@@ -1599,7 +1601,11 @@ mod tests {
         assert_eq!(kept.current_mode, meta.current_mode);
         assert_eq!(kept.modes.len(), 1, "only the current mode is left");
         assert_eq!(kept.modes[0].id, "mode-63");
-        assert!(kept.mid_turn_prompts);
+        assert_eq!(
+            kept.mid_turn_behavior,
+            farhelm_proto::direct_agent::MidTurnBehavior::Split
+        );
+        assert!(kept.audio_supported);
         assert!(!kept.config_options.is_empty(), "some options fit");
         for option in &kept.config_options {
             assert_eq!(option.choices.len(), 1, "{}", option.id);
@@ -2881,6 +2887,7 @@ mod tests {
                     })
                     .collect();
                 ConfigOption {
+                    pending: None,
                     id: id(format!("o{option}")),
                     name: label(),
                     category: ConfigCategory::Other,
@@ -2999,7 +3006,8 @@ mod tests {
                     current_mode: Some(current_mode.clone()),
                     config_options: config_options.clone(),
                     commands: commands.clone(),
-                    mid_turn_prompts: true,
+                    mid_turn_behavior: farhelm_proto::direct_agent::MidTurnBehavior::Split,
+                    audio_supported: true,
                     context: ContextUsage::new(u64::MAX, u64::MAX),
                 },
                 plan: plan.clone(),

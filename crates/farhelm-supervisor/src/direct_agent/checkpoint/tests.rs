@@ -165,6 +165,8 @@ pub(crate) fn mid_turn_core() -> Core {
 
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "add a test\ntranscribe".to_string(),
             attachments: vec![
                 "/tmp/uploads/screenshot.png".to_string(),
@@ -210,6 +212,8 @@ pub(crate) fn mid_turn_core() -> Core {
     );
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "then run the tests".to_string(),
             attachments: vec!["/tmp/uploads/second.wav".to_string()],
             recordings: vec![PromptRecording {
@@ -325,6 +329,8 @@ pub(crate) fn clearing_core_of(guarded: bool, configuring: bool) -> Core {
         );
         core.on_input(
             DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "after the clear".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -940,6 +946,15 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
         // fields. Among those formats only 10 recorded the count,
         // and only clear-configuring has passed the opening step.
         let mut expected = view["snapshot"].clone();
+        // Before steering, the only way to accept a message mid-turn
+        // was to split the turn. Preserve that promise in old views.
+        if expected["meta"]["mid_turn_prompts"] == true {
+            expected["meta"]["mid_turn_behavior"] = json!("split");
+        } else if name == "codex-initial" {
+            // The initial checkpoint predates steering. The restored
+            // driver advertises the behavior it now implements.
+            expected["meta"]["mid_turn_behavior"] = json!("steer");
+        }
         if format <= FORMAT_V10 {
             let named = name == "clear-configuring";
             expected["conversation"] = json!(u64::from(named && format == FORMAT_V10));
@@ -3599,6 +3614,8 @@ fn turn_core() -> Core {
     );
     core.on_input(
         DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),

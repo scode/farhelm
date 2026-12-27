@@ -143,6 +143,48 @@ pub fn session_dir(state_dir: &Path, session_id: &str) -> PathBuf {
     attachments_root(state_dir).join(session_id)
 }
 
+/// Only a completed upload publishes a file directly in this session's
+/// private directory. The directory survives supervisor restart and is
+/// the record of publication, even if the client never got its reply.
+///
+/// Compare the exact spelling the uploader returns. Resolve the supervisor's
+/// directory (e.g. /tmp can itself be a symlink), never a supplied path.
+/// In particular, normalizing the latter would accept paths through other
+/// sessions and could follow links outside the state directory.
+///
+/// This assumes the user hasn't put unrelated files in Farhelm's private
+/// state or changed one between this check and the agent opening it.
+/// There is no isolation from other processes of the same user (R-0T985).
+pub(crate) fn are_published(state_dir: &Path, session_id: &str, paths: &[String]) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    if paths.is_empty() {
+        return true;
+    }
+    let dir = session_dir(state_dir, session_id);
+    for directory in [&attachments_root(state_dir), &dir] {
+        if !directory.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+            return false;
+        }
+    }
+    let Ok(published) = dir.canonicalize() else {
+        return false;
+    };
+    paths.iter().all(|path| {
+        let Some((_, name)) = path.rsplit_once('/') else {
+            return false;
+        };
+        // A numbered collision can make a name longer than MAX_NAME_BYTES.
+        // Re-sanitizing it here would cut off part of a legitimate name.
+        // Publication normally removes the staging link. Refuse a second
+        // link even if all that happened was a failed staging cleanup.
+        !matches!(name, "" | "." | ".." | STAGING_DIR)
+            && name.chars().all(is_shell_safe)
+            && published.join(name).to_str() == Some(path.as_str())
+            && std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && meta.nlink() == 1)
+    })
+}
+
 /// Where one session's IN-FLIGHT uploads stage. See the module docs for
 /// why this is a directory rather than a filename convention.
 pub fn staging_dir(state_dir: &Path, session_id: &str) -> PathBuf {
@@ -579,6 +621,67 @@ async fn sweep_staging(staging: &Path) {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    /// A staged upload already has bytes. Only publication makes its path
+    /// usable, including when resolving a collision lengthens the name.
+    /// Subsequent checks must notice a missing or redirected file, since
+    /// a prompt can wait in the queue across supervisor restarts.
+    #[farhelm_testtrace::test]
+    async fn only_published_uploads_in_the_target_session_are_usable() {
+        use crate::files::{RealFs, StagedStream};
+        use std::os::unix::fs::symlink;
+
+        let state = tempfile::tempdir().unwrap();
+        let alias = state.path().join("alias");
+        symlink(state.path(), &alias).unwrap();
+        ensure_session_dirs(&alias, "one").await.unwrap();
+        ensure_session_dirs(&alias, "two").await.unwrap();
+        let directory = session_dir(&alias, "one").canonicalize().unwrap();
+        let staging = staging_dir(&alias, "one").canonicalize().unwrap();
+        let name = publish_name(&format!("{}.png", "x".repeat(MAX_NAME_BYTES)));
+        let mut stream = StagedStream::create(&staging, &directory, &name, &RealFs).unwrap();
+        stream.write_chunk(&RealFs, b"image").unwrap();
+        let usable =
+            |path: &Path| are_published(&alias, "one", &[path.to_str().unwrap().to_owned()]);
+        assert_eq!(std::fs::read(stream.temp_path()).unwrap(), b"image");
+        assert!(!usable(stream.temp_path()));
+        assert!(!usable(&staging));
+        std::fs::write(directory.join(&name), b"first").unwrap();
+        let path = stream
+            .publish_no_clobber(&RealFs, name_candidates(&name))
+            .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"image");
+        let file = path.file_name().unwrap();
+        assert!(file.len() > MAX_NAME_BYTES);
+        assert!(usable(&path));
+        assert!(!usable(&directory.join(".").join(file)));
+        assert!(!usable(&directory.join("../one").join(file)));
+        let other = session_dir(&alias, "two")
+            .canonicalize()
+            .unwrap()
+            .join(file);
+        std::fs::write(&other, b"other").unwrap();
+        assert!(!are_published(
+            &alias,
+            "one",
+            &[
+                path.to_str().unwrap().to_owned(),
+                other.to_str().unwrap().to_owned(),
+            ]
+        ));
+        std::fs::remove_file(&path).unwrap();
+        assert!(!usable(&path));
+        std::fs::hard_link(&other, &path).unwrap();
+        assert!(!usable(&path));
+        std::fs::remove_file(&path).unwrap();
+        symlink(&other, &path).unwrap();
+        assert!(!usable(&path));
+        std::fs::rename(&directory, directory.with_file_name("moved")).unwrap();
+        symlink(other.parent().unwrap(), &directory).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"other");
+        assert!(!usable(&other));
+        assert!(!usable(&path));
+    }
 
     /// The sanitizing rules, as a table of the cases that actually
     /// motivate them: a shell-hostile name publishes under a safe one, a

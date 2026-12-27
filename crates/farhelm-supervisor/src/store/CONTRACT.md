@@ -78,10 +78,10 @@ durability-and-upgrades and session-creation parts; the rules for changing the s
   (R-4XKDA).
 - R-D2PVJ: A relaunch writes its new launch's kind as it opens the generation and saves the previous kind; an abort
   restores the kind together with the address.
-- R-ZRWZT: Schema 43 stores a direct agent's model and effort choice IDs separately from its launch. Writes check the
-  generation and reply order. Plain Restart keeps the pair, Restart with and reload's move of a row to a later launch
-  (R-HQJ57) clear it, and only a definitive abort restores it. Existing rows get SQL `NULL`, distinct from a pair with
-  both choices absent.
+- R-ZRWZT: Schema 43 stores a direct agent's confirmed model and effort choice IDs separately from its launch. Writes
+  check the generation and report order. Plain Restart keeps the pair, Restart with and reload's move of a row to a
+  later launch (R-HQJ57) clear it, and only a definitive abort restores it. Existing rows get SQL `NULL`, distinct from
+  a pair with both choices absent.
 - R-N0C8H: Schema 44 records in `sessions.failed_before_host` that a launch failed and left no host. It is set only when
   a refused create is retained, cleared when a relaunch opens a generation or the row moves to a later launch (R-PJ6RK,
   R-HQJ57, R-6EKEX), and restored only by a definitive abort. Existing rows get 0, which proves nothing.
@@ -309,14 +309,19 @@ test:crates/farhelm-supervisor/src/store.rs::a_host_terminal_kind_round_trips_an
 ### R-ZRWZT: A direct agent's choices belong to the session
 
 Schema 43 adds `sessions.direct_config_overrides`, a nullable TEXT column holding the choice IDs (`model`, `effort`) and
-a reply position (`accepted_at`) as JSON. SQL `NULL`, the default on upgrade, means to use the launch settings. A pair
+a report position (`accepted_at`) as JSON. SQL `NULL`, the default on upgrade, means to use the launch settings. A pair
 with both IDs null leaves both settings to the agent. Keeping the pair separate leaves `session_launch` unchanged
 outside Restart with (R-E8RX5). Replace, Replace with, Clone, `--inherit-agent` and launcher defaults never inherit a
 mid-session switch.
 
 Recording a pair checks both session ID and generation in the write. Within that transaction, replace an existing pair
-only for a strictly later reply, even if the IDs are unchanged. Use the host's combined output offset when the runtime
-finishes reading the reply that established the pair. A runtime that caught up across a gap may have missed that reply.
+only for a strictly later report, even if the IDs are unchanged. Use the host's combined output offset when the runtime
+finishes reading the report that established the pair. A runtime that caught up across a gap may have missed that
+report.
+
+For Codex (Farhelm), a mid-session pick needs both acceptance of the start carrying it and a root settings update
+confirming the choice (R-A6JEC). Use the update's position in either order. A pending pick, an unconfirmed start, a
+rejected choice and a reroute for one turn all leave the stored pair alone.
 
 In the transaction that opens the generation, `begin_relaunch_named` keeps and returns the pair for plain Restart,
 resetting its position to zero for the fresh host. A submitted replacement clears the column even if the launch compares

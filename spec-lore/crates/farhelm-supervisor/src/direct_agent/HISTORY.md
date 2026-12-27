@@ -742,3 +742,11 @@ cited rule; nothing here is a current rule.
   Keeping the previous capture until the new one is resumable could bring back a conversation the user cleared. Withdraw
   it before showing the new root, even though Restart then has no target. The maintainer accepted that Codex can still
   lose an accepted turn before flushing it. Source: plan `direct-agent-codex`, decision 6.
+- 2026-12-27 (R-AE47K, R-S4ME6, R-HCKBW, R-D4659, R-ACCKR, R-05KGH): A steer has one possible destination. Sending it
+  after that turn ends could start work the user never asked for. The maintainer chose to return a refused steer to its
+  sender, or list it as undelivered if that attachment is gone. A new viewer has no copy to return. Keeping every
+  accepted prompt ID on the turn lets Stop find it even after the transcript loses the row. Source: plan
+  `direct-agent-codex`, message handling and decision 8.
+- 2026-12-27 (R-A6JEC, R-K32D7, R-HCKBW): A queued prompt can outlive both a model pick and an uploaded file. A steer
+  can even go to a different model than the next queued message. Check media support for the actual destination and
+  check publication again before handoff. A reroute changes no saved preference. Source: plan `direct-agent-codex`.

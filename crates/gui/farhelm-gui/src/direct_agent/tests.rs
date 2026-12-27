@@ -26,10 +26,10 @@ use farhelm_proto::FailedRun;
 use farhelm_proto::direct_agent::{
     ActiveTurn, CUT_DIFF_TEXT, ClearObstacle, CommandInfo, ConfigCategory, ConfigChoice,
     ConfigOption, DirectAgentInput, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot,
-    IfWaiting, ModeInfo, NoticeKind, PendingChange, PendingKind, PermissionOption,
+    IfWaiting, MidTurnBehavior, ModeInfo, NoticeKind, PendingChange, PendingKind, PermissionOption,
     PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus, PromptEntry,
-    PromptState, RESTART_SEPARATOR, SessionMeta, StopReason, StopTarget, ToolBody, ToolDiffTotals,
-    ToolKind, ToolLocation, ToolOutcome, clear_refused,
+    PromptIntent, PromptState, RESTART_SEPARATOR, SessionMeta, StopReason, StopTarget, ToolBody,
+    ToolDiffTotals, ToolKind, ToolLocation, ToolOutcome, clear_refused,
 };
 use farhelm_proto::ui_channel::CollectionState;
 use gpui::{
@@ -327,6 +327,7 @@ pub(crate) fn saved_record(snapshot: &DirectAgentSnapshot) -> DirectAgentOutput 
     let mut add = |id: &String, state| {
         if seen.insert(id.clone()) {
             record.push(PromptEntry {
+                turn: None,
                 prompt_id: id.clone(),
                 state,
                 read: state == PromptState::Sent,
@@ -405,6 +406,7 @@ impl Harness<'_> {
         };
         *accepted += 1;
         record.push(PromptEntry {
+            turn: None,
             prompt_id: id.into(),
             state: PromptState::TakenBack,
             read: false,
@@ -703,6 +705,8 @@ fn stop_prompt(prompt_id: &str, if_waiting: Option<IfWaiting>) -> (DirectAgentIn
 fn send_prompt_with(text: &str, attachments: &[&str]) -> (DirectAgentInput, bool) {
     (
         DirectAgentInput::SendPrompt {
+            intent: PromptIntent::Default,
+            steer_turn: None,
             text: text.into(),
             attachments: attachments.iter().map(|path| (*path).into()).collect(),
             recordings: Vec::new(),
@@ -1111,12 +1115,257 @@ fn a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends(cx: &mut TestA
     assert!(h.sent().is_empty(), "the app sends nothing on its own");
 }
 
+/// Put both a next-turn choice and a running turn on screen. The ordinary
+/// empty-strip key hint has no room in this case.
+fn steering_turn() -> DirectAgentOutput {
+    let DirectAgentOutput::Snapshot(mut snapshot) = snapshot(vec![], turn_one(), vec![]) else {
+        unreachable!()
+    };
+    snapshot.meta.mid_turn_behavior = MidTurnBehavior::Steer;
+    snapshot.meta.audio_supported = true;
+    let mut model = option(
+        "model",
+        ConfigCategory::Model,
+        "m1",
+        &[("m1", "First"), ("m2", "Second")],
+    );
+    model.pending = Some("m2".into());
+    snapshot.meta.config_options = vec![model];
+    DirectAgentOutput::Snapshot(snapshot)
+}
+
+/// A write can be saved before the agent refuses it. Losing the outbox copy
+/// then would leave no way to recall the message beside a newer draft.
+#[gpui::test]
+fn a_saved_steer_can_come_back_beside_a_newer_draft(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(steering_turn());
+    h.choose();
+    h.present();
+    assert!(h.editor_focused());
+    assert_eq!(
+        test_support::label(h.cx, "direct-agent-steer-keys").as_deref(),
+        Some("Enter steers · Ctrl+Enter queues")
+    );
+    assert_eq!(
+        test_support::label(h.cx, "direct-agent-next-settings").as_deref(),
+        Some("Next turn · Model Second")
+    );
+    h.submit("guide");
+    let id = h.id_of("guide");
+    assert!(matches!(
+        h.sent().as_slice(),
+        [(
+            DirectAgentInput::SendPrompt {
+                intent: PromptIntent::Default,
+                steer_turn: Some(1),
+                ..
+            },
+            true
+        )]
+    ));
+    h.send(saved(vec![id.clone()]));
+    h.type_in("newer");
+    h.send(prompt_refused(&id));
+    h.present();
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("newer"));
+    assert!(h.history().iter().any(|text| text == "guide"));
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some("Couldn't join the current turn (Up recalls it): guide")
+    );
+    assert!(h.sent().is_empty());
+}
+
+/// A provisional turn and a checkpoint are both possible before the
+/// agent accepts a start. A refusal then must restore the full prompt
+/// and report a failed turn. The model never saw the message.
+#[gpui::test]
+fn a_saved_start_can_still_be_refused(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let DirectAgentOutput::Snapshot(mut idle) = steering_turn() else {
+        unreachable!()
+    };
+    idle.turn = None;
+    h.attach(DirectAgentOutput::Snapshot(idle));
+    h.choose();
+    h.present();
+    assert!(h.editor_focused());
+    assert!(!h.has_element("direct-agent-queue"));
+    h.submit("begin");
+    let id = h.id_of("begin");
+    assert_eq!(h.sent(), [send_prompt("begin")]);
+    h.send(turn_one_started());
+    h.send(saved(vec![id.clone()]));
+    h.present();
+    assert!(h.has_element("direct-agent-queue"));
+    h.send(DirectAgentOutput::TurnFinished {
+        turn: 1,
+        stop_reason: StopReason::Error,
+        finished_at_ms: None,
+    });
+    h.send(prompt_refused(&id));
+    h.present();
+    assert!(
+        h.rows()
+            .iter()
+            .any(|row| row.text == super::transcript::RowText::App("The turn failed".into()))
+    );
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("begin"));
+    assert!(h.in_flight().is_empty());
+    assert!(h.sent().is_empty());
+}
+
+/// Both paths to Queue must leave the open turn alone. The editor gets
+/// focus back after a click, and the button disappears when the turn ends.
+/// Enter changes meaning while focus stays in the editor, so a screen
+/// reader must hear both shortcuts once, even as the user types.
+#[gpui::test]
+fn queue_is_a_busy_turn_action(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(steering_turn());
+    h.choose();
+    h.present();
+    assert!(h.editor_focused());
+    assert!(h.has_element("direct-agent-queue"));
+    let hint = "direct-agent-steer-keys";
+    assert_eq!(
+        test_support::announced(h.cx, hint),
+        Some((
+            "Enter steers · Ctrl+Enter queues".into(),
+            gpui::accesskit::Live::Polite
+        ))
+    );
+    let node = test_support::accessible_node(h.cx, hint).expect("the announced hint");
+    h.type_in("later");
+    h.present();
+    assert_eq!(
+        test_support::accessible_node(h.cx, hint),
+        Some(node),
+        "a new node would announce the same words again"
+    );
+    keys(h.cx, "ctrl-enter");
+    assert!(
+        matches!(h.sent().as_slice(), [(DirectAgentInput::SendPrompt { intent: PromptIntent::Queue, steer_turn: None, text, .. }, true)] if text == "later")
+    );
+    h.type_in("last");
+    h.present();
+    click(h.cx, "direct-agent-queue");
+    assert!(
+        matches!(h.sent().as_slice(), [(DirectAgentInput::SendPrompt { intent: PromptIntent::Queue, steer_turn: None, text, .. }, true)] if text == "last")
+    );
+    assert!(h.editor_focused());
+    let reach = Rc::new(Cell::new(focus::TabReach::EveryControl));
+    test_support::follow(h.cx, &reach);
+    keys(h.cx, "tab");
+    h.present();
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some("direct-agent-queue")
+    );
+    h.send(turn_one_done());
+    h.present();
+    assert!(!h.has_element("direct-agent-queue"));
+    assert!(!h.has_element("direct-agent-steer-keys"));
+    assert!(h.editor_focused());
+}
+
+/// Audio support can change while the WAV is uploading. A recording
+/// stays in the draft until the destination confirms it accepts audio.
+#[gpui::test]
+fn a_steer_requires_audio_support_at_send(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(steering_turn());
+    h.choose();
+    h.present();
+    let upload = h.voice_upload("listen");
+    let mut meta = h.read(|view, _| view.transcript().meta().clone());
+    assert!(meta.audio_supported);
+    meta.audio_supported = false;
+    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+    h.present();
+    // Continue and microphone selection have the same model requirement
+    // as a fresh recording. The previously recorded file can still attach.
+    assert!(h.read(|view, _| view.voice_model_ready()).is_err());
+    assert_eq!(h.read(|view, cx| view.voice_accepts_kept(cx)), Ok(()));
+    upload.answer(Ok("/srv/one.wav".into()));
+    h.present();
+    assert!(h.editor_focused());
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert!(h.has_element(REFUSAL_ID));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
+}
+
+/// Ctrl+C clears text without an ordinary edit callback. The emptied
+/// draft must not turn a pending voice attachment into a live steer.
+#[gpui::test]
+fn clearing_text_during_a_voice_upload_keeps_the_recording_for_manual_send(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(steering_turn());
+    h.choose();
+    h.present();
+    h.type_in("discard this");
+    let upload = h.voice_upload("listen");
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    upload.answer(Ok("/srv/one.wav".into()));
+    h.present();
+    assert!(h.sent().is_empty());
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
+}
+
+/// Executing a setting empties the editor without sending a prompt.
+/// A recording already on its way must remain available for manual send.
+#[gpui::test]
+fn changing_model_during_a_voice_upload_keeps_the_recording(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(steering_turn());
+    h.choose();
+    h.present();
+    h.type_in("/model m1");
+    keys(h.cx, "escape");
+    let upload = h.voice_upload("listen");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [set_config("model", "m1")]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    upload.answer(Ok("/srv/one.wav".into()));
+    h.present();
+    assert!(h.sent().is_empty());
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
+}
+
+/// Finishing an upload after a turn boundary must never start the next
+/// turn on the user's behalf. The preamble stays literal on manual Enter.
+#[gpui::test]
+fn a_recording_cannot_steer_a_turn_that_has_ended(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(steering_turn());
+    h.choose();
+    h.present();
+    assert!(h.has_element("direct-agent-queue"));
+    let upload = h.voice_upload("/clear");
+    h.send(turn_one_done());
+    h.present();
+    upload.answer(Ok("/srv/one.wav".into()));
+    h.present();
+    assert!(h.sent().is_empty());
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [recorded_prompt("/clear", "/srv/one.wav", Some(0..6))]
+    );
+}
+
 /// `snapshot`'s session metadata saying the agent takes a prompt while a turn is open.
 fn taking_prompts_mid_turn(snapshot: DirectAgentOutput) -> DirectAgentOutput {
     let DirectAgentOutput::Snapshot(mut snapshot) = snapshot else {
         panic!("taking_prompts_mid_turn() takes a snapshot");
     };
-    snapshot.meta.mid_turn_prompts = true;
+    snapshot.meta.mid_turn_behavior = MidTurnBehavior::Split;
     DirectAgentOutput::Snapshot(snapshot)
 }
 
@@ -1229,7 +1478,7 @@ fn a_pending_permission_request_holds_a_prompt_with_no_turn_running(cx: &mut Tes
 fn assert_mid_turn_premise(h: &mut Harness<'_>, turn: Option<u64>, asking: bool) {
     assert!(h.read(|view, _| view.is_live()), "the attachment is live");
     assert!(
-        h.read(|view, _| view.transcript().meta().mid_turn_prompts),
+        h.read(|view, _| view.transcript().meta().mid_turn_behavior == MidTurnBehavior::Split),
         "the metadata says the agent takes a prompt mid-turn"
     );
     assert_eq!(
@@ -1904,6 +2153,8 @@ fn enter_while_disconnected_is_refused_and_keeps_the_draft_and_chips(cx: &mut Te
         h.sent(),
         [(
             DirectAgentInput::SendPrompt {
+                intent: PromptIntent::Default,
+                steer_turn: None,
                 text: "unsent".into(),
                 attachments: vec!["/srv/up/Cargo.toml".into()],
                 recordings: Vec::new(),
@@ -3466,7 +3717,10 @@ fn both_keys_cancel_before_and_after_the_prompt_echo(cx: &mut TestAppContext) {
                 assert_mid_turn_premise(&mut h, turn.map(|active| active.turn), false);
             } else {
                 h.assert_interrupt_gap(DirectAgentPhase::Ready);
-                assert!(!h.read(|view, _| view.transcript().meta().mid_turn_prompts));
+                assert!(
+                    !h.read(|view, _| view.transcript().meta().mid_turn_behavior
+                        == MidTurnBehavior::Split)
+                );
             }
             h.submit("work");
             assert_eq!(h.sent(), [send_prompt("work")]);
@@ -3628,7 +3882,7 @@ fn a_startup_interrupt_never_stops_a_queued_prompt_that_takes_over(cx: &mut Test
         ));
         h.choose();
         assert_eq!(
-            h.read(|view, _| view.transcript().meta().mid_turn_prompts),
+            h.read(|view, _| view.transcript().meta().mid_turn_behavior == MidTurnBehavior::Split),
             mid_turn,
             "the premise"
         );
@@ -3695,7 +3949,7 @@ fn a_startup_interrupt_never_stops_a_prompt_on_its_way_that_takes_over(cx: &mut 
         });
         h.choose();
         assert_eq!(
-            h.read(|view, _| view.transcript().meta().mid_turn_prompts),
+            h.read(|view, _| view.transcript().meta().mid_turn_behavior == MidTurnBehavior::Split),
             mid_turn,
             "the premise"
         );
@@ -5936,6 +6190,7 @@ fn live_first_message(cx: &mut TestAppContext) -> Harness<'_> {
         ledger: "test-ledger".into(),
         accepted: 1,
         record: vec![PromptEntry {
+            turn: None,
             prompt_id: "initial-test-ledger".into(),
             state: PromptState::Waiting,
             read: false,
@@ -6020,6 +6275,7 @@ fn only_a_complete_read_record_releases_the_first_message(cx: &mut TestAppContex
         ledger: "test-ledger".into(),
         accepted: 2,
         record: vec![PromptEntry {
+            turn: None,
             prompt_id: id.into(),
             state,
             read: state == PromptState::Sent,
@@ -6050,6 +6306,7 @@ fn the_first_message_keeps_a_loss_reported_before_the_create_reply(cx: &mut Test
         ledger: "test-ledger".into(),
         accepted: 1,
         record: vec![PromptEntry {
+            turn: None,
             prompt_id: "initial-test-ledger".into(),
             state: PromptState::Undelivered,
             read: false,
@@ -6090,6 +6347,7 @@ fn replay_idle_still_waits_for_the_whole_prompt_record(cx: &mut TestAppContext) 
         last,
     };
     let sent = |prompt_id| PromptEntry {
+        turn: None,
         prompt_id,
         state: PromptState::Sent,
         read: true,
@@ -6826,6 +7084,8 @@ fn enter_sends_an_attachment_only_draft_rather_than_answering(cx: &mut TestAppCo
         h.sent(),
         [(
             DirectAgentInput::SendPrompt {
+                intent: PromptIntent::Default,
+                steer_turn: None,
                 text: String::new(),
                 attachments: vec!["/srv/up/Cargo.toml".into()],
                 recordings: Vec::new(),
@@ -11783,6 +12043,8 @@ fn recorded_prompt(
 ) -> (DirectAgentInput, bool) {
     (
         DirectAgentInput::SendPrompt {
+            intent: PromptIntent::Default,
+            steer_turn: None,
             text: text.into(),
             attachments: vec![path.into()],
             recordings: vec![farhelm_proto::direct_agent::PromptRecording {
@@ -12643,6 +12905,8 @@ fn a_dropped_file_rides_the_next_prompt_as_a_removable_chip(cx: &mut TestAppCont
         h.sent(),
         [(
             DirectAgentInput::SendPrompt {
+                intent: PromptIntent::Default,
+                steer_turn: None,
                 text: "look at this".into(),
                 attachments: vec!["/srv/up/Cargo.toml".into()],
                 recordings: Vec::new(),
@@ -15454,6 +15718,8 @@ impl Harness<'_> {
             self.sent(),
             [(
                 DirectAgentInput::SendPrompt {
+                    intent: PromptIntent::Default,
+                    steer_turn: None,
                     text: text.into(),
                     attachments: paths,
                     recordings: Vec::new(),
@@ -20413,6 +20679,7 @@ fn option(
     choices: &[(&str, &str)],
 ) -> ConfigOption {
     ConfigOption {
+        pending: None,
         id: id.into(),
         name: id.into(),
         category,
@@ -28455,6 +28722,8 @@ fn ctrl_c_leaves_no_pick_over_the_draft_it_empties(cx: &mut TestAppContext) {
         h.sent(),
         [(
             DirectAgentInput::SendPrompt {
+                intent: PromptIntent::Default,
+                steer_turn: None,
                 text: String::new(),
                 attachments: vec!["/srv/keep".into()],
                 recordings: Vec::new(),

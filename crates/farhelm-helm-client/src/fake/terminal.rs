@@ -1163,6 +1163,8 @@ mod tests {
             last: true,
         };
         let prompt = |text: &str| DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: text.into(),
             attachments: Vec::new(),
             recordings: Vec::new(),
@@ -1213,6 +1215,8 @@ mod tests {
         );
 
         let unencodable = DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "see the file".into(),
             attachments: vec!["relative/notes.md".into()],
             recordings: Vec::new(),
