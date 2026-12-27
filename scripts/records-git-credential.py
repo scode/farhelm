@@ -14,9 +14,12 @@ then this script with the token file as its one argument. Both paths must be abs
 own path, which its shebang runs, not through an interpreter prefix), because git runs the entry through the shell as
 `<script> <token file> get`:
 
-    git clone -c credential.helper= \\
+    git clone -c protocol.version=0 -c credential.helper= \\
       -c 'credential.helper=<repo-checkout>/scripts/records-git-credential.py <home>/.fh-records/agent-records_token' \\
       <remote> <dir>
+
+`protocol.version=0` is unrelated to credentials: the records repository fails some fetches over git's newer protocol
+(`FIXED_CONFIG` in `xtask/src/records/git.rs`).
 
 Each clone points at the helper in the checkout that owns the clone (one checkout per clone), so the helper's version
 travels with that checkout.

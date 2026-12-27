@@ -1,7 +1,7 @@
 //! Running the `git` CLI: one place that decides what every git child process sees.
 //!
 //! The tool shells out to git rather than linking a git library: every host has git, the operations are few, and the
-//! CLI's behavior (including Cloudflare Artifacts' smart-HTTP quirks) is what attended clones see too.
+//! CLI's behavior is what attended clones see too, except where the settings below differ from git's defaults.
 //!
 //! Every child gets the same controlled environment, because the tool runs unattended on hosts whose git setup it
 //! does not own:
@@ -29,6 +29,9 @@
 //!   `SSH_ASKPASS` is unset; `SSH_ASKPASS_REQUIRE=never` turns that off.
 //! - `LC_ALL=C`, because the push rejection reasons are matched as text.
 //!
+//! Commands that talk to the remote also run with git's curl trace on ([`GitCall::traced`]), because git's own messages
+//! leave out what the server said when it failed.
+//!
 //! # Minimum git version
 //!
 //! The isolation above depends on git features that an older git ignores rather than rejects: the
@@ -42,12 +45,15 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
+use std::time::{Instant, SystemTime};
 
 use super::Failure;
-use super::retry::{self, Retries};
+use super::error::redact;
+use super::remote::{Attempt, HttpError, Step, TraceFilter};
+use super::retry::Retries;
 
 /// A git release, compared by `major.minor`: every floor the tool has is a feature release, never a patch release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -120,12 +126,12 @@ const FIXED_CONFIG: &[(&str, &str)] = &[
     // The limit only has to end a dead transfer eventually, so it is set well above that.
     ("http.lowSpeedLimit", "1000"),
     ("http.lowSpeedTime", "300"),
-    // Talk git's original wire protocol instead of version 2, git's default. On 2026-12-27 Cloudflare Artifacts began
-    // answering version 2 fetches with HTTP 500 when the clone was a few commits behind: git opens by listing 16
-    // commits it already has, and the same request with 15 or fewer succeeded. The failure repeated on every attempt,
-    // so retries could not get past it, and it stopped the landing monitor. The same fetches
-    // succeeded over the original protocol from every clone tried. Before removing this, check a version 2 fetch from
-    // a clone that is at least ten commits behind; one that is up to date does not show the problem.
+    // Talk git's original wire protocol instead of version 2, git's default. On 2026-12-27 Cloudflare Artifacts was seen
+    // answering version 2 fetches with HTTP 500 from eight of nine clones that were behind the remote. Git opens by
+    // listing 16 commits it already has, and the same request with 15 or fewer succeeded. The original protocol sends
+    // the same list and worked from all nine, so the server's reason is unknown. The failure repeated on every attempt,
+    // so retries could not get past it. Before removing this, check version 2 fetches from several clones that are
+    // behind by different amounts: one of the nine was, and still worked.
     ("protocol.version", "0"),
     ("core.symlinks", "false"),
 ];
@@ -166,11 +172,31 @@ pub fn child_env(token: Option<&str>) -> Vec<(String, String)> {
 /// A git runner bound to one credential (or none).
 pub struct Git {
     token: Option<String>,
+    /// Hidden from what failed attempts quote, with the token.
+    remote: String,
 }
 
 impl Git {
     pub fn new(token: Option<String>) -> Self {
-        Self { token }
+        Self {
+            token,
+            remote: String::new(),
+        }
+    }
+
+    /// Names the remote, so that failed attempts never quote it. Needed on every runner that talks to one: a server's
+    /// text is cut to length before the caller's own redaction sees it (`error::redact`).
+    pub fn for_remote(self, remote: &str) -> Self {
+        Self {
+            remote: remote.to_string(),
+            ..self
+        }
+    }
+
+    /// When the token runs out, in Unix seconds, from the `?expires=` suffix Artifacts puts on it.
+    pub fn token_expires(&self) -> Option<u64> {
+        let (_, expires) = self.token.as_deref()?.split_once("?expires=")?;
+        expires.parse().ok()
     }
 
     /// Starts building `git -C <dir> ...` with the controlled environment.
@@ -228,6 +254,9 @@ impl Git {
             command,
             args: Vec::new(),
             stdin: None,
+            traced: false,
+            remote: self.remote.clone(),
+            token: self.token.clone(),
         }
     }
 }
@@ -237,13 +266,19 @@ pub struct GitCall {
     command: Command,
     args: Vec<OsString>,
     stdin: Option<Vec<u8>>,
+    traced: bool,
+    remote: String,
+    token: Option<String>,
 }
 
 /// What a finished git process produced.
 pub struct GitOutput {
     pub status: ExitStatus,
     pub stdout: Vec<u8>,
+    /// Without the trace of a `traced` run.
     pub stderr: Vec<u8>,
+    /// The server's answer, when a `traced` run ended on an HTTP error.
+    pub http: Option<HttpError>,
 }
 
 impl GitOutput {
@@ -276,6 +311,37 @@ impl GitCall {
         self
     }
 
+    /// Records the server's answer, so that a failure can quote it (`remote` module). For every command that talks to
+    /// the remote.
+    ///
+    /// `with_text` includes the response's text. Git then prints everything it receives, which is wasteful for a first
+    /// clone's hundreds of megabytes, so leave it out there.
+    pub fn traced(mut self, with_text: bool) -> Self {
+        self.traced = true;
+        self.command.env("GIT_TRACE_CURL", "1");
+        if !with_text {
+            self.command.env("GIT_TRACE_CURL_NO_DATA", "1");
+        }
+        self
+    }
+
+    /// Runs a command that talks to the remote, once. When it failed, the attempt comes back beside the output, for the
+    /// caller to retry or report. An error means that git could not be run at all.
+    pub fn attempt(&mut self, step: Step) -> Result<(GitOutput, Option<Attempt>), Failure> {
+        let (started, clock) = (SystemTime::now(), Instant::now());
+        let output = self.spawn_and_wait()?;
+        let took = clock.elapsed();
+        let hide = |text: &str| redact(text, &self.remote, self.token.as_deref());
+        let failed = (!output.status.success()).then(|| Attempt {
+            step,
+            started,
+            took,
+            http: output.http.clone().map(|http| http.redacted(hide)),
+            stderr: hide(&String::from_utf8_lossy(&output.stderr)),
+        });
+        Ok((output, failed))
+    }
+
     /// Runs git and returns its output whatever the exit status; for commands whose status is an answer
     /// (`merge-base --is-ancestor`, a rejected `push`).
     pub fn output(mut self) -> Result<GitOutput, Failure> {
@@ -287,14 +353,17 @@ impl GitCall {
     ///
     /// Only for commands that are safe to repeat blindly, which a fetch is. A push is not: the server may have taken it
     /// before the connection broke, so `SlotClone::push` looks at the remote before it sends again.
-    pub fn output_with_retries(mut self, retries: &mut Retries) -> Result<GitOutput, Failure> {
+    ///
+    /// `retries` keeps the failed attempts, for the error message.
+    pub fn output_with_retries(
+        mut self,
+        step: Step,
+        retries: &mut Retries,
+    ) -> Result<GitOutput, Failure> {
         debug_assert!(self.stdin.is_none(), "stdin is consumed by the first run");
         loop {
-            let output = self.spawn_and_wait()?;
-            if output.status.success()
-                || !retry::is_transient(&String::from_utf8_lossy(&output.stderr))
-                || !retries.wait()
-            {
+            let (output, failed) = self.attempt(step)?;
+            if !failed.is_some_and(|attempt| retries.wait_after(attempt)) {
                 return Ok(output);
             }
         }
@@ -323,17 +392,45 @@ impl GitCall {
             }
             _ => None,
         };
-        let output = child
-            .wait_with_output()
-            .map_err(|e| Failure::failed(format!("waiting for git: {e}")))?;
+        // Stderr is filtered line by line as it arrives rather than collected, since a trace repeats every byte git
+        // receives. It has its own thread so that neither pipe can fill up while the other is being read.
+        let mut lines = BufReader::new(child.stderr.take().expect("stderr is piped"));
+        let traced = self.traced;
+        let errors = std::thread::spawn(move || {
+            if !traced {
+                let mut all = Vec::new();
+                return lines.read_to_end(&mut all).map(|_| (all, None));
+            }
+            let mut filter = TraceFilter::default();
+            let mut line = Vec::new();
+            while lines.read_until(b'\n', &mut line)? > 0 {
+                filter.line(&line);
+                line.clear();
+            }
+            Ok(filter.finish())
+        });
+        let waiting = |e: std::io::Error| Failure::failed(format!("waiting for git: {e}"));
+        let mut stdout = Vec::new();
+        let read = child
+            .stdout
+            .take()
+            .expect("stdout is piped")
+            .read_to_end(&mut stdout);
+        let status = child.wait().map_err(waiting)?;
+        read.map_err(waiting)?;
+        let (stderr, http) = errors
+            .join()
+            .expect("the stderr reader does not panic")
+            .map_err(waiting)?;
         if let Some(writer) = writer {
             // A write error means git exited early; its status and stderr below say why.
             let _ = writer.join();
         }
         Ok(GitOutput {
-            status: output.status,
-            stdout: output.stdout,
-            stderr: output.stderr,
+            status,
+            stdout,
+            stderr,
+            http,
         })
     }
 
@@ -341,23 +438,11 @@ impl GitCall {
     pub fn run(self) -> Result<GitOutput, Failure> {
         let described = self.describe();
         let output = self.output()?;
-        Self::checked(&described, output, "")
-    }
-
-    /// `run` with `output_with_retries`' retries; the error says how many attempts were made.
-    pub fn run_with_retries(self, mut retries: Retries) -> Result<GitOutput, Failure> {
-        let described = self.describe();
-        let output = self.output_with_retries(&mut retries)?;
-        Self::checked(&described, output, &retries.note())
-    }
-
-    /// The output of a successful run, or a failure quoting git's stderr. `note` goes right after the exit status.
-    fn checked(described: &str, output: GitOutput, note: &str) -> Result<GitOutput, Failure> {
         if output.status.success() {
             Ok(output)
         } else {
             Err(Failure::failed(format!(
-                "{described} failed ({}){note}: {}",
+                "{described} failed ({}): {}",
                 output.status,
                 String::from_utf8_lossy(&output.stderr).trim()
             )))
@@ -379,11 +464,11 @@ impl GitCall {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader};
     use std::net::TcpListener;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use super::super::remote;
     use super::*;
 
     /// A server on 127.0.0.1 that answers every request with `status` and counts them. Returns its URL and the count.
@@ -402,7 +487,8 @@ mod tests {
                 counted.fetch_add(1, Ordering::SeqCst);
                 let _ = write!(
                     stream,
-                    "HTTP/1.1 {status} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    "HTTP/1.1 {status} X\r\ncf-ray: ray-1\r\nContent-Type: text/plain\r\nContent-Length: 13\r\n\
+                     Connection: close\r\n\r\nout of memory"
                 );
             }
         });
@@ -412,26 +498,34 @@ mod tests {
     /// Runs `git ls-remote` against a server that always answers `status`; returns the error and the request count.
     fn read_from_failing_server(status: u16) -> (String, usize) {
         let (url, count) = failing_server(status);
-        let error = Git::new(None)
+        let mut retries = Retries::without_waiting();
+        let output = Git::new(None)
             .at(&std::env::temp_dir())
             // The host's proxy settings must not route a request for 127.0.0.1 elsewhere.
             .env("no_proxy", "127.0.0.1")
             .args(["ls-remote", &url])
-            .run_with_retries(Retries::without_waiting())
-            .err()
-            .expect("the server never succeeds");
-        (error.message, count.load(Ordering::SeqCst))
+            .traced(true)
+            .output_with_retries(Step::List, &mut retries)
+            .unwrap();
+        assert!(!output.status.success(), "the server never succeeds");
+        let failure = remote::failure("listing", retries.attempts(), None);
+        (failure.message, count.load(Ordering::SeqCst))
     }
 
     /// A remote that stays broken still fails the command, after a bounded number of attempts, and the message says how
-    /// many: a real outage has to surface, and must not be hammered. This drives the real git, so it also checks that
-    /// the texts `retry` matches are the ones this host's git prints.
+    /// many and what the server answered: a real outage has to surface, and must not be hammered. This drives the real
+    /// git, so it also checks that the texts `retry` matches and the trace `remote` reads are what this host's git
+    /// prints.
     #[test]
     fn a_lasting_server_error_fails_after_bounded_retries() {
         let (message, requests) = read_from_failing_server(500);
         assert_eq!(requests, 7, "{message}");
-        assert!(message.contains("(after 7 attempts)"), "{message}");
-        assert!(message.contains("500"), "{message}");
+        assert!(message.contains("(after 7 attempts"), "{message}");
+        assert!(
+            message.contains("HTTP 500 X, saying \"out of memory\" (Cloudflare request ray-1)"),
+            "{message}"
+        );
+        assert!(!message.contains("http.c:"), "trace left in: {message}");
     }
 
     /// A refused token is not retried: waiting cannot fix it, and the caller should hear about it at once.
@@ -439,7 +533,8 @@ mod tests {
     fn a_refusal_is_not_retried() {
         let (message, requests) = read_from_failing_server(403);
         assert_eq!(requests, 1, "{message}");
-        assert!(!message.contains("attempts"), "{message}");
+        assert!(!message.contains("(after"), "{message}");
+        assert!(message.contains("refused the repo token"), "{message}");
     }
 
     const TOKEN: &str = "art_v1_secretsecret?expires=1760000000";
@@ -526,13 +621,16 @@ mod tests {
                 .any(|(k, v)| k == "GIT_LITERAL_PATHSPECS" && v == "1")
         );
         assert!(env.iter().any(|(_, v)| v == "core.hooksPath"));
-        // The key and its value travel in two variables with the same index.
-        let symlinks = env
-            .iter()
-            .find(|(_, v)| v == "core.symlinks")
-            .map(|(k, _)| k.replace("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))
-            .expect("core.symlinks is set");
-        assert!(env.iter().any(|(k, v)| *k == symlinks && v == "false"));
+        // Each key and its value travel in two variables with the same index. Protocol 0 is what keeps fetches from the
+        // records remote working (`FIXED_CONFIG`).
+        for (setting, expected) in [("core.symlinks", "false"), ("protocol.version", "0")] {
+            let value = env
+                .iter()
+                .find(|(_, v)| v == setting)
+                .map(|(k, _)| k.replace("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))
+                .expect(setting);
+            assert!(env.iter().any(|(k, v)| *k == value && v == expected));
+        }
         // Set and empty, not absent: absent would let git fall through to core.askPass and SSH_ASKPASS.
         assert!(env.iter().any(|(k, v)| k == "GIT_ASKPASS" && v.is_empty()));
         assert!(

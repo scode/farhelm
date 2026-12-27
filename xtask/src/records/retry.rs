@@ -11,6 +11,8 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::remote::Attempt;
+
 /// The waits before the second and later attempts, before jitter. Their number is the number of retries.
 const DELAYS: &[Duration] = &[
     Duration::from_secs(1),
@@ -22,10 +24,11 @@ const DELAYS: &[Duration] = &[
 ];
 
 /// The retries one operation has left. Make a fresh one per operation, so one command's early blip does not use up the
-/// patience of its later steps.
+/// patience of its later steps. It also keeps the failed attempts, so that the final error can show all of them.
 pub struct Retries {
     delays: &'static [Duration],
     used: usize,
+    attempts: Vec<Attempt>,
 }
 
 impl Retries {
@@ -33,6 +36,7 @@ impl Retries {
         Self {
             delays: DELAYS,
             used: 0,
+            attempts: Vec::new(),
         }
     }
 
@@ -42,6 +46,7 @@ impl Retries {
         Self {
             delays: &[Duration::ZERO; DELAYS.len()],
             used: 0,
+            attempts: Vec::new(),
         }
     }
 
@@ -53,6 +58,18 @@ impl Retries {
         self.used += 1;
         std::thread::sleep(with_jitter(*delay));
         true
+    }
+
+    /// Records a failed attempt, then waits like `wait` if it looks temporary. False means the operation has failed.
+    pub fn wait_after(&mut self, attempt: Attempt) -> bool {
+        let transient = attempt.is_transient();
+        self.attempts.push(attempt);
+        transient && self.wait()
+    }
+
+    /// Every attempt given to `wait_after`, oldest first.
+    pub fn attempts(&self) -> &[Attempt] {
+        &self.attempts
     }
 
     /// ` (after N attempts)` once anything was retried, to end a final error message with; empty otherwise.
@@ -115,7 +132,7 @@ pub fn is_transient(stderr: &str) -> bool {
 }
 
 /// The HTTP status in git's stderr, from curl's `The requested URL returned error: <status>`.
-fn http_status(stderr: &str) -> Option<u16> {
+pub fn http_status(stderr: &str) -> Option<u16> {
     let (_, rest) = stderr.split_once("The requested URL returned error: ")?;
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     digits.parse().ok()

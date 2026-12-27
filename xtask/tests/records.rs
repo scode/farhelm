@@ -2095,6 +2095,171 @@ fn failure_messages_do_not_quote_the_remote() {
     );
 }
 
+/// The remote is asked for as little as possible, because it answers one fetch at a time and fails when many arrive
+/// together: a clone that has the remote's `main` fetches nothing, and a clone that lacks it copies it from another
+/// slot's clone on the host. Both still end up with the remote's files.
+#[test]
+fn a_fetch_is_skipped_or_copied_from_another_slot() {
+    let world = World::new(&["exec-1", "exec-2"]);
+    world.path("exec-1", "plan/a");
+    world.write("exec-1", "farhelm/plans/a/log.md", "v1\n");
+    world.push("exec-1", &["plan/a"], "v1");
+
+    let path = world.git_wrapper(":");
+    for (slot, copies) in [("exec-1", 0), ("exec-2", 1), ("exec-2", 0)] {
+        let _ = fs::remove_file(world.argv_log());
+        let output = world
+            .tool(slot, &["path", "plan/a"])
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        assert_success(&output);
+        assert_eq!(stderr(&output), "");
+        let argv = fs::read_to_string(world.argv_log()).unwrap();
+        let fetches: Vec<&str> = argv.lines().filter(|l| l.contains(" fetch ")).collect();
+        assert_eq!(fetches.len(), copies, "{slot}: {fetches:?}");
+        assert!(
+            fetches.iter().all(|l| l.contains("/clones/exec-1/.git")),
+            "{slot}: {fetches:?}"
+        );
+        assert_eq!(
+            world.read(slot, "farhelm/plans/a/log.md").as_deref(),
+            Some("v1\n"),
+            "{slot}"
+        );
+    }
+}
+
+/// Slots take turns fetching, and one that waited gets what the others fetched meanwhile, even when `main` moved during
+/// the wait. That is the usual case when many slots work at once, and without it each of them would still send its own
+/// slow fetch. The test holds the lock as another slot's fetch would, moves `main`, and gives exec-1's clone the new
+/// commit before letting go.
+#[test]
+fn a_slot_that_waited_copies_the_newest_commit() {
+    let world = World::new(&["exec-1", "exec-2"]);
+    world.path("exec-1", "plan/a");
+    world.write("exec-1", "farhelm/plans/a/log.md", "v1\n");
+    world.push("exec-1", &["plan/a"], "v1");
+    let other = world.tmp.0.join("other");
+    git(
+        &world.tmp.0,
+        &["clone", "-q", world.remote.to_str().unwrap(), "other"],
+    );
+    let advance = |text: &str| {
+        fs::write(other.join("farhelm/plans/a/log.md"), text).unwrap();
+        git(&other, &["commit", "-qam", text.trim()]);
+        git(&other, &["push", "-q", "origin", "HEAD:main"]);
+    };
+    advance("v2\n");
+
+    let lock = fs::File::create(world.clones.join(".fetch.lock")).unwrap();
+    lock.lock().unwrap();
+    let mut waiting = world
+        .tool("exec-2", &["path", "plan/a"])
+        .env("PATH", world.git_wrapper(":"))
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    // Its look at exec-1's clone is the last thing it does before it needs the lock.
+    let looked = || {
+        fs::read_to_string(world.argv_log())
+            .is_ok_and(|argv| argv.contains("/clones/exec-1 rev-parse"))
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !looked() {
+        assert!(Instant::now() < deadline, "exec-2 never looked at exec-1");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    advance("v3\n");
+    git(&world.clone_of("exec-1"), &["fetch", "-q", "origin"]);
+    drop(lock);
+
+    assert!(waiting.wait().unwrap().success());
+    assert_eq!(
+        world.read("exec-2", "farhelm/plans/a/log.md").as_deref(),
+        Some("v3\n")
+    );
+    let argv = fs::read_to_string(world.argv_log()).unwrap();
+    assert!(
+        !argv
+            .lines()
+            .any(|l| l.contains(" fetch ") && l.ends_with(" origin")),
+        "exec-2 fetched from the remote: {argv}"
+    );
+}
+
+/// A push that ends in a clear refusal still reports the earlier attempt whose answer was lost, and says that it may
+/// have arrived: otherwise the caller would take the refusal for the whole story and think nothing was pushed.
+#[test]
+fn a_refused_push_still_reports_the_lost_answer_before_it() {
+    let world = World::new(&["exec-1"]);
+    world.path("exec-1", "plan/a");
+    world.write("exec-1", "farhelm/plans/a/log.md", "v1\n");
+    let bin = world.tmp.0.join("refusing-bin");
+    let pushes = world.tmp.0.join("pushes");
+    fs::create_dir_all(&bin).unwrap();
+    let script = format!(
+        "#!/bin/sh\n\
+         case \" $* \" in\n\
+         *\" push --porcelain \"*)\n\
+         echo push >> '{pushes}'\n\
+         code=403\n\
+         if [ \"$(grep -c push '{pushes}')\" -eq 1 ]; then code=500; fi\n\
+         echo \"error: RPC failed; HTTP $code curl 22 The requested URL returned error: $code\" >&2\n\
+         exit 128\n\
+         ;;\n\
+         esac\n\
+         exec '{git}' \"$@\"\n",
+        pushes = pushes.display(),
+        git = real_git().display(),
+    );
+    let path = bin.join("git");
+    fs::write(&path, script).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    let output = world
+        .tool("exec-1", &["push", "plan/a", "-m", "v1"])
+        .env("PATH", world.search_path(&[&bin]))
+        .output()
+        .unwrap();
+    assert_exit(&output, 1, "failed: HTTP 403 (after 2 attempts");
+    for needle in ["push: HTTP 500", "push: HTTP 403", "may still have arrived"] {
+        assert!(
+            stderr(&output).contains(needle),
+            "{needle}: {}",
+            stderr(&output)
+        );
+    }
+}
+
+/// A neighbor that cannot supply the commit costs nothing but time: the clone goes to the remote. Here the neighbor's
+/// ref names the commit but its objects are gone, as after a damaged disk or an interrupted cleanup.
+#[test]
+fn a_broken_neighbor_does_not_stop_a_fetch() {
+    let world = World::new(&["exec-1", "exec-2"]);
+    world.path("exec-1", "plan/a");
+    world.write("exec-1", "farhelm/plans/a/log.md", "v1\n");
+    world.push("exec-1", &["plan/a"], "v1");
+    let objects = world.clone_of("exec-1").join(".git/objects");
+    fs::remove_dir_all(&objects).unwrap();
+    fs::create_dir(&objects).unwrap();
+
+    let output = world
+        .tool("exec-2", &["path", "plan/a"])
+        .env("PATH", world.git_wrapper(":"))
+        .output()
+        .unwrap();
+    assert_success(&output);
+    let argv = fs::read_to_string(world.argv_log()).unwrap();
+    assert!(
+        argv.contains("/clones/exec-1/.git +"),
+        "premise: a copy was tried: {argv}"
+    );
+    assert_eq!(
+        world.read("exec-2", "farhelm/plans/a/log.md").as_deref(),
+        Some("v1\n")
+    );
+}
+
 /// A remote whose `main` no longer contains the clone's `HEAD` (history rewritten by a force push) is refused, and the
 /// clone keeps its commits and files: the tool never resets a clone to match a rewritten remote.
 #[test]
@@ -2150,7 +2315,7 @@ fn token_never_reaches_argv_config_or_output() {
 
     let argv = fs::read_to_string(world.argv_log()).unwrap();
     assert!(
-        argv.contains("fetch") && argv.contains("push"),
+        argv.contains("ls-remote") && argv.contains("push"),
         "premise: the wrapper saw the git calls"
     );
     assert!(!argv.contains("testsecret"), "token on a git command line");
@@ -2412,7 +2577,7 @@ fn backup_local_ref_lock_failure_is_a_fetch_failure_not_a_rewrite() {
     assert_exit(
         &output,
         1,
-        &format!("fetching the records repo failed: ! {first} {second} refs/heads/main"),
+        &format!("the backup repo could not take an update: ! {first} {second} refs/heads/main"),
     );
     assert!(
         !stderr(&output).contains("rewritten"),
@@ -2718,7 +2883,7 @@ fn a_successful_look_forgets_earlier_failures() {
     let script = format!(
         "#!/bin/sh\n\
          case \" $* \" in\n\
-         *\" fetch \"*)\n\
+         *\" ls-remote \"*)\n\
          echo look >> '{looks}'\n\
          if [ \"$(grep -c look '{looks}')\" -ne 12 ]; then echo 'fatal: blip' >&2; exit 128; fi\n\
          ;;\n\

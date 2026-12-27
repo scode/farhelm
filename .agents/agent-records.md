@@ -95,7 +95,15 @@ being landed.
 
 A server error (HTTP 5xx or 429) or a broken connection is retried up to six times with growing waits, about a minute in
 all, so a short failure of the repository only makes a call slower. A push first checks whether the commit it sent
-arrived. A failure that lasts longer, a refused token, and a transfer that stalls for five minutes still exit 1.
+arrived. A failure that lasts longer, a refused token, and a transfer that stalls for five minutes still exit 1. The
+error then says what the server answered, lists the failed attempts with their times and Cloudflare request ids, and
+gives a likely cause and what to do. Copy all of it into the log and into any report, since the request ids are what Cloudflare
+needs to look a failure up.
+
+The repository answers one fetch at a time and has failed when many arrived together, so the tool fetches only when the
+repository has something new. It copies from another clone under `clones/` when one already has it, and otherwise lets
+one slot per host fetch at a time (the lock is `clones/.fetch.lock`). A call can therefore wait for other slots'
+fetches, up to five minutes, and says so on stderr when it does. Let it finish rather than starting a second one.
 
 The tool needs git 2.32 or newer, and `backup` needs git 2.41 or newer. Each command checks the host's git before it
 reads a token or touches a clone, and refuses an older git with a message naming the version it found.
@@ -163,10 +171,12 @@ agent per checkout as `AGENTS.md` requires, so a clone has one writer.
 The first time a checkout needs its clone, create it with these commands, filling in the placeholders with literal
 values: `<remote>` is the `remote` line of `~/.fh-records/config`, `<home>` the home directory, `<repo-checkout>` this
 checkout's absolute path, and `<checkout>` its directory name. The credential helper answers git with the token file's
-contents the way Cloudflare's Basic-auth rule requires (the part before `?expires=`).
+contents the way Cloudflare's Basic-auth rule requires (the part before `?expires=`). `protocol.version=0` avoids git's
+newer protocol, which the repository has answered with HTTP 500 for clones that were behind. A clone made without it
+gets it once with `git -C <clone> config protocol.version 0`.
 
 ```
-git clone -c credential.helper= -c 'credential.helper=<repo-checkout>/scripts/records-git-credential.py <home>/.fh-records/agent-records_token' <remote> <home>/.fh-records/clones/attended/<checkout>
+git clone -c protocol.version=0 -c credential.helper= -c 'credential.helper=<repo-checkout>/scripts/records-git-credential.py <home>/.fh-records/agent-records_token' <remote> <home>/.fh-records/clones/attended/<checkout>
 ```
 
 Then, from the flow's start: write the log at its path in the clone as you go, and push it

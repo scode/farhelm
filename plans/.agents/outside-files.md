@@ -29,7 +29,8 @@ write. A checkout that is not a slot cannot run an executor or the monitor: stop
 - When `path` or `push` fails with exit 1 (the operation failed or was refused: remote error, token, config, conflicting
   edit, or permission), or `cargo` fails to build `xtask`, do not take the step it came before. Notify
   (`plans/AGENTS.md`, "Notifications": one line naming the slug, or the monitor), keep any claim where it is, and stop
-  the flow. A failed push leaves the clone as it was, so once the cause is fixed the flow carries on from the same step.
+  the flow. This holds even when the error's `what to do` line says to run the command again later: the tool has already
+  retried, and that line is for the maintainer and for resuming. A failed push leaves the clone as it was, so once the cause is fixed the flow carries on from the same step.
 - When `path` or `push` prints `records: set aside local edits to <path> ...`, another slot changed a file this slot had
   unpushed edits to (normally leftovers from a claim this slot no longer holds). Record the line in the executor log;
   the saved copy is where the line says, for the maintainer.

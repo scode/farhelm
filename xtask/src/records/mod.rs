@@ -83,6 +83,7 @@ mod error;
 mod git;
 mod host;
 mod names;
+mod remote;
 mod retry;
 mod settings;
 
@@ -189,7 +190,7 @@ fn path_with(
     let slot = config.slot_for(&context.cwd, config_path)?;
     let directory = name.directory(&slot.name)?;
     Git::require_version(git::SLOT_COMMANDS_MIN_GIT, SLOT_COMMANDS)?;
-    let git = Git::new(config.read_token()?);
+    let git = Git::new(config.read_token()?).for_remote(&config.remote);
     let clone = clone::SlotClone::open(&git, &config.clones_dir, &slot.name, &config.remote)?;
     clone.sync(&[])?;
     // Before creating anything: create_dir_all would happily create through a link to a directory elsewhere.
@@ -239,7 +240,7 @@ fn push_with(
         OsStr::new(host::TAILSCALE),
         host::LOOKUP_TIMEOUT,
     );
-    let git = Git::new(config.read_token()?);
+    let git = Git::new(config.read_token()?).for_remote(&config.remote);
     let clone = clone::SlotClone::open(&git, &config.clones_dir, &slot.name, &config.remote)?;
     match clone.push(&directories, message, &slot.name, host.as_ref())? {
         clone::PushOutcome::NothingToPush => println!("nothing to push"),
@@ -287,7 +288,7 @@ fn settings_command(
 /// The settings on the remote right now. The clone's lock is held only for the read.
 fn read_settings(config: &config::Config) -> Result<Settings, Failure> {
     Git::require_version(git::SLOT_COMMANDS_MIN_GIT, SLOT_COMMANDS)?;
-    let git = Git::new(config.read_token()?);
+    let git = Git::new(config.read_token()?).for_remote(&config.remote);
     let clone = open_settings_clone(&git, config)?;
     Settings::parse(clone.remote_file(SETTINGS_PATH)?.as_deref())
 }
@@ -317,7 +318,7 @@ fn set_settings(
         OsStr::new(host::TAILSCALE),
         host::LOOKUP_TIMEOUT,
     );
-    let git = Git::new(config.read_token()?);
+    let git = Git::new(config.read_token()?).for_remote(&config.remote);
     let clone = open_settings_clone(&git, config)?;
     let changed =
         clone.edit_remote_file(SETTINGS_PATH, "change settings", host.as_ref(), |text| {
