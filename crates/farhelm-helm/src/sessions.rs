@@ -4630,13 +4630,32 @@ fn still_running_text(action: LateAction) -> String {
 /// text that has to name the session after it is gone or renamed, so read it
 /// before the operation that text is about.
 async fn listed_title(state: &AppState, key: &store::SessionKey) -> String {
+    listed_names(state, key, None).await.0
+}
+
+/// Capture both names from the same listing before dispatch. A tab can
+/// disappear or its number can change before a late failure reaches the
+/// bell. Its ID still identifies the close that the notice settles.
+async fn listed_names(
+    state: &AppState,
+    key: &store::SessionKey,
+    tab_id: Option<&str>,
+) -> (String, Option<u32>) {
+    let names = |info: &farhelm_proto::SessionInfo| {
+        let number = tab_id.and_then(|id| {
+            let index = info.tabs.iter().position(|tab| tab.id == id)?;
+            Some(farhelm_proto::tab_numbers(&info.tabs)[index])
+        });
+        (info.title.clone(), number)
+    };
     let cached = state
         .store
         .cached_session(key.host, &key.session_id)
         .await
         .ok()
         .flatten()
-        .map(|info| info.title);
+        .as_ref()
+        .map(names);
     // A host without an identity has no cache, only its live list.
     let live = || {
         state
@@ -4645,12 +4664,14 @@ async fn listed_title(state: &AppState, key: &store::SessionKey) -> String {
             .live_sessions?
             .iter()
             .find(|info| info.id == key.session_id)
-            .map(|info| info.title.clone())
+            .map(names)
     };
-    cached
-        .or_else(live)
-        .filter(|title| !title.is_empty())
-        .unwrap_or_else(|| key.session_id.clone())
+    let (title, number) = cached.or_else(live).unwrap_or_default();
+    if title.is_empty() {
+        (key.session_id.clone(), number)
+    } else {
+        (title, number)
+    }
 }
 
 /// A problem the bell reports only if the helm's deadline passed first.
@@ -6214,7 +6235,9 @@ pub(crate) async fn open_tab(
 ///
 /// A confirmed close removes the tab from the recorded session (R-86HKJ).
 /// That's also how the app sees a late success. On error leave the list
-/// alone, since the tab may still be there (R-W9PAV).
+/// alone, since the tab may still be there (R-W9PAV). A late failure
+/// names it as the helm saw it before sending Close, even if the
+/// session list has changed by the time the answer arrives.
 pub(crate) async fn close_tab(
     State(state): State<Arc<AppState>>,
     AxPath((id, tab_id)): AxPath<(String, String)>,
@@ -6233,7 +6256,7 @@ pub(crate) async fn close_tab(
         false,
         async move {
             let _mutation = state.manager.activity().mutation(key.host);
-            let title = listed_title(&state, &key).await;
+            let (title, number) = listed_names(&state, &key, Some(&tab_id)).await;
             match client.close_tab(&key.session_id, &tab_id).await {
                 Ok(()) => {
                     record_change(&state, &claim, &key.session_id, |session| {
@@ -6249,7 +6272,7 @@ pub(crate) async fn close_tab(
                 Err(error) => {
                     // Two closes on the same session can be waiting at once.
                     // Only this tab's waiting line should go when its notice lands.
-                    let report = LateReport::problem(
+                    let mut report = LateReport::problem(
                         key,
                         Some(id),
                         Some(tab_id),
@@ -6257,6 +6280,13 @@ pub(crate) async fn close_tab(
                         LateAction::CloseTab,
                         &error,
                     );
+                    // The window names the tab on a timely refusal. Only
+                    // the bell needs the helm to supply the name (R-W9SPS).
+                    if let Some(report) = &mut report {
+                        let name = number
+                            .map_or_else(|| "a terminal tab".into(), |n| format!("Terminal {n}"));
+                        report.detail = format!("Problem closing {name}: {}", report.detail);
+                    }
                     (http_error(error), report, None)
                 }
             }

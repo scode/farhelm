@@ -376,7 +376,11 @@ fn every_window_notice_is_announced_in_its_own_words(cx: &mut TestAppContext) {
             Some(host("Review\u{202e} changes")),
             None,
         ))),
-        Notice::TabCloseRefused(Rc::new(RefusedTabClose::new(None, host("Still running.")))),
+        Notice::TabCloseRefused(Rc::new(RefusedTabClose::new(
+            None,
+            None,
+            host("Still running."),
+        ))),
         Notice::HostSetupNotStarted,
         Notice::HostCommand(Rc::new(HostCommand::new(
             7,
@@ -395,6 +399,12 @@ fn every_window_notice_is_announced_in_its_own_words(cx: &mut TestAppContext) {
     let posted = main.cx.update(|_, cx| notices::posted_with_sequence(cx));
     assert_eq!(posted.len(), count, "the premise: they all show");
     for (sequence, notice) in posted {
+        if let Notice::TabCloseRefused(_) = &notice {
+            assert_eq!(
+                notice.text().as_ref(),
+                "Problem closing a terminal tab: Still running."
+            );
+        }
         if let Notice::WaitingLaunch(launch) = &notice {
             assert!(notice.text().contains("build<U+202E><U+200B>"));
             assert!(!notice.text().contains("more waiting"));

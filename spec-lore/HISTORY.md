@@ -39,6 +39,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   the host. The maintainer chose a separate note that survives switching chats, including for a setting still waiting
   during a turn. The app never retries an interrupted action. From plan `chat-reconnect-and-reload-warnings`.
 
+- 2026-12-26 (R-W9PAV, R-PHXYW, R-S4T8H, R-06A3M) The maintainer asked that failed Close and Stop messages name the tab
+  as the user sees it, say who retries when known, and suggest waiting, a newer Farhelm, Delete or Restart only where
+  that works. The main tab's help describes the recovery card while it stands there. This replaces the Close advice in
+  the 2026-12-24 R-06A3M entry except for a damaged record, and the R-W9PAV summary approved that day. The retry and
+  window notice rules stand. See plan `shell-tab-numbers-guard-and-wording`, entry B.
+
 - 2026-12-26 (R-PEVNX) The maintainer chose the number after the highest shell tab number in use, counting from 1 again
   when none remain. Filling gaps would put Terminal 1 to the right of Terminal 3. A separate counter would need a
   database change. Tabs already open at the update can still change names. See plan

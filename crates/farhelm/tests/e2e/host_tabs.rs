@@ -1284,7 +1284,7 @@ async fn a_frozen_tab_at_restart_is_listed_and_deleted_only_when_covered() {
 /// that Delete ends the tab, and following it met a second refusal with no
 /// way on. Spec: a tab's record is overwritten with text that does not decode
 /// while no supervisor runs; the next supervisor lists the tab, refuses its
-/// close as a conflict that names the record's path and says Delete is
+/// close as a conflict that names the damage without the tab id and says Delete is
 /// refused too, and refuses an unconditional Delete with the shell's host
 /// still running. With the record's text back, the same Delete ends the host,
 /// so the damage was the only cause.
@@ -1326,7 +1326,7 @@ async fn a_tab_with_a_damaged_record_names_it_and_sends_nobody_to_delete() {
     let refused = format!("{refused:#}");
     assert!(
         refused.contains("saved record is damaged or unreadable")
-            && refused.contains(&record.display().to_string())
+            && !refused.contains(&tab.id)
             && refused.contains("Deleting the session won't work either"),
         "{refused}"
     );
@@ -1524,7 +1524,8 @@ pub(crate) async fn make_tab_unreadable(host: &HostTerminal) {
 
 /// Losing the connection must not turn an open tab into an ended one
 /// for Delete. A stale confirmation leaves the shell alone even after
-/// exhausting reconnects. Unconditional Delete ends it.
+/// exhausting reconnects and identifies it by the number the user saw.
+/// Unconditional Delete ends it.
 #[farhelm_testtrace::test]
 async fn a_tab_runtime_that_becomes_unreadable_is_untold_and_deleted() {
     let home = farhelm_teststate::tempdir().expect("home");
@@ -1545,7 +1546,8 @@ async fn a_tab_runtime_that_becomes_unreadable_is_untold_and_deleted() {
         .await
         .expect_err("whether the tab runs cannot be told");
     assert!(
-        format!("{guarded:#}").contains(&format!("terminal tab {} cannot be read", tab.id)),
+        format!("{guarded:#}").contains("Terminal 1 cannot be read")
+            && !format!("{guarded:#}").contains(&tab.id),
         "{guarded:#}"
     );
     assert!(!process_is_gone(tab_pid));
@@ -1690,7 +1692,8 @@ async fn a_failed_tab_end_is_retried_by_the_reap_after_its_backoff() {
         .expect_err("the injected end failure fails the close");
     let failed_at = tokio::time::Instant::now();
     assert!(
-        format!("{refused:#}").contains("injected end failure"),
+        format!("{refused:#}").contains("couldn't confirm that the terminal ended")
+            && format!("{refused:#}").contains("Farhelm will keep trying"),
         "{refused:#}"
     );
     // The close's sweep ended the shell, so the strip hides the tab; the
@@ -1796,8 +1799,8 @@ async fn wait_for_tab_finished(
 /// left nothing to try again with, so survivors could stay until the
 /// session's Delete. Spec: on a served supervisor ticking every 100 ms, with
 /// the sweep after a tab host's end made to fail until the test releases it
-/// (a seam): the user's close fails saying survivors could not be confirmed
-/// reaped; the host's process is gone (the end worked), the session still
+/// (a seam), Close says Farhelm will keep trying to clean up any
+/// remaining processes. The host's process is gone, the session still
 /// holds the tab, its record is still there, and the tab strip hides it (its
 /// host ended); once released, the reap sweeps again, removes the record and
 /// forgets the tab.
@@ -1824,8 +1827,10 @@ async fn a_tab_close_whose_last_sweep_fails_keeps_the_tab_for_the_reap() {
         .expect_err("the injected sweep failure fails the close");
     let message = format!("{refused:#}");
     assert!(
-        message.contains("could not be confirmed reaped")
-            && message.contains("injected sweep failure"),
+        message.contains(
+            "The terminal ended, but Farhelm couldn't confirm that all the shell's processes ended"
+        ) && message.contains("Farhelm will keep trying")
+            && !message.contains(&tab.id),
         "{message}"
     );
     wait_until_pid_gone(host_pid, WAIT_SECS).await;
@@ -1864,14 +1869,15 @@ async fn a_tab_close_whose_last_sweep_fails_keeps_the_tab_for_the_reap() {
 /// must hide it (`HostTab::host_ended`). Spec: on a served supervisor ticking
 /// every 100 ms, with the tab's host stopped by SIGSTOP (so its `Shutdown`
 /// cannot finish) and the sweep after the end failing until released: the
-/// user's close fails saying survivors could not be confirmed reaped; the
+/// Close says Farhelm will retry cleanup of any remaining processes. The
 /// host's process is gone; the tab's aborted runtime still does not read the
 /// host as ended (the premise that separates this path from the orderly
 /// one; with the host stopped it reads it unattributed rather than running,
 /// which the tab strip lists just the same); the
 /// session still holds the tab; the tab strip hides it; and a Stop that
-/// refuses while tabs are open goes through. Once released, the reap finishes
-/// the tab.
+/// refuses while tabs are open goes through. Its notice must name the
+/// hidden tab once and say who retries, since nobody can click it again.
+/// Once released, the reap finishes the tab.
 #[farhelm_testtrace::test]
 async fn a_signal_ended_tab_whose_last_sweep_fails_is_hidden_and_does_not_hold_stop() {
     let home = farhelm_teststate::tempdir().expect("home");
@@ -1897,8 +1903,10 @@ async fn a_signal_ended_tab_whose_last_sweep_fails_is_hidden_and_does_not_hold_s
         .expect_err("the injected sweep failure fails the close");
     let message = format!("{refused:#}");
     assert!(
-        message.contains("could not be confirmed reaped")
-            && message.contains("injected sweep failure"),
+        message.contains(
+            "The terminal ended, but Farhelm couldn't confirm that all the shell's processes ended"
+        ) && message.contains("Farhelm will keep trying")
+            && !message.contains(&tab.id),
         "the host was confirmed ended and only the last sweep failed: {message}"
     );
     wait_until_pid_gone(host_pid, WAIT_SECS).await;
@@ -1929,10 +1937,27 @@ async fn a_signal_ended_tab_whose_last_sweep_fails_is_hidden_and_does_not_hold_s
         listed_tabs(&h.client, &session.id).await.is_empty(),
         "the strip hides a tab whose host the close confirmed ended"
     );
-    h.client
+    let notice = h
+        .client
         .stop_session_guarded(&session.id, true, false, None)
         .await
-        .expect("no open tab holds a Stop that refuses while tabs are open");
+        .expect("no open tab holds a Stop that refuses while tabs are open")
+        .notice
+        .expect("Stop reports the failed cleanup of the hidden tab");
+    assert_eq!(notice.matches("Terminal 1").count(), 1, "{notice}");
+    assert!(notice.starts_with("The session stopped"), "{notice}");
+    // Keep the Stop summary readable on one line.
+    assert!(!notice.chars().any(char::is_control), "{notice}");
+    assert!(notice.contains("Farhelm will keep trying"), "{notice}");
+    for forbidden in [
+        tab.id.as_str(),
+        "terminal host",
+        "reaped",
+        "closing the tab again",
+        "close the tab again",
+    ] {
+        assert!(!notice.contains(forbidden), "{notice}");
+    }
 
     release.store(true, Ordering::SeqCst);
     wait_for_tab_finished(&h, &session.id, &tab.id, host_pid, &record).await;
@@ -1948,9 +1973,8 @@ async fn a_signal_ended_tab_whose_last_sweep_fails_is_hidden_and_does_not_hold_s
 /// the hangup had failed would hide exactly the survivors that sweep looks
 /// for. Spec: with the first end of a tab's host made to fail and the sweep
 /// after it made to fail until the test releases it (seams), the user's
-/// close fails with a message that names both injected failures and does
-/// not say the processes were reaped; once released, the reap finishes the
-/// tab.
+/// close reports both unconfirmed outcomes and says Farhelm will retry.
+/// Once released, the reap finishes the tab.
 #[farhelm_testtrace::test]
 async fn a_tab_close_whose_end_and_last_sweep_fail_reports_both() {
     let home = farhelm_teststate::tempdir().expect("home");
@@ -1983,12 +2007,16 @@ async fn a_tab_close_whose_end_and_last_sweep_fail_reports_both() {
         .expect_err("the injected failures fail the close");
     let message = format!("{refused:#}");
     assert!(
-        message.contains("injected end failure") && message.contains("injected sweep failure"),
+        message.contains("couldn't confirm that the terminal ended")
+            && message.contains("couldn't confirm that all the shell's processes ended")
+            && message.contains("Farhelm will keep trying"),
         "both failures are named: {message}"
     );
     assert!(
-        !message.contains("were reaped"),
-        "the reply does not claim the processes were reaped: {message}"
+        !message.contains("reaped")
+            && !message.contains("terminal host")
+            && !message.contains(&tab.id),
+        "the reply should keep implementation details in the log: {message}"
     );
 
     release.store(true, Ordering::SeqCst);
@@ -2070,7 +2098,8 @@ async fn a_failed_retry_sweep_advances_the_tab_reaps_backoff() {
         .await
         .expect_err("the injected end failure fails the close");
     assert!(
-        format!("{refused:#}").contains("injected end failure"),
+        format!("{refused:#}").contains("couldn't confirm that the terminal ended")
+            && format!("{refused:#}").contains("Farhelm will keep trying"),
         "{refused:#}"
     );
 
@@ -2151,8 +2180,8 @@ async fn an_exited_tabs_failed_first_sweep_backs_off() {
 /// end the shell on its own a second later (and a later close must still
 /// root its sweep at the live child, which this test does not observe).
 /// Spec: on a served supervisor ticking every 100 ms, with the first sweep
-/// before a tab host's end made to fail (a seam), the user's close of a live
-/// tab fails naming the injected failure; over the next 1.5 s (past the first
+/// before a tab host's end made to fail (a seam), Close asks the user
+/// to close the live tab again. Over the next 1.5 s (past the first
 /// one-second backoff, at fifteen ticks) the tab stays listed, its host keeps
 /// running and no further close sweeps it. Then, as the control that the
 /// reap was running all along, the tab's shell is told to exit, and the reap
@@ -2178,9 +2207,13 @@ async fn a_live_tabs_failed_first_close_is_not_taken_over_by_the_reap() {
         .close_tab(&session.id, &tab.id)
         .await
         .expect_err("the injected sweep failure fails the close");
+    let message = format!("{refused:#}");
     assert!(
-        format!("{refused:#}").contains("injected sweep failure"),
-        "{refused:#}"
+        message.contains("couldn't clean up the shell's processes")
+            && message.contains("Try closing the tab again")
+            && !message.contains("keep trying")
+            && !message.contains(&tab.id),
+        "{message}"
     );
     assert_eq!(
         calls.lock().unwrap().len(),

@@ -58,8 +58,9 @@ the environments-sandbox-sessions and environments-containers parts.
   the session and its main terminal view remain.
 - R-94YRK: With tabs open, Stop asks "Stop the agent and close N terminal tabs?" (or names the remaining tabs if the
   program exited), unless session confirmations are skipped.
-- R-PHXYW: A tab that cannot be closed does not stop Stop from closing the others; the reply names the failed tabs and
-  the client shows that notice, or, if a plain Stop in the app had already timed out, the rail's notices bell does.
+- R-PHXYW: Stop tries to close every tab even if one fails. The reply names failed tabs as the user sees them (mixed
+  versions in detail), with the reasons and advice of R-W9PAV. The client shows that notice, or, if a plain Stop in the
+  app had already timed out, the rail's notices bell does.
 - R-CBH9A: Restart and an agent exiting on its own leave tabs running; tabs can be opened after Stop, and another Stop
   closes them too.
 - R-Y0HXW: Stop is refused, for anyone and changing nothing, on a session whose latest launch was never confirmed and
@@ -329,12 +330,18 @@ review
 
 ### R-PHXYW: A tab that will not close
 
+Stop names tabs as they appeared before it closed any of them. It describes a hidden tab without a number of its own as
+a closing terminal tab. The advice counts the agent as ended. An older app can show a different number than the notice
+gives (R-ATZEG), and an older host may still name tabs by internal ID (accepted).
+
 The notice in the bell appears once the Stop ends, and names the host and the session as well as the tabs. Reading it
 marks it resolved, so that it can be cleared from the history. This covers the app's plain Stop, for one session or
 several. A plain Stop's late failures also go to the bell (R-FYHV7). An agent's Stop answers the agent. Stop and suspend
 follows R-KND66 instead and puts no such notice in the bell.
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::stop_session_forwards_tab_guard_and_cleanup_notice,
+test:crates/farhelm-supervisor/src/service/core.rs::stop_names_only_visible_tabs_by_their_position,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_signal_ended_tab_whose_last_sweep_fails_is_hidden_and_does_not_hold_stop,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_stop_keeps_its_tab_notice_in_the_feed, review
 
 ### R-CBH9A: Tabs outlive Restart and an agent's own exit

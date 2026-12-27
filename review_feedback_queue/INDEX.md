@@ -2842,10 +2842,6 @@ consequences.
 - [`slow-failing-shell-tab-vanishes.md`](slow-failing-shell-tab-vanishes.md) — If the user's shell startup files fail
   later than 250 ms after a tab opens, the tab appears and vanishes with no message, on every try.
 
-- [`unreadable-tab-close-advises-session-delete.md`](unreadable-tab-close-advises-session-delete.md) — Closing a shell
-  tab that Farhelm has briefly lost contact with says only that deleting the session may end it, though Farhelm is
-  reconnecting and closing again soon would work.
-
 - [`shell-tab-band-misdescribes-lost-terminal.md`](shell-tab-band-misdescribes-lost-terminal.md) — The red band on a
   shell tab Farhelm cannot reach calls its helper process a "host", the word for a machine, and names restarting the
   supervisor as the remedy even where that changes nothing.

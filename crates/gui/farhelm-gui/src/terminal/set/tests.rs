@@ -555,19 +555,25 @@ fn the_agent_terminals_tab_has_no_close_control(cx: &mut TestAppContext) {
     }
 }
 
-/// A shell session's main terminal runs the shell itself, and its row reads "Bash shell · No agent"; a tab called Agent
-/// beside that would name something the session does not have. Specified: with the open session launched as Bash and
-/// one tab listed, the strip paints "Shell" then "Terminal 1", and session b, an agent session, still paints "Agent".
-#[gpui::test]
-fn a_shell_sessions_main_tab_names_the_shell(cx: &mut TestAppContext) {
-    let mut shell = session("a")
+/// The shell has no conversation to resume. Use the same launch for its running and recovery views.
+fn shell_session() -> crate::session_list::tests::Fixture {
+    session("a")
         .launch(json!({
             "kind": "agent",
             "selection": {"harness": "bash", "permissions": null},
             "start": ["bash", "{farhelm_args}"],
             "resume": null,
         }))
-        .entry();
+        .restart_offer("no_conversation_reporting")
+        .agent_kind("generic")
+}
+
+/// A shell session's main terminal runs the shell itself, and its row reads "Bash shell · No agent"; a tab called Agent
+/// beside that would name something the session does not have. Specified: with the open session launched as Bash and
+/// one tab listed, the strip paints "Shell" then "Terminal 1", and session b, an agent session, still paints "Agent".
+#[gpui::test]
+fn a_shell_sessions_main_tab_names_the_shell(cx: &mut TestAppContext) {
+    let mut shell = shell_session().entry();
     shell.value["tabs"] = json!([{ "id": "t1" }]);
     let snapshot = vec![
         CollectionState {
@@ -5340,6 +5346,33 @@ fn a_close_chord_between_a_rename_and_its_draw_leaves_no_question(cx: &mut TestA
     assert_eq!(deleted(&mut window.helm), [] as [String; 0]);
 }
 
+/// Skip lets the shortcut go through before a rename reaches the screen.
+/// A later refusal must identify the shell by the name the user saw.
+#[gpui::test]
+fn a_refusal_names_the_tab_as_drawn_before_the_rename(cx: &mut TestAppContext) {
+    let mut window = skipping_with_shown(cx, &["t1", "t2", "t3"], T2_TAB);
+    assert_eq!(
+        window.strip_labels(),
+        ["Agent", "Terminal 1", "Terminal 2", "Terminal 3"]
+    );
+    let set = window.set();
+    window.cx.update(|w, cx| {
+        push_tabs_undrawn(&set, &["t2", "t3"], cx);
+        assert_eq!(set.read(cx).tabs[0].label, "Terminal 1");
+        assert!(TerminalSet::close_shown(&set, w, cx));
+    });
+    settle(window.cx);
+    let sent = tab_requests(&mut window.helm);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].2, "/api/sessions/a/tabs/t2");
+    window.push_tabs(&["t3"]);
+    refuse_close(&mut window, sent[0].0, 500, "cleanup failed");
+    assert_eq!(
+        notice_texts(&mut window),
+        ["Problem closing Terminal 2 in a: cleanup failed"]
+    );
+}
+
 /// A supervisor that can read a tab's tag again can supply the number without changing a single id.
 /// The question about the placeholder's old name must go, even though its anchor hasn't moved.
 #[gpui::test]
@@ -5396,9 +5429,8 @@ fn a_close_question_survives_a_change_of_position_with_the_same_number(cx: &mut 
 /// case's other half, a later successful close of the other tab leaving the refusal shown, is covered in part by
 /// [`skipped_questions_close_at_once_side_by_side_and_a_refusal_shows_on_its_tab`], where the sibling's close succeeds
 /// alongside the refused one. Specified: with t1 and t2 live, Terminal 1's close confirmed and refused with a 500 and
-/// the helm's words draws t1's refusal line with "Close tab: " and those words; t1 is still listed and its stream is
-/// still attached; choosing Terminal 1 and typing reaches t1's stream; Terminal 1's × then opens "Close Terminal 1?"
-/// again.
+/// the helm's words draws t1's refusal line with "Problem closing Terminal 1: " and those words. It stays listed and
+/// attached. Choosing Terminal 1 and typing reaches t1's stream. Terminal 1's × then opens "Close Terminal 1?" again.
 #[gpui::test]
 fn a_refused_close_leaves_its_tab_listed_attached_and_live(cx: &mut TestAppContext) {
     let mut window = open(cx, snapshot(&["t1", "t2"]));
@@ -5432,7 +5464,8 @@ fn a_refused_close_leaves_its_tab_listed_attached_and_live(cx: &mut TestAppConte
     );
     let painted = painted(&test_support::frame(window.cx)).join(" ");
     assert!(
-        painted.contains("Close tab: ") && painted.contains("injected close failure"),
+        painted.contains("Problem closing Terminal 1: ")
+            && painted.contains("injected close failure"),
         "{painted}"
     );
     assert_eq!(window.strip_labels(), ["Agent", "Terminal 1", "Terminal 2"]);
@@ -5451,11 +5484,9 @@ fn a_refused_close_leaves_its_tab_listed_attached_and_live(cx: &mut TestAppConte
     );
 }
 
-/// The supervisor's words for a failed close put the cause last, after a tab id and what was tried, so a line that does
-/// not wrap shows that the close failed and hides why; and a line drawn without a name does not exist for a screen
-/// reader (R-R6TZG). Specified: a close refused with one 600-character word, which has nowhere to break between words,
-/// draws t1's refusal line inside the pane's width and over several lines, and a screen reader reads "Close tab: " and
-/// all of it. Wrapping needs the real text system (R-VE9DD).
+/// A clipped refusal can lose the reason for a failed close, and a line without a name is invisible to a
+/// screen reader (R-R6TZG). Even a 600-character word must wrap inside the pane. A screen reader gets
+/// "Problem closing Terminal 1: " and the whole reason. Wrapping needs the real text system (R-VE9DD).
 #[test]
 fn a_long_close_refusal_wraps_in_the_pane_and_can_be_read_aloud() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -5487,7 +5518,7 @@ fn a_long_close_refusal_wraps_in_the_pane_and_can_be_read_aloud() {
         );
         assert_eq!(
             test_support::label(window.cx, refusal),
-            Some(format!("Close tab: {why}"))
+            Some(format!("Problem closing Terminal 1: {why}"))
         );
     });
 }
@@ -5530,20 +5561,27 @@ fn notice_texts(window: &mut Window<'_>) -> Vec<String> {
 /// host then hides the tab and refuses the close, and since the reason shows only on a line of the tab's own, the user
 /// was never told that something may still run (R-W9PAV, R-A2RY0). The helm answers before it refreshes the list, but
 /// the push can win. Specified: t1's close refused with a 500 while the row still lists t1 shows the reason under the
-/// strip and posts nothing; the push that drops t1 then posts one notice naming session a and the reason. t2, dropped
-/// by a push before its refusal comes, gets one notice even for a 504. Without the helm's marker that's a
-/// final answer from the host and no report will follow in Notifications.
+/// strip and posts nothing. The push that drops t1 then posts one notice naming Terminal 8, session a and the reason.
+/// Dropped before its refusal comes, t2 gets one notice even for a 504. Without the helm's marker that's a final
+/// answer from the host and no report will follow in Notifications.
 #[gpui::test]
 fn a_refused_close_leaves_one_notice_in_either_order(cx: &mut TestAppContext) {
-    let mut window = open(cx, skipping(&["t1", "t2"]));
+    let mut state = skipping(&["t1", "t2"]);
+    state[0].entries[0].value["tabs"][0]["number"] = json!(8);
+    let mut window = open(cx, state);
     tab_requests(&mut window.helm);
-    let first = "Problem closing a terminal tab in a: could not confirm t1".to_owned();
+    assert_eq!(window.strip_labels(), ["Agent", "Terminal 8", "Terminal 2"]);
+    let first = "Problem closing Terminal 8 in a: still running".to_owned();
     let close = press_close(&mut window, "t1");
-    refuse_close(&mut window, close, 500, "could not confirm t1");
-    assert!(drawn(window.cx, "session-terminal-close-refusal-t1"));
+    refuse_close(&mut window, close, 500, "still running");
+    assert_eq!(
+        test_support::label(window.cx, "session-terminal-close-refusal-t1").as_deref(),
+        Some("Problem closing Terminal 8: still running")
+    );
     assert_eq!(notice_texts(&mut window), Vec::<String>::new());
     window.push_tabs(&["t2"]);
     assert_eq!(notice_texts(&mut window), std::slice::from_ref(&first));
+    assert_eq!(window.strip_labels(), ["Agent", "Terminal 1"]);
 
     let close = press_close(&mut window, "t2");
     window.push_tabs(&[]);
@@ -5552,12 +5590,12 @@ fn a_refused_close_leaves_one_notice_in_either_order(cx: &mut TestAppContext) {
         std::slice::from_ref(&first),
         "no answer yet"
     );
-    refuse_close(&mut window, close, 504, "could not confirm t2");
+    refuse_close(&mut window, close, 504, "could not confirm cleanup");
     assert_eq!(
         notice_texts(&mut window),
         [
             first,
-            "Problem closing a terminal tab in a: could not confirm t2".to_owned()
+            "Problem closing Terminal 1 in a: could not confirm cleanup".to_owned()
         ]
     );
 }
@@ -5591,7 +5629,7 @@ fn a_refusal_is_forgotten_once_its_tab_goes_for_another_reason(cx: &mut TestAppC
     refuse_close(&mut window, close, 500, "slow push");
     test_support::advance(window.cx, Duration::from_secs(3));
     window.push_tabs(&["t2", "t3"]);
-    let slow = ["Problem closing a terminal tab in a: slow push".to_owned()];
+    let slow = ["Problem closing Terminal 1 in a: slow push".to_owned()];
     assert_eq!(notice_texts(&mut window), slow);
 
     let close = press_close(&mut window, "t2");
@@ -5626,7 +5664,7 @@ fn a_refused_close_follows_the_user_to_another_session_once(cx: &mut TestAppCont
         "the premise: t1 lives"
     );
     click(window.cx, "session-row-b");
-    let first = "Problem closing a terminal tab in a: the shell still runs".to_owned();
+    let first = "Problem closing Terminal 1 in a: the shell still runs".to_owned();
     assert_eq!(notice_texts(&mut window), std::slice::from_ref(&first));
     window.push_tabs(&["t2"]);
     assert_eq!(notice_texts(&mut window), std::slice::from_ref(&first));
@@ -5644,7 +5682,7 @@ fn a_refused_close_follows_the_user_to_another_session_once(cx: &mut TestAppCont
         notice_texts(&mut window),
         [
             first,
-            "Problem closing a terminal tab in a: too late".to_owned()
+            "Problem closing Terminal 1 in a: too late".to_owned()
         ]
     );
 }
@@ -5692,14 +5730,14 @@ fn a_refused_close_is_reported_when_its_session_loses_its_terminals(cx: &mut Tes
         !drawn(window.cx, "session-row-a"),
         "the premise: a has left the list"
     );
-    let first = "Problem closing a terminal tab in a: then the card".to_owned();
+    let first = "Problem closing Terminal 1 in a: then the card".to_owned();
     assert_eq!(notice_texts(&mut window), std::slice::from_ref(&first));
     refuse_close(&mut window, gone, 500, "its session is gone");
     assert_eq!(
         notice_texts(&mut window),
         [
             first,
-            "Problem closing a terminal tab in a: its session is gone".to_owned()
+            "Problem closing Terminal 2 in a: its session is gone".to_owned()
         ]
     );
 }
@@ -5735,12 +5773,12 @@ fn a_refused_close_of_a_session_held_out_of_view_is_a_notice(cx: &mut TestAppCon
         FakePhase::Attached,
         "the premise: a is held out of view"
     );
-    let first = "Problem closing a terminal tab in a: before the switch".to_owned();
+    let first = "Problem closing Terminal 1 in a: before the switch".to_owned();
     assert_eq!(notice_texts(&mut window), std::slice::from_ref(&first));
     refuse_close(&mut window, t2, 500, "while b is open");
     let both = [
         first,
-        "Problem closing a terminal tab in a: while b is open".to_owned(),
+        "Problem closing Terminal 2 in a: while b is open".to_owned(),
     ];
     assert_eq!(notice_texts(&mut window), both);
 
@@ -5755,17 +5793,17 @@ fn a_refused_close_of_a_session_held_out_of_view_is_a_notice(cx: &mut TestAppCon
 
 /// Two closes can fail for the same reason, such as a host too busy to answer either, and each may have left something
 /// running. Notices that read the same show once, so without an identity of its own the second would hide behind the
-/// first, and one Dismiss would answer for both (R-HNHN8). Specified: t1 and t2 refused in the same words and dropped
-/// leave two notices, each with its own Dismiss; the first one's Dismiss leaves the second.
+/// first, and one Dismiss would answer for both (R-HNHN8). Drop the first unnumbered tab before closing the
+/// second, so both read "Terminal 1" at the time of the close. Dismissing the first must leave the second.
 #[gpui::test]
 fn two_refusals_in_the_same_words_are_dismissed_one_by_one(cx: &mut TestAppContext) {
     let mut window = open(cx, skipping(&["t1", "t2"]));
     tab_requests(&mut window.helm);
-    for tab in ["t1", "t2"] {
+    for (tab, remaining) in [("t1", &["t2"][..]), ("t2", &[][..])] {
         let close = press_close(&mut window, tab);
         refuse_close(&mut window, close, 500, "the host is busy");
+        window.push_tabs(remaining);
     }
-    window.push_tabs(&[]);
     let posted = window.cx.update(|_, cx| notices::posted(cx));
     let [
         Notice::TabCloseRefused(first),
@@ -5903,7 +5941,7 @@ fn a_tab_that_opens_late_leaves_focus_and_selection_alone(cx: &mut TestAppContex
     assert!(!window.typed_into(shell));
 }
 
-/// A close belongs to one tab, but New terminal belongs to the session. Settle one close through a problem,
+/// A close's waiting line names its tab, but New terminal belongs to the session. Settle one close through a problem,
 /// the other through removal and the open through a lost answer. None may turn into a window notice (R-W9PAV).
 #[gpui::test]
 fn timed_out_closes_and_a_session_action_settle_independently(cx: &mut TestAppContext) {
@@ -5921,10 +5959,14 @@ fn timed_out_closes_and_a_session_action_settle_independently(cx: &mut TestAppCo
     let t1 = "session-terminal-close-refusal-t1";
     let t2 = "session-terminal-close-refusal-t2";
     let header = "session-header-outcome-a";
-    for line in [t1, t2, header] {
+    for (line, expected) in [
+        (t1, "Terminal 1: Waiting for the host."),
+        (t2, "Terminal 2: Waiting for the host."),
+        (header, "Waiting for the host."),
+    ] {
         assert_eq!(
             test_support::label(window.cx, line).as_deref(),
-            Some("Waiting for the host."),
+            Some(expected),
             "{line}"
         );
     }
@@ -6000,7 +6042,7 @@ fn a_tab_close_cut_off_by_reset_reports_only_in_the_bell(cx: &mut TestAppContext
 /// under its own key, so a sibling closes alongside one still in flight (the old spec's "a sibling can close alongside
 /// it"), a second press on a closing tab sends nothing, and a refused close says why under the strip, on that tab
 /// alone. Specified: with the switch on and tabs t1 and t2, the ×s of t1, t1 again and t2 send one DELETE for each tab;
-/// t1's refused with the helm's words draws "Close tab: " and the words in t1's refusal line and none for t2.
+/// t1's refusal names Terminal 1 and gives the helm's words, with no line for t2.
 #[gpui::test]
 fn skipped_questions_close_at_once_side_by_side_and_a_refusal_shows_on_its_tab(
     cx: &mut TestAppContext,
@@ -6038,7 +6080,8 @@ fn skipped_questions_close_at_once_side_by_side_and_a_refusal_shows_on_its_tab(
     );
     let painted = painted(&test_support::frame(window.cx)).join(" ");
     assert!(
-        painted.contains("Close tab: ") && painted.contains("no such terminal tab"),
+        painted.contains("Problem closing Terminal 1: ")
+            && painted.contains("no such terminal tab"),
         "{painted}"
     );
 }
@@ -11351,6 +11394,99 @@ fn a_shell_tab_works_beside_the_recovery_card(cx: &mut TestAppContext) {
     assert!(!drawn(window.cx, CARD));
     assert!(!window.typed_into(0), "the shortcuts reach no shell");
     assert_eq!(window.tabs_attached().len(), 1, "nothing else attached");
+}
+
+/// Read the hover help actually displayed, including on an unavailable control. Moving away first
+/// matters when a push changes the help for a button that's still under the pointer.
+fn card_tab_help(window: &mut Window<'_>, id: &'static str) -> String {
+    let away = test_support::center(window.cx, CARD);
+    window.point_at(away);
+    let at = test_support::center(window.cx, id);
+    window.point_at(at);
+    test_support::advance(window.cx, crate::layers::HOVER_DELAY);
+    window
+        .cx
+        .update(|w, cx| crate::layers::shown_tooltip(w, cx))
+        .unwrap_or_else(|| panic!("no hover help on {id}"))
+        .text
+        .to_string()
+}
+
+/// The main tab leads back to recovery while the session has no main terminal (R-S4T8H).
+/// Both routes to that tab must say what is there and keep explaining the experimental chip.
+#[gpui::test]
+fn the_main_tab_describes_the_recovery_card_in_both_lists(cx: &mut TestAppContext) {
+    use super::{AGENT_TAB_EXP_ID, ALL_TABS_AGENT_ID, ALL_TABS_ID};
+    let ids = tab_ids(20);
+    let tabs: Vec<_> = ids.iter().map(String::as_str).collect();
+    let mut window = open(cx, with_missing_terminal(snapshot(&tabs), &tabs));
+    for (mut entry, label, experimental) in [
+        (row("a", &tabs), "Agent", false),
+        (direct_row("a", &tabs), "Agent", true),
+        (shell_session().tabs(tabs.len()).entry(), "Shell", false),
+    ] {
+        entry.value["status"] = json!({"state":"interrupted"});
+        window.push_row(entry);
+        assert!(drawn(window.cx, CARD));
+        assert_eq!(
+            test_support::label(window.cx, AGENT_TAB_ID).as_deref(),
+            Some(label)
+        );
+        assert_eq!(drawn(window.cx, AGENT_TAB_EXP_ID), experimental);
+        let expected = if experimental {
+            "Show recovery options for this agent (experimental)"
+        } else {
+            "Show recovery options for this session"
+        };
+        assert_eq!(card_tab_help(&mut window, AGENT_TAB_ID), expected);
+        click(window.cx, ALL_TABS_ID);
+        assert_eq!(card_tab_help(&mut window, ALL_TABS_AGENT_ID), expected);
+        keys(window.cx, "escape");
+    }
+}
+
+/// Restart with… can accept a conversation even if plain Restart can't resume one. Conversely,
+/// a retired launch's cached Resume offer says nothing about what this app can do (R-S4T8H).
+#[gpui::test]
+fn new_terminal_help_checks_both_ways_to_restart(cx: &mut TestAppContext) {
+    let mut window = open(cx, with_missing_terminal(snapshot(&["t1"]), &["t1"]));
+    for (fixture, restart, restart_with) in [
+        (session("a").legacy_claude(true), true, false),
+        (session("a").restart_offer("not_captured"), false, true),
+        (
+            session("a").cursor_agent().restart_offer("resume"),
+            false,
+            false,
+        ),
+        (shell_session(), false, false),
+    ] {
+        window.push_row(
+            fixture
+                .status(json!({"state":"interrupted"}))
+                .tabs(1)
+                .entry(),
+        );
+        assert!(drawn(window.cx, CARD));
+        window.cx.update(|_, cx| {
+            let store = crate::session::current_store(cx).expect("connected");
+            let row = store
+                .read(cx)
+                .collections()
+                .get::<farhelm_proto::ui_channel::SessionRow>("a")
+                .expect("a is listed");
+            assert_eq!(crate::session_list::restart::offered(row), restart);
+            assert_eq!(
+                crate::launcher::entry::restart_with_unavailable("a", cx).is_none(),
+                restart_with
+            );
+        });
+        let expected = if restart || restart_with {
+            "Can't open a new shell tab until this session is running again"
+        } else {
+            "Can't open a new shell tab. This session isn't running and can't be restarted."
+        };
+        assert_eq!(card_tab_help(&mut window, super::ADD_ID), expected);
+    }
 }
 
 /// R-M0DN7, R-HHQBD: a tab opens only beside a running main terminal, so New terminal would send a request the host

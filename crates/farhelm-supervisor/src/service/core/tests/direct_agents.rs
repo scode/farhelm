@@ -8996,7 +8996,7 @@ async fn a_failed_run_delete_refuses_unverified_hosts_before_sealing() {
         (
             HostTerminal::unnamed_for_test(Unavailability::Busy),
             false,
-            "terminal tab t1",
+            "a terminal tab cannot be read",
         ),
         (
             HostTerminal::gone_for_test(process),

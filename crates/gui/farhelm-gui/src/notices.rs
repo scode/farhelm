@@ -843,21 +843,25 @@ impl SkippedSessions {
     }
 }
 
-/// One refused close of a terminal tab. Each has its own identity, so two that failed for the same reason show, and are
-/// dismissed, one by one.
+/// One refused close of a terminal tab. The tab and session can both go away before the refusal arrives.
+/// Keep the names shown when the close started. A later close can have the same names and reason, so
+/// each notice still needs its own identity to be dismissed separately.
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub struct RefusedTabClose {
     occurrence: u64,
+    /// The app's own "Terminal N" label, never the host's tab id.
+    label: Option<String>,
     title: Option<HostText>,
     reason: HostText,
 }
 
 impl RefusedTabClose {
-    /// Build a notice for a close refused with `reason`, the host's own words, in the session titled `title` as its
-    /// row said when the close started. With no title known, or an empty one, the notice names no session.
-    pub(crate) fn new(title: Option<HostText>, reason: HostText) -> Self {
+    /// A close against a tab that has already gone can lack a label. An absent or empty title
+    /// leaves out the session too. In either case the reason still matters.
+    pub(crate) fn new(label: Option<String>, title: Option<HostText>, reason: HostText) -> Self {
         Self {
             occurrence: next_occurrence(),
+            label,
             title: title.filter(|title| !title.raw().is_empty()),
             reason,
         }
@@ -873,8 +877,11 @@ impl RefusedTabClose {
     /// is still open: a close can also be refused after the shell ended, when what it left running could not be
     /// confirmed gone.
     pub(crate) fn sentence(&self) -> HostSentence {
-        let mut sentence = HostSentence::new(("notice-refused-tab-close", self.key()))
-            .text("Problem closing a terminal tab");
+        let mut sentence =
+            HostSentence::new(("notice-refused-tab-close", self.key())).text(format!(
+                "Problem closing {}",
+                self.label.as_deref().unwrap_or("a terminal tab")
+            ));
         if let Some(title) = &self.title {
             sentence = sentence.text(" in ").host(title);
         }
