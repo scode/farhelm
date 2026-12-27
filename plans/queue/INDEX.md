@@ -16,7 +16,7 @@ Priority: direct-agent-codex expedited 2594497fc7ffd397
 - [pending] `enter-in-chat.md` — Keep Enter in chat from granting permission. (after `tab-to-answer.md`)
 - [pending] `preserve-answer.md` — Keep focus on the answer being typed. (after `enter-in-chat.md`)
 - [pending] `quit-drafts.md` — Ask before quitting with unfinished messages. (after `ended-drafts.md`, `failed-first-message.md`, `preserve-answer.md`)
-- [in-flight 926f07] `mac-activation.md` — Use the first Mac click only to activate Farhelm. (after `mac-tab-away.md`)
+- [complete] `mac-activation.md` — Use the first Mac click only to activate Farhelm. (after `mac-tab-away.md`)
 - [complete] `invalid-template-keys.md` — Keep template entry open after an unexpected key. (after `busy-template-keys.md`)
 - [pending] `confirm-retry-replace.md` — Ask again when retrying would replace a session. (after `ended-drafts.md`)
 - [pending] `confirm-interrupted.md` — Ask before deleting interrupted sessions. (after `delete-jobs.md`, `ended-drafts.md`)
