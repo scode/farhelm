@@ -32,9 +32,7 @@ use super::plan::{
     ResolvedPath, UninstallFacts,
 };
 use super::setup_sign_in::SignInIntent;
-use crate::manager::{
-    ConnectionManager, ConnectionStage, HostState, ProvisionLockGuard, peer_text,
-};
+use crate::manager::{ConnectionManager, HostState, PromptedSignIn, ProvisionLockGuard, peer_text};
 use crate::store::{
     DialedAs, FirstContactOutcome, HelmStore, HostId, HostKind, HostRow, HostStoreError,
 };
@@ -566,6 +564,13 @@ fn attach_refusal(state: &HostState, listed_twice: Option<&ListedTwice>) -> Opti
         _ => return None,
     };
     Some(BackendFailure::new(sentence, ""))
+}
+
+/// A refusal can establish which supervisor answered during discovery. After
+/// installation the new supervisor also has to accept the connection.
+enum AttachGoal {
+    CheckPeer,
+    Connect,
 }
 
 /// The two entries behind a [`HostState::Duplicate`], as the message about it
@@ -4363,20 +4368,9 @@ impl ProvisioningService {
         if on_checked_peer(None, target) {
             return Ok(());
         }
-        let Err(failure) = self.attach_supervisor(host, target).await else {
-            return Ok(());
-        };
-        let refused_there = self.manager.status(host).is_some_and(|status| {
-            matches!(
-                status.state,
-                HostState::VersionSkew { .. }
-                    | HostState::IdentityMismatch { .. }
-                    | HostState::IdentityUnverified { .. }
-                    | HostState::Duplicate { .. }
-                    | HostState::OwnedElsewhere { .. }
-            ) && on_checked_peer(status.dialed_peer.as_deref(), target)
-        });
-        if refused_there { Ok(()) } else { Err(failure) }
+        self.wait_for_supervisor(host, target, AttachGoal::CheckPeer)
+            .await
+            .map(|_| ())
     }
 
     async fn finish_use_as_is(
@@ -4807,6 +4801,18 @@ impl ProvisioningService {
         host: HostId,
         target: &ProvisioningTarget,
     ) -> Result<ActionOutcome, BackendFailure> {
+        self.wait_for_supervisor(host, target, AttachGoal::Connect)
+            .await
+    }
+
+    /// Decide from the status that ended the wait. A later read can show an
+    /// earlier ownership refusal even when this dial stopped at SSH sign-in.
+    async fn wait_for_supervisor(
+        &self,
+        host: HostId,
+        target: &ProvisioningTarget,
+        goal: AttachGoal,
+    ) -> Result<ActionOutcome, BackendFailure> {
         if let Some(outcome) = self.backend.injected_attach(target).await? {
             return Ok(outcome);
         }
@@ -4849,7 +4855,7 @@ impl ProvisioningService {
                 None,
             )
         };
-        let mut deadline = Some(tokio::time::Instant::now() + ATTACH_TIMEOUT);
+        let started = tokio::time::Instant::now();
         loop {
             let status = self.manager.status(host).ok_or_else(|| {
                 BackendFailure::new(
@@ -4867,17 +4873,39 @@ impl ProvisioningService {
                 }
                 return Ok(ActionOutcome::Completed);
             }
-            if matches!(status.state, HostState::SignInNeeded) {
-                return Err(BackendFailure::new(
-                    "Sign-in needed. Use Sign in to connect to the provisioned supervisor.",
-                    "",
-                ));
-            }
-            if ticket.is_some_and(|ticket| status.refusal_attempt > ticket)
+            // Check the receipt for refusal first. If the actor acknowledges a
+            // frozen dial between reads, its SSH failure must take precedence.
+            let refused = ticket.is_some_and(|ticket| status.refusal_attempt > ticket)
                 || sign_in_ticket
                     .as_ref()
-                    .is_some_and(|ticket| ticket.sees_refusal(status.refusal_attempt))
+                    .is_some_and(|ticket| ticket.includes(status.refusal_attempt));
+            let sign_in = sign_in_ticket
+                .as_ref()
+                .and_then(|ticket| ticket.sign_in(&status));
+            if matches!(status.state, HostState::SignInNeeded)
+                || sign_in == Some(PromptedSignIn::Failed)
             {
+                let message = if matches!(status.state, HostState::OwnedElsewhere { .. }) {
+                    "Sign-in needed. Choose Retry from this host's menu to sign in again."
+                } else {
+                    "Sign-in needed. Use Sign in to connect to the supervisor."
+                };
+                return Err(BackendFailure::new(message, ""));
+            }
+            if refused {
+                if matches!(goal, AttachGoal::CheckPeer)
+                    && matches!(
+                        status.state,
+                        HostState::VersionSkew { .. }
+                            | HostState::IdentityMismatch { .. }
+                            | HostState::IdentityUnverified { .. }
+                            | HostState::Duplicate { .. }
+                            | HostState::OwnedElsewhere { .. }
+                    )
+                    && on_checked_peer(status.dialed_peer.as_deref(), target)
+                {
+                    return Ok(ActionOutcome::Completed);
+                }
                 // Without this error, a list that can't be read would be told as the other entry being removed.
                 let listed = self.listed_twice(host, &status.state);
                 let listed = listed.await.map_err(|error| {
@@ -4892,19 +4920,14 @@ impl ProvisioningService {
                     });
                 }
             }
-            if matches!(
-                status.state,
-                HostState::Connecting {
-                    stage: ConnectionStage::WaitingForSignIn,
-                    ..
-                }
-            ) {
-                // The SSH attempt owns the question's expiry. Give the new supervisor its ordinary attach window
-                // after the user answers, even if the question used up the earlier budget.
-                deadline = None;
-            } else if tokio::time::Instant::now()
-                >= *deadline.get_or_insert_with(|| tokio::time::Instant::now() + ATTACH_TIMEOUT)
-            {
+            // R-SWJ9D. Use the actor's clock even when a whole notice fell between
+            // polls. Seeing the same completion on another retry buys no more time.
+            let since = match sign_in {
+                Some(PromptedSignIn::Authenticating) => None,
+                Some(PromptedSignIn::Finished(at)) => Some(at),
+                _ => Some(started),
+            };
+            if since.is_some_and(|at| at.elapsed() >= ATTACH_TIMEOUT) {
                 return Err(BackendFailure::new(
                     "timed out waiting for the supervisor to connect",
                     "",

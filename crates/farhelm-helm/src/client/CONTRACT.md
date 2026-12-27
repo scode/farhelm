@@ -129,9 +129,11 @@ starts "Beyond R-..." adds only what the client does past that product rule.
   unshared batch path with no sign-in, and a failure before reaching the host names the state-directory constraint.
 - R-MX1T3: The sessions actor shows the waiting stage while a sign-in question is open; cancellation, expiry or failure
   after a question ends the attempt and freezes it until an explicit retry, and a helm restart does not lift the freeze.
-- R-CGPVE: SSH preflight has its own deadline (20 seconds for sessions, 15 for setup), replaced by two minutes per SSH
-  question; after an answer, SSH has at least that ordinary time again. Expiry after a question ends the attempt and
-  stops automatic retries.
+- R-CGPVE: SSH preflight starts with 20 seconds for sessions or 15 for setup. Each question or notice gets two minutes,
+  except that replacement browser-check links share the first link's deadline. After an answer or a notice ending while
+  SSH continues without another link, SSH keeps the longer of the remaining question time and its ordinary allowance.
+  Expiry before any question or notice is an ordinary failure. Expiry afterwards ends the attempt and stops automatic
+  retries.
 
 **Tailscale**
 
