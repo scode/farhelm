@@ -86,3 +86,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`agent-command-guidance`](reports/agent-command-guidance.report.md) landed 2026-12-27 in #7005, #7015, #7017: Clarify agent command help, restart guidance and checkout errors.
 - [`chat-and-file-guidance`](reports/chat-and-file-guidance.report.md) landed 2026-12-27 in #7003, #7010, #7013: Clarify chat status, credential settings and file errors.
 - [`host-install-guidance`](reports/host-install-guidance.report.md) landed 2026-12-27 in #7012: Clarify host controls, installation and uninstall messages.
+- [`session-action-wording`](reports/session-action-wording.report.md) landed 2026-12-27 in #7011: Explain notifications, prompt limits, approvals and session actions.
