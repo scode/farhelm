@@ -44,3 +44,31 @@ Possible cover: R-EVMXY (`CONTRACT/agent-cli-core.md`), R-J2SY6 (`CONTRACT/sessi
 
 This came from the whole-product user-experience review. It was read in the source, not run. The behavior is unchanged
 on main at `f3cacd97a`, where some lines have moved.
+
+## Additional evidence through a0074f6b
+
+### Keyed retries can recommend deleting a renamed or successfully restarted session
+
+Reviewed commit: 5e205d6e7f36279112bf3c00f8369996956f95ec
+
+A later retry can tell the user to delete a session by its old title even after cleanup succeeded or that session is
+back in use.
+
+Source and contract review through `a0074f6bfa0191327f5153bc9e35a56e26375e58`. Check the location there as well as at
+the cited change. The line numbers can differ.
+
+Reviewer record `create-2/l3` at `crates/farhelm-supervisor/src/service/core.rs:17136`.
+
+service/core.rs:17135–17141 adds a present-tense deletion instruction qualified only by list membership, with a
+truncated title. Lines 17183–17198 persist it, 11217–11219 and 17425–17427 replay it verbatim.
+service/core/tests/failed_creates.rs exercises rename, Stop and Restart of a kept row. R-9XRNS and R-ZEPEX require
+replay, so phrase the durable message as historical and condition advice on finding the same still-failed attempt that
+has not since been cleaned up or restarted. Check by tracing a keyed failure through rename and retry.
+
+Suggested bucket: other, misleading diagnostic. No automatic deletion or bypass of consent.
+
+Confidence: confirmed source behavior
+
+Possible cover: R-9XRNS mandates replay, not the misleading advice
+
+Proposed drop: none
