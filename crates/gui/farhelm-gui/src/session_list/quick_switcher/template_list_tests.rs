@@ -346,11 +346,8 @@ fn the_chord_brings_back_a_waiting_new_form(cx: &mut TestAppContext) {
 
 // ---- Choosing and starting -----------------------------------------------------------------------------------------
 
-/// The old spec's first case: "The row shown as selected must be the one Enter starts, even when another saved name is
-/// listed first and both contain the typed query" (R-PZRJ5: "A template name exactly equal to the trimmed query
-/// (case-sensitive) is highlighted over an earlier substring match, and Enter starts it", and "Arrowing to another row
-/// changes that choice"). Typing a whole name is how a user starts a template without looking, so the exact name must
-/// win, and only the user's arrows may take that away. It also starts from an armed sequence, as the old case did: the
+/// Typing a whole name picks it over an earlier substring (R-PZRJ5). Arrows can override
+/// that choice until the next edit. The list also starts from an armed sequence, as the old case did: the
 /// sequence pill is not a modal, and the chord ends the sequence and still opens the list. Specified: with the prefix
 /// and `2` typed, the chord opens the list and the sequence is no longer armed; `deploy` lists redeploy then deploy
 /// with deploy selected; Up selects redeploy and Down deploy again; after Up, retyping the last letter selects deploy
@@ -518,10 +515,11 @@ fn a_click_starts_the_clicked_template_and_leaves_the_hosts_panel(cx: &mut TestA
 /// - with deploy chosen by Down, a template pushed ahead of it leaves deploy chosen;
 /// - with `deploy` typed (redeploy also listed), a push deleting deploy leaves redeploy drawn and no row selected, and
 ///   Down then selects redeploy;
-/// - with `deploy` typed while deploy is deleted (redeploy selected), a push bringing deploy back selects it, and a
+/// - with `deploy` typed while deploy is deleted (redeploy selected), Down chooses the returning deploy and a
 ///   second push deleting it again leaves no row selected; Enter closes the list, sends no create and opens New saying
 ///   "Not launched. Template deploy is no longer available";
-/// - with `deploy` typed while deploy is deleted, a push bringing it back selects it, and Enter launches `edited-cmd`.
+/// - with `deploy` typed while deploy is deleted, a push that brings deploy back and edits redeploy leaves redeploy
+///   selected. Enter must use its new command even though the highlight predates the edit.
 #[gpui::test]
 fn a_pick_uses_the_template_as_the_store_holds_it_now(cx: &mut TestAppContext) {
     let mut main = open_main(cx, fleet());
@@ -587,10 +585,12 @@ fn a_pick_uses_the_template_as_the_store_holds_it_now(cx: &mut TestAppContext) {
         "the premise"
     );
     push_templates(&mut main, &with_alpha, &[]);
+    assert_eq!(drawn_templates(main.cx).1.as_deref(), Some("redeploy"));
+    keys(main.cx, "down");
     assert_eq!(
         drawn_templates(main.cx).1.as_deref(),
         Some("deploy"),
-        "the pushed exact name"
+        "the user chose the returning name"
     );
     push_templates(&mut main, &without_deploy, &["deploy"]);
     assert_eq!(
@@ -615,14 +615,11 @@ fn a_pick_uses_the_template_as_the_store_holds_it_now(cx: &mut TestAppContext) {
         Some("redeploy"),
         "the premise"
     );
+    with_alpha[1].fields = runs("edited-redeploy-cmd");
     push_templates(&mut main, &with_alpha, &[]);
-    assert_eq!(drawn_templates(main.cx).1.as_deref(), Some("deploy"));
+    assert_eq!(drawn_templates(main.cx).1.as_deref(), Some("redeploy"));
     keys(main.cx, "enter");
-    assert_eq!(
-        launched(&mut main),
-        "edited-cmd",
-        "the edit is what launched"
-    );
+    assert_eq!(launched(&mut main), "edited-redeploy-cmd");
 }
 
 /// R-WN9TW: a read of the templates that fails for a moment must not cost the user their choice. The list then shows
@@ -666,13 +663,27 @@ fn a_failed_template_read_keeps_the_choice(cx: &mut TestAppContext) {
     assert_eq!(launched(&mut main), "deploy-cmd");
 }
 
-/// The Cmd+J list prefers a template named exactly the query until the user moves the highlight (R-PZRJ5), also one
-/// that only arrives by a push. This is the one way a pushed change moves Enter in either template list (R-WN9TW), so
-/// both sides of it are pinned. Specified, over `rebuild` and `build-all` with `build` typed: with rebuild highlighted,
-/// a push that adds `build` moves the highlight to it; with build-all highlighted by Down, the same push leaves it
-/// there.
+/// An unseen quick launch can start a command. Neither an implicit nor an arrow choice
+/// may move to a new exact match. Editing explicitly reopens that choice (R-PZRJ5).
 #[gpui::test]
-fn a_pushed_exact_name_wins_until_the_arrows_move(cx: &mut TestAppContext) {
+fn a_pushed_exact_name_waits_for_an_edit(cx: &mut TestAppContext) {
+    check_pushed_exact(cx, false, false, "rebuild");
+}
+
+/// A launch after an arrow must also use the name chosen before the push.
+#[gpui::test]
+fn a_pushed_exact_name_keeps_the_arrow_choice(cx: &mut TestAppContext) {
+    check_pushed_exact(cx, true, false, "build-all");
+}
+
+/// Editing after a push gives the new exact name its first chance to win.
+#[gpui::test]
+fn editing_after_a_push_selects_the_exact_name(cx: &mut TestAppContext) {
+    check_pushed_exact(cx, true, true, "build");
+}
+
+/// Use a separate window and launch per test. A previous create would keep the launcher busy.
+fn check_pushed_exact(cx: &mut TestAppContext, arrow: bool, edit: bool, expected: &str) {
     let named = |name: &str| LaunchTemplate {
         name: name.into(),
         fields: runs(&format!("{name}-cmd")),
@@ -682,31 +693,76 @@ fn a_pushed_exact_name_wins_until_the_arrows_move(cx: &mut TestAppContext) {
     let mut main = open_main(cx, fleet());
     push_templates(&mut main, &without, &["redeploy", "deploy", "partial"]);
     main.session_reads();
-    for (arrow, before, after) in [
-        (None, "rebuild", "build"),
-        (Some("down"), "build-all", "build-all"),
-    ] {
-        main.open_list();
-        type_query(main.cx, "build");
-        if let Some(arrow) = arrow {
-            keys(main.cx, arrow);
-        }
-        assert_eq!(
-            drawn_templates(main.cx).1.as_deref(),
-            Some(before),
-            "the premise"
-        );
-        push_templates(&mut main, &with, &[]);
-        assert_eq!(
-            drawn_templates(main.cx),
-            (
-                vec!["rebuild".into(), "build-all".into(), "build".into()],
-                Some(after.into())
-            )
-        );
-        keys(main.cx, "escape");
-        push_templates(&mut main, &without, &["build"]);
+    main.open_list();
+    type_query(main.cx, "build");
+    if arrow {
+        keys(main.cx, "down");
     }
+    let before = if arrow { "build-all" } else { "rebuild" };
+    assert_eq!(drawn_templates(main.cx).1.as_deref(), Some(before));
+    push_templates(&mut main, &with, &[]);
+    assert_eq!(
+        drawn_templates(main.cx),
+        (
+            vec!["rebuild".into(), "build-all".into(), "build".into()],
+            Some(before.into())
+        )
+    );
+    if edit {
+        keys(main.cx, "backspace d");
+    }
+    assert_eq!(drawn_templates(main.cx).1.as_deref(), Some(expected));
+    keys(main.cx, "enter");
+    assert_eq!(launched(&mut main), format!("{expected}-cmd"));
+}
+
+/// A busy launcher keeps the list open. Give Enter its first match and then
+/// push an exact match in the same update, so no frame can save the first
+/// choice on Enter's behalf. Once the wait ends, Enter must still launch it.
+#[gpui::test]
+fn a_busy_enter_keeps_the_first_result_before_repaint(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, fleet());
+    main.session_reads();
+    push_templates(&mut main, &[], &["redeploy", "deploy", "partial"]);
+    main.open_list();
+    type_query(main.cx, "deploy");
+    assert_eq!(drawn_templates(main.cx), (vec![], None));
+    start_host_change(main.cx, HostChange::Probe);
+    assert!(field_focused(main.cx));
+    let dialog = super::tests::switcher(main.cx);
+    let additions = |count: usize| {
+        let state = collection(&templates()[..count]);
+        farhelm_helm_client::collections::decode_changes(CollectionChanges {
+            collection: state.collection,
+            meta: state.meta,
+            upsert: state.entries,
+            remove: vec![],
+        })
+        .unwrap()
+    };
+    main.cx.update(|window, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        store.update(cx, |store, cx| store.apply(&additions(1), cx));
+        dialog.update(cx, |view, cx| {
+            assert_eq!(view.chosen(&view.rows(cx)).as_deref(), Some("redeploy"));
+            view.pick_selected(window, cx);
+            assert_eq!(view.refused, Some(super::Refused::LauncherBusy));
+        });
+        store.update(cx, |store, cx| store.apply(&additions(2), cx));
+    });
+    settle(main.cx);
+    assert_eq!(
+        drawn_templates(main.cx),
+        (
+            vec!["redeploy".into(), "deploy".into()],
+            Some("redeploy".into())
+        )
+    );
+    assert!(creates(&mut main).is_empty(), "the probe held the launch");
+    settle(main.cx);
+    assert_eq!(refusal(main.cx), None);
+    keys(main.cx, "enter");
+    assert_eq!(launched(&mut main), "redeploy-cmd");
 }
 
 /// R-SETXJ for the template list, which can already be open when the launcher becomes busy, although it does not open

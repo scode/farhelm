@@ -77,9 +77,8 @@ in the root parts `templates` and `templates-quick-launch`.
   are unavailable with the reason, and Enter on one keeps the switcher open with its text and shows the reason.
 - R-9356G: A quick launch that starts from the page or shows New there also returns the sidebar from its Hosts panel to
   Sessions.
-- R-WN9TW: The Cmd+J list and the switcher's `tl:` section keep their choice as a template name, so a pushed change or a
-  failed template read never hands Enter to another template, except that Cmd+J prefers an exact name until the arrows
-  move (R-PZRJ5).
+- R-WN9TW: The Cmd+J list and the switcher's `tl:` section keep their choice by template name through pushes and failed
+  reads. Cmd+J prefers an exact name only when choosing afresh (R-PZRJ5).
 - R-BSNBS: The Cmd+J list does not open while a quick launch is being prepared, while a launch the launcher sent is
   pending, while a New form waits for the user (refused, questioned or prepared by a template, whether or not its notice
   still shows), or during a host change in flight; a waiting New form comes back instead (R-G2CDR).
@@ -441,7 +440,7 @@ and the choice is kept for when they return. An edit of the query chooses afresh
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::a_pick_uses_the_template_as_the_store_holds_it_now,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::a_failed_template_read_keeps_the_choice,
-test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::a_pushed_exact_name_wins_until_the_arrows_move,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::a_pushed_exact_name_waits_for_an_edit,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::a_tl_choice_stays_with_its_template_when_another_changes,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::a_failed_template_read_keeps_the_tl_choice
 

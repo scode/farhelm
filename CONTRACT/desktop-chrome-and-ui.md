@@ -132,8 +132,9 @@ keyboard-focus part; the session list's own rows and filters are in the session-
   activity time.
 - R-5Z8ZW: Matching characters in the values a row shows are marked at the first word-start occurrence, else the first
   unbroken one, else the leftmost scattered characters.
-- R-4F4BY: Arrow keys choose and Enter opens the selected session, even while a session action is pending; the first
-  match starts selected, and a held Enter picks nothing, here or in the template list.
+- R-4F4BY: Arrow keys choose and Enter opens the selected session even during a pending session action. The first match
+  starts selected. If the highlighted session disappears, nothing is selected until an arrow key, a query edit or a row
+  click. A held Enter picks nothing here or in the template list.
 - R-N0X7F: Opening a session hidden by the host choice or status filter resets both to All once the open is accepted; a
   refused pick or a visible pick leaves them.
 - R-WEFH2: Picking a session that the helm's pushed listing proves gone opens nothing: the quick switcher stays open,
@@ -143,8 +144,8 @@ keyboard-focus part; the session list's own rows and filters are in the session-
   the results.
 - R-WWYEG: A loading quick switcher says loading (not no matches) and Enter picks nothing until a reply arrives; a
   failed read says so.
-- R-S1SXV: With text typed, a pinned "New session named X" row follows the matches; it is selected when nothing matches,
-  except while the session list is loading.
+- R-S1SXV: With text typed, a pinned "New session named X" row follows the matches. It starts selected for a search with
+  no matches, except while loading. Losing the selected session never selects New (R-4F4BY).
 - R-NS099: Picking "New session named X" opens New with that name, the default launch target and directory, and
   remembered permission defaults; while New is unavailable, this row and the switcher's template and Quick launch rows
   are too, and Enter on one keeps the switcher open with the reason (R-SETXJ).
@@ -158,7 +159,8 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 - R-C13SA: Neither a name pick nor a template pick in the quick switcher launches a session; Launch remains the user's
   action.
 - R-DMFYA: With no query, a final "Quick launch: <template>" row uses the direct quick-launch path (or opens Templates
-  to mark one); the first recent session stays selected.
+  to mark one). The first recent session starts selected if present. Losing the selection never selects Quick launch
+  (R-4F4BY).
 - R-08XQZ: After a failed session read, the switcher's New row and template search remain usable.
 
 **The Keyboard shortcuts dialog**
@@ -650,6 +652,7 @@ row, or start a launch when the wait ends.
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::the_arrows_move_the_selection_and_stop_at_both_ends,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_pick_opens_the_session_remembers_it_and_focuses_its_terminal,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::losing_the_only_match_never_starts_a_launch,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_held_enter_picks_nothing, review
 
 ### R-N0X7F: A pick hidden by the sidebar's filters
