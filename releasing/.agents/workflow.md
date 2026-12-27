@@ -44,13 +44,15 @@ The Actions artifact `validated-checksums-<run_id>-<attempt>` uses the validator
 alone can reference an earlier upload. Match the linked ID to the run and commit. Never select by newest name. Discard
 earlier evidence after release recreation, even if the run ID and commit are unchanged.
 
-Download the ZIP with authenticated Actions read access. It must contain only `SHA256SUMS`. Before signing, look up the
-current release by tag and compare its top-level numeric `id` with `release_id=<decimal>` from the successful `ready`
-line. Stop on a missing or different ID even if all five hashes still match. Require fresh validation of a recreated
-release. The separate signing environment should verify the tag and run binding, fetch `scripts/install.sh` by commit
-SHA and hash it as `install.sh` alongside the four public downloads. Sort by basename in byte order. Each line has 64
-lowercase hex digits, two spaces, the basename and LF, including the last line. Compare all five lines byte for byte.
-Stop on any discrepancy. Only the independently generated file is eligible for signing.
+Download the ZIP with authenticated Actions read access. It must contain only `SHA256SUMS`. The separate signing
+environment should verify the tag and run binding, fetch `scripts/install.sh` by commit SHA and hash it as `install.sh`
+alongside the four public downloads. Sort by basename in byte order. Each line has 64 lowercase hex digits, two spaces,
+the basename and LF, including the last line. Compare all five lines byte for byte. Stop on any discrepancy.
+
+After comparing the bytes, immediately before signing, look up the current release by tag. Compare its top-level numeric
+`id` with `release_id=<decimal>` from the successful `ready` line. Stop on a missing or different ID even if all five
+hashes match. Require fresh validation of a recreated release. Only the independently generated file is eligible for
+signing.
 
 ## Recovery
 
