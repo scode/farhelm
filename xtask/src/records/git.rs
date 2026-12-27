@@ -13,7 +13,8 @@
 //!   change what a records push does. Only the clone's own config applies.
 //! - Settings the tool depends on are passed as `GIT_CONFIG_KEY_<i>`/`GIT_CONFIG_VALUE_<i>` pairs: no hooks, no
 //!   signing, no credential helper, no excludes file, a low-speed abort so a stalled transfer fails instead of holding
-//!   the clone's lock forever, and `core.symlinks=false`, so a symbolic link someone committed to the records repo is
+//!   the clone's lock forever, git's original wire protocol, because the records remote fails some version 2 fetches
+//!   (`FIXED_CONFIG`), and `core.symlinks=false`, so a symbolic link someone committed to the records repo is
 //!   checked out as a plain file holding the link's target rather than as a link (records are plain files, and a
 //!   link would let a record's directory point outside the clone; `clone` module docs, "Plain directories").
 //! - With a token, the pairs also carry `http.extraHeader = Authorization: Bearer <token>`, the whole token string
@@ -119,6 +120,13 @@ const FIXED_CONFIG: &[(&str, &str)] = &[
     // The limit only has to end a dead transfer eventually, so it is set well above that.
     ("http.lowSpeedLimit", "1000"),
     ("http.lowSpeedTime", "300"),
+    // Talk git's original wire protocol instead of version 2, git's default. On 2026-12-27 Cloudflare Artifacts began
+    // answering version 2 fetches with HTTP 500 when the clone was a few commits behind: git opens by listing 16
+    // commits it already has, and the same request with 15 or fewer succeeded. The failure repeated on every attempt,
+    // so retries could not get past it, and it stopped the landing monitor. The same fetches
+    // succeeded over the original protocol from every clone tried. Before removing this, check a version 2 fetch from
+    // a clone that is at least ten commits behind; one that is up to date does not show the problem.
+    ("protocol.version", "0"),
     ("core.symlinks", "false"),
 ];
 
