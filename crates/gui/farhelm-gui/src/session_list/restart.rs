@@ -23,7 +23,7 @@
 //!   first, so a confirmed question authorizes that; a click that asked nothing authorizes it only when Skip session
 //!   confirmations let a working agent go ahead unasked. The supervisor refuses a restart of a working agent without
 //!   that consent, so an agent that turned working after the click is refused rather than stopped unconfirmed
-//!   (R-9BG71).
+//!   (R-9BG71). A chat listed as unknown can turn out to be working when Restart reaches its host (R-2AHS7).
 //! - **Stopping work and starting it are separate decisions.** Even the recovery card checks whether a resumed
 //!   goal could start work without a prompt. Only the helm can tell us what the supervisor found.
 //! - **A host change comes first.** Restart waits for one ([`super::menu::launch_wait`]).
@@ -431,10 +431,9 @@ fn asks(row: &SessionRow, skipped: bool) -> bool {
 
 /// The consent a Restart that asked nothing carries: it stops a working agent only when the question was skipped by the
 /// preference and the click showed the agent working, as the old `direct_restart_stops_agent` decided. With
-/// confirmations on, a click that asked nothing showed an idle, waiting-only or unknown agent, which the supervisor stops
-/// without consent anyway. A bulk Restart/Replace of the marked sessions (`super::bulk`) sends each Restart this
-/// consent too, even when a Replace made the press ask (R-4B1FS). [`bulk_consequence`]
-/// says what this consent does to the row's agent.
+/// confirmations on, a click that asked nothing showed an idle, waiting-only or unknown agent. Keep consent off for an
+/// unknown chat even when skipping questions (R-2AHS7). A bulk Restart/Replace sends each Restart the same
+/// consent even when a Replace made the press ask (R-4B1FS). See [`bulk_consequence`] for the result.
 pub(super) fn direct_consent(row: &SessionRow, skipped: bool) -> bool {
     skipped && row.info.reports_work()
 }
@@ -462,7 +461,7 @@ pub(super) fn bulk_consequence(row: &SessionRow, stop_if_running: bool) -> BulkS
             "Restart stops the agent, then resumes the conversation."
         }
         SessionStatus::Unknown => {
-            "The agent may still be running. Restart stops it, then resumes the conversation."
+            "Status unknown — the agent may still be running. Restart stops it and resumes the conversation unless Farhelm finds it working."
         }
         SessionStatus::Error { .. } | SessionStatus::Exited { .. } | SessionStatus::Interrupted => {
             "The agent failed and may still be running. Restart stops it, then resumes the conversation."
@@ -929,7 +928,7 @@ mod tests {
         assert_eq!(says(json!({"state": "idle"}), "claude", false), running);
         assert_eq!(
             says(json!({"state": "unknown"}), "claude", false),
-            "The agent may still be running. Restart stops it, then resumes the conversation."
+            "Status unknown — the agent may still be running. Restart stops it and resumes the conversation unless Farhelm finds it working."
         );
         let mut failed =
             json!({"state": "error", "detail": "protocol failed", "failed_run": "ab".repeat(16)});

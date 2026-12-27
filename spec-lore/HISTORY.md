@@ -4545,3 +4545,8 @@ retired: R-QKS1Y
   status belongs to an older launch. This extends the decisions of 2026-12-24 and 2026-12-26 to a gap that can clear on
   its own. Source is the TODO entry “Reuse verified post-restore chat agents at startup instead of probing twice and
   keeping stale status.” and plan `post-restore-recovery-follow-ups`.
+- 2026-12-26 (R-9BG71, R-SBZ3E) The maintainer confirmed that Restart must check the work of a chat recovered from its
+  launch record. A refusal reconnects it so the next attempt can ask. Without that, the user would see unknown again and
+  have no way to give consent. Source is the TODO entry “Narrow unreadable past-launches folder failures, recover
+  automatically, ask before Restart stops a working recovered chat agent, and tighten the two weak safety tests.” and
+  the first default in plan `post-restore-recovery-follow-ups`.

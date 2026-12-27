@@ -1262,7 +1262,7 @@ fn tidy_carried(mut transcript: Vec<DirectAgentOutput>) -> Vec<DirectAgentOutput
 /// the refusal; this covers a runtime still catching up with its host's
 /// tail, which reads connecting, R-K32D7) and a working agent the request
 /// has no consent to stop (`refuse_unconsented_stop`'s rule) keep the run.
-/// Called under the runtime's state lock, so it reads nothing beyond
+/// Also called under a live runtime's lock, so it reads nothing beyond
 /// `reading`; [`restart_close_refusal`] words the refusal afterwards.
 pub(super) fn restart_may_close(reading: &ClosingReading, stop_if_running: bool) -> bool {
     match reading.status.agent_running() {
@@ -2607,6 +2607,21 @@ impl Supervisor {
                 return;
             }
         };
+        self.adopt_verified_chat(&entry, row, host).await;
+    }
+
+    /// A retried create and a Restart that found work must both leave the
+    /// chat usable. The caller holds the lifecycle claim and has dropped
+    /// every probe connection before this runtime takes over the host.
+    async fn adopt_verified_chat(
+        &self,
+        entry: &SessionEntry,
+        row: crate::store::StoredSession,
+        host: RecordedHost,
+    ) {
+        let session_id = &row.id;
+        let generation = row.generation;
+        let later = generation > entry.generation;
         // Recorded before the runtime is published, as a create confirms
         // before it publishes: the row then names the host for Delete,
         // Restart and the next start even if this supervisor stops first.
@@ -2614,7 +2629,7 @@ impl Supervisor {
             .store
             .transition(
                 session_id,
-                row.generation,
+                generation,
                 crate::store::Transition::ConfirmRunning {
                     address: host.name.as_str().to_string(),
                 },
@@ -2628,8 +2643,8 @@ impl Supervisor {
             // is not the run the row describes. (The claim keeps a Restart
             // out, so this is not expected; it is handled, not assumed.)
             Ok(Some(crate::store::LastOutcome::Launching)) => {
-                info!(session = %session_id, generation = row.generation,
-                    "a newer launch owns the session's row; a retried create leaves its \
+                info!(session = %session_id, generation,
+                    "a newer launch owns the session's row; recovery leaves its \
                      unconfirmed host unadopted");
                 return;
             }
@@ -2643,7 +2658,7 @@ impl Supervisor {
             // the row says has ended.
             Ok(Some(outcome)) => {
                 info!(session = %session_id, ?outcome,
-                    "an unconfirmed direct agent launch ended before a retried create adopted \
+                    "an unconfirmed direct agent launch ended before recovery adopted \
                      its host; leaving it unadopted");
                 return;
             }
@@ -2669,6 +2684,9 @@ impl Supervisor {
         // keeps it.
         let after_supervisor_start = !self.agent_host_driven_here(&host.socket);
         let mut sessions = self.sessions.lock().await;
+        if self.hosts_stopping() {
+            return;
+        }
         // The entry as it stands now, checked before any runtime exists:
         // the claim keeps lifecycle changes out, but the map is the one
         // place that says nothing adopted the host meanwhile, and a second
@@ -2686,7 +2704,7 @@ impl Supervisor {
         }
         let handle = self.start_direct_runtime_as(
             session_id,
-            row.generation,
+            generation,
             entry.snapshot.kind,
             &host.socket,
             after_supervisor_start,
@@ -2700,16 +2718,22 @@ impl Supervisor {
             }))
             .map(|host| host.handle);
         let adopted = direct.is_some();
-        let republished = super::relaunched_entry_with(
+        let mut republished = super::relaunched_entry_with(
             &entry,
             entry.info.clone(),
             None,
             direct,
-            row.generation,
-            entry.scope.clone(),
+            generation,
+            super::launch_scope_unit(session_id, generation, row.launch_scoped),
             outcome,
-            entry.run.launch_boot_ended,
+            row.launch_boot_ended,
         );
+        if later {
+            Arc::get_mut(&mut republished)
+                .expect("unpublished entry")
+                .run
+                .recovery = super::LaunchRecovery::AwaitingFirstState;
+        }
         // The entry never left the map, so its tabs are where an orderly
         // stop gathers them: unlike a Restart's republication, there is no
         // tab runtime here for `fence_republished_tabs` to fence.
@@ -2718,7 +2742,7 @@ impl Supervisor {
         self.hint_sessions_changed();
         if adopted {
             info!(session = %session_id, socket = %host.socket.display(),
-                "a retried create adopted its unconfirmed launch's agent host");
+                "recovery adopted its unconfirmed launch's agent host");
         }
     }
 
@@ -2959,8 +2983,8 @@ impl Supervisor {
         Ok(earlier)
     }
 
-    /// The run a Restart of session `entry` carries from the newest agent host
-    /// its settle found still there, or `None` when the transcript is not to
+    /// The transcript and consent reading from the newest agent host
+    /// Restart found for `entry`, or `None` when the transcript is not to
     /// be had from one (R-BQ832). `old` is the runtime the Restart replaces.
     ///
     /// A Restart that failed without its cleanup being confirmed leaves the
@@ -2982,8 +3006,8 @@ impl Supervisor {
     ///
     /// The host is read before anything stops, over the connection the settle
     /// kept (R-K6QFQ), and becomes [`EarlierLaunches::carried`]. A refusal
-    /// drops that connection with the rest and leaves every host and record
-    /// as it was. A lost connection calls for a retry before suggesting
+    /// drops every probe connection. A working agent then gets a runtime
+    /// on its verified socket (R-BQ832). A lost connection calls for a retry before suggesting
     /// Delete, which may need an extra warning (R-1P2ZG, R-JGQCF).
     /// Starting without the history would lose it silently.
     ///
@@ -2994,7 +3018,7 @@ impl Supervisor {
         entry: &SessionEntry,
         old: Option<&DirectAgentHandle>,
         earlier: &mut EarlierLaunches,
-    ) -> anyhow::Result<Option<CarriedRun>> {
+    ) -> anyhow::Result<Option<(CarriedRun, ClosingReading)>> {
         use super::{ErrorKind, RequestError};
         let id = &entry.info.id;
         if old.is_some_and(DirectAgentHandle::followed_a_run) {
@@ -3029,7 +3053,7 @@ impl Supervisor {
             SETTLED_HOST_READ_LIMIT,
         )
         .await;
-        let mut run = match read {
+        let (mut run, reading) = match read {
             Ok(run) => run,
             Err(unread) => {
                 warn!(session = %id, generation, socket = %socket.display(), ?unread,
@@ -3060,7 +3084,49 @@ impl Supervisor {
             process,
             has_history,
         });
-        Ok(Some(run))
+        Ok(Some((run, reading)))
+    }
+
+    /// A working launch gets its session back even though Restart was
+    /// refused. Failure to move the row leaves the host alone and keeps the
+    /// original refusal. A later attempt can inspect the same record again.
+    async fn reconnect_working_chat(&self, entry: &SessionEntry, host: CarriedHost) {
+        let id = &entry.info.id;
+        let Some(name) = socket_name(&host.socket) else {
+            return;
+        };
+        if host.generation < entry.generation || entry.direct.is_some() || !self.may_record() {
+            return;
+        }
+        let result = if host.generation > entry.generation {
+            self.store
+                .adopt_later_launch(
+                    id,
+                    entry.generation,
+                    host.generation,
+                    !self.seams.scopes.is_disabled(),
+                )
+                .await
+        } else {
+            self.store.session(id).await
+        };
+        match result {
+            Ok(Some(row)) if row.generation == host.generation => {
+                self.adopt_verified_chat(
+                    entry,
+                    row,
+                    RecordedHost {
+                        name,
+                        socket: host.socket,
+                    },
+                )
+                .await;
+            }
+            Err(error) => {
+                warn!(session = %id, error = %format!("{error:#}"), "could not record the working chat found by Restart")
+            }
+            Ok(_) => {}
+        }
     }
 
     /// Find what serves launch `generation` of session `session_id`, whose
@@ -4237,7 +4303,20 @@ impl Supervisor {
             .read_newest_settled_host(entry, old.as_ref(), &mut earlier)
             .await?
         {
-            Some(run) => restart_carry(
+            Some((_, reading)) if !restart_may_close(&reading, stop_if_running) => {
+                // Check before comparing conversations. A working agent
+                // may have changed conversations since the backup, and
+                // the user needs to see that run before deciding its fate.
+                let host = earlier
+                    .carried
+                    .take()
+                    .expect("a successful read kept its host");
+                let refusal = restart_close_refusal(&reading, &host.socket, stop_if_running);
+                drop(earlier);
+                self.reconnect_working_chat(entry, host).await;
+                return Err(refusal.into());
+            }
+            Some((run, _)) => restart_carry(
                 Some(run),
                 named_given,
                 &conversation,

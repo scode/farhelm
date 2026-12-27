@@ -32,9 +32,9 @@ bulk bar and marks in the session-list part.
   tab Close's question names the shell and everything it started as a whole. Session and tab help warns that a tmux
   server first started there can end with it, taking work added from other logins too.
 - R-SBZ3E: A consent refusal deletes, replaces or stops nothing of the session's live agent or tabs (Replace's new
-  session may already exist, and Restart's settle may end stray earlier launches before its final check), opens no
-  prompt by itself (except the override warning after a single session's Delete, detail), and the next attempt asks
-  afresh from the current state (or skips again while Skip session confirmations is on).
+  session may already exist, and Restart may end stray earlier launches before its final check or reconnect a working
+  agent it found), opens no prompt by itself (except the override warning after a single session's Delete, detail), and
+  the next attempt asks afresh from the current state (or skips again while Skip session confirmations is on).
 - R-7KJS4: Where the session list showed open tabs, Stop, Delete or Replace also closes a tab opened too recently for
   the list to show it or between the prompt and the click (accepted). The prompt need not name the exact tabs. This
   includes Stop with the prompt skipped. The opening tab takes focus immediately and discards early typing. A failure
@@ -150,8 +150,9 @@ the session has more alive than that:
 - a Restart whose prompt did not say it stops a running agent is refused if the agent is working.
 
 Restart counts confirmed background work while Waiting as work. An idle agent, one only waiting for input or one whose
-status is unknown is still stopped unasked (R-ZHVGQ). Skipping a question only authorizes stopping work if the session
-showed work at the click.
+status stays unknown is still stopped unasked (R-ZHVGQ). If Restart finds a directly integrated agent working after
+losing track of it, it refuses without consent (R-2AHS7). Skipping a question only authorizes stopping work if the
+session showed work at the click.
 
 A Delete or Replace that showed no open terminal tabs must refuse before teardown if any tab is open or the supervisor
 cannot verify that none are open, even if the agent was shown as running. This includes Replace with and applies to
@@ -198,7 +199,9 @@ process it started, so the answer covers whatever runs in that tab at the click.
 
 Why: these races are reachable in ordinary use because the command line and agents act on sessions while a GUI is open.
 
-enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::an_agent_only_confirmation_refuses_a_new_tab,
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_working_chat_requires_consent_before_restart,
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::an_agent_only_confirmation_refuses_a_new_tab,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_failed_run_guard_spares_a_replacement_even_when_it_fails_the_same_way,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::marked_delete_sends_the_drawn_no_tabs_guard,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_guards_against_new_tabs_when_the_warning_names_only_the_agent,
@@ -243,7 +246,12 @@ When a single session's Delete, other than an environment session's (R-KZ5JW), i
 what still runs or cannot read a launch record, the app asks once whether to delete it anyway (R-4QCZA), from the row or
 header where Delete was pressed, unless the user has moved on. Bulk Delete and Replace never ask this.
 
+When Restart finds a directly integrated agent working after losing track of it, the refusal reconnects the agent
+without stopping it. If the session cannot move to the agent's launch it stays unknown. Restart checks again on the next
+attempt (R-2AHS7).
+
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_working_chat_requires_consent_before_restart,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_refused_row_delete_warns_once_and_sends_only_the_confirmed_override,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_header_and_shortcut_never_skip_a_delete_warning,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::restarting_a_working_session_without_consent_is_refused_and_kills_nothing,

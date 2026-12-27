@@ -8249,11 +8249,14 @@ pub(super) async fn store_row(state: &StateDir, row: StoredSession) -> StoredSes
 /// supervisor's answer so that no app keeps showing an older status; a pass of
 /// the ticker's observer records nothing; and the Delete an app would send for
 /// a session it shows as ended, without a warning about a running agent, is
-/// refused. The row is `stored` before and after all of it.
+/// refused. Stop and Restart must reach their launch checks, so the
+/// fixture supplies a resumable conversation and checks each failure
+/// by cause. The row stays unchanged through all three requests.
 pub(super) async fn assert_shows_unread_launch(
     sup: &Arc<Supervisor>,
     stored: &StoredSession,
     what: &str,
+    restart_reason: &str,
 ) {
     let row = async || sup.store.session(&stored.id).await.unwrap();
     let entry = sup.sessions.lock().await[&stored.id].clone();
@@ -8264,6 +8267,36 @@ pub(super) async fn assert_shows_unread_launch(
     sup.reconcile_for_test().await;
     assert_eq!(row().await.as_ref(), Some(stored), "{what}: an observation");
 
+    let stopped = refusal(
+        control_reply(
+            sup,
+            ControlMsg::StopSession {
+                failed_run: None,
+                req_id: 1,
+                session_id: stored.id.clone(),
+                refuse_if_tabs_open: true,
+                refuse_if_agent_running: false,
+            },
+        )
+        .await,
+        what,
+    );
+    let cause = if entry.terminal.is_some() {
+        "terminal host is unavailable"
+    } else {
+        "latest launch was never confirmed"
+    };
+    assert!(stopped.contains(cause), "{what}: {stopped}");
+    assert_eq!(row().await.as_ref(), Some(stored), "{what}: Stop");
+    let restart = sup
+        .restart_session(&stored.id, false, None, None)
+        .await
+        .expect_err("unsettled launch");
+    assert!(
+        format!("{restart:#}").contains(restart_reason),
+        "{what}: {restart:#}"
+    );
+    assert_eq!(row().await.as_ref(), Some(stored), "{what}: Restart");
     let shown_ended = farhelm_proto::SessionInfo {
         status: SessionStatus::Exited { exit_code: Some(0) },
         unknown_authoritative: false,
@@ -8288,6 +8321,21 @@ pub(super) async fn assert_shows_unread_launch(
     assert_eq!(row().await.as_ref(), Some(stored), "{what}: a Delete");
 }
 
+/// A missing command or conversation would refuse Restart before the
+/// unread host could exercise the safety check.
+fn make_resumable(row: &mut StoredSession) {
+    row.captured_conversation = Some("s1".into());
+    if let farhelm_proto::SessionLaunch::Legacy {
+        resume_template,
+        agent_kind,
+        ..
+    } = &mut row.launch
+    {
+        *agent_kind = AgentKind::Claude;
+        *resume_template = Some(vec!["agent".into(), "{conversation}".into()]);
+    }
+}
+
 /// A terminal session restarted after its database's backup was taken, whose
 /// newer host cannot be read, lists as unknown whatever the backup says of it,
 /// and nothing acts on it as if its agent had ended.
@@ -8307,7 +8355,8 @@ pub(super) async fn assert_shows_unread_launch(
 /// launch 1's socket, unavailable, and [`assert_shows_unread_launch`] holds.
 #[farhelm_testtrace::test]
 async fn an_unreadable_later_terminal_launch_is_unknown_whatever_the_backup_says() {
-    let confirmed = host_row("s1", Path::new("/unused/filled-in-below"));
+    let mut confirmed = host_row("s1", Path::new("/unused/filled-in-below"));
+    make_resumable(&mut confirmed);
     for (what, mut row) in backup_rows(&confirmed) {
         let state = StateDir::new();
         let (older, older_name) = discoverable_host(&state, "s1", TestHostSpec::default());
@@ -8337,7 +8386,7 @@ async fn an_unreadable_later_terminal_launch_is_unknown_whatever_the_backup_says
             "{what}: {:?}",
             terminal.liveness()
         );
-        assert_shows_unread_launch(&sup, &stored, what).await;
+        assert_shows_unread_launch(&sup, &stored, what, "terminal host is unavailable").await;
         served.abort();
         end_discoverable(older);
         end_discoverable(later);
@@ -8551,6 +8600,7 @@ async fn a_later_terminal_launch_that_cannot_be_recorded_is_found_at_the_next_st
         exit_code: Some(0),
         annotation: None,
     };
+    make_resumable(&mut row);
     let stored = store_row(&state, row).await;
     let db = || rusqlite::Connection::open(state.path().join("supervisor.db")).unwrap();
     db().execute_batch(
@@ -8563,7 +8613,13 @@ async fn a_later_terminal_launch_that_cannot_be_recorded_is_found_at_the_next_st
         .await
         .expect("supervisor");
     let served = serve_until_answering(&sup).await;
-    assert_shows_unread_launch(&sup, &stored, "a refused write").await;
+    assert_shows_unread_launch(
+        &sup,
+        &stored,
+        "a refused write",
+        "terminal host is unavailable",
+    )
+    .await;
     // A refusal during teardown would be too late. The newer agent
     // must survive the stale Delete so the next reload can adopt it.
     assert!(runs(later.child_pid()) && !later.shutdown_seen());

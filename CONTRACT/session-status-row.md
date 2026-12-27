@@ -99,8 +99,8 @@ part; each harness's own status reading is in its harness part.
   known status is no longer reliable (the supervisor refused its agent's host for good, cannot read a later host or the
   launch folder, or found a later launch of a directly integrated agent awaiting its first state) also shows none, and
   its Delete and Replace always ask (blocked, Error and restart cases in detail).
-- R-CYAAA: Unclassified status alone triggers no stop question on Restart, even though the terminal may be live. A Codex
-  (Farhelm) goal can still require confirmation.
+- R-CYAAA: Unclassified status alone triggers no stop question on Restart, even though the terminal may be live. A
+  recovered chat found working then needs consent (R-2AHS7). A Codex (Farhelm) goal can still require confirmation.
 
 **Drawing a status**
 
@@ -528,6 +528,8 @@ test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::skipped_confirmation
 ### R-CYAAA: Unclassified status on Restart
 
 The status governs the stop question (R-ZHVGQ). Check the risk of resuming a goal separately (R-D5TWK).
+
+Restart checks the live status of a directly integrated agent it finds (R-2AHS7).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/restart.rs::only_a_working_agent_asks_and_a_skipped_question_consents_only_for_it,

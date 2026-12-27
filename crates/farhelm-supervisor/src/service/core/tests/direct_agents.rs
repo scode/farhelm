@@ -8821,12 +8821,19 @@ async fn a_retried_create_adopts_its_launch_when_the_confirmation_cannot_be_writ
 /// confirmation after the agent went YOLO and back. The caller plants the
 /// row. Returns the host's socket.
 #[cfg(target_os = "linux")]
-async fn latched_unconfirmed_host(state: &StateDir, id: &str) -> PathBuf {
+async fn latched_unconfirmed_host(state: &StateDir, id: &str, working: bool) -> PathBuf {
     use crate::direct_agent::runtime::Link;
     use crate::direct_agent::runtime::tests::{FLIP_AGENT, agent_host_in};
     use crate::service::core::direct_agents::start_reloaded_runtime;
 
-    let socket = agent_host_in(state.path(), id, 0, FLIP_AGENT, launch(Some("flip"))).await;
+    // Keep the second prompt open only for the consent check. The first
+    // must finish so its permission changes make it into the checkpoint.
+    let script = if working {
+        FLIP_AGENT.replace("*flip*)", "*again*) continue ;;\n        *flip*)")
+    } else {
+        FLIP_AGENT.to_string()
+    };
+    let socket = agent_host_in(state.path(), id, 0, &script, launch(Some("flip"))).await;
     let first = start_reloaded_runtime(id, 0, AgentKind::AntigravityAcp, &socket, None);
     until(&first, "the flip's turn to end, latched", |status| {
         status.session_status() == SessionStatus::Idle
@@ -8883,8 +8890,8 @@ async fn a_retried_create_clears_the_yolo_latch_only_for_a_host_left_by_an_earli
     let driven = uuid::Uuid::new_v4().to_string();
     let left_claim = create_claim("left-by-an-earlier-supervisor");
     let driven_claim = create_claim("driven-by-this-supervisor");
-    let left_socket = latched_unconfirmed_host(&state, &left).await;
-    let driven_socket = latched_unconfirmed_host(&state, &driven).await;
+    let left_socket = latched_unconfirmed_host(&state, &left, false).await;
+    let driven_socket = latched_unconfirmed_host(&state, &driven, false).await;
     // Refused before any row is planted: planting starts a supervisor, whose
     // reload would otherwise recover the row planted before it.
     set_agents_mode(&state, 0o755);
@@ -11804,7 +11811,7 @@ async fn unadopted_launch(
 /// stand-in naming the host's socket, as a first stage's command line does)
 /// still runs and whose host runs an unmarked agent ignoring SIGHUP with an
 /// unmarked child, on a launch with no scope. A Restart (no consent given:
-/// with no runtime nothing reads the agent as working) gets as far as
+/// the run never started, so its host reports no work) gets as far as
 /// starting its new host, which fails in a unit-test supervisor with no host
 /// program; by then the first stage has ended, the host is ended, the agent
 /// and its child are gone, and the launch's record is removed.
@@ -14457,6 +14464,255 @@ async fn a_later_direct_host_needs_only_one_probe_before_its_first_status() {
         .expect("end the host");
 }
 
+/// Refusing a Restart should restore the same YOLO marker as retrying
+/// creation. Only the first adoption in this supervisor can clear the
+/// latch when the agent switched back to a mode that asks (R-3CZP5).
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_working_chat_reconnected_on_refusal_keeps_a_local_yolo_latch() {
+    for driven in [false, true] {
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let socket = latched_unconfirmed_host(&state, &id, true).await;
+        set_agents_mode(&state, 0o755);
+        let mut row = direct_row(&id, 0);
+        row.captured_conversation = Some("s1".into());
+        plant_row(&state, row, None).await;
+        let sup = restarted_supervisor(&state).await;
+        assert_unadopted(&sup, &id).await;
+        set_agents_mode(&state, 0o700);
+        if driven {
+            let name = crate::hosts::HostName::parse(socket.file_name().unwrap().to_str().unwrap())
+                .unwrap();
+            sup.agent_hosts_driven_here.lock().unwrap().insert(name);
+        }
+        let error = sup
+            .restart_session(&id, false, None, None)
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("confirm stopping it"),
+            "{error:#}"
+        );
+        let runtime = published_runtime(&sup, &id).await;
+        until(&runtime, "the agent still working", |s| {
+            s.session_status() == SessionStatus::Running
+        })
+        .await;
+        assert_eq!(runtime.status().yolo_latched(), driven);
+        runtime.close();
+        sup.end_agent_host(&socket, &id).await.unwrap();
+    }
+}
+
+/// A session with no runtime cannot accept a new viewer. Leave a viewer
+/// from an old connection in the map to detect Restart taking it before
+/// it has permission to stop the recovered agent (R-SBZ3E).
+#[cfg(target_os = "linux")]
+async fn leave_restart_viewer(sup: &Supervisor, id: &str) -> AttachmentKey {
+    use crate::direct_agent::{DirectStatus, runtime::Link};
+    use crate::service::{direct_stream::DirectInput, terminals::AttachInput};
+    let key = AttachmentKey::new(id, TerminalId::Agent);
+    let handle = DirectAgentHandle::reporting(DirectStatus {
+        link: Link::Gone,
+        core: None,
+        refused_before: false,
+    });
+    let (input, _) = DirectInput::new(handle, Default::default());
+    let (forwarder_shutdown, mut shutdown) = tokio::sync::watch::channel(false);
+    sup.attachments.lock().await.insert(
+        key.clone(),
+        ActiveAttach {
+            channel: 1,
+            lease: "viewer".into(),
+            notify: tokio::sync::mpsc::channel(1).0,
+            input: AttachInput::Direct(input),
+            forwarder_shutdown,
+            pause: tokio::sync::watch::channel(None).0,
+            forwarder: tokio::spawn(async move {
+                let _ = shutdown.changed().await;
+            }),
+        },
+    );
+    key
+}
+
+/// Reaching a host that startup missed is not itself evidence of work.
+/// Restart without consent still succeeds for an idle chat, a question
+/// waiting on the user alone, and a host that recorded the agent's exit
+/// during an open turn (R-2AHS7, R-BQ832).
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_recovered_chat_without_work_restarts_unasked() {
+    use crate::direct_agent::runtime::tests::{
+        agent_host_in, opened_checkpoint, run_checkpoint, turn_checkpoint, until_host_info,
+    };
+    for (what, checkpoint, ended) in [
+        ("idle", opened_checkpoint("s1"), false),
+        ("waiting", run_checkpoint("asked", "queued"), false),
+        ("ended", turn_checkpoint("sent", None), true),
+    ] {
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let script = if ended {
+            "exit 0"
+        } else {
+            "exec cat >/dev/null"
+        };
+        let socket = agent_host_in(state.path(), &id, 1, script, checkpoint).await;
+        if ended {
+            until_host_info(&socket, "the child to exit", |info| {
+                info.child_exit.is_some()
+            })
+            .await;
+        }
+        let (_stage, starter) = running_first_stage();
+        write_agent_launch_record_from(&state, &id, 1, &unserved_agent_socket(&state), starter);
+        let mut row = direct_row(&id, 0);
+        row.launch_scoped = false;
+        row.captured_conversation = Some("s1".into());
+        plant_row(&state, row, None).await;
+        let programs = RestartPrograms::running(&state, &resuming_agent());
+        let (sup, _) = restarting_supervisor(&state, programs, FaultHooks::default()).await;
+        assert!(sup.sessions.lock().await[&id].direct.is_none(), "{what}");
+        write_agent_launch_record(&state, &id, 1, &socket);
+        sup.restart_session(&id, false, None, None)
+            .await
+            .unwrap_or_else(|error| panic!("{what}: {error:#}"));
+        let next = published_runtime(&sup, &id).await;
+        until_caught_up(&next, what).await;
+        assert_eq!(
+            sup.store.session(&id).await.unwrap().unwrap().generation,
+            2,
+            "{what}"
+        );
+        next.close();
+        sup.end_agent_host(next.socket(), &id).await.unwrap();
+    }
+}
+
+/// A backup can hide a working agent, even one that has since switched
+/// conversations. Restart must reconnect that agent before complaining of
+/// a mismatch. With consent the next attempt carries its transcript. A
+/// first attempt with consent needs no intermediate adoption (R-BQ832).
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_recovered_working_chat_requires_consent_before_restart() {
+    use crate::direct_agent::runtime::tests::{
+        agent_host_in, last_words_agent, turn_checkpoint, until_agent_host_has_output,
+    };
+    for (generation, conversation, consent) in [
+        (0, "s1", false),
+        (1, "s1", false),
+        (1, "older", false),
+        (1, "s1", true),
+    ] {
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let socket = agent_host_in(
+            state.path(),
+            &id,
+            generation,
+            &last_words_agent("still working"),
+            turn_checkpoint("sent", None),
+        )
+        .await;
+        until_agent_host_has_output(&socket).await;
+        let (_first_stage, starter) = running_first_stage();
+        write_agent_launch_record_from(
+            &state,
+            &id,
+            generation,
+            &unserved_agent_socket(&state),
+            starter,
+        );
+        let mut row = direct_row(&id, 0);
+        row.launch_scoped = false;
+        row.captured_conversation = Some(conversation.into());
+        plant_row(&state, row, None).await;
+        let programs = RestartPrograms::running(&state, &resuming_agent());
+        // Hold the first connection before replay so the listing is
+        // deterministic even on a fast host.
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let hook = gate.clone();
+        let faults = FaultHooks {
+            agent_adoption_gate: Some(Arc::new(move || {
+                let hook = hook.clone();
+                Box::pin(async move {
+                    drop(hook.acquire().await.unwrap());
+                })
+            })),
+            ..FaultHooks::default()
+        };
+        let (sup, _) = restarting_supervisor(&state, programs, faults).await;
+        assert!(sup.sessions.lock().await[&id].direct.is_none());
+        write_agent_launch_record(&state, &id, generation, &socket);
+        if consent {
+            gate.add_permits(1);
+        }
+        if !consent {
+            let viewer = leave_restart_viewer(&sup, &id).await;
+            if generation == 1 && conversation == "s1" {
+                let db = rusqlite::Connection::open(state.path().join("supervisor.db")).unwrap();
+                db.execute_batch("CREATE TRIGGER refuse_generation BEFORE UPDATE OF generation ON sessions BEGIN SELECT RAISE(ABORT, 'refused generation'); END;").unwrap();
+                let refusal = sup
+                    .restart_session(&id, false, None, None)
+                    .await
+                    .unwrap_err();
+                assert!(
+                    format!("{refusal:#}").contains("confirm stopping it"),
+                    "{refusal:#}"
+                );
+                assert!(sup.sessions.lock().await[&id].direct.is_none());
+                assert_eq!(sup.store.session(&id).await.unwrap().unwrap().generation, 0);
+                db.execute_batch("DROP TRIGGER refuse_generation").unwrap();
+            }
+            let error = sup
+                .restart_session(&id, false, None, None)
+                .await
+                .expect_err("consent required");
+            assert!(
+                format!("{error:#}").contains("confirm stopping it"),
+                "{error:#}"
+            );
+            assert!(sup.attachments.lock().await.remove(&viewer).is_some());
+            let runtime = published_runtime(&sup, &id).await;
+            assert_eq!(runtime.socket(), socket.as_path());
+            let pending = crate::service::status::entry_info(&sup.sessions.lock().await[&id]);
+            assert_eq!(pending.status, SessionStatus::Unknown);
+            assert_eq!(pending.unknown_authoritative, generation == 1);
+            gate.add_permits(1);
+            until(&runtime, "the agent still working", |status| {
+                status.session_status() == SessionStatus::Running
+            })
+            .await;
+            let info = crate::service::status::entry_info(&sup.sessions.lock().await[&id]);
+            assert_eq!(info.status, SessionStatus::Running);
+            assert_eq!(
+                sup.store.session(&id).await.unwrap().unwrap().generation,
+                generation
+            );
+            if conversation != "s1" {
+                runtime.close();
+                sup.end_agent_host(&socket, &id).await.unwrap();
+                continue;
+            }
+        }
+        sup.restart_session(&id, true, None, None)
+            .await
+            .expect("consent permits restart");
+        let transcript = shown_after_restart(&sup, &id).await;
+        assert_eq!(
+            said(above_the_separator(&transcript)),
+            "still working",
+            "{transcript:?}"
+        );
+        let runtime = published_runtime(&sup, &id).await;
+        runtime.close();
+        sup.end_agent_host(runtime.socket(), &id).await.unwrap();
+    }
+}
+
 /// A chat agent restarted after its database's backup was taken is found and
 /// adopted by the next start, whatever the backup says of the session, and
 /// nothing is sent to it again.
@@ -14557,6 +14813,7 @@ async fn an_unreadable_later_direct_launch_is_unknown_whatever_the_backup_says()
         }
         write_agent_launch_record(&state, &id, 0, &older);
         write_agent_launch_record_from(&state, &id, 1, &unserved_agent_socket(&state), starter);
+        row.captured_conversation = Some("s1".into());
         let stored = store_row(&state, row).await;
 
         let sup = restarted_supervisor(&state).await;
@@ -14565,7 +14822,7 @@ async fn an_unreadable_later_direct_launch_is_unknown_whatever_the_backup_says()
             sup.sessions.lock().await[&id].direct.is_none(),
             "{what}: no runtime drives an older launch's host in its place"
         );
-        assert_shows_unread_launch(&sup, &stored, what).await;
+        assert_shows_unread_launch(&sup, &stored, what, "agent process").await;
         assert!(agent_host_answers(&older).await, "{what}");
         served.abort();
         sup.end_agent_host(&older, &id).await.expect("end the host");
@@ -14703,17 +14960,25 @@ async fn the_newest_later_direct_launch_that_is_not_gone_decides() {
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_later_direct_launch_that_cannot_be_recorded_is_found_at_the_next_start() {
     use super::host_terminals::{assert_shows_unread_launch, store_row};
-    use crate::direct_agent::runtime::tests::agent_host_in;
+    use crate::direct_agent::runtime::tests::{agent_host_in, turn_checkpoint};
 
     let state = StateDir::new();
     let id = uuid::Uuid::new_v4().to_string();
-    let socket = agent_host_in(state.path(), &id, 1, SH_AGENT, launch(None)).await;
+    let socket = agent_host_in(
+        state.path(),
+        &id,
+        1,
+        "exec cat >/dev/null",
+        turn_checkpoint("active", None),
+    )
+    .await;
     write_agent_launch_record(&state, &id, 1, &socket);
     let mut row = confirmed_direct_row(&id, Path::new("/hosts/ABCDEFGH"));
     row.outcome = LastOutcome::Exited {
         exit_code: Some(0),
         annotation: None,
     };
+    row.captured_conversation = Some("s1".into());
     let stored = store_row(&state, row).await;
     let db = || rusqlite::Connection::open(state.path().join("supervisor.db")).unwrap();
     db().execute_batch(
@@ -14725,7 +14990,7 @@ async fn a_later_direct_launch_that_cannot_be_recorded_is_found_at_the_next_star
     let sup = restarted_supervisor(&state).await;
     let served = serve_until_answering(&sup).await;
     assert!(sup.sessions.lock().await[&id].direct.is_none());
-    assert_shows_unread_launch(&sup, &stored, "a refused write").await;
+    assert_shows_unread_launch(&sup, &stored, "a refused write", "confirm stopping it").await;
     served.abort();
 
     db().execute_batch("DROP TRIGGER refuse_generation")
@@ -14735,7 +15000,10 @@ async fn a_later_direct_launch_that_cannot_be_recorded_is_found_at_the_next_star
         .expect("reload");
     let runtime = sessions[&id].direct.clone().expect("a runtime");
     assert_eq!(runtime.socket().file_name(), socket.file_name());
-    until_caught_up(&runtime, "the later launch").await;
+    until(&runtime, "the later launch still working", |status| {
+        status.session_status() == SessionStatus::Running
+    })
+    .await;
     assert_confirmed_at(&sup, &id, &socket).await;
     assert_eq!(sup.store.session(&id).await.unwrap().unwrap().generation, 1);
     runtime.close();
@@ -14813,9 +15081,14 @@ async fn a_restart_carries_a_later_launch_that_was_unread_at_the_start() {
          WHEN NEW.generation > 1 BEGIN SELECT RAISE(ABORT, 'refused generation'); END;",
     )
     .unwrap();
-    sup.restart_session(&id, true, None, None)
+    let error = sup
+        .restart_session(&id, true, None, None)
         .await
         .expect_err("the launch cannot be recorded");
+    assert!(
+        format!("{error:#}").contains("refused generation"),
+        "{error:#}"
+    );
     assert_eq!(sup.store.session(&id).await.unwrap().unwrap(), before);
     assert!(unread().await, "the session still stands for launch 1");
     assert!(agent_host_answers(&socket).await, "its host is left");
@@ -15002,9 +15275,14 @@ async fn a_failed_restart_keeps_the_history_of_a_session_the_start_could_not_jud
     assert!(unread().await, "premise: the start could not judge it");
 
     std::fs::remove_file(&later).unwrap();
-    sup.restart_session(&id, true, None, None)
+    let error = sup
+        .restart_session(&id, true, None, None)
         .await
         .expect_err("the new agent host cannot start");
+    assert!(
+        format!("{error:#}").contains("starting the session's agent process"),
+        "{error:#}"
+    );
     let undone = sup.store.session(&id).await.unwrap().unwrap();
     assert_eq!(
         (undone.generation, undone.terminal_address),

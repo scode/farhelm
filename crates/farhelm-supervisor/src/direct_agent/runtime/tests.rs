@@ -11158,7 +11158,11 @@ async fn input_from_before_a_readoption_is_refused_and_changes_nothing() {
 /// runtime adopts it. Each probe is a fresh connection, which takes the
 /// host over (R-K6QFQ); that is harmless only before a runtime holds it,
 /// the one time these tests probe.
-async fn until_host_info(socket: &std::path::Path, what: &str, ready: impl Fn(&Info) -> bool) {
+pub(crate) async fn until_host_info(
+    socket: &std::path::Path,
+    what: &str,
+    ready: impl Fn(&Info) -> bool,
+) {
     let deadline = tokio::time::Instant::now() + WAIT;
     let mut last = None;
     loop {
@@ -13738,6 +13742,13 @@ async fn a_message_settled_during_the_child_pin_is_settled_by_the_adoption() {
 /// checkpoint is otherwise reached only by racing the runtime's own
 /// checkpoints.
 pub(crate) fn run_checkpoint(asked: &str, waiting: &str) -> Vec<u8> {
+    turn_checkpoint(asked, Some(waiting))
+}
+
+/// Leave the same open turn either working or waiting on permission.
+/// Restart needs consent only for the former, even when it has to read
+/// the checkpoint itself to find out which state the agent is in.
+pub(crate) fn turn_checkpoint(asked: &str, waiting: Option<&str>) -> Vec<u8> {
     let mut core = core();
     core.begin(1);
     // [`OPENED`] by an agent that can continue a conversation, without which
@@ -13764,6 +13775,9 @@ pub(crate) fn run_checkpoint(asked: &str, waiting: &str) -> Vec<u8> {
         all_written(core);
     };
     send(&mut core, asked, "prompt-1");
+    let Some(waiting) = waiting else {
+        return checkpoint::encode(core.checkpoint_body());
+    };
     // This agent takes prompts mid-turn; a question holds them back.
     stdout(&mut core, PERMISSION_REQUEST, 3);
     send(&mut core, waiting, "prompt-2");
@@ -13869,7 +13883,7 @@ async fn an_unusable_saved_request_is_cancelled_before_the_first_snapshot() {
                 AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
                     .await
                     .expect("the host answers");
-            let run = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT)
+            let (run, _) = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT)
                 .await
                 .expect("readable conversation");
             assert_eq!(run.conversation.as_deref(), Some("s1"));
@@ -14004,7 +14018,7 @@ async fn a_host_whose_output_waits_for_room_is_read_up_to_there() {
         info.end > info.checkpoint_offset,
         "premise: output is left after the checkpoint"
     );
-    let run = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT)
+    let (run, _) = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT)
         .await
         .expect("a deferred run is read, not waited for");
     assert_eq!(run.conversation.as_deref(), Some("s1"));
@@ -14098,9 +14112,10 @@ async fn check_exit_before_or_during_load(during: bool) {
             .await
             .unwrap();
     assert!(info.child_exit.is_some());
-    let run = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT)
+    let (run, reading) = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT)
         .await
         .unwrap();
+    assert_eq!(reading.status.agent_running(), Some(false));
     assert!(warnings(&run.transcript).is_empty());
     assert!(said(&run.transcript).is_empty());
     let notes = warnings(&run.warnings);
@@ -14284,7 +14299,7 @@ async fn a_host_read_during_a_load_gives_the_history_set_aside() {
                 .await
                 .expect("the host answers");
         assert_eq!(info.child_exit.is_some(), ended, "premise for {agent}");
-        let run = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT)
+        let (run, _) = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT)
             .await
             .expect("the host is read");
         assert_eq!(

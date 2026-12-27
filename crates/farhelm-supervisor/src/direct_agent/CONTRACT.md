@@ -2,7 +2,7 @@
 summary = "Directly integrated agents in the supervisor: the runtime that drives an agent host and speaks the agent's protocol (ACP for Antigravity, app-server for Codex), status derivation, checkpoints readable forever, write-ahead delivery of what the user does, the bounded transcript, pending permission requests and question forms across reconnects, viewers served a snapshot and live events, prompts delivered by other agents; and the lifecycle side: re-adoption across supervisor restarts, Restart, Stop, Delete, protocol capture and the agent-host orphan reclaim."
 depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/agent-host","crates/terminal-host"]
 implements = ["direct-agents","environments-credentials","agent-integration","agent-cli-launch","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","harness-codex","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts","destructive-consent","host-operation-waits","hosts-provisioning","session-view"]
-implements_rules = ["R-CH7N8", "R-07RYQ", "R-G9KB0", "R-1E79V", "R-0NRH2", "R-AM9XZ"]
+implements_rules = ["R-CRBR1", "R-CH7N8", "R-07RYQ", "R-G9KB0", "R-1E79V", "R-0NRH2", "R-AM9XZ"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/direct_agent.rs"
@@ -790,10 +790,10 @@ The runtime's status takes the precedence terminals' does, with R-BDDCN's three 
 exit keeps the stop annotation and exit code the session's record holds. Only a runtime connected to its host can say
 what the agent is doing: one that is connecting, catching up, reconnecting or closed (without a permanent refusal) reads
 provisional Unknown even while it keeps the core it served before, so the session list changes when the connection does.
-A runtime started for a launch later than the restored row's (R-HQJ57) reads authoritative Unknown until it restores its
-first state or finds the host gone. This drops the backup's status at once. Later disconnects are provisional. A
-recorded failure or Interrupted still shows, as does, while the runtime is not closed, an exit that core witnessed. A
-closed runtime's own core exit is unattributed per R-1PMHJ, so only a durable exit still shows.
+A runtime started for a launch later than the restored row's (R-HQJ57, R-BQ832) reads authoritative Unknown until it
+restores its first state or finds the host gone. This drops the backup's status at once. Later disconnects are
+provisional. A recorded failure or Interrupted still shows, as does, while the runtime is not closed, an exit that core
+witnessed. A closed runtime's own core exit is unattributed per R-1PMHJ, so only a durable exit still shows.
 
 A durable exit alone does not show while a runtime that is not closed cannot say that the agent ended, as after a
 supervisor restart: nobody has read that process, and an earlier refusal of it is not remembered. The session reads
@@ -2165,15 +2165,16 @@ while the agent lists it (R-QHC43).
 The latch fires whether the agent or the user changed the mode (R-X3YRS), or lost output left a switch the user asked
 for unanswered (R-2G0T3), or the user stopped waiting for its answer (R-HCKBW), and holds for the rest of the run, a
 switch back included (R-P951M). The checkpoint saves it, and adopting the host again keeps it as saved: after a lost
-connection, and in the runtime a refused Restart reopens. Only a supervisor restart may clear it, until a new definite
-sample: the starting supervisor's first adoption of the host (its startup reload's, or a keyed create retry's recovery
-of a launch an earlier supervisor left unconfirmed, R-1PMHJ) keeps it as saved only when the mode the checkpoint records
-as current is one of the agent's modes and unrestricted, and clears it otherwise (that mode asks, or none is recorded
-that the agent lists, so there is no definite sample). A reconnect before the host has stored a checkpoint that
-supervisor took clears it again the same way, so the cleared latch does not come back. A restart never sets a latch the
-run did not, since the run latches only on a switch, never on the mode its agent opened in. After a checkpoint with
-unreadable metadata, a later switch can latch as soon as an opening reply, configuration update or setting reply
-supplies the modes again. A Restart's run starts with no latch.
+connection, and in the runtime a refused Restart reopens on a host this supervisor already drove. Only a supervisor
+restart may clear it, until a new definite sample: the starting supervisor's first adoption of the host (its startup
+reload's, or a keyed create retry's recovery of a launch an earlier supervisor left unconfirmed, R-1PMHJ, or a refused
+Restart's reconnection to a host this supervisor had not driven, R-BQ832) keeps it as saved only when the mode the
+checkpoint records as current is one of the agent's modes and unrestricted, and clears it otherwise (that mode asks, or
+none is recorded that the agent lists, so there is no definite sample). A reconnect before the host has stored a
+checkpoint that supervisor took clears it again the same way, so the cleared latch does not come back. A restart never
+sets a latch the run did not, since the run latches only on a switch, never on the mode its agent opened in. After a
+checkpoint with unreadable metadata, a later switch can latch as soon as an opening reply, configuration update or
+setting reply supplies the modes again. A Restart's run starts with no latch.
 
 Apply Guarded (R-QJB3P) first. For Antigravity (Farhelm), prefer `auto`, then `default`. Only those exact lowercase IDs,
 explicitly listed and free of the conflict above, count as asking modes. A missing, null or invalid `currentValue`
@@ -2208,7 +2209,9 @@ while Guarded setup was unconfirmed. A setup step already queued for the agent m
 changes nothing. The latch is the run's: a clear neither sets nor clears it, and a report that repeats the mode already
 recorded is no switch and latches nothing.
 
-enforced_by: test:codex/open.rs::early_widening_interrupts_only_the_resuming_goal,
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_working_chat_reconnected_on_refusal_keeps_a_local_yolo_latch,
+test:codex/open.rs::early_widening_interrupts_only_the_resuming_goal,
 test:codex/tests.rs::history_cannot_confirm_permissions,
 test:codex/policy.rs::guarded_checks_profiles_before_opening_the_thread,
 test:codex/policy.rs::guarded_checks_the_entire_sandbox_at_open_and_on_updates,

@@ -978,7 +978,8 @@ async fn restart_and_clear_forget_an_unavailable_effort_after_warning_once() {
     }
 }
 
-/// An authenticated CLI Restart must resume with the same pair as the UI.
+/// An authenticated CLI Restart must refuse a working agent until the caller
+/// consents, then resume with the same pair as the UI.
 /// New sessions, including those copied from a running session, use its
 /// launch. Exercise the helm's history too, since that is where the
 /// launcher gets the choices it offers again (R-QHC43, R-KJ5VF).
@@ -1049,6 +1050,25 @@ async fn agent_restart_keeps_the_choices_but_new_sessions_use_the_launch() {
     wait_for_status(&h, &bare_session_id(&controller.id), SessionStatus::Idle).await;
     let token = session_token(h.state.path(), &controller.id).await;
     let socket = h.state.path().join("supervisor.sock");
+    let gate = fake.work.path().join("keep-working");
+    h.client
+        .prompt_session(&id, &format!("await {}", gate.display()))
+        .await
+        .unwrap();
+    wait_for_status(&h, &id, SessionStatus::Running).await;
+    let refused = crate::agent_listing_real_stack::spawn_agent_command_args(
+        &["restart", "--session", &target.id],
+        &controller.id,
+        &token,
+        &socket,
+    )
+    .await;
+    let message = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success() && message.contains("confirm stopping it"),
+        "{message}"
+    );
+    wait_for_status(&h, &id, SessionStatus::Running).await;
     agent_command_args(
         &["restart", "--session", &target.id, "--stop-if-running"],
         &controller.id,
