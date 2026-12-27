@@ -108,7 +108,8 @@ class Conversation(unittest.TestCase):
             facts = self.rows[name] = dict(versions=live, automatic_updates=False,
                 desktop=dict(pid=pid, start=str(pid)), sessions=[])
             if name in ('launch', 'override'):
-                facts.update(launch={'running': live}, override_active=name == 'override')
+                facts.update(versions=dict(live, desktop_pids=[]), launch={'running': live},
+                             override_active=name == 'override')
             if name == 'select-update':
                 facts.update(latest=self.workflow.data['plan']['latest_at_plan'], update_path=path)
             if name == 'pending':
@@ -196,6 +197,19 @@ class Conversation(unittest.TestCase):
         self.start(INSTALLER)
         self.finish()
         self.assertEqual(trial.report(self.workflow)['checks']['click-to-upgrade']['status'], 'fail')
+
+    def test_override_requires_relaunch(self):
+        """A positive trial report cannot replace proof that the override started a new process."""
+        self.prepare()
+        self.start(UPDATER)
+        old = self.rows['launch']['desktop']
+        self.assertTrue(self.rows['override']['override_active'])
+        self.rows['override']['desktop'] = self.rows['pending']['desktop'] = old
+        self.rows['override']['launch']['running']['desktop_pids'] = [old['pid']]
+        self.rows['pending']['versions']['desktop_pids'] = [old['pid']]
+        result = self.finish()['click-to-upgrade']
+        self.assertEqual(result['status'], 'blocked')
+        self.assertIn('override evidence rejected: unexpected desktop identity', result['detail'])
 
     def test_override_removal(self):
         """A generic UI observation cannot disprove a leaked override."""

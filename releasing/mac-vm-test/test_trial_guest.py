@@ -89,6 +89,31 @@ class TrialGuestTests(unittest.TestCase):
             observe(self.ops, 'installed', {})
         self.assertFalse(self.settings.exists())
 
+    def test_override_replaces_process_before_installation(self):
+        """PID reuse can mask a real relaunch. Track the new start time until Restart to update."""
+        entry = {}
+        old = dict(pid=1, start='first')
+        reopened = dict(pid=1, start='second')
+        track_desktop(entry, 'launch', old)
+        with self.assertRaisesRegex(RuntimeError, 'unexpected desktop identity'):
+            track_desktop(entry, 'override', old)
+        track_desktop(entry, 'override', reopened)
+        with self.assertRaisesRegex(RuntimeError, 'unexpected desktop identity'):
+            track_desktop(entry, 'pending', old)
+        track_desktop(entry, 'pending', reopened)
+        with self.assertRaisesRegex(RuntimeError, 'unexpected desktop identity'):
+            track_desktop(entry, 'restarted', reopened)
+        track_desktop(entry, 'restarted', dict(pid=2, start='third'))
+
+    def test_override_needs_two_complete_identities(self):
+        """A missing observation on either side of Quit cannot prove that the process changed."""
+        observed = dict(pid=1, start='first')
+        for missing in (None, [], {}, {'pid': 2}, {'start': 'second'}, {'pid': 2, 'start': ' '}):
+            with self.subTest(missing=missing):
+                for old, new in ((observed, missing), (missing, observed)):
+                    with self.assertRaisesRegex(RuntimeError, 'missing desktop identity'):
+                        track_desktop({'trial_desktop': old}, 'override', new)
+
     def test_restart_checks_desktop_before_supervisor(self):
         """A changed CLI is no restart. A new app can return before supervisor handover."""
         obs = dict(desktop_pids=[1], installed='1.1.0', bundle='1.1.0', cli={'stdout': 'farhelm 1.1.0'},
@@ -250,11 +275,12 @@ print(update_path('v1.1.0', 'v1.1.0', False))
         value = {'stdout': json.dumps([dict(stdout='farhelm 1.1.0'),
                                        dict(stdout='MainPID=42\nActiveState=active\nSubState=running')])}
         facts = {'remote': value, 'versions': {}}
-        with (patch.object(commands, 'observe'), patch.object(commands, 'desktop', return_value={'pid': 1}),
+        desktop = dict(pid=1, start='first')
+        with (patch.object(commands, 'observe'), patch.object(commands, 'desktop', return_value=desktop),
               patch.object(commands.time, 'sleep') as sleep, patch.object(commands.time, 'monotonic') as clock):
             clock.side_effect = [0, 1, 1, 2, 0, 61]
             self.ops.ssh.side_effect = [{'stdout': 'replacing'}, {'stdout': '42'}, {'stdout': 'replacing'}]
-            commands.gate(self.ops, {'trial_desktop': {'pid': 1}}, 'remote', facts)
+            commands.gate(self.ops, {'trial_desktop': desktop}, 'remote', facts)
             self.assertEqual(facts['remote']['pid'], 42)
             with self.assertRaises(commands.Settling):
                 commands.gate(self.ops, {}, 'remote', {'remote': value})
@@ -319,19 +345,29 @@ print(update_path('v1.1.0', 'v1.1.0', False))
         self.assertEqual(facts['hosts'][0]['children'][0]['pid'], 3)
 
     def test_pending_needs_actual_installation_log(self):
-        """The updater's startup message alone can't establish discovery."""
-        self.ops.task['pass_id'] = UPDATER
+        """Even with the candidate on disk, the updater may have skipped installing it."""
+        self.ops.context.update(update_path='override')
         self.settings.parent.mkdir(parents=True)
         self.settings.write_text('{"install_updates_automatically":false}')
         self.ops.version.return_value.update(desktop_pids=[1], installed='1.1.0', bundle='1.1.0',
                                              running_versions=['1.0.0'], cli={'stdout': 'farhelm 1.1.0'})
-        self.ops.perform.return_value = {'lines': ['updater: active for bundle']}
-        with self.assertRaisesRegex(RuntimeError, 'updater activity'):
-            observe(self.ops, 'pending', {})
-        self.ops.perform.return_value['lines'].append('updater: 1.1.0 is installed; a restart finishes the update')
-        facts = {}
-        observe(self.ops, 'pending', facts)
-        self.assertTrue(facts['updater_installed'])
+        for pair in (UPDATER, 'upgrade-v1.0.0'):
+            self.ops.task['pass_id'] = pair
+            for line in ('updater: active for bundle',
+                         'updater: 1.0.0 is installed; a restart finishes the update',
+                         'updater: 1.1.0 is installed',
+                         'updater: 1.1.0 is installed and waits for a restart; not installing 1.2.0'):
+                with self.subTest(pair=pair, line=line):
+                    self.ops.perform.return_value = {'lines': [line]}
+                    with self.assertRaisesRegex(RuntimeError, 'updater activity'):
+                        observe(self.ops, 'pending', {})
+            for tag in ('1.1.0', 'v1.1.0'):
+                with self.subTest(pair=pair, tag=tag):
+                    line = f'INFO updater: {tag} is installed; a restart finishes the update'
+                    self.ops.perform.return_value = {'lines': [line]}
+                    facts = {}
+                    observe(self.ops, 'pending', facts)
+                    self.assertTrue(facts['updater_installed'])
 
     def test_interrupted_group_cannot_replay(self):
         """A killed installer must leave intent on disk before any possible side effect."""
