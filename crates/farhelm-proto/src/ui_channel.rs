@@ -319,6 +319,9 @@ pub enum HelmMarker {
     /// [`crate::http::HOST_REPLY_BOUND_HEADER`] means the helm answered
     /// at its own deadline and is still waiting for the host (R-JEEEJ).
     HostReplyBound,
+    /// [`crate::http::RESTART_OUTCOME_HEADER`] means the host may have
+    /// restarted the agent. No further reply is coming (R-N3XXK).
+    RestartUnconfirmed,
     /// [`crate::http::RESTART_REGISTRATION_HEADER`]. The launcher knows the
     /// ID it submitted and can offer to add that agent in Settings.
     RestartRegistrationMissing,
@@ -327,7 +330,7 @@ pub enum HelmMarker {
 impl HelmMarker {
     /// Every marker, in the order a [`Reply`] lists them: what the helm
     /// checks a response's headers against.
-    pub const ALL: [HelmMarker; 17] = [
+    pub const ALL: [HelmMarker; 18] = [
         HelmMarker::Precondition,
         HelmMarker::CreateUnaccepted,
         HelmMarker::YoloConfirmation,
@@ -344,6 +347,7 @@ impl HelmMarker {
         HelmMarker::StopAndSuspendCleanupIncomplete,
         HelmMarker::ReplacementExists,
         HelmMarker::HostReplyBound,
+        HelmMarker::RestartUnconfirmed,
         HelmMarker::RestartRegistrationMissing,
     ];
 
@@ -397,6 +401,9 @@ impl HelmMarker {
             ),
             HelmMarker::ReplacementExists => (http::REPLACEMENT_HEADER, http::REPLACEMENT_EXISTS),
             HelmMarker::HostReplyBound => (http::HOST_REPLY_BOUND_HEADER, http::HOST_REPLY_BOUND),
+            HelmMarker::RestartUnconfirmed => {
+                (http::RESTART_OUTCOME_HEADER, http::RESTART_UNCONFIRMED)
+            }
             HelmMarker::RestartRegistrationMissing => (
                 http::RESTART_REGISTRATION_HEADER,
                 http::RESTART_REGISTRATION_MISSING,
@@ -2179,6 +2186,12 @@ mod tests {
                 "x-farhelm-reply-bound",
                 "helm-reply-bound",
                 "host_reply_bound",
+            ),
+            (
+                HelmMarker::RestartUnconfirmed,
+                "x-farhelm-restart",
+                "unconfirmed",
+                "restart_unconfirmed",
             ),
             (
                 HelmMarker::RestartRegistrationMissing,

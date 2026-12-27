@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Clients of the HTTP API
 
+- 2026-12-26 (R-YFS7C): Only the helm knows which request lost its reply. A supervisor can refuse Restart with the same
+  words, so clients need a distinct marker. Source: `uncertain-launch-and-restart-notices`.
+
 - undated (R-T9M0P, R-08Y9D): the removed browser UI also called the helm's HTTP API; once it was gone only the GUI did,
   so a route converted to the accepted form keeps no blocking mode for it; source: I0047.1, I0047.2.
 - 2026-12-26 (R-TPNGF): #1404 kept tab requests cancellable because the helm had nothing left to do locally if the

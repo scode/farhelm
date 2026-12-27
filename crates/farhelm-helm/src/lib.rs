@@ -1961,6 +1961,18 @@ fn http_error(e: anyhow::Error) -> axum::response::Response {
         || kind == ErrorKind::CheckoutConflict
         || yolo_refused;
     let stale = precondition::is_stale(&e);
+    // A lost Restart keeps Internal (R-9972H). Only the dispatch site
+    // knows whether the request that lost its answer was the mutation.
+    // The app needs the same advice on both Restart actions (R-N3XXK).
+    // A late notice reports uncertainty. The agent relay supplies its own remedy.
+    let restart = find_cause::<sessions::RestartUnconfirmed>(&e).is_some();
+    let message = if restart {
+        format!(
+            "The agent may already have restarted. Check the session once its host is connected. {message}"
+        )
+    } else {
+        message
+    };
     // The UI shows this body verbatim.
     let mut response = (status, message).into_response();
     // Set only from the helm's own typed refusal, never from anything a
@@ -2003,6 +2015,12 @@ fn http_error(e: anyhow::Error) -> axum::response::Response {
         response.headers_mut().insert(
             farhelm_proto::http::REPLACEMENT_HEADER,
             axum::http::HeaderValue::from_static(farhelm_proto::http::REPLACEMENT_EXISTS),
+        );
+    }
+    if restart {
+        response.headers_mut().insert(
+            farhelm_proto::http::RESTART_OUTCOME_HEADER,
+            axum::http::HeaderValue::from_static(farhelm_proto::http::RESTART_UNCONFIRMED),
         );
     }
     if unaccepted {

@@ -2861,6 +2861,11 @@ retired: R-ZP6WB
 
 ## Restart and resume
 
+- 2026-12-26 (R-Q8HQG, R-N3XXK): A connection can drop after the host has restarted the agent. Calling that a failure
+  invites another Restart. The maintainer adopted Q2 of
+  `product-council/decisions/2026-12-25-launch-answers-tell-the-truth-review.md`: tell the user to check the session
+  when the host returns, including after switching away. The helm may already have stopped waiting for an answer.
+
 - 2026-10-03 (R-75ND8, R-3XDE5): the maintainer confirmed that Restart always means the conversation is preserved: when
   Farhelm knows it cannot resume, Restart is unavailable instead of starting fresh or running another command; source:
   P0213.1, P0213.2.

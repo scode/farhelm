@@ -4,7 +4,7 @@ depends = ["crates/farhelm-common","crates/farhelm-helm/src/agent_requests","cra
 wire_depends = ["crates/farhelm-supervisor","website"]
 exports = ["crates/farhelm-helm/src/launches"]
 implements = ["helm-connection","durability-and-upgrades","security","destructive-consent","notifications-alerts","feedback-announcements-help","sessions-lifecycle","hosts-connection","environments-credentials","notifications-notices"]
-implements_rules = ["R-RAVMJ","R-Z0J91","R-09A25","R-VCJH0","R-5YFKT","R-818J3","R-AM9XZ","R-655AB","R-C5RDQ","R-Q8HQG","R-W9PAV","R-Z6GFB"]
+implements_rules = ["R-RAVMJ","R-Z0J91","R-09A25","R-VCJH0","R-5YFKT","R-818J3","R-AM9XZ","R-655AB","R-C5RDQ","R-Q8HQG","R-W9PAV","R-Z6GFB","R-N3XXK"]
 mixed = ["crates/farhelm-helm/src","crates/farhelm-helm/src/ssh","crates/farhelm-helm/src/ssh_sign_in","crates/farhelm-helm/tests/fixtures/release","crates/farhelm-helm/tests/fixtures/release/variants/legacy-signature","crates/farhelm-helm/tests/fixtures/release/variants/other-version","crates/farhelm-helm/tests/fixtures/release/variants/two-member","crates/farhelm-helm/tests/fixtures/release/variants/without-linux-aarch64","crates/farhelm-helm/units"]
 
 [[owns]]
@@ -147,7 +147,7 @@ requests, the store and so on) has its own contract.
 
 - R-DDPSF: A supervisor's `Unauthorized` becomes HTTP 502 at the helm, never 401.
 - R-YFS7C: HTTP signals that make a client act on its own state come only from the helm's own reasoning, never from a
-  supervisor's message body (list in detail).
+  supervisor's message body (list in detail). Only the helm can mark a sent Restart whose answer it lost.
 - R-WFG7C: The helm honors a supervisor's `create_unaccepted` only on a `CreateSession` reply, translating it to its
   definitely-unaccepted HTTP marker; a flag on a failed Delete cannot retire a successful replacement's identity.
 
@@ -318,6 +318,8 @@ enforced_by: test:crates/farhelm-helm/src/lib.rs::http_error_never_maps_a_superv
 - The definitely-unaccepted create outcome comes only from a local failure, a supervisor's `CheckoutConflict` (the
   supervisor owns the mkdir), or the narrowly scoped create-refusal proof (`create_unaccepted`, protocol 53).
 - The stale-connection precondition comes only as a header from the helm's own precondition check.
+- Only the dispatch result for Restart itself can supply `RestartUnconfirmed`. It means the helm sent the request and
+  lost the answer or could not use it before the reply deadline (R-JEEEJ).
 - The definitely-unpublished upload outcome comes only from the helm knowing that it sent no commit, or from the
   supervisor's `UploadAborted` for that upload (R-69QAJ).
 - The reply-bound markers (`HostReplyBound`, `StopAndSuspendReplyBound`, `RemovalContinues`) come only from the helm's
@@ -326,6 +328,8 @@ enforced_by: test:crates/farhelm-helm/src/lib.rs::http_error_never_maps_a_superv
 None of them ever comes from anything a supervisor wrote in a message body.
 
 enforced_by: test:crates/farhelm-helm/src/lib.rs::http_error_never_maps_a_supervisor_unauthorized_to_401,
+test:crates/farhelm-helm/src/sessions_tests.rs::only_a_dispatched_restart_without_a_usable_reply_is_unconfirmed,
+test:crates/farhelm-proto/src/ui_channel.rs::each_marker_is_one_helm_header_and_value_with_its_own_wire_word,
 test:crates/farhelm-helm/src/lib.rs::a_supervisor_conflict_never_carries_the_stale_create_header,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::lifecycle_routes_answer_504_when_the_host_never_answers,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::launcher_routes_answer_within_the_bound_when_the_host_never_answers,

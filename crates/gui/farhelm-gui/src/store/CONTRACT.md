@@ -3,7 +3,7 @@ summary = "Client state and the helm connection: the UI session (one reset path 
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-gui/src/voice"]
 wire_depends = ["crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor/src/direct_agent"]
 implements = ["helm-connection","desktop-chrome-and-ui","settings-and-preferences","sessions-lifecycle","destructive-consent","keyboard-focus","terminal-core","launcher-flow","session-list","sessions-delete","direct-agents","checkouts-trash","session-view"]
-implements_rules = ["R-QNYE5","R-CCZG5","R-2P4J5","R-3J7J9","R-CTAZT","R-AM9XZ","R-M101V","R-AHFM9","R-RKE1Q","R-9XT34","R-1QVQG","R-09A25","R-Y0FQK","R-H4WEE","R-8A4M7","R-FSQB0","R-DYVZK","R-PRYFD","R-MC1DX","R-1CJK0","R-V1F7P","R-19PR4","R-XWERQ","R-VQ08N","R-2TAFE","R-W9SPS","R-S3ZQR","R-W9PAV","R-Z6GFB","R-453WA","R-K0SBY","R-1AZV3","R-P62NG"]
+implements_rules = ["R-QNYE5","R-CCZG5","R-2P4J5","R-3J7J9","R-CTAZT","R-AM9XZ","R-M101V","R-AHFM9","R-RKE1Q","R-9XT34","R-1QVQG","R-09A25","R-Y0FQK","R-H4WEE","R-8A4M7","R-FSQB0","R-DYVZK","R-PRYFD","R-MC1DX","R-1CJK0","R-V1F7P","R-19PR4","R-XWERQ","R-VQ08N","R-2TAFE","R-W9SPS","R-S3ZQR","R-W9PAV","R-Z6GFB","R-453WA","R-K0SBY","R-1AZV3","R-P62NG","R-N3XXK"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/cache.rs"
@@ -97,7 +97,7 @@ helm-connection part.
   inert closes every layer.
 - R-B403W: The GUI has no lost-reply reconciliation, retry keys, request fences or outcome-unknown reports of its own
   for commands, except messages about work that may still be going on (detail). None adds a retry, read or poll. The
-  helm supplies the unconfirmed outcomes in Notifications (R-W9SPS).
+  helm supplies the unconfirmed outcomes in Notifications (R-W9SPS) and the early lost Restart result (R-N3XXK).
 - R-30C28: A displaced window is the reset's inert state with the takeover message, no automatic reconnect and a Take
   back control that runs the ordinary connect.
 - R-XBJDM: Displacement tears down the window's terminal attachments and their reconnect workers; none restarts until
@@ -238,8 +238,8 @@ review
 
 ### R-B403W: No lost-reply machinery in the GUI
 
-Beyond R-8BYNK (no launch request keys or retry rules), the GUI side has no lost-reply reconciliation, request fences,
-or outcome-unknown reports for commands, and no tests for them, except for the messages below.
+Beyond R-8BYNK, the GUI adds no lost-reply reconciliation, request fences or retry keys. It reports uncertain command
+outcomes only in the cases below.
 
 An upload cut off by a reset is not a command. The reset abandons its request, its outcome cannot be told, and the
 session's restored surface or a window notice reports it (R-6YTCT). Retrying is up to the user. A dictated recording's
@@ -257,6 +257,9 @@ Within one UI session the following messages can outlast a command's reply.
   (R-VFSWX, R-P529B).
 - The launcher's messages that a session may still start or the outcome is unknown stay with the waiting draft
   (R-Q8HQG).
+- A lost or unusable Restart answer before the helm's bound leaves the helm's unconfirmed result on the source row and
+  in the header or recovery card (R-N3XXK). It starts no waiting line and lasts only as long as the ordinary operation
+  result or until a reset.
 - The host row's line for a slow SSH Remove or confirmed **Forget this host** follows its own attempt in the pushed host
   entry (R-TRBNN, R-Q0EWA).
 
@@ -264,6 +267,7 @@ None of these retries the command, reads or polls on its own. A reset drops them
 line then comes back only from what the helm still reports (R-J5DDH).
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::an_unconfirmed_restart_stays_on_its_source,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_reset_reports_a_cut_off_upload_in_the_new_agent_terminal,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_reset_reports_open_and_background_uploads_once, review
 

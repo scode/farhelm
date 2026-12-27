@@ -1568,8 +1568,9 @@ impl Launcher {
         cx.notify();
     }
 
-    /// The words refusing this launcher's last launch, while they are shown.
-    fn refusal_words(&self) -> Option<&HostText> {
+    /// A waiting notice needs the same warning as the alert. The session's next operation can already
+    /// have replaced the result on its row by the time the user opens this form (R-G2CDR).
+    pub(super) fn refusal_words(&self) -> Option<&HostText> {
         self.refused.as_ref().map(|refused| &refused.words)
     }
 
@@ -3717,7 +3718,7 @@ impl Render for Launcher {
         let has_fix = fix.is_some();
         let alert = match (reason.as_ref(), self.refusal_words()) {
             (Some(reason), _) => Some(reason.after(format!("{lead} "))),
-            // A reply that the create may still happen is not a refusal, and its words say so (R-Q8HQG). Words
+            // A create or restart may have taken effect despite a lost reply (R-Q8HQG). Words
             // complete as they stand are shown without the lead too ([`RefusedLaunch::complete`]).
             (_, Some(words))
                 if self

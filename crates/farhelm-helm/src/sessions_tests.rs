@@ -3497,6 +3497,11 @@ impl ActionHost {
             response.headers()[farhelm_proto::http::HOST_REPLY_BOUND_HEADER],
             farhelm_proto::http::HOST_REPLY_BOUND
         );
+        assert!(
+            !response
+                .headers()
+                .contains_key(farhelm_proto::http::RESTART_OUTCOME_HEADER)
+        );
         let bytes = axum::body::to_bytes(response.into_body(), 8192)
             .await
             .unwrap();
@@ -3658,9 +3663,11 @@ async fn late_session_problems_distinguish_a_refusal_from_a_lost_answer() {
 
 /// A supervisor can report its own timeout, even quoting the marker.
 /// Only the helm's deadline justifies a waiting line and a later notice.
+/// Only a dropped Restart gets the early unconfirmed marker (R-JEEEJ).
 #[farhelm_testtrace::test]
 async fn timely_session_problems_stay_in_the_reply() {
     use axum::http::StatusCode;
+    use farhelm_proto::http::{RESTART_OUTCOME_HEADER, RESTART_UNCONFIRMED};
     use farhelm_proto::{ControlMsg, ErrorKind};
     for verb in [
         "stop",
@@ -3699,8 +3706,116 @@ async fn timely_session_problems_stay_in_the_reply() {
                     .headers()
                     .contains_key(farhelm_proto::http::HOST_REPLY_BOUND_HEADER)
             );
+            if lost && matches!(verb, "restart" | "restart with") {
+                assert_eq!(
+                    response.headers()[RESTART_OUTCOME_HEADER],
+                    RESTART_UNCONFIRMED
+                );
+                let body = axum::body::to_bytes(response.into_body(), 8192)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    body.as_ref(),
+                    b"The agent may already have restarted. Check the session once its host is connected. \
+                      The host didn't confirm the restart: the supervisor connection closed after the request was sent"
+                );
+            } else {
+                assert!(!response.headers().contains_key(RESTART_OUTCOME_HEADER));
+            }
         }
         assert_feed_stays_empty(&fixture.helm, verb).await;
+    }
+}
+
+/// A reply for another action or session leaves either Restart uncertain
+/// (R-N3XXK). A supervisor that refuses with that very same status and
+/// message must never be able to set the marker (R-YFS7C).
+#[farhelm_testtrace::test]
+async fn only_a_dispatched_restart_without_a_usable_reply_is_unconfirmed() {
+    use axum::http::StatusCode;
+    use farhelm_proto::http::{
+        HOST_REPLY_BOUND_HEADER, RESTART_OUTCOME_HEADER, RESTART_UNCONFIRMED,
+    };
+    use farhelm_proto::{ControlMsg, ErrorKind};
+
+    for verb in ["restart", "restart with"] {
+        let mut fixture = ActionHost::new().await;
+        for wrong_session in [false, true] {
+            let (req_id, call) = fixture.start(verb).await;
+            let reply = if wrong_session {
+                ControlMsg::SessionRestarted {
+                    req_id,
+                    session: rest_harness::session("other", 100),
+                }
+            } else {
+                ControlMsg::SessionRenamed {
+                    req_id,
+                    session: rest_harness::session("sess-1", 100),
+                }
+            };
+            fixture.peer.send(&reply).await;
+            let response = call.await.unwrap();
+            assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(
+                response.headers()[RESTART_OUTCOME_HEADER],
+                RESTART_UNCONFIRMED
+            );
+            assert!(!response.headers().contains_key(HOST_REPLY_BOUND_HEADER));
+            let body = axum::body::to_bytes(response.into_body(), 8192)
+                .await
+                .unwrap();
+            let message = String::from_utf8(body.to_vec()).unwrap();
+            assert!(message.starts_with(
+                "The agent may already have restarted. Check the session once its host is connected."
+            ), "{verb}: {message}");
+            let reason = if wrong_session {
+                "different session"
+            } else {
+                "SessionRenamed"
+            };
+            assert!(message.contains(reason), "{verb}: {message}");
+
+            let (req_id, call) = fixture.start(verb).await;
+            fixture
+                .peer
+                .send(&ControlMsg::Error {
+                    req_id,
+                    kind: ErrorKind::Internal,
+                    message: message.clone(),
+                    create_unaccepted: false,
+                })
+                .await;
+            let refusal = call.await.unwrap();
+            assert_eq!(refusal.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            assert!(!refusal.headers().contains_key(RESTART_OUTCOME_HEADER));
+            let body = axum::body::to_bytes(refusal.into_body(), 8192)
+                .await
+                .unwrap();
+            assert_eq!(body.as_ref(), message.as_bytes());
+        }
+        assert_feed_stays_empty(&fixture.helm, verb).await;
+    }
+}
+
+/// A closed writer cannot leave a Restart in doubt. A bare transport error
+/// must not make the HTTP layer infer which operation lost its answer
+/// (R-JEEEJ). Restart reads cached state before dispatch, so this test
+/// does not exercise a failed remote read.
+#[test]
+fn an_unsent_restart_and_a_bare_transport_error_have_no_restart_marker() {
+    use crate::SupervisorTransportError as Lost;
+    use farhelm_proto::http::RESTART_OUTCOME_HEADER;
+
+    for error in [
+        super::mark_unanswered_restart(Lost::NotSent.into()),
+        anyhow::Error::new(Lost::SentUnanswered),
+    ] {
+        let response = crate::http_error(error);
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        );
+        assert!(!response.headers().contains_key(RESTART_OUTCOME_HEADER));
     }
 }
 
@@ -3817,6 +3932,7 @@ async fn only_the_action_that_succeeded_late_advances() {
     let mut expected = std::collections::BTreeMap::new();
     for (verb, action) in [
         ("restart", LateAction::Restart),
+        ("restart with", LateAction::Restart),
         ("rename", LateAction::Rename),
         ("stop", LateAction::Stop),
     ] {
@@ -11059,7 +11175,8 @@ async fn restart_with_an_invalid_selection_is_a_400_and_never_reaches_the_superv
 }
 
 /// The request that asks for YOLO confirmation and the answer must both target their original Restart connection.
-/// The peer's first frame proves that neither stale request reached it. A fresh retry still starts normally.
+/// The peer's first frame proves that no stale request reached it. Both
+/// Restart actions must report a definite refusal. A fresh retry still starts normally.
 #[farhelm_testtrace::test]
 async fn restart_with_yolo_rejects_a_stale_connection_before_dispatch() {
     use farhelm_proto::ControlMsg;
@@ -11101,19 +11218,16 @@ async fn restart_with_yolo_rejects_a_stale_connection_before_dispatch() {
         .incarnation;
     assert_ne!(current, 0);
     let route = harness.local_session_uri("/api/sessions/sess-1/restart");
-    for confirm_yolo in [false, true] {
-        let (status, headers, body) = post_text_headers(
-            &harness,
-            &route,
-            serde_json::json!({
-                "with_command": {"command":"earlier-agent", "yolo": true},
-                "expected_incarnation": current - 1,
-                "confirm_yolo": confirm_yolo,
-            }),
-        )
-        .await;
+    for edit in [None, Some(false), Some(true)] {
+        let mut request = serde_json::json!({"expected_incarnation": current - 1});
+        if let Some(confirm_yolo) = edit {
+            request["with_command"] = serde_json::json!({"command":"earlier-agent", "yolo": true});
+            request["confirm_yolo"] = confirm_yolo.into();
+        }
+        let (status, headers, body) = post_text_headers(&harness, &route, request).await;
         assert_eq!(status, axum::http::StatusCode::CONFLICT, "{body}");
         assert!(is_stale_precondition(&headers), "{body}");
+        assert!(!headers.contains_key(farhelm_proto::http::RESTART_OUTCOME_HEADER));
     }
     let (status, body) = post_text(
         &harness,

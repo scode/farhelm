@@ -63,7 +63,8 @@ part.
   and the previous run's last visible frame is lost.
 - R-RS0C3: Restart touches the agent terminal only; the session's open terminal tabs keep running until closed.
 - R-N3XXK: After a Restart request has waited about two seconds, the sidebar row, session header and interrupted-session
-  card share a spinner, the host and elapsed seconds until the reply.
+  card share a spinner, the host and elapsed seconds until the reply. If a sent request's answer is lost or unusable
+  before the helm's deadline, the session says the agent may already have restarted and to check when the host returns.
 - R-S3ZQR: When Restart or Restart with… outlasts the 20-second host reply bound, the session shows a neutral waiting
   line pointing to the session list and Notifications. It clears when the restart settles, even if the session was live
   before and after (exceptions in R-FYHV7). Late failures and unconfirmed outcomes appear in Notifications.
@@ -391,11 +392,16 @@ enforced_by:
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::restarting_the_agent_leaves_a_tab_attached_running_and_unswept,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_of_a_host_agent_keeps_its_host_tabs
 
-### R-N3XXK: A slow Restart shows its wait
+### R-N3XXK: Restart progress and a lost answer
 
-The display updates about once a second.
+The display updates about once a second. If the answer to a sent Restart is lost or unusable before the helm's deadline,
+the result on the source session survives switching sessions (R-FYHV7). Restart with… also shows it in the launcher or
+its waiting notice (R-Q8HQG). A request never sent and a definite refusal keep their own explanations. An outstanding
+request at the deadline follows R-S3ZQR.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::only_an_unconfirmed_restart_with_omits_the_error_lead,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::an_unconfirmed_restart_stays_on_its_source,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_restart_says_after_two_seconds_how_long_it_has_waited_and_then_its_refusal,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_restart_that_waited_two_seconds_turns_its_rows_spinner
 

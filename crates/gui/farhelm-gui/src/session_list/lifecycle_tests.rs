@@ -1141,6 +1141,57 @@ pub(crate) fn late_problem(
 /// Use identical words for both 504s. Only the helm's marker distinguishes the ongoing request.
 const WAIT: &str = "Waiting for buildbox.";
 
+/// A lost answer before the deadline is the final result the window gets (R-N3XXK). The user can switch
+/// away, read it on the source row and come back to the same warning in the header. Only another explicit
+/// action clears it here. A retry or a second notice would be misleading.
+#[gpui::test]
+fn an_unconfirmed_restart_stays_on_its_source(cx: &mut TestAppContext) {
+    const WORDS: &str = "The agent may already have restarted. Check the session once its host is connected. \
+         The host didn't confirm the restart: the supervisor connection closed after the request was sent";
+    let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], true));
+    pending(&mut fake);
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    test_support::click(cx, "session-header-restart");
+    let sent = fake.commands();
+    let restart = sent
+        .iter()
+        .find(|command| command.path == "/api/sessions/a/restart")
+        .expect("a's Restart");
+    test_support::click(cx, "session-row-b");
+    assert_eq!(selected(cx).as_deref(), Some("b"));
+    fake.reply_marked(
+        restart.id,
+        500,
+        vec![HelmMarker::RestartUnconfirmed],
+        Some(json!(WORDS)),
+    );
+    test_support::settle(cx);
+    let expected = format!("Restart: {WORDS}");
+    assert_eq!(
+        label_of(cx, "session-outcome-a").as_deref(),
+        Some(expected.as_str())
+    );
+    assert_eq!(selected(cx).as_deref(), Some("b"));
+    assert_eq!(label_of(cx, "session-header-outcome-b"), None);
+    assert!(cx.update(|_, cx| crate::notices::posted(cx)).is_empty());
+    test_support::click(cx, "session-row-a");
+    assert_eq!(label_of(cx, "session-header-outcome-a"), Some(expected));
+    assert!(
+        !fake
+            .commands()
+            .iter()
+            .any(|command| command.path.ends_with("/restart"))
+    );
+    test_support::click(cx, "session-header-restart");
+    assert!(
+        fake.commands()
+            .iter()
+            .any(|command| command.path == "/api/sessions/a/restart")
+    );
+    assert_eq!(label_of(cx, "session-outcome-a"), None);
+    assert_eq!(label_of(cx, "session-header-outcome-a"), None);
+}
+
 /// The row and header must agree on a supervisor timeout and a wait at the helm. A live-to-live Restart
 /// can leave the whole row unchanged except for its late-success number (R-S3ZQR).
 #[gpui::test]

@@ -199,7 +199,7 @@ fn pressed(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> FakeCommand {
 
 /// The replacement's editable Name is unrelated to the session being replaced. Both forms use
 /// the same live source and, if it disappears, the title at open even after an intervening rename.
-/// Check the notice too, where a lost Restart reply must remain ambiguous.
+/// Even a refusal that says "reply lost" lacks the helm's signal for an unconfirmed Restart.
 #[gpui::test]
 fn waiting_forms_follow_the_source_title_until_it_disappears(cx: &mut TestAppContext) {
     for restart in [false, true] {
@@ -2594,7 +2594,81 @@ fn the_catalog_retry_keeps_an_edit(cx: &mut TestAppContext) {
     );
 }
 
-// ---- A timed-out restart ----------------------------------------------------------------------------------------
+// ---- A restart without a usable answer ----------------------------------------------------------------------------
+
+/// Only the helm knows whether Restart went out. Even identical 500 bodies must get different leads,
+/// both immediately and when the user opens the waiting draft. Switching must leave a's warning on a
+/// and announce it once, without promising a later answer or starting another Restart (R-Q8HQG).
+#[gpui::test]
+fn only_an_unconfirmed_restart_with_omits_the_error_lead(cx: &mut TestAppContext) {
+    const WORDS: &str = "The agent may already have restarted. Check the session once its host is connected. \
+         The host didn't confirm the restart: the supervisor connection closed after the request was sent";
+    for (marked, switched) in [(true, false), (false, false), (true, true), (false, true)] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window_with(&mut app, Some("a"));
+        assert!(restart_with(cx, "a"));
+        edit_effort(cx);
+        let restart = pressed(&mut helm, cx);
+        assert_eq!(restart.path, "/api/sessions/a/restart");
+        if switched {
+            test_support::click(cx, "session-row-b");
+            assert_eq!(
+                cx.update(|_, cx| local_state::selected(cx)).as_deref(),
+                Some("b")
+            );
+        }
+        let markers = if marked {
+            vec![HelmMarker::RestartUnconfirmed]
+        } else {
+            vec![]
+        };
+        helm.reply_marked(restart.id, 500, markers, Some(json!(WORDS)));
+        settle(cx);
+        let line = cx
+            .update(|_, cx| outcome::current_line("a", cx))
+            .expect("a's result");
+        assert_eq!((line.work, line.message.raw()), (Work::Restart, WORDS));
+        assert_eq!(line.tone, crate::operations::Tone::Danger);
+        assert!(!cx.update(|_, cx| super::launch::busy(cx)));
+        if switched {
+            assert!(!any_open(cx));
+            assert_eq!(
+                cx.update(|_, cx| local_state::selected(cx)).as_deref(),
+                Some("b")
+            );
+            assert!(cx.update(|_, cx| outcome::current_line("b", cx)).is_none());
+            let posted = cx.update(|_, cx| crate::notices::posted_with_sequence(cx));
+            let [(sequence, _)] = posted.as_slice() else {
+                panic!("one waiting notice")
+            };
+            let (expected, button) = if marked {
+                (
+                    format!("“a” — {WORDS}"),
+                    "notice-open-launcher-LaunchMayStillStart",
+                )
+            } else {
+                (
+                    "There was a problem restarting “a”.".into(),
+                    "notice-open-launcher-LaunchNotStarted",
+                )
+            };
+            assert_eq!(
+                test_support::announced(cx, &format!("notice-words-{sequence}")),
+                Some((expected, gpui::accesskit::Live::Polite))
+            );
+            test_support::click(cx, button);
+        }
+        assert!(cx.update(|_, cx| crate::notices::posted(cx)).is_empty());
+        let expected = if marked {
+            WORDS.to_owned()
+        } else {
+            format!("Restart error. {WORDS}")
+        };
+        assert_eq!(shown_refusal(cx), Some(expected));
+        assert_eq!(draft(cx).agent.effort, Some(LaunchEffort::Medium));
+        assert!(restarts(&mut helm, cx).is_empty());
+    }
+}
 
 /// A supervisor timeout ends the restart. Even though it shares the helm deadline's 504, both the row and
 /// the launcher must report a failure (R-Q8HQG).

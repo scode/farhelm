@@ -212,7 +212,9 @@ The spec also calls an agent type a harness, after the vendor program behind it.
   warning alert beside the action, starting "Not launched." (or "Restart error." in Restart mode) unless the session
   started or may still start (cases in detail); template-refused quick launches follow R-EZ7S8. The notice after the
   user moves on names the session when known, distinguishes a question or missing choices from a refusal or dropped
-  launch, identifies a replacement that started, and leaves uncertain outcomes open, including a lost Restart reply.
+  launch, identifies a replacement that started, and leaves uncertain outcomes open. If Restart with… was sent but its
+  answer was lost or unusable before the helm's deadline, both the alert and the notice say the agent may already have
+  restarted and to check the session when the host returns.
 - R-RY0KN: If New, Clone or a quick launch on an existing host fails or can't be confirmed after the 20-second host
   reply bound, the rail's Notifications bell names the host, intended session and reason, and tells a known failure from
   an unconfirmed outcome (R-W9SPS).
@@ -864,6 +866,7 @@ Launch (or Restart), puts its prefix before the refusal's own words, and is anno
 prefix is left out where it would be untrue:
 
 - the helm's own wait for the host ran out, so the launch or restart may still happen (R-JEEEJ);
+- Restart with… was sent and its answer was lost or unusable before the helm's reply deadline (R-N3XXK);
 - the answer to a New, Clone or Replace with on an existing host was lost or unusable after it was sent, so the session
   may still start;
 - Replace with created the new session, but copying the source's group, pin or mute failed, or the source could not be
@@ -874,14 +877,19 @@ While a reopened waiting form shows an open YOLO or sandbox confirmation and ano
 shows the alert together with the confirmation, which stays (R-G2CDR).
 
 A failed environment launch shows the helm's words whole, which already start with "Not launched." (R-0NTQR). Restart
-with… keeps "Restart error." unless the helm's own 20-second wait for the host ran out (R-JEEEJ). A timeout the host
-itself reported or an answer lost for another reason keeps the prefix. The notice shown to a user who has moved on makes
-the same distinctions, names the session when one is known, and tells a pending question, or a quick launch that needs
-more choices, from a failed launch, replace or restart. A launch that was refused or dropped is told as a failure even
-when it began as a quick launch or as an answer to a question. For a Restart with whose answer was lost, it does not say
-that the restart failed. R-RY0KN says which messages point to Notifications.
+with… keeps "Restart error." for a request never sent and a definite refusal, including a timeout the supervisor
+reports. When the helm loses the answer before its deadline, the alert and waiting notice instead say the agent may
+already have restarted and to check the session when the host returns. If the helm is still waiting at its deadline, the
+separate waiting line and late reporting apply (R-S3ZQR).
+
+The notice shown to a user who has moved on makes the same distinctions, names the session when one is known, and tells
+a pending question, or a quick launch that needs more choices, from a failed launch, replace or restart. A launch that
+was refused or dropped is told as a failure even when it began as a quick launch or as an answer to a question. For a
+Restart with whose answer was lost, it does not say that the restart failed. R-RY0KN says which messages point to
+Notifications.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_refusal_beside_launch_is_an_alert,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::only_an_unconfirmed_restart_with_omits_the_error_lead,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::enter_keeps_the_waiting_yolo_question_until_an_edit,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_hidden_preparation_ending_releases_the_yolo_question,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_waiting_sandbox_question_stays_cancellable,

@@ -14,6 +14,10 @@ current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-JEEEJ): The same connection error can come from a preliminary read or the Restart itself. The helm marks
+  only the latter so the app can say when Restart might have taken effect without changing the HTTP status. Source:
+  `uncertain-launch-and-restart-notices`.
+
 - 2026-12-08 (R-4DZA6): the maintainer decided that the relay may read each input message's kind and mouse fields while
   forwarding it unchanged, settling the open question between I0301.1 (the helm relays an attachment's messages without
   reading them) and I0563.7 (the terminal path reads a frame's tag and mouse fields); source: maintainer decision

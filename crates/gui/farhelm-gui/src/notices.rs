@@ -215,8 +215,8 @@ impl Notice {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum LaunchNotice {
     NotStarted,
-    /// The create's answer was lost within the bound. The session may still start, but the helm has no further
-    /// answer to report in Notifications (R-RY0KN).
+    /// A sent create or restart got no usable answer within the bound. Keep this separate from
+    /// [`Self::StillWaiting`] so it does not promise a later notification (R-W9SPS).
     MayStillStart,
     /// The helm was still waiting for the host at the bound, so a late failure will reach Notifications. This and
     /// [`Self::MayStillStart`] can each have drafts waiting behind them (R-G2CDR).
@@ -285,6 +285,8 @@ pub struct WaitingLaunch {
     pub(crate) kind: LaunchNotice,
     pub(crate) action: LaunchAction,
     pub(crate) reason: WaitingReason,
+    /// The full warning when the action needs more specific advice than the session-list check (R-Q8HQG).
+    pub(crate) detail: Option<HostText>,
     pub(crate) name: Option<HostText>,
     pub(crate) more: usize,
 }
@@ -323,11 +325,17 @@ impl WaitingLaunch {
         }
     }
 
-    /// What is known of the launch, without the count (R-AMCX3). In particular a lost Restart reply can look
-    /// like a refusal, so even an ordinary error can't tell the user the session didn't restart.
+    /// What is known of the launch, without the count (R-AMCX3). Keep the warning intact even if the
+    /// form has no title to put before it.
     fn sentence(&self) -> HostSentence {
         use LaunchAction::{Replace, Restart, Start};
         let words = HostSentence::new(self.kind.id());
+        if let Some(detail) = &self.detail {
+            return match &self.name {
+                Some(name) => words.text("“").host(name).text("” — ").host(detail),
+                None => words.host(detail),
+            };
+        }
         match self.kind {
             LaunchNotice::NotStarted => match (self.reason, self.action) {
                 (WaitingReason::Question, action) => {
@@ -949,6 +957,7 @@ pub(crate) fn update_if_posted(next: WaitingLaunch, cx: &mut App) {
                     && (shown.name != next.name
                         || shown.more != next.more
                         || shown.action != next.action
+                        || shown.detail != next.detail
                         || shown.reason != next.reason)
                 {
                     *shown = Rc::new(next);
