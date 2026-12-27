@@ -60,10 +60,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   startup quiet and surface failures. Follow “Codex model switches and startup notices” in the brief. Effort:
   `efforts/direct-agent-experience.md`. Plan: `plans/queue/codex-model-confirm-and-notices.md`.
 
-- **Remove `· exp` from the Farhelm prompt strip.** Beside the context meter it looks like another metric. Keep the
-  Agent tab chip and initial notice. Follow “Remove the experimental mark from the prompt strip” in the brief. Effort:
-  `efforts/direct-agent-experience.md`. Plan: `plans/queue/remove-prompt-strip-exp.md`.
-
 ## Plan follow-ups
 
 - **Remember maximizing immediately on first launch.** Seed the ordinary frame from the opening size or the safe default

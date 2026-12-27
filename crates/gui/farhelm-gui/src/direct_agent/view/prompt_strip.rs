@@ -2,9 +2,9 @@
 //!
 //! The strip takes the place of both the editor's own rule and the line of settings that used to be under it
 //! (R-QHC43). A picked command comes first while the menu is out of sight. Next come the model, the effort and the
-//! permission mode as the agent reports them. The far end shows how many prompts are queued and whether the
-//! integration is experimental. A thin rule fills the gap, so the strip is the editor's edge at any width. The agent's
-//! context reading takes only space the rule can spare once the rest of the strip fits.
+//! permission mode as the agent reports them. When prompts are queued, their count stands at the far end. A thin rule
+//! fills the gap, so the strip is the editor's edge at any width. The agent's context reading takes only space the
+//! rule can spare once the rest of the strip fits.
 //!
 //! There is one strip. It is attached to the editor while the editor is in view. Where there is none to attach it to,
 //! under an open form or once the agent takes no more prompts, the same strip stands alone at the bottom of the pane.
@@ -13,7 +13,7 @@
 //!
 //! With room, each label stands before its value on one row. In a pane of [`STACK_AT`] or less, or where the row
 //! doesn't fit, each label goes above its value. The labels are never cut: "Default" alone doesn't say which setting
-//! is at its default. First take back the spacing and stack the far end. Then cut the picked command's name, and
+//! is at its default. First take back the spacing and shrink the count. Then cut the picked command's name, and
 //! finally the values, longest first ([`Strip::fit`]).
 //!
 //! The choice is made from the pane's width, never from the transcript's, which narrows when its scrollbar comes and
@@ -320,7 +320,6 @@ pub(super) struct Strip {
     settings: Vec<Setting>,
     /// `2 queued`, or nothing.
     queued: Option<String>,
-    experimental: bool,
     /// The editor's keys, only where there is no pick, setting or queue to show.
     hint: Option<&'static str>,
     context: Option<ContextUsage>,
@@ -335,12 +334,12 @@ pub(super) struct StripFit {
     pick: Pixels,
     /// Each label is above its value.
     stacked: bool,
-    /// The queue's count and the experimental mark are in small text, one above the other if both show.
-    ends_stacked: bool,
+    /// Use the smaller control text for the count before cutting the command or any setting.
+    queued_small: bool,
     spacing: Option<Spacing>,
     /// The width of each value, and of the label over it in a stacked strip.
     cells: Vec<Pixels>,
-    /// The size of the values and of a far end on one line.
+    /// The size of the values and the count unless it uses the smaller control text.
     text: Pixels,
     /// The height of the strip's words alone and with its spacing.
     height: (Pixels, Pixels),
@@ -359,7 +358,7 @@ struct ContextFit {
 
 impl ContextFit {
     /// Reserve the widest reading so a tick can never change which parts of the strip fit. The caller already
-    /// allowed for the minimum rule and the usual gap to the queue or experimental mark.
+    /// allowed for the minimum rule and the usual gap to the queue count, if present.
     fn fit(spare: Pixels, text: Pixels, has_end: bool, window: &Window) -> Option<Self> {
         let width = |words: &'static str| {
             terminal_width(window, words.into(), text, gpui::FontWeight::NORMAL)
@@ -504,8 +503,9 @@ impl StripFit {
 struct Measured {
     /// Each setting's label beside its value, the same label above it, and the value.
     settings: Vec<(Pixels, Pixels, Pixels)>,
-    /// The far end on one line and with its two parts above each other.
-    ends: (Pixels, Pixels),
+    /// The queue count in the strip's usual face and the smaller control face. Both are zero for an empty queue.
+    queued: Pixels,
+    queued_small: Pixels,
 }
 
 /// The line of a stacked value of this size. It has the spacing of the design at the default size, and at the largest
@@ -562,16 +562,6 @@ impl Strip {
                 gpui::FontWeight::MEDIUM,
             )
         };
-        let mono = |text: String, weight| terminal_width(window, text.into(), secondary, weight);
-        let end = |queued: Option<Pixels>, exp: Option<Pixels>| match (queued, exp) {
-            (Some(queued), Some(exp)) => (queued + px(END_GAP) + exp, queued.max(exp)),
-            (one, other) => {
-                let width = one.or(other).unwrap_or(px(0.));
-                (width, width)
-            }
-        };
-        let exp = self.experimental.then_some(EXP_TEXT);
-        let quiet = gpui::FontWeight::NORMAL;
         Measured {
             settings: self
                 .settings
@@ -590,14 +580,15 @@ impl Strip {
                     )
                 })
                 .collect(),
-            ends: (
-                end(
-                    self.queued.clone().map(|text| mono(text, quiet)),
-                    exp.map(|text| mono(text.into(), quiet)),
+            queued: self.queued.as_ref().map_or(px(0.), |words| {
+                terminal_width(
+                    window,
+                    words.clone().into(),
+                    secondary,
+                    gpui::FontWeight::NORMAL,
                 )
-                .0,
-                end(self.queued.as_deref().map(small), exp.map(small)).1,
-            ),
+            }),
+            queued_small: self.queued.as_deref().map_or(px(0.), small),
         }
     }
 
@@ -637,12 +628,20 @@ impl Strip {
         };
         let context = |spare, text| {
             self.context.filter(|_| width > px(0.))?;
-            let has_end = self.queued.is_some() || self.experimental;
-            ContextFit::fit(spare, text, has_end, window)
+            ContextFit::fit(spare, text, self.queued.is_some(), window)
         };
         let pick = self.pick.as_ref().map_or(px(0.), |pick| pick.width);
+        let measured = self.measure(secondary, window);
         if self.settings.is_empty() {
-            let spare = room - end(self.measure(secondary, window).ends.0);
+            // A picked command can be long even before the agent reports any settings.
+            // Give the count its smaller face before cutting the pill, just as in a stacked strip.
+            let queued_small = self.queued.is_some() && pick + end(measured.queued) > room;
+            let count = if queued_small {
+                measured.queued_small
+            } else {
+                measured.queued
+            };
+            let spare = room - end(count);
             let pick = pick.min(spare.max(PICK_MIN));
             // Even an empty ribbon can have the editor's key hint, including the two-cell gutter before it.
             let reading = self.context.and_then(|_| {
@@ -656,12 +655,12 @@ impl Strip {
             return StripFit {
                 pick,
                 height: row,
+                queued_small,
                 text: secondary,
                 context: reading,
                 ..StripFit::default()
             };
         }
-        let measured = self.measure(secondary, window);
         let around =
             |spacing: Spacing| {
                 let count = self.settings.len() as f32;
@@ -682,13 +681,13 @@ impl Strip {
                 .settings
                 .iter()
                 .fold(px(0.), |sum, (label, _, _)| sum + *label + px(LABEL_GAP));
-            let words = pick + labels + sum(&cells) + end(measured.ends.0);
+            let words = pick + labels + sum(&cells) + end(measured.queued);
             for spacing in [FULL, SNUG] {
                 if words + around(spacing) <= room {
                     return StripFit {
                         pick,
                         stacked: false,
-                        ends_stacked: false,
+                        queued_small: false,
                         spacing: Some(spacing),
                         cells,
                         text: secondary,
@@ -714,17 +713,17 @@ impl Strip {
             .iter()
             .map(|(label, value)| (*label).max(*value))
             .collect();
-        for (spacing, ends_stacked, ends) in [
-            (SNUG, false, measured.ends.0),
-            (TIGHT, false, measured.ends.0),
-            (TIGHT, true, measured.ends.1),
+        for (spacing, queued_small, count) in [
+            (SNUG, false, measured.queued),
+            (TIGHT, false, measured.queued),
+            (TIGHT, true, measured.queued_small),
         ] {
-            let occupied = pick + sum(&whole) + around(spacing) + end(ends);
+            let occupied = pick + sum(&whole) + around(spacing) + end(count);
             if occupied <= room {
                 return StripFit {
                     pick,
                     stacked: true,
-                    ends_stacked,
+                    queued_small,
                     spacing: Some(spacing),
                     cells: whole,
                     text,
@@ -734,12 +733,12 @@ impl Strip {
             }
         }
         // The settings get their full widths before the command gets more than its mark and an ellipsis.
-        let available = room - around(TIGHT) - end(measured.ends.1);
+        let available = room - around(TIGHT) - end(measured.queued_small);
         let pick = pick.min((available - sum(&whole)).max(PICK_MIN));
         StripFit {
             pick,
             stacked: true,
-            ends_stacked: true,
+            queued_small: true,
             spacing: Some(TIGHT),
             cells: share(available - pick, &wanted),
             text,
@@ -763,42 +762,23 @@ impl Strip {
             .spacing
             .filter(|_| !self.settings.is_empty())
             .map(|spacing| ribbon(&self.settings, fit, spacing, height));
-        let small = fit.ends_stacked;
-        let quiet = move |end: gpui::Stateful<gpui::Div>| {
-            end.whitespace_nowrap().when(small, |end| {
-                end.font_family(UI_FONT)
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_size(SMALL_SIZE)
-                    .line_height(px(SMALL_LINE))
-            })
-        };
         let queued = self.queued.map(|words| {
-            quiet(
-                div()
-                    .id(QUEUED_ID)
-                    .debug_selector(|| QUEUED_ID.into())
-                    .role(Role::Label)
-                    .aria_label(words.clone()),
-            )
-            .child(words)
-        });
-        let exp = self
-            .experimental
-            .then(|| quiet(div().id(EXP_ID).debug_selector(|| EXP_ID.into())).child(EXP_TEXT));
-        let ends = (queued.is_some() || exp.is_some()).then(|| {
             div()
+                .id(QUEUED_ID)
+                .debug_selector(|| QUEUED_ID.into())
+                .role(Role::Label)
+                .aria_label(words.clone())
                 .flex_none()
-                .pl(fit.context.map_or(px(END_GAP), |fit| fit.cell))
-                .flex()
-                .map(|ends| {
-                    if small {
-                        ends.flex_col().items_end()
-                    } else {
-                        ends.flex_row().gap(px(END_GAP))
-                    }
+                .ml(fit.context.map_or(px(END_GAP), |fit| fit.cell))
+                .whitespace_nowrap()
+                .when(fit.queued_small, |count| {
+                    count
+                        .font_family(UI_FONT)
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_size(SMALL_SIZE)
+                        .line_height(px(SMALL_LINE))
                 })
-                .children(queued)
-                .children(exp)
+                .child(words)
         });
         let line = rule()
             .flex_1()
@@ -850,7 +830,7 @@ impl Strip {
             })
             .child(line)
             .children(reading)
-            .children(ends)
+            .children(queued)
             .into_any_element()
     }
 }
@@ -975,7 +955,7 @@ fn chevron(reach: f32) -> impl IntoElement {
 }
 
 impl DirectAgentView {
-    /// What the strip says now (R-QHC43, R-X7A0R). The settings are the ones the agent reports, never what the launch
+    /// What the strip says now (R-QHC43). The settings are the ones the agent reports, never what the launch
     /// asked for. The key hint speaks for the editor, so a closed or inert surface has none. It follows the
     /// slash-command menu while drawn, offering Enter and Tab only with a highlight
     /// (R-P8XKC). A waiting form suppresses the editor's send hint.
@@ -1033,7 +1013,6 @@ impl DirectAgentView {
             pick,
             settings,
             queued,
-            experimental: self.experimental,
             hint,
             // A reconnect keeps the old transcript until the new attachment supplies its own snapshot.
             context: self

@@ -70,8 +70,8 @@ part's; how the surface keeps them is in `INTERNALS.md`.
 - R-67S0N: Beyond R-TVR0D, all agent/host text renders via the host-text element. Tab writes a choice ID escaped.
   Returned messages follow R-3K9DF. Show an escaped copy beside any draft with hidden characters. Table content escapes
   tabs too.
-- R-MVNCQ: The experimental notice and `· exp` come only from the session's launch harness being experimental, never
-  from a harness's name.
+- R-MVNCQ: The experimental notice comes only from the session's launch harness being experimental, never from a
+  harness's name.
 - R-P8XKC: In the editor Enter sends the prompt (completed attachments alone count) or runs a picked row or a typed
   built-in. It never answers a permission request. Tab into the answers selects nothing. Enter there requires an arrow
   choice (R-N40W8). With the menu open Enter runs its highlight only when R-51AQN's presentation and availability checks
@@ -485,11 +485,10 @@ test:tests.rs::a_joined_emoji_in_replayed_history_survives_recall,
 test:tests.rs::a_cleared_draft_holding_a_completed_command_is_recalled_as_it_was,
 test:tests/tables.rs::copy_table_copies_what_every_cell_shows
 
-### R-MVNCQ: Experimental marks come from the launch harness
+### R-MVNCQ: The experimental notice comes from the launch harness
 
-Beyond R-X7A0R: whether the surface shows the experimental notice and `· exp` is read from the session's pushed row
-through `LaunchHarness::is_experimental`, the one place an integration is marked experimental. No code here names a
-harness.
+Beyond R-X7A0R: whether the surface shows the experimental notice is read from the session's pushed row through
+`LaunchHarness::is_experimental`, the one place an integration is marked experimental. No code here names a harness.
 
 enforced_by: test:tests.rs::an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line,
 test:tests.rs::the_experimental_notice_names_no_agent, review
@@ -869,23 +868,24 @@ The prompt strip (R-QHC43) is attached to the editor, below the draft's chips. U
 and while the surface is inert, no editor is in view, and the strip stands once at the bottom of the pane, with no elbow
 or key hint. While the draft is a picked command and the menu isn't drawn, a pill comes first, with the origin mark and
 a label naming the owner, command and any choice, e.g. `Farhelm /model Pro`. The strip's accessible name keeps all of
-it. Show no key hint beside a pill. The settings follow and a thin rule runs from them to the far end, where `N queued`
-and `· exp` (R-MVNCQ) stand. With no pill, setting or queued prompt, the key hint (R-P8XKC) takes the settings' place.
+it. Show no key hint beside a pill. The settings follow and a thin rule runs from them to the right edge or, when
+prompts are queued, to `N queued`. With no pill, setting or queued prompt, the key hint (R-P8XKC) takes the settings'
+place.
 
-Choose the strip's shape by the pane's width, never by the transcript's, which changes with its scrollbar. Set the far
-end's room aside first. When something has to give way, take the spacing first, then set the far end in the app's small
-text, with `N queued` above `· exp` if both show, and cut the pill before cutting any values, the longest first and none
-to less than its label's width. Everything on the strip fits a 320 px pane at the largest text size, in one row or in
-labels over values. The editor's and the form's height budgets count the strip as it is drawn. In a pane too short for
-all of it the padding goes before a line of the draft or an answer does, and values under their labels, with the far end
-beside them, take at most the size of the compact controls, like the pinned warnings (R-Q52B9). A tick never changes the
+Choose the strip's shape by the pane's width, never by the transcript's, which changes with its scrollbar. Only when
+prompts are queued, set aside room for `N queued` first. When something has to give way, take the spacing first, then
+set the count in the app's small text. Cut the pill before cutting any values, the longest first and none to less than
+its label's width. Everything on the strip fits a 320 px pane at the largest text size, in one row or in labels over
+values. The editor's and the form's height budgets count the strip as it is drawn. In a pane too short for all of it the
+padding goes before a line of the draft or an answer does, and values under their labels, with any queued count beside
+them, take at most the size of the compact controls, like the pinned warnings (R-Q52B9). A tick never changes the
 strip's height.
 
-Fit the strip without context first. In the rule left over, align the reading (R-3VV6W) to the right, one cell clear of
-the far end. Measure `Context 100%` at the strip's value size, including gaps and the eight segments (5 by 9 px with 2
-px between at reference size, then one cell before the text). Drop the segments first and the whole reading next. Never
-cut a number, reflow the strip or change its height for context. Keep the exact counts accessible even when the reading
-doesn't fit.
+Fit the strip without context first. In the rule left over, align the reading (R-3VV6W) to the right edge or, when
+prompts are queued, one cell clear of `N queued`. Measure `Context 100%` at the strip's value size, including gaps and
+the eight segments (5 by 9 px with 2 px between at reference size, then one cell before the text). Drop the segments
+first and the whole reading next. Never cut a number, reflow the strip or change its height for context. Keep the exact
+counts accessible even when the reading doesn't fit.
 
 Closing (R-0HQSX): once the agent has ended, could not be set up to take prompts or lost its connection, a calm line
 replaces the prompt editor and says which of the three happened, without blame and without promising a way back. Keep

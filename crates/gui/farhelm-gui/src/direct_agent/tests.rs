@@ -23,6 +23,7 @@ use farhelm_helm_client::fake::transfers::{FakeAnswer, FakeTransfer, FakeTransfe
 use farhelm_helm_client::terminal::AttachmentLease;
 use farhelm_helm_client::{SavedDownload, TransferError, UploadSource};
 use farhelm_proto::FailedRun;
+use farhelm_proto::LaunchHarness;
 use farhelm_proto::direct_agent::{
     ActiveTurn, CUT_DIFF_TEXT, ClearObstacle, CommandInfo, ConfigCategory, ConfigChoice,
     ConfigOption, DirectAgentInput, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot,
@@ -46,8 +47,8 @@ use super::view::{
     ACTIVITY_NOT_CONNECTED, ACTIVITY_READY, ACTIVITY_STARTING, ASK_BAR_ID, ASK_BLOCKED_ID,
     ASK_BLOCKED_TEXT, ASK_DETAILS_ID, ASK_GUARD, ASK_KEYS_ID, ASK_OPTIONS_ID, ATTACHMENT_NOTE_ID,
     CLEAR_REFUSAL_ID, COMPOSER_ID, CONNECTING_ID, CONNECTING_TEXT, Counts, ENDED_ID, ENDED_TEXT,
-    EXP_ID, FAILED_TEXT, HandedBack, LATE_PASTE_ID, LATE_PASTE_TEXT, LOST_TEXT, NOT_READY_TEXT,
-    NOT_SHOWN_TEXT, NOTE_ID, POSSIBLE_TEXT, REFUSAL_ID, RETRACTED_TEXT, STATUS_ID,
+    EXPERIMENTAL_NOTICE, FAILED_TEXT, HandedBack, LATE_PASTE_ID, LATE_PASTE_TEXT, LOST_TEXT,
+    NOT_READY_TEXT, NOT_SHOWN_TEXT, NOTE_ID, POSSIBLE_TEXT, REFUSAL_ID, RETRACTED_TEXT, STATUS_ID,
     TRANSCRIPT_STOP_ID, UNSENT_TEXT, VIEW_ID, elapsed,
 };
 use super::{DirectAgentTarget, DirectAgentView, OpenDirectAgent};
@@ -169,13 +170,18 @@ fn more_text(lead: HandedBack, count: usize, why: HandedBack) -> String {
     super::view::more_unsent_text(lead, more, false)
 }
 
-/// Session `s1` as the helm lists a directly integrated, experimental agent's session: the pinned session fixture with
-/// its agent kind and launch harness set to Antigravity (Farhelm).
+/// The default session for tests that use Antigravity (Farhelm)'s name or commands.
 pub(crate) fn direct_sessions() -> CollectionState {
+    direct_sessions_for(LaunchHarness::AntigravityAcp)
+}
+
+/// The view gets the launch harness from the helm's row for `s1`, independently of the agent stream.
+/// Keep the row's agent kind consistent with that launch.
+fn direct_sessions_for(harness: LaunchHarness) -> CollectionState {
     let mut sessions = test_support::sessions(&["s1"]);
     let row = &mut sessions.entries[0].value;
-    row["agent_kind"] = serde_json::json!("antigravity-acp");
-    row["launch"]["selection"]["harness"] = serde_json::json!("antigravity-acp");
+    row["agent_kind"] = serde_json::json!(harness.agent_kind());
+    row["launch"]["selection"]["harness"] = serde_json::json!(harness);
     sessions
 }
 
@@ -220,10 +226,19 @@ fn harness(cx: &mut TestAppContext) -> Harness<'_> {
 /// [`harness`], with `more` collections in the helm's first snapshot: the client ignores changes to a collection it
 /// has no snapshot of, so a test that pushes approvals starts with an empty approvals collection here.
 fn harness_with(cx: &mut TestAppContext, more: Vec<CollectionState>) -> Harness<'_> {
+    harness_with_sessions(cx, direct_sessions(), more)
+}
+
+/// Supply the launch before constructing the view so the first frame already reflects that session.
+fn harness_with_sessions(
+    cx: &mut TestAppContext,
+    sessions: CollectionState,
+    more: Vec<CollectionState>,
+) -> Harness<'_> {
     let (mut helm, connection) = test_support::started(cx);
     let (transfers, served) = FakeTransfers::new();
     cx.update(|cx| connection.update(cx, |connection, _| connection.serve_transfers(served)));
-    let mut snapshot = vec![direct_sessions(), empty_preferences()];
+    let mut snapshot = vec![sessions, empty_preferences()];
     snapshot.extend(more);
     helm.connect(snapshot);
     cx.run_until_parked();
@@ -6133,7 +6148,8 @@ fn a_drawer_the_user_folded_stays_folded_when_its_call_finishes(cx: &mut TestApp
 /// an editor whose prompts nothing could take.
 ///
 /// Spec: after `Exited`, the ended line is drawn, the editor is not, the activity line reads `Ended`, and the
-/// experimental session's `· exp` mark stays on the prompt strip. An empty draft offers nothing to copy.
+/// experimental notice stays with the transcript. The strip still has no experimental mark. An empty draft
+/// offers nothing to copy.
 #[gpui::test]
 fn an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -6156,11 +6172,12 @@ fn an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line(cx: &mut Tes
     assert!(test_support::drawn(h.cx, ENDED_ID));
     assert!(!h.has_element(COMPOSER_ID));
     assert!(!h.has_element("copy-ended-draft"), "nothing to copy");
-    assert!(
-        test_support::drawn(h.cx, EXP_ID),
-        "the experimental mark stays"
-    );
+    strip::assert_unmarked(&test_support::frame(h.cx));
     let (texts, _) = h.painted();
+    assert!(
+        texts.iter().any(|text| text == EXPERIMENTAL_NOTICE),
+        "{texts:?}"
+    );
     assert!(texts.iter().any(|text| text == "Ended"), "{texts:?}");
 }
 

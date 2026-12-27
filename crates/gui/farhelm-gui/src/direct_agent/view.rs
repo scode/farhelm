@@ -324,8 +324,8 @@
 //!
 //! The upload strip has its own space above the activity line. The recording controls and ask bar (R-N40W8) have theirs
 //! below it, so none of them covers the newest rows. The draft's chips are next, and then the prompt strip on the
-//! editor's top edge: model, effort and permissions, with the queue's count and an experimental integration's `· exp`
-//! at the far end ([`prompt_strip`]). Once the agent takes no more prompts a calm line replaces the editor beside any
+//! editor's top edge: model, effort and permissions, with the queue's count at the far end
+//! ([`prompt_strip`]). Once the agent takes no more prompts a calm line replaces the editor beside any
 //! remaining chips, with the strip by itself below it.
 //!
 //! An unsent prompt, a refused submission or command, a refused attachment and a paste that came too late each get a
@@ -1400,9 +1400,6 @@ pub(crate) const LATE_PASTE_ROW_ID: &str = "direct-agent-late-paste-row";
 pub(crate) const LATE_PASTE_TEXT: &str =
     "The prompt editor closed before your paste finished, so the text wasn't added.";
 pub(crate) const STATUS_ID: &str = "direct-agent-status";
-pub(crate) const EXP_ID: &str = "direct-agent-exp";
-/// What marks an experimental integration on the prompt strip (R-X7A0R).
-pub(crate) const EXP_TEXT: &str = "· exp";
 pub(crate) const NEW_LINES_ID: &str = "direct-agent-new-lines";
 pub(crate) const ENDED_ID: &str = "direct-agent-ended";
 pub(crate) const CONNECTING_ID: &str = "direct-agent-connecting";

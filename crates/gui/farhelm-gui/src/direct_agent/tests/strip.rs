@@ -14,7 +14,7 @@ use super::super::view::prompt_strip::{
 use super::super::view::question_dock::{DOCK_ID, IDLE_AFTER};
 use super::*;
 use crate::launcher::view_tests::with_real_text_system;
-use crate::session_list::tests::texts_within;
+use crate::session_list::tests::{texts_within, within};
 use crate::terminal::TextSize;
 use crate::theme;
 
@@ -24,6 +24,24 @@ const LABELS: [&str; 3] = ["Model", "Effort", "Permissions"];
 const CONTEXT: &str = "direct-agent-context";
 const GAUGE: &str = "direct-agent-context-gauge";
 const EXACT: &str = "Context · 442,500 of 1,048,576 tokens";
+
+/// The transcript keeps its notice. Check just the strip, including names and values that may never be painted.
+/// These fixtures have no setting or command of their own ending in `exp` or a separator.
+#[track_caller]
+pub(super) fn assert_unmarked(nodes: &[gpui::DriverNode]) {
+    for node in within(nodes, STATUS_ID) {
+        for words in node
+            .texts
+            .iter()
+            .map(|line| &line.text)
+            .chain(&node.label)
+            .chain(&node.value)
+        {
+            let last = words.split_whitespace().next_back();
+            assert!(!matches!(last, Some("exp" | "·")), "{words:?}");
+        }
+    }
+}
 
 /// The mockup's reading has a fractional percentage. Only the exact counts tell it apart from other readings at 42%.
 fn sample() -> SessionMeta {
@@ -100,8 +118,7 @@ struct Drawn {
     /// The key hint can be truncated. A reading must leave even a partial hint alone.
     hint: Option<(Bounds<Pixels>, Vec<String>)>,
     settings: Vec<Placed>,
-    /// The queue's count and the experimental mark.
-    ends: Vec<Bounds<Pixels>>,
+    queued: Option<Bounds<Pixels>>,
 }
 
 impl Drawn {
@@ -140,27 +157,26 @@ impl Drawn {
                 assert!(inside(words, strip), "{case}: {self:?}");
             }
         }
-        for end in &self.ends {
-            assert!(end.left() > from, "{case}: {self:?}");
-            assert!(inside(*end, strip), "{case}: {self:?}");
-        }
-        if let [queued, exp] = self.ends[..] {
-            let beside = queued.right() <= exp.left();
-            assert!(beside || queued.bottom() <= exp.top(), "{case}: {self:?}");
+        if let Some(queued) = self.queued {
+            assert!(queued.left() > from, "{case}: {self:?}");
+            assert!(inside(queued, strip), "{case}: {self:?}");
         }
         if self.settings.iter().any(|placed| placed.cut) {
             assert!(self.stacked(), "{case}: cut before stacking: {self:?}");
             let end = self
-                .ends
-                .iter()
-                .map(|end| end.left())
-                .fold(strip.right(), Pixels::min);
+                .queued
+                .map_or(self.right_edge(), |queued| queued.left());
             // The least rule, the spacing before the far end, and what rounding each value down leaves.
             assert!(
                 end - from <= px(6. + 6. + 5.),
                 "{case}: cut with room to spare: {self:?}"
             );
         }
+    }
+
+    /// The strip has the pane's 8 px inset on each side. A vacant slot after the last item would leave more.
+    fn right_edge(&self) -> Pixels {
+        self.strip.right() - px(8.)
     }
 }
 
@@ -209,7 +225,8 @@ impl Harness<'_> {
         Some(color == theme::color(theme::PROMPT_ACCENT))
     }
 
-    /// The strip in a fresh frame.
+    /// Check the strip's edge even when there's no context reading to measure. The queue or, with neither
+    /// item present, the rule itself must reach the inset. A hidden placeholder would shorten the rule.
     fn strip(&mut self) -> Drawn {
         let nodes = test_support::frame(self.cx);
         let settings = LABELS
@@ -237,16 +254,8 @@ impl Harness<'_> {
                     })
             })
             .collect();
-        let ends = [QUEUED_ID, EXP_ID]
-            .into_iter()
-            .filter(|id| {
-                nodes
-                    .iter()
-                    .any(|node| node.element_id.as_deref() == Some(id))
-            })
-            .map(|id| node_bounds(&nodes, id))
-            .collect();
-        Drawn {
+        assert_unmarked(&nodes);
+        let drawn = Drawn {
             pane: node_bounds(&nodes, VIEW_ID),
             strip: node_bounds(&nodes, STATUS_ID),
             ribbon: self.cx.debug_bounds(RIBBON_ID),
@@ -261,8 +270,41 @@ impl Harness<'_> {
                     (node.bounds, words)
                 }),
             settings,
-            ends,
+            queued: self.cx.debug_bounds(QUEUED_ID),
+        };
+        if let Some(queued) = drawn.queued {
+            assert_eq!(queued.right(), drawn.right_edge());
+        } else if self.cx.debug_bounds(CONTEXT).is_none() {
+            let rule = node_bounds(&nodes, "direct-agent-rule");
+            assert!(rule.size.width > px(0.));
+            assert_eq!(rule.right(), drawn.right_edge());
         }
+        drawn
+    }
+
+    /// A clipped count could fit the pane even at full size. Check the whole line and its width in the
+    /// small control face, allowing a pixel for rounding the layout to the display.
+    #[track_caller]
+    fn assert_small_queue(&mut self) {
+        let line = self.only_line(QUEUED_ID);
+        assert_eq!(line.text.as_ref(), "16 queued");
+        assert_eq!(line.visible_bounds, line.bounds);
+        let run = gpui::TextStyle {
+            font_family: crate::assets::UI_FONT.into(),
+            font_weight: gpui::FontWeight::MEDIUM,
+            ..Default::default()
+        }
+        .to_run(line.text.len());
+        let small = self.cx.update(|window, _| {
+            window
+                .text_system()
+                .shape_line(line.text.clone(), px(11.), &[run], None)
+                .width
+        });
+        assert!(
+            (line.bounds.size.width - small).abs() <= px(1.),
+            "{line:?} vs {small:?}"
+        );
     }
 
     /// Set the text size, in points.
@@ -335,6 +377,7 @@ impl Harness<'_> {
             .iter()
             .filter(|node| node.element_id.as_deref() == Some(STATUS_ID));
         assert_eq!(strips.count(), 1, "{case}");
+        assert_unmarked(&nodes);
         let (pane, strip) = (node_bounds(&nodes, VIEW_ID), node_bounds(&nodes, STATUS_ID));
         assert!(
             strip.bottom() <= pane.bottom() && pane.bottom() - strip.bottom() <= px(4.),
@@ -380,8 +423,8 @@ fn the_strip_shows_only_what_the_agent_reports(cx: &mut TestAppContext) {
 }
 
 /// Two identical drafts can run different commands. Once the menu closes the strip must tell them apart, even when
-/// the agent stops listing its command. At 320 px with large text the pill stays ahead of all three settings and
-/// the queue count and experimental mark still fit. The strip always says the whole pick to a screen reader.
+/// the agent stops listing its command. At 320 px with large text the queue count shrinks first, leaving room
+/// for the whole pill until the settings arrive. The strip always says the whole pick to a screen reader.
 #[test]
 fn the_strip_names_the_pick_even_when_the_pill_is_cut() {
     with_real_text_system(|cx| {
@@ -428,18 +471,28 @@ fn the_strip_names_the_pick_even_when_the_pill_is_cut() {
         assert_eq!(test_support::label(h.cx, STATUS_ID), Some(expected.clone()));
         assert!(!h.has_element(HINT_ID));
 
-        // The settings now compete with the pick. This update also withdraws the agent's /clear.
-        h.send(DirectAgentOutput::SessionMetaUpdated(reported(
-            ["Gemini 4 Neon", "High", "Default"].map(Some),
-        )));
+        // With no settings the strip stays on one line. The owner and command together are too long
+        // beside a full-size count, but fit beside a small one.
         h.send(turn_one_started());
         h.send(queue_updated(&["waiting"; 16], 1));
         h.zoom(TextSize::MAX);
         h.pane_width(320.);
+        let alone = h.strip();
+        assert_eq!(alone.pane.size.width, px(320.));
+        assert!(alone.settings.is_empty());
+        h.assert_small_queue();
+        assert!(h.element_bounds(PICK_ID).right() < alone.queued.unwrap().left());
+        assert_eq!(plain(&h.only_line(PICK_ID).text), expected);
+
+        // The settings now compete with the pick. This update also withdraws the agent's /clear.
+        h.send(DirectAgentOutput::SessionMetaUpdated(reported(
+            ["Gemini 4 Neon", "High", "Default"].map(Some),
+        )));
         let drawn = h.strip();
         assert_eq!(drawn.pane.size.width, px(320.));
         assert_eq!(drawn.settings.len(), 3);
-        assert_eq!(drawn.ends.len(), 2);
+        assert!(drawn.queued.is_some());
+        h.assert_small_queue();
         drawn.check("agent command");
         let pill = h.element_bounds(PICK_ID);
         assert!(pill.left() >= drawn.strip.left() && pill.right() < drawn.settings[0].pair.left());
@@ -488,11 +541,10 @@ fn a_picked_choice_names_farhelm_and_escapes_the_agents_words() {
 /// Why: the strip is one or two lines at any width, and what is on it must be readable or say that it was cut. Agents
 /// choose their names, so those can be far wider than the pane (R-QHC43, R-3WZ1J).
 ///
-/// Spec: from the narrowest pane to a wide one and back, at the smallest, the default and the largest text, with
-/// ordinary, long, short, and blank or escaped names, 16 queued prompts or none, and the experimental mark: everything
-/// is inside the strip and apart, no label is cut, and a value only once the labels are above the values and no room is
-/// left. The names assistive technology gets are always whole. Drawing the frame again changes nothing, and neither
-/// does the width the pane had before.
+/// Spec: from the narrowest pane to a wide one and back, at the smallest, default and largest text sizes,
+/// the strip fits ordinary, long, short, blank or escaped names with 16 queued prompts or none. Nothing overlaps.
+/// Labels stay whole. Values can be cut only once the labels are above them and no room is left. The names
+/// assistive technology gets stay whole. Neither a redraw nor the pane's previous width changes the layout.
 #[test]
 fn everything_on_the_strip_fits_at_any_width() {
     for queued in [16, 0] {
@@ -537,11 +589,7 @@ fn assert_strip_fits(queued: usize) {
                     let case = format!("{names:?} in {width} px at {points}");
                     let drawn = h.strip();
                     assert_eq!(drawn.settings.len(), 3, "{case}");
-                    assert_eq!(
-                        drawn.ends.len(),
-                        if queued.is_empty() { 1 } else { 2 },
-                        "{case}"
-                    );
+                    assert_eq!(drawn.queued.is_some(), !queued.is_empty(), "{case}");
                     drawn.check(&case);
                     assert_eq!(h.strip(), drawn, "{case}: a second frame");
                     assert!(width > 430. || drawn.stacked(), "{case}: {drawn:?}");
@@ -791,16 +839,22 @@ impl Harness<'_> {
         );
         let start = drawn
             .ribbon
-            .or_else(|| drawn.hint.map(|(at, _)| at))
+            .or_else(|| drawn.hint.as_ref().map(|(at, _)| *at))
             .map_or(drawn.strip.left(), |at| at.right());
-        let end = drawn
-            .ends
-            .iter()
-            .map(|at| at.left())
-            .fold(drawn.strip.right(), Pixels::min);
+        let end = if let Some(queued) = drawn.queued {
+            // The gap is a cell at the reading's size, even if the count uses the small control face.
+            let cell = self.read(|view, cx| {
+                let size = TextSize::new(view.text_size().points() - 1);
+                CellMetrics::measure(size, cx).unwrap().char_width().ceil()
+            });
+            queued.left() - cell
+        } else {
+            drawn.right_edge()
+        };
         assert!(group.left() >= start, "{group:?} overlaps {start:?}");
+        assert_eq!(group.right(), end, "{group:?} {drawn:?}");
         assert!(
-            group.right() < end && text.bounds.right() <= group.right() + px(1.),
+            (text.bounds.right() - end).abs() <= px(1.),
             "{group:?} {end:?} {text:?}"
         );
         assert!(
@@ -868,15 +922,26 @@ fn first_width(h: &mut Harness<'_>, part: &'static str) -> u16 {
 
 /// A usage tick must never borrow space from settings or the hint. Compare each layout with its own baseline,
 /// then straddle each transition by one pixel. Even a single digit must give way wherever 100% wouldn't fit.
+/// Feed both launches the same readings to check that only the queue moves context off the right edge.
 #[test]
 fn context_uses_only_the_space_left_on_the_strip() {
-    for queue in [false, true] {
+    for (agent, queue) in [LaunchHarness::AntigravityAcp, LaunchHarness::CodexDirect]
+        .into_iter()
+        .flat_map(|agent| [(agent, false), (agent, true)])
+    {
         with_real_text_system(|cx| {
-            let mut h = harness(cx);
+            let mut h = harness_with_sessions(cx, direct_sessions_for(agent), Vec::new());
             h.cx.simulate_resize(gpui::size(px(2000.), px(720.)));
             h.cx.simulate_accessibility_activation();
-            let held: &[&str] = if queue { &["one", "two"] } else { &[] };
-            h.attach(holding(snapshot(Vec::new(), turn_one(), Vec::new()), held));
+            // Check the first line before a full queue can scroll it out of view.
+            h.attach(snapshot(Vec::new(), None, Vec::new()));
+            assert!(h.idles());
+            assert!(h.paints(EXPERIMENTAL_NOTICE), "{agent:?}");
+            h.strip();
+            h.send(turn_one_started());
+            if queue {
+                h.send(queue_updated(&["waiting"; 16], 1));
+            }
             for points in [TextSize::DEFAULT.points(), TextSize::MAX] {
                 h.zoom(points);
                 for meta in [
@@ -888,12 +953,19 @@ fn context_uses_only_the_space_left_on_the_strip() {
                     ]),
                 ] {
                     for width in [320., 430., 431., 2000.] {
-                        let case = format!("{points} pt, {width} px, queue {queue}");
+                        let case = format!("{agent:?}, {points} pt, {width} px, queue {queue}");
                         h.send(DirectAgentOutput::SessionMetaUpdated(meta.clone()));
                         h.pane_width(width);
                         h.present();
                         let before = h.strip();
-                        assert_eq!(before.ends.len(), if queue { 2 } else { 1 }, "{case}");
+                        assert_eq!(before.queued.is_some(), queue, "{case}");
+                        if queue
+                            && width == 320.
+                            && points == TextSize::MAX
+                            && !before.settings.is_empty()
+                        {
+                            h.assert_small_queue();
+                        }
                         assert_eq!(
                             before.hint.is_some(),
                             !queue && meta.config_options.is_empty(),

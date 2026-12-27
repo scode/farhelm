@@ -18,8 +18,8 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   — amber at rest, inverse contrast on accent-filled selected chips or highlighted rows — wherever the user chooses the
   agent and on Restart with's held agent, with "Experimental" in each badged place's accessible name, plus a
   non-focusable amber warning callout note below the agent chips or held agent when selected; exclusions and wording in
-  detail), quietly in open sessions (the Agent tab's exp chip, a dim first-line notice, and · exp on the prompt strip),
-  and on their own Settings → Agents page; the agent CLI listing gains no field (R-WF3TF).
+  detail), quietly in open sessions (the Agent tab's exp chip and a dim first-line notice), and on their own Settings →
+  Agents page; the agent CLI listing gains no field (R-WF3TF).
 - R-GB343: A directly integrated session's main surface is the direct-agent surface, not a terminal; its shell tabs are
   ordinary terminals in the session's directory.
 
@@ -1139,10 +1139,10 @@ text size shortcut (R-WQ1JJ) even with no shell tab.
 
 Secondary text stays on whole points (R-WNZFC). Warnings pinned above the editor, an approval's waiting time and key
 line, the voice controls and the prompt strip's labels keep the size of the app's controls, so large terminal text
-doesn't crowd out the draft (R-F20D9). The strip's queued count and `· exp` have the size of its values, or that of the
-app's controls where a narrow pane needs the room. While a permission request waits in a pane too short for the usual
-spacing, the values under their labels and what stands at the strip's far end beside them are at most that size too, so
-that the answers and the draft fit.
+doesn't crowd out the draft (R-F20D9). The strip's queued count has the size of its values, or that of the app's
+controls where a narrow pane needs the room. While a permission request waits in a pane too short for the usual spacing,
+the values under their labels and any queued count beside them are at most that size too, so that the answers and the
+draft fit.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_text_size_shortcut_steps_a_direct_agent_session_with_no_shell_tab,

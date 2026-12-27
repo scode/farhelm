@@ -4587,3 +4587,7 @@ retired: R-QKS1Y
   cannot tell whether any are open. Source is the TODO entry “Narrow unreadable past-launches folder failures, recover
   automatically, ask before Restart stops a working recovered chat agent, and tighten the two weak safety tests.” and
   plan `post-restore-recovery-follow-ups`.
+
+- 2026-12-27 (R-X7A0R, R-Q52B9) The maintainer reversed the 2026-12-24 choice of a trailing `· exp` on the prompt strip.
+  Beside the context meter it looked like another measurement. The Agent tab chip and first transcript notice remain.
+  See “Remove the experimental mark from the prompt strip” in `efforts/direct-agent-experience.md`.
