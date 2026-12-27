@@ -32,7 +32,15 @@ fn sized(rows: usize, columns: usize) -> String {
 }
 
 fn reply(text: &str) -> DirectAgentOutput {
+    reply_with_id("table", text)
+}
+
+/// Independent replies can each contain a table at byte zero.
+fn reply_with_id(id: &str, text: &str) -> DirectAgentOutput {
     DirectAgentOutput::AssistantTextDelta {
+        item_id: id.into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         observed_at_ms: None,
         text: text.into(),
     }
@@ -222,7 +230,7 @@ fn an_indented_table_is_drawn_further_in(cx: &mut TestAppContext) {
                     .replace("two", "flat"),
             ),
             notice("between"),
-            reply(&indented),
+            reply_with_id("second", &indented),
             notice("after"),
         ],
         None,
@@ -310,7 +318,7 @@ fn a_sideways_swipe_pans_one_table(cx: &mut TestAppContext) {
         vec![
             reply(&above),
             notice("between"),
-            reply(&below),
+            reply_with_id("second", &below),
             notice("after"),
         ],
         None,
@@ -395,7 +403,7 @@ fn a_new_gesture_or_a_moved_pointer_lets_go_of_a_table(cx: &mut TestAppContext) 
             vec![
                 reply(&wide(2)),
                 notice("between"),
-                reply(&wide(2)),
+                reply_with_id("second", &wide(2)),
                 notice("after"),
             ],
             None,
@@ -1190,6 +1198,12 @@ fn a_complete_table_looks_the_same_however_it_came() {
             ));
             for piece in &pieces {
                 h.send(reply(piece));
+            }
+            // The final prose event was constructed before the pieces above. Date its revision
+            // in delivery order so it actually closes this table.
+            let mut end = end;
+            if let DirectAgentOutput::AssistantTextDelta { revision, .. } = &mut end {
+                *revision = next_revision();
             }
             h.send(end.clone());
             let came = format!("in {} pieces, then {end:?}", pieces.len());
@@ -2460,4 +2474,162 @@ fn rows_without_links_work_until_they_are_hidden(cx: &mut TestAppContext) {
             );
         }
     }
+}
+
+/// The same table can change after the next reply has arrived. The empty replacement is
+/// a withdrawal, so even the previously cached copy and accessible names must disappear.
+fn replace_reply(text: &str) -> DirectAgentOutput {
+    DirectAgentOutput::AssistantTextDelta {
+        item_id: "table".into(),
+        revision: next_revision(),
+        replace: true,
+        observed_at_ms: None,
+        text: text.into(),
+    }
+}
+
+/// A revised reply must give an attached reader the same column widths, wrapping, accessible
+/// names and row positions as a new viewer gets. Put the revised table above the viewport
+/// so a stale height would move the line being read, even before the reader scrolls back.
+#[test]
+fn a_rewritten_table_and_a_withdrawal_match_a_fresh_view() {
+    use crate::launcher::view_tests::with_real_text_system;
+    #[derive(Clone, Copy, Debug)]
+    enum Delivery {
+        Fresh,
+        Live,
+        Reattached,
+    }
+    let original = format!(
+        "| Route | Detail |\n|---|---|\n| https://example.com/obsolete | {} |",
+        "old information ".repeat(34)
+    );
+    let revised = format!(
+        "| Route | Detail |\n|---|---|\n| {} | https://example.com/new |",
+        "updated destination ".repeat(12)
+    );
+    let drawn = |width, delivery, text: &str| {
+        let mut result = None;
+        with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.pane_width(width);
+            let current = || {
+                let mut events = vec![long_reply(120)];
+                if !text.is_empty() {
+                    events.insert(0, reply(text));
+                }
+                snapshot(events, None, Vec::new())
+            };
+            match delivery {
+                Delivery::Fresh => h.attach(current()),
+                _ => h.attach(snapshot(
+                    vec![reply(&original), long_reply(120)],
+                    None,
+                    Vec::new(),
+                )),
+            }
+            h.choose();
+            keys(h.cx, "shift-pageup");
+            let (offset, max) = h.scroll();
+            assert!(
+                offset > -max && offset < px(0.),
+                "the reader is between the ends"
+            );
+            let place = h.place("line 90").top();
+            if !matches!(delivery, Delivery::Fresh) {
+                assert!(
+                    h.named("Route: https://example.com/obsolete").is_some(),
+                    "the old cell has an accessible name"
+                );
+            }
+            match delivery {
+                Delivery::Fresh => (),
+                Delivery::Live => h.send(replace_reply(text)),
+                Delivery::Reattached => {
+                    h.fake().drop_proven_link();
+                    h.attach(current());
+                }
+            }
+            let after = h.place("line 90").top();
+            assert!(
+                (after - place).abs() <= px(1.),
+                "{delivery:?} at {width}: the surviving line moved from {place:?} to {after:?}"
+            );
+            let nodes = test_support::frame(h.cx);
+            assert!(!nodes.iter().any(|node| {
+                node.label
+                    .as_deref()
+                    .is_some_and(|s| s.contains("obsolete"))
+            }));
+            assert_eq!(h.named("Route").is_some(), !text.is_empty());
+            let count = h.rows().len();
+            let positions = h.read(|view, _| {
+                (0..count)
+                    .map(|i| {
+                        (
+                            view.geometry().top(i).unwrap(),
+                            view.geometry().height(i).unwrap(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let widths = if text.is_empty() {
+                Vec::new()
+            } else {
+                h.columns(&["Route", "Detail"])
+            };
+            let labels = nodes
+                .into_iter()
+                .filter_map(|node| node.label)
+                .filter(|label| {
+                    label.contains("Route")
+                        || label.contains("Detail")
+                        || label.starts_with("line ")
+                })
+                .collect::<Vec<_>>();
+            result = Some((positions, widths, labels, h.scroll().1));
+        });
+        result.unwrap()
+    };
+    for width in [420., 1000.] {
+        for text in [revised.as_str(), ""] {
+            let expected = drawn(width, Delivery::Fresh, text);
+            for delivery in [Delivery::Live, Delivery::Reattached] {
+                assert_eq!(
+                    drawn(width, delivery, text),
+                    expected,
+                    "{delivery:?}, width {width}"
+                );
+            }
+        }
+    }
+}
+
+/// A press can span a rewrite, including a new table with a link in the very same cell.
+/// Neither that link nor the previous one owns the release. A withdrawal must also retire
+/// the selection before a copy can read it.
+#[gpui::test]
+fn a_replacement_retires_link_presses_and_copy_ranges(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let table = |name: &str| format!("| Destination |\n|---|\n| https://example.com/{name} |");
+    h.attach(snapshot(vec![reply(&table("old"))], None, Vec::new()));
+    h.choose();
+    let on = h.visible_link().expect("the old link is visible");
+    h.rest_on(on);
+    h.cx.simulate_mouse_down(on, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert!(h.read(|view, _| view.pending_gestures().0));
+    h.send(replace_reply(&table("new")));
+    h.cx.simulate_mouse_up(on, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert!(h.cx.opened_url().is_none());
+    h.send(replace_reply("first line\nsecond line"));
+    h.drag_rows("first line", "second line");
+    assert_eq!(h.clipboard().as_deref(), Some("first line\nsecond line"));
+    h.cx.write_to_clipboard(ClipboardItem::new_string("untouched".into()));
+    h.send(replace_reply(""));
+    h.copy_key();
+    assert_eq!(h.clipboard().as_deref(), Some("untouched"));
+    assert!(h.rows().is_empty());
+    assert!(h.named("first line").is_none());
 }

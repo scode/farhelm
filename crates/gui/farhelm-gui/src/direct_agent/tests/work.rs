@@ -10,7 +10,7 @@
 //! - Antigravity doesn't mark a message as progress, so the single answer leaves the reference's mid-turn message out,
 //!   and [`Trace::split`], which the reference doesn't have, shows what one does to a turn.
 //! - Its subagent calls are ordinary calls of the `Other` kind with no children to list.
-//! - A failed command has its output but no exit code, because the stream has no field for one.
+//! - The failed command here has its output but no reported exit code.
 //! - Two more thoughts, before the retry and between the subagent calls, check that a thought never divides the work.
 //!   What the reads return is made up.
 //!
@@ -57,6 +57,9 @@ impl Trace {
             (
                 0,
                 Event::AssistantTextDelta {
+                    item_id: format!("item-{}", crate::direct_agent::tests::next_revision()),
+                    revision: crate::direct_agent::tests::next_revision(),
+                    replace: false,
                     text: "Only the export check. The last build was waiting for a test fixture."
                         .into(),
                     observed_at_ms: Some(earlier),
@@ -208,6 +211,7 @@ impl Trace {
         t.push(
             24_000,
             Event::ToolCallFinished {
+                exit_code: None,
                 diff_totals: None,
                 omitted_parts: 0,
                 id: "tail".into(),
@@ -248,13 +252,27 @@ impl Trace {
     }
 
     fn think(&mut self, at: u64, text: &str) {
-        self.push(at, Event::ThoughtDelta { text: text.into() });
+        self.push(
+            at,
+            Event::ThoughtDelta {
+                item_id: format!("item-{}", crate::direct_agent::tests::next_revision()),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
+                text: text.into(),
+            },
+        );
     }
 
     fn reply(&mut self, at: u64, text: &str) {
         self.push(
             at,
             Event::AssistantTextDelta {
+                item_id: match self.events.last() {
+                    Some((_, Event::AssistantTextDelta { item_id, .. })) => item_id.clone(),
+                    _ => format!("answer-{at}"),
+                },
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 text: text.into(),
                 observed_at_ms: Some(self.origin + at),
             },
@@ -314,6 +332,7 @@ impl Trace {
         self.push(
             span.end,
             Event::ToolCallFinished {
+                exit_code: None,
                 diff_totals: None,
                 omitted_parts: 0,
                 id: id.into(),
@@ -664,9 +683,8 @@ fn choices_made_during_the_retry_outlast_the_turn_a_reattach_and_the_outer_row()
 /// leave the same evidence behind.
 ///
 /// Spec: once the turn's start is gone, a local trim and a snapshot cut during the turn both still measure its end,
-/// from the running turn they name apart from the history. A snapshot cut after the end can't. The trim keeps naming
-/// an earlier thought's turn, whereas a thought cut from its start belongs to no turn. Either way the calls that are
-/// left keep their outcomes and the choices the user made about them.
+/// from the running turn they name apart from the history. A snapshot cut after the end can't.
+/// Either way the surviving calls and thoughts keep their identities.
 #[test]
 fn a_trim_and_a_snapshot_cut_leave_different_evidence() {
     let trace = Trace::answer(ORIGIN, false);
@@ -682,14 +700,14 @@ fn a_trim_and_a_snapshot_cut_leave_different_evidence() {
         };
         elapsed.map(|span| span.as_secs())
     };
-    let turns = |t: &Transcript| -> Vec<Option<u64>> {
+    let thought_ids = |t: &Transcript| -> Vec<String> {
         t.items()
             .iter()
             .filter_map(|item| match item {
                 Item::Thought {
-                    key: FoldKey::Thought { turn, .. },
+                    key: FoldKey::Thought(id),
                     ..
-                } => Some(turn.map(|turn| turn.turn)),
+                } => Some(id.clone()),
                 _ => None,
             })
             .collect()
@@ -700,11 +718,14 @@ fn a_trim_and_a_snapshot_cut_leave_different_evidence() {
         trimmed.apply(event.clone());
     }
     trimmed.apply(Event::ThoughtDelta {
+        item_id: format!("item-{}", crate::direct_agent::tests::next_revision()),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         text: "x".repeat(MAX_ITEM_BYTES + 1),
     });
     assert!(trimmed.earlier_omitted());
     assert_eq!(shape(&trimmed), "T", "the premise: the start is gone");
-    assert_eq!(turns(&trimmed), [Some(1)]);
+    assert_eq!(thought_ids(&trimmed).len(), 1);
     trimmed.apply(end.clone());
     assert_eq!(measured(&trimmed), Some(48));
 
@@ -715,10 +736,15 @@ fn a_trim_and_a_snapshot_cut_leave_different_evidence() {
             .and_then(|call| call.outcome)
     };
     let mut kept = replayed(events[..=start].to_vec());
-    kept.apply(Event::ThoughtDelta {
-        text: "x".repeat(MAX_ITEM_BYTES - 4_000),
-    });
-    for event in &events[start + 1..] {
+    // Pad the trace's first thought. An extra thought with a fresh
+    // key would trim independently and leave the first thought behind.
+    let mut first = events[start + 1].clone();
+    let Event::ThoughtDelta { text, .. } = &mut first else {
+        panic!("the turn begins with a thought")
+    };
+    text.push_str(&"x".repeat(MAX_ITEM_BYTES - 4_000));
+    kept.apply(first);
+    for event in &events[start + 2..] {
         kept.apply(event.clone());
         if matches!(event, Event::ToolCallFinished { id, .. } if id == "cat") {
             toggle(&mut kept, "cat");
@@ -752,7 +778,9 @@ fn a_trim_and_a_snapshot_cut_leave_different_evidence() {
     assert_eq!(open_calls(&during), ["cat"]);
     during.apply(end);
     assert_eq!(measured(&during), Some(48));
-    assert_eq!(turns(&during), [None, None, None]);
+    let ids = thought_ids(&during);
+    assert_eq!(ids.len(), 3);
+    assert_eq!(ids, thought_ids(&replayed(running.transcript)));
     let after = cut(events[start + 1..].to_vec(), None);
     assert_eq!(measured(&after), None);
     cut_into(&mut kept, events[start + 1..].to_vec(), None);
@@ -768,7 +796,14 @@ const DONE: &str = "Worked for 48s · 1 failed command";
 
 /// The example during the retry, below a reply that is taller than the pane.
 fn retry_below_a_long_reply() -> Event {
-    let mut events = vec![long_reply(100)];
+    // Leave long_reply's usual key for the new answer after the retry.
+    // Reusing it here would append that answer to the old one above the work.
+    let mut earlier = long_reply(100);
+    let Event::AssistantTextDelta { item_id, .. } = &mut earlier else {
+        unreachable!()
+    };
+    *item_id = "earlier-reply".into();
+    let mut events = vec![earlier];
     events.extend(Trace::answer(ORIGIN, false).until(23_000));
     as_snapshot(events)
 }
@@ -1003,6 +1038,9 @@ fn toggling_a_group_holds_back_the_link_it_moves(cx: &mut TestAppContext) {
         let mut h = harness(&mut app);
         let links = (1..=100).map(|n| format!("https://example.com/{n}\n"));
         let mut events = vec![Event::AssistantTextDelta {
+            item_id: format!("item-{}", crate::direct_agent::tests::next_revision()),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: links.collect(),
         }];
@@ -1401,6 +1439,9 @@ fn opening_work_leaves_a_panned_table_and_its_pinned_heading_alone(cx: &mut Test
         table += &columns(&|n| format!("cell{row}x{n}"));
     }
     let mut events = vec![Event::AssistantTextDelta {
+        item_id: format!("item-{}", crate::direct_agent::tests::next_revision()),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         observed_at_ms: None,
         text: table,
     }];

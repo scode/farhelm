@@ -256,10 +256,16 @@ fn every_event() -> Vec<DirectAgentOutput> {
             prompt_id: Some("prompt-1".into()),
         },
         DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply-1".into(),
+            revision: 1,
+            replace: false,
             text: "Looking.".into(),
             observed_at_ms: Some(1_100),
         },
         DirectAgentOutput::ThoughtDelta {
+            item_id: "thought-1".into(),
+            revision: 1,
+            replace: false,
             text: "The error is in lib.rs".into(),
         },
         DirectAgentOutput::ToolCallStarted {
@@ -289,6 +295,7 @@ fn every_event() -> Vec<DirectAgentOutput> {
             omitted_parts: 0,
         },
         DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
             finished_at_ms: Some(1_300),
             id: "tool-1".into(),
             outcome: ToolOutcome::Completed,
@@ -822,6 +829,139 @@ fn json_shape_is_pinned() {
         serde_json::to_string(&body).unwrap(),
         r#"{"t":"diff","path":"/a","new_text":"x"}"#
     );
+}
+
+/// A rewrite may arrive after unrelated output. Both kinds of text need the same unambiguous
+/// target and revision, including when the rewrite removes all the text.
+#[test]
+fn text_changes_require_a_key_revision_and_operation() {
+    for tag in ["assistant_text_delta", "thought_delta"] {
+        let wire = serde_json::json!({
+            "t":tag, "item_id":"item-1", "revision":2, "replace":true, "text":""
+        });
+        let event = DirectAgentOutput::decode(&serde_json::to_vec(&wire).unwrap()).unwrap();
+        assert_eq!(serde_json::to_value(event).unwrap(), wire);
+        for field in ["item_id", "revision", "replace"] {
+            let mut missing = wire.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(DirectAgentOutput::decode(&serde_json::to_vec(&missing).unwrap()).is_err());
+        }
+        for (field, value) in [
+            ("item_id", serde_json::json!("")),
+            ("item_id", serde_json::json!("bad\nid")),
+            (
+                "item_id",
+                serde_json::json!("x".repeat(DIRECT_AGENT_MAX_ID_BYTES + 1)),
+            ),
+            ("revision", serde_json::json!(0)),
+        ] {
+            let mut invalid = wire.clone();
+            invalid[field] = value;
+            assert!(matches!(
+                DirectAgentOutput::decode(&serde_json::to_vec(&invalid).unwrap()),
+                Err(DirectAgentError::Bound(_))
+            ));
+        }
+    }
+}
+
+/// The viewer uses a documented nonzero exit to open a command drawer. Completion alone
+/// must not imply a zero, and both zero and a failure code must survive when reported.
+#[test]
+fn command_completion_preserves_unknown_exit() {
+    for code in [None, Some(0), Some(2)] {
+        let event = DirectAgentOutput::ToolCallFinished {
+            id: "command".into(),
+            finished_at_ms: None,
+            outcome: ToolOutcome::Completed,
+            exit_code: code,
+            body: None,
+            diff_totals: None,
+            omitted_parts: 0,
+        };
+        let encoded = event.encode().unwrap();
+        let wire: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(
+            wire.get("exit_code").cloned(),
+            code.map(serde_json::Value::from)
+        );
+        assert_eq!(DirectAgentOutput::decode(&encoded).unwrap(), event);
+    }
+}
+
+/// A tool reports one patch per file. Keep the operation and its result even for a failed
+/// move, and never count the unified diff's file headers as added and removed lines.
+#[test]
+fn file_changes_keep_the_patch_and_its_status() {
+    for (kind, status, patch, added, removed) in [
+        (PatchKind::Add, PatchStatus::Proposed, "a\nb\n", 2, 0),
+        (PatchKind::Delete, PatchStatus::Applied, "a", 0, 1),
+        (
+            PatchKind::Update {
+                move_path: Some("/b".into()),
+            },
+            PatchStatus::Failed,
+            "--- a\n+++ b\n@@ -1 +1 @@\n---gone\n+++here\n@@ -9 +9,2 @@\n context\n+new\n",
+            2,
+            1,
+        ),
+    ] {
+        assert_eq!(
+            patch_line_counts(&kind, patch),
+            ToolDiffTotals { added, removed }
+        );
+        let event = DirectAgentOutput::ToolCallUpdated {
+            id: "edit".into(),
+            title: None,
+            locations: None,
+            body: Some(vec![ToolBody::Patch {
+                path: "/a".into(),
+                kind,
+                status,
+                patch: patch.into(),
+                truncated: false,
+            }]),
+            diff_totals: None,
+            omitted_parts: 0,
+        };
+        let encoded = event.encode().unwrap();
+        assert_eq!(DirectAgentOutput::decode(&encoded).unwrap(), event);
+        let wire: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+        let body = &wire["body"][0];
+        assert_eq!(body["t"], "patch");
+        assert_eq!(body["patch"], patch);
+        assert!(body.get("old_text").is_none() && body.get("new_text").is_none());
+    }
+}
+
+/// A move is an action on two paths. Check both, and never let a pending approval
+/// ask about a shortened patch or one already reported as applied or failed.
+#[test]
+fn approval_requires_a_complete_proposed_patch() {
+    let mut wire = serde_json::to_value(DirectAgentOutput::PermissionRequested(request())).unwrap();
+    wire["body"] = serde_json::json!([{
+        "t":"patch", "path":"/a", "kind":{"t":"update","move_path":"/b"},
+        "patch":"@@ -1 +1 @@\n-before\n+after", "status":"proposed"
+    }]);
+    DirectAgentOutput::decode(&serde_json::to_vec(&wire).unwrap()).unwrap();
+    for (pointer, value) in [
+        ("/body/0/path", serde_json::json!("")),
+        ("/body/0/kind/move_path", serde_json::json!("/a\0b")),
+        ("/body/0/status", serde_json::json!("applied")),
+        ("/body/0/status", serde_json::json!("failed")),
+    ] {
+        let mut invalid = wire.clone();
+        *invalid.pointer_mut(pointer).unwrap() = value;
+        assert!(matches!(
+            DirectAgentOutput::decode(&serde_json::to_vec(&invalid).unwrap()),
+            Err(DirectAgentError::Bound(_))
+        ));
+    }
+    wire["body"][0]["truncated"] = true.into();
+    assert!(matches!(
+        DirectAgentOutput::decode(&serde_json::to_vec(&wire).unwrap()),
+        Err(DirectAgentError::Bound(_))
+    ));
 }
 
 /// Every event that supplies a body can replace the previous edit. Losing even one field on any of the
@@ -1587,6 +1727,7 @@ fn identifiers_are_bounded() {
         let input = DirectAgentInput::SetMode { mode_id: id.into() };
         assert_eq!(input.validate().is_ok(), ok, "{id:?}");
         let output = DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
             id: id.into(),
             outcome: ToolOutcome::Failed,
             finished_at_ms: None,
@@ -2073,6 +2214,9 @@ fn permission_options_are_bounded() {
 fn output_size_is_bounded() {
     let text = "x".repeat(DIRECT_AGENT_MAX_OUTPUT_MESSAGE);
     let event = DirectAgentOutput::AssistantTextDelta {
+        item_id: "reply".into(),
+        revision: 1,
+        replace: false,
         text,
         observed_at_ms: None,
     };

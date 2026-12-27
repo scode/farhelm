@@ -9,6 +9,7 @@
 
 mod input;
 mod policy;
+mod projection;
 mod rpc;
 mod settings;
 
@@ -130,6 +131,9 @@ pub(super) struct CodexDriver {
     #[serde(default)]
     #[serde(skip_serializing_if = "settings::Settings::is_default")]
     settings: settings::Settings,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "projection::Projection::is_default")]
+    projection: projection::Projection,
     /// A settings report can beat thread/start. Until its reply identifies
     /// the root, keep only failed checks and the unrestricted bit by thread.
     /// A later, safer report cannot undo an earlier loss of containment.
@@ -181,6 +185,7 @@ impl CodexDriver {
             failed_start: None,
             input: input::Input::default(),
             settings: settings::Settings::default(),
+            projection: projection::Projection::default(),
             early_failures: Default::default(),
             warned: false,
         }
@@ -266,6 +271,7 @@ impl CodexDriver {
             return Err("inconsistent Codex checkpoint phase".into());
         }
         state.settings.validate()?;
+        state.projection.validate()?;
         state.input.queue.restore()?;
         if state.active_turn.is_some() && state.input.active().is_none() {
             // A checkpoint from before local turn numbering can still
@@ -424,6 +430,7 @@ impl CodexDriver {
         let detail = clamp_text(&detail, MAX_DETAIL);
         out.notice(NoticeKind::Error, detail.clone());
         self.failed = Some(detail);
+        self.projection.end(self.run_tag, out);
         self.end_input(out);
     }
 
@@ -516,6 +523,7 @@ impl CodexDriver {
                     return Err("Codex changed permissions while opening the conversation.".into());
                 }
                 policy::opened(result, plan, &self.provider)?;
+                self.projection.clear();
                 self.root = Some(root.to_owned());
                 self.settings.opened(plan, result, end_offset, out);
                 self.opened_input(plan, now_ms, out)
@@ -580,6 +588,9 @@ impl CodexDriver {
             }
             "model/rerouted" => self.reroute_turn(params, out),
             "thread/status/changed" | "thread/tokenUsage/updated" | "thread/name/updated" => {}
+            _ if self
+                .projection
+                .notification(self.run_tag, method, params, out) => {}
             _ if !self.warned => {
                 self.warned = true;
                 out.notice(
@@ -790,6 +801,7 @@ impl DirectAgentDriver for CodexDriver {
         }
         self.active_turn = None;
         self.pending.clear();
+        self.projection.end(self.run_tag, out);
         self.end_input(out);
     }
 
@@ -909,7 +921,7 @@ impl DirectAgentDriver for CodexDriver {
             pending_permissions: Vec::new(),
             pending_questions: Vec::new(),
             meta: self.settings.meta(self.input.active().is_some()),
-            plan: Vec::new(),
+            plan: self.projection.plan.clone(),
             yolo_latched: self.yolo,
             conversation: self.root.clone().filter(|_| self.confirmed),
             continues_no_conversation: false,

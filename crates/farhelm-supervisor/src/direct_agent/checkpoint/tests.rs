@@ -126,6 +126,9 @@ pub(crate) fn mid_turn_core() -> Core {
         protocol,
         driver,
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "prior".into(),
+            revision: 1,
+            replace: false,
             observed_at_ms: None,
             text: "carried from the previous run".to_string(),
         }],
@@ -384,6 +387,9 @@ fn base_fixtures() -> Vec<(&'static str, Vec<u8>)> {
                         prompt_id: None,
                     },
                     DirectAgentOutput::AssistantTextDelta {
+                        item_id: "prior".into(),
+                        revision: 1,
+                        replace: false,
                         observed_at_ms: None,
                         text: "earlier reply".to_string(),
                     },
@@ -955,6 +961,30 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
             // driver advertises the behavior it now implements.
             expected["meta"]["mid_turn_behavior"] = json!("steer");
         }
+        // Old views have one event per reply or thought. Pin the keys
+        // from the position in the saved transcript, before any warnings
+        // adoption adds. The bytes on disk stay as the writer left them.
+        let saved = body_of(&golden);
+        let tag = saved["driver"]["run_tag"].as_u64().unwrap_or(0);
+        if let Some(events) = expected.get_mut("transcript").and_then(Value::as_array_mut) {
+            for event in events {
+                if matches!(
+                    event["t"].as_str(),
+                    Some("assistant_text_delta" | "thought_delta")
+                ) && event.get("item_id").is_none()
+                {
+                    let index = saved["runtime"]["transcript"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .position(|row| row["t"] == event["t"] && row["text"] == event["text"])
+                        .expect("text in golden");
+                    event["item_id"] = json!(format!("i{tag:016x}-{index}"));
+                    event["revision"] = json!(1);
+                    event["replace"] = json!(false);
+                }
+            }
+        }
         if format <= FORMAT_V10 {
             let named = name == "clear-configuring";
             expected["conversation"] = json!(u64::from(named && format == FORMAT_V10));
@@ -1344,6 +1374,9 @@ fn a_full_checkpoint_omits_only_context() {
     // Simulate a budget overrun in the set-aside history, which the
     // fallback would normally discard in its entirety.
     let delta = |n| DirectAgentOutput::ThoughtDelta {
+        item_id: "prior".into(),
+        revision: 1,
+        replace: false,
         text: "x".repeat(n),
     };
     body.runtime.set_aside = Some(vec![delta(0)]);
@@ -1369,6 +1402,9 @@ fn an_oversized_body_sheds_its_oldest_transcript() {
     let mut core = mid_turn_core();
     let mut body = core.checkpoint_body();
     let event = DirectAgentOutput::AssistantTextDelta {
+        item_id: "prior".into(),
+        revision: 1,
+        replace: false,
         observed_at_ms: None,
         text: "x".repeat(120 * 1024),
     };
@@ -1376,6 +1412,9 @@ fn an_oversized_body_sheds_its_oldest_transcript() {
     body.runtime
         .transcript
         .push(DirectAgentOutput::ThoughtDelta {
+            item_id: "prior".into(),
+            revision: 1,
+            replace: false,
             text: "newest".to_string(),
         });
     let blob = encode(body);
@@ -1385,6 +1424,9 @@ fn an_oversized_body_sheds_its_oldest_transcript() {
     assert_eq!(
         restored.transcript.last(),
         Some(&DirectAgentOutput::ThoughtDelta {
+            item_id: "prior".into(),
+            revision: 1,
+            replace: false,
             text: "newest".to_string()
         })
     );
@@ -2310,6 +2352,8 @@ fn unreadable_events_become_one_notice_and_the_rest_are_kept() {
         { "t": "tool_call_started", "id": "", "kind": "edit", "title": "empty id is invalid" },
         snapshot,
         { "t": "turn_uncertain", "turn": 1 },
+        // A damaged keyed event must not turn into a new legacy item.
+        { "t": "assistant_text_delta", "item_id": "partial", "text": "broken" },
         { "t": "thought_delta", "text": "also kept" },
         { "t": "assistant_text_delta", "text": "y".repeat(3 * MAX_EVENT_BYTES) },
     ]);
@@ -2317,6 +2361,9 @@ fn unreadable_events_become_one_notice_and_the_rest_are_kept() {
     assert_eq!(
         restored.transcript[0],
         DirectAgentOutput::AssistantTextDelta {
+            item_id: "i0123456789abcdef-0".into(),
+            revision: 1,
+            replace: false,
             observed_at_ms: None,
             text: "kept".to_string()
         }
@@ -2331,6 +2378,9 @@ fn unreadable_events_become_one_notice_and_the_rest_are_kept() {
     assert_eq!(
         restored.transcript[2],
         DirectAgentOutput::ThoughtDelta {
+            item_id: "i0123456789abcdef-6".into(),
+            revision: 1,
+            replace: false,
             text: "also kept".to_string()
         }
     );
@@ -2339,6 +2389,69 @@ fn unreadable_events_become_one_notice_and_the_rest_are_kept() {
         assert!(encoded_len(event) <= MAX_EVENT_BYTES);
         event.validate().expect("valid");
     }
+}
+
+/// A load can fail after adoption, putting back the set-aside history.
+/// Neither history may borrow the other's item IDs. Continue the last
+/// reply after adoption, then give a new thought its own key. A second
+/// adoption must preserve the new keys and content revisions too.
+#[test]
+fn legacy_text_continues_across_adoption() {
+    let mut body = body_of(&encode(turn_core().checkpoint_body()));
+    let old = json!([
+        {"t":"thought_delta", "text":"checking"},
+        {"t":"assistant_text_delta", "text":"a"},
+        {"t":"assistant_text_delta", "text":"b"}
+    ]);
+    let transcript = body["runtime"]["transcript"]
+        .as_array_mut()
+        .expect("turn has a transcript");
+    let start = transcript.len();
+    transcript.extend(old.as_array().unwrap().iter().cloned());
+    body["runtime"]["set_aside"] = old;
+    let blob = blob_of(&body);
+    let restored = decode(&blob).expect("both histories decode");
+    let aside = restored.set_aside.unwrap();
+    assert_ne!(restored.transcript[start], aside[0]);
+    assert_ne!(restored.transcript[start + 1], aside[1]);
+    assert_eq!(restored.transcript, decode(&blob).unwrap().transcript);
+    body["runtime"]["set_aside"] = Value::Null;
+    let mut core = adopted(&blob_of(&body));
+    let update = |role, text| {
+        line(json!({
+            "jsonrpc": "2.0", "method": "session/update",
+            "params": {
+                "sessionId": "s1",
+                "update": {"sessionUpdate": role, "content": {"type": "text", "text": text}}
+            }
+        }))
+    };
+    stdout(&mut core, &update("agent_message_chunk", "c"), 5);
+    stdout(&mut core, &update("agent_thought_chunk", "done"), 6);
+    let events = snapshot_of(&core).transcript;
+    let [
+        DirectAgentOutput::ThoughtDelta { item_id: first, .. },
+        DirectAgentOutput::AssistantTextDelta {
+            item_id: reply,
+            text,
+            revision: 3,
+            ..
+        },
+        DirectAgentOutput::ThoughtDelta {
+            item_id: last,
+            revision: 1,
+            ..
+        },
+    ] = &events[start..]
+    else {
+        panic!("expected a continued reply between two thoughts: {events:?}");
+    };
+    assert_eq!(text, "abc");
+    assert!(first != reply && first != last && reply != last);
+    assert_eq!(
+        events,
+        snapshot_of(&adopted(&encode(core.checkpoint_body()))).transcript
+    );
 }
 
 /// Why: a refusal of one viewer's input is never saved, but a checkpoint is
@@ -2354,15 +2467,18 @@ fn unreadable_events_become_one_notice_and_the_rest_are_kept() {
 fn a_saved_input_refusal_never_reaches_a_snapshot() {
     let mut body = body_of(&encode(mid_turn_core().checkpoint_body()));
     body["runtime"]["transcript"] = json!([
-        { "t": "assistant_text_delta", "text": "one " },
+        { "t": "assistant_text_delta", "text": "one ", "item_id":"prior", "revision":1, "replace":false },
         { "t": "notice", "kind": "input_refused", "text": "refused" },
-        { "t": "assistant_text_delta", "text": "piece" },
+        { "t": "assistant_text_delta", "text": "piece", "item_id":"prior", "revision":2, "replace":false },
     ]);
     let core = adopted(&blob_of(&body));
     core.snapshot().encode().expect("a viewer can read it");
     let transcript = snapshot_of(&core).transcript;
     assert!(
         transcript.contains(&DirectAgentOutput::AssistantTextDelta {
+            item_id: "prior".into(),
+            revision: 2,
+            replace: false,
             observed_at_ms: None,
             text: "one piece".to_string(),
         }),
@@ -3868,6 +3984,9 @@ fn an_older_checkpoints_large_tool_events_are_kept_fitted() {
     assert_eq!(
         transcript[5],
         DirectAgentOutput::AssistantTextDelta {
+            item_id: "i0000000000000000-5".into(),
+            revision: 1,
+            replace: false,
             observed_at_ms: None,
             text: "after".to_string()
         }
@@ -4025,8 +4144,12 @@ fn only_a_restore_recognizes_the_old_part_count() {
             event.validate().expect("valid as saved");
             assert!(encoded_len(&event) <= MAX_EVENT_BYTES);
             assert_eq!(fit_event(event.clone()), std::slice::from_ref(&event));
-            let restored =
-                restore_events(FORMAT_V2, vec![serde_json::to_value(event).expect("saved")]);
+            let restored = restore_events(
+                FORMAT_V2,
+                vec![serde_json::to_value(event).expect("saved")],
+                0,
+                0,
+            );
             let [
                 DirectAgentOutput::ToolCallUpdated {
                     body: Some(parts),
@@ -4072,7 +4195,7 @@ fn an_older_checkpoints_cut_sentence_stays_last() {
         let event: DirectAgentOutput = serde_json::from_value(saved.clone()).expect("readable");
         event.validate().expect("valid as saved");
         assert!(encoded_len(&event) > MAX_EVENT_BYTES);
-        let restored = restore_events(FORMAT_V2, vec![saved]);
+        let restored = restore_events(FORMAT_V2, vec![saved], 0, 0);
         let [
             event @ DirectAgentOutput::ToolCallUpdated {
                 body: Some(body),

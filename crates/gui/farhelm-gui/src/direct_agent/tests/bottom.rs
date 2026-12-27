@@ -59,6 +59,9 @@ fn assert_place(actual: gpui::Pixels, expected: gpui::Pixels, what: &str) {
 /// `text` as the next part of the agent's reply.
 fn more(text: &str) -> DirectAgentOutput {
     DirectAgentOutput::AssistantTextDelta {
+        item_id: "reply".into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         observed_at_ms: None,
         text: text.into(),
     }
@@ -428,6 +431,9 @@ fn opening_a_thought_holds_back_the_link_it_lifts() {
         let address = format!("https://example.com/{}", "long".repeat(12));
         h.attach(snapshot(
             vec![DirectAgentOutput::ThoughtDelta {
+                item_id: "thought".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 text: format!("Look this up\nin the manual\n{address}"),
             }],
             None,
@@ -440,7 +446,7 @@ fn opening_a_thought_holds_back_the_link_it_lifts() {
             .position(|row| {
                 row.drawer
                     .as_ref()
-                    .is_some_and(|head| matches!(head.key, FoldKey::Thought { .. }))
+                    .is_some_and(|head| matches!(head.key, FoldKey::Thought(_)))
             })
             .expect("the premise: the thought is a row");
         assert_eq!(thought, rows.len() - 1, "the premise: it is folded");

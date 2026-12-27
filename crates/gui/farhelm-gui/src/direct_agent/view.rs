@@ -1433,7 +1433,7 @@ pub(super) fn control_id(
         FoldKey::WorkGroup(_) => "work-group",
         FoldKey::Line(_) => "line",
         FoldKey::Full(_) => "body",
-        FoldKey::Tool(_) | FoldKey::Thought { .. } | FoldKey::Question { .. } => "head",
+        FoldKey::Tool(_) | FoldKey::Thought(_) | FoldKey::Question { .. } => "head",
     };
     match drawer.attachment {
         Some(slot) => format!("{component}-{kind}-{}-{slot}", drawer.occurrence).into(),
@@ -3469,6 +3469,21 @@ impl DirectAgentView {
             self.remember_queue(prompts);
         }
         let was_open = self.closed().is_none();
+        // A handler on the outgoing frame can fire before the new rows are drawn.
+        // Retire its press and hit targets now. Refreshing the rows checks the selection
+        // against the new sources before either painting or copying it.
+        if snapshot
+            || matches!(
+                &output,
+                DirectAgentOutput::AssistantTextDelta { replace: true, .. }
+                    | DirectAgentOutput::ThoughtDelta { replace: true, .. }
+            )
+        {
+            self.cancel_gesture(cx);
+            self.tables.let_go();
+            self.table_wake = None;
+            self.links.hidden(cx);
+        }
         // Even two transitions that cancel each other can leave a recording
         // addressing a different turn. Keep the chip for manual review.
         if self.steers()
@@ -7576,7 +7591,7 @@ impl DirectAgentView {
                         shown = stat.text();
                     }
                     if !stat.status.is_empty() && measure(shown.clone()) > width {
-                        shown = stat.status.into();
+                        shown = stat.status.clone();
                     }
                     width = width.min(measure(shown.clone()));
                 }
@@ -10191,7 +10206,7 @@ impl DirectAgentView {
                 // The row's own name already ends with the status, so it gets no label here.
                 Some((
                     RowStat {
-                        status,
+                        status: status.into(),
                         ..RowStat::default()
                     },
                     div().id("status"),
@@ -11821,6 +11836,9 @@ mod path_tests {
         let path = "/workspace/inbox/recordings/voice-1.wav";
         let mut transcript = Transcript::default();
         transcript.apply(DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: format!("![image]({path})\n[notes]({path}\n{path} [notes]({path}"),
         });
@@ -11838,6 +11856,9 @@ mod path_tests {
             [LinkTarget::Label, LinkTarget::File(LinkRange::Span { range, .. })]
                 if &text[range.clone()] == path));
         transcript.apply(DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: ")".into(),
         });
@@ -11853,6 +11874,9 @@ mod path_tests {
         let path = "/workspace/inbox/recordings/voice-1.wav";
         let mut transcript = Transcript::default();
         transcript.apply(DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: format!("[{path} ](/a)[{path}](/b)"),
         });
@@ -11888,6 +11912,9 @@ mod path_tests {
     fn table_row(cells: &[&str], open: bool) -> Row {
         let mut transcript = Transcript::default();
         transcript.apply(DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: cells.join("\n"),
         });
@@ -12090,6 +12117,9 @@ mod path_tests {
         );
         let mut transcript = Transcript::default();
         transcript.apply(DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: format!("{long}\n{path}:32\n{name}\n/éééé/voice-1.wav\nread/write/execute scripts/gui-agent.py\n[{path}](file://{path})"),
         });

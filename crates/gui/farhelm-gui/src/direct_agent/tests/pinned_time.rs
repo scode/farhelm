@@ -59,6 +59,7 @@ fn updated(id: &str, title: Option<&str>) -> Event {
 
 fn finished(id: &str) -> Event {
     Event::ToolCallFinished {
+        exit_code: None,
         diff_totals: None,
         omitted_parts: 0,
         finished_at_ms: None,
@@ -177,7 +178,12 @@ fn one_turn_reads_as_the_approved_frames(cx: &mut TestAppContext) {
     h.type_in("and then");
     h.reads("Working (0s)", [Some("0s"), None], "Turn 1 · Working");
     advance(h.cx, Duration::from_secs(12));
-    h.send(Event::ThoughtDelta { text: "hm".into() });
+    h.send(Event::ThoughtDelta {
+        item_id: "thought".into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
+        text: "hm".into(),
+    });
     h.reads(
         "Working (12s) · Thinking",
         [Some("12s"), None],

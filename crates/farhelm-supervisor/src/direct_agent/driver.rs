@@ -198,6 +198,10 @@ pub(crate) struct Effects {
     /// clear this even when the runtime read the line live. The separate
     /// wall clock still dates prompts actually dispatched by this step.
     pub(crate) event_time: Option<u64>,
+    /// An append-only protocol without message IDs continues the last
+    /// reply or thought only while it is still the transcript's tail.
+    /// A checkpoint and a live step therefore use the same boundary.
+    pub(crate) previous_text: Option<super::transcript::TextTail>,
     /// Messages to write to the agent's stdin, in this order, after the
     /// runtime has recorded them write-ahead.
     pub(crate) outbound: Vec<Outbound>,
@@ -210,6 +214,10 @@ pub(crate) struct Effects {
     pub(crate) withdraw_unsent: bool,
     /// Events for the transcript and every viewer.
     pub(crate) events: Vec<DirectAgentOutput>,
+    /// Index of the first append to a new text stream. One Codex notification
+    /// carries at most one delta. The runtime needs its boundary for replay,
+    /// even when the live viewer has nothing to replace.
+    pub(crate) first_append: Option<usize>,
     /// A session/load began replaying history: the runtime sets the
     /// carried transcript aside so the replay does not duplicate it.
     pub(crate) rehydrate: Option<Rehydrate>,
@@ -322,9 +330,11 @@ impl Effects {
     pub(crate) fn is_empty(&self) -> bool {
         let Effects {
             event_time: _,
+            previous_text: _,
             outbound,
             withdraw_unsent,
             events,
+            first_append: _,
             rehydrate,
             fresh_transcript,
             queue_removed,

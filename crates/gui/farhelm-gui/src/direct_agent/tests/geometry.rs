@@ -209,6 +209,9 @@ fn a_time_is_measured_again_when_it_gets_wider() {
         let mut h = harness(cx);
         let now = h.pin_timing();
         let said = |text: String, ago: u64| DirectAgentOutput::AssistantTextDelta {
+            item_id: format!("item-{}", crate::direct_agent::tests::next_revision()),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             text,
             observed_at_ms: Some(now - ago * 1000),
         };
@@ -247,6 +250,9 @@ fn a_time_is_measured_again_when_it_gets_wider() {
 fn a_clock_set_back_makes_times_narrower(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let said = DirectAgentOutput::AssistantTextDelta {
+        item_id: format!("item-{}", crate::direct_agent::tests::next_revision()),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         text: "said".into(),
         observed_at_ms: Some(1_000_000),
     };
@@ -318,7 +324,7 @@ fn nothing_is_left_of_rows_that_were_replaced() {
             reply(&long("first")),
             user_prompt("two"),
             big("b"),
-            reply(&long("second")),
+            super::rendering::reply_with_id("second", &long("second")),
         ];
         h.attach(snapshot(transcript, turn_one(), Vec::new()));
         assert_eq!(h.read(|view, _| view.transcript().trimmed_rows()), 0);

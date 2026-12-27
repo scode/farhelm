@@ -446,6 +446,10 @@ fn prompt(text: &str) -> Event {
 
 fn reply(text: &str, at: u64) -> Event {
     Event::AssistantTextDelta {
+        // The closing checklist continues the answer at the same instant.
+        item_id: format!("reply-{at}"),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         text: text.into(),
         observed_at_ms: Some(at),
     }
@@ -475,6 +479,7 @@ fn start(id: &str, kind: ToolKind, title: &str, at: u64, body: Vec<ToolBody>) ->
 /// Keep the original body unless the command reported its output on completion.
 fn finish(id: &str, at: u64, outcome: ToolOutcome, output: Option<&str>) -> Event {
     Event::ToolCallFinished {
+        exit_code: None,
         diff_totals: None,
         omitted_parts: 0,
         id: id.into(),
@@ -531,7 +536,12 @@ fn testing(frame: Frame, now: u64) -> Event {
     let mut events = vec![
         prompt("Testing, testing."),
         Event::TurnStarted { turn: 1, started_at_ms: first - 8_000 },
-        Event::ThoughtDelta { text: "The user is checking that the session can receive a prompt and return an answer. I’ll check the project instructions before replying.\nThere’s no change to make.".into() },
+        Event::ThoughtDelta {
+            item_id: format!("item-{}", crate::direct_agent::tests::next_revision()),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
+            text: "The user is checking that the session can receive a prompt and return an answer. I’ll check the project instructions before replying.\nThere’s no change to make.".into(),
+        },
         start("guide", ToolKind::Read, "AGENTS.md", first - 6_000, vec![]),
         finish("guide", first - 4_000, ToolOutcome::Completed, None),
         start("readme", ToolKind::Read, "README.md", first - 3_000, vec![]),
@@ -593,6 +603,9 @@ fn previous_exchange() -> Vec<Event> {
     vec![
         prompt("What does a missing quota mean?"),
         Event::AssistantTextDelta {
+            item_id: format!("item-{}", crate::direct_agent::tests::next_revision()),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             text: "It means unlimited. A quota of zero should block all uploads.".into(),
             observed_at_ms: None,
         },
@@ -952,7 +965,12 @@ fn quota(frame: Frame, now: u64) -> Event {
     turn.as_mut().unwrap().started_at_ms = at(4);
     let mut pending = vec![];
     if second >= 8 {
-        events.push(Event::ThoughtDelta {text: "I’ll check how the upload limit is applied.\nZero and a missing value might be treated alike.".into()});
+        events.push(Event::ThoughtDelta {
+            item_id: format!("item-{}", crate::direct_agent::tests::next_revision()),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
+            text: "I’ll check how the upload limit is applied.\nZero and a missing value might be treated alike.".into(),
+        });
     }
     if second >= 19 {
         events.extend([

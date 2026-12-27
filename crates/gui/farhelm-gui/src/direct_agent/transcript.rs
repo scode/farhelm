@@ -5,8 +5,8 @@
 //! (`farhelm_proto::direct_agent`), so one [`Transcript::apply`] takes both: a snapshot rebuilds the model from nothing
 //! (every attach, a reconnect's too, starts over from the supervisor's own record), and every other event adds to it.
 //! The view keeps the model across reattaches only for what is the user's rather than the session's: the manual fold
-//! state ([`Transcript::toggle`]), keyed so that it survives the rebuild. A choice about a thought is dropped there when
-//! its key may name another thought afterwards ([`FoldKey::renumbered`]).
+//! state ([`Transcript::toggle`]), keyed by the supervisor's item IDs even across a cut.
+
 //!
 //! ## Rows
 //!
@@ -62,8 +62,8 @@
 //!
 //! The outer row is quiet, so a drawer inside it starts closed unless it holds what the user would look for there: a
 //! failure, a cancelled command, or a call they refused, whatever the agent goes on to report for that
-//! ([`Transcript::refuse`]). The stream carries no exit status, so a completed command's row says `exit unknown`
-//! instead of passing for success (R-F20D9).
+//! ([`Transcript::refuse`]). When completion carries no code, a command says `exit unknown` (R-F20D9).
+
 //!
 //! Opening work is how the user reads it, so the model also remembers which work that is ([`Transcript::inspecting`]).
 //! The view stops following new output for as long.
@@ -73,9 +73,9 @@
 //! When the host refuses an input, only the viewer that sent it is told, at any point of the stream, so also in the
 //! middle of a word the agent is writing (R-HCKBW). The refusal is an item like any other notice
 //! ([`NoticeKind::InputRefused`]), but the host doesn't keep it and the next snapshot comes without it (R-6A50T). What
-//! the agent writes therefore goes on in the newest item that isn't a refusal ([`Transcript::newest`]), and nothing
-//! that asks what follows a reply counts one ([`Transcript::after`]). Otherwise the rest of a code block would read as
-//! prose until the next reattach, and a thought would leave a number behind that the replay gives to another one.
+//! the agent writes keeps its ID across a refusal. Nothing that asks what follows a reply counts one
+//! ([`Transcript::after`]), or the rest of a code block could read as prose until the next reattach.
+
 //!
 //! ## The phase, runs and startup output
 //!
@@ -99,7 +99,7 @@
 //!
 //! ## Bounds and the view's cache
 //!
-//! A live attachment only ever adds to the model, and the supervisor's own transcript bound (`TRANSCRIPT_EVENTS` and
+//! A live attachment can keep adding to the model, and the supervisor's own transcript bound (`TRANSCRIPT_EVENTS` and
 //! `TRANSCRIPT_BYTES` in the supervisor's `direct_agent::transcript`) limits only what a snapshot carries. So the model
 //! holds itself to the same two budgets ([`MAX_ITEMS`], [`MAX_ITEM_BYTES`]): past either, it drops its oldest items
 //! until it is back under three quarters of both ([`TRIM_ITEMS`], [`TRIM_BYTES`]), saying so above the first row as a
@@ -133,23 +133,24 @@
 //!
 //! The view marks each draw with the rows each item contributed. A trim deletes those entries in lockstep with the
 //! items, leaving the old row numbers intact. That lets the next draw find a surviving row even if a tool finished,
-//! the user expanded a drawer and startup notices disappeared in between. Only a snapshot replaces the items.
+//! the user expanded a drawer and startup notices disappeared in between. A withdrawal removes a slot the same way. Replay matches surviving text slots by ID.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
 use farhelm_grid_model::within_link_limit;
+#[cfg(test)]
 use farhelm_proto::FailedRun;
 use farhelm_proto::direct_agent::{
     ActiveTurn, After, AnsweredField, CUT_DIFF_TEXT, DIRECT_AGENT_MAX_UNDELIVERED,
     DIRECT_AGENT_MAX_UNDELIVERED_BYTES, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot,
-    NoticeKind, PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus,
-    PromptRecording, QuestionFieldKind, QuestionOption, QuestionOutcome, QuestionRequest,
-    QuestionValue, QueuedPrompt, RESTART_SEPARATOR, SessionMeta, StopReason, ToolBody,
-    ToolDiffTotals, ToolKind, ToolLocation, ToolOutcome, Undelivered, diff_common_lines,
-    diff_line_counts, undelivered_bytes,
+    NoticeKind, PatchKind, PatchStatus, PermissionOptionKind, PermissionOutcome, PermissionRequest,
+    PlanEntry, PlanStatus, PromptRecording, QuestionFieldKind, QuestionOption, QuestionOutcome,
+    QuestionRequest, QuestionValue, QueuedPrompt, RESTART_SEPARATOR, SessionMeta, StopReason,
+    ToolBody, ToolDiffTotals, ToolKind, ToolLocation, ToolOutcome, Undelivered, diff_common_lines,
+    diff_line_counts, patch_line_counts, undelivered_bytes,
 };
 
 use super::pan::TableId;
@@ -191,15 +192,7 @@ pub(crate) const KEPT_STARTUP_ITEMS: usize = 64;
 /// The most text of the notices [`KEPT_STARTUP_ITEMS`] counts, in bytes: the supervisor's `PINNED_NOTICE_BYTES`.
 pub(crate) const KEPT_STARTUP_BYTES: usize = 128 * 1024;
 
-/// What a drawer is, across rebuilds: a tool call by its stream ID, which names one call and is never given to another
-/// (R-5B6V2), a recording by its host path, a thought by its turn and its place among that turn's thoughts
-/// (thoughts have no ID of their own).
-///
-/// A turn is named by its number and its `TurnStarted`'s start time ([`TurnKey`]): a Restart's new run numbers its
-/// turns from 1 again, and once the earlier run and the separator age out of a snapshot, nothing else tells the two
-/// runs' turn 1 apart (R-W4Y0S). A thought whose turn the model never saw start (a snapshot cut before its
-/// `TurnStarted`) has no turn (`None`), so its ordinal can never take the place of a real turn's thought and move a fold
-/// the user made there.
+/// Tool calls and thoughts have stable IDs across cuts and restarts (R-5B6V2). A recording has its path.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum FoldKey {
     Tool(String),
@@ -214,10 +207,8 @@ pub(crate) enum FoldKey {
     WorkGroup(u64),
     /// Full body vs. preview, independent of the drawer being open.
     Full(Box<FoldKey>),
-    Thought {
-        turn: Option<TurnKey>,
-        ordinal: usize,
-    },
+    Thought(String),
+
     /// A settled form, by its ID and when it was settled. After lost output the ID alone can come back for another form
     /// (R-FW5K0).
     Question {
@@ -226,34 +217,7 @@ pub(crate) enum FoldKey {
     },
 }
 
-impl FoldKey {
-    /// Whether this key is about a thought that a rebuild may have numbered anew, so that the key now names another
-    /// thought or none. A choice kept under it would open a thought the user never opened (R-W4Y0S).
-    ///
-    /// A thought has only its place among its turn's thoughts, counted from the start of the turn. `turnless_kept` is how
-    /// many thoughts outside any turn have kept their places, none if the places may have moved. `cut` names the turns
-    /// whose thoughts were or will be counted from a cut instead. The choice to show a thought's full body goes with the
-    /// thought's own.
-    fn renumbered(&self, turnless_kept: usize, cut: &[Option<TurnKey>]) -> bool {
-        match self {
-            FoldKey::Full(inner) => inner.renumbered(turnless_kept, cut),
-            FoldKey::Thought {
-                turn: None,
-                ordinal,
-            } => *ordinal >= turnless_kept,
-            FoldKey::Thought { turn, .. } => cut.contains(turn),
-            FoldKey::Tool(_)
-            | FoldKey::Recording(_)
-            | FoldKey::Line(_)
-            | FoldKey::Group(_)
-            | FoldKey::WorkGroup(_)
-            | FoldKey::Question { .. } => false,
-        }
-    }
-}
-
-/// A turn as a thought's [`FoldKey`] names it: its number and the start time its `TurnStarted` carried, which together
-/// stay the same across runs and rebuilds where the number alone repeats.
+/// A run can reuse a turn number. Include the supervisor's start time when matching a prompt to its turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TurnKey {
     pub(crate) turn: u64,
@@ -282,6 +246,8 @@ pub(crate) struct ToolCall {
     diff_totals: Option<ToolDiffTotals>,
     omitted_parts: u32,
     pub(crate) outcome: Option<ToolOutcome>,
+    /// Only an observed exit code can distinguish exit zero from an unknown result.
+    exit_code: Option<i32>,
     /// Only the newest drawer for a running call owns its start. A repeated report moves it there.
     started_at_ms: Option<u64>,
     /// The first finish settles the duration, including when either endpoint was missing.
@@ -362,12 +328,12 @@ pub(crate) enum Item {
         /// Replayed history and rows from older checkpoints can lack an ID.
         prompt_id: Option<String>,
     },
-    /// The agent's visible reply, consecutive deltas joined.
+    /// One reply, including updates that arrived after another item started.
     Reply {
         text: String,
         observed_at_ms: Option<u64>,
     },
-    /// The agent's reasoning, consecutive deltas joined; `key` keeps its fold state.
+    /// One thought. Its fold key survives an edit to its contents.
     Thought { key: FoldKey, text: String },
     /// A tool call.
     Tool(ToolCall),
@@ -416,12 +382,18 @@ pub(crate) enum Item {
     },
 }
 
+/// Only a reply carries the observation time of the last chunk.
+enum TextKind {
+    Reply(Option<u64>),
+    Thought,
+}
+
 /// The direct-agent session as its events describe it.
 #[derive(Debug, Default)]
 pub(crate) struct Transcript {
     items: Vec<Item>,
-    /// One token per item, in insertion order. Tools with the same legacy ID share fold state but still
-    /// need distinct controls. A live trim leaves survivors' tokens intact. Replay allocates fresh ones.
+    /// One token per item. A replacement invalidates every old control and table in that item,
+    /// even if a new table happens to start on the same line. Trims leave surviving tokens alone.
     occurrences: Vec<u64>,
     next_occurrence: u64,
     /// What `items` hold, in bytes of text ([`item_bytes`]), against [`MAX_ITEM_BYTES`].
@@ -436,23 +408,16 @@ pub(crate) struct Transcript {
     event_number: u64,
     /// Calls last seen before this gap may have ended in the missing output.
     last_gap: u64,
-    /// A tool finish edits an earlier row in place, so a thought can be last on screen long after reasoning stopped.
-    thinking: bool,
-    /// The current run's last turn whose start was seen, running or finished: the turn a thought between turns belongs
-    /// to ([`Transcript::current_turn`]). A finish of another turn (one whose start an output gap lost) clears it, and so
-    /// does a Restart separator.
-    last_started: Option<ActiveTurn>,
-    /// The run the last snapshot showed, `None` before the first. Another run can have loaded another conversation, whose
-    /// thoughts outside any turn have the same numbers (R-W4Y0S).
-    run: Option<FailedRun>,
-    /// The turn that was running in the last snapshot, if that snapshot didn't hold its `TurnStarted`. Its thoughts since
-    /// then are numbered from the cut and not from its start. The next snapshot can reach further back and number them
-    /// otherwise, so this stays until then, also once the turn is over. A start that only the model's own trim dropped
-    /// isn't meant: the count goes on past that ([`Transcript::prune_thought_counts`]).
-    startless: Option<TurnKey>,
-    /// How many thoughts each turn has had, for their fold keys (`None`: thoughts outside any turn seen). A trim
-    /// forgets the turns it took away ([`Transcript::prune_thought_counts`]).
-    thoughts: HashMap<Option<TurnKey>, usize>,
+    /// The slot of the most recent reasoning activity. A later chunk can continue an earlier
+    /// thought, and a tool finish can end reasoning without adding a row.
+    thinking: Option<usize>,
+    /// Each retained reply or thought owns a slot and its greatest accepted revision.
+    /// Work can interleave, so even the next append can belong to a much earlier slot.
+    text_slots: HashMap<String, (usize, u64)>,
+    /// A withdrawn item has no slot. Remember its last revision without keeping its text,
+    /// for at most one transcript's worth of withdrawals in this attachment.
+    withdrawn: VecDeque<(String, u64)>,
+
     /// Permission requests still waiting, oldest first, each whole as it arrived: the one copy of its action the ask
     /// bar draws and answers from (R-N40W8, R-2G0T3). They are not items, so no trim ([`MAX_ITEMS`],
     /// [`MAX_ITEM_BYTES`]) reaches them, however much output follows while one waits; each leaves only when the
@@ -525,7 +490,7 @@ pub(super) struct SinceDraw(Rc<Vec<ItemRows>>);
 
 /// A member can keep its own drawer when the group disappears, or keep the group when the drawer disappears.
 /// Track these separately so neither can take the other's place as a scroll anchor.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct ItemRows {
     /// The work group's heading. It is on every member, those hidden under it included.
     outer_heading: Option<usize>,
@@ -645,23 +610,12 @@ impl SlotFolds {
             .collect();
     }
 
-    /// Every occurrence of each item that can be matched again after a replay, oldest first, with its choice. A thought
-    /// can't if the replay may give its number to another one: the thoughts of `startless`
-    /// ([`Transcript::startless`]) never can, and those outside any turn only with `same_beginning`.
-    fn by_identity(
-        &self,
-        items: &[Item],
-        startless: Option<TurnKey>,
-        same_beginning: bool,
-    ) -> HashMap<FoldKey, Vec<Option<bool>>> {
-        // A thought that the replay turns out not to hold needs no check here: nothing will match its key.
-        let turnless_kept = if same_beginning { usize::MAX } else { 0 };
+    /// Keep each occurrence separately for old tool IDs that can repeat.
+    fn by_identity(&self, items: &[Item]) -> HashMap<FoldKey, Vec<Option<bool>>> {
         let mut choices = HashMap::<FoldKey, Vec<Option<bool>>>::new();
         if !self.0.is_empty() {
             for (index, item) in items.iter().enumerate() {
-                if let Some(key) =
-                    identity(item).filter(|key| !key.renumbered(turnless_kept, &[startless]))
-                {
+                if let Some(key) = identity(item) {
                     choices
                         .entry(key)
                         .or_default()
@@ -692,15 +646,12 @@ impl SlotFolds {
     }
 }
 
-/// What names a thought or a call to the next replay as well as to this one. A thought's number can move between the
-/// two, which [`FoldKey::renumbered`] judges and this doesn't.
+/// The identity under which a work member carries its choices through a replay.
 fn identity(item: &Item) -> Option<FoldKey> {
     match item {
         Item::Tool(call) => Some(FoldKey::Tool(call.id.clone())),
-        Item::Thought {
-            key: key @ FoldKey::Thought { .. },
-            ..
-        } => Some(key.clone()),
+        Item::Thought { key, .. } => Some(key.clone()),
+
         _ => None,
     }
 }
@@ -876,28 +827,14 @@ impl Transcript {
         self.trim();
     }
 
-    /// Start over from `snapshot`, keeping only the user's fold choices, less those about thoughts that may have other
-    /// numbers now ([`FoldKey::renumbered`]).
+    /// Replace all session state. Carry fold choices and row anchors by identity, never by slot.
     fn rebuild(&mut self, snapshot: DirectAgentSnapshot) {
-        let startless = self.startless;
-        // A thought outside any turn is numbered from the first event there is. That is the same thought again only if
-        // nothing was cut away on either side and it is still the same conversation: another run can have loaded another
-        // one, and so can this run if it was still starting, since a load's replay replaces the transcript (R-ZE9PQ).
-        let same_beginning = !self.earlier_omitted
-            && !snapshot.earlier_omitted
-            && self.phase != Some(DirectAgentPhase::Starting)
-            && self
-                .run
-                .is_some_and(|run| run.check(Some(snapshot.run)).is_ok());
-        let choices = self
-            .groups
-            .by_identity(&self.items, startless, same_beginning);
-        let work_choices = self
-            .work_folds
-            .by_identity(&self.items, startless, same_beginning);
-        let inspected = self
-            .inspected
-            .by_identity(&self.items, startless, same_beginning);
+        let choices = self.groups.by_identity(&self.items);
+        let work_choices = self.work_folds.by_identity(&self.items);
+        let inspected = self.inspected.by_identity(&self.items);
+        let old_slots = std::mem::take(&mut self.text_slots);
+        let old_draw = std::mem::take(&mut self.since_draw);
+
         *self = Transcript {
             folds: std::mem::take(&mut self.folds),
             tool_folds: std::mem::take(&mut self.tool_folds),
@@ -912,52 +849,46 @@ impl Transcript {
             // The snapshot's phase is the authority on every attach: a change made while this view was away reached
             // only the viewers attached then (R-6A50T).
             phase: Some(snapshot.phase),
-            run: Some(snapshot.run),
             ..Transcript::default()
         };
         // Replayed in order; the snapshot's own state (the turn, the plan, the metadata, the pending asks, the held
         // prompts) wins over whatever the replay left, since the replay may be cut at its front and a Restart carried by
-        // an earlier supervisor still holds the earlier run's plan and metadata updates (a current one drops them). The
-        // running turn is not seeded before the replay: a thought the cut parted from its `TurnStarted` belongs to no turn seen (FoldKey).
+        // an earlier supervisor still holds the earlier run's plan and metadata updates (a current one drops them).
+
         // A finish during replay is already reflected in the old fold count. Applying its delta again on every
         // reattach would make the pill count history as new output.
         for event in snapshot.transcript {
             self.add(event);
         }
         self.replaying = false;
-        // The running turn counts its next thought from the start again if the replay didn't show that turn starting.
-        self.startless = snapshot
-            .turn
-            .map(TurnKey::from)
-            .filter(|turn| self.last_started.map(TurnKey::from) != Some(*turn));
-        let cut = [startless, self.startless];
-        // A `/clear` replaces the conversation too, in a run that goes on and is ready the whole time (R-BWGME), so
-        // `same_beginning` can't tell. But the thoughts it took aren't in the replay. A choice left over for one of them
-        // would open a thought of the new conversation.
-        let turnless_kept = if same_beginning {
-            self.thoughts.get(&None).copied().unwrap_or_default()
-        } else {
-            0
-        };
-        self.folds
-            .retain(|key, _| !key.renumbered(turnless_kept, &cut));
-        // The outer choices first: they decide where an exploration group can reach.
-        self.work_folds = SlotFolds::rematched(work_choices, &self.items);
-        self.work_folds
-            .inherit(0..self.items.len(), |index| is_work_at(&self.items, index));
-        self.inspected = SlotFolds::rematched(inspected, &self.items);
-        // The members that couldn't be matched, or that came while this viewer was away, are being read as well. Its
-        // neighbors aren't: one with the opposite choice is a group of its own.
-        let read: Vec<_> = self
-            .pieces(0..self.items.len())
-            .map(|(piece, _)| piece)
-            .filter(|piece| self.inspected.touches(piece))
-            .collect();
-        for piece in read {
-            self.inspected.set(piece, true);
+        // A cleared conversation can leave no trace of a thought. Its ID won't be
+        // reused, so there is no reason to keep its drawer or full-body choice.
+        self.folds.retain(|key, _| {
+            let owner = match key {
+                FoldKey::Full(inner) => inner.as_ref(),
+                other => other,
+            };
+            !matches!(owner, FoldKey::Thought(id) if !self.text_slots.contains_key(id))
+        });
+        // A cut can drop any prefix. Keep the old coordinates of surviving items for the next
+        // frame, leaving unmatched slots empty so they can't take over the reader's place.
+        if !old_draw.0.is_empty() && !old_slots.is_empty() {
+            let mut matched = vec![ItemRows::default(); self.items.len()];
+            for (id, &(index, _)) in &self.text_slots {
+                if let Some(rows) = old_slots
+                    .get(id)
+                    .and_then(|&(slot, _)| old_draw.0.get(slot))
+                {
+                    matched[index] = rows.clone();
+                }
+            }
+            self.since_draw = SinceDraw(Rc::new(matched));
         }
+        self.work_folds = SlotFolds::rematched(work_choices, &self.items);
+        self.inspected = SlotFolds::rematched(inspected, &self.items);
         self.groups = SlotFolds::rematched(choices, &self.items);
-        self.inherit_groups(0..self.items.len());
+        self.regroup();
+
         self.plan = snapshot.plan;
         self.meta = snapshot.meta;
         self.held = snapshot.queued_prompts;
@@ -1011,20 +942,14 @@ impl Transcript {
         // with the last of its members, however far down that is. This costs about what two layouts do, which the
         // slack between the bounds and what a trim leaves keeps rare. Neither side counts the marker as output.
         let before = self.output_len();
-        remove_slots(Rc::make_mut(&mut self.since_draw.0), &doomed);
-        remove_slots(&mut self.items, &doomed);
-        remove_slots(&mut self.occurrences, &doomed);
-        self.run_start -= doomed.partition_point(|&at| at < self.run_start);
-        self.groups.trim(&doomed);
-        self.work_folds.trim(&doomed);
-        self.inspected.trim(&doomed);
+        self.remove_items(&doomed);
+
         let after = self.output_len();
         self.trimmed_rows = self
             .trimmed_rows
             .saturating_add_signed(row_delta(after, before));
         self.bytes = bytes;
         self.earlier_omitted = true;
-        self.prune_thought_counts();
         self.prune_refusals();
     }
 
@@ -1047,29 +972,163 @@ impl Transcript {
         self.refused.retain(|id| held.contains(id.as_str()));
     }
 
-    /// Forget the thought counts of turns the trim took away, so the counts stay as bounded as the items (R-9AFFA):
-    /// one entry per turn with thoughts would otherwise outlive its turn's items for as long as the attachment lasts.
-    ///
-    /// A count is only ever read to number the next thought of its turn, and only the current turn (or no turn) takes
-    /// new thoughts, so those two counts stay whatever was trimmed: a current turn whose earlier thoughts were trimmed
-    /// still numbers its next thought after them, and a thought outside any turn never takes an ordinal an earlier one
-    /// had, whose fold choice the user may have made and `folds` still holds. The counts of turns whose thoughts are
-    /// still items stay too.
-    fn prune_thought_counts(&mut self) {
-        let current = self.current_turn();
-        let shown: HashSet<Option<TurnKey>> = self
-            .items
-            .iter()
-            .filter_map(|item| match item {
-                Item::Thought {
-                    key: FoldKey::Thought { turn, .. },
-                    ..
-                } => Some(*turn),
-                _ => None,
-            })
+    /// Both a trim and a withdrawal shift every later slot, including the previous frame's
+    /// anchors. A withdrawal can also remove the boundary between two groups.
+    fn remove_items(&mut self, doomed: &[usize]) {
+        remove_slots(Rc::make_mut(&mut self.since_draw.0), doomed);
+        remove_slots(&mut self.items, doomed);
+        remove_slots(&mut self.occurrences, doomed);
+        self.run_start -= doomed.partition_point(|&at| at < self.run_start);
+        self.thinking = self
+            .thinking
+            .and_then(|slot| doomed.binary_search(&slot).err().map(|shift| slot - shift));
+        self.groups.trim(doomed);
+        self.work_folds.trim(doomed);
+        self.inspected.trim(doomed);
+        self.text_slots
+            .retain(|_, (slot, _)| match doomed.binary_search(slot) {
+                Ok(_) => false,
+                Err(shift) => {
+                    *slot -= shift;
+                    true
+                }
+            });
+    }
+
+    /// Restore the choices on stretches that gained a neighbor or lost a boundary.
+    /// The outer choices decide where an exploration group can reach.
+    fn regroup(&mut self) {
+        self.work_folds
+            .inherit(0..self.items.len(), |index| is_work_at(&self.items, index));
+        // The members that couldn't be matched, or that came while this viewer was away, are being read as well. Its
+        // neighbors aren't: one with the opposite choice is a group of its own.
+        let read: Vec<_> = self
+            .pieces(0..self.items.len())
+            .map(|(piece, _)| piece)
+            .filter(|piece| self.inspected.touches(piece))
             .collect();
-        self.thoughts
-            .retain(|turn, _| turn.is_none() || *turn == current || shown.contains(turn));
+        for piece in read {
+            self.inspected.set(piece, true);
+        }
+        self.inherit_groups(0..self.items.len());
+    }
+
+    /// Replace, append or withdraw one stream item without changing its place among later items.
+    /// The first event in a cut snapshot can already be at a later revision. Replays never count
+    /// history as new output. A live correction changes the row count like a fold does.
+    fn amend(&mut self, id: String, revision: u64, replace: bool, text: String, kind: TextKind) {
+        let known = self.text_slots.get(&id).copied();
+        if let Some((slot, seen)) = known
+            && (revision <= seen
+                || matches!(self.items[slot], Item::Thought { .. })
+                    != matches!(kind, TextKind::Thought))
+        {
+            return;
+        }
+        // The wire orders revisions. A duplicate withdrawal or a stale append must
+        // not recreate a slot after the original text has gone.
+        if known.is_none()
+            && let Some(index) = self.withdrawn.iter().position(|(key, _)| key == &id)
+        {
+            if self.withdrawn[index].1 >= revision {
+                return;
+            }
+            self.withdrawn.remove(index);
+        }
+        let withdraw = replace && text.is_empty();
+        if withdraw {
+            if self.withdrawn.len() == MAX_ITEMS {
+                self.withdrawn.pop_front();
+            }
+            self.withdrawn.push_back((id.clone(), revision));
+        }
+        self.thinking = (matches!(kind, TextKind::Thought) && !withdraw)
+            .then_some(known.map_or(self.items.len(), |(slot, _)| slot));
+        let Some((slot, _)) = known else {
+            if !withdraw {
+                self.text_slots
+                    .insert(id.clone(), (self.items.len(), revision));
+                self.push(match kind {
+                    TextKind::Reply(observed_at_ms) => Item::Reply {
+                        text,
+                        observed_at_ms,
+                    },
+                    TextKind::Thought => Item::Thought {
+                        key: FoldKey::Thought(id),
+                        text,
+                    },
+                });
+            }
+            return;
+        };
+        // Removing a boundary can change grouping and even leave a turn empty.
+        // A nonempty edit can affect only its own item.
+        let measure = |t: &Self| {
+            if withdraw {
+                t.counted_rows()
+            } else {
+                t.text_rows(slot)
+            }
+        };
+        let before = (!self.replaying && replace).then(|| measure(self));
+        if withdraw {
+            self.bytes -= item_bytes(&self.items[slot]);
+            if let Item::Thought { key, .. } = &self.items[slot] {
+                self.folds.remove(key);
+                self.folds.remove(&FoldKey::Full(Box::new(key.clone())));
+            }
+            self.remove_items(&[slot]);
+            if !self.replaying {
+                self.regroup();
+            }
+        } else {
+            self.text_slots.insert(id, (slot, revision));
+            let body = match (&mut self.items[slot], kind) {
+                (
+                    Item::Reply {
+                        text,
+                        observed_at_ms,
+                    },
+                    TextKind::Reply(at),
+                ) => {
+                    // An undated tail makes the age of the whole block unknown.
+                    *observed_at_ms = at;
+                    text
+                }
+                (Item::Thought { text, .. }, TextKind::Thought) => text,
+                _ => unreachable!("text slot changed kind"),
+            };
+            self.bytes += text.len();
+            if replace {
+                self.bytes -= body.len();
+                *body = text;
+            } else {
+                body.push_str(&text);
+            }
+            // Interleaved output can resume a table whose measurements had already
+            // settled. The ordinary growing tail keeps its adaptive sizing history.
+            if replace
+                || (matches!(self.items[slot], Item::Reply { .. }) && self.after(slot).is_some())
+            {
+                self.occurrences[slot] = self.next_occurrence;
+                self.next_occurrence += 1;
+            }
+        }
+        if let Some(before) = before {
+            self.fold_rows += row_delta(before, measure(self));
+        }
+    }
+
+    /// A closed work group stays one row whatever the thought inside it says. A reply
+    /// may have a pending delimiter that counts only once it settles as prose.
+    fn text_rows(&self, index: usize) -> usize {
+        if matches!(self.items[index], Item::Thought { .. }) {
+            return self.projected_len(index..index + 1);
+        }
+        let mut rows = Vec::new();
+        let mut tables = Tables::default();
+        self.laid_out(index, false, &mut rows, &mut tables);
+        rows.len() - usize::from(tables.pending)
     }
 
     /// The indices of the items a trim keeps however old: while startup output shows, the current run's
@@ -1109,8 +1168,7 @@ impl Transcript {
         self.next_occurrence += 1;
     }
 
-    /// The newest item apart from any refusals below it. What the agent goes on writing belongs there (see "A refusal of
-    /// what this viewer sent" in the module docs).
+    /// The item a trim protects when a local refusal follows it. Local refusals never settle a reply.
     fn newest(&self) -> Option<usize> {
         self.items.iter().rposition(|item| !is_refusal(item))
     }
@@ -1157,8 +1215,9 @@ impl Transcript {
         // A launch turn can start reasoning before the transition to ready. Neither that transition nor a plan
         // refresh or ordinary notice says anything about the agent's current work. Classify new events here too.
         self.thinking = match &event {
-            DirectAgentOutput::ThoughtDelta { .. } => true,
-            DirectAgentOutput::PhaseChanged { .. }
+            DirectAgentOutput::ThoughtDelta { .. }
+            | DirectAgentOutput::AssistantTextDelta { .. }
+            | DirectAgentOutput::PhaseChanged { .. }
             | DirectAgentOutput::PendingChanged { .. }
             | DirectAgentOutput::QueueUpdated { .. }
             | DirectAgentOutput::Prompts { .. }
@@ -1168,11 +1227,10 @@ impl Transcript {
             | DirectAgentOutput::QuestionResponseRefused { .. }
             | DirectAgentOutput::SessionMetaUpdated(_)
             | DirectAgentOutput::PlanUpdated { .. } => self.thinking,
-            DirectAgentOutput::Notice { .. } => self.thinking && !separator && !lost,
-            DirectAgentOutput::TurnUncertain { .. } => false,
-            DirectAgentOutput::Snapshot(_)
+            DirectAgentOutput::Notice { .. } => self.thinking.filter(|_| !separator && !lost),
+            DirectAgentOutput::TurnUncertain { .. }
+            | DirectAgentOutput::Snapshot(_)
             | DirectAgentOutput::UserPrompt { .. }
-            | DirectAgentOutput::AssistantTextDelta { .. }
             | DirectAgentOutput::ToolCallStarted { .. }
             | DirectAgentOutput::ToolCallUpdated { .. }
             | DirectAgentOutput::ToolCallFinished { .. }
@@ -1183,7 +1241,7 @@ impl Transcript {
             | DirectAgentOutput::TurnStarted { .. }
             | DirectAgentOutput::TurnFinished { .. }
             | DirectAgentOutput::OutputGap { .. }
-            | DirectAgentOutput::Exited { .. } => false,
+            | DirectAgentOutput::Exited { .. } => None,
         };
         match event {
             DirectAgentOutput::Snapshot(_)
@@ -1227,41 +1285,25 @@ impl Transcript {
                 });
             }
             DirectAgentOutput::AssistantTextDelta {
+                item_id,
+                revision,
+                replace,
                 text,
                 observed_at_ms,
-            } => match self.newest().map(|index| &mut self.items[index]) {
-                Some(Item::Reply {
-                    text: reply,
-                    observed_at_ms: last,
-                }) => {
-                    // An undated tail makes the age of the whole block unknown, even after dated text.
-                    *last = observed_at_ms;
-                    reply.push_str(&text);
-                    self.bytes += text.len();
-                }
-                _ => self.push(Item::Reply {
-                    text,
-                    observed_at_ms,
-                }),
-            },
-            DirectAgentOutput::ThoughtDelta { text } => {
-                match self.newest().map(|index| &mut self.items[index]) {
-                    Some(Item::Thought { text: thought, .. }) => {
-                        thought.push_str(&text);
-                        self.bytes += text.len();
-                    }
-                    _ => {
-                        let turn = self.current_turn();
-                        let ordinal = self.thoughts.entry(turn).or_default();
-                        let key = FoldKey::Thought {
-                            turn,
-                            ordinal: *ordinal,
-                        };
-                        *ordinal += 1;
-                        self.push(Item::Thought { key, text });
-                    }
-                }
-            }
+            } => self.amend(
+                item_id,
+                revision,
+                replace,
+                text,
+                TextKind::Reply(observed_at_ms),
+            ),
+            DirectAgentOutput::ThoughtDelta {
+                item_id,
+                revision,
+                replace,
+                text,
+            } => self.amend(item_id, revision, replace, text, TextKind::Thought),
+
             DirectAgentOutput::ToolCallStarted {
                 id,
                 kind,
@@ -1297,6 +1339,7 @@ impl Transcript {
                     started_at_ms: start,
                     elapsed: None,
                     outcome: None,
+                    exit_code: None,
                     reported: self.event_number,
                 }));
             }
@@ -1327,6 +1370,7 @@ impl Transcript {
             DirectAgentOutput::ToolCallFinished {
                 id,
                 outcome,
+                exit_code,
                 body,
                 finished_at_ms,
                 diff_totals,
@@ -1336,7 +1380,17 @@ impl Transcript {
                 if call.outcome.is_none() {
                     call.elapsed = duration(call.started_at_ms.take(), finished_at_ms);
                 }
-                call.outcome = Some(outcome);
+                call.exit_code = exit_code;
+                // A transport completion can still describe a failed command. Use that failure
+                // everywhere, including the work count and the drawer's initial fold.
+                call.outcome = Some(
+                    if outcome == ToolOutcome::Completed && exit_code.is_some_and(|code| code != 0)
+                    {
+                        ToolOutcome::Failed
+                    } else {
+                        outcome
+                    },
+                );
                 if let Some(body) = body {
                     call.body = body;
                     call.diff_totals = diff_totals;
@@ -1411,7 +1465,7 @@ impl Transcript {
                     started_at_ms,
                     uncertain: false,
                 });
-                self.last_started = self.turn;
+
                 self.push(Item::TurnStarted { turn });
             }
             DirectAgentOutput::TurnUncertain { turn } => {
@@ -1435,13 +1489,7 @@ impl Transcript {
                     .filter(|_| !uncertain && stop_reason != StopReason::Superseded)
                     .map(|active| active.started_at_ms);
                 let elapsed = duration(start, finished_at_ms);
-                // A thought after it belongs to no turn seen, not to an older one whose start was.
-                if self
-                    .last_started
-                    .is_some_and(|started| started.turn != turn)
-                {
-                    self.last_started = None;
-                }
+
                 self.push(Item::TurnFinished {
                     turn,
                     stop_reason,
@@ -1470,7 +1518,7 @@ impl Transcript {
                     self.run_start = self.items.len();
                     self.exited = false;
                     self.turn = None;
-                    self.last_started = None;
+
                     self.asks.clear();
                     self.seen_asks.clear();
                     self.questions.clear();
@@ -1561,12 +1609,6 @@ impl Transcript {
                 call.started_at_ms = None;
             }
         }
-    }
-
-    /// The turn a thought belongs to: the running one, else the last one whose start was seen, else none (see
-    /// [`FoldKey`]).
-    fn current_turn(&self) -> Option<TurnKey> {
-        self.turn.or(self.last_started).map(TurnKey::from)
     }
 
     /// A repeated start moves subsequent reports to the newest drawer. A cut can leave no drawer at all.
@@ -1774,7 +1816,7 @@ impl Transcript {
                 call,
                 more: count - 1,
             },
-            None if self.thinking => Operation::Thinking,
+            None if self.thinking.is_some() => Operation::Thinking,
             None => Operation::Working,
         }
     }
@@ -2020,7 +2062,7 @@ impl Transcript {
     /// choice can divide. A click whose heading's first member left is discarded, as for an exploration group
     /// ([`Transcript::group`]).
     fn work_group(&self, first: u64) -> Option<(Range<usize>, Range<usize>)> {
-        let index = self.occurrences.binary_search(&first).ok()?;
+        let index = self.occurrences.iter().position(|&token| token == first)?;
         let stretch = self.work_stretch(index);
         let (group, _) = self
             .pieces(stretch.clone())
@@ -2090,7 +2132,7 @@ impl Transcript {
     /// The member may have moved since the click. If it left, even a unique remaining match by
     /// stream ID could be a different occurrence, so discard the click.
     fn group(&self, first: u64) -> Option<Range<usize>> {
-        let index = self.occurrences.binary_search(&first).ok()?;
+        let index = self.occurrences.iter().position(|&token| token == first)?;
         let (mut remaining, _) = self
             .pieces(self.affected_run(index))
             .find(|(piece, _)| piece.contains(&index))?;
@@ -2617,6 +2659,9 @@ impl Transcript {
                             ToolBody::Diff {
                                 truncated: true,
                                 ..
+                            } | ToolBody::Patch {
+                                truncated: true,
+                                ..
                             }
                         ) {
                             body.push(BodyLine::Note(
@@ -2750,8 +2795,8 @@ fn row_delta(before: usize, after: usize) -> isize {
 /// opens the work wants the outline first, and next to that only what went wrong. The activity line already says what
 /// runs.
 ///
-/// A completed command starts folded, which is not a claim that it succeeded: the stream has no exit status, and the
-/// row says so ([`tool_stat`]). Never look for one in the title or the output (R-K9N6P). A cancelled command can have
+/// A completed command with no reported code says `exit unknown` ([`tool_stat`]). A nonzero exit counts as
+/// failure. Never infer a status from the title or the output (R-K9N6P). A cancelled command can have
 /// done half its work, so it starts open. A cancelled read or edit has nothing more to show.
 fn default_open(call: &ToolCall) -> bool {
     call.refused
@@ -2784,7 +2829,7 @@ pub(super) struct RowStat {
     pub(super) counts: String,
     pub(super) cue: Option<&'static str>,
     pub(super) omitted_parts: u32,
-    pub(super) status: &'static str,
+    pub(super) status: String,
 }
 
 impl RowStat {
@@ -2795,7 +2840,7 @@ impl RowStat {
             self.counts.as_str(),
             self.cue.unwrap_or_default(),
             omitted.as_deref().unwrap_or_default(),
-            self.status,
+            self.status.as_str(),
         ]
         .into_iter()
         .filter(|s| !s.is_empty())
@@ -2837,6 +2882,20 @@ fn tool_stat(call: &ToolCall) -> RowStat {
                     total.removed += counts.removed;
                 }
             }
+            ToolBody::Patch {
+                kind,
+                patch,
+                truncated,
+                ..
+            } => {
+                cut |= *truncated;
+                if call.diff_totals.is_none() {
+                    let counts = patch_line_counts(kind, patch);
+                    let total = totals.get_or_insert_default();
+                    total.added += counts.added;
+                    total.removed += counts.removed;
+                }
+            }
             ToolBody::Text { .. } if i + 1 == call.body.len() && call.legacy_cut() => cut = true,
             ToolBody::Text { text: body } => text += layout_lines(body).len(),
         }
@@ -2864,7 +2923,13 @@ fn tool_stat(call: &ToolCall) -> RowStat {
             "partial"
         }),
         omitted_parts: call.omitted_parts,
-        status,
+        status: match (call.kind, call.exit_code) {
+            (ToolKind::Execute, Some(code)) if call.outcome == Some(ToolOutcome::Completed) => {
+                format!("exit {code}")
+            }
+            (ToolKind::Execute, Some(code)) => format!("{status} · exit {code}"),
+            _ => status.into(),
+        },
     }
 }
 
@@ -2911,6 +2976,8 @@ enum BodyLine {
     /// Farhelm's own words. They never participate in link detection.
     Note(String),
     Plain(String),
+    /// With a shortened patch a URL can cross the cut. Check these lines as excerpts.
+    Fragment(String),
     Removed(String, bool),
     Added(String, bool),
 }
@@ -2918,6 +2985,45 @@ enum BodyLine {
 /// The body lines of one tool body part: a diff's path and changed lines, or text output's lines.
 fn body_lines(part: &ToolBody, legacy: bool, out: &mut Vec<BodyLine>) {
     match part {
+        ToolBody::Patch {
+            path,
+            kind,
+            status,
+            patch,
+            truncated,
+        } => {
+            // Only the status and operation names come from Farhelm. Keep both paths and
+            // the unified patch itself on the host-text path, including any diff headers.
+            let state = match status {
+                PatchStatus::Proposed => "Proposed",
+                PatchStatus::Applied => "Applied",
+                PatchStatus::Failed => "Failed",
+            };
+            let action = match kind {
+                PatchKind::Add => "add file",
+                PatchKind::Delete => "delete file",
+                PatchKind::Update { move_path: Some(_) } => "move and update file",
+                PatchKind::Update { move_path: None } => "update file",
+            };
+            out.push(BodyLine::Note(format!("{state} · {action}")));
+            out.push(BodyLine::Plain(path.clone()));
+            if let PatchKind::Update {
+                move_path: Some(destination),
+            } = kind
+            {
+                out.push(BodyLine::Note("Destination".into()));
+                out.push(BodyLine::Plain(destination.clone()));
+            }
+            for line in diff_lines(patch) {
+                let shown = diff_line_shown(line);
+                out.push(match kind {
+                    PatchKind::Add => BodyLine::Added(shown, *truncated),
+                    PatchKind::Delete => BodyLine::Removed(shown, *truncated),
+                    PatchKind::Update { .. } if *truncated => BodyLine::Fragment(shown),
+                    PatchKind::Update { .. } => BodyLine::Plain(shown),
+                });
+            }
+        }
         ToolBody::Diff {
             path,
             old_text,
@@ -2987,6 +3093,10 @@ pub(crate) fn detail_rows(request: &PermissionRequest) -> Vec<Row> {
 fn body_row(line: BodyLine) -> Row {
     match line {
         BodyLine::Note(text) => Row::app(Mark::None, Tone::Dim, text).indented(),
+        BodyLine::Fragment(text) => Row {
+            excerpt: true,
+            ..Row::host(Mark::None, Tone::Dim, &text).indented()
+        },
         BodyLine::Plain(text) => Row::host(Mark::None, Tone::Dim, &text).indented(),
         BodyLine::Removed(text, excerpt) => Row {
             excerpt,
@@ -3181,6 +3291,18 @@ fn item_bytes(item: &Item) -> usize {
                             new_text,
                             ..
                         } => path.len() + old_text.as_ref().map_or(0, String::len) + new_text.len(),
+                        ToolBody::Patch {
+                            path, kind, patch, ..
+                        } => {
+                            path.len()
+                                + patch.len()
+                                + match kind {
+                                    PatchKind::Update {
+                                        move_path: Some(to),
+                                    } => to.len(),
+                                    _ => 0,
+                                }
+                        }
                         ToolBody::Text { text } => text.len(),
                     })
                     .sum::<usize>()
@@ -4218,15 +4340,6 @@ mod tests {
         assert_eq!(layout_lines("notes.md\r\n"), ["notes.md"]);
     }
 
-    /// Check drawer identity independently of which rows a collapsed group happens to show.
-    fn fold_key(item: &Item) -> Option<FoldKey> {
-        match item {
-            Item::Tool(call) => Some(FoldKey::Tool(call.id.clone())),
-            Item::Thought { key, .. } => Some(key.clone()),
-            _ => None,
-        }
-    }
-
     /// A list entry with its own ID even when two neighboring texts happen to match.
     fn lost_prompt(index: usize, text: String) -> Undelivered {
         Undelivered {
@@ -4306,9 +4419,22 @@ mod tests {
         }
     }
 
-    /// A piece of the agent's thinking, which starts a thought drawer or grows the open one.
+    /// Each call represents a distinct thought. Use thought_chunk when simulating streaming.
     fn thought(text: &str) -> DirectAgentOutput {
-        DirectAgentOutput::ThoughtDelta { text: text.into() }
+        thought_chunk(
+            &format!("t{}", crate::direct_agent::tests::next_revision()),
+            text,
+        )
+    }
+
+    /// Two chunks with the same ID belong together, even across notices.
+    fn thought_chunk(id: &str, text: &str) -> DirectAgentOutput {
+        DirectAgentOutput::ThoughtDelta {
+            item_id: id.into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
+            text: text.into(),
+        }
     }
 
     fn read_call(id: &str) -> DirectAgentOutput {
@@ -4328,6 +4454,7 @@ mod tests {
 
     fn finished(id: &str) -> DirectAgentOutput {
         DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
             diff_totals: None,
             omitted_parts: 0,
             finished_at_ms: None,
@@ -4425,6 +4552,9 @@ mod tests {
                 started_at_ms: 10,
             },
             DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 observed_at_ms: None,
                 text: "reply".into(),
             },
@@ -4443,7 +4573,10 @@ mod tests {
     /// text, and an undated chunk clears only its own block's age.
     #[test]
     fn a_reply_ages_from_its_latest_chunk_even_during_the_turn() {
-        let delta = |observed_at_ms| DirectAgentOutput::AssistantTextDelta {
+        let delta = |id: &str, observed_at_ms| DirectAgentOutput::AssistantTextDelta {
+            item_id: id.into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             text: "line\n".into(),
             observed_at_ms,
         };
@@ -4452,17 +4585,17 @@ mod tests {
             turn: 1,
             started_at_ms: 1,
         });
-        t.apply(delta(Some(5)));
+        t.apply(delta("reply1", Some(5)));
         assert_eq!(timings(&mut t), [Timing::Reply(5)]);
-        t.apply(delta(Some(9)));
+        t.apply(delta("reply1", Some(9)));
         assert_eq!(timings(&mut t), [Timing::Reply(9)]);
         t.apply(read_call("a"));
         assert_eq!(timings(&mut t), [Timing::Reply(9)]);
-        t.apply(delta(Some(14)));
-        t.apply(delta(None));
+        t.apply(delta("reply2", Some(14)));
+        t.apply(delta("reply2", None));
         assert_eq!(timings(&mut t), [Timing::Reply(9)]);
         t.apply(read_call("b"));
-        t.apply(delta(Some(22)));
+        t.apply(delta("reply3", Some(22)));
         assert_eq!(timings(&mut t), [Timing::Reply(9), Timing::Reply(22)]);
         t.apply(cancelled_turn(Some(30)));
         assert_eq!(
@@ -4558,6 +4691,7 @@ mod tests {
         };
         *started_at_ms = Some(100);
         let end = |ms| DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
             diff_totals: None,
             omitted_parts: 0,
             id: "x".into(),
@@ -4571,6 +4705,7 @@ mod tests {
         assert_eq!(timings(&mut t), [Timing::ToolStarted(100)]);
         t.apply(end(123));
         t.apply(DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
             diff_totals: None,
             omitted_parts: 0,
             id: "x".into(),
@@ -4632,6 +4767,7 @@ mod tests {
         let mut events = vec![
             timed("old"),
             DirectAgentOutput::ToolCallFinished {
+                exit_code: None,
                 diff_totals: None,
                 omitted_parts: 0,
                 id: "old".into(),
@@ -4740,6 +4876,7 @@ mod tests {
 
     fn ended(id: &str, outcome: ToolOutcome) -> DirectAgentOutput {
         DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
             diff_totals: None,
             omitted_parts: 0,
             finished_at_ms: Some(20),
@@ -4765,7 +4902,7 @@ mod tests {
         t.items().iter().filter_map(|item| t.open(item)).collect()
     }
 
-    /// Why: no harness says how a command exited. Folding a finished one must not turn into a claim that it succeeded,
+    /// Without a reported exit code, folding a finished command must not turn into a claim that it succeeded,
     /// and nothing in the title or output may change that (R-F20D9, R-K9N6P).
     ///
     /// Spec: a completed command titled `exit 0` that printed `exit code: 0` is one row with the stat `1 line · exit
@@ -5128,6 +5265,9 @@ mod tests {
             vec![prompt("prompt")],
             vec![thought("thinking")],
             vec![DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 observed_at_ms: None,
                 text: "reply".into(),
             }],
@@ -5156,6 +5296,7 @@ mod tests {
             vec![
                 read_call("middle"),
                 DirectAgentOutput::ToolCallFinished {
+                    exit_code: None,
                     diff_totals: None,
                     omitted_parts: 0,
                     finished_at_ms: None,
@@ -5167,6 +5308,7 @@ mod tests {
             vec![
                 read_call("middle"),
                 DirectAgentOutput::ToolCallFinished {
+                    exit_code: None,
                     diff_totals: None,
                     omitted_parts: 0,
                     finished_at_ms: None,
@@ -5341,14 +5483,14 @@ mod tests {
     #[test]
     fn a_full_thought_stays_full_across_growth_and_replay() {
         let mut t = Transcript::default();
-        // This thought belongs to no turn, so its choices last only from one snapshot to the next.
+
         t.apply(snapshot(Vec::new()));
-        let first = thought(&"line\n".repeat(15));
+        let first = thought_chunk("stream", &"line\n".repeat(15));
         t.apply(first.clone());
         toggle_row(&mut t, 0);
         assert_eq!(texts(&inside(&mut t))[13], "… 2 more lines");
         toggle_row(&mut t, 13);
-        let tail = thought("tail");
+        let tail = thought_chunk("stream", "tail");
         t.apply(tail.clone());
         assert_eq!(texts(&inside(&mut t))[15], "tail");
         t.apply(snapshot(vec![first, tail]));
@@ -5385,6 +5527,9 @@ mod tests {
         for event in [
             finished("omitted"),
             DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 observed_at_ms: None,
                 text: "reply".into(),
             },
@@ -5590,6 +5735,9 @@ mod tests {
     #[test]
     fn a_carriage_return_that_ends_the_text_is_in_its_row() {
         let heading = DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             text: "# make\r".into(),
             observed_at_ms: None,
         };
@@ -5611,19 +5759,24 @@ mod tests {
     /// Why: the agent streams its reply in many small pieces, and a transcript row per piece would scatter one answer
     /// over the screen; a thought arriving after a reply is a new drawer, not part of the reply.
     ///
-    /// Spec: consecutive reply deltas join into one item, consecutive thought deltas into one thought, and a reply
-    /// after a thought starts a new reply.
+    /// Spec: chunks of one reply or thought join into one item when their IDs agree.
     #[test]
     fn consecutive_deltas_join_into_one_item() {
         let mut transcript = Transcript::default();
         for event in [
-            DirectAgentOutput::ThoughtDelta { text: "hm".into() },
-            DirectAgentOutput::ThoughtDelta { text: "m".into() },
+            thought_chunk("thought", "hm"),
+            thought_chunk("thought", "m"),
             DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 observed_at_ms: None,
                 text: "Hel".into(),
             },
             DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 observed_at_ms: None,
                 text: "lo".into(),
             },
@@ -5760,6 +5913,7 @@ mod tests {
             body: body(3),
         };
         let end = |id: &str, outcome, lines| DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
             diff_totals: None,
             omitted_parts: 0,
             finished_at_ms: None,
@@ -5803,6 +5957,9 @@ mod tests {
         t.apply(snapshot(events.to_vec()));
         assert_eq!(counts(&t), (6, 6), "nor does a rebuild of the same events");
         t.apply(DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: "done".into(),
         });
@@ -6256,96 +6413,6 @@ mod tests {
         assert_eq!(transcript.turn(), None);
     }
 
-    /// Why: R-W4Y0S keys a thought's fold by its turn and its place in that turn. A snapshot cut before a turn's
-    /// `TurnStarted` holds that turn's first thoughts with no turn to name; keyed under the snapshot's running turn,
-    /// they would take the ordinals of that turn's real thoughts, and a fold the user made on one drawer would move to
-    /// another after the next rebuild.
-    ///
-    /// Spec: a snapshot whose running turn is 7 and whose transcript starts with a thought (its `TurnStarted` cut) keys
-    /// that thought with no turn; a thought after `TurnStarted { turn: 8 }` is keyed under turn 8, ordinal 0.
-    #[test]
-    fn a_thought_cut_from_its_turn_never_takes_a_real_turns_key() {
-        let mut transcript = Transcript::default();
-        transcript.apply(DirectAgentOutput::Snapshot(DirectAgentSnapshot {
-            turn: Some(ActiveTurn {
-                uncertain: false,
-                turn: 7,
-                started_at_ms: 0,
-            }),
-            ..match snapshot(vec![thought("cut")]) {
-                DirectAgentOutput::Snapshot(snapshot) => snapshot,
-                _ => unreachable!("snapshot() makes a snapshot"),
-            }
-        }));
-        transcript.apply(DirectAgentOutput::TurnStarted {
-            turn: 8,
-            started_at_ms: 0,
-        });
-        transcript.apply(thought("live"));
-        let keys: Vec<_> = transcript.items().iter().filter_map(fold_key).collect();
-        assert_eq!(
-            keys,
-            [
-                FoldKey::Thought {
-                    turn: None,
-                    ordinal: 0
-                },
-                FoldKey::Thought {
-                    turn: Some(TurnKey {
-                        turn: 8,
-                        started_at_ms: 0
-                    }),
-                    ordinal: 0
-                },
-            ]
-        );
-    }
-
-    /// Why: R-W4Y0S. A thought between turns belongs to the last turn whose start was seen. When an output gap lost a
-    /// later turn's start and only its finish came, a thought after it is no thought of that older turn: keyed under
-    /// it, it would take an ordinal there and could move a fold the user made on one of that turn's thoughts.
-    ///
-    /// Spec: after turn 1's start and finish, then turn 2's finish alone, a thought is keyed by no turn; one after turn
-    /// 1's finish alone is keyed under turn 1 and its start time.
-    #[test]
-    fn a_finish_without_its_start_leaves_the_next_thought_without_a_turn() {
-        let mut transcript = Transcript::default();
-        transcript.apply(DirectAgentOutput::TurnStarted {
-            turn: 1,
-            started_at_ms: 1_000,
-        });
-        let finished = |turn: u64| DirectAgentOutput::TurnFinished {
-            turn,
-            stop_reason: StopReason::EndTurn,
-            finished_at_ms: Some(2_000),
-        };
-        transcript.apply(finished(1));
-        transcript.apply(thought("after turn 1"));
-        transcript.apply(DirectAgentOutput::AssistantTextDelta {
-            observed_at_ms: None,
-            text: "between".into(),
-        });
-        transcript.apply(finished(2));
-        transcript.apply(thought("after turn 2"));
-        let keys: Vec<_> = transcript.items().iter().filter_map(fold_key).collect();
-        assert_eq!(
-            keys,
-            [
-                FoldKey::Thought {
-                    turn: Some(TurnKey {
-                        turn: 1,
-                        started_at_ms: 1_000
-                    }),
-                    ordinal: 0
-                },
-                FoldKey::Thought {
-                    turn: None,
-                    ordinal: 0
-                },
-            ]
-        );
-    }
-
     /// Why: R-W4Y0S. A Restart's new run numbers its turns from 1 again, so keyed by turn number alone, the new run's
     /// turn 1 thoughts took ordinals after the earlier run's turn 1 thought; once the earlier run aged out of the
     /// snapshot, a reattach's rebuild numbered them from 0, and the fold the user made on the new run's first thought
@@ -6364,6 +6431,9 @@ mod tests {
             started(1, 5_000),
             thought("new first"),
             DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 observed_at_ms: None,
                 text: "between".into(),
             },
@@ -6421,6 +6491,9 @@ mod tests {
     /// A reply, which ends the thought before it, so that the next one is another thought.
     fn between() -> DirectAgentOutput {
         DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: "between".into(),
         }
@@ -6432,7 +6505,7 @@ mod tests {
             .items()
             .iter()
             .find_map(|item| match item {
-                Item::Thought { text: t, key } if t == text => Some(key.clone()),
+                Item::Thought { text: t, key, .. } if t == text => Some(key.clone()),
                 _ => None,
             })
             .expect("the thought is there");
@@ -6441,14 +6514,7 @@ mod tests {
         assert_eq!(open_thoughts(transcript), [text], "the premise: opened");
     }
 
-    /// Whether some row shows `text`. An open thought is still out of sight while the work it belongs to is closed.
-    fn shows(transcript: &Transcript, text: &str) -> bool {
-        let rows = transcript.rows();
-        rows.iter()
-            .any(|row| format!("{:?}", row.text).contains(text))
-    }
-
-    /// The thoughts that are open. No choice may be left over for one that isn't there, since a later one could take it.
+    /// Return choices on retained thoughts, including those inside closed work.
     fn open_thoughts(transcript: &Transcript) -> Vec<&str> {
         let open: Vec<_> = transcript
             .items()
@@ -6463,9 +6529,7 @@ mod tests {
         open
     }
 
-    /// Why: a refusal of what the user sent is gone after a reattach. If it ended a thought, every later thought of the
-    /// turn would have a lower number then, and the choice made on one would open another (R-W4Y0S, triage
-    /// `thought-fold-moves-after-reattach.md`).
+    /// A refusal is local to this viewer. It must leave other thoughts' identities alone (R-W4Y0S).
     ///
     /// Spec: with a refusal in the middle of a turn's first thought, of a prompt or of an input without an ID, the second
     /// thought the user opened is the one that is open after a reattach, and the only one.
@@ -6487,8 +6551,8 @@ mod tests {
             };
             let kept = [
                 started,
-                thought("fir"),
-                thought("st"),
+                thought_chunk("stream", "fir"),
+                thought_chunk("stream", "st"),
                 read_call("a"),
                 thought("second"),
                 read_call("b"),
@@ -6507,141 +6571,37 @@ mod tests {
         }
     }
 
-    /// Why: a long turn outgrows a snapshot, which then lacks the turn's start, and its thoughts are numbered from
-    /// wherever the history was cut. A choice kept under such a number opened a thought the user never opened (R-W4Y0S).
-    ///
-    /// Spec: a choice made on a running turn's thought is gone after a reattach whose snapshot lacks the turn's start, so
-    /// the turn's next thought is closed. One made after such a reattach is gone once a later snapshot holds the start
-    /// again, also when the turn has ended meanwhile. After that, choices on the turn's thoughts stay again.
+    /// A cut can lose the start of a turn and the preceding thought. Neither losing nor
+    /// restoring that prefix may move the reader's choice, even after the thought changes.
     #[test]
-    fn a_choice_goes_when_the_start_of_its_turn_is_cut() {
-        let turn = ActiveTurn {
-            turn: 7,
-            started_at_ms: 1_000,
-            uncertain: false,
+    fn a_thought_keeps_its_choice_by_id_across_cuts() {
+        let mut t = Transcript::default();
+        let first = thought_chunk("first", "early");
+        let second = thought_chunk("second", "later");
+        t.apply(snapshot(vec![first.clone(), between(), second.clone()]));
+        open_thought(&mut t, "later");
+        t.apply(snapshot_with(vec![second], |state| {
+            state.earlier_omitted = true
+        }));
+        assert_eq!(open_thoughts(&t), ["later"]);
+        let edit = DirectAgentOutput::ThoughtDelta {
+            item_id: "second".into(),
+            revision: u64::MAX,
+            replace: true,
+            text: "corrected".into(),
         };
-        let started = DirectAgentOutput::TurnStarted {
-            turn: 7,
-            started_at_ms: 1_000,
-        };
-        let whole = [started, thought("early"), between(), thought("late")];
-        let cut = |from: usize| {
-            snapshot_with(whole[from..].to_vec(), |state| {
-                state.turn = Some(turn);
-                state.earlier_omitted = from > 0;
-            })
-        };
-
-        let mut transcript = Transcript::default();
-        transcript.apply(cut(0));
-        open_thought(&mut transcript, "early");
-        transcript.apply(cut(0));
-        assert_eq!(open_thoughts(&transcript), ["early"], "nothing was cut");
-        transcript.apply(cut(2));
-        transcript.apply(between());
-        transcript.apply(thought("next"));
-        assert_eq!(open_thoughts(&transcript), [""; 0]);
-
-        for ended in [false, true] {
-            let mut transcript = Transcript::default();
-            transcript.apply(snapshot_with(vec![between()], |state| {
-                state.turn = Some(turn);
-                state.earlier_omitted = true;
-            }));
-            transcript.apply(thought("late"));
-            open_thought(&mut transcript, "late");
-            let finished = ended.then_some(DirectAgentOutput::TurnFinished {
-                turn: 7,
-                stop_reason: StopReason::EndTurn,
-                finished_at_ms: Some(2_000),
-            });
-            if let Some(finished) = &finished {
-                transcript.apply(finished.clone());
-            }
-            let again = || {
-                let events = whole.iter().chain(&finished).cloned().collect();
-                snapshot_with(events, |state| state.turn = (!ended).then_some(turn))
-            };
-            transcript.apply(again());
-            assert_eq!(open_thoughts(&transcript), [""; 0], "ended: {ended}");
-            open_thought(&mut transcript, "late");
-            transcript.apply(again());
-            assert_eq!(open_thoughts(&transcript), ["late"], "ended: {ended}");
-        }
+        t.apply(edit.clone());
+        assert_eq!(open_thoughts(&t), ["corrected"]);
+        t.apply(snapshot(vec![first, between(), edit]));
+        assert_eq!(open_thoughts(&t), ["corrected"]);
+        t.apply(snapshot(vec![thought("corrected")]));
+        assert!(
+            open_thoughts(&t).is_empty(),
+            "a different thought with the same text"
+        );
     }
 
-    /// Why: a loaded history has no turns, so its thoughts are numbered from its first event. That holds for as long as
-    /// the history starts at the same place, and a choice then has to survive a reattach like any other. Where it
-    /// doesn't, or may be another conversation, the choice would open another thought (R-W4Y0S).
-    ///
-    /// Spec: the choice stays when the same run's whole history comes again. It goes if either snapshot leaves out
-    /// earlier output, if the second one shows another run or neither can say which it is, and if the agent was still
-    /// starting when the user made it. Whether the agent is starting afterwards makes no difference. The outer row that
-    /// the thought is in stays open or closes with it. After a `/clear`, which the run outlives, the first thought of the
-    /// new conversation is closed.
-    #[test]
-    fn a_choice_in_a_loaded_history_stays_only_while_its_beginning_does() {
-        type Change = fn(&mut DirectAgentSnapshot);
-        let whole = [
-            thought("first"),
-            between(),
-            thought("second"),
-            between(),
-            thought("third"),
-        ];
-        let same: Change = |_| {};
-        let cut: Change = |state| {
-            state.transcript.drain(..2);
-            state.earlier_omitted = true;
-        };
-        let cut_further: Change = |state| {
-            state.transcript.drain(..4);
-            state.earlier_omitted = true;
-        };
-        let other_run: Change = |state| state.run = FailedRun::Id([8; 16]);
-        let unknown_run: Change = |state| state.run = FailedRun::Unknown;
-        let starting: Change = |state| state.phase = DirectAgentPhase::Starting;
-        for (name, before, after, stays) in [
-            ("same", same, same, true),
-            ("cut after", same, cut, false),
-            ("cut before", cut, same, false),
-            ("cut both times", cut, cut, false),
-            ("cut at another place", cut, cut_further, false),
-            ("another run", same, other_run, false),
-            ("unknown runs", unknown_run, unknown_run, false),
-            ("starting before", starting, same, false),
-            ("starting after", same, starting, true),
-        ] {
-            let mut transcript = Transcript::default();
-            transcript.apply(snapshot_with(whole.to_vec(), before));
-            open_thought(&mut transcript, "second");
-            assert!(!shows(&transcript, "second"), "the premise: {name}");
-            let outer: Vec<_> = transcript
-                .rows()
-                .into_iter()
-                .filter_map(|row| row.drawer)
-                .collect();
-            for head in outer {
-                assert!(matches!(head.key, FoldKey::WorkGroup(_)), "{name}");
-                transcript.toggle(&head.key, head.open);
-            }
-            assert!(shows(&transcript, "second"), "the premise: {name}");
-            transcript.apply(snapshot_with(whole.to_vec(), after));
-            let open: &[&str] = if stays { &["second"] } else { &[] };
-            assert_eq!(open_thoughts(&transcript), open, "{name}");
-            assert_eq!(shows(&transcript, "second"), stays, "{name}");
-        }
-
-        let mut transcript = Transcript::default();
-        transcript.apply(snapshot(whole.to_vec()));
-        open_thought(&mut transcript, "first");
-        transcript.apply(snapshot(Vec::new()));
-        transcript.apply(thought("after the clear"));
-        assert_eq!(open_thoughts(&transcript), [""; 0]);
-    }
-
-    /// Why: the model's own trim also takes away the start of a long turn, but not the count of its thoughts, so nothing
-    /// is numbered anew and the user's choice has to stay (R-W4Y0S, R-9AFFA).
+    /// The viewer can trim the start of a turn that the supervisor still retains (R-W4Y0S, R-9AFFA).
     ///
     /// Spec: with a turn's start and its first thought trimmed away here, but not by the supervisor, the turn's second
     /// thought, which the user opened, is still open after a reattach.
@@ -6758,6 +6718,9 @@ mod tests {
         transcript.apply(holding(DirectAgentPhase::Starting, &["a", "b"]));
         transcript.apply(prompt("b"));
         transcript.apply(DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: "earlier".into(),
         });
@@ -6829,77 +6792,36 @@ mod tests {
         assert!(transcript.held().is_empty());
     }
 
-    /// Why: the model's bound must hold for everything it keeps per turn, not just its items (R-9AFFA, R-SDPP7): it
-    /// counted every turn's thoughts, for their fold keys, for as long as the attachment lasted, one entry per turn
-    /// with thoughts however many turns the trim had dropped. Pruning must not renumber the thoughts still to come, or
-    /// a fold the user made on one could move to another.
-    ///
-    /// Spec: after more turns with one thought each than the item bound holds, the model counts thoughts for exactly
-    /// the turns whose thoughts are still items, fewer than all the turns. In a turn still running when a trim drops its
-    /// first thought, the next thought takes the second ordinal.
+    /// The index must shrink with the model. In particular, a later edit must still find
+    /// the survivor at its new slot, even after a trim and a withdrawal in the same frame.
     #[test]
-    fn a_trim_forgets_the_thought_counts_of_the_turns_it_drops() {
-        let turns = u64::try_from(MAX_ITEMS / 3 + 1).expect("small");
-        let mut transcript = Transcript::default();
-        for turn in 1..=turns {
-            transcript.apply(DirectAgentOutput::TurnStarted {
-                turn,
-                started_at_ms: turn,
-            });
-            transcript.apply(thought("hm"));
-            transcript.apply(DirectAgentOutput::TurnFinished {
-                turn,
-                stop_reason: StopReason::EndTurn,
-                finished_at_ms: Some(turn),
-            });
+    fn text_slots_follow_trims_and_withdrawals() {
+        let mut t = Transcript::default();
+        for _ in 0..=MAX_ITEMS {
+            t.apply(thought("short"));
         }
-        assert!(transcript.trimmed_rows() > 0, "the premise: a trim came");
-        let kept: HashSet<Option<TurnKey>> = transcript
-            .items()
-            .iter()
-            .filter_map(|item| match item {
-                Item::Thought {
-                    key: FoldKey::Thought { turn, .. },
-                    ..
-                } => Some(*turn),
-                _ => None,
-            })
-            .collect();
-        assert!(kept.len() < usize::try_from(turns).expect("small"));
-        assert_eq!(
-            transcript.thoughts.keys().copied().collect::<HashSet<_>>(),
-            kept,
-            "counts only for the turns still there"
-        );
-
-        let mut transcript = Transcript::default();
-        transcript.apply(DirectAgentOutput::TurnStarted {
-            turn: 1,
-            started_at_ms: 1,
-        });
-        transcript.apply(thought("first"));
-        for n in 0..MAX_ITEMS {
-            transcript.apply(prompt(&format!("p{n}")));
-        }
-        assert!(
-            !transcript
-                .items()
-                .iter()
-                .any(|item| matches!(item, Item::Thought { .. })),
-            "the premise: the trim dropped the first thought"
-        );
-        transcript.apply(thought("second"));
-        assert_eq!(
-            transcript.items().last().and_then(fold_key),
-            Some(FoldKey::Thought {
-                turn: Some(TurnKey {
-                    turn: 1,
-                    started_at_ms: 1,
-                }),
-                ordinal: 1,
-            }),
-            "the running turn's count outlived the trim"
-        );
+        assert!(t.earlier_omitted());
+        assert_eq!(t.text_slots.len(), TRIM_ITEMS);
+        let id = |i: usize| match &t.items[i] {
+            Item::Thought {
+                key: FoldKey::Thought(id),
+                ..
+            } => id.clone(),
+            _ => unreachable!(),
+        };
+        let first = id(0);
+        let last = id(TRIM_ITEMS - 1);
+        let replace = |item_id, text: &str| DirectAgentOutput::ThoughtDelta {
+            item_id,
+            revision: u64::MAX,
+            replace: true,
+            text: text.into(),
+        };
+        t.apply(replace(first, ""));
+        t.apply(replace(last, "changed"));
+        assert_eq!(t.text_slots.len(), TRIM_ITEMS - 1);
+        assert!(matches!(t.items.last(), Some(Item::Thought { text, .. }) if text == "changed"));
+        assert_eq!(t.bytes, (TRIM_ITEMS - 2) * 5 + 7);
     }
 
     /// Why: a long live attachment only ever adds to the model, and the supervisor's transcript bound limits only what
@@ -7055,6 +6977,9 @@ mod tests {
                 prompt_id: None,
             },
             DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 observed_at_ms: None,
                 text: "## Plan\n**do** it with `make`\n2 ** 3\n```sh\nmake all\n```\n".into(),
             },
@@ -7466,6 +7391,9 @@ mod tests {
     fn a_link_line_stays_open_across_replay_until_it_grows() {
         let mut transcript = Transcript::default();
         let reply = |text: &str| DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: text.into(),
         };
@@ -7500,6 +7428,9 @@ mod tests {
     fn a_link_line_stays_open_when_it_becomes_a_table_header() {
         for end in ["\n", "\r\n"] {
             let reply = |text: String| DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 observed_at_ms: None,
                 text,
             };
@@ -7601,6 +7532,9 @@ mod tests {
     #[test]
     fn a_trim_keeps_the_current_runs_startup_notices_while_they_show() {
         let reply = |n: usize| DirectAgentOutput::AssistantTextDelta {
+            item_id: format!("answer-{n}"),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: format!("{n:04}{}", "x".repeat(100_000)),
         };
@@ -7959,6 +7893,9 @@ mod tests {
     #[test]
     fn reply_padding_never_takes_the_mark_or_age() {
         let delta = |text: &str, time| DirectAgentOutput::AssistantTextDelta {
+            item_id: format!("reply-{}", time < 7),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             text: text.into(),
             observed_at_ms: Some(time),
         };
@@ -8056,6 +7993,9 @@ mod tests {
             started_at_ms: 1,
         });
         t.apply(DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             text: "\n \t\r\n ".into(),
             observed_at_ms: Some(2),
         });
@@ -8090,6 +8030,9 @@ mod tests {
 
     fn said(text: &str) -> DirectAgentOutput {
         DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: text.into(),
         }
@@ -8300,6 +8243,9 @@ mod tests {
     #[test]
     fn a_refusal_leaves_the_reply_age_alone() {
         let delta = |ms| DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             text: "word ".into(),
             observed_at_ms: Some(ms),
         };
@@ -8318,12 +8264,8 @@ mod tests {
         }
     }
 
-    /// Why: a thought is known by its number in the turn. A refusal that ended one made two of it, so every later
-    /// thought had another number than after a reattach, and what the user had opened moved to a different one
-    /// (R-W4Y0S).
-    ///
-    /// Specified: a thought cut by a refusal goes on as one, and it and the next thought have the text and the number a
-    /// snapshot without the refusal gives them.
+    /// A refusal in the middle of a thought leaves that thought and the one after it
+    /// with the same text and identity as the snapshot without the refusal (R-W4Y0S).
     #[test]
     fn a_refusal_leaves_an_arriving_thought_whole() {
         let thoughts = |t: &Transcript| {
@@ -8341,9 +8283,9 @@ mod tests {
                     turn: 1,
                     started_at_ms: 1,
                 },
-                thought("one "),
+                thought_chunk("stream", "one "),
                 refusal,
-                thought("piece"),
+                thought_chunk("stream", "piece"),
                 read_call("a"),
                 thought("next"),
             ];
@@ -8378,6 +8320,156 @@ mod tests {
                 assert!(t.earlier_omitted());
                 assert!(matches!(t.items(), [Item::Reply { text, .. }, last]
                         if text.starts_with('x') && text.ends_with(&more) && is_refusal(last)));
+            }
+        }
+    }
+
+    /// Adjacent answers stay distinct. Neither a late append nor an authoritative edit may
+    /// move the first answer below the second, and an older revision cannot undo the edit.
+    #[test]
+    fn a_revision_changes_only_the_named_item() {
+        let delta =
+            |id: &str, revision, replace, text: &str| DirectAgentOutput::AssistantTextDelta {
+                item_id: id.into(),
+                revision,
+                replace,
+                text: text.into(),
+                observed_at_ms: Some(revision),
+            };
+        let events = [
+            delta("a", 1, false, "one"),
+            delta("b", 1, false, "two"),
+            delta("a", 2, false, " more"),
+            delta("a", 4, true, "# changed"),
+            delta("a", 3, true, "stale"),
+        ];
+        for mut t in live_and_replayed(&events) {
+            assert_eq!(texts(&t.rows()), ["changed", "two"]);
+            assert_eq!(timings(&mut t), [Timing::Reply(4), Timing::Reply(1)]);
+            t.apply(delta("a", 5, true, ""));
+            t.apply(delta("a", 4, false, "stale"));
+            assert_eq!(texts(&t.rows()), ["two"]);
+            assert_eq!(t.bytes, 3);
+        }
+    }
+
+    /// Removing the reply between calls joins their work without counting the new layout as
+    /// output. An explicit choice about that work goes with the calls that are left.
+    #[test]
+    fn a_withdrawal_rejoins_work() {
+        let mut t = Transcript::default();
+        t.apply(read_call("a"));
+        t.apply(said("interlude"));
+        t.apply(read_call("b"));
+        assert_eq!(t.rows().len(), 3);
+        let head = t.rows()[0].drawer.clone().unwrap();
+        t.toggle(&head.key, head.open);
+        let before = (t.counted_rows(), t.fold_rows);
+        t.apply(DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: u64::MAX,
+            replace: true,
+            text: String::new(),
+            observed_at_ms: None,
+        });
+        assert_eq!(
+            row_delta(before.0, t.counted_rows()),
+            t.fold_rows - before.1
+        );
+        let rows = t.rows();
+        assert_eq!(rows.len(), 3);
+        assert!(rows[0].drawer.as_ref().unwrap().open);
+        assert_eq!(texts(&rows)[0], "2 reads");
+    }
+
+    /// Interleaved summaries can resume a thought above a reply. Only the group that
+    /// received the new text can claim the agent is thinking.
+    #[test]
+    fn a_resumed_thought_names_its_own_group() {
+        let mut t = Transcript::default();
+        t.apply(DirectAgentOutput::TurnStarted {
+            turn: 1,
+            started_at_ms: 1,
+        });
+        t.apply(thought_chunk("a", "first"));
+        t.apply(said("between"));
+        t.apply(thought_chunk("b", "second"));
+        assert_eq!(
+            texts(&t.rows()),
+            ["Thinking details", "between", "Thinking"]
+        );
+        // The drawer must keep its control ID while a press is in flight.
+        let original = t.occurrences.clone();
+        t.apply(thought_chunk("a", " again"));
+        assert_eq!(t.occurrences, original);
+        assert_eq!(
+            texts(&t.rows()),
+            ["Thinking", "between", "Thinking details"]
+        );
+    }
+
+    /// The fixture's title and output both claim success. Only a structured exit code
+    /// can establish it or make a completed command count as a failure.
+    #[test]
+    fn a_command_exposes_its_observed_exit_code() {
+        for (code, open, status) in [
+            (0, false, "1 line · exit 0"),
+            (7, true, "1 line · failed · exit 7"),
+        ] {
+            let mut end = ended("cmd", ToolOutcome::Completed);
+            if let DirectAgentOutput::ToolCallFinished { exit_code, .. } = &mut end {
+                *exit_code = Some(code);
+            }
+            for mut t in live_and_replayed(&[command("cmd"), end]) {
+                assert_eq!(drawers(&t), [open]);
+                assert_eq!(texts(&t.rows())[0].contains("failed"), open);
+                assert_eq!(inside(&mut t)[0].stat_text().as_deref(), Some(status));
+            }
+        }
+    }
+
+    /// A hunk gives only part of the file. Keep its context and both
+    /// paths literal, and distinguish a proposed edit from the result of applying it.
+    #[test]
+    fn a_patch_retains_its_paths_hunks_and_status() {
+        for (status, state) in [
+            (PatchStatus::Proposed, "Proposed"),
+            (PatchStatus::Applied, "Applied"),
+            (PatchStatus::Failed, "Failed"),
+        ] {
+            let mut start = tool("edit", ToolKind::Edit);
+            if let DirectAgentOutput::ToolCallStarted { body, .. } = &mut start {
+                body.push(ToolBody::Patch {
+                    path: "a.rs".into(),
+                    kind: PatchKind::Update {
+                        move_path: Some("b.rs".into()),
+                    },
+                    patch: "@@ -1,2 +1,2 @@\n context\n-old\n+new\n".into(),
+                    status,
+                    truncated: false,
+                });
+            }
+            for mut t in live_and_replayed(&[start]) {
+                assert_eq!(
+                    inside(&mut t)[0].stat_text().as_deref(),
+                    Some("+1 −1 · running")
+                );
+                toggle_row(&mut t, 0);
+                let rows = inside(&mut t);
+                assert_eq!(texts(&rows)[1], format!("{state} · move and update file"));
+                assert_eq!(
+                    texts(&rows)[2..],
+                    [
+                        "a.rs",
+                        "Destination",
+                        "b.rs",
+                        "@@ -1,2 +1,2 @@",
+                        " context",
+                        "-old",
+                        "+new"
+                    ]
+                );
+                assert!(matches!(&rows[2].text, RowText::Host(path) if path == "a.rs"));
             }
         }
     }

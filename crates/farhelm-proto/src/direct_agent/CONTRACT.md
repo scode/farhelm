@@ -31,19 +31,21 @@ than a grid is R-HJEGZ.
 
 **What the stream carries**
 
-- R-MG4R6: Protocol-neutral events and inputs carry phase, held prompts, the pending change (what the supervisor waits
-  for between turns), live changes to each, the prompt record, undelivered prompts and save notices, a stop by target,
-  the refusal of any viewer input (always told apart from a warning the conversation keeps, and a refused clear from any
-  other), form questions with the user's answers and how each was resolved, lost turn continuity (live signal and
-  retained `OutputLost` warning) and one fixed Restart information notice text. Optional reply, tool, permission,
-  question and turn-finish times are live observations only (Unix ms, omissions in detail). Timing never identifies an
-  approval or a question. Each live metadata update replaces the optional context reading. Tokens used and capacity are
-  unsigned 64-bit counts with positive capacity and usage at most that capacity. Absence clears the reading. Omit it
-  before displacing other data. Metadata distinguishes waiting, splitting and steering, advertises audio support and
-  keeps pending next-turn choices separate from current settings. A prompt can explicitly queue or target a turn.
-- R-5B6V2: Each tool call gets a unique supervisor-minted `id` across `/clear`, Restart, and lost output (pre-format-3
-  checkpoints and lost-output cases in detail); a start matching a running call's agent ID keeps its `id` unless an
-  output gap retired that call.
+- R-MG4R6: Protocol-neutral events and inputs carry keyed text changes, tool outcomes with reported command exit codes,
+  phase, held prompts, the pending change (what the supervisor waits for between turns), live changes to each, the
+  prompt record, undelivered prompts and save notices, a stop by target, the refusal of any viewer input (always told
+  apart from a warning the conversation keeps, and a refused clear from any other), form questions with the user's
+  answers and how each was resolved, lost turn continuity (live signal and retained `OutputLost` warning) and one fixed
+  Restart information notice text. Optional reply, tool, permission, question and turn-finish times are live
+  observations only (Unix ms, omissions in detail). Timing never identifies an approval or a question. Each live
+  metadata update replaces the optional context reading. Tokens used and capacity are unsigned 64-bit counts with
+  positive capacity and usage at most that capacity. Absence clears the reading. Omit it before displacing other data.
+  Metadata distinguishes waiting, splitting and steering, advertises audio support and keeps pending next-turn choices
+  separate from current settings. A prompt can explicitly queue or target a turn.
+- R-5B6V2: Replies and thoughts have supervisor-minted item IDs and increasing revisions for appends, atomic
+  replacements and withdrawals. Each tool call gets a unique supervisor-minted `id` across `/clear`, Restart, and lost
+  output (pre-format-3 checkpoints and lost-output cases in detail); a start matching a running call's agent ID keeps
+  its `id` unless an output gap retired that call.
 - R-119V8: A viewer's `new_conversation` input asks the driver to open a fresh conversation (R-BWGME); it carries no
   fields.
 - R-W3HK1: Each message is one `t`-tagged JSON object in one data frame, in both directions; the format follows the
@@ -58,12 +60,13 @@ than a grid is R-HJEGZ.
   history (ordering in detail). Snapshot metadata supplies the current run's context reading (R-MG4R6) when available
   and space permits without displacing other data. Absence clears any prior reading, regardless of transcript history. A
   steer joins an open turn without another start. An agent can start a turn without a prompt. The record identifies
-  prompts in the open turn and distinguishes a refused steer from one of uncertain delivery.
-- R-BGGMT: A viewer draws a diff as changed lines only. The supervisor drops only byte-identical surrounding lines so
-  both draw identically (R-2G0T3), and shortens a tool call's diff, never a permission request's, only within its
-  changed lines, marking that diff `truncated`. If any diff is marked or any part omitted, send the whole edit's line
-  counts when known, even if no diff remains. Otherwise omit the totals. Changing the drawing, the counting or the
-  reduction bumps the protocol unless every desktop at that version still draws and counts the same lines (detail).
+  prompts in the open turn and distinguishes a refusal from uncertain delivery.
+- R-BGGMT: A viewer shows a supplied patch with its file operation and proposed, applied or failed status. For a pair of
+  file versions it draws changed lines only. The supervisor drops only byte-identical surrounding lines so both draw
+  identically (R-2G0T3), and shortens a tool call's diff, never a permission request's, only within its changed lines,
+  marking that diff `truncated`. If any diff is marked or any part omitted, send the whole edit's line counts when
+  known, even if no diff remains. Otherwise omit the totals. Changing the drawing, the counting or the reduction bumps
+  the protocol unless every desktop at that version still draws and counts the same lines (detail).
 - R-Q6JN1: A prompt can list the recordings Farhelm's dictation attached to it (which attachment, audio length, byte
   range of the inserted instruction). Only the app that captured the audio creates this list. The agent never gets it.
   No list means the origin is unknown. Every field is bounded (detail).
@@ -76,9 +79,9 @@ than a grid is R-HJEGZ.
 
 - R-77XBE: Decoding is hardened as the grid's is (R-29ZYE): length before parsing, objects only, unknown `t` refused,
   every identifier, label and list bounded (a permission request or a choice offers at least one option, a question asks
-  at least one field, a permission request has no shortened diff, and an event without a body has no counts for one);
-  identifiers refuse control characters; a question's handles, answers and defaults are checked against its form
-  (detail). Refuse a prompt that both queues and steers.
+  at least one field, a permission request has no shortened diff or settled patch, and an event without a body has no
+  counts for one); identifiers refuse control characters; a question's handles, answers and defaults are checked against
+  its form (detail). Refuse a prompt that both queues and steers.
 - R-7KWMV: An output message is at most 1 MiB and an input message at most 64 KiB; an encoded prompt is held to 60 KiB,
   strictly below the input ceiling (R-4DZA6), by the composer and the supervisor both, and so is an encoded question
   response. The prompt queue (including intent and steer target), record, undelivered list and waiting questions have
@@ -90,7 +93,7 @@ than a grid is R-HJEGZ.
 
 ### R-MG4R6: Protocol-neutral events
 
-The vocabulary is what agent protocols share: text and thought deltas, tool calls with a coarse kind and a diff or text
+The direct-agent stream carries keyed reply and thought changes, tool calls with a coarse kind and a diff, patch or text
 body, where an event with a body can mark its diffs as shortened and carry the whole edit's line counts and the number
 of parts left out (R-BGGMT, R-77XBE), a plan, permission requests with option IDs and labels, questions that ask the
 user to fill in a form, turns with a stop reason (including `superseded` when a newer prompt overtakes an open turn),
@@ -134,7 +137,11 @@ conversation keeps has that kind, so a viewer can tell the two apart.
 The supervisor dates live observations in Unix milliseconds. An absent optional time means unknown. Never fill it from
 viewer receipt, load replay, journal catch-up or a synthetic close on Restart. A reply block takes its last
 `AssistantTextDelta.observed_at_ms`, even when absent. Splitting a delta preserves its observation on each piece. Later
-work leaves the block's time alone.
+work leaves the block's time alone. A replacement takes its own observation by the same rule.
+
+`ToolCallFinished.outcome` reports how the call ended. For a command, `exit_code` carries the signed 32-bit exit code
+when reported. Omit it when unknown, even on completion. The viewer needs to distinguish a command that completed
+without reporting its exit code from one that reported zero or a failure.
 
 A tool first reported complete has neither `ToolCallStarted.started_at_ms` nor `ToolCallFinished.finished_at_ms`.
 Reporting a running call again (R-5B6V2) keeps its original start, even if undated or trimmed, and can supply its first
@@ -178,6 +185,7 @@ no `if_waiting`, a waiting prompt and the older turn are both left alone. When `
 unanswered steer, stop that turn regardless of whether the steer is accepted.
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::command_completion_preserves_unknown_exit,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::every_stop_reason_has_a_pinned_wire_tag,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::shortened_edits_round_trip,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::whole_edits_omit_default_fields,
@@ -202,6 +210,16 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_call_left_op
 review
 
 ### R-5B6V2: A tool call's ID
+
+The same identity requirement applies to replies and thoughts. Each has its own supervisor-minted `item_id`, distinct
+across the session's runs and conversations. The agent's own ID never reaches the viewer. Checkpoint adoption preserves
+these keys and supplies stable keys for earlier unkeyed text (R-AE47K).
+
+Every `AssistantTextDelta` and `ThoughtDelta` carries that ID, a positive `revision` strictly increasing for that item,
+and `replace`. False appends to the item. True replaces the entire item in place in one event, even after intervening
+output. An empty replacement withdraws it. A viewer never applies a stale or repeated revision over a newer one.
+Revisions need not be consecutive. A bounded transcript can start partway through an item or merge successive appends,
+retaining the last revision. After replacement or withdrawal a new attachment must never recover the superseded text.
 
 The supervisor mints each tool call's `id`; the agent's own tool call ID only matches its later messages to the call and
 never reaches the stream. Each run mints under a tag no other run of the session uses, and a `/clear` (R-BWGME) does not
@@ -234,7 +252,7 @@ under the IDs their agent gave them, so those calls can share an `id` with each 
 like a minted one can share it with a call minted after the adoption. A call such a checkpoint left running keeps its
 `id` once adopted (R-AE47K, which also states the gaps in that).
 
-enforced_by:
+enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::text_changes_require_a_key_revision_and_operation,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::tool_ids_keep_pass_throughs_apart_from_digests,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::carried_commands_keep_their_own_identity_beside_a_colliding_id,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_call_started_again_with_its_ending_is_not_cancelled_with_its_turn,
@@ -432,6 +450,13 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::queued_prompts_outlive_their_vie
 
 ### R-BGGMT: How a diff is drawn
 
+`ToolBody::Patch` carries one file's patch as supplied, with the path, the operation (add, delete or update, including
+the destination of a move), and whether it is proposed, applied or failed. Show that patch directly. Never infer an old
+or new file from a unified diff. Display counts (`patch_line_counts`) count every line supplied for an add or delete on
+the corresponding side. For an update count lines starting with `+` or `-` after the first `@@` hunk header, so file
+headers don't count. These counts describe the patch even if the edit failed. A shortened patch in a tool event takes
+the same `truncated` mark and contributes to the whole edit's totals before shortening, as a diff does.
+
 A viewer draws a `ToolBody::Diff` as its changed lines alone: those between the lines its old and new text share at the
 start and at the end (`diff_common_lines`); a new file (no `old_text`) is all added lines. The supervisor sends a
 permission request's diff without the lines around its change that are identical to the byte, line breaks included
@@ -468,6 +493,7 @@ changing the drawing, the counting or the reduction bumps the protocol (R-BHMV9)
 version still draws and counts the whole texts' changed lines from either build's reduction.
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::a_diff_reduced_to_what_is_drawn_draws_the_same,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::file_changes_keep_the_patch_and_its_status,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::diff_line_counts_match_the_reduction,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_small_edit_to_a_large_file_reduces_to_the_changed_lines,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_change_only_in_layout_stays_in_the_reduced_diff,
@@ -487,6 +513,10 @@ test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_change_too_long
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::an_enormous_line_is_cut_without_moving_the_change, review
 
 ### R-77XBE: Hardened decode
+
+Reply and thought item IDs obey the same bounds as tool IDs. Their revisions are positive unsigned 64-bit numbers. Both
+a patch's path and its optional move destination obey the diff path bounds. Only whole proposed patches may appear in
+permission requests, including in a snapshot.
 
 Reject a `steer_turn` alongside `intent: "queue"`. Whether a target is still steerable is the supervisor's decision.
 Pending configuration values are identifiers with the same bounds as current values.
@@ -512,6 +542,8 @@ none twice, and each such answer has its field's type. Decoding stops there: whe
 constraints is not a malformed message but the user's to correct (R-7KWMV's shared check).
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::malformed_messages_are_refused,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::text_changes_require_a_key_revision_and_operation,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::approval_requires_a_complete_proposed_patch,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::queue_and_steer_are_mutually_exclusive,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::pending_choices_have_the_same_bounds_as_current_choices,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::permission_requests_reject_shortened_diffs,

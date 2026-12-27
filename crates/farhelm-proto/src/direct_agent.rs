@@ -1,8 +1,8 @@
 //! The direct-agent stream: how a directly integrated agent's session reaches its viewer, and what the viewer sends
 //! back. Experimental.
 //!
-//! A directly integrated agent (today only Antigravity (Farhelm), [`crate::AgentKind::AntigravityAcp`]) has no terminal
-//! as its main surface. The supervisor speaks the agent's own protocol and turns what the agent reports into
+//! A directly integrated agent has no terminal as its main surface. The supervisor speaks the agent's
+//! own protocol and turns what the agent reports into
 //! [`DirectAgentOutput`] events; the desktop app renders them as a terminal-styled transcript with a local prompt
 //! editor, and sends [`DirectAgentInput`] messages for what the user does. An attachment's data channel carries one
 //! stream or the other, never both: [`crate::AgentKind::stream_kind`] says which, and `Attach`/`Attached` name it.
@@ -12,8 +12,8 @@
 //! These types are the general direct-integration layer, the only one on the wire. They name no protocol and no
 //! vendor: an ACP `session/update`, a Codex `app-server` notification or a Claude `stream-json` line would all map onto
 //! the same events, and that mapping is the supervisor's (its protocol driver and harness adapter). The vocabulary
-//! is deliberately the intersection those protocols share: text and thought deltas, tool calls with a coarse
-//! [`ToolKind`] and a diff or text body, a plan, permission requests with option IDs, structured questions as forms
+//! includes keyed replies and thoughts, tool calls with a coarse [`ToolKind`] and diff, patch or text bodies,
+//! a plan, permission requests with option IDs, structured questions as forms
 //! ([`QuestionRequest`]), turns with a stop reason, the session's advertised modes, configuration choices and commands,
 //! and reported context usage.
 //!
@@ -40,8 +40,8 @@
 //!
 //! Every string an output message carries came from the agent or the host. Nothing here escapes it: the desktop app
 //! renders all of it, structured controls and transcript prose alike, through its host-text escaping (R-07RYQ).
-//! Identifiers (prompt, tool call, request, field, option, submission, mode, configuration and command IDs) are opaque,
-//! refused when they hold control characters, and only ever echoed back.
+//! Identifiers are opaque and refused when they hold control characters. A viewer only echoes back the ones
+//! it needs for input. Reply and thought IDs stay on the output side.
 
 use serde::{Deserialize, Serialize};
 
@@ -79,8 +79,7 @@ pub const DIRECT_AGENT_MAX_RECORDING_MS: u64 = 600_000;
 /// The longest attachment path: the common `PATH_MAX`.
 pub const DIRECT_AGENT_MAX_PATH_BYTES: usize = 4096;
 
-/// The longest opaque identifier (prompt, tool call, permission and question request, field, option, submission, mode,
-/// configuration and command IDs).
+/// The longest opaque identifier, including those used only to update transcript items.
 pub const DIRECT_AGENT_MAX_ID_BYTES: usize = 256;
 
 /// The longest short label: a tool call's title, an option's or mode's name, a command's description.
@@ -368,15 +367,28 @@ pub enum DirectAgentOutput {
     /// It is an event of its own because the app emptied its editor when it sent the command, and gives the command
     /// back on this. Live only and sent only to the viewer that asked (R-1RGP7).
     ClearRefused { text: String },
-    /// More of the agent's visible reply.
+    /// A change to one visible reply. The supervisor mints the item ID, so a later run reusing the
+    /// agent's own IDs cannot rewrite an earlier reply in the same transcript (R-5B6V2).
     AssistantTextDelta {
+        item_id: String,
+        /// Strictly increasing per item. A bounded snapshot can start partway through the sequence.
+        revision: u64,
+        /// Replace the entire item in place, withdrawing it if the replacement is empty.
+        /// Otherwise append, even if another item has since appeared.
+        replace: bool,
         text: String,
         /// A reply block takes its last chunk's time, even if that clears an earlier observation.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         observed_at_ms: Option<u64>,
     },
-    /// More of the agent's reasoning, which the viewer shows collapsed.
-    ThoughtDelta { text: String },
+    /// A change to one collapsed thought. Identity, revision and replacement have the same
+    /// meaning as on [`DirectAgentOutput::AssistantTextDelta`].
+    ThoughtDelta {
+        item_id: String,
+        revision: u64,
+        replace: bool,
+        text: String,
+    },
     /// The agent started a tool call.
     ToolCallStarted {
         id: String,
@@ -418,6 +430,9 @@ pub enum DirectAgentOutput {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         finished_at_ms: Option<u64>,
         outcome: ToolOutcome,
+        /// Only a reported command exit code. Completion alone says nothing about whether it was zero.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         body: Option<Vec<ToolBody>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -921,6 +936,28 @@ pub struct ToolDiffTotals {
     pub removed: u64,
 }
 
+/// How to read a file change when the agent supplies a patch instead of both versions of a file.
+/// Count all supplied lines for adds and deletes. Show an update as a unified diff, possibly with a move.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum PatchKind {
+    Add,
+    Delete,
+    Update {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        move_path: Option<String>,
+    },
+}
+
+/// A proposed change is no evidence that the agent wrote the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PatchStatus {
+    Proposed,
+    Applied,
+    Failed,
+}
+
 /// One part of what a tool call shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
@@ -934,6 +971,17 @@ pub enum ToolBody {
         new_text: String,
         /// Changed text is missing, even if only part of a line. Dropping identical context leaves this
         /// false. Permission requests must always have every changed line (R-77XBE).
+        #[serde(default, skip_serializing_if = "is_false")]
+        truncated: bool,
+    },
+    /// Keep the supplied patch as written. Reconstructing file contents from hunks would
+    /// misrepresent every region the patch leaves out (R-BGGMT).
+    Patch {
+        path: String,
+        kind: PatchKind,
+        patch: String,
+        status: PatchStatus,
+        /// Only a tool event may shorten a patch. Permission requests must show the whole action.
         #[serde(default, skip_serializing_if = "is_false")]
         truncated: bool,
     },
@@ -1302,9 +1350,18 @@ impl DirectAgentOutput {
             DirectAgentOutput::PromptRefused { prompt_id, .. } => {
                 check_prompt_id(Some(prompt_id))?;
             }
-            DirectAgentOutput::AssistantTextDelta { .. }
-            | DirectAgentOutput::ThoughtDelta { .. }
-            | DirectAgentOutput::Notice { .. }
+            DirectAgentOutput::AssistantTextDelta {
+                item_id, revision, ..
+            }
+            | DirectAgentOutput::ThoughtDelta {
+                item_id, revision, ..
+            } => {
+                check_id("item id", item_id)?;
+                if *revision == 0 {
+                    return Err(bound!("zero item revision"));
+                }
+            }
+            DirectAgentOutput::Notice { .. }
             | DirectAgentOutput::ClearRefused { .. }
             | DirectAgentOutput::TurnStarted { .. }
             | DirectAgentOutput::TurnUncertain { .. }
@@ -1469,10 +1526,24 @@ impl PermissionRequest {
                 ToolBody::Diff {
                     truncated: true,
                     ..
+                } | ToolBody::Patch {
+                    truncated: true,
+                    ..
                 }
             )
         }) {
             return Err(bound!("a permission request contains a shortened diff"));
+        }
+        if self.body.iter().any(|part| {
+            matches!(
+                part,
+                ToolBody::Patch {
+                    status: PatchStatus::Applied | PatchStatus::Failed,
+                    ..
+                }
+            )
+        }) {
+            return Err(bound!("a permission request contains a settled patch"));
         }
         if self.options.is_empty() {
             return Err(bound!("a permission request offers no option"));
@@ -1570,6 +1641,15 @@ fn validate_body(body: &[ToolBody]) -> Result<(), DirectAgentError> {
     for part in body {
         match part {
             ToolBody::Diff { path, .. } => check_path("diff path", path)?,
+            ToolBody::Patch { path, kind, .. } => {
+                check_path("patch", path)?;
+                if let PatchKind::Update {
+                    move_path: Some(destination),
+                } = kind
+                {
+                    check_path("patch destination", destination)?;
+                }
+            }
             ToolBody::Text { .. } => {}
         }
     }
@@ -1986,6 +2066,27 @@ pub fn diff_common_lines<T: PartialEq>(old: &[T], new: &[T]) -> (usize, usize) {
         .take_while(|(a, b)| a == b)
         .count();
     (prefix, suffix)
+}
+
+/// Count a single file's patch before the supervisor shortens it, or on the desktop when
+/// the whole patch arrived. For an update only signs inside hunks are changes. In particular, file headers
+/// don't count, but an added line of text starting with two plus signs does.
+pub fn patch_line_counts(kind: &PatchKind, patch: &str) -> ToolDiffTotals {
+    let mut counts = ToolDiffTotals::default();
+    match kind {
+        PatchKind::Add => counts.added = patch.lines().count() as u64,
+        PatchKind::Delete => counts.removed = patch.lines().count() as u64,
+        PatchKind::Update { .. } => {
+            for line in patch.lines().skip_while(|line| !line.starts_with("@@")) {
+                match line.as_bytes().first() {
+                    Some(b'+') => counts.added += 1,
+                    Some(b'-') => counts.removed += 1,
+                    _ => {}
+                }
+            }
+        }
+    }
+    counts
 }
 
 /// Count the changed lines the desktop draws (R-BGGMT), including changes to line endings.

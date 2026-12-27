@@ -2705,6 +2705,7 @@ fn call(id: &str, kind: ToolKind, title: &str) -> Event {
 
 fn done(id: &str, outcome: ToolOutcome, output: Option<&str>) -> Event {
     Event::ToolCallFinished {
+        exit_code: None,
         diff_totals: None,
         omitted_parts: 0,
         finished_at_ms: None,
@@ -2749,6 +2750,7 @@ fn only_the_empty_call_that_asked_is_left_out() {
     };
     kept(asked(done("t1", ToolOutcome::Completed, Some("said so"))));
     kept(asked(Event::ToolCallFinished {
+        exit_code: None,
         id: "t1".into(),
         outcome: ToolOutcome::Completed,
         finished_at_ms: None,

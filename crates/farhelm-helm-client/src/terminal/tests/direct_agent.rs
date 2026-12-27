@@ -47,6 +47,9 @@ fn snapshot(reply: &str) -> DirectAgentOutput {
 /// Use a known observation so the codec checks catch timing lost in transit.
 fn delta(text: &str) -> DirectAgentOutput {
     DirectAgentOutput::AssistantTextDelta {
+        item_id: "reply".into(),
+        revision: 1,
+        replace: false,
         text: text.into(),
         observed_at_ms: Some(1_723_456_789_000),
     }

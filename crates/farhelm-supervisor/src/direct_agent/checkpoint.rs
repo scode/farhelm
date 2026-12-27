@@ -715,7 +715,15 @@ fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
         .iter()
         .map(|line| super::transcript::clamp_text(line, 512))
         .collect();
-    let transcript = restore_events(format, runtime.transcript);
+    // A load can keep both the carried conversation and a partial
+    // replay. Give their old, unkeyed chunks disjoint numbers. Formats
+    // 1 and 2 have the reserved run tag zero, as for tool calls.
+    let run_tag = body
+        .driver
+        .get("run_tag")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let transcript = restore_events(format, runtime.transcript, run_tag, 0);
     Ok(Restored {
         record,
         undelivered,
@@ -730,7 +738,7 @@ fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
         earlier_omitted: runtime.earlier_omitted,
         set_aside: runtime
             .set_aside
-            .map(|events| restore_events(format, events)),
+            .map(|events| restore_events(format, events, run_tag, TRANSCRIPT_EVENTS)),
         stdout_partial,
         stderr_through: runtime.stderr_through,
         stderr_partial,
@@ -762,10 +770,43 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
     BASE64.encode(bytes)
 }
 
-/// Decode the prompt even if its recording list is unreadable. Only
+/// Give old text chunks their identities before fitting. A split must
+/// consume revisions just as it does when the chunk arrives live.
+///
+/// Decode a prompt even if its recording list is unreadable. Only
 /// format 6 and later identify generated instructions, and only a list
 /// that fits the whole prompt can justify folding any part of it.
-fn decode_event(format: u16, mut value: Value) -> Option<DirectAgentOutput> {
+fn decode_event(
+    format: u16,
+    mut value: Value,
+    run_tag: u64,
+    number: usize,
+    previous: Option<&DirectAgentOutput>,
+) -> Option<DirectAgentOutput> {
+    // Stream events evolve independently of the frozen driver fields.
+    // Only a wholly unkeyed delta is old. A damaged keyed event still
+    // gets the ordinary unreadable-event warning.
+    if let Some(role @ ("assistant_text_delta" | "thought_delta")) =
+        value.get("t").and_then(Value::as_str)
+        && ["item_id", "revision", "replace"]
+            .iter()
+            .all(|field| value.get(field).is_none())
+    {
+        let thought = role == "thought_delta";
+        let observed_at_ms = if thought {
+            None
+        } else {
+            serde_json::from_value(value["observed_at_ms"].take()).ok()?
+        };
+        return Some(super::transcript::append_text(
+            run_tag,
+            number as u128,
+            thought,
+            serde_json::from_value(value["text"].take()).ok()?,
+            observed_at_ms,
+            previous.and_then(super::transcript::TextTail::of),
+        ));
+    }
     let saved = value.as_object_mut()?.remove("recordings");
     let mut event = serde_json::from_value(value).ok()?;
     if format >= FORMAT_V6
@@ -802,11 +843,16 @@ fn decode_event(format: u16, mut value: Value) -> Option<DirectAgentOutput> {
 /// Validating the fitted event, not only the saved one, is what keeps a
 /// mistake in fitting from writing an event into the snapshot that every
 /// viewer's attach would then reject (R-77XBE).
-fn restore_events(format: u16, values: Vec<Value>) -> Vec<DirectAgentOutput> {
+fn restore_events(
+    format: u16,
+    values: Vec<Value>,
+    run_tag: u64,
+    first: usize,
+) -> Vec<DirectAgentOutput> {
     let mut events = Vec::with_capacity(values.len());
     let mut unreadable = false;
-    for value in values {
-        let parts = decode_event(format, value)
+    for (index, value) in values.into_iter().enumerate() {
+        let parts = decode_event(format, value, run_tag, first + index, events.last())
             .filter(|event| {
                 !matches!(
                     event,

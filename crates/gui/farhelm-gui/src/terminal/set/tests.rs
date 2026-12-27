@@ -8244,6 +8244,9 @@ fn a_reply_tables_controls_sit_before_the_transcript_in_the_windows_tab_order(
         0,
         vec![
             DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 observed_at_ms: None,
                 text: "| A | B |\n|---|---|\n| 1 | 2 |\n".into(),
             },
@@ -8284,6 +8287,9 @@ fn panning_a_reply_table_counts_as_attending_to_the_session(cx: &mut TestAppCont
         0,
         vec![
             DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 observed_at_ms: None,
                 text: table,
             },
@@ -10421,6 +10427,9 @@ fn direct_with_link(
     choose_direct(&mut window, &view);
     agents.borrow_mut()[0].0.output(
         farhelm_proto::direct_agent::DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: REPLY_URL.into(),
         },

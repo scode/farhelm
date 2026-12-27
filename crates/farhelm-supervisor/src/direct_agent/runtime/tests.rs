@@ -2660,6 +2660,9 @@ fn a_restart_that_cannot_continue_keeps_its_carried_transcript() {
             prompt_id: None,
         },
         DirectAgentOutput::AssistantTextDelta {
+            item_id: "prior".into(),
+            revision: 1,
+            replace: false,
             text: "earlier reply".to_string(),
             observed_at_ms: None,
         },
@@ -3194,15 +3197,20 @@ fn a_load_keeps_the_runs_own_checkout_notices_ahead_of_its_replay() {
         );
         core
     };
+    let mut loaded = loading(false);
     let replayed = vec![
         notice("updating the checkout"),
         DirectAgentOutput::AssistantTextDelta {
+            item_id: format!(
+                "i0123456789abcdef-{}",
+                2 * crate::direct_agent::transcript::TRANSCRIPT_EVENTS as u64 + loaded.offset()
+            ),
+            revision: 1,
+            replace: false,
             text: "earlier reply".to_string(),
             observed_at_ms: None,
         },
     ];
-
-    let mut loaded = loading(false);
     stdout(
         &mut loaded,
         b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n",
@@ -3299,6 +3307,7 @@ fn a_load_issues_the_restarts_warnings_again_after_its_replay() {
         b"{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"c-1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"earlier reply\"}}}}\n",
         3,
     );
+    let reply_end = core.offset();
     core.on_input(
         DirectAgentInput::SendPrompt {
             intent: Default::default(),
@@ -3328,6 +3337,12 @@ fn a_load_issues_the_restarts_warnings_again_after_its_replay() {
     assert_eq!(core.status().phase, DriverPhase::Ready);
     let events = core.transcript_events();
     let reply = DirectAgentOutput::AssistantTextDelta {
+        item_id: format!(
+            "i0123456789abcdef-{}",
+            2 * crate::direct_agent::transcript::TRANSCRIPT_EVENTS as u64 + reply_end
+        ),
+        revision: 1,
+        replace: false,
         text: "earlier reply".to_string(),
         observed_at_ms: None,
     };
@@ -5050,6 +5065,7 @@ fn reply_times_follow_the_journal_boundary_inside_a_record() {
                 DirectAgentOutput::AssistantTextDelta {
                     text,
                     observed_at_ms,
+                    ..
                 } => Some((text.as_str(), *observed_at_ms)),
                 _ => None,
             })
@@ -11246,11 +11262,11 @@ async fn a_permission_request_journaled_before_adoption_holds_from_the_first_con
     assert_eq!(state.pending_permissions[0].requested_at_ms, None);
     let replayed = "earlier".repeat(chunks);
     assert!(state.transcript.iter().any(|event| matches!(event,
-        DirectAgentOutput::AssistantTextDelta { observed_at_ms: None, text }
+        DirectAgentOutput::AssistantTextDelta { observed_at_ms: None, text, .. }
             if text == &replayed
     )));
     assert!(state.transcript.iter().any(|event| matches!(event,
-        DirectAgentOutput::AssistantTextDelta { observed_at_ms: Some(4), text }
+        DirectAgentOutput::AssistantTextDelta { observed_at_ms: Some(4), text, .. }
             if text == "old reply"
     )));
     handle.close();
@@ -12179,7 +12195,7 @@ async fn adopts_golden_mid_turn(format: u16, name: &str) {
     }
     assert!(state.transcript.iter().any(|event| matches!(
         event,
-        DirectAgentOutput::AssistantTextDelta { observed_at_ms, text }
+        DirectAgentOutput::AssistantTextDelta { observed_at_ms, text, .. }
             if text == "I'll edit lib.rs." && *observed_at_ms == (format >= 5).then_some(1_005)
     )));
     if format >= 3 {

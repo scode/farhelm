@@ -8016,6 +8016,9 @@ mod recent {
     /// A reply with no prompt on its way from this window, so it can't count as protected work.
     fn reply(text: &str) -> DirectAgentOutput {
         DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: text.into(),
         }

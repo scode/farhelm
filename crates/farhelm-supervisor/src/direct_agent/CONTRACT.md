@@ -635,7 +635,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 
 - R-AE47K: Every checkpoint format, a launch's initial one included, stays readable by every later supervisor. Each
   format keeps golden blobs adopted under test. Format 11 adds Codex alongside ACP and keeps format 10's prompt record,
-  list and delivery evidence (field checks, older prompts and derived IDs in detail).
+  list and delivery evidence. Supply stable item IDs and revisions for unkeyed replies and thoughts (field checks, older
+  prompts and derived IDs in detail).
 - R-HADPJ: Refuse an unreadable checkpoint (one a newer supervisor wrote, or a malformed, truncated or hostile blob)
   without a panic and leave its host untouched (authoritative Unknown unless Error applies under R-BDDCN); an unreadable
   or unfittable event in a readable checkpoint becomes one notice, never a silent gap.
@@ -645,7 +646,7 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   undelivered list are bounded separately (including older runs' larger backlogs, detail). Unwritten agent messages are
   bounded too, refusing new input (except stops confined to the queue, R-HCKBW) and pausing journal reads until drained
   (bounds and gaps in detail). Such input is refused too until restored permission requests with unusable choices are
-  settled (R-2G0T3).
+  settled (R-2G0T3). Split long text appends at the event bound. A replacement or withdrawal always fits one event.
 
 **What the user does reaches the agent once**
 
@@ -714,7 +715,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 **Viewers and other agents**
 
 - R-ZE9PQ: Take the snapshot, prompt record and undelivered list under the attachments lock that replaces the old
-  viewer. Attach serves one snapshot, the record and list in `Prompts` messages, `ReplayComplete`, then live events,
+  viewer. Replace or withdraw an entire reply or thought by ID. Withhold restricted Codex answers, including their
+  questions. Attach serves one snapshot, the record and list in `Prompts` messages, `ReplayComplete`, then live events,
   only while connected to the host (refused before takeover otherwise, with the link's reason, or as not found with the
   way out once the host is gone, and refused to retry while a cleared conversation, a change of root confirmation, a
   queue removal or prompt return awaits publication). Detach viewers on re-adoption, a host refused for good or gone,
@@ -873,6 +875,24 @@ provider ID, root and confirmation state, active turn ID, initial prompt ID, fai
 across adoption. Refuse inconsistent setup phases and repeated outstanding request IDs. Continue from the saved step,
 even partway through an opening reply. Never initialize an established connection again.
 
+**Reply and thought identity (R-5B6V2).** Preserve the supervisor's item IDs and revisions in the transcript. Only when
+all three fields (`item_id`, `revision`, `replace`) are absent, read a reply or thought as an old append. Treat a
+partial identity as a damaged event (R-HADPJ). Give old appends stable identities before fitting them to the event
+bound. Number from the run tag (zero for formats 1 and 2) and the saved event's position. Reserve disjoint ranges for
+the transcript and the history set aside during load, each as large as the transcript's event limit.
+
+ACP supplies no item ID. Start a new item with the journal line's end offset beyond those reserved ranges. Continue the
+last retained item instead when it is text of the same kind (reply or thought), even across adoption. Continue from the
+last revision after splitting a long append (R-PS4ZX). Use the same adjacency rule for old text.
+
+Codex identifies an item within a turn. Keep the mapping from turn and item to the supervisor's number, its kind,
+revision, open or closed state, observed start and any summary indices and preview still needed (R-PS4ZX). Keep the next
+number across adoption and conversation changes. Refuse a checkpoint that aliases two tracked items. For replies, derive
+the viewer ID from the run, conversation and the key for the turn and item. Keep one increasing revision counter for all
+replies in that conversation. A later withdrawal must still reach the same row even when the driver has evicted the
+item. After a gap, skip a range of revisions for surviving plans and thoughts as well as answers. A viewer may have seen
+updates the supervisor missed.
+
 Format 11 adds the optional Guarded reviewer to the launch plan (only automatic review on Guarded Codex), and a distinct
 `client_user_message_id` to every Codex prompt in the write-ahead record and nowhere else (R-650Q4). Reject either field
 under an older header even when null. Save explicit queue intent and a held steer's target turn. An ACP queue holds
@@ -1020,6 +1040,8 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_nine
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_nine_golden_checkpoints_are_adopted,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_ten_blobs_match_the_golden_fixtures,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_ten_golden_checkpoints_are_adopted,
+test:checkpoint/tests.rs::legacy_text_continues_across_adoption,
+test:codex/projection/tests.rs::interleaved_replies_keep_identity_and_only_new_text_changes_age,
 test:acp/tests.rs::a_session_restored_from_before_the_flag_keeps_queueing,
 test:codex/tests.rs::stop_by_steer_waits_for_its_answer,
 test:codex/tests.rs::ctrl_c_stops_the_turn_before_the_steer_answer,
@@ -1101,6 +1123,22 @@ stream's bound would end every viewer's attachment. Neither is kept in the trans
 current meta and plan beside it, so a kept update would only take room, and a run of large ones could push a
 conversation clear's warnings (R-650Q4) out of every snapshot. A restore drops one an earlier build kept there.
 
+Split oversized reply and thought appends into events with increasing revisions of the same item. Cut a replacement to
+one marked excerpt instead. Merge adjacent appends only within one item and the event bound, keeping the first piece's
+replacement flag and the last piece's revision and observation time. A replacement removes every retained piece of the
+item before charging the new text against the transcript bound. It takes the first piece's place, or the end if no piece
+remains. An empty replacement leaves no row. Neither removal counts as trimming.
+
+Track up to 256 Codex items. Evict closed items first. If all are open, warn and retire the oldest, cancelling its tool
+without a finish time or withdrawing its answer preview. Share 64 KiB across previews, running commands and tool output.
+Allow up to 8 KiB each for a shortened title's command and for the output tail. Mark omitted output even when no room
+remains. Before fitting a nonempty replacement, suppress it if it matches the complete retained text. After trimming,
+require the first retained piece to be a replacement for this comparison. Mark the first fitted piece of a new Codex
+text stream as a replacement in retained history only. A live append still adds text without cancelling a gesture.
+Always forward a withdrawal. Never keep a copy of a withdrawn answer in the driver. Keep up to 256 withheld reply keys
+separately across eviction and adoption. On overflow warn once and withhold further answers until a successful
+conversation switch. Still send withdrawals for earlier answers (R-ZE9PQ).
+
 A tool call event is measured as the whole encoded event. Paths, labels and escaped text count toward the bound. If a
 readable tool event still exceeds the byte limit after its text is shortened, keep the paths that fit and at most 64 of
 the parts that fit. An older checkpoint can already hold the full list the stream allows (R-77XBE). Parts left out, then
@@ -1110,8 +1148,14 @@ restored without `diff_totals` never gets them from what is left of it. If an ol
 counts parts left out, a restore moves that number to `omitted_parts`. An older checkpoint's text about a cut diff
 (R-BGGMT) stays last, uses up none of the 64 and never counts as left out. An update that carries no body says nothing:
 its paths are cut without a count, since a body added to hold one would replace what the call's drawer shows. That cut
-is made before the event is kept or shown, so a checkpoint holds tool events as viewers saw them, and a restore fits
-each again and keeps it, whichever build wrote it.
+is made before the event is kept or shown. A new body on an update or finish supersedes the previous update's body for
+the same call, even across updates to other calls. Keep independent title and location changes in their original order.
+Removing a superseded body does not count as trimming. A restore fits the retained events again, whichever build wrote
+them.
+
+Count the lines in a supplied patch before shortening it (R-BGGMT). Keep the operation, paths including any move
+destination, and proposed, applied or failed status. Mark a shortened patch as truncated outside its text. A cut marker
+inside it could be mistaken for a line of the edit.
 
 Messages not yet written to the agent are bounded too (2 MiB and 4096 messages), whoever makes them: a viewer or another
 agent, and the driver's own replies to the agent's requests. Every step that can make messages (a line of the agent's
@@ -1154,7 +1198,13 @@ is not read either, so a session whose agent ended while something it started st
 status (Running, say) until that input closes or Stop ends the process tree (accepted gap). After a flood that can be
 many warnings, and the transcript's bound may push older history out for them.
 
-enforced_by: test:codex/tests.rs::escaping_cannot_overflow_the_host_input_budget,
+enforced_by: test:transcript.rs::a_replacement_rewrites_only_its_item,
+test:transcript.rs::an_oversized_replacement_stays_one_revision,
+test:codex/projection/tests.rs::withdrawals_survive_eviction_and_adoption,
+test:codex/projection/tests.rs::withholding_overflow_stays_closed_until_clear,
+test:transcript.rs::a_patch_excerpt_keeps_whole_counts_and_status,
+test:codex/projection/tests.rs::command_output_keeps_the_tail_until_a_gap,
+test:codex/tests.rs::escaping_cannot_overflow_the_host_input_budget,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::saved_choices_wait_for_catch_up_and_room_before_releasing_prompts,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_live_loop_settles_a_saved_request_after_a_deferred_adoption,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::pinned_startup_notices_outlive_the_trim_until_unpinned,
@@ -1369,15 +1419,15 @@ it cannot tell whether the request's title hides it. A `tool_call` for a call st
 it leaves out stays as last reported, and when the action was not kept, only one giving the title, paths and body makes
 it known again. Only a new call's start takes a field it leaves out as empty.
 
-When a turn ends other than by a prompt sent during it (R-S4ME6), or output is lost, Farhelm ends the calls still
-running and drops what it kept of them, but the agent may still be working on one. While such a call is remembered, a
-request about it is answered cancelled with a warning, with or without a turn open, whatever fields it gives (without
-one once the open turn's cancel was sent, R-HCKBW). That lasts until the agent itself ends the call or starts it again;
-any other update changes nothing. Who ended a call is not saved, so once the driver is rebuilt from a checkpoint (after
-a supervisor restart, a lost connection to the agent host, or a Restart or Delete that failed and left the agent
-running), every ended call it remembers counts as ended by Farhelm. Accepted cost: a request under the ID of a call the
-agent had ended is then cancelled in the same way, also one that was already waiting if the checkpoint does not hold it
-yet.
+On ACP, when a turn ends other than by a prompt sent during it (R-S4ME6), or output is lost, Farhelm ends the calls
+still running and drops what it kept of them, but the agent may still be working on one. While such a call is
+remembered, a request about it is answered cancelled with a warning, with or without a turn open, whatever fields it
+gives (without one once the open turn's cancel was sent, R-HCKBW). That lasts until the agent itself ends the call or
+starts it again; any other update changes nothing. Who ended a call is not saved, so once the driver is rebuilt from a
+checkpoint (after a supervisor restart, a lost connection to the agent host, or a Restart or Delete that failed and left
+the agent running), every ended call it remembers counts as ended by Farhelm. Accepted cost: a request under the ID of a
+call the agent had ended is then cancelled in the same way, also one that was already waiting if the checkpoint does not
+hold it yet.
 
 A `tool_call`, or a `tool_call_update` for a call the driver remembers, whose title, paths or body cannot be read in
 full leaves that call's action not kept.
@@ -2157,6 +2207,36 @@ as the host. `PromptsSaved` (R-650Q4) is live only. Neither belongs in the trans
 hold of the attachments lock that ends the attachment it replaces (R-HCKBW), so input on the old attachment either
 reaches the runtime before the snapshot or never reaches it.
 
+**Changes to retained items.** Replies and thoughts use the same item IDs and increasing revisions live and on
+reattachment (R-5B6V2). Send a replacement or withdrawal as one change. Take the snapshot from the rewritten transcript
+(R-PS4ZX), so even a short suffix that starts inside an item never shows a superseded version. A single item changing
+leaves viewers attached.
+
+For Codex, match root items by turn and item, even between turns or after another turn has started. The prompt record
+handles echoes of the user's own submissions (R-ACCKR). Only a matching open item takes a delta. An `agentMessage`
+snapshot replaces the preview, including any questions. An unchanged completion with a complete preview adds no text and
+leaves its observation time alone. Check moderation before reading the answer or questions. Show an answer only without
+moderation metadata, with an explicit unmoderated result and no display directive, or with version 1 `show`. On `hide`,
+`block` or an unknown directive, withdraw any preview under its existing ID, discard it and ignore subsequent deltas.
+Never put the restricted content in a viewer event or a saved transcript. Ignore later snapshots of the withheld answer
+too, including during replay (R-PS4ZX).
+
+Only reasoning summaries become thoughts. Give each summary index its own ID. A full summary replaces its parts,
+withdrawing any missing from the new summary. Show at most 64 parts, with a notice for a longer summary. Never include
+raw reasoning. Keep a plan item's prose separate from the checklist that `turn/plan/updated` replaces as a whole.
+
+Show commands, file changes, MCP calls, searches and image work as tool calls. Only a single unambiguous
+`commandActions` entry can classify a command as a read or search. Keep the working directory alongside the action path
+so a relative path has a base. Keep a reported exit code independently of the outcome. A command can outlive its turn. A
+completion with no observed start gets a row without either endpoint of a duration. Report terminal interaction without
+echoing input. Keep textual tool results, omitting opaque payloads, image bytes, MCP arguments and child messages.
+
+Use the file item's supplied changes, replacing the proposal on `patchUpdated`. A successful completion alone marks the
+patch applied. Never invent old and new file contents or repeat the cumulative `turn/diff/updated`. If the changes
+cannot be read in full, warn and clear the old proposal.
+
+**Attachment lifetime.**
+
 Detach a viewer if a refusal won't fit its backlog (R-HCKBW) or the viewer falls more than the runtime's backlog behind.
 Detach all viewers when the runtime re-adopts its host, the host goes away or becomes unusable for good, or a
 `session/load` replay or a conversation clear (R-BWGME) replaces the transcript. Viewers attach again when the host can
@@ -2236,7 +2316,12 @@ pending requests, waiting questions and held prompts never do. What the host wai
 a snapshot. A mode the agent lists more than once is kept once at opening, in configuration updates and replies, and
 when restoring a run saved by an earlier build, so the current mode is a single entry.
 
-enforced_by:
+enforced_by: test:codex/projection/tests.rs::display_restrictions_withdraw_previews_and_suppress_later_text,
+test:codex/projection/tests.rs::only_summary_parts_become_thoughts,
+test:codex/projection/tests.rs::structured_steps_and_plan_text_are_independent,
+test:codex/projection/tests.rs::a_proposal_can_change_and_fail,
+test:codex/projection/tests.rs::orphan_commands_keep_exit_code_without_an_invented_span,
+test:codex/projection/tests.rs::tool_details_do_not_dump_opaque_results,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unanswered_change_reaches_viewers_through_snapshots_and_live_changes_alone,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_prompt_record_follows_a_full_snapshot,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_named_clear_keeps_its_name_through_setup,

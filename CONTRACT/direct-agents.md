@@ -39,27 +39,31 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   goes unanswered (when nothing moves is in detail). Each uninterrupted stretch of thoughts and tool calls in a turn
   folds into one initially closed work-group row; inside an open work group, consecutive successful reads and searches
   fold together. Manual folds stay put for retained thoughts, calls, outer and inner groups, and recordings, even after
-  a group loses its first members, except that a reattach closes a thought again, and work that holds only such
-  thoughts, when it can't tell which one the user opened (detail). A turn starts without a divider. On a normal end,
-  when the turn duration is known, a single uncut work group settles to `Worked for <compact duration>` and split or
-  cut-start work shows `Turn <compact duration>` on the last group (otherwise counts or `Thinking details` remain); a
-  plain reply with no work leaves no completion row, and a normal stop known to have had neither work nor reply leaves a
-  quiet `Turn complete` row (with compact duration when known, e.g. `Turn complete · 4s`) unless a prompt comes right
-  after it. An overtaken turn leaves no completion row, keeps neutral counts (or `Thinking details`) with no duration,
-  keeps tools still running from it active rather than `unfinished`, and updates them in place as results arrive, across
+  a group loses its first members on reattach. Replies and thoughts keep their identity through corrections. A steer
+  closes the work group and leaves the turn open. A turn starts without a divider. On a normal end, when the turn
+  duration is known, a single uncut work group settles to `Worked for <compact duration>` and split or cut-start work
+  shows `Turn <compact duration>` on the last group (otherwise counts or `Thinking details` remain); a plain reply with
+  no work leaves no completion row, and a normal stop known to have had neither work nor reply leaves a quiet
+  `Turn complete` row (with compact duration when known, e.g. `Turn complete · 4s`) unless a prompt comes right after
+  it. An overtaken turn leaves no completion row, keeps neutral counts (or `Thinking details`) with no duration, keeps
+  tools still running from it active rather than `unfinished`, and updates them in place as results arrive, across
   reconnects too. Cancelled, refused, limited or failed turns and a lost connection say what happened.
+- R-Z2PG9: Withhold the whole Codex (Farhelm) answer, questions included, for `hide`, `block` or an unrecognized
+  moderation directive. Show it only for version 1 `show`, absent moderation metadata or an explicit report of no
+  moderation without a directive. Withdraw any preview in the same update, including from copy, search and assistive
+  technology. Apply the same rule on replay.
 - R-MQKCY: A recording dictated into a prompt shows in the transcript as one line,
   `Voice prompt · <file name> · <m:ss>`. Opening it shows the instruction Farhelm inserted and the file's full path.
   Fold only an instruction Farhelm recorded inserting and the user left unedited. Everything else in the prompt stays
   visible there. A prompt on its way or queued keeps one row, which names the user's own text first (detail).
-- R-3WY57: Show the age of each visible reply block from its most recently observed text, with that instant in the
-  viewer's local time on hover. Later work never makes an earlier reply younger. Show elapsed turn, tool and pending
-  approval time separately, freezing each known span when it ends. Turn time includes waits and counts overlapping work
-  once. Keep times the host retained on reattachment (checkpoint limits in detail), omit unknown times and never date
-  old output by replay, recovery or display time. Use the session age buckets for replies and for the row a settled form
-  leaves, compact spans (zero-padded seconds under 1 hour and seconds omitted at 1 hour and above: `0s`, `48s`,
-  `1m 00s`, `1m 03s`, `1h 02m`) for frozen turn durations on settled work-group headers (`Worked for …`, `Turn …`) and
-  quiet empty-turn completion rows (`Turn complete · …`), whole seconds rounded down in unpadded units with none dropped
+- R-3WY57: Age a visible reply block from its latest text, corrections included, with that instant in the viewer's local
+  time on hover. Later work never makes an earlier reply younger. Show elapsed turn, tool and pending approval time
+  separately, freezing each known span when it ends. Turn time includes waits and counts overlapping work once. Keep
+  times the host retained on reattachment (checkpoint limits in detail), omit unknown times and never date old output by
+  replay, recovery or display time. Use the session age buckets for replies and for the row a settled form leaves,
+  compact spans (zero-padded seconds under 1 hour and seconds omitted at 1 hour and above: `0s`, `48s`, `1m 00s`,
+  `1m 03s`, `1h 02m`) for frozen turn durations on settled work-group headers (`Worked for …`, `Turn …`) and quiet
+  empty-turn completion rows (`Turn complete · …`), whole seconds rounded down in unpadded units with none dropped
   (`0s`, `59s`, `1m 5s`, `1h 0m 0s`, `25h 0m 0s`) for the pinned activity line's turn time and its tool call time, which
   shows from 6 seconds, and `m:ss` or `h:mm:ss` for tool drawers, approval waits, and abnormal stop rows. Outer work
   groups carry the turn's frozen elapsed time (never summed tool time); inner exploration groups have no group timer and
@@ -124,7 +128,7 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   implicit trailing cells, syntax, padding and wraps, and copy a surplus line as one escaped literal line. Selection
   keeps stats and visible times. Copy table takes the completed table including headings without reply metadata. Neither
   includes a destination hidden behind a closed label. Only fully visible table targets act. A link moved under the
-  pointer by table layout or panning waits for pointer movement too.
+  pointer by table layout or panning waits for pointer movement too. Retire stale links and selections on a rewrite.
 - R-PW8TS: Only assistant replies render pipe tables. Require a complete matching header and delimiter in one quote
   context outside code, never joining across blocks or gaps. A table indented by four or more columns needs the same
   indentation on every line, and is drawn that far in (limit in detail). Keep streaming tails visible, absent trailing
@@ -136,7 +140,7 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   and on that table during a scrollbar drag or table pan (including momentum) until end, cancellation or focus loss
   (explicit pane resize or text-size changes refit immediately, holding the active allocation strategy across an
   oscillating resize drag until rest), and solving once when the table closes (never on silence or across a gap) so live
-  streaming and replay match at the same settled width. Pan all columns together per table by deliberate horizontal
+  streaming and replay match at the same settled width. Size rewritten tables afresh. Pan each table by horizontal
   gesture, Shift+wheel, draggable scrollbar or keyboard. Show where more remains. Vertical input always scrolls the
   transcript as over prose, even over the rail. What is left of a table's pan never moves another table or the
   transcript (when a pan ends is in detail). Keep one accessible and selectable header, with values in reading order and
@@ -242,11 +246,14 @@ Opening a work group shows its thoughts and calls in the order they happened, on
 there do consecutive successful reads and searches within one turn fold together. Opening that inner group shows each
 call with its own drawer. A fold the user changes stays as they left it, and closing the outer row changes nothing
 inside it. That includes both group folds for surviving members even if the start of the group drops out of the
-transcript, locally or on reattach (R-W4Y0S). Thoughts are the exception. A thought is known by its place in its turn.
-When a reattach can't rely on that place, it closes the thought instead of opening the wrong one, and also the outer row
-of work that holds nothing else to know it by. That is so when the start of the thought's turn is missing from what the
-host sends, or was missing from what it sent at the last attach. For a thought that belongs to no known turn, as in a
-loaded history, it is so when earlier output is cut away, or when the agent was restarted or still starting.
+transcript, locally or on reattach (R-W4Y0S). Identify replies and thoughts by the host's IDs (R-5B6V2), even when the
+start of a turn is missing. A newer revision can add text, replace the item in place or withdraw it. Recompute the work
+groups and their counts from what remains. Keep the reader's place on surviving content.
+
+A message steering Codex (Farhelm) ends the stretch of work above it without ending the turn. Show only the summaries
+Codex supplies for reasoning. Show a command's exit code when reported. A proposed file change can be revised before it
+succeeds or fails. Show the paths and patch with its current status, without counting the turn's cumulative diff as
+another change.
 
 A folded thought, tool, group or recording takes one line at every pane width. A line too long for the pane is cut at
 its edge and wraps in full once the row is open. A work group's row stays one line even then, shortened so that a
@@ -347,13 +354,33 @@ test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::exploration_stops_at
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_refusal_leaves_an_arriving_reply_whole,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_refusal_leaves_an_arriving_thought_whole,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::appended_members_remember_their_group_across_a_snapshot_cut,
-test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_choice_goes_when_the_start_of_its_turn_is_cut,
-test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_choice_in_a_loaded_history_stays_only_while_its_beginning_does,
-test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::a_choice_does_not_follow_thoughts_numbered_from_a_cut,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_thought_keeps_its_choice_by_id_across_cuts,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::a_choice_follows_a_thought_after_a_cut,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_revision_changes_only_the_named_item,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_withdrawal_rejoins_work,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_command_exposes_its_observed_exit_code,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_patch_retains_its_paths_hunks_and_status,
+test:crates/farhelm-supervisor/src/direct_agent/codex/projection/tests.rs::only_summary_parts_become_thoughts,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_names_the_latest_action_across_prompts,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_request_waiting_between_turns_shows_on_the_activity_line,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_latest_unfinished_call_needs_evidence_after_a_gap,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_prompt_caret_and_text_start_two_cells_in_beside_the_elbow,
+review
+
+### R-Z2PG9: When Codex withholds an answer
+
+Honor `moderation.display` on the entire Codex (Farhelm) answer, questions included. Withhold it for `hide`, `block` or
+an unrecognized directive. Show it for version 1 `show`, when Codex supplies no moderation metadata, or when it reports
+no moderation and gives no directive.
+
+Codex can send a preview before it supplies that instruction. As soon as the restriction arrives, withdraw the preview
+in the same update, without showing the restricted text even for one frame. Leave nothing of that answer in the
+transcript, copy, search or accessible text, even offscreen. Later fragments, reattachment and loading history must not
+bring it back. This cannot undo a copy the user made before Codex restricted the answer.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/codex/projection/tests.rs::display_restrictions_withdraw_previews_and_suppress_later_text,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_rewritten_table_and_a_withdrawal_match_a_fresh_view,
 review
 
 ### R-MQKCY: Sent recordings
@@ -382,7 +409,9 @@ test:crates/gui/farhelm-gui/src/voice/tests.rs::wav_duration_counts_complete_mil
 Show each reply block's age as soon as it has a visible row, even while text is streaming or a tool keeps the turn open.
 The latest text in that block determines both the age and the exact local time on hover (R-SAQ39). More text updates
 both for that block alone. As elsewhere, an already open tooltip keeps its time until reopened (R-KYSGE). If the latest
-chunk is undated, omit both even if the preceding chunk had a time.
+chunk or correction is undated, omit both even if the preceding chunk had a time. Confirming the same text adds no time.
+Steering keeps the original turn start. On normal completion show the total only once, on the last work group if there
+is work.
 
 Use the session list's age buckets (R-ECEWD) only for replies and for the row of a settled form (R-YC4WY), which ages
 from the time it was settled, with that time on hover. Under ten seconds reads `now`, ten through 59 seconds reads
@@ -421,6 +450,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::a_turns_time_go
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::supersession_adds_no_row_or_duration,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::superseded_work_keeps_its_live_tools_across_reattach,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_reply_ages_from_its_latest_chunk_even_during_the_turn,
+test:crates/farhelm-supervisor/src/direct_agent/codex/projection/tests.rs::interleaved_replies_keep_identity_and_only_new_text_changes_age,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_refusal_leaves_the_reply_age_alone,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_same_cut_history_can_have_a_continuous_or_an_uncertain_turn,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_running_tool_keeps_its_first_start_and_first_finish,
@@ -826,6 +856,10 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::held_keys_still_copy_a_se
 
 ### R-Z6HX9: Markdown and copy
 
+A replacement changes the rendered Markdown, row heights and accessible text together, even outside the viewport. A
+replacement or withdrawal retires stale link targets, including a press awaiting release, and selections that could copy
+the old text. The same holds on reattach.
+
 Headings, emphasis, quotes and code blocks are styled within the monospace grid, and web links and file paths are
 clickable. A folded row copies its whole summary line with long paths still shortened, even where the pane's edge cuts
 it. That includes its counts and status in full, also where a narrow pane cuts them or leaves some out (R-F20D9). A work
@@ -879,6 +913,7 @@ closed label.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::markdown_spans_are_drawn_without_markers_and_still_escaped,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_replacement_retires_link_presses_and_copy_ranges,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::brackets_without_a_destination_keep_their_formatting,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_stray_marker_leaves_later_italics_alone,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::longer_backtick_runs_quote_code_with_backticks,
@@ -933,7 +968,8 @@ delimiter is complete. A blank line, the start of another block or a completed l
 row's missing trailing values are empty. A row with more cells than the header stays as the agent wrote it, apart from
 an indented table's indentation (above), over the whole width that leaves in the pane, and the table goes on after it.
 
-Keep the columns aligned at every pane width. Values wrap within their cells first.
+Keep the columns aligned at every pane width. Values wrap within their cells first. When a reply is replaced, size its
+tables from the new text alone, even if a table starts at exactly the same place in both versions.
 
 The header and the first three complete body rows decide what kind of column each one is: how narrow it can get and how
 much of the spare room it takes. Later complete rows refine the widths. A last line that is still arriving, a cell the
@@ -969,6 +1005,7 @@ covers can't be clicked, and a selection dragged onto it from elsewhere ends at 
 less far where they have to, so that no row passes behind the header or the scrollbar unseen. Copying is in R-Z6HX9.
 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_reply_table_reads_as_columns,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_rewritten_table_and_a_withdrawal_match_a_fresh_view,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/reach.rs::a_screen_reader_that_connects_late_gets_every_row,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::vertical_turns_over_a_table_scroll_as_over_prose,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_sideways_swipe_pans_one_table,

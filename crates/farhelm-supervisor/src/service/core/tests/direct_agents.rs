@@ -2853,6 +2853,7 @@ fn a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates
     };
     let finished =
         |id: &str, outcome: ToolOutcome, finished_at_ms| DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
             diff_totals: None,
             omitted_parts: 0,
             finished_at_ms,
@@ -11892,6 +11893,9 @@ fn each_run_s_host_starts_with_a_tag_of_its_own() {
             .expect("a direct agent"),
     );
     let carried = vec![DirectAgentOutput::AssistantTextDelta {
+        item_id: "prior".into(),
+        revision: 1,
+        replace: false,
         observed_at_ms: None,
         text: "the earlier run's reply".to_string(),
     }];

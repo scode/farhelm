@@ -4854,14 +4854,22 @@ impl AcpDriver {
             "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk" => {
                 let text = update.get("content").and_then(content_text);
                 match (kind.as_str(), text) {
-                    ("agent_message_chunk", Some(text)) => {
-                        out.event(DirectAgentOutput::AssistantTextDelta {
+                    (role @ ("agent_message_chunk" | "agent_thought_chunk"), Some(text)) => {
+                        // ACP gives a chunk no message ID. The journal counts
+                        // every line exactly once, including across adoption
+                        // and gaps. Reserve the first two transcript budgets
+                        // for unkeyed history a prior supervisor left behind.
+                        let number = u128::from(self.line_end)
+                            + 2 * super::transcript::TRANSCRIPT_EVENTS as u128;
+                        let event = super::transcript::append_text(
+                            self.state.run_tag,
+                            number,
+                            role == "agent_thought_chunk",
                             text,
-                            observed_at_ms: out.event_time,
-                        });
-                    }
-                    ("agent_thought_chunk", Some(text)) => {
-                        out.event(DirectAgentOutput::ThoughtDelta { text });
+                            out.event_time,
+                            out.previous_text.take(),
+                        );
+                        out.event(event);
                     }
                     // The user's own words come back only as a `session/load`
                     // replays the conversation: that is a load's history, a
@@ -5162,6 +5170,7 @@ impl AcpDriver {
         });
         if let Some(outcome) = outcome {
             out.event(DirectAgentOutput::ToolCallFinished {
+                exit_code: None,
                 diff_totals: None,
                 omitted_parts: 0,
                 id,
@@ -5208,6 +5217,7 @@ impl AcpDriver {
                 // A late report can still carry content for the drawer,
                 // but cannot date the call's end a second time.
                 out.event(DirectAgentOutput::ToolCallFinished {
+                    exit_code: None,
                     diff_totals,
                     omitted_parts,
                     id,
@@ -5315,6 +5325,7 @@ impl AcpDriver {
             call.action = None;
             call.unshowable = false;
             out.event(DirectAgentOutput::ToolCallFinished {
+                exit_code: None,
                 diff_totals: None,
                 omitted_parts: 0,
                 id: call.id.clone(),
@@ -5406,6 +5417,7 @@ impl AcpDriver {
             .into_iter()
             .filter(|call| call.running)
             .map(|call| DirectAgentOutput::ToolCallFinished {
+                exit_code: None,
                 diff_totals: None,
                 omitted_parts: 0,
                 finished_at_ms: None,
@@ -7229,6 +7241,7 @@ impl Supplied {
                             })
                         }
                         ToolBody::Text { text } => Some(KeptPart::Text { text }),
+                        ToolBody::Patch { .. } => None,
                     })
                     .collect::<Option<Vec<_>>>()?,
             ),

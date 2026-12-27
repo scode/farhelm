@@ -23,6 +23,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   maintainer chose to withdraw the old Restart target before showing a new conversation and accepted that even a
   confirmed thread might not yet be on disk. See decisions 4–6 in plan `direct-agent-codex`.
 
+- 2026-12-27 (R-P2FZ3, R-Z2PG9, R-3WY57, R-Z6HX9, R-PW8TS) Codex can correct or withhold a reply after streaming a
+  preview. Plan `direct-agent-codex` gives each reply and thought its own identity across updates and reattachment so
+  the pane can retire the right text, links and table measurements. This removes the reason for the 2026-12-24 exception
+  for thought folds. A cut can change a thought's position without changing which thought the user opened.
+
 - 2026-12-27 (R-ZED3J, R-3WWNF, R-HMFAM, R-JQ5EK, R-04E0J) The maintainer chose to let Codex (Farhelm) use the
   destination's existing sign-in. The app-server guide allows continued use by local or open-source apps but leaves the
   case of a new local app unclear. With the trust switch off, the maintainer chose to let Codex save trust for a project

@@ -874,6 +874,9 @@ fn prompts_prose_and_diffs_are_drawn_escaped(cx: &mut TestAppContext) {
                 prompt_id: None,
             },
             DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 observed_at_ms: None,
                 text: "line one\nline \u{202e}two".into(),
             },
@@ -1580,6 +1583,9 @@ fn escape_aimed_at_a_queued_prompt_that_went_meanwhile_does_not_interrupt(cx: &m
         "the premise: the frame on screen shows no queue"
     );
     h.send(DirectAgentOutput::AssistantTextDelta {
+        item_id: "reply".into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         observed_at_ms: None,
         text: "still working".into(),
     });
@@ -6054,6 +6060,7 @@ fn a_drawer_the_user_folded_stays_folded_when_its_call_finishes(cx: &mut TestApp
     h.click_drawer(1);
     assert_eq!(h.rows().len(), 2, "folded to its head");
     h.send(DirectAgentOutput::ToolCallFinished {
+        exit_code: None,
         diff_totals: None,
         omitted_parts: 0,
         finished_at_ms: None,
@@ -6074,6 +6081,9 @@ fn an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line(cx: &mut Tes
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: "done".into(),
         }],
@@ -6126,6 +6136,9 @@ fn an_event_before_the_snapshot_restarts_the_stream(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.fake().attach();
     h.send(DirectAgentOutput::AssistantTextDelta {
+        item_id: "reply".into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         observed_at_ms: None,
         text: "too early".into(),
     });
@@ -6155,6 +6168,9 @@ fn a_second_snapshot_restarts_the_stream(cx: &mut TestAppContext) {
     let holding = |text: &str| {
         let text = text.into();
         let reply = DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text,
         };
@@ -7994,6 +8010,9 @@ fn a_changed_request_restarts_the_guard_and_an_unchanged_redraw_does_not(cx: &mu
     );
     advance(h.cx, ASK_GUARD / 2);
     h.send(DirectAgentOutput::AssistantTextDelta {
+        item_id: "reply".into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         observed_at_ms: None,
         text: "still here".into(),
     });
@@ -9975,6 +9994,7 @@ fn the_ask_bar_shows_the_requests_own_details_never_a_drawers() {
             vec![
                 command("EARLIER"),
                 DirectAgentOutput::ToolCallFinished {
+                    exit_code: None,
                     diff_totals: None,
                     omitted_parts: 0,
                     finished_at_ms: None,
@@ -12946,6 +12966,9 @@ fn markdown_spans_are_drawn_without_markers_and_still_escaped(cx: &mut TestAppCo
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: "# Plan\n**bold \u{202e}x** and `rm \u{202e}y`\n".into(),
         }],
@@ -12975,6 +12998,9 @@ fn quoted_tilde_code_draws_and_copies_verbatim(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: "> ~~~sh\n> # install\n> echo `pwd` '*ok*'\n> ~~~\n# Next".into(),
         }],
@@ -13014,6 +13040,7 @@ fn a_drag_across_rows_copies_what_they_show(cx: &mut TestAppContext) {
         }],
     };
     let done = DirectAgentOutput::ToolCallFinished {
+        exit_code: None,
         diff_totals: None,
         omitted_parts: 0,
         finished_at_ms: None,
@@ -13022,6 +13049,9 @@ fn a_drag_across_rows_copies_what_they_show(cx: &mut TestAppContext) {
         body: None,
     };
     let reply = DirectAgentOutput::AssistantTextDelta {
+        item_id: "reply".into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         observed_at_ms: None,
         text: "```cargo test```\nIt **works**".into(),
     };
@@ -13088,6 +13118,9 @@ fn sealing_a_reply_preserves_the_selected_text(cx: &mut TestAppContext) {
     let now = h.pin_timing();
     h.send(turn_one_started());
     h.send(DirectAgentOutput::AssistantTextDelta {
+        item_id: "reply".into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         text: "one\ntwo".into(),
         observed_at_ms: Some(now - 60_000),
     });
@@ -13100,6 +13133,9 @@ fn sealing_a_reply_preserves_the_selected_text(cx: &mut TestAppContext) {
     assert_eq!(copied(&mut h), "one  1m\ntwo");
     for (time, expected) in [(Some(now), "one  now\ntwo"), (None, "one\ntwo")] {
         h.send(DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             text: "\nmore".into(),
             observed_at_ms: time,
         });
@@ -13144,6 +13180,9 @@ fn a_selection_goes_when_the_rows_above_it_change(cx: &mut TestAppContext) {
         }],
     };
     let reply = DirectAgentOutput::AssistantTextDelta {
+        item_id: "reply".into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         observed_at_ms: None,
         text: "one\ntwo".into(),
     };
@@ -13168,6 +13207,7 @@ fn a_selection_goes_when_the_rows_above_it_change(cx: &mut TestAppContext) {
         "the premise: the copy key copies the selection"
     );
     h.send(DirectAgentOutput::ToolCallFinished {
+        exit_code: None,
         diff_totals: None,
         omitted_parts: 0,
         finished_at_ms: None,
@@ -13231,6 +13271,9 @@ fn the_edit_menus_copy_copies_selected_rows_from_the_transcripts_stop(cx: &mut T
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: "one\ntwo".into(),
         }],
@@ -13274,6 +13317,9 @@ fn a_selection_left_in_a_hidden_editor_does_not_block_copying_the_rows(cx: &mut 
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: "one\ntwo".into(),
         }],
@@ -13327,6 +13373,9 @@ fn a_selection_left_in_an_unfocused_editor_does_not_block_copying_the_rows(
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: "one\ntwo".into(),
         }],
@@ -13573,6 +13622,9 @@ impl Harness<'_> {
 /// A reply naming a web address and a file path, as an agent writes them in prose.
 fn reply_with_links() -> DirectAgentOutput {
     DirectAgentOutput::AssistantTextDelta {
+        item_id: "reply".into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         observed_at_ms: None,
         text: "See https://example.com/docs and notes/plan.md for details".into(),
     }
@@ -13596,6 +13648,9 @@ fn a_shortened_path_discloses_before_its_first_check() {
                     prompt_id: None,
                 },
                 DirectAgentOutput::AssistantTextDelta {
+                    item_id: "reply".into(),
+                    revision: crate::direct_agent::tests::next_revision(),
+                    replace: false,
                     observed_at_ms: None,
                     text: format!("{path}\n{path}"),
                 },
@@ -13696,6 +13751,9 @@ fn only_plain_paths_shorten_and_later_links_keep_their_positions(cx: &mut TestAp
     let path = "/workspace/inbox/recordings/voice-1.wav";
     let uri = format!("file://{path}");
     h.attach(snapshot(vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
         observed_at_ms: None,
         text: format!("{uri}\n**{path}**\u{202e}\n\u{202e}`{path}`\n**/workspace**`/inbox/recordings/voice-1.wav` {path}:12 [docs]({uri}) https://example.org"),
     }], None, vec![]));
@@ -13752,12 +13810,20 @@ fn approvals_and_literal_rows_keep_paths_exact(cx: &mut TestAppContext) {
                 recordings: Vec::new(),
                 prompt_id: None,
             },
-            DirectAgentOutput::ThoughtDelta { text: path.into() },
+            DirectAgentOutput::ThoughtDelta {
+                item_id: "thought".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
+                text: path.into(),
+            },
             DirectAgentOutput::Notice {
                 kind: NoticeKind::Info,
                 text: path.into(),
             },
             DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 observed_at_ms: None,
                 text: format!("```\n{path}\n```"),
             },
@@ -13796,6 +13862,9 @@ fn a_label_discloses_its_escaped_target_without_opening_it(cx: &mut TestAppConte
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: "> **[notes/\u{202e}file](https://example.org/\u{202e}x)**".into(),
         }],
@@ -13835,6 +13904,9 @@ fn a_printed_url_keeps_its_underscores_on_click(cx: &mut TestAppContext) {
     let url = "https://example.org/_next_/a.js";
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: url.into(),
         }],
@@ -13856,6 +13928,9 @@ fn only_whole_disclosed_targets_link(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: concat!(
                 "[a](notes/a.md:12) [b](notes/b.md:12:3) [c](file:///notes/c.md) [d](notes/d.md,)\n",
@@ -13900,6 +13975,9 @@ fn opening_and_closing_a_line_hold_back_the_link_under_the_pointer() {
         let mut h = harness(cx);
         h.attach(snapshot(
             vec![DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 observed_at_ms: None,
                 text: "[one](https://one.example)   [second label](x) https://last.example".into(),
             }],
@@ -13925,6 +14003,9 @@ fn opening_and_closing_a_line_hold_back_the_link_under_the_pointer() {
         // A stream update can replace the held address under a stationary pointer.
         // The new address must regain its hover without waiting for movement.
         h.send(DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: "/more".into(),
         });
@@ -13953,6 +14034,9 @@ fn a_lines_help_comes_back_after_the_pointer_crossed_a_link_in_it(cx: &mut TestA
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: "plain words [label](https://one.example)".into(),
         }],
@@ -14467,6 +14551,9 @@ fn a_link_inside_escaped_text_stays_escaped_and_plain(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: "bad https://evil.example/\u{202e}gro and good https://ok.example/".into(),
         }],
@@ -14502,6 +14589,9 @@ fn markdown_styles_do_not_cut_web_addresses_or_paths_short(cx: &mut TestAppConte
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: "# **https://one.example**.two.example/docs\n\
                    **https://one.example**:bad/docs file:**/tmp/no** //`no.txt`\n\
@@ -14551,6 +14641,9 @@ fn markdown_styles_do_not_cut_web_addresses_or_paths_short(cx: &mut TestAppConte
 /// delta grows that row rather than starting one.
 fn long_reply(lines: usize) -> DirectAgentOutput {
     DirectAgentOutput::AssistantTextDelta {
+        item_id: "reply".into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         observed_at_ms: None,
         text: (1..=lines)
             .map(|line| format!("line {line}"))
@@ -14581,6 +14674,9 @@ fn a_row_growing_at_the_bottom_stays_in_view(cx: &mut TestAppContext) {
     assert_eq!(offset, -max, "the premise: it follows the bottom");
     let rows = h.rows().len();
     h.send(DirectAgentOutput::AssistantTextDelta {
+        item_id: "reply".into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         observed_at_ms: None,
         text: "word ".repeat(800),
     });
@@ -14667,6 +14763,9 @@ fn a_one_pixel_scroll_up_stops_following(cx: &mut TestAppContext) {
 /// its byte bound with few rows.
 fn heavy_thought(n: usize) -> DirectAgentOutput {
     DirectAgentOutput::ThoughtDelta {
+        item_id: format!("thought-{n}"),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         text: format!("t{n}\n{}", "x".repeat(300 * 1024)),
     }
 }
@@ -14674,6 +14773,9 @@ fn heavy_thought(n: usize) -> DirectAgentOutput {
 /// A ten-line reply whose lines read `a<n> line <k>`, so each row can be found by its text.
 fn tagged_reply(n: usize) -> DirectAgentOutput {
     DirectAgentOutput::AssistantTextDelta {
+        item_id: format!("answer-{n}"),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         observed_at_ms: None,
         text: (1..=10)
             .map(|line| format!("a{n} line {line}"))
@@ -14748,6 +14850,7 @@ fn running_read(id: &str) -> DirectAgentOutput {
 /// The read call `id` finishing as completed, its body unchanged.
 fn read_finished(id: &str) -> DirectAgentOutput {
     DirectAgentOutput::ToolCallFinished {
+        exit_code: None,
         diff_totals: None,
         omitted_parts: 0,
         finished_at_ms: None,
@@ -14760,6 +14863,7 @@ fn read_finished(id: &str) -> DirectAgentOutput {
 /// The call `id` failing, its body unchanged.
 fn call_failed(id: &str) -> DirectAgentOutput {
     DirectAgentOutput::ToolCallFinished {
+        exit_code: None,
         diff_totals: None,
         omitted_parts: 0,
         finished_at_ms: None,
@@ -15491,6 +15595,7 @@ fn a_drawers_head_says_what_a_click_does(cx: &mut TestAppContext) {
                 body: Vec::new(),
             },
             DirectAgentOutput::ToolCallFinished {
+                exit_code: None,
                 diff_totals: None,
                 omitted_parts: 0,
                 finished_at_ms: None,
@@ -16882,6 +16987,9 @@ impl Harness<'_> {
     fn reply_printing(&mut self, urls: &[&str]) -> Vec<gpui::Point<gpui::Pixels>> {
         self.attach(snapshot(
             vec![DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 observed_at_ms: None,
                 text: format!("serving {}", urls.join(" ")),
             }],
@@ -16900,6 +17008,9 @@ impl Harness<'_> {
         let more: String = (1..=60).map(|line| format!("\nline {line}")).collect();
         self.attach(snapshot(
             vec![DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 observed_at_ms: None,
                 text: format!("serving {address}{more}"),
             }],
@@ -17100,6 +17211,9 @@ fn a_loopback_click_needs_a_successful_tunnel_read(cx: &mut TestAppContext) {
     // Keep the link clear of the failure notice and the previous click's explanation.
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: format!("1\n\n2\n\n3\n\n4\n\n5\n\n6\n\n{LOOPBACK_URL}"),
         }],
@@ -17400,6 +17514,9 @@ fn a_cmd_click_needs_the_whole_unescaped_markdown_address(cx: &mut TestAppContex
     h.tunnel_consent(true);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: format!(
                 "# **{LOOPBACK_URL}**\u{202e}\n# \u{202e}`{LOOPBACK_URL}`\n# **http://localhost**:5173/app?x=1"
@@ -18125,6 +18242,9 @@ fn a_link_refusal_and_the_tunnel_notice_are_drawn_together(cx: &mut TestAppConte
     // takes a hover.
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: format!("serving {LOOPBACK_URL}\n\n1\n\n2\n\n3\n\n4\n\n5\n\n6\n\nand {OTHER}"),
         }],
@@ -18273,6 +18393,9 @@ fn a_refused_file_click_is_refused_again_for_the_same_reason(cx: &mut TestAppCon
         .collect();
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: lines.join("\n\n"),
         }],
@@ -18322,6 +18445,9 @@ fn a_newer_file_status_replaces_a_link_refusal(cx: &mut TestAppContext) {
     h.on_a_mac();
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: format!("serving {LOOPBACK_URL} from notes/plan.md"),
         }],
@@ -18408,6 +18534,9 @@ impl Harness<'_> {
     fn start_a_save(&mut self) -> FakeAnswer<SavedDownload> {
         self.attach(snapshot(
             vec![DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 observed_at_ms: None,
                 text: "see notes/plan.md".into(),
             }],
@@ -18658,6 +18787,9 @@ impl Harness<'_> {
         let more: String = (1..=60).map(|line| format!("\nline {line}")).collect();
         self.attach(snapshot(
             vec![DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 observed_at_ms: None,
                 text: format!("{addresses}\n\nnotes/plan.md\n{more}"),
             }],
@@ -18829,6 +18961,7 @@ fn a_double_click_on_the_message_line_folds_no_heading_under_it(cx: &mut TestApp
                 body: Vec::new(),
             },
             DirectAgentOutput::ToolCallFinished {
+                exit_code: None,
                 diff_totals: None,
                 omitted_parts: 0,
                 finished_at_ms: None,
@@ -18837,6 +18970,9 @@ fn a_double_click_on_the_message_line_folds_no_heading_under_it(cx: &mut TestApp
                 body: None,
             },
             DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 observed_at_ms: None,
                 text: format!(
                     "{}notes/plan.md\n{}",
@@ -18881,6 +19017,9 @@ fn a_drag_selects_the_rows_under_the_message_line(cx: &mut TestAppContext) {
     let lines = ["first", "second", "third", "fourth", "fifth", "sixth"].join("\n");
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: format!("{lines}\nnotes/plan.md\n{}", "a line\n".repeat(60)),
         }],
@@ -19001,6 +19140,9 @@ fn a_display_over_the_message_line_still_lets_its_link_be_clicked(cx: &mut TestA
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: format!(
                 "{}notes/plan.md\n{}",
@@ -19152,6 +19294,9 @@ fn a_refusal_hold_ends_when_its_row_is_rebuilt_with_another_link(cx: &mut TestAp
         "the premise: its explanation is raised"
     );
     h.send(DirectAgentOutput::AssistantTextDelta {
+        item_id: "reply".into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         observed_at_ms: None,
         text: "1".into(),
     });
@@ -19228,6 +19373,9 @@ impl Harness<'_> {
         let lines: Vec<String> = (1..=16).map(|line| line.to_string()).collect();
         h.attach(snapshot(
             vec![DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 observed_at_ms: None,
                 text: format!("{}\n\n{LOOPBACK_URL}", lines.join("\n\n")),
             }],
@@ -19426,6 +19574,9 @@ fn a_sequence_pill_over_a_remote_loopback_display_refuses_the_click(cx: &mut Tes
         .collect();
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: lines.join("\n\n"),
         }],
@@ -19506,6 +19657,9 @@ fn a_sequence_pill_over_a_remote_loopback_display_refuses_the_click(cx: &mut Tes
 fn lines_then_loopback(lines: usize) -> DirectAgentOutput {
     let numbered: Vec<String> = (1..=lines).map(|line| format!("line {line}")).collect();
     DirectAgentOutput::AssistantTextDelta {
+        item_id: "reply".into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         observed_at_ms: None,
         text: format!("{}\nserving {LOOPBACK_URL}", numbered.join("\n")),
     }
@@ -19630,6 +19784,9 @@ fn output_moves_another_link_under_a_still_pointer_after_a_key_press(cx: &mut Te
         .collect();
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: addresses.join("\n"),
         }],
@@ -20362,6 +20519,9 @@ fn a_selection_goes_when_the_view_goes_inert(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: "one\ntwo".into(),
         }],
@@ -20409,6 +20569,9 @@ fn a_drag_on_the_frame_before_the_veil_selects_nothing(cx: &mut TestAppContext) 
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             observed_at_ms: None,
             text: "one\ntwo".into(),
         }],
@@ -29286,6 +29449,7 @@ fn the_activity_line_names_the_latest_action_across_prompts(cx: &mut TestAppCont
     h.send(read_finished("b"));
     assert_eq!(name(&mut h), "Turn 2 · run one     <U+202E>two");
     h.send(DirectAgentOutput::ToolCallFinished {
+        exit_code: None,
         diff_totals: None,
         omitted_parts: 0,
         finished_at_ms: None,
@@ -29295,6 +29459,9 @@ fn the_activity_line_names_the_latest_action_across_prompts(cx: &mut TestAppCont
     });
     assert_eq!(name(&mut h), "Turn 2 · Working");
     h.send(DirectAgentOutput::ThoughtDelta {
+        item_id: "thought".into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         text: "next".into(),
     });
     assert_eq!(name(&mut h), "Turn 2 · Thinking");
@@ -29840,6 +30007,9 @@ fn the_dots_go_round_through_a_quiet_stretch_and_move_nothing_else(cx: &mut Test
     h.present();
     h.wheel(200.);
     h.send(DirectAgentOutput::AssistantTextDelta {
+        item_id: "reply".into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         observed_at_ms: None,
         text: "\nmore\nand more".into(),
     });
@@ -30876,6 +31046,9 @@ fn a_loads_replay_leaves_the_activity_line_ready(cx: &mut TestAppContext) {
             vec![
                 echo("an earlier prompt", None),
                 DirectAgentOutput::AssistantTextDelta {
+                    item_id: "reply".into(),
+                    revision: crate::direct_agent::tests::next_revision(),
+                    replace: false,
                     observed_at_ms: None,
                     text: "an earlier reply".into(),
                 },
@@ -30915,6 +31088,9 @@ fn a_replayed_prompt_does_not_settle_a_held_prompt_with_its_text(cx: &mut TestAp
     h.send(echo("held two", None));
     h.send(echo("mine", None));
     h.send(DirectAgentOutput::AssistantTextDelta {
+        item_id: "reply".into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         observed_at_ms: None,
         text: "an earlier reply".into(),
     });
@@ -31300,6 +31476,7 @@ fn a_partial_call_counts_only_the_output_it_kept() {
         h.send(update(Some(older), 0));
         check(&mut h, "+1 −1 · partial · running");
         h.send(DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
             id: "t1".into(),
             outcome: ToolOutcome::Completed,
             finished_at_ms: None,
@@ -31456,6 +31633,7 @@ fn narrow_folded_command(seconds: u64, duration: &str, omitted: u32) {
 fn a_commands_status_is_named_folded_and_open(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let failed = DirectAgentOutput::ToolCallFinished {
+        exit_code: None,
         diff_totals: None,
         omitted_parts: 0,
         finished_at_ms: None,
@@ -32890,6 +33068,9 @@ fn the_latest_reply_ages_while_a_tool_keeps_the_turn_open(cx: &mut TestAppContex
     });
     h.send(timed_read("a", now - 80_000));
     let reply = |text: &str, ms| DirectAgentOutput::AssistantTextDelta {
+        item_id: "reply".into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         text: text.into(),
         observed_at_ms: Some(ms),
     };
@@ -32933,6 +33114,9 @@ fn elapsed_work_and_reply_age_are_readable_without_announcing_ticks(cx: &mut Tes
                 started_at_ms,
             },
             DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 text: "I will check".into(),
                 observed_at_ms: Some(reply),
             },
@@ -32977,6 +33161,7 @@ fn elapsed_work_and_reply_age_are_readable_without_announcing_ticks(cx: &mut Tes
         resolved_at_ms: Some(end),
     });
     h.send(DirectAgentOutput::ToolCallFinished {
+        exit_code: None,
         diff_totals: None,
         omitted_parts: 0,
         id: "a".into(),
@@ -33024,6 +33209,9 @@ fn a_clock_tick_preserves_the_selection_and_copy_uses_the_displayed_times(cx: &m
     h.attach(snapshot(
         vec![
             DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 text: "The **plan**".into(),
                 observed_at_ms: Some(now - 59_000),
             },
@@ -33078,6 +33266,9 @@ fn an_inactive_surface_switches_between_one_clock_and_none(cx: &mut TestAppConte
     // Its reply alone must leave the view without an age subscription.
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             text: "Undated".into(),
             observed_at_ms: Some(999),
         }],
@@ -33109,6 +33300,9 @@ fn an_inactive_surface_switches_between_one_clock_and_none(cx: &mut TestAppConte
     assert_eq!(h.clock_handles(), (0, 0));
     h.send(turn_one_started());
     h.send(DirectAgentOutput::AssistantTextDelta {
+        item_id: "next".into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         text: "Ready".into(),
         observed_at_ms: Some(now),
     });
@@ -33167,6 +33361,9 @@ fn running_counts_stop_with_the_stream_and_reply_ages_go_on(cx: &mut TestAppCont
             snapshot(
                 vec![
                     DirectAgentOutput::AssistantTextDelta {
+                        item_id: "reply".into(),
+                        revision: crate::direct_agent::tests::next_revision(),
+                        replace: false,
                         text: "I will check".into(),
                         observed_at_ms: Some(now - 40_000),
                     },
@@ -33252,6 +33449,9 @@ fn a_hidden_surface_holds_no_clock_or_spinner(cx: &mut TestAppContext) {
     };
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             text: "Checked".into(),
             observed_at_ms: Some(now),
         }],
@@ -33286,6 +33486,9 @@ fn a_recording_beside_reply_ages_shares_the_one_second_clock(cx: &mut TestAppCon
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.send(turn_one_started());
     h.send(DirectAgentOutput::AssistantTextDelta {
+        item_id: "reply".into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         text: "Ready".into(),
         observed_at_ms: Some(now),
     });
@@ -33314,6 +33517,7 @@ fn only_disclosed_reads_show_their_durations(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let now = h.pin_timing();
     let done = |id: &str, end| DirectAgentOutput::ToolCallFinished {
+        exit_code: None,
         diff_totals: None,
         omitted_parts: 0,
         id: id.into(),
@@ -33503,4 +33707,12 @@ fn open_drawer(
         assert!(!drawer.open);
         view.toggle_drawer(&drawer, cx);
     });
+}
+
+/// Give streamed fixtures strictly increasing revisions even when the text or timestamp repeats.
+/// Only their relative order matters. Cloning an event keeps its revision for replay.
+pub(crate) fn next_revision() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }

@@ -94,27 +94,30 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   nonzero exits, user-rejected tools (both commands and non-command tools), and cancelled commands open (with refusal
   precedence over Failed and exclusion from failure count while rejection evidence survives). Thoughts and recordings in
   prompts (R-MQKCY) start folded. A completed command without a documented exit status says `exit unknown` and never
-  suggests success. Click to expand or collapse a 12-line preview. A folded row takes one line, cut with `…`, and shows
-  its whole first title line once open. A tool call marked as cut for length (R-BGGMT, R-PS4ZX) says so wherever its
-  counts show. It says `shortened` beside an edit's `+/−` totals from before the cut, `partial` when it lacks those
-  totals, and how many parts were left out. A narrow folded row gives up the counts before it would show them without
-  that word (gap for older saved calls in detail). A turn's start draws no row. Plain replies without work leave no
-  normal footer; a normal stop known to have had neither work nor reply leaves a quiet `Turn complete` row (with compact
-  duration when known) unless a prompt comes right after it. Answered asks leave one line, queued/`sending…` rows show
-  host-queued and in-flight prompts, a refusal of the user's own input stays below a reply or thought still arriving and
-  never splits it, startup notices hide on ready/lost, and closed surfaces replace the editor with a calm status line
-  and leave the draft available to copy. After a reboot show the last known waiting messages with Copy and mark
-  uncertain delivery. While connected, the activity line above the editor shows what became of the user's stop while the
-  turn it was for still runs, else a ready agent's waiting request, else its waiting form, else a running turn's current
-  operation, else `Sending` for a prompt on its way to an idle agent, else a setting change or `/clear` unanswered for a
-  second, on one line, with the open turn's time beside its status and a selected tool call's time after five seconds
-  (detail). For an idle, ready agent with none of these it is not drawn, and the lit elbow and an accessible `Ready` say
-  so. The prompt strip fits its pane by moving labels above values, then cutting values after a picked command's name
-  (detail). Fit context only in spare rule space, dropping its gauge first, then the whole reading (R-3VV6W). Shrink
-  permission details before scrolling options to keep the draft visible. For R-3WY57's reply ages and live and frozen
-  turn, tool and approval times, use one shared clock at a time and expose values on demand (detail). A waiting form
-  (R-YC4WY) comes right after a waiting request, on the activity line and above the draft. Each undelivered prompt's
-  warning quotes its start where available, says whether it might have reached the agent and counts files to add again.
+  suggests success. Show reported exit codes. Show each patch's status, operation, paths and supplied changes, including
+  hunk context. Count changed lines. Click to expand or collapse a 12-line preview. A folded row takes one line, cut
+  with `…`, and shows its whole first title line once open. A tool call marked as cut for length (R-BGGMT, R-PS4ZX) says
+  so wherever its counts show. It says `shortened` beside an edit's `+/−` totals from before the cut, `partial` when it
+  lacks those totals, and how many parts were left out. A narrow folded row gives up the counts before it would show
+  them without that word (gap for older saved calls in detail). A turn's start draws no row. Plain replies without work
+  leave no normal footer; a normal stop known to have had neither work nor reply leaves a quiet `Turn complete` row
+  (with compact duration when known) unless a prompt comes right after it. Answered asks leave one line,
+  queued/`sending…` rows show host-queued and in-flight prompts, a refusal of the user's own input stays below a reply
+  or thought still arriving and never splits it. Update replies and thoughts in place by item ID. An empty replacement
+  withdraws the item from every surface. Startup notices hide on ready/lost, and closed surfaces replace the editor with
+  a calm status line and leave the draft available to copy. After a reboot show the last known waiting messages with
+  Copy and mark uncertain delivery. While connected, the activity line above the editor shows what became of the user's
+  stop while the turn it was for still runs, else a ready agent's waiting request, else its waiting form, else a running
+  turn's current operation, else `Sending` for a prompt on its way to an idle agent, else a setting change or `/clear`
+  unanswered for a second, on one line, with the open turn's time beside its status and a selected tool call's time
+  after five seconds (detail). For an idle, ready agent with none of these it is not drawn, and the lit elbow and an
+  accessible `Ready` say so. The prompt strip fits its pane by moving labels above values, then cutting values after a
+  picked command's name (detail). Fit context only in spare rule space, dropping its gauge first, then the whole reading
+  (R-3VV6W). Shrink permission details before scrolling options to keep the draft visible. For R-3WY57's reply ages and
+  live and frozen turn, tool and approval times, use one shared clock at a time and expose values on demand (detail). A
+  waiting form (R-YC4WY) comes right after a waiting request, on the activity line and above the draft. Each undelivered
+  prompt's warning quotes its start where available, says whether it might have reached the agent and counts files to
+  add again.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9/R-47Y29: on macOS, remote loopback links, tunnelable or not, require the remote-host
@@ -620,8 +623,12 @@ form's row stands for is not work, so it neither counts nor makes a group. An up
 the call started and never moves work past an answer or a later prompt. A queued or sent prompt makes no group. The
 refusal of a prompt this viewer sent, or of an input without an ID (R-MG4R6), is a notice too, but a reply or a thought
 that is still arriving goes on where it was, and the refusal stays below it. No other viewer gets it and no snapshot
-holds it, so the reply with its code blocks and tables, and the thought with its number (R-W4Y0S), read the same before
-and after a reattach. The refusal leaves the reply's age alone (R-3WY57).
+holds it, so the reply with its code blocks and tables, and the thought with its ID (R-W4Y0S), read the same before and
+after a reattach. The refusal leaves the reply's age alone (R-3WY57).
+
+Replies and thoughts belong to their item ID (R-5B6V2). An append can continue an earlier item even across other output.
+A replacement changes the entire item in place. An empty replacement withdraws it, including its copy, links and
+accessible text. No surface displays the superseded version after a replacement or withdrawal.
 
 While it works, the header counts the distinct calls the segment retains, in this order and without zeroes: reads,
 searches, commands, and everything else as tool calls (`13 reads · 2 commands`). With only thoughts it says `Thinking`
@@ -656,10 +663,15 @@ A call counts as refused once the user answers its permission request with a rej
 afterwards and whether the call's start came before or after the answer (R-5B6V2). On replay, if the retained transcript
 no longer holds the request, the reported outcome decides. A finish missing after a gap is not completion. Without a
 documented exit status the row of a completed command says `exit unknown`. Only a documented zero exit with successful
-completion may show success. Neither the title nor the output is evidence of status (R-K9N6P).
+completion may show success. Show a reported code as `exit N`, with the failure or cancellation if applicable. Neither
+the title nor the output is evidence of status (R-K9N6P).
 
 When a folded command's count and status don't fit their share of the row, cut the line count first. `exit unknown` and
 the duration stay readable down to a 720×560 window at the default text size.
+
+A patch shows whether the change is proposed, applied or failed, the operation and paths (including a move's
+destination) and the supplied hunks or whole added or deleted file. Keep hunk context. Never infer the rest of the file
+from a patch. Include the changed lines in the edit counts (R-BGGMT).
 
 A tool call can reach the app cut for length (R-BGGMT, R-PS4ZX). Its row then shows an edit's `+/−` totals from before
 the cut with `shortened`, as in `+1234 −567 · shortened · 12 parts not shown · failed`. If such a call has no totals,
@@ -862,6 +874,9 @@ the answers joined with `·` for several, or `Question declined`, `Question dism
 sent and what was skipped, and for a form nobody answered only its message.
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_survives_leaving_the_session,
+test:transcript.rs::a_revision_changes_only_the_named_item, test:transcript.rs::a_withdrawal_rejoins_work,
+test:transcript.rs::a_command_exposes_its_observed_exit_code,
+test:transcript.rs::a_patch_retains_its_paths_hunks_and_status,
 test:tests/draft_kind.rs::an_ended_draft_scrolls_and_copies_the_original_text,
 test:tests.rs::a_shortened_edit_keeps_its_cue_before_its_counts,
 test:tests/action_notes.rs::refusal_text_survives_the_rebuilt_transcript,

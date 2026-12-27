@@ -1365,6 +1365,9 @@ fn reading_back_while_the_agent_writes_leaves_the_draft_alone() {
         h.choose();
         let write = |h: &mut Harness<'_>, line: u32| {
             h.send(DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 observed_at_ms: None,
                 text: format!("line {line}\n"),
             });
