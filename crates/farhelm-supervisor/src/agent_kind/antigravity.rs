@@ -11,7 +11,7 @@ pub(super) async fn persistent_hook_files(
     home: &Path,
     exe: &str,
 ) -> anyhow::Result<[super::persistent_hooks::HookFile; 2]> {
-    use super::{AgentInstructions, hook_command, persistent_hooks::HookFile};
+    use super::persistent_hooks::{HookFile, guarded_command};
     use farhelm_proto::ReportVendor;
 
     let place = farhelm_proto::AgentKind::Antigravity
@@ -33,7 +33,8 @@ pub(super) async fn persistent_hook_files(
             return Err(error).with_context(|| format!("checking {}", directory.display()));
         }
     }
-    let command = hook_command(exe, AgentInstructions::Off, None, ReportVendor::Antigravity);
+    // Antigravity expects one JSON reply even when there is no conversation to report (R-F9NYV).
+    let command = guarded_command(exe, ReportVendor::Antigravity, r"printf '{}\n'; exit 0");
     let callback = serde_json::json!([{ "type": "command", "command": command, "timeout": 60 }]);
     Ok([
         HookFile::json(

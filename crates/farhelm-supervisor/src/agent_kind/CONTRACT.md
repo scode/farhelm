@@ -121,8 +121,8 @@ run. The map of where each per-harness answer lives is the module docs of
   (R-BJG3D). They never discover a conversation.
 - R-4RW2Y: Grok's Farhelm hook file is hooks/farhelm.json under `GROK_HOME` (SessionStart, UserPromptSubmit, Stop);
   Antigravity's is a Farhelm plugin under its config's `plugins/farhelm/` (SessionStart, Stop).
-- R-DZ94T: The persistent hook command uses the stable `farhelm` forwarder without `--announce`, and the hook files hold
-  no Farhelm token or session identity.
+- R-DZ94T: Persistent hooks use the session program (Mac versioned forwarder R-ND8DR, else supervisor binary R-CJJP4)
+  without `--announce`. Files hold no Farhelm token or session identity.
 
 **Running-agent prompt delivery (dormant)**
 

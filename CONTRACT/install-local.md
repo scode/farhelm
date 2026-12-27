@@ -98,8 +98,9 @@ uninstall command's own contract (`crates/farhelm/src/uninstall/CONTRACT.md`) an
 - R-6G602: Uninstall stops, disables and removes no systemd user service, including units the removed
   `farhelm helm setup` wrote, and examines no processes on Linux; docs say how to remove the units by hand.
 - R-S2GM6: Uninstall retains persistent user data and the hook files Farhelm set up for Grok and Antigravity (list in
-  detail), names the retained data folders it knows and the hook files it finds on completion (gap in detail), and never
-  presents itself as erasing all traces.
+  detail), reports known retained data folders (including none, exclusions and preview wording in detail), names
+  discovered hook files with deletion instructions in both preview and completion (gap in detail), and never presents
+  itself as erasing all traces.
 - R-YRHPX: There is no `--purge` in this first version of uninstall (accepted).
 - R-E9EEE: Uninstall leaves project directories, agent harness installations and data, independent dependencies and
   unrelated files untouched, and never removes or re-permissions shared parent directories.

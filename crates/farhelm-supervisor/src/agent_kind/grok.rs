@@ -46,12 +46,11 @@ pub(super) fn persistent_hook_file(
             .context("the supervisor has no HOME or GROK_HOME")?
             .join(place.under_home),
     };
-    let command = super::hook_command(
-        exe,
-        super::AgentInstructions::Off,
-        None,
-        farhelm_proto::ReportVendor::Grok,
-    );
+    // Grok expands environment references when loading the file, before sh sees the quotes. Split
+    // after each literal dollar inside the quoted path so even a name containing $HOME stays literal.
+    let command =
+        super::persistent_hooks::guarded_command(exe, farhelm_proto::ReportVendor::Grok, "exit 0")
+            .replace('$', "$''");
     let group = serde_json::json!([{
         "hooks": [{ "type": "command", "command": command, "timeout": 60 }],
     }]);

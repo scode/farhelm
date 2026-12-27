@@ -54,8 +54,7 @@ extension is taken from R-4XC14 and was not tested. Not confirmed: what Goose sh
 conversation. For a remote host I did not check whether `farhelm` is on an ordinary shell's `PATH` before the uninstall;
 if it isn't, a manual resume there fails the same way with Farhelm installed.
 
-Possible cover: the related-case paragraph in `uninstall-leaves-grok-and-antigravity-hooks.md`, while that file is
-queued.
+The Grok and Antigravity hook fix leaves this Goose case open.
 
 The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds that the same failure can be
 expected on remote hosts while Farhelm is still installed, and that the documentation says the opposite.

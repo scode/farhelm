@@ -13,6 +13,22 @@ use serde_json::Value;
 
 use super::{antigravity, grok, records};
 
+/// An opted-in refresh can outlive the installation that wrote it (R-VH2PB). Test the same quoted path
+/// the hook calls, including the stable forwarder in a versioned app. A directory can pass the execute
+/// check too. Only the missing-program branch supplies the vendor's empty answer.
+///
+/// Both agents use sh for these commands. Replace it with the hook so attribution still sees the agent
+/// directly above the reporter (R-24QZG), and never hide an error from a hook that actually ran.
+pub(super) fn guarded_command(
+    exe: &str,
+    vendor: farhelm_proto::ReportVendor,
+    absent: &str,
+) -> String {
+    let path = farhelm_proto::text::shell_quote(exe);
+    let command = super::hook_command(exe, super::AgentInstructions::Off, None, vendor);
+    format!("if [ ! -f {path} ] || [ ! -x {path} ]; then {absent}; fi; exec {command}")
+}
+
 /// One file the agent discovers on startup. The vendor module supplies the path and its JSON format.
 pub(super) struct HookFile {
     path: PathBuf,
@@ -212,6 +228,111 @@ mod tests {
         }
     }
 
+    /// The file stays installed when Farhelm goes away. Exercise the command the agent reads, including
+    /// the old-file refresh, so a guard that tests a different path or loses the reporter's failure is visible.
+    #[farhelm_testtrace::test]
+    async fn persistent_hook_commands_survive_uninstall() {
+        use std::io::Write as _;
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::process::{Command, Stdio};
+
+        for (kind, vendor, relative, pointer, missing) in [
+            (
+                AgentKind::Grok,
+                "grok",
+                "custom/hooks/farhelm.json",
+                "/hooks/SessionStart/0/hooks/0/command",
+                "",
+            ),
+            (
+                AgentKind::Antigravity,
+                "antigravity",
+                ".gemini/config/plugins/farhelm/hooks.json",
+                "/farhelm/SessionStart/0/command",
+                "{}\n",
+            ),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let root = home.path();
+            let exe = root.join("Farhelm's $HOME copy");
+            let path = exe.to_str().unwrap();
+            let config = root.join(relative);
+            fs::create_dir_all(config.parent().unwrap()).unwrap();
+            let custom = root.join("custom");
+            install(kind, Some(root), Some(&custom), path)
+                .await
+                .unwrap();
+            let current = fs::read_to_string(&config).unwrap();
+            let installed: Value = serde_json::from_str(&current).unwrap();
+            let command = installed.pointer(pointer).unwrap().as_str().unwrap();
+
+            // Grok substitutes environment references before handing the command to sh.
+            if vendor == "grok" {
+                assert!(!command.contains("$HOME"));
+            }
+            let old = format!(
+                "{} internal hook --vendor {vendor}",
+                farhelm_proto::text::shell_quote(path)
+            );
+            let old_bytes = current.replace(
+                &serde_json::to_string(command).unwrap(),
+                &serde_json::to_string(&old).unwrap(),
+            );
+            assert_ne!(old_bytes, current);
+            fs::write(&config, old_bytes).unwrap();
+            install(kind, Some(root), Some(&custom), path)
+                .await
+                .unwrap();
+            assert_eq!(fs::read_to_string(config).unwrap(), current);
+
+            // Compare the pid as well as argv. An extra shell parent changes which process gets credit.
+            fs::write(
+                &exe,
+                r#"#!/bin/sh
+printf '%s\n' "$$" "$@"
+cat
+printf 'diagnostic\n' >&2
+exit 17
+"#,
+            )
+            .unwrap();
+            fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+            let shell = || {
+                let mut sh = Command::new("/bin/sh");
+                sh.args(["-c", command]);
+                sh
+            };
+            let mut child = shell()
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let pid = child.id();
+            child.stdin.take().unwrap().write_all(b"payload\n").unwrap();
+            let output = child.wait_with_output().unwrap();
+            assert_eq!(output.status.code(), Some(17), "{output:?}");
+            assert_eq!(
+                output.stdout,
+                format!("{pid}\ninternal\nhook\n--vendor\n{vendor}\npayload\n").as_bytes()
+            );
+            assert_eq!(output.stderr, b"diagnostic\n");
+
+            let assert_absent = || {
+                let output = shell().output().unwrap();
+                assert!(output.status.success(), "{output:?}");
+                assert_eq!(output.stdout, missing.as_bytes());
+                assert!(output.stderr.is_empty());
+            };
+            fs::set_permissions(&exe, fs::Permissions::from_mode(0o600)).unwrap();
+            assert_absent();
+            fs::remove_file(&exe).unwrap();
+            assert_absent();
+            fs::create_dir(&exe).unwrap();
+            assert_absent();
+        }
+    }
+
     /// Pin the configuration Grok reads from GROK_HOME. In an ordinary shell the command must invoke the stable
     /// executable as one word and omit the announcement, even though the hook also runs outside Farhelm sessions.
     #[farhelm_testtrace::test]
@@ -225,7 +346,7 @@ mod tests {
             .await
             .unwrap();
         let callback = json!([{
-            "hooks": [{ "type": "command", "command": "'/stable path/farhelm' internal hook --vendor grok", "timeout": 60 }],
+            "hooks": [{ "type": "command", "command": "if [ ! -f '/stable path/farhelm' ] || [ ! -x '/stable path/farhelm' ]; then exit 0; fi; exec '/stable path/farhelm' internal hook --vendor grok", "timeout": 60 }],
         }]);
         let expected = json!({
             "hooks": { "SessionStart": callback, "UserPromptSubmit": callback, "Stop": callback },
@@ -257,7 +378,7 @@ mod tests {
         let manifest = json!({ "name": "farhelm", "displayName": "Farhelm", "version": "1.0.0",
             "description": "Reports conversations to Farhelm for Restart" });
         let callback = json!([{
-            "type": "command", "command": "'/stable path/farhelm' internal hook --vendor antigravity", "timeout": 60,
+            "type": "command", "command": "if [ ! -f '/stable path/farhelm' ] || [ ! -x '/stable path/farhelm' ]; then printf '{}\\n'; exit 0; fi; exec '/stable path/farhelm' internal hook --vendor antigravity", "timeout": 60,
         }]);
         let expected = json!({ "farhelm": { "SessionStart": callback, "Stop": callback } });
         assert_eq!(

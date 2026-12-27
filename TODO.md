@@ -218,15 +218,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
   From plan `launch-answers-tell-the-truth`. Plan: `plans/queue/uncertain-launch-and-restart-notices.md`.
 
-- **Keep installed Grok and Antigravity hooks quiet after uninstall.** The agent keeps running the hook command even
-  after the program it calls has gone (R-VH2PB, `review_feedback_queue/uninstall-leaves-grok-and-antigravity-hooks.md`).
-  - Check for the executable in the installed commands, including custom Grok locations. When absent, exit quietly with
-    the empty response Antigravity expects. Keep naming leftover files at uninstall for users who can remove them.
-  - Verify how each agent runs the command with a non-POSIX login shell. Fall back to correcting the consent text only
-    for an agent that doesn't use a shell to run hooks.
-
-  From plan `host-uninstall-is-complete`. Plan: `plans/queue/hooks-quiet-after-uninstall.md`.
-
 - **Keep lost terminal input visible across reconnects.** A reconnect can take the warning away in half a second
   (R-48MNQ, R-NVPBC, `review_feedback_queue/undelivered-input-never-reported.md`).
   - Show the disconnect reason while disconnected. Reserve “Last attempt failed” for an actual failed retry. If typing

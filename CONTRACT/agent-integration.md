@@ -58,8 +58,10 @@ conversations are captured and resumed is the sessions-restart part.
   launch without those overrides, imposes no such condition.
 - R-KPPX6: Grok and Antigravity (TUI) hook setup is a helm-wide per-agent opt-in, off by default; when on, the
   supervisor installs or updates hooks before each start.
-- R-VH2PB: Installed hooks persist and run outside Farhelm, only answering the agent; turning setup off leaves them and
-  names the path, and uninstalling leaves them too (detail); both agents launch without them.
+- R-VH2PB: Outside Farhelm, installed hooks only answer the agent. Turning setup off leaves them and names the removal
+  path. Uninstall leaves them too. Newly installed or refreshed commands succeed quietly if the program is missing or
+  not executable (older commands in detail). Grok gets no output and Antigravity gets an empty JSON object and newline.
+  Both agents launch without hooks.
 - R-XCQ5R: Explicitly selecting Grok or Antigravity (TUI) offers Set up and launch, Launch without, Don't ask again,
   once settings confirm setup off and the offer on.
 - R-P8CTX: A launch pressed while Farhelm still reads whether to offer setup waits for that read: if there is nothing to
@@ -306,10 +308,13 @@ review
 
 The hook change persists on the machine, and the hooks run in sessions outside Farhelm too, where they only answer the
 agent. Turning setup off leaves the files in place, and the setting names the path to remove. Uninstalling Farhelm
-leaves them too (R-S2GM6, R-D9RM5). The program they name is then gone, so they answer nothing until the user deletes
-them or a Farhelm installed later provides that program or sets them up again (R-KPPX6).
+leaves them too (R-S2GM6, R-D9RM5). A new or refreshed command checks the program it names. When it is missing or not
+executable, the command succeeds without diagnostics. Grok gets no output. Antigravity gets `{}` and a newline
+(R-F9NYV). Older commands can fail after uninstall until an opted-in start under an updated supervisor successfully
+refreshes those files (R-KPPX6).
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/persistent_hooks.rs::persistent_hook_commands_survive_uninstall, review
 
 ### R-XCQ5R: The launcher's setup offer
 
