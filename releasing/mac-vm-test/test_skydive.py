@@ -1,17 +1,19 @@
 """Exercise the formal assignment boundary with real private files and a fictional guest."""
 
 from argparse import Namespace
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from brick_test import Run, pass_roles, plan
 from control import Refused
 from fixture_probe import probe
+import guest_ui
 import skydive
 import skydive_commands
 import skydive_control
@@ -107,6 +109,108 @@ class OperatorImport(unittest.TestCase):
             self.call('ask')
         self.execute.assert_not_called()
         self.assertNotIn('pending_task', self.entry)
+
+    def test_upgrade_timeout_report(self):
+        """A missed deadline stops the upgrade. The report must explain it after the guest is gone.
+
+        The on-disk candidate may already be present when the old app is still
+        running. Vary the app and supervisor independently in the last sample.
+        """
+        run, pair = self.run_state, 'upgrade-v0.24.0'
+        entry = run.selected(pair)
+        expected, old = '0.25.0-rc.1', '0.24.0'
+        private = '/private/guest/output'
+        cases = [
+            ([1], [expected], expected, False, [expected], 'no replacement app running at the deadline'),
+            ([2], [old], expected, True, [old], 'local supervisor differs from the expected version'),
+            ([1], [old], expected, False, [old],
+             'no replacement app running at the deadline, local supervisor differs from the expected version'),
+            (None, [], None, None, [], 'app restart unknown, app installation version unavailable, '
+             'local supervisor version unavailable'),
+            ([2], [private, expected], private, True, [None, expected],
+             'app installation version unavailable, local supervisor version unavailable'),
+            ([2], [old] * 9, expected, True, None, 'local supervisor version unavailable'),
+            ([], [expected], old, False, [expected],
+             'no replacement app running at the deadline, app installation differs from the expected version'),
+        ]
+        for pids, running, installed, restarted, versions, reason in cases:
+            with self.subTest(pids=pids, running=running):
+                sample = dict(desktop_running=bool(pids), desktop_pids=pids, installed=installed,
+                              bundle=installed if installed in (old, expected) else '1.0.' + '9' * 80,
+                              running_versions=running, cli=dict(stdout=private), processes=[private])
+                with tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    ctx = dict(pass_directory=directory, skydive=['update-relaunch'], candidate='v' + expected,
+                               previous='v' + old, previous_commit='source', digest='a' * 64, ssh={},
+                               old_supports_override=False, update_path='manual')
+                    task = dict(run_id=run.data['run_id'], pass_id=pair, task_id='upgrade', settings={}, context=ctx)
+                    steps = []
+                    for name, actions in trial_commands.command_plan(task, 'manual').items():
+                        if name == 'check':
+                            break
+                        steps.extend(dict(action=action, ok=True) for action in actions)
+                    state = dict(task=task, trial_desktop=dict(pid=1, start='old'), steps=steps)
+                    first = dict(desktop_running=False, desktop_pids=[], running_versions=[])
+                    wait = partial(guest_ui.wait_running, clock=iter((0, 1, 60)).__next__, pause=lambda _: None)
+                    with (patch.object(trial_commands, 'wait_running', wait),
+                          patch.object(trial_commands.Operations, 'version', side_effect=[first, sample]),
+                          patch('trial_monitor.finish', return_value={})):
+                        trial_commands.advance(root, state, 'check')
+                        problem = 'upgrade timed out, ' + reason
+                        self.assertEqual(trial_commands.result('check', state), f'STOP - restarted failed ({problem})')
+                        with self.assertRaisesRegex(RuntimeError, 'prior outcome uncertain'):
+                            trial_commands.next_command(root, state)
+                        exported = trial_commands.transfer(task, 'export')
+                self.assertNotIn(private, json.dumps(exported))
+                step = exported['steps'][-1]
+                self.assertEqual((step['action'], step['ok']), ('restarted', False))
+                disk = installed if installed in (expected, old) else None
+                snapshot = dict(expected=expected, restarted=restarted, running_versions=versions,
+                                installed=disk, bundle=disk)
+                self.assertEqual(step['facts'], dict(upgrade_timeout=snapshot))
+
+                # Replay just the failed group. Even a damaged export can't
+                # inject arbitrary diagnostics into the saved host report.
+                step['error'] = private
+                step['facts']['upgrade_timeout'].update(extra=private, expected=private)
+                if installed == old:
+                    # Exercise the actual host stop once. A pair can only
+                    # record the outcome of a given checkpoint once.
+                    self.installer_at('p2-feedback-send')
+                    entry.update(phase='ready', update_path='manual')
+                    self.reported(entry, ctx['skydive'], {})
+                    (run.directory / 'export.json').write_text(json.dumps(exported))
+                    entry['pending_task']['export'] = 'export.json'
+                else:
+                    entry['pending_task'] = dict(id='upgrade', checks=ctx['skydive'], reply={'checks': {}})
+                with patch.object(skydive_commands, 'groups', return_value=dict(check=['restarted', 'preserved'])):
+                    result = skydive.reconcile(run, pair, [step])
+                self.assertEqual(skydive.assess(entry, 'update-relaunch', None, ['restarted'], *result, ctx['candidate']),
+                                 ('could-not-run', problem))
+                if installed == old:
+                    skydive.record(run, pair, *result)
+                skydive.archive(run, pair)
+                run.status()
+                report = json.loads((run.directory / 'report.json').read_text())
+                archived = report['passes'][pair]
+                if installed == old:
+                    check = archived['results']['update-relaunch']
+                    self.assertEqual((check['status'], check['detail']), ('could-not-run', problem))
+                    self.assertEqual(archived['automation_failure']['check_id'], 'update-relaunch')
+                saved = archived['tasks'][-1]
+                self.assertEqual(saved['upgrade_timeout'], snapshot)
+                self.assertNotIn(private, json.dumps(saved))
+
+    def test_ready_before_upgrade_deadline(self):
+        """The supervisor can catch up without a second app launch or a timeout receipt."""
+        first = dict(desktop_running=True, desktop_pids=[2], running_versions=['0.24.0'])
+        ready = dict(first, running_versions=['0.25.0'])
+        ops = Mock()
+        ops.version.side_effect = [first, ready]
+        observed = guest_ui.wait_running(ops, '0.25.0', label='restarted', previous_pids=[1],
+                                         clock=iter((0, 59)).__next__, pause=lambda _: None)
+        self.assertEqual(observed, ready)
+        ops.receipt.assert_not_called()
 
     def test_handoff_budget(self):
         """Count issued assignments, including the final reply and every historical upgrade.
