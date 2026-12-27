@@ -375,3 +375,35 @@ default, frozen menu rows, surface-incarnation gate), (b) running the small live
 conversations and per-conversation mode/model/effort, and (c) deciding whether to land the two narrow supervisor
 correctness fixes (Guarded `/clear` output gap and surviving-conversation tool-loss predicate) right away while the
 larger redesign is settled.
+
+## Review of stop-first-then-clear
+
+Reviewed 2026-12-27 ([#6721](https://github.com/scode/farhelm/pull/6721/changes),
+[#6722](https://github.com/scode/farhelm/pull/6722/changes),
+[#6723](https://github.com/scode/farhelm/pull/6723/changes)). Targeted stops by on-screen identity, Escape-to-idle
+behavior, and non-discarding `/clear` all landed as planned. Approved, adopting confident non-screen-reader council
+follow-ups (disconnected-stop warning, visible Stop turn control, and auto-clearing `/clear` refusals once the blocking
+obstacle ends). Effort decision: **Continue** by letting the already-queued, now-unblocked `direct-agent-codex` plan run
+next, with no new effort TODOs captured here and background Antigravity `/clear` kept unplanned in Near term until Codex
+lands and live Antigravity multi-conversation isolation is checked.
+
+## Review of keep-typed-messages
+
+Reviewed 2026-12-27 ([#6763](https://github.com/scode/farhelm/pull/6763/changes),
+[#6766](https://github.com/scode/farhelm/pull/6766/changes),
+[#6769](https://github.com/scode/farhelm/pull/6769/changes),
+[#6770](https://github.com/scode/farhelm/pull/6770/changes),
+[#6771](https://github.com/scode/farhelm/pull/6771/changes),
+[#6773](https://github.com/scode/farhelm/pull/6773/changes)). Host-side per-ID message tracking and the single desktop
+outbox removed all old message-fate guesswork, meeting the effort's reassessment check. Approved, adopting the confident
+council follow-up to prevent a message held during `/clear` from landing in a later conversation after a disconnect and
+a second `/clear` from another window. Shared effort decision: **Continue** as recorded under `stop-first-then-clear`.
+
+## Review of slash-menu-keeps-the-pick
+
+Reviewed 2026-12-27 ([#6812](https://github.com/scode/farhelm/pull/6812/changes),
+[#6821](https://github.com/scode/farhelm/pull/6821/changes)). Draft-recorded picks and frozen open menu rows removed the
+old slash-menu guessing machinery and cut `R-51AQN` from roughly 4,000 words to under 1,000, meeting the effort's second
+reassessment check. Approved, adopting the confident council follow-up so pressing Enter on bare `/model` or `/effort`
+reopens the choice list after an earlier Escape and explains why when no choices can open. Shared effort decision:
+**Continue** as recorded under `stop-first-then-clear`.
