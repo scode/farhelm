@@ -945,7 +945,7 @@ impl Actionable {
     }
 }
 
-/// Read a fresh row for Delete's follow-up question when the helm requires whole-environment consent.
+/// Read a fresh row when the helm offers a Delete override or a whole-environment Delete.
 /// A missing row or a new hold ([`refused`]) prevents the question. Initial presses use the shown frame
 /// and [`Actionable::allows_action`] instead.
 pub(crate) fn actionable(key: &str, cx: &App) -> Option<Actionable> {

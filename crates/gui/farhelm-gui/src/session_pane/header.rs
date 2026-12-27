@@ -75,6 +75,8 @@
 //! - **A retired containerized session** supports Delete only (`session_list::retired`), so its row draws Delete
 //!   alone, with the ordinary question, and none of Stop, Restart, Replace, Clone or the terminal's text size controls
 //!   (it has no terminal: `super::retired`); a press or shortcut that reaches another action for it does nothing.
+//! - **A refused Delete** from the header or shortcut can ask once more through [`SessionPane::ask_delete_again`]
+//!   when the helm offers an override. Skip session confirmations never skips that warning (R-HTBMC).
 //! - **An environment session** (`session_list::environment`) gets its own control immediately left of Stop: Suspend,
 //!   or Resume as the filled primary control while its environment is suspended or stopped, asking under itself when
 //!   the host's activity says so, and while that is under way turning a spinner in its glyph's slot, named
@@ -850,8 +852,8 @@ impl SessionPane {
             Action::Delete => {
                 // R-PWN9D: the header's Delete "asks first in the same anchored way, even for a session that has
                 // ended", where a tabless row can proceed directly after ordinary completion.
-                if let Some(ask) = delete::begin(target, delete_asks, cx) {
-                    let again = self.ask_delete_again(window, cx);
+                let again = self.ask_delete_again(window, cx);
+                if let Some(ask) = delete::begin(target, delete_asks, &again, cx) {
                     self.ask(asking, ask, delete::confirming(again), window, cx);
                 }
             }
@@ -900,18 +902,12 @@ impl SessionPane {
         );
     }
 
-    /// How an environment Delete asked from this header (its Delete button, a caret's plain choice or the Delete
-    /// shortcut) asks the whole-lane question from this header again once the helm answers "unasked"
-    /// (`session_list::environment_delete`'s "Settling"): only while this pane still shows that session, no other
-    /// question of the header is open and the session's commands are not refused. Otherwise nothing opens and the
-    /// helm's words stay on the row, as the old header handed the question back only to a view still showing it. The
-    /// question hangs under the Delete button when it was drawn in the last frame, and is centered otherwise, which is
-    /// the usual case: the button is not drawn while the first Delete runs.
-    fn ask_delete_again(
-        &self,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> environment_delete::AskAgain {
+    /// A Delete from this header or its shortcut can offer an override or a whole-environment Delete
+    /// only while this pane still shows that session, no other header question is open and the session accepts
+    /// commands. Otherwise the helm's words stay on the row. The question hangs under the Delete button when
+    /// it was drawn in the last frame. Usually the button was hidden while Delete ran, so the question opens
+    /// in the center.
+    fn ask_delete_again(&self, window: &Window, cx: &Context<Self>) -> delete::AskAgain {
         let (pane, handle) = (cx.weak_entity(), window.window_handle());
         Rc::new(move |frozen: delete::Frozen, mark: Mark, cx: &mut App| {
             let pane = pane.clone();

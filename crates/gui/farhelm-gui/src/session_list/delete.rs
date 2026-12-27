@@ -14,6 +14,9 @@
 //! - **The answer authorizes only what the question said.** The guard is chosen from the same row the question was
 //!   drawn from and frozen into the question with it ([`Frozen`]); confirming sends that guard, never one recomputed at
 //!   the click from a row that may have moved on (R-MSEN9, R-9BG71).
+//! - **A refusal can offer a different Delete.** Only a single session's Delete gets an [`AskAgain`], even when
+//!   its first question was skipped. The new risk always gets its own warning starting on Cancel. Its answer carries
+//!   no way to ask a third time.
 //! - **The operation store carries the request.** Delete is refused while the session has any request in flight, a
 //!   Rename included (R-DEXZZ: a pending request refuses another lifecycle action). The store keeps the guard the
 //!   request was sent with ([`Work::Delete`]) and its refusal, and the row reads both back from it while drawing
@@ -66,12 +69,11 @@ use gpui::{App, BorrowAppContext as _, Context, Global, SharedString, Window};
 use serde_json::Value;
 
 use super::bulk::BulkStatement;
-use super::environment_delete::{self, AskAgain};
-use super::{SessionList, delete_notice, environment, menu, outcome};
+use super::{SessionList, delete_notice, environment, environment_delete, menu, outcome};
 use crate::components::{HoverHelp, Tier};
 use crate::focus::Mark;
 use crate::host_text::{HostSentence, HostText};
-use crate::operations::{Command, NotStarted, OpKey, Outcome, Work};
+use crate::operations::{Command, HelmMarker, NotStarted, OpKey, Outcome, Refusal, Work};
 use crate::prompt::{Answer, Question};
 use crate::session::{self, PerSession};
 
@@ -140,6 +142,9 @@ pub(super) fn interrupted(row: &SessionRow) -> bool {
 pub(super) const RESUME_LOSS: &str =
     "You can't resume this interrupted session in Farhelm once it's deleted.";
 
+/// Leave room for the session title after a long warning (R-66F7N).
+pub(super) const SHORT_RESUME_LOSS: &str = "Once deleted, you can't resume in Farhelm.";
+
 /// Only a single Delete can introduce the quoted title with "Delete anyway".
 fn consequence(row: &SessionRow) -> String {
     let agent = if matches!(row.info.status, farhelm_proto::SessionStatus::Exited { .. }) {
@@ -180,14 +185,53 @@ pub(super) fn with_tabs(verb: &str, tabs: usize, agent: &str) -> String {
     }
 }
 
-/// What a confirmed Delete acts on: the session, by the key the helm files it under, the guard of the row the question
-/// was drawn from, and, for a session in a disposable environment, the environment Delete the question asked for
-/// ([`environment_delete::Asked`]). The session lane uses just the failed run from the guard.
+/// The row and header each know where to open a follow-up if the helm asks for different consent.
+/// Opening a question leaves the refusal visible, even if a reconnect replaces the question.
+pub(crate) type AskAgain = Rc<dyn Fn(Frozen, Mark, &mut App) -> bool>;
+
+/// The two warnings authorize different requests. A run Farhelm can't identify needn't involve a damaged record,
+/// and only the warning about a damaged record authorizes leaving an untracked process behind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Warning {
+    Unconditional,
+    Force,
+}
+
+impl Warning {
+    /// Only a helm marker can offer an override. The refusal's words may quote arbitrary host text.
+    fn from_refusal(refusal: &Refusal) -> Option<Self> {
+        if refusal.has(HelmMarker::DeleteConfirmForce) {
+            Some(Self::Force)
+        } else if refusal.has(HelmMarker::DeleteConfirmUnconditional) {
+            Some(Self::Unconditional)
+        } else {
+            None
+        }
+    }
+
+    /// Keep the warning short enough to leave room for the quoted title and checkout line (R-66F7N).
+    fn consequence(self) -> &'static str {
+        match self {
+            Self::Unconditional => {
+                "Farhelm can't verify what's still running. Deleting this session stops any \
+                running agent or shell and closes all open terminal tabs."
+            }
+            Self::Force => {
+                "Farhelm can't read a saved launch record. Deleting stops any tracked agent or shell \
+                and closes all tracked terminal tabs. An untracked shell or host process may keep running."
+            }
+        }
+    }
+}
+
+/// The initial guard comes from the row. An override warning replaces that guard with unconditional consent
+/// for this same session, and only a force warning permits skipping unreadable records.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Frozen {
     pub(crate) key: String,
     pub(crate) guard: DeleteGuard,
     pub(crate) environment: Option<environment_delete::Asked>,
+    pub(super) warning: Option<Warning>,
 }
 
 /// The Delete question for `row`, freezing `frozen`: the consequence first, then the title quoted on a line of its own
@@ -196,7 +240,9 @@ pub(crate) struct Frozen {
 /// An environment session's question is its lane's instead: the lane's consequence, the environment's name and the
 /// quoted title on one line, no checkout line, and the lane's answer ([`environment_delete`]). The whole lane starts on
 /// Cancel because it can destroy other sessions and their work. That also gives the delayed re-ask its harmless first
-/// answer. An interruption adds a line before the quoted title, keeping the whole-environment warning first.
+/// answer. A warning after an ordinary Delete also starts on Cancel because the first press didn't cover the
+/// risk the helm just reported.
+/// Interrupted sessions also explain the loss of Resume after any lane or override warning.
 ///
 /// The environment's name must stay off the consequence's line. The prompt draws a line of the app's own words whole
 /// and lets a line that names a host value shrink and scroll (R-66F7N), so with the name beside it a long title
@@ -206,8 +252,14 @@ pub(crate) fn question(row: &SessionRow, frozen: Frozen) -> Question<Frozen> {
     let key = frozen.key.clone();
     let title = HostText::from_host(row.info.title.as_str());
     let environment = frozen.environment.clone();
+    let warning = frozen.warning;
     let answer = match &environment {
         Some(asked) => asked.answer(),
+        None if warning.is_some() => Answer::new(
+            "Delete anyway",
+            HoverHelp::tooltip("Delete this session despite the warning"),
+            Tier::Danger,
+        ),
         None => Answer::new(
             "Confirm delete",
             HoverHelp::tooltip("Delete this session and its state now"),
@@ -226,17 +278,19 @@ pub(crate) fn question(row: &SessionRow, frozen: Frozen) -> Question<Frozen> {
     let question = match &environment {
         Some(asked) => {
             // The sandbox warning can take nine lines. Leave room for at least one line of the name.
-            let question = warn(
-                question.line(asked.lane_consequence()),
-                "Once deleted, you can't resume in Farhelm.",
-            );
+            let question = warn(question.line(asked.lane_consequence()), SHORT_RESUME_LOSS);
             if asked.lane == environment_delete::Lane::Whole {
                 question.starts_on_cancel()
             } else {
                 question
             }
         }
-        None => warn(question, RESUME_LOSS).line(consequence(row)),
+        None => match warning {
+            Some(warning) => {
+                warn(question.line(warning.consequence()), SHORT_RESUME_LOSS).starts_on_cancel()
+            }
+            None => warn(question, RESUME_LOSS).line(consequence(row)),
+        },
     };
     let named = HostSentence::new(SharedString::from(format!("session-delete-title-{key}")));
     let named = match &environment {
@@ -298,16 +352,14 @@ impl SessionList {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(ask) = begin(target, Asks::AliveOrInterrupted, cx) {
-            let again = self.ask_again_at_row(window, cx);
+        let again = self.ask_again_at_row(window, cx);
+        if let Some(ask) = begin(target, Asks::AliveOrInterrupted, &again, cx) {
             self.ask_about_row(&target.key, ask, mark, confirming(again), window, cx);
         }
     }
 
-    /// How an environment Delete asked at a row asks the whole-lane question at the same row once the helm answers
-    /// "unasked" (`environment_delete`'s "Settling"): beside the row's menu button while the row is in view, centered
-    /// otherwise, as the first question was, and only while the session's commands are not refused. A reconnect can
-    /// turn this back into a session question, so it needs the same follow-up as the first one.
+    /// A follow-up belongs beside the same row, or in the center if the user scrolled it away while waiting.
+    /// Scrolling alone doesn't count as moving on (R-8E0C9).
     fn ask_again_at_row(&self, window: &Window, cx: &Context<Self>) -> AskAgain {
         let (list, handle) = (cx.weak_entity(), window.window_handle());
         Rc::new(move |frozen: Frozen, mark: Mark, cx: &mut App| {
@@ -409,34 +461,29 @@ fn status_lost_for_good(row: &SessionRow) -> bool {
 }
 
 /// Start a Delete from the activated control's snapshot. If it [`asks`], defer the request and return the question
-/// builder for [`confirming`]. Otherwise send at once with the guard of the row as drawn.
+/// builder for [`confirming`]. Otherwise send at once with the guard of the row as drawn. Either way, the
+/// caller supplies the same place to ask again if the helm reports a risk the row didn't show.
 pub(crate) fn begin<'a>(
     target: &'a menu::Actionable,
     pressed: Asks,
+    again: &AskAgain,
     cx: &mut App,
-) -> Option<impl Fn() -> Question<Frozen> + 'a> {
-    let (key, row) = (&target.key, &target.row);
-    let guard = guard(row);
-    let environment = &target.environment_delete;
+) -> Option<impl Fn() -> Question<Frozen> + use<'a>> {
+    let frozen = Frozen {
+        key: target.key.clone(),
+        guard: guard(&target.row),
+        environment: target.environment_delete.clone(),
+        warning: None,
+    };
     if !asks(target, pressed) {
-        send_delete(key, guard, cx);
+        send_delete(frozen, Some(again.clone()), cx);
         return None;
     }
-    Some(move || {
-        question(
-            row,
-            Frozen {
-                key: key.to_owned(),
-                guard,
-                environment: environment.clone(),
-            },
-        )
-    })
+    Some(move || question(&target.row, frozen.clone()))
 }
 
-/// The answer of a Delete question asked where `again` can ask the whole-lane question once more: it sends the Delete
-/// the question froze, the ordinary one or the environment one, and an environment Delete the helm answers "unasked"
-/// asks through `again` ([`environment_delete::AskAgain`]).
+/// A reconnect can narrow a whole-environment question to a session and make another offer necessary.
+/// An ordinary override spends the only offer, even if the reply carries a different marker.
 pub(crate) fn confirming(
     again: AskAgain,
 ) -> impl FnOnce(Frozen, &mut Window, &mut App) + Clone + 'static {
@@ -444,7 +491,8 @@ pub(crate) fn confirming(
         if frozen.environment.is_some() {
             environment_delete::send(frozen, Some(again), cx);
         } else {
-            send_delete(&frozen.key, frozen.guard, cx);
+            let follow_up = frozen.warning.is_none().then_some(again);
+            send_delete(frozen, follow_up, cx);
         }
     }
 }
@@ -465,7 +513,6 @@ pub(super) fn with_failed_run(path: ApiPath, run: Option<FailedRun>) -> Result<A
 /// and asks for it with a flag of its own ([`environment_delete::command`]). The row's, the header's, the shortcut's
 /// and the bulk Delete send that one instead.
 pub(crate) fn command(session: &str, guard: DeleteGuard) -> Result<Command, PathError> {
-    let path = ApiPath::api(&["sessions", session])?;
     let flag = match guard {
         DeleteGuard::NothingAlive => Some("only_if_nothing_alive"),
         DeleteGuard::AgentEnded => Some("only_if_agent_ended"),
@@ -474,6 +521,16 @@ pub(crate) fn command(session: &str, guard: DeleteGuard) -> Result<Command, Path
         }
         DeleteGuard::Unconditional => None,
     };
+    command_with_flag(session, guard, flag)
+}
+
+/// Force uses the same route and progress as an unconditional Delete, with its own query flag and no run check.
+fn command_with_flag(
+    session: &str,
+    guard: DeleteGuard,
+    flag: Option<&str>,
+) -> Result<Command, PathError> {
+    let path = ApiPath::api(&["sessions", session])?;
     let (path, shown) = match flag {
         Some(flag) => (
             path.with_query(&[(flag, "true")])?,
@@ -490,12 +547,18 @@ pub(crate) fn command(session: &str, guard: DeleteGuard) -> Result<Command, Path
     ))
 }
 
-/// Send `key`'s Delete with `guard` through the operation store. A session that already has a request in flight sends
+/// Send one session's Delete through the operation store. A session that already has a request in flight sends
 /// nothing, since R-DEXZZ lets each session exclude its own competing actions, and its row says so
 /// ([`super::bulk::not_sent`]).
-fn send_delete(key: &str, guard: DeleteGuard, cx: &mut App) {
-    if let Err(refused) = start(key, guard, |_| {}, cx) {
-        super::bulk::not_sent(key, Work::Delete(guard), "Delete", refused, cx);
+fn send_delete(frozen: Frozen, again: Option<AskAgain>, cx: &mut App) {
+    if let Err(refused) = start(&frozen, again, |_| {}, cx) {
+        super::bulk::not_sent(
+            &frozen.key,
+            Work::Delete(frozen.guard),
+            "Delete",
+            refused,
+            cx,
+        );
     }
 }
 
@@ -508,17 +571,26 @@ fn send_delete(key: &str, guard: DeleteGuard, cx: &mut App) {
 ///
 /// Every ordinary Delete this window sends goes through here, so this completion is the one place its result reaches
 /// the band: the row's, the header's, the shortcut's and the bulk Delete's alike. An environment Delete settles in
-/// `super::environment_delete`, which reaches the band its own way.
+/// `super::environment_delete`, which reaches the band its own way. Only the first request for an individual
+/// session supplies `again`. A batch or an override leaves any refusal on the row without asking.
 pub(super) fn start(
-    key: &str,
-    guard: DeleteGuard,
+    frozen: &Frozen,
+    again: Option<AskAgain>,
     then: impl FnOnce(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<(), NotStarted> {
-    let deleted = key.to_owned();
+    let deleted = frozen.key.clone();
+    let request = match frozen.warning {
+        Some(Warning::Force) => command_with_flag(
+            &deleted,
+            DeleteGuard::Unconditional,
+            Some("force_damaged_records"),
+        ),
+        None | Some(Warning::Unconditional) => command(&deleted, frozen.guard),
+    };
     super::start_request(
-        &OpKey::session(key),
-        command(key, guard),
+        &OpKey::session(&deleted),
+        request,
         cx,
         move |settled, cx| {
             record_answer(&deleted, &settled.outcome, cx);
@@ -530,6 +602,23 @@ pub(super) fn start(
                 if let Some(outcome) = outcome {
                     delete_notice::publish(outcome.notice, outcome.notice_id, cx);
                 }
+            } else if let Outcome::Refused(refusal) = &settled.outcome
+                && !settled.user_moved_on
+                && let Some(again) = again
+                && let Some(warning) = Warning::from_refusal(refusal)
+            {
+                // Keep the refusal even when the question opens.
+                // It may be the only place the user can find the damaged record's path.
+                again(
+                    Frozen {
+                        key: deleted,
+                        guard: DeleteGuard::Unconditional,
+                        environment: None,
+                        warning: Some(warning),
+                    },
+                    Mark::take(cx),
+                    cx,
+                );
             }
             then(cx);
         },

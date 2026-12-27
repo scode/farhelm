@@ -97,16 +97,18 @@ the test in R-8E0C9.
 - R-YNKQ8: The confirmations for session Stop, Delete, Replace and Restart, tab close, ordinary host removal and bulk
   permanent trash deletion start on the confirming button, or on Cancel when it is disabled. On macOS Tab and Shift+Tab
   reach the buttons in destructive questions regardless of Keyboard navigation (R-HHRNV). Bulk Delete with any sandbox
-  or container session starts on Cancel even when connected (R-4PAGG). Host setup, uninstalling Farhelm from a host and
-  creating a sandbox in Add host start on Cancel (R-DJG9G), as does deleting a disposable sandbox or container host or a
-  saved credential, replacing the configuration through an import, **Forget this host**, or forgetting what no saved
-  Tensorlake key can confirm (R-4PAGG). So does permanent template deletion (R-NNAQK).
+  or container session starts on Cancel even when connected. So do the warnings that offer to delete a stuck session
+  anyway (R-4PAGG). Host setup, uninstalling Farhelm from a host and creating a sandbox in Add host start on Cancel
+  (R-DJG9G), as does deleting a disposable sandbox or container host or a saved credential, replacing the configuration
+  through an import, **Forget this host**, or forgetting what no saved Tensorlake key can confirm (R-4PAGG). So does
+  permanent template deletion (R-NNAQK).
 - R-4PAGG: Prompts that warn of an unexpected risk, and confirmations that irreversibly delete a disposable sandbox or
   container host or a saved credential, replace the active configuration through an import, forget a container host with
   everything Farhelm tracks on it (**Forget this host**, R-S6JK2), or forget what no saved Tensorlake key can confirm
   (R-ZSN74, R-G6YCY), start on Cancel. So does bulk Delete with any sandbox or container session, whether deleting
   individual sessions or whole environments. Deleting one checkout from its Trash row, including Retry, and the bell's
-  Retry now start on Cancel. Permanent template deletion starts on Cancel (R-NNAQK).
+  Retry now start on Cancel. So do the warnings that offer to delete a stuck session anyway (R-SBZ3E). Permanent
+  template deletion starts on Cancel (R-NNAQK).
 - R-VHSJ2: The Restart with launcher starts on Cancel.
 - R-9K1CK: A held or composing Enter never answers a newly shown question or confirms a dialog; a fresh Enter goes to
   the new focus, whose control applies its own activation rules.
@@ -606,7 +608,7 @@ test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_region_that_scrolls
 For an ordinary session, from a row's menu, Delete then Enter deletes. A fresh Enter confirms a single session's Delete
 on a connected sandbox or container. It also confirms bulk Stop, bulk Delete without sandbox or container sessions (even
 with running sessions or open tabs), and Delete all in Trash, even with only one checkout left. For a Trash row's Delete
-or Retry and for bulk Delete with a sandbox or container session see R-4PAGG.
+or Retry, for bulk Delete with a sandbox or container session and for the warnings after a refused Delete see R-4PAGG.
 
 The confirming button starts focused because the user has already made their intent clear. They can still change their
 mind. On a Mac with Keyboard navigation off, Tab then Enter cancels a single ordinary session's Delete question
@@ -617,6 +619,7 @@ enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_starts_
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_delete_tracks_hidden_programs_and_tabs,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_stop_pins_tab_loss_even_when_every_session_has_ended,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::delete_then_enter_asks_about_a_live_session_and_enter_deletes_it,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_delete_warning_keeps_the_refusal_after_cancel,
 test:crates/gui/farhelm-gui/src/hosts/forget/tests.rs::the_question_names_everything_and_starts_on_cancel
 
 ### R-4PAGG: Unexpected risk, disposable host or credential deletion, configuration import and Forget this host start on Cancel
@@ -628,6 +631,9 @@ sandbox or container still starts on Cancel.
 
 A Trash row's Delete and Retry both put focus on Cancel (R-HVZFM), so a fresh Enter there keeps the checkout.
 
+The warnings that offer to delete a stuck session anyway (R-SBZ3E) start on Cancel. Those warnings follow a Delete the
+user already asked for, but what they warn about is new to the user.
+
 An example is a warning before a YOLO launch on a host set to ask for confirmation. A confirmation that irreversibly
 deletes a disposable sandbox or container host also starts on Cancel, and so does the configuration import question,
 whose answer irreversibly replaces this Farhelm's active configuration (R-D49ES). Deleting a saved credential starts on
@@ -637,6 +643,8 @@ starts on Cancel (R-NNAQK).
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_starts_on_the_answer_the_rules_pick,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_delete_starts_on_cancel_for_one_buried_connected_container,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_delete_warning_keeps_the_refusal_after_cancel,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_header_and_shortcut_never_skip_a_delete_warning,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::an_entrys_delete_and_retry_cancel_on_enter_or_escape,
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_machines_deletion_starts_on_cancel_and_enter_keeps_it,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_same_version_import_starts_on_cancel_and_sends_the_inspected_digest,

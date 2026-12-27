@@ -81,19 +81,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   Restart refusals too (not just Delete) and confirm the intended refusal step actually ran. From plan
   `restored-backup-keeps-newer-work`. Plan: `plans/queue/post-restore-recovery-follow-ups.md`.
 
-- **Write launch and tab records durably, clear pre-reboot damage automatically, and add a warned force-delete override
-  for stuck sessions.** Ship prevention first: write terminal, direct-agent, session, and terminal-tab launch records
-  durably (with file and directory fsync) before starting their shells so power loss cannot leave a damaged file behind,
-  scope launch records to the host boot so startup clears pre-reboot damage automatically after a reboot when nothing
-  from before the reboot can still be running, and explain clearly what is wrong and how to recover for any remaining
-  same-boot refusal instead of telling the user to try again
-  (`review_feedback_queue/power-loss-makes-session-undeletable.md`). Also add an explicit in-app force-delete override
-  for sessions stuck with a damaged record after a clear warning that an untracked shell may keep running — cleaning up
-  everything Farhelm can safely identify via scopes and session/tab markers without guessing unidentified processes, and
-  sharing the warn-and-confirm override mechanism with other wedged sessions that currently refuse deletion (such as
-  `review_feedback_queue/hung-exited-chat-session-undeletable.md`). From plans `restored-backup-keeps-newer-work` and
-  `tab-closes-ask-and-report`. Plan: `plans/queue/durable-launch-records-and-force-delete.md`.
-
 - **Reuse verified post-restore chat agents at startup instead of probing twice and keeping stale status.** When startup
   discovers a newer directly integrated chat agent after a restored backup, pass that already-verified host straight
   through instead of discarding it and probing the same socket a second time, drop the backup's old status immediately,

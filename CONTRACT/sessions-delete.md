@@ -58,6 +58,9 @@ parts, and the notices bell in the notifications-notices part.
 
 **After a failed Delete**
 
+- R-4QCZA: On a timely refusal of one non-environment session's Delete because Farhelm cannot verify what runs or read a
+  launch record, the app offers once to delete it anyway, starting on Cancel, unless a known blocker remains or the user
+  moved on.
 - R-69EG5: If Delete fails after disconnecting a viewer, reconnecting to a surviving terminal and staying detached are
   both acceptable; implement the simpler, and neither is a defect.
 - R-5ZTSZ: After a failed Delete, the cleanup failure stays visible.
@@ -248,6 +251,23 @@ test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::dismiss_mar
 test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::dismiss_leaves_a_notice_that_arrived_after_the_frame_unread,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_replaces_delete_notice_shows_in_the_band_while_the_replacement_has_work_running,
 test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_containers_count_retires_when_it_is_deleted_and_its_notice_stays
+
+### R-4QCZA: Offering to delete a stuck session
+
+If Farhelm cannot verify what still runs, confirming stops whatever runs in the session and deletes it. If Farhelm
+cannot read a saved launch record, confirming also accepts that an untracked shell or host process may keep running
+(R-9BG71).
+
+An environment session gets neither warning. It can be removed with its environment (R-9953G, R-0RC7R). A session on a
+standalone sandbox host and a retired containerized session are eligible for both. Neither is offered when Farhelm
+already knows it could not succeed, for example over another session's host or an unsafe socket directory (R-9BG71). A
+refusal that comes after the app stopped waiting shows in the notices bell without the offer. Bulk Delete, Replace and
+an agent's Delete never offer either override.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_refused_row_delete_warns_once_and_sends_only_the_confirmed_override,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_header_and_shortcut_never_skip_a_delete_warning,
+review
 
 ### R-69EG5: Viewer state after a failed Delete
 

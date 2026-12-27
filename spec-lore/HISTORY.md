@@ -1966,6 +1966,12 @@ retired: R-CVE73
   without a Resume offer. The user can lose the way back into a conversation in Farhelm even though capture only reads
   the agent's records. Source: `interrupted-sessions-deleted-without-question.md` in #6855.
 
+- 2026-12-26 (R-SBZ3E, R-CR7XB, R-0CP42, R-4PAGG, R-YNKQ8) At planning for `durable-launch-records-and-force-delete` the
+  maintainer approved one follow-up question after a refused single-session Delete. The first press did not cover
+  stopping whatever still runs or, with an unreadable launch record, leaving an untracked shell running. Both warnings
+  therefore start on Cancel, even when the original question would start on Delete. Skip session confirmations never
+  skips either warning and its help says so.
+
 ## Keyboard focus rulebook
 
 - 2026-12-26 (R-S0XCJ, R-K0SBY, R-D1FSJ) The maintainer chose to keep an expired SSH question open until dismissal. The

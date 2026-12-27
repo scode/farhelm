@@ -148,11 +148,6 @@ consequences.
   surface, a sentence that mixes Hebrew or Arabic with file names shows its parts in the wrong order within a row
   (`host_text.rs`, R-67S0N).
 
-- [`hung-exited-chat-session-undeletable.md`](hung-exited-chat-session-undeletable.md) — after a supervisor restart, a
-  direct agent's session that shows as exited but whose agent host hangs refuses every Delete the app offers
-  (`service/core.rs:15081`); only an unconditional Delete ends the host, and no client sends one for such a row (R-1P2ZG
-  accepts a close neighbor; borderline `high`/`other`).
-
 - [`full-width-opening-bracket-breaks-path-link.md`](full-width-opening-bracket-breaks-path-link.md) — `DELIMITERS`
   (`farhelm-grid-model/src/paths.rs:66`) lists ASCII brackets only, so a path right after `（` or `「` takes the bracket
   in and is not clickable (R-E1B0S).
@@ -2861,10 +2856,6 @@ consequences.
 - [`stop-refusal-calls-terminal-unavailable-host.md`](stop-refusal-calls-terminal-unavailable-host.md) — If Farhelm lost
   its hold on a terminal, Stop and Restart fail with "the terminal host is unavailable: ...". The text does not say that
   nothing was stopped, whether waiting helps, or what else would end the agent.
-
-- [`power-loss-makes-session-undeletable.md`](power-loss-makes-session-undeletable.md) — If the machine loses power
-  within seconds of starting a session or opening a tab, a small record may be left empty. From then on Delete refuses
-  that session on every try, also after reboots, and only removing a file by hand helps.
 
 - [`stop-discards-full-screen-final-output.md`](stop-discards-full-screen-final-output.md) — The documentation says that
   a stopped agent's terminal keeps its final output to read and copy. An agent that uses the full-screen display and

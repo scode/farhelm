@@ -31,8 +31,8 @@ bulk bar and marks in the session-list part.
   server first started there can end with it, taking work added from other logins too.
 - R-SBZ3E: A consent refusal deletes, replaces or stops nothing of the session's live agent or tabs (Replace's new
   session may already exist, and Restart's settle may end stray earlier launches before its final check), opens no
-  prompt by itself, and the next attempt asks afresh from the current state (or skips again while Skip session
-  confirmations is on).
+  prompt by itself (except the override warning after a single session's Delete, detail), and the next attempt asks
+  afresh from the current state (or skips again while Skip session confirmations is on).
 - R-7KJS4: Where the session list showed open tabs, Stop, Delete or Replace also closes a tab opened too recently for
   the list to show it or between the prompt and the click (accepted). The prompt need not name the exact tabs. This
   includes Stop with the prompt skipped. The opening tab takes focus immediately and discards early typing. A failure
@@ -227,7 +227,13 @@ launches before its final consent check (`crates/farhelm-supervisor/src/service/
 so a late refusal leaves only what that settle did to earlier launches and leaves the current agent and tabs untouched.
 The next attempt asks again from the current state, skipping its question again if the setting remains on.
 
+When a single session's Delete, other than an environment session's (R-KZ5JW), is refused because Farhelm cannot verify
+what still runs or cannot read a launch record, the app asks once whether to delete it anyway (R-4QCZA), from the row or
+header where Delete was pressed, unless the user has moved on. Bulk Delete and Replace never ask this.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_refused_row_delete_warns_once_and_sends_only_the_confirmed_override,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_header_and_shortcut_never_skip_a_delete_warning,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::restarting_a_working_session_without_consent_is_refused_and_kills_nothing,
 test:crates/farhelm-helm/src/sessions_tests.rs::replace_refuses_a_changed_failed_run_before_creating,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_delete_failure_after_a_successful_create_reports_both_ids_and_leaves_both_rows,
@@ -288,11 +294,13 @@ because the supervisor refused its agent's host for good (R-N0Z5E, R-A2A3P) or c
 open terminal tab or strand a retained draft, including after the agent ended; the Mac's `Cmd+W` right after a shown
 terminal tab went and revealed the main tab (R-X3S14); the close-tab shortcut (`Cmd+W` on macOS, `Ctrl+Shift+W` on
 Linux) as the very next input after a shown shell tab disappeared on its own and revealed another shell tab (R-453WA);
-and the questions of R-HXPNJ. Closes after a close through this window's shortcut or close button, and clicks on a tab's
-close button, stay unasked. A retained draft means unsent text. Attachments alone do not count (R-80P3Q). For single and
-bulk Stop and suspend the switch skips only the open-tabs trigger.
+the override warnings after a refused Delete (R-SBZ3E) and the questions of R-HXPNJ. Closes after a close through this
+window's shortcut or close button, and clicks on a tab's close button, stay unasked. A retained draft means unsent text.
+Attachments alone do not count (R-80P3Q). For single and bulk Stop and suspend the switch skips only the open-tabs
+trigger.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_header_and_shortcut_never_skip_a_delete_warning,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::with_confirmations_skipped_replace_still_asks_about_an_unsent_draft,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_draft_on_a_replace_makes_the_whole_press_ask,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::skip_session_confirmations_runs_bulk_stop_and_delete_unasked,
@@ -348,11 +356,13 @@ Beyond R-CR7XB (what the switch skips): the switch is in Settings' Sessions sect
 Stop, Delete, Replace, Restart and tab Close and notes the exclusions: YOLO, host, trash and configuration-import
 questions, deleting or replacing a session with open terminal tabs or whose status Farhelm has lost for good (R-PAD9D,
 R-CR7XB), replacing a session with a retained draft even after exit, deleting a sandbox or container session (R-KZ5JW),
-and the Mac's `Cmd+W` right after a shown terminal tab went and revealed the main tab (R-X3S14). On macOS and Linux the
-help distinguishes pressing the close-tab shortcut right after a shell exits on its own and reveals another shell tab
-from closing several tabs in a row through Farhelm, which stays unasked (R-453WA).
+deleting a stuck session after Farhelm warns about it (R-SBZ3E), and the Mac's `Cmd+W` right after a shown terminal tab
+went and revealed the main tab (R-X3S14). On macOS and Linux the help distinguishes pressing the close-tab shortcut
+right after a shell exits on its own and reveals another shell tab from closing several tabs in a row through Farhelm,
+which stays unasked (R-453WA).
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tests.rs::skip_session_confirmations_help_names_both_delete_warnings,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::each_switch_saves_its_own_preference_field_under_the_preferences_key,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_skip_confirmations_help_names_configuration_import,
 review
