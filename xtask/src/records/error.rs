@@ -10,6 +10,8 @@
 pub struct Failure {
     pub code: u8,
     pub message: String,
+    /// Whether the same command may well succeed some minutes later, because the remote was busy or unreachable.
+    pub temporary: bool,
 }
 
 impl Failure {
@@ -18,7 +20,13 @@ impl Failure {
         Self {
             code: 1,
             message: message.into(),
+            temporary: false,
         }
+    }
+
+    /// Marks the failure as one that waiting may cure, if `temporary`.
+    pub fn temporary(self, temporary: bool) -> Self {
+        Self { temporary, ..self }
     }
 
     /// Exit status 2: the command line itself was wrong.
@@ -26,6 +34,7 @@ impl Failure {
         Self {
             code: 2,
             message: message.into(),
+            temporary: false,
         }
     }
 
@@ -41,16 +50,16 @@ impl Failure {
     /// The account id is also replaced on its own, since a server's error text may name just that ([`redact`]).
     pub fn redact_remote(self, remote: &str) -> Self {
         Self {
-            code: self.code,
             message: redact(&self.message, remote, None),
+            ..self
         }
     }
 
-    /// Prefixes the message with what the tool was doing, keeping the exit status.
+    /// Prefixes the message with what the tool was doing, keeping everything else.
     pub fn context(self, doing: &str) -> Self {
         Self {
-            code: self.code,
             message: format!("{doing}: {}", self.message),
+            ..self
         }
     }
 }

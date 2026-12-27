@@ -49,13 +49,15 @@ running, last checked 2026-01-01T00:00Z
 # A stand-in for `cargo xtask records`: `path <name>` prints `<root>/<name>` (created), `push` prints a commit line and
 # copies the monitor log as it is at that moment to `<root>/pushed-log-<k>.md` (k counts pushes from 1), which is what
 # the push would have carried. A `fail-path` or `fail-push` file in the root makes that command exit 1, as the real
-# tool does on a refusal.
+# tool does on a refusal, and a `say` file's text goes to stderr before anything else.
 RECORDS_STUB = """
 import pathlib, sys
 root = pathlib.Path(sys.argv[1])
 args = sys.argv[2:]
 with (root.parent / "calls.txt").open("a", encoding="utf-8") as f:
     f.write("records " + " ".join(args) + "\\n")
+if (root / "say").exists():
+    print((root / "say").read_text(encoding="utf-8"), file=sys.stderr)
 if args[0] == "path":
     if (root / "fail-path").exists():
         print("refusing: local edits overlap remote changes", file=sys.stderr)
@@ -158,6 +160,14 @@ class MonitorLog(RecordsCase):
         self.assertNotIn("none.", text)
         with self.assertRaises(landing.Refusal):
             landing.with_claim_line("## Status\n", "none.")
+
+    def test_what_the_records_tool_says_reaches_the_monitor(self):
+        """The records tool's stderr is passed on even when the command succeeds. It announces waits of many minutes
+        there, and names local edits it set aside, which the monitor must log; both were once silently dropped."""
+        (self.records_root / "say").write_text("records: set aside local edits to x", encoding="utf-8")
+        code, _, err = self.run_landing("log", stdin="note")
+        self.assertEqual(code, 0, err)
+        self.assertIn("records: set aside local edits to x", err)
 
     def test_log_command_writes_the_landing_record_and_pushes_nothing(self):
         """The log is `log.md` in the directory `records path landing` prints, never the old file beside the checkout,

@@ -153,8 +153,18 @@ fn run(args: &[String], context: &Context) -> Result<(), Failure> {
         None => default_config_path(context)?,
     };
     match invocation.command {
-        Command::Path { name } => path_command(context, &config_path, &name),
-        Command::Push { names, message } => push_command(context, &config_path, &names, &message),
+        // The three commands agents run before each step get a second try after a wait. The others do not: the
+        // maintainer runs them and wants the answer now, and `settings wait` keeps looking by itself. Every lock is
+        // released when a command returns, so nobody else is held up by the wait.
+        Command::Path { name } => second_try(&|| path_command(context, &config_path, &name)),
+        Command::Push { names, message } => {
+            second_try(&|| push_command(context, &config_path, &names, &message))
+        }
+        Command::SettingsShow => second_try(&|| {
+            let config = config::load(&config_path, context.home.as_deref())?;
+            settings_command(context, &config_path, &config, Command::SettingsShow)
+                .map_err(|f| f.redact_remote(&config.remote))
+        }),
         Command::Backup { dest } => backup::run_and_notify(context, &config_path, &dest),
         settings => {
             let config = config::load(&config_path, context.home.as_deref())?;
@@ -162,6 +172,10 @@ fn run(args: &[String], context: &Context) -> Result<(), Failure> {
                 .map_err(|f| f.redact_remote(&config.remote))
         }
     }
+}
+
+fn second_try(command: &dyn Fn() -> Result<(), Failure>) -> Result<(), Failure> {
+    retry::with_second_try(command, std::thread::sleep)
 }
 
 /// The commands [`git::SLOT_COMMANDS_MIN_GIT`] applies to, as its refusal names them.
@@ -381,6 +395,7 @@ fn wait_until_unpaused(
             return Err(Failure {
                 message: "still paused".to_string(),
                 code: 10,
+                temporary: false,
             });
         }
         std::thread::sleep(left.map_or(interval, |left| left.min(interval)));

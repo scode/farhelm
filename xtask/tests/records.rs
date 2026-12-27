@@ -2231,6 +2231,80 @@ fn a_refused_push_still_reports_the_lost_answer_before_it() {
     }
 }
 
+/// Each command agents run before a step announces a second try after a temporary failure, and holds no lock while it
+/// waits, so the slot's other calls keep working. The wait itself is minutes long, so the test ends it there. A stalled
+/// transfer is the failure used because it skips the quick retries and gets to the wait at once.
+#[test]
+fn agent_commands_wait_for_a_second_try_without_holding_a_lock() {
+    let world = World::new(&["exec-1"]);
+    world.path("exec-1", "plan/a");
+    let bin = world.tmp.0.join("stalling-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let script = format!(
+        "#!/bin/sh\n\
+         case \" $* \" in\n\
+         *\" ls-remote \"*) echo 'error: RPC failed; curl 28 Operation too slow.' >&2; exit 128;;\n\
+         esac\n\
+         exec '{git}' \"$@\"\n",
+        git = real_git().display(),
+    );
+    let path = bin.join("git");
+    fs::write(&path, script).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    for args in [
+        &["path", "plan/a"][..],
+        &["push", "plan/a", "-m", "m"],
+        &["settings"],
+    ] {
+        let mut child = world
+            .tool("exec-1", args)
+            .env("PATH", world.search_path(&[&bin]))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut said = String::new();
+        let mut lines = std::io::BufReader::new(child.stderr.take().unwrap());
+        while !said.contains("tries once more") {
+            let read = std::io::BufRead::read_line(&mut lines, &mut said).unwrap();
+            assert!(read > 0, "{args:?} ended without waiting: {said}");
+        }
+        assert!(!said.contains("what to do"), "{args:?}: {said}");
+        let other = world.run("exec-1", args);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_success(&other);
+    }
+    // The maintainer's commands answer at once.
+    let output = world
+        .tool("exec-1", &["settings", "all"])
+        .env("PATH", world.search_path(&[&bin]))
+        .output()
+        .unwrap();
+    assert_exit(&output, 1, "what to do: run the same command again");
+}
+
+/// A settings change whose answer was lost is not reported as a plain failure when the next look at the remote fails
+/// too. Someone pausing everything before turning a host off would think it had not worked.
+#[test]
+fn a_settings_change_that_may_have_landed_says_so() {
+    let world = World::new(&["exec-1"]);
+    assert_success(&world.run("exec-1", &["settings", "set", "all", "boats=1"]));
+    let hook = format!(
+        "'{git}' \"$@\" > /dev/null 2>&1; mv '{remote}' '{moved}'\n\
+         echo 'error: RPC failed; HTTP 500 curl 22 The requested URL returned error: 500' >&2\nexit 128",
+        git = real_git().display(),
+        remote = world.remote.display(),
+        moved = world.tmp.0.join("moved.git").display(),
+    );
+    let output = world
+        .tool("exec-1", &["settings", "set", "all", "paused=true"])
+        .env("PATH", world.git_wrapper(&hook))
+        .output()
+        .unwrap();
+    assert_exit(&output, 1, "it may have arrived");
+}
+
 /// A neighbor that cannot supply the commit costs nothing but time: the clone goes to the remote. Here the neighbor's
 /// ref names the commit but its objects are gone, as after a damaged disk or an interrupted cleanup.
 #[test]
@@ -2329,6 +2403,30 @@ fn token_never_reaches_argv_config_or_output() {
     for output in &outputs {
         assert!(!stdout(output).contains("testsecret") && !stderr(output).contains("testsecret"));
     }
+}
+
+/// A server that repeats the request's token in its reason for refusing a push does not get it into the error message.
+#[test]
+fn a_token_echoed_in_a_refused_push_is_hidden() {
+    let world = World::new(&["exec-1"]);
+    let token_file = world.home.join("records_token");
+    fs::write(&token_file, TOKEN).unwrap();
+    world.write_config(&format!("token_file = {:?}", token_file.to_str().unwrap()));
+    world.path("exec-1", "plan/a");
+    world.write("exec-1", "farhelm/plans/a/log.md", "x\n");
+    let hook =
+        format!("echo '!\tx:refs/heads/main\t[remote rejected] (bad token {TOKEN})'\nexit 1");
+    let output = world
+        .tool("exec-1", &["push", "plan/a", "-m", "m"])
+        .env("PATH", world.git_wrapper(&hook))
+        .output()
+        .unwrap();
+    assert_exit(&output, 1, "[remote rejected] (bad token <token>)");
+    assert!(
+        !stderr(&output).contains("testsecret"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 /// Against an HTTP remote, git really sends `Authorization: Bearer <whole token>`: this is the end-to-end check that

@@ -95,10 +95,12 @@ being landed.
 
 A server error (HTTP 5xx or 429) or a broken connection is retried up to six times with growing waits, about a minute in
 all, so a short failure of the repository only makes a call slower. A push first checks whether the commit it sent
-arrived. A failure that lasts longer, a refused token, and a transfer that stalls for five minutes still exit 1. The
-error then says what the server answered, lists the failed attempts with their times and Cloudflare request ids, and
-gives a likely cause and what to do. Copy all of it into the log and into any report, since the request ids are what Cloudflare
-needs to look a failure up.
+arrived. When `path`, `push` or plain `settings` still fails for a reason that may pass, the tool prints the error,
+waits a random 5 to 15 minutes, holding no lock, and tries once more. The wait is random so that agents that failed
+together do not come back together. A second failure, or one that waiting cannot fix (a refused token, say), exits 1.
+The error then says what the server answered, lists the failed attempts with their times and Cloudflare request ids, and
+gives a likely cause and what to do. Copy all of it into the log and into any report, since the request ids are what
+Cloudflare needs to look a failure up.
 
 The repository answers one fetch at a time and has failed when many arrived together, so the tool fetches only when the
 repository has something new. It copies from another clone under `clones/` when one already has it, and otherwise lets
