@@ -27,7 +27,6 @@ ambiguous prefix and a wrong digit.
 Confidence: confirmed from source, not run. Suggested bucket: other; Escape or a retry recovers it, and a few typed
 words are lost. Possible cover: R-93XYS says that Backspace removes "the last character of the unfinished word, never a
 queued entry", and R-G97KT that an unknown word refuses the whole sequence. Both specify it, and neither says why or
-accepts the cost. The website mentions the Backspace rule; the application does not. Pressing an arrow or
-Shift+Backspace instead is worse and is recorded in `stray-key-hands-sequence-to-agent.md`.
+accepts the cost. The website mentions the Backspace rule; the application does not.
 
 Source: the whole-product user-experience review of the commit above; source analysis only.

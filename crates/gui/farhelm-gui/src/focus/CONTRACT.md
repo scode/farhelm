@@ -505,7 +505,9 @@ The terminal's input handler drops input-method commits (composition, CJK input 
 Wayland commits) while the key capture slot is armed. A directly integrated agent's prompt editor is a text field, not
 the terminal: it shares the text fields' gap (R-52JBW) rather than dropping commits.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_dead_key_in_a_sequence_leaves_no_composition_behind,
+test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::a_composed_commit_during_quick_launch_stays_out_of_the_terminal
 
 ### R-9ZHBH: One keystroke interceptor
 

@@ -5053,7 +5053,13 @@ impl EntityInputHandler for TerminalInputHandler {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.on_owner(cx, |owner, _| owner.mark_text(new_text));
+        // While a template sequence is open, its text is dropped (R-TWPXK), and so must be its marks. On Linux the
+        // letter that finishes a dead key arrives as an ordinary key, which the sequence takes. The terminal would never
+        // hear that the composition is over, and would go on holding back Enter and Escape. A Mac's input method takes
+        // that letter only while it sees a mark, and its commit clears the mark.
+        let sequence = actions::key_capture_armed(cx) && actions::THIS_PLATFORM == Platform::Linux;
+        let text = if sequence { "" } else { new_text };
+        self.on_owner(cx, |owner, _| owner.mark_text(text));
     }
 
     fn paste(&mut self, item: ClipboardItem, _: &mut Window, cx: &mut Context<Self>) {

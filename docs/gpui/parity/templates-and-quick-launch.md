@@ -283,8 +283,9 @@ naming (`templates::naming_tests::escape_and_cancel_on_a_changed_name_send_no_re
   counterpart, since the helm pushes the templates and nothing reads them then)
 - `templates::armed_tests::bindings_are_copied_when_the_prefix_starts` ("a sequence honors a ${binding} changed after
   this window loaded")
-- `templates::armed_tests::a_non_sequence_key_cancels_and_reaches_the_program` ("launch sequence cancellation leaves
-  ordinary terminal input and modals in control")
+- `templates::armed_tests::unexpected_keys_keep_typing_and_the_terminator_out_of_the_program` and
+  `a_cancelling_key_that_passes_on_keeps_its_repeats` ("launch sequence cancellation leaves ordinary terminal input and
+  modals in control"; since 2026-12-26 only an unrelated shortcut cancels and passes on, R-APRGK)
 - `templates::armed_tests::escape_cancels_and_never_reaches_the_program` (the same case)
 - `templates::armed_tests::a_dialog_keeps_the_keyboard_from_the_prefix_and_an_armed_sequence` (the same case)
 - `templates::armed_tests::the_prefix_with_no_session_open_centers_the_pill_on_the_main_area` (the same case's pill
@@ -792,12 +793,12 @@ orchestrator.
 - **The sequence's key rules, as decided for the GPUI port.** The sequence takes keys through the actions module's key
   capture, ported from the old armed listener's classifier (its oracle cases are
   `templates::armed_tests::sequence_keys_are_sorted_as_the_old_classifier_did` and
-  `other_keys_sort_as_cancelling_and_passing_on`). Two cases had to be decided again. A keypad digit cancels the
-  sequence and goes on to its target, as in the old app, so a word never starts with one by accident; only a key that
-  carries its native identity can be told apart, so a keypad digit an input method commits (or the test bridge injects)
-  reads as the main row's digit. And a second prefix while armed ends the sequence and is consumed, which is what the
-  old app's cancel amounted to (its terminal dropped the chord); passed on, it would reach the prefix's binding and arm
-  a new, empty sequence.
+  `only_unrelated_shortcuts_pass_through`). Two cases had to be decided again. A keypad digit is ignored and the bar
+  stays open (R-1SFYJ), unlike in the old app, where it cancelled and went on to its target; only a key that carries its
+  native identity can be told apart, so a keypad digit an input method commits (or the test bridge injects) reads as the
+  main row's digit. And a second prefix while armed ends the sequence and is consumed, which is what the old app's
+  cancel amounted to (its terminal dropped the chord); passed on, it would reach the prefix's binding and arm a new,
+  empty sequence.
 - **The session launcher's vertical margin on wide windows.** This area fixed the shared dialog frame's vertical margin
   to the old `max(24px, 5dvh)` (`app.css` at the reference commit, line 128). The old launcher's backdrop alone used a
   flat 24 pixels in windows at least 1000 pixels wide (line 6629, "Leave room for populated launch rows"), so the GPUI
@@ -827,8 +828,8 @@ orchestrator.
   shows until then. Tested by
   `templates::armed_tests::a_dialog_keeps_the_keyboard_from_the_prefix_and_an_armed_sequence`.
 - **Input-method text while a sequence is armed.** Text committed by an input method (a CJK source, a dead key's accent)
-  arrives without a key-down, so the capture never sees it and a focused terminal still sends it to its program. The old
-  listener cancelled on a composing key. Refusing it falls to the terminal's input handler.
+  arrives without a key-down, so the capture never sees it. The terminal drops it while a sequence is armed (R-TWPXK). A
+  text field takes it (R-52JBW). The old listener cancelled on a composing key.
 - **Where New shows a quick launch's banner.** The needs-more-choices, number-key and sequence banners are drawn in the
   launcher's notices region beside its actions, rather than at the top of the body as the old `.partial-template-banner`
   was (the launcher area asked for that region, so the launcher keeps one place for what it has to say). The banner

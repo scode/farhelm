@@ -28,6 +28,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-RQRZR) The maintainer chose to keep typing inside a template sequence after an unexpected key. A keypad
+  digit or arrow could otherwise send the next Enter to an agent waiting for permission. See the triage outcome for
+  `stray-key-hands-sequence-to-agent.md` in #6855.
+
 - 2026-12-26 (R-QC80N, R-66PF9): The maintainer chose to keep typing inside a refused template shortcut through Enter or
   Escape. A name and Enter meant for a new session could answer the current agent's permission request. See
   `refused-sequence-typing-reaches-agent.md` in the triage archive.

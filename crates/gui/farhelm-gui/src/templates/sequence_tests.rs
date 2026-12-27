@@ -174,7 +174,7 @@ fn backspace_edits_only_the_unfinished_word_by_scalar() {
 
 /// The armed listener's text rule: exactly one Unicode scalar that is not a control character types into the word, so
 /// Shift capitals, shifted digits, accented letters and emoji count, while a dead key's name, a C0 or C1 control
-/// character and empty text do not (the GPUI layer cancels the sequence for those).
+/// character and empty text do not (the GPUI layer ignores those unless they are an unrelated shortcut, R-RQRZR).
 #[test]
 fn printable_admits_one_non_control_scalar() {
     for text in ["a", "A", "!", "é", "🦀", " "] {

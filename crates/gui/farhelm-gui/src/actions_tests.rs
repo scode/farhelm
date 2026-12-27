@@ -1752,10 +1752,9 @@ fn escape_reaches_an_armed_capture_before_the_dismiss_binding(cx: &mut TestAppCo
     );
 }
 
-/// R-APRGK: "Non-sequence keys, including arrows, other chords and Shift+Enter, cancel and reach their normal
-/// target." Specified: a handler's Cancel disarms the slot, and the key it cancelled on goes where it would have with
-/// nothing armed: an arrow to the focused terminal, an app shortcut to its binding, a number-key chord to its
-/// physical-key row; the next key does not reach the handler.
+/// A capture returning Cancel must release the current key as well as subsequent ones (R-08A13). This test
+/// uses its own handler to exercise each destination with nothing else armed. An arrow goes to the focused
+/// terminal, an app shortcut to its binding and a number chord to its physical row.
 #[gpui::test]
 fn a_cancel_disarms_the_capture_and_the_key_goes_on_to_its_normal_target(cx: &mut TestAppContext) {
     let mut opened = open(cx);

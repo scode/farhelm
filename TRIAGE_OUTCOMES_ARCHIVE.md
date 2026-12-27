@@ -84589,3 +84589,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: The Mac window consumes the activation gesture before it reaches controls or terminals. Change
   `lvoqumwlxwyxukwtwxsousmxtuyztxkn`, bookmark `plan/mac-activation/01-outcome`,
   [#6956](https://github.com/scode/farhelm/pull/6956/changes).
+
+## stray-key-hands-sequence-to-agent.md
+
+- Outcome: `fix spec+code`
+- Assessment: Code inspection confirms the reported behavior. Keypad digits and editing keys can end capture and pass
+  through. Tests pin this behavior. A following Enter can submit to the underlying agent. No live reproduction during
+  triage.
+- Decision: On 2026-12-26, “If a terminal isn’t ready yet, where should your typing go?” settled 4 items. The maintainer
+  chose “Protect all four — Keep expired sign-in open until dismissed. Keep typing inside template shortcuts, even when
+  refused, until Enter or Escape. Select a new terminal immediately and tell you when it’s too early to type. Medium to
+  large change.” An unexpected key must not silently end template entry. Update R-APRGK, R-RQRZR, R-1SFYJ.
+- Completion criteria: Keep keypad digits and editing keys inside the shortcut bar. Handle or reject them there and keep
+  subsequent typing and the terminating Enter or Escape out of the underlying terminal.
+- Execution: change `mlwuqksqrmkmwzzswkzztztsmnokuyov`, bookmark `plan/invalid-template-keys/01-outcome`,
+  [#6954](https://github.com/scode/farhelm/pull/6954/changes).

@@ -26,6 +26,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   activate it. Otherwise a click over Stop could end work without a question. See triage outcome
   `window-raising-click-presses-stop.md`.
 
+- 2026-12-26 (R-1SFYJ, R-APRGK) The maintainer chose to keep typing inside a template sequence after an unexpected key.
+  A keypad digit or arrow could otherwise send the next Enter to an agent waiting for permission. See the triage outcome
+  for `stray-key-hands-sequence-to-agent.md` in #6855.
+
 - 2026-12-26 (R-YPHS5, R-FD7CR) The maintainer decided that a single Enter must never launch in YOLO while the user
   still sees Guarded. The host's choice to skip the YOLO question stands. The launcher gives the user a chance to see
   the change first. See triage outcome `enter-launches-yolo-past-warning.md`.

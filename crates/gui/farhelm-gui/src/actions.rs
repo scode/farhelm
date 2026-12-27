@@ -51,8 +51,8 @@
 //! ## Taking every key for a while: the key capture slot
 //!
 //! The quick-launch sequence (R-HMNHB) takes every key while it is armed, without taking focus. Escape cancels it
-//! rather than closing a layer. In an accepted sequence, a key that is not part of it cancels it and still reaches its
-//! normal target (R-APRGK). A refused one keeps such keys. Focus cannot move to a
+//! rather than closing a layer. An accepted sequence passes unrelated shortcuts to their normal targets and keeps
+//! unexpected keys (R-APRGK). A refused one keeps both. Focus cannot move to a
 //! capturing element, so the keystroke interceptor, which sees each key-down before bindings, the physical-key rows and
 //! the focused element, is the place for it. It holds one app-wide slot ([`arm_key_capture`]): while the slot is armed,
 //! every key-down in every window goes to its handler first, held repeats included (the event's `is_held` says which),
@@ -396,6 +396,10 @@ actions!(
         RenameSession,
         /// Reach Copy ID even over an open dialog. Enter there answers nothing (R-54J4H).
         FocusApprovalCard,
+        /// Remove an input method's unfinished text from the focused text field. No key is bound to it: an armed
+        /// quick-launch sequence dispatches it on Linux for each key it is handed, since that key may be one the
+        /// field's composition was waiting for (`templates::armed`).
+        DiscardComposition,
         /// Open the quick switcher, to find and open any session by typing part of its title, host or folder
         /// (R-WTM2M: Cmd+K on a Mac, Ctrl+Shift+K on Linux, also from a focused terminal). Runs once per press
         /// (`ONCE_PER_PRESS`).
@@ -926,13 +930,24 @@ fn voice_cancellation(
     true
 }
 
+/// A configurable dictation trigger can look like an unsupported editing or function key. Let a sequence
+/// recognize that shortcut without starting a recording until normal dispatch gets the press.
+pub(crate) fn voice_shortcut_matches(down: &KeyDownEvent, window: &Window, cx: &App) -> bool {
+    // Only function keys can be bound without a modifier. Avoid reading preferences on ordinary typing.
+    !down.is_held
+        && (down.keystroke.modifiers.modified() || down.keystroke.key.starts_with('f'))
+        && window.is_window_active()
+        && controller::owns(window, cx)
+        && !crate::layers::focus_layer_open(window, cx)
+        && voice_chord(down) == controller::shortcut(cx)
+}
+
 /// A toggle leaves typing live. Only its trigger and a plain Escape
 /// outside focus-taking layers come here ahead of the editor or terminal.
 fn voice_key_down(down: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
-    if !controller::owns(window, cx) || crate::layers::focus_layer_open(window, cx) {
-        return false;
-    }
     if down.keystroke.key == "escape"
+        && controller::owns(window, cx)
+        && !crate::layers::focus_layer_open(window, cx)
         && !down.keystroke.modifiers.modified()
         && controller::active(cx)
     {
@@ -946,13 +961,7 @@ fn voice_key_down(down: &KeyDownEvent, window: &mut Window, cx: &mut App) -> boo
         }
         return true;
     }
-    // Only function keys can be bound without a modifier. Avoid looking
-    // up preferences for every character of ordinary typing.
-    if down.is_held
-        || !window.is_window_active()
-        || (!down.keystroke.modifiers.modified() && !down.keystroke.key.starts_with('f'))
-        || voice_chord(down) != controller::shortcut(cx)
-    {
+    if !voice_shortcut_matches(down, window, cx) {
         return false;
     }
     if controller::press(window, cx) {
@@ -1080,8 +1089,8 @@ pub enum Captured {
     /// program or text input sees it. The slot stays armed.
     Consumed,
     /// The capture is over and the key is not its: the slot disarms, and the key goes on as though nothing had been
-    /// armed, to its row, its binding or the focused element. R-APRGK's non-sequence keys, which cancel the sequence
-    /// and still reach their normal target.
+    /// armed, to its row, its binding or the focused element. For example, an unrelated shortcut cancels a template
+    /// sequence and still reaches its normal target (R-APRGK).
     Cancel,
 }
 

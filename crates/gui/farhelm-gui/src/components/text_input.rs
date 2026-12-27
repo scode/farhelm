@@ -940,6 +940,28 @@ impl TextInputState {
         marked.is_some_and(|range| !range.is_empty())
     }
 
+    /// Remove the marked text, if there is any, as a cancelled composition does. The owner hears of no edit, since it
+    /// never heard of the marked text either.
+    fn discard_composition(&self, window: &mut Window, cx: &mut App) {
+        if !self.holds_marked_text(window, cx) {
+            return;
+        }
+        // Removing the text leaves Kit's note of what the field held before it, which its unmark then clears. Kit
+        // reports a change from there only if the text is not back to what it was.
+        match &self.0 {
+            Field::Line(input) => input.update(cx, |state, cx| {
+                state.replace_and_mark_text_in_range(None, "", None, window, cx);
+                state.unmark_text(window, cx);
+            }),
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
+                area.update(cx, |state, cx| {
+                    state.replace_and_mark_text_in_range(None, "", None, window, cx);
+                    state.unmark_text(window, cx);
+                })
+            }
+        }
+    }
+
     /// The caret's line, counted from 0, and how many lines the text has, for an owner that treats the first and last
     /// lines specially (a composer's prompt history). Lines are the text's own, split at its line breaks, not the
     /// wrapped rows the box draws. A single-line field is always on its one line.
@@ -2187,6 +2209,11 @@ impl RenderOnce for TextInput {
             if state.is_composing(window, cx) {
                 cx.stop_propagation();
             }
+        });
+        // An armed sequence takes the keys the focused launcher field would otherwise get.
+        let state = self.state.clone();
+        let wrapper = wrapper.capture_action(move |_: &actions::DiscardComposition, window, cx| {
+            state.discard_composition(window, cx);
         });
         // The Edit menu's Copy, Paste and Select All dispatch the terminal's actions ([`EditCommand`]), which Kit's
         // field does not handle, so they bubble up to here and go back down to the field as Kit's own. The menu then

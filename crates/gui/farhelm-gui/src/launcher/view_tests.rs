@@ -5761,6 +5761,64 @@ fn the_prefix_in_a_launcher_field_begins_a_sequence_only_with_nothing_selected(
     );
 }
 
+/// A dead key's accent must not stay in a launcher field once the sequence begun there has taken the letter that
+/// finishes it. On Linux the system marks the accent in the focused field, then sends the finished letter as an
+/// ordinary key, which the sequence takes. The field kept the accent, and it became part of the query or folder once
+/// focus moved on. Specified, with `abc` in the search box and a sequence armed there: after a dead acute the field
+/// holds `abc` and no composition, the letter `á` goes to the sequence, and Escape leaves `abc`, where typing carries
+/// on. A Mac's input method finishes the accent in the field, so this is Linux's alone.
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn a_dead_key_in_a_sequence_leaves_no_accent_in_a_launcher_field(cx: &mut TestAppContext) {
+    let (_helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
+    cx.simulate_input("abc");
+    settle(cx);
+    let search = read(cx, |launcher, _, _| launcher.search.clone());
+    keys(cx, crate::actions::SEQUENCE_PREFIX_CHORD);
+    assert!(
+        sequence_armed(cx),
+        "the premise: the prefix armed a sequence"
+    );
+
+    cx.update(|window, cx| search.compose_for_test(Some("´"), window, cx));
+    assert!(
+        cx.update(|window, cx| search.is_composing(window, cx)),
+        "the premise: the accent is marked in the search box"
+    );
+    // Raw events: `keys` would give the dead key typed text, and it types nothing on a real keyboard.
+    let press = |key: &str, key_char: Option<&str>| gpui::KeyDownEvent {
+        native_key: None,
+        keystroke: gpui::Keystroke {
+            key: key.into(),
+            key_char: key_char.map(Into::into),
+            ..Default::default()
+        },
+        is_held: false,
+        prefer_character_input: false,
+    };
+    cx.simulate_event(press("dead_acute", None));
+    settle(cx);
+    assert!(
+        !cx.update(|window, cx| search.holds_marked_text(window, cx)),
+        "the field is no longer composing"
+    );
+    assert_eq!(cx.update(|_, cx| search.text(cx).to_string()), "abc");
+
+    cx.simulate_event(press("a", Some("á")));
+    settle(cx);
+    assert!(
+        crate::session_list::tests::painted(&test_support::frame(cx))
+            .iter()
+            .any(|line| line.contains('á')),
+        "the sequence took the letter"
+    );
+    keys(cx, "escape");
+    assert!(!sequence_armed(cx), "Escape ended the sequence");
+    cx.simulate_input("d");
+    settle(cx);
+    assert_eq!(cx.update(|_, cx| search.text(cx).to_string()), "abcd");
+}
+
 // ---- Font roles, with the real text system ---------------------------------------------------------------------------
 
 /// Run `test` on a test app whose text system is the real one, knowing only the bundled fonts, with the checks and the
