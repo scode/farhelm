@@ -768,7 +768,11 @@ impl Editor {
                 let weak = weak.clone();
                 Button::new(
                     DELETE,
-                    "Delete",
+                    if this.deleting {
+                        "Deleting…"
+                    } else {
+                        "Delete"
+                    },
                     HoverHelp::tooltip("Delete this recipe").below(),
                     Role::Button,
                 )
@@ -1120,7 +1124,7 @@ impl Render for Editor {
                     "Container image",
                     "recipe-container-reference",
                     &self.container_reference,
-                    "The container image's full reference",
+                    "Include the registry in the image name, for example docker.io/library/ubuntu:24.04. For a private image, run podman login on the container host first.",
                     true,
                     edited(
                         &self.container_reference,

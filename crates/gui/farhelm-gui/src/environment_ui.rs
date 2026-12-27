@@ -2018,8 +2018,7 @@ impl ProviderUi {
         }
     }
 
-    /// What starting a stopped environment does, for the card while it starts and for Resume's help on a stopped one:
-    /// it cannot promise that the old processes survived.
+    /// The card shown during startup cannot promise that the old processes survived.
     ///
     /// A container's words follow R-XNR62, which has two cases the card cannot tell apart: "A host reboot interrupts
     /// sessions last known live", and "A container stopped and started on the same host boot returns ended sessions
@@ -2039,10 +2038,19 @@ impl ProviderUi {
         }
     }
 
-    /// Resume's hover help: the starting words for a `stopped` environment, else that preserved processes continue.
+    /// Resume's help describes the action before it starts. Keep the container's two possible outcomes
+    /// in sync with [`Self::starting_help`] (R-XNR62).
     pub(crate) fn resume_help(self, stopped: bool) -> &'static str {
         if stopped {
-            self.starting_help()
+            match self.0 {
+                ProviderKind::Tensorlake => {
+                    "Start this sandbox again so its sessions can reconnect."
+                }
+                ProviderKind::Podman => {
+                    "Start this container again. Previously running sessions will show as exited \
+                    (or interrupted if the host rebooted). Use Restart where available to resume a conversation."
+                }
+            }
         } else {
             match self.0 {
                 ProviderKind::Tensorlake => {

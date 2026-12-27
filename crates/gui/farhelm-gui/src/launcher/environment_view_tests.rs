@@ -195,6 +195,14 @@ fn new_container_shows_its_rows_with_unusable_hosts_disabled(cx: &mut TestAppCon
             .any(|line| line.contains("This host cannot run containers")),
         "host3, which carries no check, is listed and says so: {painted:?}"
     );
+    // The menu clips the reason above. Hovering must still explain the entire refusal.
+    let help =
+        crate::session_list::host_rail::tests::hover_help(cx, "launcher-container-host-option-2")
+            .unwrap_or_default();
+    assert!(
+        help.contains("host2") && help.contains("Podman is not installed on this host"),
+        "{help}"
+    );
     test_support::click(cx, "launcher-container-host-option-2");
     assert_eq!(
         read(cx, |launcher, _, _| launcher

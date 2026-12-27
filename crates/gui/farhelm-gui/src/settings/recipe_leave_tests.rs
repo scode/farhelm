@@ -701,17 +701,19 @@ fn an_unconfirmed_recipe_delete_after_the_editor_closed_shows_words_on_the_row(
 /// The helm refuses a delete at once while the recipe is in use or already being deleted; the user needs its words
 /// where they pressed Delete, and the row must not show them again once the editor closes, as for a refused save.
 /// Specified: a 409 keeps the editor open with the helm's words and an editable form, and the recipe's key keeps no
-/// refusal.
+/// refusal. The button shows progress only until the reply so the user knows they can try again.
 #[gpui::test]
 fn a_refused_delete_stays_in_the_editor(cx: &mut TestAppContext) {
     let (mut helm, cx) = edit_rust_dev(cx);
     click(cx, "recipe-delete");
     click(cx, "prompt-confirm");
     let delete = one_command(&mut helm);
+    assert_eq!(label_of(cx, "recipe-delete").as_deref(), Some("Deleting…"));
     let reason = "recipe rust-dev is already being deleted";
     helm.reply(delete.id, 409, Some(json!(reason)));
     settle(cx);
     assert!(drawn(cx, "recipe-editor"));
+    assert_eq!(label_of(cx, "recipe-delete").as_deref(), Some("Delete"));
     assert_eq!(label_of(cx, "recipe-editor-error").as_deref(), Some(reason));
     assert_eq!(
         recipe_key(cx, "rust-dev"),

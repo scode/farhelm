@@ -455,7 +455,7 @@ fn the_suspended_card_says_so_and_resumes(cx: &mut TestAppContext) {
     test_support::settle(cx);
     assert_eq!(
         label_of(cx, RESUME_FAILURE_ID).as_deref(),
-        Some("Tensorlake refused the resume")
+        Some("Resume: Tensorlake refused the resume")
     );
     assert!(
         !drawn(cx, "session-header-outcome-a"),
@@ -468,8 +468,8 @@ fn the_suspended_card_says_so_and_resumes(cx: &mut TestAppContext) {
 /// ordinary host's card offers Resume host. Specified: an ordinary suspended host keeps "Session unavailable — host
 /// suspended" and offers a Resume of host 2 with no provider, whose help promises that running processes continue; for
 /// a stopped one the help says only that the host starts again, since its processes are gone; a stopped container reads
-/// "Session unavailable — environment stopped" and offers its own Resume; one that is starting again reads "Session
-/// unavailable — starting environment" with "Starting the container again. Running sessions will come back exited (or
+/// "Session unavailable — host stopped" and offers Resume as an action. Only after startup begins does it read "Session
+/// unavailable — starting host" with "Starting the container again. Running sessions will come back exited (or
 /// interrupted if the host rebooted), and you can use Restart to resume their conversations." (R-XNR62's two cases, not
 /// the old card's "return as interrupted") and offers none; a suspended sandbox's Tensorlake failure leads its
 /// diagnostics. A paused container warns that a reboot ends programs but preserves saved files.
@@ -517,8 +517,8 @@ fn the_cards_words_and_resume_follow_the_host() {
 
     let (heading, _, _, resume) = words(environment_host(Provider::Container, stopped));
     assert_eq!(heading, "Session unavailable — host stopped");
-    let starts =
-        crate::environment_ui::ProviderUi(farhelm_proto::ProviderKind::Podman).starting_help();
+    let starts = "Start this container again. Previously running sessions will show as exited \
+                  (or interrupted if the host rebooted). Use Restart where available to resume a conversation.";
     assert_eq!(resume, Some((2, true, starts)));
 
     let starting = HostStateView::EnvironmentChanging {

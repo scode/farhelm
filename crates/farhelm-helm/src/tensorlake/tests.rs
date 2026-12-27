@@ -467,7 +467,7 @@ async fn failures_are_classified_with_the_servers_message() {
     assert!(seen.iter().all(|call| call.path != "/unexpected-redirect"));
     assert_eq!(
         errors[0].to_string(),
-        "Tensorlake rejected the API key (HTTP 401)"
+        "Tensorlake rejected the API key saved in Settings → Tensorlake (HTTP 401)"
     );
     assert_eq!(
         errors[4].to_string(),
@@ -1206,7 +1206,7 @@ async fn test_lists_sandboxes_with_the_saved_key() {
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert_eq!(
         body,
-        "Tensorlake rejected the API key (HTTP 401). Check that the key belongs to the Tensorlake project you want sandboxes in, or paste a new one."
+        "Tensorlake rejected the API key saved in Settings → Tensorlake (HTTP 401). Check that the key belongs to the Tensorlake project you want sandboxes in, or paste a new one."
     );
 
     let offline = FleetBuilder::new().await.start().await;

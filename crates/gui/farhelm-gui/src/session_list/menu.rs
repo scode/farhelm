@@ -1787,12 +1787,7 @@ impl RowMenu {
                 },
                 str::to_owned,
             ))
-            // A stopped environment's help is the text its card shows while it starts ("Starting the sandbox"). Alone
-            // it would sound as if that were happening already, so the line that names the command is read first.
-            .when(
-                !stopped || !offer.is_available(),
-                MenuItem::help_covers_line,
-            )
+            .help_covers_line()
             .on_click(item(false))
         } else {
             MenuItem::new(

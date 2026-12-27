@@ -304,21 +304,26 @@ pub(super) fn menu_line(key: &str, cx: &App) -> Option<Div> {
 /// `key`'s outcome below the open session header or on its recovery card. Both use the same words and tone.
 pub(crate) fn pane_line(key: &str, cx: &App) -> Option<Div> {
     let line = current_line(key, cx)?;
-    Some(
-        div()
-            .py(px(4.))
-            .px(px(10.))
-            .text_size(metrics::TEXT_SM)
-            .text_color(theme::color(outcome_ink(
-                line.tone,
-                false,
-                theme::palette(cx),
-            )))
-            .child(sentence(
-                SharedString::from(format!("session-header-outcome-{key}")),
-                &line,
-            )),
-    )
+    Some(pane_outcome(
+        format!("session-header-outcome-{key}").into(),
+        &line,
+        cx,
+    ))
+}
+
+/// The unavailable card owns Resume failures while it offers Resume. Give it the same
+/// wording and emphasis as the header, with its own accessible node.
+pub(crate) fn pane_outcome(id: SharedString, line: &Failure, cx: &App) -> Div {
+    div()
+        .py(px(4.))
+        .px(px(10.))
+        .text_size(metrics::TEXT_SM)
+        .text_color(theme::color(outcome_ink(
+            line.tone,
+            false,
+            theme::palette(cx),
+        )))
+        .child(sentence(id, line))
 }
 
 /// A notice is explanatory. A failure needs attention. On the selected row the fill's ink gives both enough contrast.

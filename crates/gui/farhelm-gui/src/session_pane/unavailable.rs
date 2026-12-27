@@ -506,11 +506,9 @@ pub(crate) fn draw(drawn: Drawn, window: &mut Window, cx: &mut App) -> AnyElemen
     let refused = outcome::current_line(key, cx)
         .filter(|failure| failure.work == Work::Resume && notice.resume.is_some())
         .map(|failure| {
-            div()
+            outcome::pane_outcome(RESUME_FAILURE_ID.into(), &failure, cx)
+                .px(px(0.))
                 .mt(px(DETAIL_GAP))
-                .text_size(px(DETAIL_SIZE))
-                .text_color(theme::color(palette.fg_1))
-                .child(HostSentence::new(RESUME_FAILURE_ID).host(&failure.message))
         });
     let card = div()
         .id(INNER_CARD_ID)

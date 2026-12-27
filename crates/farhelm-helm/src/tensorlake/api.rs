@@ -230,11 +230,11 @@ pub(crate) struct SnapshotList {
 /// redacted should a server ever echo it.
 ///
 /// The `Display` text is a complete sentence fragment meant for a person;
-/// callers add their own guidance (where to fix a rejected key, say).
+/// callers add any next step specific to the operation.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum TensorlakeError {
     /// 401 or 403: the key is wrong, revoked, or lacks permission.
-    #[error("Tensorlake rejected the API key (HTTP {status}){}", suffix(.message))]
+    #[error("Tensorlake rejected the API key saved in Settings → Tensorlake (HTTP {status}){}", suffix(.message))]
     Auth { status: u16, message: String },
     /// 404: the sandbox or snapshot does not exist (any more).
     #[error("Tensorlake has no such sandbox or snapshot (HTTP 404){}", suffix(.message))]

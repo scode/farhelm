@@ -1745,7 +1745,7 @@ impl ProvisioningService {
                 host,
                 0,
                 StepStatus::Skipped,
-                Some("recover the host's recorded prepared-snapshot create".into()),
+                Some("Farhelm already requested this sandbox, so it doesn't need to build a snapshot now.".into()),
             )
             .await;
         }
