@@ -17,7 +17,7 @@ Priority: direct-agent-codex reserved f4003b553ab7a32e
 - [pending] `permanent-refusals-and-missing-hosts.md` — Explain lasting terminal and chat refusals and point to Delete when a sandbox or container is gone. (after `terminal-lost-input-warnings.md`)
 - [complete] `uncertain-launch-and-restart-notices.md` — Warn when Restart may have succeeded or an unconfirmed environment launch also fails cleanup. (after `late-action-bell-notifications.md`)
 - [complete] `chat-cancel-file-checks.md` — Cancel pending file checks when leaving chat without interrupting downloads or copies.
-- [in-flight 626808] `switcher-highlight-stability.md` — Keep Enter from switching targets after a session disappears or an exact template match arrives.
+- [complete] `switcher-highlight-stability.md` — Keep Enter from switching targets after a session disappears or an exact template match arrives.
 - [in-flight f9fadc] `trash-delete-confirmation-wording.md` — Explain which folders Checkout Trash can delete in both Delete all confirmations.
 - [in-flight ba52a4] `container-delete-wait-wording.md` — Document the 15-minute container creation wait and say when to try Delete again.
 - [complete] `spec-for-enforced-by-lookup.md` — Show rules enforced by tests in changed files in spec-for.
