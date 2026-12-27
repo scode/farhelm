@@ -139,3 +139,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`trash-delete-confirmation-wording`](reports/trash-delete-confirmation-wording.report.md) landed 2026-12-27 in #6985: Explain which folders Checkout Trash can delete in both Delete all confirmations.
 - [`container-delete-wait-wording`](reports/container-delete-wait-wording.report.md) landed 2026-12-27 in #6984: Document the 15-minute container creation wait and say when to try Delete again.
 - [`spec-for-enforced-by-lookup`](reports/spec-for-enforced-by-lookup.report.md) landed 2026-12-27 in #6982: Show rules enforced by tests in changed files in spec-for.
+- [`sandbox-reconnect`](reports/sandbox-reconnect.report.md) landed 2026-12-27 in #6987: Recheck deletion after a sandbox reconnects.
