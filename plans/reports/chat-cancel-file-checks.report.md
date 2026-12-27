@@ -35,3 +35,22 @@ None.
 Opus High flagged a test that could pass if the pointer missed the file. The test now verifies the path first. No in-app
 text changed, so I skipped the wording review. Spec review found no compliance issues on 9564b8ea. I clarified one
 comment about copying from the host and verified it locally at c6a84e96.
+
+### Landing
+
+The independent cross-plan and full spec reviews found no conflict. Tab now moves focus to permission answers inside
+chat. Switching to a shell tab or another session still hides chat, even with the new quick switcher. That stops the
+hover check. Copying a recovered first message can still supersede a copy from chat, as any later clipboard write can.
+The changes to Checkout Trash and container deletion don't affect file checks.
+
+The aarch64 test worker passed all 3,986 selected tests on the combined tree at `4db08880` with no runtime skips.
+Recorder run `c1a27656-b6c0-40b1-8f04-2aa1350c9da5` ran
+`cargo nextest run --locked -p farhelm-gui -p farhelm-helm --lib -E 'test(/direct_agent|file_link|quick_switcher|session_list|trash::|templates::|podman|container|launcher::/)'`.
+The fixtures cover the shared selection, cancellation and cleanup paths. I skipped live agents and the full workspace
+because the changes stay within those paths and the rule lookup tool.
+
+`python3 -B scripts/spec-for check` passed on each rebased plan (382 warnings on the first four, 376 on the last). The
+combined tree passed all 239 tests in `python3 -B scripts/test-spec-for.py`, `git diff --check`, `dprint check` on
+changed Markdown, `cargo fmt --all -- --check`, `python3 scripts/check-agents-md.py`,
+`python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check` and
+`python -B scripts/check-test-sleeps.py`. I reused these results where only plan bookkeeping changed.
