@@ -512,7 +512,7 @@ pub(super) struct TranscriptLinks {
 }
 
 impl TranscriptLinks {
-    /// End the read when the chat goes, even if a deferred hover update still holds the links (R-X7G70).
+    /// Releasing the chat stops reading the host file for a copy (R-X7G70). Hiding the tab keeps the read alive.
     pub(super) fn owner_released(&self, cx: &mut App) {
         self.files.update(cx, |files, cx| files.owner_released(cx));
     }
@@ -633,10 +633,14 @@ impl TranscriptLinks {
         }
     }
 
-    /// A shell tab hid the transcript, and every link with it.
+    /// A shell tab can hide the transcript indefinitely. Withdraw the check here because there may
+    /// be no next frame to notice the empty hover. A save or copy already started belongs to the user
+    /// and outlives the hover, just as it does when the pointer moves away.
     pub(super) fn hidden(&mut self, cx: &mut Context<DirectAgentView>) {
         self.drawn(BTreeMap::new(), cx);
         self.drawn = false;
+        self.files
+            .update(cx, |files, cx| files.follow(None, self.platform, cx));
     }
 
     /// Whether the transcript is on screen. A hidden tab has nothing to press, even while GPUI still dispatches to the
@@ -694,18 +698,29 @@ impl TranscriptLinks {
             |hover| matches!(&hover.target, LinkTarget::Web(url) if tunnels::loopback_link(url, true).is_some()),
         );
         tunnels::follow_loopback_hover(&self.tunnels, loopback, self.platform, cx);
-        let wanted = self
-            .hover
+        if self.files.read(cx).tracking() != self.hovered_file() {
+            // A tab switch can happen between drawing the link and starting its check. Read the
+            // current hover after the frame so a queued start cannot revive a withdrawn check.
+            let view = cx.weak_entity();
+            cx.defer(move |cx| {
+                let Some(view) = view.upgrade() else { return };
+                let links = &view.read(cx).links;
+                let (files, platform) = (links.files.clone(), links.platform);
+                let wanted = links.hovered_file().cloned();
+                files.update(cx, |files, cx| files.follow(wanted, platform, cx));
+            });
+        }
+    }
+
+    /// A held-back link stays under the pointer but must not start another check.
+    pub(super) fn hovered_file(&self) -> Option<&LinkRange> {
+        self.hover
             .as_ref()
             .filter(|_| self.refused.is_none())
             .and_then(|hover| match &hover.target {
-                LinkTarget::File(link) => Some(link.clone()),
+                LinkTarget::File(link) => Some(link),
                 LinkTarget::Web(_) | LinkTarget::Label => None,
-            });
-        if self.files.read(cx).tracking() != wanted.as_ref() {
-            let (files, platform) = (self.files.clone(), self.platform);
-            cx.defer(move |cx| files.update(cx, |files, cx| files.follow(wanted, platform, cx)));
-        }
+            })
     }
 
     /// Keep the destination display in step with the hover, as `attached`'s `place_disclosure` does, and return its

@@ -63,10 +63,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Cancel a chat file check when leaving the agent view.** Switching to a shell tab must cancel the pending hover check
-  without waiting for another chat frame. Keep downloads and copies the user started running. From plan
-  `terminal-scrolls-and-draws`. Plan: `plans/queue/chat-cancel-file-checks.md`.
-
 - **Keep Enter from switching targets when a list changes.** If the highlighted session disappears, leave nothing
   selected until an arrow, search edit or row click. Keep the query and any refusal visible. Keep the selected template
   in Cmd+J when a new exact match arrives in the background. From plan `launcher-lists-stay-steady`. Plan:
