@@ -24,12 +24,13 @@
 //! strip, lookup, the reap, Stop and Delete read them.
 //! Stop closes them through the same per-tab close after reaping its agent;
 //! Restart shares the cell and keeps them running.
-//! Beside the tag, every tab host start writes a launch record (`<state>/launch/<id>.tab-<tab id>.host`,
+//! Beside the tag, every tab host start writes a launch record (R-WBJ5C,
 //! the agent launch's record under a tab's name, `host_launch`'s "The launch
 //! record"), before its first stage is given the spec, under the supervisor's
-//! `host_scan` fence as an agent start holds it; the record is removed only
-//! once its host is confirmed ended. It is not a registry of tabs: it is how
-//! Close and Delete find a tab host no runtime holds, and how a restarted supervisor
+//! `host_scan` fence as an agent start holds it. The record stays until the
+//! host is confirmed ended or startup recognizes an earlier boot (R-CKFZJ).
+//! It isn't a registry of tabs. It is how Close and Delete find a tab
+//! host no runtime holds, and how a restarted supervisor
 //! knows which socket to ask, cross-checked against the host's tag.
 //!
 //! ## Opening
@@ -463,6 +464,9 @@ enum TabStartFailure {
     /// The start failed; `left` says what it may have left at its socket,
     /// for [`Supervisor::unwind_unstarted_tab`].
     Unwind {
+        /// Only a successful publication gives this attempt a file to
+        /// unlink. A collision leaves the previous record untouched.
+        record: Option<PathBuf>,
         error: anyhow::Error,
         left: HostLeft,
     },
@@ -475,6 +479,8 @@ enum TabStartFailure {
 
 /// A tab host started and adopted, before it is published.
 struct StartedTab {
+    /// Exact path for unwind if the tab dies before publication.
+    record: PathBuf,
     host: HostTerminal,
     /// `host_scan` held shared since just before the first stage started,
     /// until the tab is published in its session's cell (or given up, when
@@ -526,14 +532,29 @@ impl Supervisor {
                 scoped,
             },
         };
-        let StartedTab { host, spawning } = match self
+        let StartedTab {
+            host,
+            spawning,
+            record,
+        } = match self
             .start_tab_host(&record, argv, &env, cwd, size, &tag, &shell)
             .await
         {
             Ok(started) => started,
-            Err(TabStartFailure::Unwind { error, left }) => {
+            Err(TabStartFailure::Unwind {
+                error,
+                left,
+                record,
+            }) => {
                 return Err(self
-                    .unwind_unstarted_tab(session_id, &tab_id, scoped, &record, left, error)
+                    .unwind_unstarted_tab(
+                        session_id,
+                        &tab_id,
+                        scoped,
+                        record.as_deref(),
+                        left,
+                        error,
+                    )
                     .await);
             }
             #[cfg(any(test, feature = "test-seams"))]
@@ -674,7 +695,7 @@ impl Supervisor {
     /// same order and for the same reasons (that function's docs and
     /// `host_launch`'s "The launch record"). The socket name is drawn first;
     /// `host_scan` is taken shared just before the first stage starts; the
-    /// launch record at `record` names the socket and the first stage,
+    /// launch record derived from `record` names the socket and the first stage,
     /// pinned to its start identity, before that first stage is given its
     /// spec, and a start whose first stage cannot be pinned or whose record
     /// cannot be written is ended there, with nothing started.
@@ -717,6 +738,7 @@ impl Supervisor {
             &crate::github_token::host_file(&self.state_dir),
         )
         .map_err(|error| TabStartFailure::Unwind {
+            record: None,
             error,
             left: HostLeft::Nothing,
         })?;
@@ -726,6 +748,7 @@ impl Supervisor {
         ))
         .await
         .map_err(|error| TabStartFailure::Unwind {
+            record: None,
             error,
             left: HostLeft::Nothing,
         })?
@@ -742,6 +765,7 @@ impl Supervisor {
             initial_snapshot: None,
         };
         let nothing = |error: anyhow::Error| TabStartFailure::Unwind {
+            record: None,
             error,
             left: HostLeft::Nothing,
         };
@@ -759,11 +783,13 @@ impl Supervisor {
             socket: starting.name().clone(),
             starter,
         };
-        crate::write_private_file(record, recorded.encode().as_bytes())
-            .await
-            .map_err(|e| {
-                nothing(anyhow::Error::new(e).context("recording the tab's terminal host"))
-            })?;
+        let record = crate::launch::publish_host_record(
+            record,
+            self.boot_tag(),
+            recorded.encode().as_bytes(),
+        )
+        .await
+        .map_err(|e| nothing(anyhow::Error::new(e).context("recording the tab's terminal host")))?;
         #[cfg(any(test, feature = "test-seams"))]
         {
             if let Some(interrupt) = self.seams.faults.host_start_interrupt()
@@ -794,6 +820,7 @@ impl Supervisor {
                     | SpawnError::Abandoned { .. } => HostLeft::Nothing,
                 };
                 return Err(TabStartFailure::Unwind {
+                    record: Some(record),
                     error: anyhow::Error::new(error),
                     left,
                 });
@@ -803,6 +830,7 @@ impl Supervisor {
             && let Err(error) = fault(TabOpenStage::BeforeAdoption)
         {
             return Err(TabStartFailure::Unwind {
+                record: Some(record),
                 error,
                 left: HostLeft::MayRemain {
                     socket: spawned.socket,
@@ -817,7 +845,11 @@ impl Supervisor {
             adjust(&mut options);
         }
         match HostTerminal::adopt(&spawned.socket, Adoption::Fresh, options).await {
-            Ok(host) => Ok(StartedTab { host, spawning }),
+            Ok(host) => Ok(StartedTab {
+                host,
+                spawning,
+                record,
+            }),
             Err(error) => {
                 let left = match &error {
                     AdoptError::Gone(_) => HostLeft::Nothing,
@@ -826,6 +858,7 @@ impl Supervisor {
                     },
                 };
                 Err(TabStartFailure::Unwind {
+                    record: Some(record),
                     error: anyhow::Error::new(error)
                         .context("connecting to the tab's new terminal host"),
                     left,
@@ -875,7 +908,7 @@ impl Supervisor {
         session_id: &str,
         tab_id: &str,
         scoped: bool,
-        record: &Path,
+        record: Option<&Path>,
         left: HostLeft,
         error: anyhow::Error,
     ) -> RequestError {
@@ -888,7 +921,11 @@ impl Supervisor {
             .await;
         let mut left_behind: Vec<String> = Vec::new();
         match ended {
-            Ok(()) => remove_tab_record(record).await,
+            Ok(()) => {
+                if let Some(record) = record {
+                    remove_tab_record(record).await;
+                }
+            }
             Err(why) => left_behind.push(format!(
                 "its terminal host, which keeps its record so that deleting the session may still \
                  end it ({why})"
@@ -1208,6 +1245,10 @@ impl Supervisor {
             ));
         }
         let path = crate::launch::tab_host_record_path(&self.state_dir, id, &tab.tab_id);
+        let path = crate::launch::lookup_host_record(&path, self.boot_tag()).await.map_err(|error| {
+            warn!(session = %id, tab = %tab.tab_id, %error, "could not locate tab record");
+            refused("'s saved record is damaged or unreadable. Deleting the session won't work either while that record can't be read")
+        })?;
         let record = read_launch_record(&path)
             .await
             .map_err(|error| {
@@ -1528,12 +1569,13 @@ impl Supervisor {
         };
         match (ended, survivors) {
             (Ok(()), Ok(_)) => {
-                remove_tab_record(&crate::launch::tab_host_record_path(
-                    &self.state_dir,
-                    session_id,
-                    tab_id,
-                ))
-                .await;
+                let base = crate::launch::tab_host_record_path(&self.state_dir, session_id, tab_id);
+                match crate::launch::lookup_host_record(&base, self.boot_tag()).await {
+                    Ok(path) => remove_tab_record(&path).await,
+                    Err(error) => {
+                        warn!(session = %session_id, tab = %tab_id, %error, "could not locate the closed tab's record")
+                    }
+                }
                 forget_host_tab(&entry.session.host_tabs, &tab.host);
                 info!(session = %session_id, tab = %tab_id, "terminal tab closed");
                 Ok(())

@@ -18,7 +18,7 @@
 //! # The launch record
 //!
 //! A direct agent's start writes the same three-line record a terminal
-//! host's does (`<state>/launch/<id>.<generation>.host`, before the first
+//! host's does (R-RDTSP, before the first
 //! stage is given its spec) under its own header, [`AGENT_RECORD_HEADER`].
 //! The header is the only thing that tells a reader which socket directory
 //! the recorded name is in, so a reader that knows only the terminal
@@ -76,7 +76,7 @@ use farhelm_proto::direct_agent::{DirectAgentOutput, NoticeKind};
 use farhelm_proto::{AgentKind, FailedRun, SessionStatus, StreamKind};
 use tracing::{info, warn};
 
-use super::host_handover::{LaterLaunch, LaterLaunches, RecordedLaunches, stand_for_later_launch};
+use super::host_handover::{LaterLaunch, LaterLaunches, stand_for_later_launch};
 use super::host_launch::{EndedStart, HostLeft, HostSpawnFailure, host_child_env};
 use super::{
     FarhelmArgsMode, LaunchesClosed, PreparedLaunch, SessionEntry, ShellSource, Supervisor,
@@ -116,7 +116,8 @@ pub(crate) const AGENT_RECORD_HEADER: &str = "farhelm launch agent-host 1";
 
 /// Which agent-host socket a direct agent's launch binds, and which first
 /// stage may still start it: written before that stage is given its spec,
-/// removed only once the host is confirmed ended (with its launch's files).
+/// removed once the host is confirmed ended or startup recognizes an
+/// earlier boot (R-CKFZJ).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AgentLaunchRecord {
     /// The socket's name in the state directory's agent socket directory.
@@ -311,6 +312,7 @@ pub(super) enum RecordedLaunchHost {
 /// closed before this returns, which leaves the host as it was.
 pub(super) async fn find_recorded_launch_host(
     state_dir: &Path,
+    boot_tag: Option<&str>,
     session_id: &str,
     generation: i64,
     faults: &super::FaultHooks,
@@ -318,6 +320,10 @@ pub(super) async fn find_recorded_launch_host(
     end_starter: bool,
 ) -> RecordedLaunchHost {
     let artifacts = LaunchArtifacts::for_launch(state_dir, session_id, generation);
+    let artifacts = match artifacts.resolve_host(boot_tag).await {
+        Ok(found) => found,
+        Err(error) => return RecordedLaunchHost::Unresolved(error.into()),
+    };
     let path = artifacts.host();
     let record = match read_agent_launch_record(path).await {
         Ok(Some(record)) => record,
@@ -579,11 +585,22 @@ fn starter_unconfirmed(path: &Path, record: &AgentLaunchRecord, why: &str) -> an
 /// over from a supervisor that does.
 pub(super) async fn reloaded_launch_host(
     state_dir: &Path,
+    boot_tag: Option<&str>,
     row: &crate::store::StoredSession,
     faults: &super::FaultHooks,
     held: &std::collections::HashSet<HostName>,
 ) -> Option<RecordedHost> {
-    match find_recorded_launch_host(state_dir, &row.id, row.generation, faults, held, false).await {
+    match find_recorded_launch_host(
+        state_dir,
+        boot_tag,
+        &row.id,
+        row.generation,
+        faults,
+        held,
+        false,
+    )
+    .await
+    {
         RecordedLaunchHost::Matched(host) => {
             info!(session = %row.id, generation = row.generation, socket = %host.socket.display(),
                 "found an unconfirmed direct agent launch's host by its launch record");
@@ -614,16 +631,20 @@ pub(super) async fn reloaded_launch_host(
 /// asked for its tag and left as it was; no first stage is signalled.
 async fn later_direct_launch(
     state_dir: &Path,
-    recorded: &RecordedLaunches,
+    later: &LaterLaunches<'_>,
     faults: &super::FaultHooks,
     held: &std::collections::HashSet<HostName>,
     row: &crate::store::StoredSession,
 ) -> LaterLaunch<i64, anyhow::Error> {
-    let Some(recorded) = recorded.of(&row.id) else {
+    let Some(recorded) = later.recorded.of(&row.id) else {
         return LaterLaunch::Unreadable(anyhow::anyhow!("the launch records could not be listed"));
     };
     for &generation in recorded.iter().take_while(|g| **g > row.generation) {
         let artifacts = LaunchArtifacts::for_launch(state_dir, &row.id, generation);
+        let artifacts = match artifacts.resolve_host(later.boot_tag).await {
+            Ok(found) => found,
+            Err(error) => return LaterLaunch::Unreadable(error.into()),
+        };
         // A record that reads as the terminal format is a terminal host's.
         if matches!(
             super::host_launch::read_launch_record(artifacts.host()).await,
@@ -634,7 +655,17 @@ async fn later_direct_launch(
                  terminal agent's; leaving the session as its record has it");
             return LaterLaunch::None;
         }
-        match find_recorded_launch_host(state_dir, &row.id, generation, faults, held, false).await {
+        match find_recorded_launch_host(
+            state_dir,
+            later.boot_tag,
+            &row.id,
+            generation,
+            faults,
+            held,
+            false,
+        )
+        .await
+        {
             RecordedLaunchHost::NoRecord | RecordedLaunchHost::Gone => {}
             RecordedLaunchHost::Matched(_) => return LaterLaunch::Found(generation),
             RecordedLaunchHost::Unresolved(error) => return LaterLaunch::Unreadable(error),
@@ -659,7 +690,7 @@ pub(super) async fn bring_up_to_date(
     held: &std::collections::HashSet<HostName>,
     row: &mut crate::store::StoredSession,
 ) -> bool {
-    let why = match later_direct_launch(state_dir, later.recorded, faults, held, row).await {
+    let why = match later_direct_launch(state_dir, later, faults, held, row).await {
         LaterLaunch::None => return false,
         LaterLaunch::Found(generation) => {
             if later.move_row(row, generation).await {
@@ -692,11 +723,22 @@ pub(super) async fn bring_up_to_date(
 /// the state directory.
 pub(super) async fn reloaded_error_has_no_host(
     state_dir: &Path,
+    boot_tag: Option<&str>,
     row: &crate::store::StoredSession,
     faults: &super::FaultHooks,
     held: &std::collections::HashSet<HostName>,
 ) -> bool {
-    match find_recorded_launch_host(state_dir, &row.id, row.generation, faults, held, false).await {
+    match find_recorded_launch_host(
+        state_dir,
+        boot_tag,
+        &row.id,
+        row.generation,
+        faults,
+        held,
+        false,
+    )
+    .await
+    {
         RecordedLaunchHost::NoRecord | RecordedLaunchHost::Gone => true,
         RecordedLaunchHost::Matched(host) => {
             warn!(session = %row.id, generation = row.generation, socket = %host.socket.display(),
@@ -1931,10 +1973,14 @@ impl Supervisor {
             };
         let Some(initial_checkpoint) = run_initial_checkpoint(snapshot.kind, plan, start.carried)
         else {
-            return Err(HostSpawnFailure::Spec(anyhow::anyhow!(
-                "a {:?} session is not a directly integrated agent",
-                snapshot.kind
-            )));
+            return Err(HostSpawnFailure::Host {
+                artifacts,
+                left: HostLeft::Nothing,
+                error: anyhow::anyhow!(
+                    "a {:?} session is not a directly integrated agent",
+                    snapshot.kind
+                ),
+            });
         };
         let _starting = match self.starting_launch() {
             Ok(starting) => starting,
@@ -2012,14 +2058,21 @@ impl Supervisor {
             socket: starting.name().clone(),
             starter,
         };
-        if let Err(error) =
-            crate::write_private_file(artifacts.host(), record.encode().as_bytes()).await
+        let artifacts = match crate::launch::publish_host_record(
+            artifacts.host(),
+            self.boot_tag(),
+            record.encode().as_bytes(),
+        )
+        .await
         {
-            return Err(not_started(
-                artifacts,
-                anyhow::Error::new(error).context("recording the launch's agent process"),
-            ));
-        }
+            Ok(path) => artifacts.with_host(path),
+            Err(error) => {
+                return Err(not_started(
+                    artifacts,
+                    anyhow::Error::new(error).context("recording the launch's agent process"),
+                ));
+            }
+        };
         // A refusal gives the user the first stage's reason. Keep the
         // socket for the log before finish takes ownership of it.
         let socket = starting.socket().to_path_buf();
@@ -2341,6 +2394,7 @@ impl Supervisor {
         let held = self.held_agent_sockets().await;
         match find_recorded_launch_host(
             &self.state_dir,
+            self.boot_tag(),
             session_id,
             0,
             &self.seams.faults,
@@ -2453,6 +2507,7 @@ impl Supervisor {
         let held = self.held_agent_sockets().await;
         let host = match find_recorded_launch_host(
             &self.state_dir,
+            self.boot_tag(),
             session_id,
             row.generation,
             &self.seams.faults,
@@ -2809,7 +2864,7 @@ impl Supervisor {
                 "checked a recorded launch's agent host before a restart");
             earlier.settled.push((
                 generation,
-                LaunchArtifacts::for_launch(&self.state_dir, id, generation),
+                LaunchArtifacts::for_launch(&self.state_dir, id, generation).with_host(path),
             ));
         }
         Ok(earlier)
@@ -4321,20 +4376,15 @@ impl Supervisor {
         } = match spawned {
             Ok(spawned) => spawned,
             Err(failure) => {
-                // The failed launch's files: the spawn's own when it got as
-                // far as preparing them, else the ones a spec that never
-                // landed would have used (removing those is harmless).
+                // Publication unwinds its own link on a late failure.
+                // An existing spec may belong to another attempt.
                 let (mut error, left, failed) = match failure {
-                    HostSpawnFailure::Spec(error) => (
-                        error,
-                        HostLeft::Nothing,
-                        LaunchArtifacts::for_launch(&self.state_dir, &id, generation),
-                    ),
+                    HostSpawnFailure::Spec(error) => (error, HostLeft::Nothing, None),
                     HostSpawnFailure::Host {
                         error,
                         left,
                         artifacts,
-                    } => (error, left, artifacts),
+                    } => (error, left, Some(artifacts)),
                     // A simulated crash inside the start: return as a killed
                     // supervisor would, with no cleanup and no restore, as a
                     // terminal Restart treats it (ambiguous). The variant's
@@ -4383,8 +4433,14 @@ impl Supervisor {
                         };
                         let ended = match ended {
                             Ok(()) => {
-                                self.fence_failed_direct_start(&id, generation, &failed)
-                                    .await
+                                self.fence_failed_direct_start(
+                                    &id,
+                                    generation,
+                                    failed
+                                        .as_ref()
+                                        .expect("a possible host has a published spec"),
+                                )
+                                .await
                             }
                             Err(why) => Err(anyhow::anyhow!(why)),
                         };
@@ -4413,7 +4469,9 @@ impl Supervisor {
                 // ([`Self::settle_earlier_agent_hosts`], or Delete's
                 // `Supervisor::session_hosts`, settle the launch by them,
                 // sweeping a scope this sweep could not confirm empty).
-                if remaining.is_none() {
+                if remaining.is_none()
+                    && let Some(failed) = &failed
+                {
                     error = failed.remove_unconsumed_relaunch_fail_closed(error).await;
                 }
                 // The test seam runs where the sweep starts, so a test can
@@ -4601,7 +4659,7 @@ impl Supervisor {
                 Ok(()) => {
                     if let Some(running) = earlier.running {
                         LaunchArtifacts::for_launch(&self.state_dir, &id, running)
-                            .remove_host_record_best_effort()
+                            .remove_existing_host_record_best_effort(self.boot_tag())
                             .await;
                     }
                 }
@@ -4620,7 +4678,7 @@ impl Supervisor {
             {
                 Ok(()) => {
                     LaunchArtifacts::for_launch(&self.state_dir, &id, host.generation)
-                        .remove_host_record_best_effort()
+                        .remove_existing_host_record_best_effort(self.boot_tag())
                         .await;
                 }
                 Err(why) => warn!(session = %id, generation = host.generation, %why,
@@ -5002,7 +5060,7 @@ impl Supervisor {
     /// leave a known host looking orphaned (R-S3JXN).
     ///
     /// Every session a launch file is named for counts as known, whatever
-    /// the file holds. Beyond that, only `<id>.<generation>.host` records in
+    /// the file holds. Beyond that, only launch records (R-RDTSP) in
     /// the agent format are read, and only regular files, so a FIFO named
     /// like a record cannot hold the start: a pending Restart cleanup's
     /// record for the socket the scan must leave to the retry, and a

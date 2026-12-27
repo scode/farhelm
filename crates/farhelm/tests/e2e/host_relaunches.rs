@@ -188,11 +188,26 @@ pub(crate) fn host_records_in(state: &Path) -> Vec<String> {
     names
 }
 
-/// The launch record of `session_id`'s launch `generation`.
-pub(crate) fn record_path(state: &Path, session_id: &str, generation: i64) -> PathBuf {
+/// Compute the expected record name independently of the production writer.
+/// These Linux fixtures use the real boot ID. A missing tag here would make
+/// a check for a removed record pass even if the tagged file still existed.
+pub(crate) fn current_boot_record(state: &Path, stem: &str) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let boot = (SupervisorSeams::default().boot_id)()
+        .expect("read the host boot ID")
+        .expect("Linux publishes a boot ID");
+    let digest: String = Sha256::digest(boot.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     state
         .join("launch")
-        .join(format!("{session_id}.{generation}.host"))
+        .join(format!("{stem}.boot-{}.host", &digest[..32]))
+}
+
+/// Both terminal and direct agents identify a launch by session and generation.
+pub(crate) fn record_path(state: &Path, session_id: &str, generation: i64) -> PathBuf {
+    current_boot_record(state, &format!("{session_id}.{generation}"))
 }
 
 /// A socket's name, for comparing with a row's `terminal_address`.
@@ -335,11 +350,7 @@ async fn a_restart_of_a_host_agent_keeps_its_host_tabs() {
         .expect("premise: the tab runs in a terminal host");
     let tab_socket = tab_host.socket().to_path_buf();
     let tab_pid = host_process(&tab_socket).expect("the tab's host process serves its socket");
-    let tab_record = h
-        .state
-        .path()
-        .join("launch")
-        .join(format!("{}.tab-{}.host", session.id, tab.id));
+    let tab_record = crate::host_tabs::tab_record(h.state.path(), &session.id, &tab.id);
     assert!(tab_record.exists(), "premise: the tab's launch record");
     type_line(&tab_host, "echo TAB-BEFORE-$((40+2))").await;
     wait_for_screen(&tab_host, "TAB-BEFORE-42").await;
@@ -1182,7 +1193,7 @@ const DATABASE_FILES: [&str; 3] = ["supervisor.db", "supervisor.db-wal", "superv
 
 /// Copy the database of `state`, which no supervisor may have open, into
 /// `backup`: the user's backup.
-fn back_up_database(state: &Path, backup: &Path) {
+pub(crate) fn back_up_database(state: &Path, backup: &Path) {
     for name in DATABASE_FILES {
         match std::fs::copy(state.join(name), backup.join(name)) {
             Ok(_) => {}
@@ -1196,7 +1207,7 @@ fn back_up_database(state: &Path, backup: &Path) {
 
 /// Replace the database of `state`, which no supervisor may have open, with
 /// the one [`back_up_database`] put in `backup`.
-fn restore_database(state: &Path, backup: &Path) {
+pub(crate) fn restore_database(state: &Path, backup: &Path) {
     for name in DATABASE_FILES {
         match std::fs::remove_file(state.join(name)) {
             Ok(()) => {}

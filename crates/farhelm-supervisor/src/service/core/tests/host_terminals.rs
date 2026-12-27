@@ -2052,7 +2052,8 @@ async fn a_terminal_less_host_row_restarts_in_a_new_host() {
         !artifacts.spec().exists(),
         "the failed launch's spec is gone"
     );
-    assert!(!artifacts.host().exists(), "no host record is left");
+    let record = crate::launch::host_record_path(artifacts.host(), sup.boot_tag());
+    assert!(!record.try_exists().unwrap(), "no host record is left");
 }
 
 /// A retried create whose launch kept and published its host, with no
@@ -3074,6 +3075,199 @@ async fn an_unreadable_launch_record_leaves_its_session_unavailable() {
     assert!(artifacts.status().exists(), "the sentinel is left alone");
     assert!(artifacts.host().exists(), "the launch record is left alone");
     end_discoverable(stranger);
+}
+
+/// Start on the named boot, independent of the test machine's uptime.
+/// The second start needs the state directory lock to do the real reload.
+async fn start_on_boot(
+    state: &StateDir,
+    boot: &'static str,
+    scopes: crate::scope::ScopeManager,
+) -> Arc<Supervisor> {
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        dummy_exe(),
+        SupervisorTimeouts::default(),
+        SupervisorSeams {
+            boot_id: Arc::new(move || Ok(Some(boot.into()))),
+            scopes: Arc::new(scopes),
+            ..SupervisorSeams::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(sup.owns_state_dir());
+    assert_eq!(sup.store.boot_id().await.unwrap().as_deref(), Some(boot));
+    sup
+}
+
+/// A damaged later launch would hide the row's Interrupted status, and a
+/// damaged tab would leave a placeholder. Neither may reach the reload,
+/// even if the last supervisor died just after recording the new boot.
+/// Only regular records positively identified as belonging to another
+/// boot can go. A restored database can be older than a live host.
+#[farhelm_testtrace::test]
+async fn startup_clears_earlier_boot_records_before_reloading_sessions() {
+    use super::super::direct_agents::AgentLaunchRecord;
+    use super::super::host_launch::LaunchHostRecord;
+    use crate::launch::{boot_tag, host_record_path, tab_host_record_path};
+    use crate::scope::ScopeManager;
+
+    for already_recorded in [false, true] {
+        let state = StateDir::new();
+        let first = start_on_boot(&state, "before", ScopeManager::disabled()).await;
+        let socket = crate::hosts::HostName::random().unwrap();
+        let row = host_row("terminal", Path::new(socket.as_str()));
+        let starter = ended_starter();
+        let terminal = LaunchHostRecord { socket, starter }.encode();
+        let tab = LaunchHostRecord {
+            socket: crate::hosts::HostName::random().unwrap(),
+            starter,
+        }
+        .encode();
+        let direct = AgentLaunchRecord {
+            socket: crate::hosts::HostName::random().unwrap(),
+            starter,
+        }
+        .encode();
+        for row in [row, super::direct_agents::direct_row("direct", 0)] {
+            first.store.insert_session(row, None).await.unwrap();
+        }
+        let launch = |id, generation| {
+            LaunchArtifacts::for_launch(state.path(), id, generation)
+                .host()
+                .to_path_buf()
+        };
+        let tag = boot_tag("before");
+        let stale = [
+            (launch("terminal", 0), terminal.as_str()),
+            (launch("terminal", 1), ""),
+            (launch("direct", 0), direct.as_str()),
+            (launch("direct", 1), "farhelm launch agent-host 1\n"),
+            (
+                tab_host_record_path(state.path(), "terminal", "t1"),
+                tab.as_str(),
+            ),
+            (tab_host_record_path(state.path(), "terminal", "t2"), ""),
+        ]
+        .map(|(path, bytes)| {
+            let tagged = host_record_path(&path, Some(&tag));
+            std::fs::write(&tagged, bytes).unwrap();
+            tagged
+        });
+        let kept = [
+            launch("legacy", 0),
+            host_record_path(&launch("current", 0), Some(&boot_tag("after"))),
+            state.path().join("launch/other.0.boot-invalid.host"),
+            state
+                .path()
+                .join(format!("launch/temp.0.boot-{tag}.host.tmp-stage")),
+        ];
+        for path in &kept {
+            std::fs::write(path, "damaged").unwrap();
+        }
+        let link = host_record_path(&launch("link", 0), Some(&tag));
+        std::os::unix::fs::symlink(&kept[0], &link).unwrap();
+        if already_recorded {
+            first
+                .store
+                .record_boot("after", true, HashMap::new(), None)
+                .await
+                .unwrap();
+            assert_eq!(
+                first.store.boot_id().await.unwrap().as_deref(),
+                Some("after")
+            );
+        }
+        // A handoff candidate can already see the new boot but cannot
+        // touch any of the current owner's launch records.
+        let candidate = SupervisorSeams {
+            boot_id: Arc::new(|| Ok(Some("after".into()))),
+            ..scopeless_seams()
+        };
+        Supervisor::reload_sessions(state.path(), &first.store, &candidate, false)
+            .await
+            .unwrap();
+        assert!(stale.iter().all(|path| path.is_file()));
+        drop(first);
+
+        let next = start_on_boot(&state, "after", ScopeManager::disabled()).await;
+        for path in stale {
+            assert!(!path.try_exists().unwrap(), "stale record {path:?}");
+        }
+        for path in kept {
+            assert_eq!(std::fs::read_to_string(path).unwrap(), "damaged");
+        }
+        assert!(link.is_symlink());
+        let sessions = next.sessions.lock().await;
+        for id in ["terminal", "direct"] {
+            let entry = &sessions[id];
+            assert!(!entry.run.later_launch_unread, "{id}");
+            assert!(entry.session.host_tabs.lock().unwrap().is_empty(), "{id}");
+            assert_eq!(session_status(entry).0, SessionStatus::Interrupted, "{id}");
+        }
+    }
+}
+
+/// A deleted session leaves no row to say which kind of host its failed
+/// Restart used. Once the reboot clears its record, either kind must still
+/// get a scope sweep and retire the obligation before serving.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn a_reboot_leaves_only_the_scope_to_retry_after_a_failed_restart() {
+    use super::super::direct_agents::AgentLaunchRecord;
+    use super::super::host_launch::LaunchHostRecord;
+    use crate::scope::{ScopeManager, ScopeOp};
+
+    for direct in [false, true] {
+        let state = StateDir::new();
+        let first = start_on_boot(&state, "before", ScopeManager::disabled()).await;
+        let id = uuid::Uuid::new_v4().to_string();
+        let unit = crate::scope::unit_name(&id, 1).unwrap();
+        let artifacts = LaunchArtifacts::for_launch(state.path(), &id, 1);
+        let path = crate::launch::host_record_path(
+            artifacts.host(),
+            Some(&crate::launch::boot_tag("before")),
+        );
+        let socket = crate::hosts::HostName::random().unwrap();
+        let starter = ended_starter();
+        let record = if direct {
+            AgentLaunchRecord { socket, starter }.encode()
+        } else {
+            LaunchHostRecord { socket, starter }.encode()
+        };
+        std::fs::write(&path, record).unwrap();
+        first
+            .store
+            .record_pending_scope_cleanup(&id, 1)
+            .await
+            .unwrap();
+        drop(first);
+        assert!(path.is_file());
+
+        let observed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&observed);
+        let scopes = ScopeManager::fake_vanishing_after_signal(
+            "SIGTERM",
+            Arc::new(move |op| sink.lock().unwrap().push(op.clone())),
+        );
+        let sup = start_on_boot(&state, "after", scopes).await;
+        assert!(
+            !path.try_exists().unwrap(),
+            "the reload cleared the record before retry"
+        );
+        assert_eq!(sup.store.pending_scope_cleanups().await.unwrap(), [(id, 1)]);
+        let serving = serve_until_answering(&sup).await;
+        assert!(sup.store.pending_scope_cleanups().await.unwrap().is_empty());
+        serving.abort();
+        let operations = observed.lock().unwrap();
+        assert!(
+            operations
+                .iter()
+                .any(|op| matches!(op, ScopeOp::Kill { unit: killed, .. } if killed == &unit)),
+            "{operations:?}"
+        );
+    }
 }
 
 /// Checkpoints at a stop are admitted by tail size, even when the session

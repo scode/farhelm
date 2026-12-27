@@ -23,7 +23,7 @@
 //! A session is known when the store has a row or a create reservation for
 //! it ([`crate::store::SessionStore::known_session_ids`]), or when the launch
 //! directory holds a host launch record named for it
-//! (`<id>.<generation>.host` or `<id>.tab-<tab id>.host`, counted by name, so
+//! (R-RDTSP or R-WBJ5C, counted by name, so
 //! a record that cannot be read counts too). A tab is known when a runtime
 //! of its session holds it or a tab record is named for it. Records survive
 //! a lost database (they live beside it, not in it), so a host started under

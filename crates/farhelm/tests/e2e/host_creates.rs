@@ -150,6 +150,16 @@ fn parse_env(raw: &[u8]) -> BTreeMap<String, String> {
 
 /// Wait until `path` exists and is not empty, and return its contents.
 pub(crate) async fn wait_for_file(path: &Path, secs: u64) -> Vec<u8> {
+    wait_for_file_with_diagnostics(path, secs, String::new).await
+}
+
+/// Collect fixture state only on timeout, while its processes and
+/// temporary files are still available for inspection.
+async fn wait_for_file_with_diagnostics(
+    path: &Path,
+    secs: u64,
+    diagnostics: impl Fn() -> String,
+) -> Vec<u8> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
     loop {
         if let Ok(contents) = std::fs::read(path)
@@ -159,8 +169,9 @@ pub(crate) async fn wait_for_file(path: &Path, secs: u64) -> Vec<u8> {
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "{} was not written within {secs}s",
-            path.display()
+            "{} was not written within {secs}s{}",
+            path.display(),
+            diagnostics()
         );
         // sleep-ok: polling interval for a file the session's own program writes.
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1878,12 +1889,11 @@ fn gated_host_program(dir: &Path, gate: &Path) -> PathBuf {
 
 /// The first stage recorded in a launch's host record, by pid.
 fn recorded_starter(h: &Harness, session_id: &str) -> u32 {
-    let record = std::fs::read_to_string(
-        h.state
-            .path()
-            .join("launch")
-            .join(format!("{session_id}.0.host")),
-    )
+    let record = std::fs::read_to_string(crate::host_relaunches::record_path(
+        h.state.path(),
+        session_id,
+        0,
+    ))
     .expect("the launch's host record");
     record
         .lines()
@@ -2118,7 +2128,7 @@ async fn deleting_a_session_fences_its_unbound_recorded_start() {
         .pop()
         .expect("the launching row")
         .id;
-    let record = std::fs::read_to_string(state.path().join("launch").join(format!("{id}.0.host")))
+    let record = std::fs::read_to_string(crate::host_relaunches::record_path(state.path(), &id, 0))
         .expect("the launch's host record");
     let starter: u32 = record
         .lines()
@@ -2213,7 +2223,7 @@ async fn stop_refuses_an_unconfirmed_start_and_leaves_it_for_delete() {
         .pop()
         .expect("the launching row")
         .id;
-    let record_path = state.path().join("launch").join(format!("{id}.0.host"));
+    let record_path = crate::host_relaunches::record_path(state.path(), &id, 0);
     let record = std::fs::read_to_string(&record_path).expect("the launch's host record");
     let starter: u32 = record
         .lines()
@@ -2372,7 +2382,7 @@ async fn a_launch_error_keeps_the_host_record_of_a_live_host() {
         .expect("the launching row")
         .id;
     let launch = state.path().join("launch");
-    let record = launch.join(format!("{id}.0.host"));
+    let record = crate::host_relaunches::record_path(state.path(), &id, 0);
     let sentinel = launch.join(format!("{id}.0.status"));
     wait_for_file(&sentinel, WAIT_SECS).await;
     let hosts = host_processes_in(state.path());
@@ -2427,25 +2437,48 @@ async fn a_launch_error_keeps_the_host_record_of_a_live_host() {
 /// forked its second stage and then ended: it takes the spec, starts a
 /// stand-in second stage (a process whose command line names the socket,
 /// as a forked second stage's does, and that waits for `gate`), and exits.
+/// The stand-in writes its pid to `ready` beside `gate` after exec.
 /// Later runs exec the real first stage.
 fn forked_host_program(dir: &Path, gate: &Path) -> PathBuf {
+    // The shell can exit during its child's exec, when Linux can briefly
+    // report an empty command line. Wait for Python before looking for
+    // the socket argument. A panic can remove the directory before the
+    // gate opens, in which case the stand-in must exit on its own.
     let stray = "import os, sys, time\n\
-                 while not os.path.exists(sys.argv[1]):\n    time.sleep(0.05)";
+                 with open(os.path.join(os.path.dirname(sys.argv[1]), 'ready'), 'w') as f:\n    f.write(str(os.getpid()))\n\
+                 while os.path.isdir(os.path.dirname(sys.argv[1])) and not os.path.exists(sys.argv[1]):\n    time.sleep(0.05)";
     script(
         &dir.join("farhelm"),
         &format!(
             "if /bin/mkdir {forked} 2>/dev/null; then\n\
              \x20 /bin/cat > /dev/null\n\
-             \x20 /usr/bin/python3 -c {stray} {gate} --socket \"$4\" < /dev/null > /dev/null 2>&1 &\n\
+             \x20 /usr/bin/python3 -c {stray} {gate} --socket \"$4\" < /dev/null > /dev/null 2>{errors} &\n\
              \x20 exit 0\n\
              fi\n\
              exec {farhelm} \"$@\"",
             forked = shell_words::quote(&dir.join("forked").to_string_lossy()),
             stray = shell_words::quote(stray),
+            errors = shell_words::quote(&dir.join("errors").to_string_lossy()),
             gate = shell_words::quote(&gate.to_string_lossy()),
             farhelm = shell_words::quote(farhelm_bin()),
         ),
     )
+}
+
+/// Check the process visible to the retry is the one that signalled readiness.
+async fn ready_second_stage(h: &Harness, dir: &Path) -> u32 {
+    let ready = wait_for_file_with_diagnostics(&dir.join("ready"), WAIT_SECS, || {
+        format!(
+            ", processes {:?}, stderr {:?}",
+            host_processes(h),
+            std::fs::read_to_string(dir.join("errors"))
+        )
+    })
+    .await;
+    let strays = host_processes(h);
+    assert_eq!(strays.len(), 1, "premise: the stand-in second stage runs");
+    assert_eq!(ready, strays[0].to_string().as_bytes());
+    strays[0]
 }
 
 /// Seams for a create whose first host start is interrupted (as a crash
@@ -2525,8 +2558,7 @@ async fn a_retry_waits_out_a_forked_second_stage_before_relaunching() {
         .id;
     let starter = recorded_starter(&h, &id);
     wait_until_pid_gone(starter, WAIT_SECS).await;
-    let strays = host_processes(&h);
-    assert_eq!(strays.len(), 1, "premise: the stand-in second stage runs");
+    let stray = ready_second_stage(&h, fixture.path()).await;
 
     let refused = create()
         .await
@@ -2539,7 +2571,7 @@ async fn a_retry_waits_out_a_forked_second_stage_before_relaunching() {
     assert!(host_sockets(&h).is_empty(), "{:?}", host_sockets(&h));
 
     std::fs::write(&gate, b"").expect("release the stand-in second stage");
-    wait_until_pid_gone(strays[0], WAIT_SECS).await;
+    wait_until_pid_gone(stray, WAIT_SECS).await;
     let retried = create().await.expect("the retry relaunches");
     assert_eq!(retried.id, id);
     assert_eq!(wait_for_file(&runs, WAIT_SECS).await, b"run\n");
@@ -2869,8 +2901,7 @@ async fn a_forked_second_stage_that_ends_during_the_retry_lets_it_relaunch() {
         .expect("the launching row")
         .id;
     wait_until_pid_gone(recorded_starter(&h, &id), WAIT_SECS).await;
-    let strays = host_processes(&h);
-    assert_eq!(strays.len(), 1, "premise: the stand-in second stage runs");
+    let stray = ready_second_stage(&h, fixture.path()).await;
     assert!(!gate.exists(), "premise: not released yet");
 
     let retried = create().await.expect("the same retry relaunches");
@@ -2879,10 +2910,7 @@ async fn a_forked_second_stage_that_ends_during_the_retry_lets_it_relaunch() {
         "the retry waited for the stand-in second stage"
     );
     assert_eq!(retried.id, id);
-    assert!(
-        process_is_gone(strays[0]),
-        "the stand-in second stage is gone"
-    );
+    assert!(process_is_gone(stray), "the stand-in second stage is gone");
     assert_eq!(wait_for_file(&runs, WAIT_SECS).await, b"run\n");
     assert_eq!(host_sockets(&h).len(), 1);
     assert_eq!(host_processes(&h).len(), 1, "one host runs");

@@ -88,11 +88,12 @@ create is unwound, and how the next start converges after a crash are in this mo
 
 **Launch records**
 
-- R-RDTSP: Before a host's first stage is given the launch spec, the launch's artifacts record the host's drawn socket
-  name and the first stage's process, pinned to its start identity.
+- R-RDTSP: Before a host's first stage is given the launch spec, the launch's artifacts durably record (file and
+  directory fsync) the host's drawn socket name and the first stage's process, pinned to its start identity.
 - R-4PGFK: An agent's launch error does not remove its launch record, since the error settles the agent, not its host.
-- R-WBJ5C: A tab host's start writes a launch record (`<id>.tab-<tab id>.host`) the same way, under `host_scan` until
-  the tab is published, removed only once its host is confirmed ended; it is not a registry of tabs.
+- R-WBJ5C: A tab host's start durably writes a launch record (boot-tagged when the boot ID is known, otherwise untagged,
+  R-RDTSP) the same way, under `host_scan` until the tab is published, removed once its host is confirmed ended, or at
+  startup when its name carries another boot (R-CKFZJ). It is not a registry of tabs.
 - R-SQ25T: A session kept as a launching record because its host could not be confirmed ended has that host ended by its
   Delete, found by the launch record.
 - R-JNRMR: The supervisor-wide `host_scan` lock: host spawns hold it shared; removing an ended host's socket file and
@@ -157,8 +158,9 @@ create is unwound, and how the next start converges after a crash are in this mo
   and reports unconfirmed cleanup. For either kind of Restart, record pending cleanup only for a proven deletion with a
   recorded replacement Linux scope. A failed lookup proves no deletion. Given both conditions, record it if the
   process-tree sweep fails or, for a failed terminal start only, if the host or launcher could not be confirmed ended,
-  even when a sweep from the pinned child succeeded. Keep any replacement launch record with the obligation. A directly
-  integrated agent's Restart cleans up less for a deleted row (accepted gap in detail).
+  even when a sweep from the pinned child succeeded. Keep any replacement launch record with the obligation (a reboot
+  may clear the record first, R-CKFZJ). A directly integrated agent's Restart cleans up less for a deleted row (accepted
+  gap in detail).
 
 **Accepted gaps**
 
@@ -265,13 +267,29 @@ test:crates/farhelm-supervisor/src/service/core/host_launch.rs::a_desktop_superv
 ### R-RDTSP: The launch record comes before the spec
 
 The host's socket name is drawn before the host's first stage starts. The first stage starts nothing until it has read
-the launch spec whole; before it is given the spec, the launch's artifacts record the socket's name and the first
-stage's process, pinned to its start identity, in `<state>/launch/<id>.<generation>.host`. The record's first line names
-its format; R-M9NRD says what Delete does with one it cannot read. A directly integrated agent's start writes the same
-record under its own first line, `farhelm launch agent-host 1`, which is the only thing that says its socket is in the
-agent hosts' directory.
+the launch spec whole. Before it is given the spec, the supervisor records the socket's name and the first stage's
+process, pinned to its start identity, in `<state>/launch/<id>.<generation>.boot-<tag>.host`. The tag is the first 32
+lowercase hexadecimal digits of the SHA-256 of the host's boot ID. The name omits the boot part when the host reports
+none or it cannot be read. The write never replaces an existing record, with or without the boot part. It fsyncs the
+file before linking it and the directory afterwards. A failure even at that last step keeps the spec from the first
+stage.
 
-enforced_by:
+Readers look for this boot's name first, then the untagged name only if the first is missing. Without a boot ID they
+look for either form in the launch directory. Multiple matches then leave the lookup unresolved, as does any error other
+than a missing file. The record's first line names its format. R-M9NRD says what Delete does with one it cannot read. A
+directly integrated agent's start writes the same record under its own first line, `farhelm launch agent-host 1`, which
+is the only thing that says its socket is in the agent hosts' directory.
+
+An accepted gap is that a build from before boot tags does not see a tagged record. If it is put back on the same
+database schema, its startup can end a live tab's host and its Delete can miss a host. Downgrades are not promised
+(R-14F9Q).
+
+enforced_by: test:crates/farhelm-common/src/files.rs::durable_publication_syncs_file_before_link_and_dir_after,
+test:crates/farhelm-common/src/files.rs::durable_publication_stops_at_each_failure,
+test:crates/farhelm-common/src/files.rs::durable_publication_refuses_an_existing_name,
+test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::launch_file_names_round_trip_through_the_parser,
+test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::host_publication_preserves_untagged_records_on_collision,
+test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::host_record_lookup_requires_unambiguous_evidence,
 test:crates/farhelm-supervisor/src/service/core/host_launch.rs::the_launch_record_round_trips_and_refuses_anything_else,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent_launch_record_round_trips_and_refuses_other_formats,
 test:crates/farhelm/tests/e2e/host_creates.rs::a_retry_waits_for_an_interrupted_first_stage_and_finds_its_host, review
@@ -285,12 +303,20 @@ enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::a_launch_error_keeps
 
 ### R-WBJ5C: A tab host's launch record
 
-Like an agent's start, a tab host's start writes a launch record before its first stage is given the spec
-(`<state>/launch/<id>.tab-<tab id>.host`, the same format as an agent's), under the same `host_scan` fence (R-JNRMR)
-until the tab is published. The record is removed only once its host is confirmed ended. It is how Delete finds a tab
-host no runtime holds, and how a restarted supervisor knows which socket to ask, cross-checked against the host's tag.
+Like an agent's start, a tab host's start durably writes a launch record before its first stage is given the spec, under
+the same `host_scan` fence (R-JNRMR) until the tab is published. The record
+(`<state>/launch/<id>.tab-<tab id>.boot-<tag>.host`) has the same format, boot tag and fallback to an untagged name as
+an agent's (R-RDTSP). The record is removed once its host is confirmed ended, or at startup when its name carries
+another boot (R-CKFZJ). It is how Delete finds a tab host no runtime holds, and how a restarted supervisor knows which
+socket to ask, cross-checked against the host's tag.
 
-enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::an_interrupted_tab_start_is_settled_and_adopted_at_restart,
+enforced_by: test:crates/farhelm-common/src/files.rs::durable_publication_syncs_file_before_link_and_dir_after,
+test:crates/farhelm-common/src/files.rs::durable_publication_stops_at_each_failure,
+test:crates/farhelm-common/src/files.rs::durable_publication_refuses_an_existing_name,
+test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::launch_file_names_round_trip_through_the_parser,
+test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::host_publication_preserves_untagged_records_on_collision,
+test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::host_record_lookup_requires_unambiguous_evidence,
+test:crates/farhelm/tests/e2e/host_tabs.rs::an_interrupted_tab_start_is_settled_and_adopted_at_restart,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_frozen_tab_at_restart_is_listed_and_deleted_only_when_covered, review
 
 ### R-SQ25T: Delete ends a host a create could not
@@ -398,8 +424,8 @@ test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_open_failed_before_adoption_sw
 ### R-W9XEF: What a tab close may act on
 
 An adopted tab's tag was written at open or checked at reload. Its close ends only that host (R-FYA95). For a startup
-placeholder the close must settle this tab's record (`<id>.tab-<tab id>.host`, R-KW9AD). A readable tag must name both
-this session and this tab (R-MSEN9). A tag naming the agent, a sibling tab or another session refuses the close.
+placeholder the close must settle this tab's record (R-WBJ5C, R-KW9AD). A readable tag must name both this session and
+this tab (R-MSEN9). A tag naming the agent, a sibling tab or another session refuses the close.
 
 When the recorded host does not answer usefully or its tag cannot be read, a socket name alone is insufficient
 (R-BXHPM). Before sweeping, check that the candidate's command line ends in `--socket` and the exact recorded socket
@@ -603,7 +629,7 @@ enforced_by: review
 
 Record the session ID and replacement generation in `supervisor.db` for the startup retry (R-TTSY5). Keep any
 replacement launch record with the obligation. The record can go once the host is confirmed ended and the tree was
-swept.
+swept, or when startup clears one whose name carries another boot (R-CKFZJ), before the retry, which then only sweeps.
 
 During a failed terminal start, a launcher that could still start a host makes an empty scope inconclusive. The sweep
 still runs when the new host's child was pinned, and the obligation stays. At terminal confirmation the sweep comes
@@ -623,6 +649,7 @@ still zero. A Restart opens a new generation before it starts anything. So no kn
 replacement can start.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_that_loses_to_delete_ends_both_hosts,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_reboot_leaves_only_the_scope_to_retry_after_a_failed_restart,
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_failed_replacement_keeps_scope_cleanup_when_its_row_is_deleted,
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_deleted_sessions_failed_replacement_ends_its_agent_and_keeps_its_scope_cleanup,
 review

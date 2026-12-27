@@ -1628,6 +1628,10 @@ retired: R-CVE73
   approval for the specific case; exact dates stay in this history; source: maintainer review of the
   `spec-text-accuracy` plan.
 
+- 2026-12-26 (R-7NVTN, R-CKFZJ): During planning for `durable-launch-records-and-force-delete` the maintainer approved
+  clearing host launch records before reload when the file name identifies another boot of this host. A power loss could
+  leave a record unreadable and prevent Delete long after the reboot ended everything the record named.
+
 ## Process cleanup
 
 - 2026-09-28 (R-EWWP0, R-3MGAF, R-MMTRR): confirmed that on launches and tabs without a scope, a detached process that

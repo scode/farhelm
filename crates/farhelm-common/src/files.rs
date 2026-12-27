@@ -1,15 +1,9 @@
 //! State-file write atomicity policy (PLAN_M3.md item 5).
 //!
-//! Every path the supervisor or the launch shim writes directly (never
-//! through SQLite, which owns its own durability) is enumerated here and
-//! assigned one of three tiers. The tier answers a single question a
-//! reader must be able to rely on at any point in time, including right
-//! after a crash or a host reboot: **what is at this path — complete old
-//! content, complete new content, or nothing at all?** A reader must never
-//! be able to observe a truncated mixture of the two. Which failure
-//! classes a tier defends against, and at what cost, is what distinguishes
-//! the tiers below; SQLite's own durability is SQLite's, and is out of
-//! scope here.
+//! All four whole-file tiers stage a private file beside its destination
+//! so readers see the new contents only once the write is complete. They
+//! differ in what survives a power loss and whether a writer can replace
+//! a file that's already there. SQLite handles its own durability.
 //!
 //! Claude's opt-in trust edit is a vendor-owned exception, implemented in
 //! `agent_kind::claude::trust`: it uses the same durable replacement sequence,
@@ -65,24 +59,19 @@
 //! would be spending durability budget where nothing durability-sensitive
 //! is at stake.
 //!
-//! **Atomic-publication-before-launch** ([`write_private_file`]). Per-
-//! launch spec files (`launch/<id>.json`, `farhelm_supervisor::launch::LaunchSpec`)
-//! are their OWN tier, not a shorthand for either of the above, despite
-//! having the shortest life of anything here: PLAN_M3.md item 5 calls
-//! this out explicitly, because the shim learns the sentinel's OWN path
-//! from the spec (`farhelm_supervisor::launch::status_path_for_spec`) — a torn or
-//! missing spec is not "regenerate and move on" the way a lost Running
-//! record is, it silently converts a would-be **error** classification
-//! into a plain, wrong **exited**. No fsync at all (a supervisor crash
-//! between publishing the spec and launching the terminal that reads
-//! it means the terminal was never created, so nothing will ever read a
-//! torn spec regardless of what made it to disk), but the destination
-//! must NEVER show a partial file: publication happens by writing a temp
-//! file then hard-`link`-ing it into place, which — unlike `rename` —
-//! FAILS if the destination already exists, because unlike the other two
-//! tiers this one must REFUSE a name collision rather than silently
-//! replace it (spec names are fresh per-launch UUIDs; a collision means
-//! something is impersonating the supervisor, not retrying a write).
+//! **Durable publication** ([`write_durable_private_file`]). The supervisor
+//! uses this for a session launch's `.json` spec and every `.host` record
+//! (terminal, direct agent and terminal tab). A record may be the only
+//! way a restarted supervisor knows which host to ask about a session.
+//! Publishing with `link` refuses to overwrite existing evidence. On its
+//! own it can still leave an empty or truncated file after a power loss.
+//! Sync the file before linking it, then sync the directory so the name
+//! survives too. Only then can the launch proceed.
+//!
+//! **Atomic publication** ([`write_private_file`]). The spare checkout
+//! builder's spec and receipt use the same no-clobber link without either
+//! sync. Readers see a complete file during the build, with no guarantee
+//! about what survives a power loss.
 //!
 //! **Out of band, deliberately**: `supervisor.lock`. It is opened with
 //! `OpenOptions::create(true)` and never written to at all — its entire
@@ -197,24 +186,17 @@ use std::path::{Path, PathBuf};
 /// operation for real, so a wrapping test seam can trivially delegate to
 /// the same default after recording its own observation.
 ///
-/// Deliberately NOT `Send + Sync`: nothing in this crate needs a
-/// `FaultSeam` trait object to cross a thread boundary. `write_staged`
-/// is synchronous end-to-end and never holds a seam reference across an
-/// `.await`; the async wrapper ([`write_private_file`]) constructs a
-/// fresh [`RealFs`] INSIDE its `spawn_blocking` closure rather than
-/// moving a `dyn FaultSeam` into it,
-/// so only the concrete, trivially-`Send` `RealFs` ever crosses that
-/// boundary. Test seams are therefore free to use plain interior
-/// mutability (`RefCell`) instead of a `Mutex`.
+/// Both async wrappers construct [`RealFs`] inside `spawn_blocking`.
+/// The seam stays on one thread, so tests can use a `RefCell` to record
+/// calls without needing a lock.
 pub trait FaultSeam {
     /// Write `bytes` to the staged temp file.
     fn write(&self, file: &mut File, bytes: &[u8]) -> io::Result<()> {
         file.write_all(bytes)
     }
 
-    /// `fsync` the staged temp file. Called for the durability-bearing and
-    /// best-effort-atomic tiers, never for atomic-publication (see the
-    /// module docs for why that tier owes no fsync at all).
+    /// Sync the staged contents before they can appear under the final
+    /// name. Only atomic publication skips this step.
     fn fsync_file(&self, file: &File) -> io::Result<()> {
         file.sync_all()
     }
@@ -228,10 +210,8 @@ pub trait FaultSeam {
         fs::rename(from, to)
     }
 
-    /// Publish by hard-LINKING the temp file to the destination name —
-    /// the atomic-publication tier, which must REFUSE a destination that
-    /// already exists (`link` fails with `EEXIST`) rather than silently
-    /// replace it.
+    /// Both publication tiers use a hard link so an existing destination
+    /// fails the write with `EEXIST` even if it appeared during staging.
     fn link(&self, from: &Path, to: &Path) -> io::Result<()> {
         fs::hard_link(from, to)
     }
@@ -248,17 +228,8 @@ pub trait FaultSeam {
             .map(drop)
     }
 
-    /// `fsync` the destination's parent directory, forcing the `rename`'s
-    /// directory-entry update itself to disk. Called only for the
-    /// durability-bearing tier.
-    ///
-    /// `File::sync_all` on a directory descriptor is the standard Linux
-    /// mechanism for this (this crate's only supported platform today —
-    /// `lib.rs`'s own module docs are unconditionally unix-only). macOS
-    /// requires the nonstandard `F_FULLFSYNC` fcntl for durability
-    /// guarantees this strong; R-80D5P already defers the macOS
-    /// process-sweep gap to the future, and this
-    /// directory-fsync mechanism belongs on that same list, not this one.
+    /// Both durable tiers sync the directory entry changed by `rename`
+    /// or `link`. Failure here leaves the new contents visible.
     fn fsync_dir(&self, dir: &File) -> io::Result<()> {
         dir.sync_all()
     }
@@ -297,21 +268,23 @@ impl FaultSeam for RealFs {}
 enum Tier {
     Durable,
     BestEffort,
+    DurablePublication,
     AtomicPublication,
 }
 
 impl Tier {
-    /// Whether this tier's temp file gets `fsync`'d before publication.
-    /// `AtomicPublication` (launch specs) is the one tier that does not:
-    /// see the module docs for why it needs no fsync at all.
+    /// Only the spare builder's atomic publication can lose file contents
+    /// in a power failure even when the new name survives.
     fn fsyncs_file(&self) -> bool {
-        matches!(self, Tier::Durable | Tier::BestEffort)
+        matches!(
+            self,
+            Tier::Durable | Tier::BestEffort | Tier::DurablePublication
+        )
     }
 
-    /// Whether the destination's parent directory gets `fsync`'d after
-    /// publication. Only `Durable` pays this cost; see the module docs.
+    /// Both durable tiers need the directory entry to survive as well.
     fn fsyncs_dir(&self) -> bool {
-        matches!(self, Tier::Durable)
+        matches!(self, Tier::Durable | Tier::DurablePublication)
     }
 }
 
@@ -392,7 +365,7 @@ pub fn is_staged_temp_name(name: &str) -> bool {
 /// is not a usable directory to `File::open` for the directory fsync (it
 /// is not "no parent", it IS the current working directory, just spelled
 /// as `""` rather than `"."`), so it is normalized to `"."` here rather
-/// than left to fail opening `""` — which would happen AFTER the rename
+/// than left to fail opening `""` — which would happen AFTER the rename or link
 /// already published the new content, turning a successful publish into
 /// a reported failure for no reason.
 fn parent_dir(path: &Path) -> io::Result<PathBuf> {
@@ -483,7 +456,7 @@ fn open_staged_temp(temp_path: &Path, seam: &dyn FaultSeam) -> io::Result<File> 
     Ok(file)
 }
 
-/// The shared engine behind all three tiers: stage a fresh 0600 temp
+/// The shared engine behind all four tiers: stage a fresh 0600 temp
 /// file, write `bytes`, optionally `fsync` it, publish it at `path` (by
 /// rename or by link, per `tier`), and optionally `fsync` the parent
 /// directory — every real operation performed BY `seam` (see [`FaultSeam`]
@@ -507,15 +480,12 @@ fn write_staged(path: &Path, bytes: &[u8], seam: &dyn FaultSeam, tier: Tier) -> 
     }
 
     match tier {
-        Tier::AtomicPublication => {
+        Tier::AtomicPublication | Tier::DurablePublication => {
             if let Err(e) = seam.link(&temp_path, path) {
                 return Err(remove_temp_after_failure(&temp_path, seam, e));
             }
-            // The destination already holds the complete content via the
-            // hard link, independent of this name's fate: removing the
-            // temp name is cosmetic cleanup, not part of the atomicity
-            // contract, so its own failure is debris for the launch-dir
-            // sweep to catch later, not a caller-visible error.
+            // Removing the staging name is best effort. Even if it fails
+            // we still owe the durable tier a sync of the new link.
             let _ = fs::remove_file(&temp_path);
         }
         Tier::Durable | Tier::BestEffort => {
@@ -526,8 +496,13 @@ fn write_staged(path: &Path, bytes: &[u8], seam: &dyn FaultSeam, tier: Tier) -> 
     }
 
     if tier.fsyncs_dir() {
-        let dir_handle = File::open(&dir)?;
-        seam.fsync_dir(&dir_handle)?;
+        let result = File::open(&dir).and_then(|handle| seam.fsync_dir(&handle));
+        if let Tier::DurablePublication = tier {
+            // Either operation can fail after we took the name. The
+            // caller needs that distinction to unwind a failed launch.
+            return result.map_err(|e| io::Error::new(e.kind(), Published(e)));
+        }
+        return result;
     }
     Ok(())
 }
@@ -562,30 +537,65 @@ pub fn overwrite_private_file_sync(
     write_staged(path, bytes, seam, Tier::BestEffort)
 }
 
-/// Atomic-publication-before-launch write: temp file (no fsync), publish
-/// by hard-LINKING it to the destination — which fails if the destination
-/// already exists, rather than replacing it. See the module docs for why
-/// this tier is distinct from both the others despite specs' short life.
+/// Only the write that took the name may undo it. The OS error alone
+/// doesn't distinguish a failure opening the directory from one opening
+/// the staging file.
+#[derive(Debug)]
+struct Published(io::Error);
+
+impl std::fmt::Display for Published {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for Published {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
+/// True only when [`write_durable_private_file`] or its synchronous
+/// counterpart linked the file and then failed to sync the directory.
+/// Check the original error before wrapping it. The caller still needs
+/// to keep other writers from reusing the name until cleanup finishes.
+pub fn durable_publication_failed_after_link(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|e| e.is::<Published>())
+}
+
+/// Publish a fresh 0600 file without replacing anything. Success means
+/// both the contents and the directory entry have been synced.
 ///
-/// The 0600 mode is defended twice: once at `open` (masked by whatever
-/// umask is active) and once by `fchmod` through the open descriptor
-/// (immune to umask) — see `write_staged`'s inline docs. Both matter
-/// here specifically because these files carry agent command lines users
-/// do put credentials into.
+/// An error opening or syncing the directory leaves the complete file at
+/// `path`. A collision leaves someone else's file there. Use
+/// [`durable_publication_failed_after_link`] to tell the two apart.
+pub fn write_durable_private_file_sync(
+    path: &Path,
+    bytes: &[u8],
+    seam: &dyn FaultSeam,
+) -> io::Result<()> {
+    write_staged(path, bytes, seam, Tier::DurablePublication)
+}
+
+/// Run [`write_durable_private_file_sync`] off the async worker. Await the
+/// result before starting anything that depends on the file. Dropping the
+/// future cannot cancel a blocking write already in progress.
+pub async fn write_durable_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let path = path.to_path_buf();
+    let bytes = bytes.to_vec();
+    tokio::task::spawn_blocking(move || write_durable_private_file_sync(&path, &bytes, &RealFs))
+        .await
+        .unwrap_or_else(|join_err| Err(io::Error::other(join_err)))
+}
+
+/// Publish a fresh 0600 file without replacing anything or syncing it.
+/// Use [`write_durable_private_file_sync`] for session launches.
 pub fn write_private_file_sync(path: &Path, bytes: &[u8], seam: &dyn FaultSeam) -> io::Result<()> {
     write_staged(path, bytes, seam, Tier::AtomicPublication)
 }
 
-/// Async wrapper around [`write_private_file_sync`] for the production
-/// launch-spec write (`service.rs`'s `create_session`). Offloaded to
-/// `spawn_blocking` because the link and unlink are blocking syscalls
-/// that must not run on an async worker thread; a fresh [`RealFs`] is
-/// constructed INSIDE the closure so only that trivially-`Send`
-/// zero-sized type, not a `dyn FaultSeam`, crosses the thread boundary
-/// (see [`FaultSeam`]'s own docs on why it need not be `Send + Sync`).
-/// The best-effort tier has no async twin: the Running record's writer
-/// (`farhelm_supervisor::app_bundle`) wraps it in `spawn_blocking` itself, and
-/// the GUI's voice module calls it from the background executor.
+/// Run [`write_private_file_sync`] off the async worker for the spare
+/// builder's spec. Session launches need [`write_durable_private_file`].
 pub async fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let path = path.to_path_buf();
     let bytes = bytes.to_vec();
@@ -1286,12 +1296,78 @@ mod tests {
         );
     }
 
-    /// The launch-spec write path: owner-only, and refusing to overwrite
-    /// (spec names are fresh UUIDs; a collision is an impersonation
-    /// attempt, not a retry) — now via hard-link publication rather than
-    /// `create_new` at the final path directly (item 9), so a collision
-    /// is detected by the PUBLISH step (`link` failing `EEXIST`), not by
-    /// the temp file's own `create_new`.
+    /// A complete file on return alone can't show what survives power
+    /// loss. The bytes must be synced before the name appears, and the
+    /// name must be synced before the caller can proceed with the launch.
+    #[farhelm_testtrace::test]
+    fn durable_publication_syncs_file_before_link_and_dir_after() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("spec.json");
+        let seam = TestSeam::default();
+
+        write_durable_private_file_sync(&path, b"secret", &seam).unwrap();
+
+        assert_eq!(seam.calls(), ["write", "fsync_file", "link", "fsync_dir"]);
+        assert_eq!(fs::read(&path).unwrap(), b"secret");
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_temp_files_cleaned_up(tmp.path());
+    }
+
+    /// A caller must abort on every error, including the directory sync
+    /// failure where it also has a published record to clean up. Earlier
+    /// failures must leave neither a record nor a staging file.
+    #[farhelm_testtrace::test]
+    fn durable_publication_stops_at_each_failure() {
+        let steps = ["write", "fsync_file", "link", "fsync_dir"];
+        for (index, step) in steps.into_iter().enumerate() {
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("record.host");
+            let seam = TestSeam::failing_at(step);
+
+            let error = write_durable_private_file_sync(&path, b"record", &seam).unwrap_err();
+
+            assert_eq!(error.to_string(), format!("injected failure at {step}"));
+            assert_eq!(seam.calls(), steps[..=index]);
+            assert_eq!(
+                durable_publication_failed_after_link(&error),
+                step == "fsync_dir"
+            );
+            if step == "fsync_dir" {
+                assert_eq!(fs::read(&path).unwrap(), b"record");
+            } else {
+                assert!(
+                    !path.try_exists().unwrap(),
+                    "published despite failed {step}"
+                );
+            }
+            assert_temp_files_cleaned_up(tmp.path());
+        }
+    }
+
+    /// An earlier launch may still depend on the file at this name.
+    /// Exercise the supervisor's async entry point against a real collision.
+    #[farhelm_testtrace::test]
+    async fn durable_publication_refuses_an_existing_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("record.host");
+        write_durable_private_file(&path, b"first").await.unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+
+        let error = write_durable_private_file(&path, b"second")
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert!(!durable_publication_failed_after_link(&error));
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        assert_temp_files_cleaned_up(tmp.path());
+    }
+
+    /// The spare builder's spec also needs owner-only mode and a fresh
+    /// name even though the write skips both syncs.
     #[farhelm_testtrace::test]
     fn write_private_file_is_0600_and_never_overwrites() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1313,8 +1389,7 @@ mod tests {
 
     /// A failure injected AT the link-publish step (simulating a crash
     /// between the temp write and the link, or a genuine collision) must
-    /// never leave a partial file visible at the destination — the launch
-    /// shim must never be able to observe a torn spec (item 9).
+    /// never leave a partial spec visible to the spare builder.
     #[farhelm_testtrace::test]
     fn write_private_file_failure_at_link_leaves_destination_absent() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1330,10 +1405,8 @@ mod tests {
         assert_temp_files_cleaned_up(tmp.path());
     }
 
-    /// The atomic-publication tier's temp file is never fsync'd — the one
-    /// respect in which it is cheaper than even the best-effort tier
-    /// (see the module docs for why: nothing ever reads a spec across a
-    /// crash boundary, only within this process's own launch sequence).
+    /// The spare builder still needs atomic publication, but should pay
+    /// for neither of the syncs that protect a session launch.
     #[farhelm_testtrace::test]
     fn write_private_file_never_syncs_anything() {
         let tmp = tempfile::tempdir().unwrap();

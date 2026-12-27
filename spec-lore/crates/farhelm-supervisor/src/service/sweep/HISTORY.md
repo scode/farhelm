@@ -146,3 +146,7 @@ retired: R-PEZB3
   reclaim only counted it as known; it is now removed once its host is confirmed gone, as a terminal host's record is;
   source: triage of `trailing-direct-agent-startup-reclaim-and-record-handling`, plan direct-agent-supervisor-lifecycle,
   PR 06.
+- 2026-12-26 (R-CKFZJ): The maintainer approved clearing records of earlier boots before reload during planning for
+  `durable-launch-records-and-force-delete`. A start can crash after recording the boot but before removing the files.
+  Conversely a database restored from an earlier boot can make a restart look like a reboot while live sessions still
+  depend on their records. So every start compares the boot in each record's name with the host's current boot.

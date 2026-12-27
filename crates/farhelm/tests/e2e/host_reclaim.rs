@@ -62,7 +62,7 @@ async fn forget_session(state: &Path, session_id: &str) {
 /// `role`, with no launch record, running a shell that waits, and return its
 /// socket: a host no record names, as an older build or a record removed by
 /// hand would leave one.
-async fn start_tagged_host(state: &Path, session_id: &str, role: HostRole) -> PathBuf {
+pub(crate) async fn start_tagged_host(state: &Path, session_id: &str, role: HostRole) -> PathBuf {
     start_host_running(state, session_id, role, "exec sleep 1000", None).await
 }
 
@@ -192,7 +192,7 @@ fn unknown_session() -> String {
 
 /// The launch record of `session_id`'s first agent launch.
 fn agent_record(state: &Path, session_id: &str) -> PathBuf {
-    state.join("launch").join(format!("{session_id}.0.host"))
+    crate::host_relaunches::record_path(state, session_id, 0)
 }
 
 /// The first stage a launch record names, by pid.

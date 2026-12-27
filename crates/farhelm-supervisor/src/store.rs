@@ -3863,7 +3863,7 @@ impl SessionStore {
     ///
     /// Confidentiality of the rows this stores (an invocation may embed
     /// credentials passed on an agent's command line, exactly like the
-    /// launch specs in `crate::write_private_file`) rests on the state
+    /// launch specs in `crate::write_durable_private_file`) rests on the state
     /// directory's 0700 mode (`ensure_private_dir`), which every caller of
     /// this function is required to have already established. The
     /// `set_permissions` call below narrows the file's own mode too, but

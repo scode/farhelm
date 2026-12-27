@@ -3783,10 +3783,116 @@ fn write_agent_host_record(state: &Path, session_id: &str, socket: &Path) {
         .to_string_lossy()
         .into_owned();
     std::fs::write(
-        launch.join(format!("{session_id}.0.host")),
+        crate::host_relaunches::record_path(state, session_id, 0),
         format!("farhelm launch agent-host 1\nsocket {name}\nstarter {pid} 0\n"),
     )
     .expect("write the launch record");
+}
+
+/// A restored database can report a reboot even though both kinds of host
+/// started on this boot. On upgrade, their untagged records are all that
+/// keeps the startup reclaims from ending them (R-ZS4XF, R-CKFZJ).
+#[farhelm_testtrace::test]
+async fn an_upgrade_keeps_untagged_hosts_missing_from_a_restored_database() {
+    use crate::host_relaunches::{back_up_database, record_path, restore_database};
+    use crate::host_terminals::host_process;
+
+    // An empty database suppresses both reclaims, so back up a real row.
+    let h = crate::boot_id_durable_outcome::harness_believing_boot("earlier-boot").await;
+    let (keeper, _old_work) = basic_session(&h).await;
+    let backup = farhelm_teststate::tempdir().expect("backup");
+    let backup_dir = backup.path();
+    let h = h
+        .restart_supervisor(|state| async move {
+            back_up_database(&state, backup_dir);
+            end_all_terminals(&state).await;
+            new_supervisor(
+                &state,
+                farhelm_bin().into(),
+                SupervisorTimeouts::default(),
+                scopeless_seams(),
+            )
+            .await
+            .expect("supervisor after reboot")
+        })
+        .await;
+
+    let (terminal, _work) = basic_session(&h).await;
+    let fake = FakeAcp::new();
+    let direct = create(&h, &fake, fake.launch(&[]), "text keep-me").await;
+    wait_for_status(&h, &direct.id, SessionStatus::Idle).await;
+    let state = h.state.path();
+    let terminal_socket = crate::host_restarts::agent_host(&h.sup, &terminal.id)
+        .await
+        .socket()
+        .to_path_buf();
+    let [agent_socket]: [PathBuf; 1] = agent_sockets(state).try_into().expect("one agent host");
+    retire_supervisor(state, h.sup, h.client).await;
+
+    // The record contents haven't changed. Give each its pre-upgrade name.
+    let hosts =
+        [(&terminal.id, terminal_socket), (&direct.id, agent_socket)].map(|(id, socket)| {
+            let legacy = state.join("launch").join(format!("{id}.0.host"));
+            std::fs::rename(record_path(state, id, 0), &legacy).expect("untag the launch record");
+            let bytes = std::fs::read(&legacy).expect("saved launch record");
+            let pid = host_process(&socket).expect("the host runs");
+            (socket, pid, legacy, bytes)
+        });
+    restore_database(state, backup_dir);
+    let db = state.join("supervisor.db");
+    {
+        let store = SessionStore::open(&db, false).await.unwrap();
+        assert_eq!(
+            store.boot_id().await.unwrap().as_deref(),
+            Some("earlier-boot")
+        );
+        assert_eq!(
+            store.known_session_ids().await.unwrap(),
+            std::collections::HashSet::from([keeper.id])
+        );
+    }
+
+    // Prove both reclaims ran by leaving a real orphan in each directory.
+    let terminal_orphan = crate::host_reclaim::start_tagged_host(
+        state,
+        &uuid::Uuid::new_v4().to_string(),
+        farhelm_supervisor::hosts::HostRole::Agent { generation: 0 },
+    )
+    .await;
+    let agent_orphan = start_tagged_agent_host(state, &uuid::Uuid::new_v4().to_string()).await;
+    let orphans = [&terminal_orphan, &agent_orphan]
+        .map(|socket| host_process(socket).expect("the orphan runs"));
+    let sup = new_supervisor(
+        state,
+        farhelm_bin().into(),
+        SupervisorTimeouts::default(),
+        scopeless_seams(),
+    )
+    .await
+    .expect("upgraded supervisor");
+    assert!(sup.owns_state_dir());
+    let store = SessionStore::open(&db, false).await.unwrap();
+    assert_eq!(
+        store.boot_id().await.unwrap(),
+        (SupervisorSeams::default().boot_id)().unwrap(),
+        "startup recognized the apparent reboot"
+    );
+    drop(store);
+    let serving = crate::hook_identity::ServeTask::spawn(&sup, state).await;
+    for pid in orphans {
+        wait_until_pid_gone(pid, WAIT_SECS).await;
+    }
+    for (socket, pid, legacy, bytes) in hosts {
+        assert!(socket.exists(), "the original socket survives");
+        assert_eq!(
+            host_process(&socket),
+            Some(pid),
+            "the original host still runs"
+        );
+        assert_eq!(std::fs::read(legacy).expect("record survives"), bytes);
+    }
+    serving.stop().await;
+    end_all_terminals(state).await;
 }
 
 /// Spec (R-45HRB, R-ZS4XF): at start, a serving supervisor ends an agent

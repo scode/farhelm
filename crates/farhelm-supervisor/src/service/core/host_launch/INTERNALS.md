@@ -145,7 +145,7 @@ test:crates/farhelm-supervisor/src/service/core.rs::a_delete_that_lands_mid_laun
 
 1. Whether the session's published entry holds a host (a create kept as a launching record publishes the host it could
    not end): if so, that is the launch.
-2. Whether a launch record exists: without one no host start ever got its spec.
+2. Whether a launch record exists. Without one no host start of this boot ever got its spec (R-CKFZJ).
 3. Whether the recorded first stage still runs: if so, it is waited for up to five seconds and then ended with the
    verified signal.
 4. What is at the recorded socket: a host whose tag names the session's first launch is the launch, and anything else
@@ -239,8 +239,8 @@ enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_wedged_replaced
 
 ### R-9QPBX: Restart leaves tab records and tab processes alone
 
-A tab's record (`<id>.tab-<tab id>.host`) names a host that runs a tab, which Restart leaves running: the session cells
-it shares hold the tab runtimes (R-46B1R).
+A tab's record (R-WBJ5C) names a host that runs a tab, which Restart leaves running. The session cells it shares hold
+the tab runtimes (R-46B1R).
 
 enforced_by:
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::restarting_the_agent_leaves_a_tab_attached_running_and_unswept

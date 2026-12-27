@@ -8,7 +8,7 @@ settings both databases use: the supervisor's and the helm's.
 **What the crate holds**
 
 - R-27A42: Helper modules the helm needs move here whole; out of supervisor runtime code only the needed item moves;
-  nothing supervisor-only comes here on its own.
+  nothing supervisor-only comes here on its own, except a new private-file tier.
 
 **Connections and the journal**
 
@@ -34,9 +34,10 @@ and the end-to-end tests keep one spelling and a move here changes no call site 
 
 The helm must not start using the supervisor-only parts of a moved module for its own purposes (reading a host's
 credentials back, say) without a decision that they are shared. New code that only the supervisor uses is never added
-here on its own. Wire vocabulary, meaning anything the two programs exchange or name in their messages, belongs in the
-proto crate instead, and a helper the helm's tests need only to drive a real supervisor stays in the supervisor: those
-tests reach it through the helm's dev-dependency.
+here on its own. A new private-file tier is the exception because every tier shares that module's one staged-write path.
+Wire vocabulary, meaning anything the two programs exchange or name in their messages, belongs in the proto crate
+instead, and a helper the helm's tests need only to drive a real supervisor stays in the supervisor: those tests reach
+it through the helm's dev-dependency.
 
 Why: the crate exists to break one link (R-8F135). Without a boundary it would turn into a second copy of the
 supervisor's internals that both sides grow into.

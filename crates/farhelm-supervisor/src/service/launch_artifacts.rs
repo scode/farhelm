@@ -404,10 +404,14 @@ pub(super) async fn cleanup_error_once(sup: &Supervisor, entry: &SessionEntry) {
 /// the keeper from ever having to rely on that alone.
 pub(crate) async fn clear_launch_artifacts_fail_closed(
     state_dir: &Path,
+    boot_tag: Option<&str>,
     id: &str,
     generation: i64,
 ) -> Result<(), String> {
     LaunchArtifacts::for_launch(state_dir, id, generation)
+        .resolve_host(boot_tag)
+        .await
+        .map_err(|error| error.to_string())?
         .clear_for_retake_fail_closed()
         .await
 }
@@ -463,8 +467,9 @@ impl LaunchArtifacts {
         {
             error = error.context(cleanup);
         }
-        if let Err(cleanup) =
-            Self::remove_file_fail_closed(self.host(), "the failed create's host record").await
+        if self.owns_host()
+            && let Err(cleanup) =
+                Self::remove_file_fail_closed(self.host(), "the failed create's host record").await
         {
             error = error.context(cleanup);
         }
@@ -530,7 +535,17 @@ impl LaunchArtifacts {
     /// profile needs more than that: its process sweep confirmed as well,
     /// since the agent can outlive its host (R-1C96D).
     pub(super) async fn remove_host_record_best_effort(&self) -> bool {
-        Self::remove_file_best_effort(self.host(), "launch host record").await
+        !self.owns_host() || Self::remove_file_best_effort(self.host(), "launch host record").await
+    }
+
+    /// A later supervisor must resolve the name before retiring an old run.
+    pub(super) async fn remove_existing_host_record_best_effort(self, tag: Option<&str>) {
+        match self.resolve_host(tag).await {
+            Ok(artifacts) => {
+                artifacts.remove_host_record_best_effort().await;
+            }
+            Err(error) => warn!(%error, "could not locate a retired host's record"),
+        }
     }
 
     /// Retain every cleanup error when Delete has removed a relaunch's row.
@@ -864,8 +879,8 @@ impl LaunchArtifacts {
 /// `sessions` maps each session still on record to its current launch
 /// generation, so a live session's superseded specs are removed too.
 ///
-/// A launch's host record (`.host`) is kept whatever its session and
-/// generation: it names a terminal host that may still run. So is a launch's
+/// This sweep keeps every remaining host record (R-CKFZJ). It may name
+/// a running host even if the database lost the row. It also keeps a launch's
 /// profile record (`.codex-profile`): it is the only thing that knows where a
 /// per-launch profile in the agent's home is, and the moments that unlink that
 /// file (a failed launch's unwind, a superseding Restart, Delete) remove it.
@@ -887,6 +902,38 @@ pub(crate) async fn sweep_launch_dir(
     sessions: &std::collections::HashMap<String, i64>,
 ) {
     LaunchArtifacts::sweep_dir(launch_dir, sessions).await;
+}
+
+/// Clear only records that cannot describe a live host (R-CKFZJ). The
+/// database does not tell us which boot wrote an untagged record. Leave
+/// those to ordinary recovery, even on a detected reboot. Every writable
+/// start retries this pass, including after a failed unlink.
+pub(super) async fn clear_other_boot_records(state_dir: &Path, tag: &str) {
+    let dir = state_dir.join("launch");
+    let result = async {
+        if !tokio::fs::symlink_metadata(&dir).await?.is_dir() {
+            return Err(std::io::Error::other("expected a launch directory"));
+        }
+        let mut entries = tokio::fs::read_dir(&dir).await?;
+        while let Some(entry) = entries.next_entry().await? {
+            let name = entry.file_name();
+            if name.to_str().and_then(crate::launch::record_boot_tag).is_none_or(|boot| boot == tag) {
+                continue;
+            }
+            let result = match entry.file_type().await {
+                Ok(kind) if kind.is_file() => tokio::fs::remove_file(entry.path()).await,
+                Ok(_) => continue,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = result {
+                warn!(path = %entry.path().display(), %error, "could not remove a host record from an earlier boot");
+            }
+        }
+        Ok(())
+    }.await;
+    if let Err(error) = result {
+        warn!(path = %dir.display(), %error, "could not check host records from earlier boots");
+    }
 }
 
 impl LaunchArtifacts {
@@ -951,7 +998,7 @@ impl LaunchArtifacts {
                 //   The CURRENT launch's files are kept even unread: its shim may
                 //   still be mid-flight.
                 //
-                // A host record (`.host`) is never removed here, whoever owns
+                // A host record (R-RDTSP) is never removed here, whoever owns
                 // it: it names a terminal host that may still run, and it is
                 // how Delete finds every host of its session that no runtime
                 // holds (`service::session_hosts`). It goes with its
@@ -961,7 +1008,7 @@ impl LaunchArtifacts {
                 // (`service::core::host_reclaim`, which runs just before this
                 // startup sweep), which removes it once its host is gone and
                 // never ends a host it names. A terminal tab's host record
-                // (`<id>.tab-<tab id>.host`) is such a record too.
+                // (R-WBJ5C) is such a record too.
                 //
                 // A profile record (`.codex-profile`) is never removed here
                 // either: removing it would forget the file it names in the
@@ -1129,9 +1176,8 @@ mod tests {
         );
     }
 
-    /// The name parser the sweep depends on, pinned directly: session ids
-    /// are UUIDs (no dots), so splitting the last two dot-separated
-    /// components apart is unambiguous — and anything that does not parse
+    /// A boot tag must never change which launch or tab owns a record,
+    /// even when the boot id contains a slash. Anything that does not parse
     /// must come back `None` rather than being guessed at, since the sweep
     /// deletes what it recognizes. A tab host's record round-trips to its
     /// session and tab id, which is how Delete's record listing and the
@@ -1188,7 +1234,37 @@ mod tests {
             )),
             "a tab host's record must parse back into its session and tab"
         );
+        let tag = crate::launch::boot_tag("abc");
+        assert_eq!(tag, "ba7816bf8f01cfea414140de5dae2223");
+        let odd_tag = crate::launch::boot_tag("../other/boot");
+        for (base, owner) in [
+            (
+                spec.with_extension("host"),
+                crate::launch::LaunchFileOf::Launch(7),
+            ),
+            (
+                tab,
+                crate::launch::LaunchFileOf::Tab("7d2e9f40-1c3b-4a5d-8e6f-0a1b2c3d4e5f"),
+            ),
+        ] {
+            for boot in [None, Some(tag.as_str()), Some(odd_tag.as_str())] {
+                let path = crate::launch::host_record_path(&base, boot);
+                assert_eq!(path.parent(), base.parent());
+                let name = path.file_name().unwrap().to_str().unwrap();
+                assert_eq!(
+                    crate::launch::parse_launch_file_name(name),
+                    Some(("sess-1", owner))
+                );
+                assert_eq!(crate::launch::record_boot_tag(name), boot);
+            }
+        }
         for not_a_tab_record in [
+            "sess-1.7.boot-.host",
+            "sess-1.tab-x.boot-abc.host",
+            "sess-1.7.boot-0123456789abcdef0123456789abcdeF.host",
+            "sess-1.7.boot-0123456789abcdef0123456789abcdef0.host",
+            "sess-1.7.boot-0123456789abcdef0123456789abcdef.status",
+            "sess-1.7.boot-bad.2.host",
             "sess-1.tab-x.json",
             "sess-1.tab-x.status",
             "sess-1.tab-.host",
@@ -1204,6 +1280,61 @@ mod tests {
         assert_eq!(crate::launch::parse_launch_file_name("sess-1.x.json"), None);
         assert_eq!(crate::launch::parse_launch_file_name("stray.conf"), None);
         assert_eq!(crate::launch::parse_launch_file_name(".0.json"), None);
+    }
+
+    /// An upgrade must not publish a second record for the same launch
+    /// or lose the first one when unwinding the failed create.
+    #[farhelm_testtrace::test]
+    async fn host_publication_preserves_untagged_records_on_collision() {
+        use crate::launch::{
+            boot_tag, host_record_path, publish_host_record, tab_host_record_path,
+        };
+        let state = tempfile::tempdir().unwrap();
+        std::fs::create_dir(state.path().join("launch")).unwrap();
+        let tag = boot_tag("boot");
+        let artifacts = LaunchArtifacts::for_new_launch(state.path(), "session", 1);
+        let tab = tab_host_record_path(state.path(), "session", "tab");
+        for base in [artifacts.host(), &tab] {
+            std::fs::write(base, b"previous").unwrap();
+            let error = publish_host_record(base, Some(&tag), b"new")
+                .await
+                .unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+            assert!(!host_record_path(base, Some(&tag)).try_exists().unwrap());
+            assert_eq!(std::fs::read(base).unwrap(), b"previous");
+        }
+        let _ = artifacts
+            .remove_failed_create_fail_closed(anyhow::anyhow!("collision"))
+            .await;
+        assert_eq!(std::fs::read(artifacts.host()).unwrap(), b"previous");
+    }
+
+    /// A damaged current record must not cause fallback to a legacy
+    /// one. Without a boot id a single tagged record is still usable,
+    /// but preferring either of two could misidentify a running host.
+    #[farhelm_testtrace::test]
+    async fn host_record_lookup_requires_unambiguous_evidence() {
+        use crate::launch::{boot_tag, host_record_path, lookup_host_record, tab_host_record_path};
+        let state = tempfile::tempdir().unwrap();
+        std::fs::create_dir(state.path().join("launch")).unwrap();
+        let tag = boot_tag("boot");
+        let artifacts = LaunchArtifacts::for_launch(state.path(), "session", 1);
+        let tab = tab_host_record_path(state.path(), "session", "tab");
+        for base in [artifacts.host(), &tab] {
+            let tagged = host_record_path(base, Some(&tag));
+            std::fs::write(&tagged, b"damaged").unwrap();
+            assert_eq!(lookup_host_record(base, None).await.unwrap(), tagged);
+            std::fs::write(base, b"previous").unwrap();
+            assert_eq!(
+                lookup_host_record(base, None).await.unwrap_err().kind(),
+                std::io::ErrorKind::InvalidData
+            );
+            assert_eq!(lookup_host_record(base, Some(&tag)).await.unwrap(), tagged);
+            std::fs::remove_file(&tagged).unwrap();
+            assert_eq!(lookup_host_record(base, Some(&tag)).await.unwrap(), base);
+            std::os::unix::fs::symlink("missing", &tagged).unwrap();
+            assert!(lookup_host_record(base, Some(&tag)).await.is_err());
+        }
     }
 
     /// A staged copy is safe for session teardown only when its de-dotted
@@ -1241,6 +1372,9 @@ mod tests {
         let other = "other-session";
         let own_spec = launch_dir.join(format!("{session}.0.json"));
         let own_staged = launch_dir.join(format!(".{session}.0.json.tmp-deadbeef"));
+        let own_staged_host = launch_dir.join(format!(
+            ".{session}.0.boot-0123456789abcdef0123456789abcdef.host.tmp-deadbeef"
+        ));
         let other_staged = launch_dir.join(format!(".{other}.0.json.tmp-deadbeef"));
         let own_waypoint = launch_dir.join(format!("{session}.0.waypoint"));
         let other_waypoint = launch_dir.join(format!("{other}.0.waypoint"));
@@ -1248,6 +1382,7 @@ mod tests {
         for path in [
             &own_spec,
             &own_staged,
+            &own_staged_host,
             &other_staged,
             &own_waypoint,
             &other_waypoint,
@@ -1262,6 +1397,7 @@ mod tests {
 
         assert!(!own_spec.exists());
         assert!(!own_staged.exists());
+        assert!(!own_staged_host.exists());
         assert!(!own_waypoint.exists());
         assert!(other_staged.exists());
         assert!(other_waypoint.exists());
@@ -1320,7 +1456,7 @@ mod tests {
         assert!(!launch_dir.join("orphan.0.waypoint").exists());
     }
 
-    /// The startup sweep keeps every host record, whoever owns it.
+    /// The startup sweep keeps every record left after boot cleanup (R-CKFZJ).
     ///
     /// Why: a host record names a terminal host that may still run, and it
     /// is how Delete finds every host of its session that no runtime holds
@@ -1329,7 +1465,7 @@ mod tests {
     /// host runs on. Spec: with host records of a superseded launch, the
     /// current launch and a session no longer on record, beside a
     /// superseded spec and an unknown session's spec, the sweep removes both
-    /// specs and keeps all three host records, and the tab host records of
+    /// specs and keeps the tagged and untagged host records of
     /// a live session and of one no longer on record.
     #[farhelm_testtrace::test]
     async fn sweep_launch_dir_keeps_every_host_record() {
@@ -1338,6 +1474,8 @@ mod tests {
         std::fs::create_dir(&launch_dir).unwrap();
         for name in [
             "live.1.host",
+            "gone.3.boot-0123456789abcdef0123456789abcdef.host",
+            "live.tab-c3.boot-0123456789abcdef0123456789abcdef.host",
             "live.1.json",
             "live.2.host",
             "gone.0.host",
@@ -1351,6 +1489,11 @@ mod tests {
         sweep_launch_dir(&launch_dir, &sessions).await;
         for (name, kept) in [
             ("live.1.host", true),
+            ("gone.3.boot-0123456789abcdef0123456789abcdef.host", true),
+            (
+                "live.tab-c3.boot-0123456789abcdef0123456789abcdef.host",
+                true,
+            ),
             ("live.2.host", true),
             ("gone.0.host", true),
             ("live.tab-a1.host", true),
@@ -1521,7 +1664,7 @@ mod tests {
             );
         }
 
-        clear_launch_artifacts_fail_closed(tmp.path(), "live", 2)
+        clear_launch_artifacts_fail_closed(tmp.path(), None, "live", 2)
             .await
             .expect("a retake clears the interrupted attempt's marks");
         assert!(!launch_dir.join("live.2.held").exists());
@@ -1665,14 +1808,14 @@ mod tests {
         let waypoint = crate::launch::waypoint_path_for_spec(&spec);
         std::fs::create_dir(&waypoint).unwrap();
         assert!(
-            clear_launch_artifacts_fail_closed(state.path(), "retaken", 0)
+            clear_launch_artifacts_fail_closed(state.path(), None, "retaken", 0)
                 .await
                 .is_err()
         );
         std::fs::remove_dir(&waypoint).unwrap();
         std::fs::write(&waypoint, b"").unwrap();
         std::fs::write(&spec, b"{}").unwrap();
-        clear_launch_artifacts_fail_closed(state.path(), "retaken", 0)
+        clear_launch_artifacts_fail_closed(state.path(), None, "retaken", 0)
             .await
             .unwrap();
         assert!(!spec.exists() && !waypoint.exists());

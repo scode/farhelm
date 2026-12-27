@@ -1017,6 +1017,14 @@ impl Supervisor {
                         }
                     }
                     let artifacts = LaunchArtifacts::for_launch(&self.state_dir, &id, generation);
+                    let artifacts = match artifacts.resolve_host(self.boot_tag()).await {
+                        Ok(found) => found,
+                        Err(error) => {
+                            warn!(session = %id, generation, %error,
+                                "restart scope cleanup could not locate its host record");
+                            continue;
+                        }
+                    };
                     // A direct agent's Restart records an agent host, which
                     // only its own settle can read and end (`direct_agents`);
                     // once it has, what is left is the sweep, as for a
@@ -2232,6 +2240,9 @@ mod tests {
         );
         assert!(
             LaunchArtifacts::for_launch(state.path(), &id, 1)
+                .resolve_host(sup.boot_tag())
+                .await
+                .unwrap()
                 .host()
                 .is_file()
         );
@@ -2353,6 +2364,9 @@ mod tests {
         RestartRow::Deleted.check(&sup, &id, 1).await;
         assert!(
             LaunchArtifacts::for_launch(state.path(), &id, 1)
+                .resolve_host(sup.boot_tag())
+                .await
+                .unwrap()
                 .host()
                 .is_file()
         );

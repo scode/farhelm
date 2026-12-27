@@ -43,12 +43,11 @@
 //!   is not a host socket) refuses and keeps the session without
 //!   signalling anything, since a process that merely names the socket on
 //!   its command line is not shown to be the session's.
-//! - **The session's launch records** (`<state>/launch/<id>.<generation>.host`,
-//!   `service::core::host_launch`, and a tab host's
-//!   `<state>/launch/<id>.tab-<tab id>.host`, `service::core::host_tabs`),
+//! - **The session's launch records** (R-RDTSP, `service::core::host_launch`,
+//!   and R-WBJ5C, `service::core::host_tabs`),
 //!   written before every host start the supervisor makes for the session
-//!   and kept until that host is confirmed ended (the startup sweep of the
-//!   launch directory keeps them too). Each one no runtime holds (an agent
+//!   and kept until that host is confirmed ended (including by a boot
+//!   change, R-CKFZJ). Each one no runtime holds (an agent
 //!   host of a session with no terminal right now, an earlier generation's
 //!   host left by a crash, a start a crashed supervisor left half done, a tab
 //!   host a restarted supervisor could not adopt) is settled the way a
@@ -781,7 +780,7 @@ impl Supervisor {
 
     /// The paths of `session_id`'s launch records, in the launch directory:
     /// every agent launch's (every generation's) and every host tab's
-    /// (`launch::LaunchFileOf::Tab`, `<id>.tab-<tab id>.host`). Delete
+    /// (`launch::LaunchFileOf::Tab`, R-WBJ5C). Delete
     /// settles both kinds, and a restart that ended a host reads them all to
     /// remove the ones naming it. A caller acting on the agent's launches
     /// alone must skip the tab records, as a Restart's
