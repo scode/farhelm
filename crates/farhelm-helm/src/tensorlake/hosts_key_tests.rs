@@ -1,5 +1,5 @@
-//! A host's sandbox after the API key was replaced: what ends its record, what
-//! its status says, and when the user is offered to forget it.
+//! What the helm knows about a sandbox after the API key changes or goes
+//! away, and when it may offer to forget the sandbox.
 //!
 //! [`KEY`] made the sandbox. [`SECOND`] is another key of the same account,
 //! [`OTHER`] belongs to an account that has a different sandbox of the same
@@ -129,10 +129,15 @@ async fn remove(
     host: HostId,
     query: &str,
 ) -> (StatusCode, bool, String) {
+    delete(harness, &format!("/api/hosts/{host}{query}")).await
+}
+
+/// Host and recipe Delete share the header that authorizes asking about Forget.
+async fn delete(harness: &crate::rest_harness::Harness, path: &str) -> (StatusCode, bool, String) {
     use tower::ServiceExt as _;
     let request = axum::http::Request::builder()
         .method("DELETE")
-        .uri(format!("/api/hosts/{host}{query}"))
+        .uri(path)
         .header("host", "127.0.0.1:7433")
         .body(axum::body::Body::empty())
         .unwrap();
@@ -301,10 +306,136 @@ fn a_quoted_reason_joins_the_next_sentence_with_one_period() {
     }
 }
 
-/// Spec: a failure that another key would not cure is never unconfirmed: a
-/// server error, and an account that cannot be read. A host that never sent a
-/// create, and a create within its 15 minutes, have nothing to forget yet,
-/// with or without a key.
+/// Once Tensorlake has refused creation, ordinary Delete removes the host and
+/// releases its recipe even if the user has since cleared the key. Requiring
+/// a key here used to leave the user unable to delete an unused recipe.
+/// The reserved name alone gives Delete no authority over a sandbox.
+#[farhelm_testtrace::test]
+async fn delete_after_definite_refusal_removes_only_the_entry_with_or_without_a_key() {
+    use crate::environment::recipes::Refusal;
+    use crate::tensorlake::api::SandboxSource;
+
+    for clear in [true, false] {
+        let api =
+            FakeApi::default().failing("create", TensorlakeError::from_status(401, String::new()));
+        let (h, host) = unconfirmed_sandbox_helm(&api, None).await;
+        tests_support::create(&h.store, "rust").await;
+        let binding = row(&h.store, host).await.environment_binding().unwrap();
+        let error = h
+            .state
+            .tensorlake
+            .create_recorded(
+                &binding,
+                Some(SandboxSource::Snapshot("source".into())),
+                None,
+                None,
+                &NoProgress,
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                error.downcast_ref::<TensorlakeError>(),
+                Some(TensorlakeError::Auth { status: 401, .. })
+            ),
+            "{error:#}"
+        );
+        let failed = row(&h.store, host).await.tensorlake.unwrap();
+        assert!(failed.sandbox_id.is_none() && failed.pending_create_at.is_none());
+        if clear {
+            save_key(&h.store, None).await;
+        }
+        let config = h.store.tensorlake_config().await.unwrap();
+        assert_eq!(config.api_key().is_none(), clear);
+        let refusal = h.store.recipe_delete_refusal("rust".into()).await.unwrap();
+        assert!(
+            matches!(refusal, Some(Refusal::InUse(users)) if users.len() == 1 && users[0].id == host)
+        );
+
+        // The actor has its own status fake. From here on even a lookup
+        // in this log would be a request made by Delete.
+        let api = api
+            .with_sandbox("unrelated", &failed.sandbox, SandboxStatus::Running)
+            .with_snapshot("snap-a", "unrelated");
+        let before = api.calls();
+        assert_eq!(
+            before,
+            [
+                format!("get {UNCONFIRMED_SANDBOX}"),
+                format!("create {UNCONFIRMED_SANDBOX}")
+            ]
+        );
+        assert!(h.manager.status(host).is_some());
+        let (status, offered, body) = remove(&h, host, "").await;
+        assert_eq!(
+            (status, offered),
+            (StatusCode::OK, false),
+            "clear={clear}: {body}"
+        );
+        assert_eq!(api.calls(), before);
+        assert_eq!(Two::status_of(&api), Some(SandboxStatus::Running));
+        assert_eq!(api.snapshot_ids(), ["snap-a"]);
+        assert!(h.manager.status(host).is_none());
+
+        // Read through a fresh connection to check what a restart would see.
+        let reopened = HelmStore::open_existing_current_schema_read_only(h.store.database_path())
+            .await
+            .unwrap();
+        assert!(
+            reopened
+                .list_hosts()
+                .await
+                .unwrap()
+                .iter()
+                .all(|r| r.id != host)
+        );
+        assert_eq!(
+            reopened.recipe_delete_refusal("rust".into()).await.unwrap(),
+            None
+        );
+        let (status, offered, body) = delete(&h, "/api/tensorlake/recipes/rust").await;
+        assert_eq!((status, offered), (StatusCode::OK, false), "{body}");
+        assert!(!reopened.tensorlake_recipe_exists("rust").await.unwrap());
+    }
+}
+
+/// A create can still appear during the settle window. Afterward its age
+/// alone cannot establish absence either, but Hosts may then offer Forget.
+#[farhelm_testtrace::test]
+async fn a_pending_create_of_any_age_blocks_keyless_deletion() {
+    for (sent, eligible) in [(now_secs(), false), (1, true)] {
+        let api = FakeApi::default();
+        let (h, host) = unconfirmed_sandbox_helm(&api, Some(sent)).await;
+        save_key(&h.store, None).await;
+        let config = h.store.tensorlake_config().await.unwrap();
+        assert!(config.api_key().is_none());
+        let original = row(&h.store, host).await.tensorlake.unwrap();
+        let (status, offered, body) = remove(&h, host, "").await;
+        assert_eq!(
+            (status, offered),
+            (StatusCode::CONFLICT, eligible),
+            "{body}"
+        );
+        assert_eq!(row(&h.store, host).await.tensorlake.unwrap(), original);
+        let (status, _, body) = remove(&h, host, "?forget_tensorlake=true").await;
+        assert_eq!(
+            status,
+            if eligible {
+                StatusCode::OK
+            } else {
+                StatusCode::CONFLICT
+            },
+            "{body}"
+        );
+        assert_eq!(listed(&h, host).await, !eligible);
+        assert!(api.calls().is_empty());
+    }
+}
+
+/// A server error or unreadable settings must never offer Forget. Even a
+/// host with neither record needs a successful settings read. A create
+/// within its 15 minutes cannot be forgotten under any key.
 ///
 /// Why: an unconfirmed deletion leads to the offer to forget the sandbox. In
 /// each of these cases trying again can still delete it, or show that there is
@@ -318,7 +449,7 @@ async fn an_ordinary_failure_never_offers_to_forget() {
         ("recent create, other key", None, recent, Some(OTHER)),
         ("recent create, refused key", None, recent, Some(REVOKED)),
         ("recent create, no key", None, recent, None),
-        ("never sent, no key", None, None, None),
+        ("unreadable account", None, None, None),
     ] {
         let two = Two::new();
         // Nothing has the name, so a lookup finds nothing either.
@@ -342,7 +473,7 @@ async fn an_ordinary_failure_never_offers_to_forget() {
             "unreadable account" => "could not read",
             // Nothing can be asked before the create is settled, so the words
             // have to name the way on.
-            "recent create, no key" | "never sent, no key" => {
+            "recent create, no key" => {
                 "needs a Tensorlake API key to delete this sandbox. Save one in Settings → Tensorlake, then use Delete \
                  sandbox in Hosts to try again."
             }
@@ -639,6 +770,7 @@ async fn consent_forgets_only_what_is_still_unconfirmed() {
     let (status, offered, body) = remove(&harness, host, "").await;
     assert_eq!((status, offered), (StatusCode::CONFLICT, true), "{body}");
     assert_eq!(body, "No Tensorlake API key is saved");
+    assert!(listed(&harness, host).await);
 
     save_key(&harness.store, Some(KEY)).await;
     let _ = two.own.clone().failing("terminate", outage());

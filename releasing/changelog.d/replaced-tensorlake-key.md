@@ -8,3 +8,5 @@ Applies to Settings → Tensorlake, Settings → Credentials, Delete sandbox in 
 
 Choosing **Cancel** when Farhelm asks whether to delete a recipe anyway keeps its usable Tensorlake snapshots.
 If deletion fails, Farhelm keeps the snapshots it can still use, but it can't recover one Tensorlake has already deleted.
+
+After a failed setup, Delete sandbox can remove the entry without a saved API key if Farhelm has neither a sandbox ID nor a pending creation request. The confirmation warns that a crash or an older version may have lost the record of a sandbox still running at Tensorlake.

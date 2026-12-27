@@ -64,16 +64,11 @@
 //! And the old header drew the phase with its colored dot; the prompt's summary is a line of text, so the phase words
 //! and build are drawn in the summary's ink.
 //!
-//! A Tensorlake or container host's removal deletes its machine. The menu offers it as the provider's own command,
-//! Delete sandbox or Delete container ([`super::offers::HostKind::provider`]), which takes the same path with the
-//! provider's words (the old `RemoveCopy::for_host`): the question "Delete sandbox · <name>", the machine's name in the
-//! body where an SSH host's destination is, then "<name> Delete the whole sandbox? Every session, … This cannot be
-//! undone." (`crate::environment_ui::ProviderUi::delete_consequence`), and the answer "Delete sandbox". It always asks,
-//! whatever "Remove hosts without asking" says, and offers no permanent answer: that preference covers forgetting an
-//! entry, and deleting a machine takes its files and sessions with it. For the same reason its focus starts on Cancel,
-//! as R-4PAGG asks of a confirmation that irreversibly deletes a disposable sandbox or container host (R-YNKQ8 starts
-//! only ordinary host removal on its confirming button), where the old dialog started on its Delete. The same
-//! `DELETE /api/hosts/{id}` goes out.
+//! Delete sandbox and Delete container take the same path with the provider's words. The question names the machine
+//! where an SSH host's destination would be and explains what deleting it destroys. For Tensorlake it also explains
+//! when only the host entry goes away. Either way the question always opens, even with "Remove hosts without asking"
+//! on, and offers no permanent answer. The risk of losing files and sessions means focus starts on Cancel (R-4PAGG).
+//! Only ordinary host removal starts on its confirming button (R-YNKQ8). Both send `DELETE /api/hosts/{id}`.
 
 #[cfg(test)]
 pub(super) mod tests;

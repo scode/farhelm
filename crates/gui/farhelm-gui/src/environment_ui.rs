@@ -936,16 +936,16 @@ impl ProviderUi {
         }
     }
 
-    /// The consequence that command's question states after the machine's name: it always destroys the whole machine,
-    /// and its consent covers work the helm's session list does not show, since nothing asks the machine's own Farhelm
-    /// what it holds (the old `delete_consequence`).
+    /// Host Delete can destroy work missing from the helm's session list. Only the helm knows at removal time
+    /// whether it has a record to identify a Tensorlake sandbox, so the question always covers both outcomes.
     pub(crate) fn delete_consequence(self) -> &'static str {
         match self.0 {
             ProviderKind::Tensorlake => {
                 "Delete the whole sandbox? Every session, running process, file, checkout, unpushed change and \
                  snapshot in it will be permanently removed, except any snapshot that a recipe on this helm \
-                 uses as its base. \
-                 This cannot be undone."
+                 uses as its base. This cannot be undone.\n\n\
+                 If Farhelm has neither a sandbox ID nor a pending creation request, it removes only this host entry. \
+                 Check Tensorlake for leftover sandboxes in case a crash or an older version lost the record."
             }
             ProviderKind::Podman => {
                 "Delete the whole container? Every session, running process, file, checkout and unpushed change in \

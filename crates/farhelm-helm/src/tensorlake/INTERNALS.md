@@ -79,8 +79,8 @@ their own records.
   the 15-minute settle window and under the key that sent the create, and otherwise both refuse.
 - R-9FJHP: Deletion saves an observed sandbox id before terminating, so snapshot cleanup stays retryable after the name
   stops resolving.
-- R-7X291: A row with neither saved ID nor outstanding create is removed without looking up its name or deleting any
-  sandbox or snapshot; the API key is still required.
+- R-7X291: With neither a saved sandbox ID nor an outstanding create, removal needs no API key, makes no Tensorlake
+  call, deletes no sandbox or snapshot and offers no Forget. Either record still requires a key for deletion.
 
 **Removing a sandbox host**
 
@@ -509,12 +509,15 @@ test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::rerun_under_a
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_recovered_id_is_saved_before_terminating_so_a_retry_still_sweeps
 
-### R-7X291: Removing a row that never sent a create
+### R-7X291: Removing a row with neither record
 
-Beyond R-SQ526 (such a row is removed without touching a same-name sandbox): removal still refuses without the API key,
-and does not offer to forget the row.
+Even an old outstanding create counts until resolved. The missing records permit local removal only (R-SQ526). They
+establish nothing about a same-name sandbox (R-YER9T).
 
 enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::delete_after_definite_refusal_removes_only_the_entry_with_or_without_a_key,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::a_pending_create_of_any_age_blocks_keyless_deletion,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::a_deletion_no_saved_key_can_confirm_keeps_the_host,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_without_a_recorded_id_finds_the_sandbox_by_name, review
 
 ### R-01QBK: Masters and the sandbox after the hold

@@ -60,18 +60,17 @@ const TERMINATION_WAIT: Duration = Duration::from_secs(30);
 /// How often [`wait_until_terminated`] asks whether the sandbox has terminated.
 const TERMINATION_POLL: Duration = Duration::from_secs(1);
 
-/// Confirmed cleanup or a never-sent create permits forgetting this host row.
-/// Successful cleanup is attested only inside this provider module. The
-/// registration rollback exception requires its caller to establish that no
-/// sandbox ID or outstanding create is recorded. Neither case establishes
-/// absence of unrecorded legacy or power-loss leftovers in the account.
+/// Evidence for removing one host row. Only this provider can attest to
+/// remote cleanup. Registration rollback and local removal instead rely on
+/// the absence of both ownership records (R-YER9T).
 #[derive(Debug)]
 pub(crate) struct SandboxDeleted {
     host: HostId,
 }
 
 impl SandboxDeleted {
-    /// Roll back a registration after establishing that no create was recorded.
+    /// The caller established that the row has neither an ID nor a pending
+    /// create. A definite refusal can leave it in this state too.
     pub(crate) fn never_created(host: HostId) -> Self {
         Self { host }
     }
@@ -904,13 +903,13 @@ impl Tensorlake {
     /// Idempotent, so a removal that failed or was interrupted partway is
     /// finished by the next one: a sandbox that the key once reached and
     /// Tensorlake no longer has counts as terminated, a snapshot it no longer
-    /// has as deleted, and a row that never sent a create needs nothing
-    /// deleted. An unanswered create retains the row until its name resolves,
+    /// has as deleted. With neither an ID nor an outstanding create, removal
+    /// is local and needs no key. An unanswered create retains the row until its name resolves,
     /// or until the shared settle window makes a missing lookup conclusive
     /// under the key that sent it. Any other failure leaves the row in place
     /// and says why.
     ///
-    /// Without a key that can confirm the deletion, the row also stays:
+    /// With either record but no key that can confirm deletion, the row stays:
     /// forgetting it would leave the sandbox billing with nothing in Farhelm
     /// pointing at it. That failure alone is a [`DeletionUnconfirmed`], which
     /// lets the user forget it anyway, knowingly (R-ZSN74).
@@ -945,8 +944,14 @@ impl Tensorlake {
                 ),
             )
         })?;
+        // The name alone could identify another helm's sandbox (R-SQ526).
+        // Check the locked row before asking for a key. Even an old pending
+        // create still needs one to settle what happened.
+        if binding.sandbox_id.is_none() && binding.pending_create_at.is_none() {
+            return Ok(Destroyed::Tensorlake(SandboxDeleted::never_created(host)));
+        }
         let starting =
-            binding.sandbox_id.is_none() && binding.pending_create_at.is_none_or(may_still_appear);
+            binding.sandbox_id.is_none() && binding.pending_create_at.is_some_and(may_still_appear);
         let key = config.api_key().ok_or_else(|| {
             if starting {
                 refusal(
@@ -967,15 +972,11 @@ impl Tensorlake {
         let api = self.0.api.as_ref();
         // The key known to reach the sandbox, which a lookup below can settle.
         let mut reached_by = binding.key.clone();
-        // The id is what finds the snapshots once the sandbox is gone. The
-        // row has it once a create answered. Before that, only an outstanding
-        // create permits recovery by name: a never-sent row may collide with
-        // another helm's sandbox, which removing this entry must leave alone.
+        // The ID finds the snapshots once the sandbox is gone. Without it
+        // we can try recovery by name here because the early return above
+        // leaves only rows with an outstanding create in that arm.
         let id = match &binding.sandbox_id {
             Some(id) => id.clone(),
-            None if binding.pending_create_at.is_none() => {
-                return Ok(Destroyed::Tensorlake(SandboxDeleted::never_created(host)));
-            }
             None => {
                 let answer = bounded(api.get_sandbox(&key, sandbox)).await;
                 let settled = match answer {
@@ -996,7 +997,7 @@ impl Tensorlake {
                         // fails after the terminate (a refused snapshot delete,
                         // a crash) must still find its snapshots on the retry.
                         // Only the saved id can; without it the retry would take
-                        // the "never existed" answer below and leave them
+                        // a "not found" answer by name and leave them
                         // billing. If the id cannot be saved, nothing is
                         // terminated.
                         match self

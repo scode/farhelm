@@ -362,10 +362,13 @@ impl TensorlakeApi for FakeApi {
 
     async fn create_sandbox(
         &self,
-        _: &ApiKey,
-        _: &CreateSandbox,
+        key: &ApiKey,
+        request: &CreateSandbox,
     ) -> Result<CreatedSandbox, TensorlakeError> {
-        unimplemented!("removal never creates")
+        // A refused create leaves a host for Delete. Tests that need a
+        // running sandbox seed it directly.
+        self.enter("create", &request.name, key)?;
+        unimplemented!("only a scripted create failure is supported")
     }
 
     async fn suspend_sandbox(&self, key: &ApiKey, sandbox: &str) -> Result<(), TensorlakeError> {

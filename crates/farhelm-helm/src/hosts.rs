@@ -1822,9 +1822,9 @@ pub(crate) async fn registry_row(state: &AppState, host: HostId) -> anyhow::Resu
 /// container host's container go first (see [`forget_host_locked`]). That
 /// takes a few Tensorlake API calls of up to 20 seconds each, or a few Podman
 /// commands of up to 30 seconds each on the container host; a failure answers
-/// with the provider's reason (for Tensorlake, 409 without an API key or when
-/// no saved key can confirm the deletion, and 503 otherwise) and the host stays
-/// listed.
+/// with the provider's reason and the host stays listed. The Tensorlake
+/// provider decides whether removal needs a key (R-TDZ5G) before we commit
+/// the registry change.
 ///
 /// If no saved Tensorlake key can confirm the deletion, the 409 also carries
 /// [`farhelm_proto::http::TENSORLAKE_FORGET_HEADER`]. The app may then ask
