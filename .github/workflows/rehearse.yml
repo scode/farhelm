@@ -1,7 +1,7 @@
 name: Rehearse release
 on:
   push:
-    branches: ['rehearsal/release-gate/**']
+    branches: ['rehearsal/candidate/**']
   workflow_dispatch:
 permissions:
   contents: read

@@ -1,6 +1,10 @@
 """Small failure fixtures for the read-only workflow. No GitHub token or live artifact needed."""
 
 import itertools
+import json
+import tempfile
+import zipfile
+from unittest.mock import patch
 from pathlib import Path
 import runpy
 import unittest
@@ -58,15 +62,61 @@ class CandidateTests(unittest.TestCase):
         check = runpy.run_path("releasing/check-coverage.py")["check"]
         chunk = "ok " + "x" * 1024
         check(["SKIPPED unrelated platform"])
+        with self.assertRaises(ValueError):
+            check(["SKIPPED the_protocol_survives_a_login_zsh: no zsh on PATH"])
         with self.assertRaisesRegex(ValueError, "required Linux"):
             check(itertools.chain(itertools.repeat(chunk, 9000), ["SKIPPED real Podman environment coverage"],
                                   itertools.repeat(chunk, 9000)))
+
+    def test_download(self):
+        """Reject stale inputs and allow only one retry of a truncated ZIP."""
+        env = {"GITHUB_RUN_ID": "7", "GITHUB_SHA": "sha", "GITHUB_REPOSITORY": "example/repo"}
+        meta = {"expired": False, "workflow_run": {"id": 7, "head_sha": "sha"}}
+
+        def write_zip(command, *, stdout, **kwargs):
+            with zipfile.ZipFile(stdout, "w") as archive:
+                archive.writestr("payload", b"correct")
+
+        with tempfile.TemporaryDirectory() as work, patch("time.sleep"), patch("subprocess.run") as run, \
+                patch("subprocess.check_output") as lookup:
+            directory = Path(work)
+            for invalid in (dict(meta, expired=True), dict(meta, workflow_run={"id": 9, "head_sha": "sha"}),
+                            dict(meta, workflow_run={"id": 7, "head_sha": "other"})):
+                lookup.return_value = json.dumps(invalid)
+                with self.assertRaisesRegex(ValueError, "expired"):
+                    c.fetch("1", ["payload"], directory, env)
+            run.assert_not_called()
+            lookup.return_value = json.dumps(meta)
+            with self.assertRaises(zipfile.BadZipFile):
+                c.fetch("1", ["payload"], directory, env)
+            self.assertEqual(run.call_count, 2)
+            run.reset_mock(side_effect=True)
+            # First attempt leaves a zero-byte download.
+            def retry(*args, **kwargs):
+                if run.call_count == 2:
+                    write_zip(*args, **kwargs)
+            run.side_effect = retry
+            c.fetch("1", ["payload"], directory, env)
+            self.assertEqual((directory / "payload").read_bytes(), b"correct")
+
+    def test_arm_binding(self):
+        """A valid ARM binary checked in a different attempt cannot approve different bytes."""
+        needs = {name: {"result": "success", "outputs": {}} for name in c.JOBS}
+        needs["assemble"]["outputs"] = {"artifact": "1", "digest": "abc"}
+        hashes = {name: "correct" for name in c.ARCHIVES}
+        for job in c.TARGETS:
+            needs[job]["outputs"]["hashes"] = json.dumps({name: hashes[name] for name in c.names(job)})
+        needs["verify_arm"]["outputs"]["digest"] = "other"
+        with patch.object(c, "candidate", return_value={"hashes": hashes}):
+            with self.assertRaisesRegex(ValueError, "ARM mismatch"):
+                c.verdict(needs)
 
     def test_graph(self):
         """The verdict must see every dependency directly, and the rehearsal cannot publish."""
         workflow = Path(".github/workflows/release-candidate.yml").read_text()
         dependencies = workflow.split("  verdict:\n    needs: [")[1].split("]")[0]
         self.assertEqual(set(dependencies.split(", ")), c.JOBS)
+        self.assertIn("if: always()", workflow.split("  verdict:")[1])
         self.assertIn("    needs: [mac, linux, arm]\n", workflow)
         for text in (workflow, Path(".github/workflows/rehearse.yml").read_text()):
             self.assertNotIn("contents: write", text)

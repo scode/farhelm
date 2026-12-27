@@ -134,6 +134,7 @@ second clippy run on floating stable is needed.
   in finalized highlights, and fragment and announcement checks)
 - `python3 -B releasing/test-payloads.py`
 - `python3 -B releasing/test-candidate.py` checks release prerequisites, announcements, handoff IDs and skip detection.
+  Push the plain commit to `rehearsal/candidate/<unique id>` to exercise the parallel read-only gate separately.
 - `python3 releasing/finalize-release-notes.py --self-test`
 - `python3 releasing/notes-review-page.py --self-test` (legacy standalone page; includes link attribute escaping and
   HTTP(S)/relative-only targets)

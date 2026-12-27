@@ -45,7 +45,9 @@ def announcement(v, changelog):
         for name, (binary, target) in sorted(ARCHIVES.items()):
             if binary == package:
                 url = f"https://github.com/scode/farhelm/releases/download/v{v}/{name}"
-                body.append(f"| [{name}]({url}) | {target} |")
+                label = {"mac": "Apple Silicon macOS", "linux": "x64 MUSL Linux", "arm": "ARM64 MUSL Linux"}
+                platform = next(label[job] for job, triple in TARGETS.items() if triple == target)
+                body.append(f"| [{name}]({url}) | {platform} |")
         body.append("")
     return {"title": title, "prerelease": prerelease, "body": "\n".join(body)}
 
@@ -79,11 +81,11 @@ def artifact_id(value):
     return value
 
 
-def api(path):
-    return ["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}"]
+def api(path, env=os.environ):
+    return ["gh", "api", f"repos/{env['GITHUB_REPOSITORY']}/{path}"]
 
 
-def fetch(value, expected, directory):
+def fetch(value, expected, directory, env=os.environ):
     """Require the producing run and exact flat file set. Never extract arbitrary paths.
 
     GitHub has returned incomplete listings just after upload. Retry a direct lookup
@@ -92,14 +94,14 @@ def fetch(value, expected, directory):
     endpoint = f"actions/artifacts/{artifact_id(value)}"
     for attempt in range(2):
         try:
-            meta = json.loads(subprocess.check_output(api(endpoint), timeout=60))
-            require(str(meta["workflow_run"]["id"]) == os.environ["GITHUB_RUN_ID"]
-                    and meta["workflow_run"]["head_sha"] == os.environ["GITHUB_SHA"]
+            meta = json.loads(subprocess.check_output(api(endpoint, env), timeout=60))
+            require(str(meta["workflow_run"]["id"]) == env["GITHUB_RUN_ID"]
+                    and meta["workflow_run"]["head_sha"] == env["GITHUB_SHA"]
                     and not meta["expired"], "wrong or expired artifact")
             with tempfile.TemporaryDirectory() as work:
                 path = Path(work) / "download.zip"
                 with path.open("wb") as stream:
-                    subprocess.run(api(endpoint + "/zip"), stdout=stream, check=True, timeout=180)
+                    subprocess.run(api(endpoint + "/zip", env), stdout=stream, check=True, timeout=180)
                 with zipfile.ZipFile(path) as archive:
                     require(sorted(archive.namelist()) == sorted(expected), f"incomplete artifact {value}")
                     for name in expected:
