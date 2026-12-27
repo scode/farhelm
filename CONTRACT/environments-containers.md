@@ -103,8 +103,9 @@ credentials in the environments-credentials part.
   host's SSH connection.
 - R-RQ73C: An ordinary failed initial container launch may discard its new container, including after a lost
   session-create reply.
-- R-S1AE1: Failed cleanup and interrupted container launches stay discoverable for explicit deletion; nothing resumes an
-  interrupted launch at helm startup.
+- R-S1AE1: Failed cleanup and interrupted container launches stay discoverable for explicit deletion. Nothing resumes an
+  interrupted launch at helm startup. If a container creation request went unanswered and no container is found, Farhelm
+  waits at least 15 minutes from that request before repeating it or deleting its entry.
 - R-9E7MH: Recent setups keep the recipe, container host, explicit agent and repository-or-home intent after Delete,
   until a new identity is adopted for that host (R-505C2) or a check finds another machine or user account at its saved
   address, in the case R-43XN2 describes; applying one creates a fresh environment.
@@ -550,9 +551,12 @@ test:crates/farhelm-helm/src/environment/podman/failure_tests.rs::cold_provider_
 ### R-S1AE1: Leftovers of failed launches
 
 Containers left by failed cleanup and interrupted launches remain discoverable for explicit deletion through Hosts or
-**Containers not on this helm**. Nothing automatically continues an interrupted launch at helm startup.
+**Containers not on this helm**. Nothing automatically continues an interrupted launch at helm startup. An empty lookup
+during those 15 minutes does not establish absence. A container found meanwhile can still be recovered. Expiry alone
+schedules no retry.
 
 enforced_by:
+test:crates/farhelm-helm/src/environment/podman/tests.rs::delete_waits_fifteen_minutes_from_the_unanswered_create,
 test:crates/farhelm-helm/src/environment/podman/tests.rs::incomplete_session_rows_are_listed_and_refuse_rowless_cleanup,
 test:crates/farhelm-helm/src/environment/podman/tests.rs::lost_session_create_records_login_and_refuses_an_automatic_second_run
 

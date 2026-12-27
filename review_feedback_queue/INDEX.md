@@ -260,8 +260,8 @@ consequences.
   base image already on the host, so a tag such as ':latest' stays at the old version however often the user rebuilds.
 
 - [`interrupted-container-work-blocks-retries.md`](interrupted-container-work-blocks-retries.md) — If Farhelm quits
-  during a container image build or launch, launching, rebuilding and deleting are refused for up to 15 minutes with an
-  internal sentence that never says to wait.
+  during a container image build or launch, Farhelm can refuse to launch, rebuild or delete the recipe for up to 15
+  minutes without explaining the wait.
 
 - [`one-check-blocks-existing-containers.md`](one-check-blocks-existing-containers.md) — If a container host stops
   meeting a requirement for new containers, Farhelm can no longer connect to, suspend, resume or delete the containers

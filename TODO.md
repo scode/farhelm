@@ -63,10 +63,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Explain the wait after an unanswered container creation request.** Document the 15 minutes from the original request
-  before repeating it or deleting the entry when no container is found. Tell users when to try Delete again. From plan
-  `tests-helm-store`. Plan: `plans/queue/container-delete-wait-wording.md`.
-
 - **Include rules enforced by tests in changed files.** Have `scripts/spec-for` list missing rules compactly from
   `enforced_by` test paths, ignoring incidental mentions in comments. From plan `tests-supervisor-stops`. Plan:
   `plans/queue/spec-for-enforced-by-lookup.md`.
