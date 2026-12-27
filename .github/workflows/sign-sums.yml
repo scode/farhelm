@@ -14,6 +14,8 @@ on:
         value: ${{ jobs.validate.outputs.complete }}
       checksums:
         value: ${{ jobs.validate.outputs.checksums }}
+      release_id:
+        value: ${{ jobs.validate.outputs.release_id }}
 
 permissions:
   contents: read
@@ -36,6 +38,7 @@ jobs:
     outputs:
       complete: ${{ steps.verify.outputs.complete }}
       checksums: ${{ steps.upload.outputs.artifact-id }}
+      release_id: ${{ steps.verify.outputs.release_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

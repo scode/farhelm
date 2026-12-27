@@ -37,17 +37,20 @@ the four archives. No signing keys belong in CI. The maintainer separately signs
 Check the workflow in the tagged commit. Older workflows without the checksum upload use their own checks and digest
 log. For tags with the upload, require the latest attempt of the tag push's `Release` run to succeed for the exact tag
 and commit, including successful public validation and `ready`. A release can be visible while verification is still
-running. Hand over the tag, full commit SHA, attempt URL and artifact link from that attempt's `ready` log or summary.
+running. Hand over the tag, full commit SHA, GitHub Release ID, attempt URL and artifact link from that attempt's
+`ready` log or summary.
 
 The Actions artifact `validated-checksums-<run_id>-<attempt>` uses the validator's attempt number. A retry of `ready`
 alone can reference an earlier upload. Match the linked ID to the run and commit. Never select by newest name. Discard
 earlier evidence after release recreation, even if the run ID and commit are unchanged.
 
-Download the ZIP with authenticated Actions read access. It must contain only `SHA256SUMS`. The separate signing
-environment should verify the tag and run binding, fetch `scripts/install.sh` by commit SHA and hash it as `install.sh`
-alongside the four public downloads. Sort by basename in byte order. Each line has 64 lowercase hex digits, two spaces,
-the basename and LF, including the last line. Compare all five lines byte for byte. Stop on any discrepancy. Only the
-independently generated file is eligible for signing.
+Download the ZIP with authenticated Actions read access. It must contain only `SHA256SUMS`. Before signing, look up the
+current release by tag and compare its top-level numeric `id` with `release_id=<decimal>` from the successful `ready`
+line. Stop on a missing or different ID even if all five hashes still match. Require fresh validation of a recreated
+release. The separate signing environment should verify the tag and run binding, fetch `scripts/install.sh` by commit
+SHA and hash it as `install.sh` alongside the four public downloads. Sort by basename in byte order. Each line has 64
+lowercase hex digits, two spaces, the basename and LF, including the last line. Compare all five lines byte for byte.
+Stop on any discrepancy. Only the independently generated file is eligible for signing.
 
 ## Recovery
 

@@ -60,10 +60,12 @@ jobs:
                 needs.publish.result == 'success' && needs.publish.outputs.complete == 'yes' &&
                 needs.validate.result == 'success' && needs.validate.outputs.complete == 'yes' }}
           CHECKSUMS: ${{ needs.validate.outputs.checksums }}
+          RELEASE_ID: ${{ needs.validate.outputs.release_id }}
         shell: bash
         run: |
           test "$READY" = true && [[ "$CHECKSUMS" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$RELEASE_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
           run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          printf 'Verified %s at %s · [Attempt %s](%s/attempts/%s) · [Unsigned SHA256SUMS (artifact %s)](%s/artifacts/%s)\n' \
-            "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" "$run" "$GITHUB_RUN_ATTEMPT" \
+          printf 'Verified %s at %s · release_id=%s · [Attempt %s](%s/attempts/%s) · [Unsigned SHA256SUMS (artifact %s)](%s/artifacts/%s)\n' \
+            "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RELEASE_ID" "$GITHUB_RUN_ATTEMPT" "$run" "$GITHUB_RUN_ATTEMPT" \
             "$CHECKSUMS" "$run" "$CHECKSUMS" | tee -a "$GITHUB_STEP_SUMMARY"

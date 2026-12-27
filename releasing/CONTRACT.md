@@ -65,7 +65,7 @@ drives a release is `releasing/AGENTS.md`.
   R-VR36A).
 - R-46SJX: The GitHub Release carries exactly four archives. The installer and signed checksums belong on the site.
 - R-WEVMD: Only a new tag with a successful candidate verdict may upload release assets. Rehearsals never publish.
-  Signing handoff requires public verification and the unsigned checksum artifact in Actions.
+  Signing handoff requires public verification, the GitHub Release ID and the unsigned checksum artifact in Actions.
 - R-Q0D7T: Before `SHA256SUMS` is signed, release validation runs the published Linux x86_64 `farhelm` and requires its
   `--version` to be exactly `farhelm <version>` and its `farhelm internal build-info` output (R-AT403) to be, byte for
   byte, the tag's version as a release build.
@@ -106,7 +106,8 @@ Run tests and builds concurrently. Before any GitHub Release upload require pref
 CLI verification and assembly to succeed on the triggering commit. A missing or skipped job, output or archive blocks
 publication. Only the tag publisher has write access. Require successful public verification before signing handoff. The
 validator must upload one unsigned five-line `SHA256SUMS` as an Actions artifact covering the verified public archives
-and the triggering commit's installer. Require its artifact ID before declaring the release ready.
+and the triggering commit's installer. Require both the artifact ID and the numeric GitHub Release ID from the same
+listing that supplied the verified assets before declaring the release ready.
 
 enforced_by: check:releasing/test-candidate.py, check:releasing/test-publication.py, review
 

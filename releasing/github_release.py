@@ -52,6 +52,8 @@ def download_table(body):
 
 def check_listing(release, tag, data):
     """Reject unexpected assets even if they are empty or still uploading."""
+    release_id = release.get("id")
+    require(type(release_id) is int and release_id > 0, "invalid GitHub release ID")
     require(release["tag_name"] == tag and not release["draft"] and release["name"] == data["title"]
             and release["prerelease"] == data["prerelease"], "wrong release metadata")
     assets = release["assets"]
@@ -74,7 +76,8 @@ def verify(tag, data, members, directory=Path("published")):
     for delay in (0, 2, 4, 8, 16):
         time.sleep(delay)
         try:
-            assets = check_listing(request(f"releases/tags/{tag}"), tag, data)
+            listing = request(f"releases/tags/{tag}")
+            assets = check_listing(listing, tag, data)
             break
         except (subprocess.SubprocessError, ValueError):
             if delay == 16:
@@ -95,6 +98,9 @@ def verify(tag, data, members, directory=Path("published")):
     with (directory / "SHA256SUMS").open("xb") as stream:
         stream.write(sums.encode("ascii"))
     print(sums, end="")
+    # A recreated release can have the same tag, commit and bytes. Use the
+    # snapshot that supplied the downloaded asset IDs, never a fresh lookup.
+    output("release_id", str(listing["id"]))
 
 
 def main(mode):
