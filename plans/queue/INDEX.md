@@ -4,7 +4,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 Priority: direct-agent-codex reserved 2594497fc7ffd397
 - [pending] `direct-agent-codex.md` — Add experimental Codex (Farhelm) using the host's existing sign-in, with steering, explicit Queue, supported decisions, pinned subagents, recovery, atomic `/clear`, and Restart, exposed after launch and recovery checks pass. (after `direct-agent-viewport-rendering.md`, `keep-typed-messages.md`, `slash-menu-keeps-the-pick.md`)
-- [complete] `chat-reconnect-and-reload-warnings.md` — Persistent reconnect-cutoff notes, preserved Restart reload warnings, and unavailable Reconnect now state. (after `keep-typed-messages.md`, `returned-prompt-missing-file-row.md`)
+- [landing fa5a0f] `chat-reconnect-and-reload-warnings.md` — Persistent reconnect-cutoff notes, preserved Restart reload warnings, and unavailable Reconnect now state. (after `keep-typed-messages.md`, `returned-prompt-missing-file-row.md`)
 - [complete] `shell-tab-numbers-guard-and-wording.md` — Stable shell tab numbers, post-exit close prompt, and tab-close/recovery-card/tooltip wording.
 - [pending] `durable-launch-records-and-force-delete.md` — Write launch and tab records durably per host boot and add a warned force-delete override for stuck sessions.
 - [pending] `post-restore-recovery-follow-ups.md` — Post-restore unreadable past-launches recovery, verified chat reuse, Restart launch numbers, and OMP reporter wording. (after `keep-typed-messages.md`)
