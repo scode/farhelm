@@ -3238,6 +3238,7 @@ async fn a_tab_reconnect_checks_the_tag_before_read_or_shutdown() {
             session_id: "s1".into(),
             created_ns: 1,
             role: crate::hosts::HostRole::Tab {
+                number: None,
                 tab_id: id.into(),
                 scoped: false,
             },

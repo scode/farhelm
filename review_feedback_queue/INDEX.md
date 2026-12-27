@@ -613,10 +613,6 @@ consequences.
   hold to select text in an agent that uses the mouse, but a quick Option-click also types arrow keys, moving the
   agent's menu choice or prompt.
 
-- [`shell-tabs-renumber-when-one-closes.md`](shell-tabs-renumber-when-one-closes.md) — Shell tabs are named by their
-  place, so closing one renames every later tab, and nothing says what runs in a tab, so users open or close the wrong
-  shell.
-
 - [`dead-dev-server-tunnel-fails-silently.md`](dead-dev-server-tunnel-fails-silently.md) — Opening a remote localhost
   link whose server has stopped shows a bare browser error on an unfamiliar port, while Farhelm knows nothing is
   listening there and says nothing.

@@ -886,17 +886,16 @@ reaping it). New terminal and Close by `new_terminal_opens_a_tab_and_shows_it`,
 `new_terminal_sends_once_and_a_refusal_says_why`, `closing_a_tab_asks_first_then_sends_one_delete`,
 `skipped_questions_close_at_once_side_by_side_and_a_refusal_shows_on_its_tab`,
 `new_terminal_is_refused_while_a_lifecycle_question_is_open`,
-`new_terminal_is_refused_while_a_lifecycle_request_is_pending`. Deviation: the close question keeps the tab's name from
-when it opened rather than renumbering with the strip (it acts on the tab's id). Superseded: the browser-only mount
-cases (a pending mount cancelled, a failed mount rolled back), which have no counterpart, as the desktop app mounts no
-islands.
+`new_terminal_is_refused_while_a_lifecycle_request_is_pending`. A tab now keeps its number (R-PEVNX). If its shown name
+changes anyway, its close question goes unanswered (R-2805S). Superseded: the browser-only mount cases (a pending mount
+cancelled, a failed mount rolled back), which have no counterpart, as the desktop app mounts no islands.
 
 - "a tab runs a real shell in the session's working directory, leaving the agent terminal alone" by
   crates/farhelm/tests/e2e/terminal_tabs.rs `a_tab_runs_a_shell_in_the_sessions_working_directory` and
   `input_reaches_only_the_terminal_it_was_sent_to`, with the bridge drive above.
-- "the strip labels tabs positionally and gives the agent terminal no close control": the labels ("Agent", "Terminal 1",
-  ...) by `every_tab_attaches_under_the_views_lease_at_the_shown_terminals_size`, and the agent terminal's tab with no ×
-  by `the_agent_terminals_tab_has_no_close_control`.
+- "the strip labels tabs positionally and gives the agent terminal no close control": for tabs with no stored number,
+  the labels ("Agent", "Terminal 1", ...) by `every_tab_attaches_under_the_views_lease_at_the_shown_terminals_size`, and
+  the agent terminal's tab with no × by `the_agent_terminals_tab_has_no_close_control`.
 - "a tab survives a reload, reattaching with its scrollback while still unselected" by
   `every_tab_attaches_under_the_views_lease_at_the_shown_terminals_size` (hidden tabs attached) and
   `a_tabs_replay_is_staged_on_its_own_and_shown_at_the_bottom`; a reload's counterpart, the window's connection reset,
@@ -952,8 +951,8 @@ islands.
   `new_terminal_opens_a_tab_and_shows_it` (the reply and the push arriving in either order): the strip is the helm's
   pushed list, with no optimistic entries or polls.
 - "a confirm prompt renumbers with the strip while still targeting its own tab" by
-  `a_close_question_closes_its_own_tab_after_the_strip_renumbers` (one DELETE, for its own tab, after a renumber); its
-  name is the deviation above.
+  `a_close_question_survives_a_change_of_position_with_the_same_number` (one DELETE for the same tab) and
+  `a_close_question_goes_when_its_tab_is_renamed` (no DELETE when the name changes).
 - "a keyboard-focused selected tab keeps its resting accent even while hovered" by
   crates/gui/farhelm-gui/src/components/tests/button.rs
   `the_shown_terminal_tab_keeps_its_resting_accent_under_keyboard_focus`.

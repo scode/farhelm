@@ -253,8 +253,8 @@
 //!    installed is stopped, leaving its host as it was.
 //!    For an agent, a missing socket leaves the prior unavailable handle
 //!    in place while its pinned host or child may still run.
-//!    A tab keeps its id, known creation stamp and scope, or learns those
-//!    from its tag when startup left them unknown. A tab's host found gone
+//!    A tab keeps its id and learns its creation stamp, number and scope
+//!    from its tag if startup left them unknown (R-NN9S9). A host found gone
 //!    is kept as a finished handle for the reap to close and remove its
 //!    record, retaining the old adopted process for that close's check.
 //!    A tab whose close already failed belongs to the reap and is not retried.
@@ -2285,6 +2285,7 @@ mod tests {
         ));
         let tab = HostTag {
             role: HostRole::Tab {
+                number: None,
                 tab_id: "t1".to_string(),
                 scoped: false,
             },
@@ -2316,6 +2317,7 @@ mod tests {
         assert!(!earlier_agent_of(&agent_tag("s2", 0), "s1", 2));
         let tab = HostTag {
             role: HostRole::Tab {
+                number: None,
                 tab_id: "t1".to_string(),
                 scoped: true,
             },

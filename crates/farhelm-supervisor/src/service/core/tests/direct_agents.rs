@@ -3318,7 +3318,7 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
             && newer.contains("delete the session"),
         "{newer}"
     );
-    let newer_tag = refusal("this build cannot read tag version 2", Stopped::NewerTag);
+    let newer_tag = refusal("this build cannot read a newer tag", Stopped::NewerTag);
     assert!(
         newer_tag.contains(
             "the agent process that answered for this session was started by a newer Farhelm"
@@ -3393,7 +3393,7 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
     use crate::direct_agent::DirectStatus;
     use crate::direct_agent::checkpoint::Unreadable;
     use crate::direct_agent::runtime::{Link, Stopped, checkpoint_refusal, tag_refusal};
-    use crate::hosts::tag::{HostRole, HostTag, TAG_MAGIC};
+    use crate::hosts::tag::{HostRole, HostTag, TAG_MAGIC, TAG_VERSION};
     use crate::service::core::direct_agents::{agent_host_tag_refusal, direct_restart_may_stop};
     use crate::service::core::unreadable_direct_stop_refusal;
 
@@ -3436,12 +3436,13 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
         ("a tag that is not Farhelm's", b"test tag".to_vec()),
         ("a malformed tag", ours[..TAG_MAGIC.len() + 4].to_vec()),
         ("a version 0 tag", versioned(0)),
-        ("a newer version's tag", versioned(2)),
+        ("a newer version's tag", versioned(TAG_VERSION + 1)),
         (
             "this session's tab",
             tag(
                 session,
                 HostRole::Tab {
+                    number: None,
                     tab_id: "tab-1".to_string(),
                     scoped: false,
                 },
@@ -8862,6 +8863,7 @@ async fn recorded_shell(
         session_id: id.into(),
         created_ns: hosts::tag::creation_stamp(),
         role: hosts::HostRole::Tab {
+            number: None,
             tab_id: tab_id.into(),
             scoped: false,
         },
@@ -9010,6 +9012,7 @@ async fn a_failed_run_delete_refuses_unverified_hosts_before_sealing() {
             .lock()
             .unwrap()
             .push(super::super::host_tabs::HostTab {
+                number: None,
                 tab_id: "t1".into(),
                 created_ns: 1,
                 scoped: false,
@@ -9178,6 +9181,7 @@ async fn a_failed_run_delete_whose_host_went_away_treats_a_hung_tab_as_an_ended_
             session_id: stored.id.clone(),
             created_ns: 1,
             role: HostRole::Tab {
+                number: None,
                 tab_id: "t1".into(),
                 scoped: false,
             },
@@ -9207,6 +9211,7 @@ async fn a_failed_run_delete_whose_host_went_away_treats_a_hung_tab_as_an_ended_
         };
         let entry = stored.sup.sessions.lock().await[&stored.id].clone();
         entry.session.host_tabs.lock().unwrap().push(HostTab {
+            number: None,
             tab_id: "t1".into(),
             created_ns: 1,
             scoped: false,

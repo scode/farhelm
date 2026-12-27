@@ -109,8 +109,9 @@ create is unwound, and how the next start converges after a crash are in this mo
 - R-KM6WZ: A tab host's child is the tab chain (the forwarder, then `internal tab-shell`, in the tab's own scope on
   Linux); the tab's markers and credential reach only that child.
 - R-S9BQ7: A tab host starts at the size of the agent's terminal, or 80x24 when that cannot be read.
-- R-BWNEN: A tab host's tag names the session, the tab, whether it runs in its own scope, and a creation time never at
-  or below the session's newest tab's.
+- R-BWNEN: A tab host's tag names the session, the tab, its stable number (one above the highest the session's tabs hold
+  or show, hidden ones included, or 1 with none), whether it runs in its own scope, and a creation time never at or
+  below the session's newest tab's.
 - R-YDVED: The tab strip and every tab lookup order a session's tabs by their tags' creation times; a tab whose shell
   exited or whose host ended is hidden at once.
 - R-46B1R: Tab runtimes live in the session's cells, which Restart shares, so tabs keep running across Restart; Stop
@@ -358,7 +359,8 @@ enforced_by: review
 Why: a clock stepped backwards then cannot reorder the session's tabs.
 
 enforced_by:
-test:crates/farhelm-supervisor/src/service/core/host_tabs.rs::a_new_tab_is_stamped_after_the_sessions_newest
+test:crates/farhelm-supervisor/src/service/core/host_tabs.rs::a_new_tab_is_stamped_after_the_sessions_newest,
+test:crates/farhelm-supervisor/src/service/core/host_tabs.rs::a_new_tab_numbers_past_hidden_and_displayed_tabs
 
 ### R-YDVED: Tab order and hiding
 

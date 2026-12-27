@@ -531,6 +531,7 @@ async fn guarded_delete_spares_a_hidden_tab_that_answers_again() {
         session_id: "s1".into(),
         created_ns: 1,
         role: crate::hosts::HostRole::Tab {
+            number: None,
             tab_id: "t1".into(),
             scoped: false,
         },
@@ -600,6 +601,7 @@ fn add_test_tab(entry: &SessionEntry, host: HostTerminal) {
         .lock()
         .unwrap()
         .push(super::super::host_tabs::HostTab {
+            number: None,
             tab_id: "t1".into(),
             created_ns: 1,
             scoped: false,
@@ -3640,6 +3642,7 @@ async fn delete_after_a_failed_readoption(
             session_id: id.clone(),
             created_ns: 1,
             role: crate::hosts::HostRole::Tab {
+                number: None,
                 tab_id: "t1".into(),
                 scoped: false,
             },
@@ -4159,6 +4162,7 @@ async fn readoption_tab_fixture(state: &StateDir) -> (Arc<Supervisor>, TestHost)
         session_id: "s1".into(),
         created_ns: 42,
         role: crate::hosts::HostRole::Tab {
+            number: std::num::NonZeroU32::new(7),
             tab_id: "t1".into(),
             scoped: true,
         },
@@ -4171,6 +4175,7 @@ async fn readoption_tab_fixture(state: &StateDir) -> (Arc<Supervisor>, TestHost)
     sup.store.insert_session(row, None).await.expect("row");
     let entry = Arc::new(entry_with(None, LastOutcome::Running));
     entry.session.host_tabs.lock().unwrap().push(HostTab {
+        number: std::num::NonZeroU32::new(7),
         tab_id: "t1".into(),
         created_ns: 42,
         scoped: true,
@@ -4274,8 +4279,8 @@ async fn readoption_recovers_a_tab_without_resetting_its_metadata_or_count() {
     end_discoverable(test_host);
 }
 
-/// Startup placeholders learn ordering and scope from the recovered tag;
-/// an ordinary runtime's failed retry must instead keep the metadata it
+/// Startup placeholders learn ordering, number and scope from the recovered tag.
+/// An ordinary runtime's failed retry must instead keep the metadata it
 /// already knew. A permanent refusal stops the latter's retries.
 #[farhelm_testtrace::test]
 async fn readoption_learns_a_tab_placeholders_tag_and_keeps_known_metadata_on_failure() {
@@ -4291,11 +4296,13 @@ async fn readoption_learns_a_tab_placeholders_tag_and_keeps_known_metadata_on_fa
         let mut tabs = entry.session.host_tabs.lock().unwrap();
         tabs[0].host = placeholder.clone();
         tabs[0].created_ns = u64::MAX;
+        tabs[0].number = None;
         tabs[0].scoped = false;
     }
     assert!(sup.readopt_tab_one("s1", "t1", &placeholder).await);
     let recovered = readoption_tab(&sup).await;
     assert_eq!((recovered.created_ns, recovered.scoped), (42, true));
+    assert_eq!(recovered.tab_info().number, Some(7));
     readoption_make_unstable(&recovered.host, &test_host).await;
     test_host.become_unreadable();
     assert!(!sup.readopt_tab_one("s1", "t1", &recovered.host).await);
@@ -4303,6 +4310,7 @@ async fn readoption_learns_a_tab_placeholders_tag_and_keeps_known_metadata_on_fa
     assert!(failed.host.is_placeholder());
     assert!(!failed.host.liveness().may_readopt());
     assert_eq!((failed.created_ns, failed.scoped), (42, true));
+    assert_eq!(failed.tab_info().number, Some(7));
     let connections = test_host.connections();
     let mut schedule = super::super::host_handover::ReadoptSchedule::default();
     assert_eq!(sup.readopt_pass(&mut schedule).await, None);
@@ -4383,6 +4391,7 @@ async fn readoption_of_a_gone_tab_leaves_its_record_for_the_reaps_close() {
         let mut tabs = entry.session.host_tabs.lock().unwrap();
         tabs[0].host = placeholder.clone();
         tabs[0].created_ns = u64::MAX;
+        tabs[0].number = None;
         tabs[0].scoped = false;
     }
     end_discoverable(test_host);
@@ -4642,6 +4651,7 @@ async fn readoption_keeps_a_new_runtime_that_became_unavailable_before_install()
             None,
         ),
         created_ns: u64::MAX,
+        number: None,
         scoped: false,
         ..adopted.clone()
     };
@@ -4731,6 +4741,7 @@ async fn no_tabs_delete_checks_the_host_at_a_main_placeholders_socket() {
         session_id: "s1".into(),
         created_ns: 1,
         role: crate::hosts::HostRole::Tab {
+            number: None,
             tab_id: "t1".into(),
             scoped: false,
         },
@@ -6238,6 +6249,7 @@ async fn closing_a_tab_whose_runtime_reads_gone_confirms_its_process_first() {
         session_id: "s1".to_string(),
         created_ns: 1,
         role: crate::hosts::HostRole::Tab {
+            number: None,
             tab_id: tab_id.to_string(),
             scoped: false,
         },
@@ -6274,6 +6286,7 @@ async fn closing_a_tab_whose_runtime_reads_gone_confirms_its_process_first() {
     .expect("write the tab's record");
     let entry = sup.sessions.lock().await.get("s1").cloned().expect("s1");
     entry.session.host_tabs.lock().unwrap().push(HostTab {
+        number: None,
         tab_id: tab_id.to_string(),
         created_ns: 1,
         scoped: false,
@@ -7905,6 +7918,7 @@ impl ClosingTab {
         let mut entry = entry_with(None, LastOutcome::Running);
         entry.info.id = id.clone();
         entry.session.host_tabs.lock().unwrap().push(HostTab {
+            number: None,
             tab_id: tab_id.clone(),
             created_ns: u64::MAX,
             scoped: false,
@@ -7945,6 +7959,7 @@ impl ClosingTab {
             session_id: self.id.clone(),
             created_ns: 42,
             role: crate::hosts::HostRole::Tab {
+                number: None,
                 tab_id: self.tab_id.clone(),
                 scoped,
             },
@@ -8060,6 +8075,7 @@ async fn closing_a_placeholder_refuses_agent_and_sibling_tags() {
     let f = ClosingTab::scopeless().await;
     let sibling = crate::hosts::HostTag {
         role: crate::hosts::HostRole::Tab {
+            number: None,
             tab_id: uuid::Uuid::new_v4().to_string(),
             scoped: false,
         },
@@ -8100,6 +8116,7 @@ async fn closing_a_placeholder_checks_the_directory_before_contact() {
 }
 
 /// The first Info authorizes the host, but does not pin its child.
+/// Its tag still gives the listed tab its number if Close fails.
 /// Withhold the next reply and leave an attachment in the map to catch
 /// a premature detach even though a placeholder accepts no new viewers.
 #[cfg(target_os = "linux")]
@@ -8107,7 +8124,12 @@ async fn closing_a_placeholder_checks_the_directory_before_contact() {
 async fn closing_a_placeholder_requires_a_pinned_child() {
     use crate::service::{grid_stream::HostAttach, terminals::AttachInput};
     let f = ClosingTab::scopeless().await;
-    let peer = start_test_host_at(&f.socket, f.tag(false).encode().unwrap(), false);
+    let mut tag = f.tag(false);
+    let crate::hosts::HostRole::Tab { number, .. } = &mut tag.role else {
+        unreachable!()
+    };
+    *number = std::num::NonZeroU32::new(9);
+    let peer = start_test_host_at(&f.socket, tag.encode().unwrap(), false);
     peer.answer_one_info();
     let key = AttachmentKey::new(&f.id, TerminalId::Tab(f.tab_id.clone()));
     let (input, _errors) = HostAttach::new(f.tab().host);
@@ -8128,7 +8150,9 @@ async fn closing_a_placeholder_requires_a_pinned_child() {
         },
     );
     assert!(runs(peer.child_pid()));
+    assert_eq!(f.tab().number, None);
     let refusal = f.close().await.unwrap_err();
+    assert_eq!(f.tab().tab_info().number, Some(9));
     assert!(
         refusal
             .message

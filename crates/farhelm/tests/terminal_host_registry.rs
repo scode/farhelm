@@ -104,6 +104,7 @@ async fn a_scan_of_real_hosts_finds_them_by_their_tags() {
         session_id: SESSION.into(),
         created_ns,
         role: HostRole::Tab {
+            number: None,
             tab_id: tab_id.into(),
             scoped: false,
         },
@@ -186,10 +187,12 @@ async fn a_scan_of_real_hosts_finds_them_by_their_tags() {
         tab_ids,
         [
             &HostRole::Tab {
+                number: None,
                 tab_id: "b".into(),
                 scoped: false
             },
             &HostRole::Tab {
+                number: None,
                 tab_id: "a".into(),
                 scoped: false
             },

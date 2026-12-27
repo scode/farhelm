@@ -22,6 +22,9 @@ terminal-core part; process cleanup in general is the process-cleanup part.
 - R-X21J5: Beyond R-J2AWW, no directory-identity tracking or symlink-change refusal is added for opening a tab.
 - R-W8CDF: Tabs survive client disconnects and supervisor restarts like the agent terminal, but not a host reboot;
   nothing recreates them automatically.
+- R-PEVNX: Each shell tab keeps its name, Terminal N, across supervisor restarts and other tabs' closes. A new tab takes
+  the number after the highest in use, starting again at 1 when none remain. Tabs with unreadable numbers and later
+  duplicates get unique fallback names that can change. A rename withdraws the close question (R-MSEN9).
 - R-1TMAS: A tab can be closed individually, which ends its shell and cleans up what it started within the limits of
   R-SQN98, including detached jobs within reach. The same cleanup applies when the shell exits. Close is the only
   per-tab operation in v1.
@@ -146,6 +149,22 @@ enforced_by:
 test:crates/farhelm/tests/e2e/tab_lifecycle_edges.rs::a_supervisor_restart_leaves_a_tabs_shell_and_scrollback_untouched,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_restarted_supervisor_keeps_a_host_tab_attachable_with_its_screen,
 test:crates/farhelm/tests/e2e/tab_lifecycle_edges.rs::a_stalled_tab_takes_the_stall_detach_alone_and_reattaches, review
+
+### R-PEVNX: Shell tab numbers
+
+Numbers in use include those of hidden tabs whose cleanup is still being retried. A tab opened by an older build has no
+stored number. After a supervisor restart, a tab's number is unknown until the supervisor can read it. A tab without a
+readable number takes its place in the list as its number, counting from 1 and skipping numbers other tabs show. Its
+name can therefore change.
+
+A tab opened while another's number is unknown can get the same number. The older tab then keeps it and the newer one
+shows another number until the older one goes (accepted). A number is free again once its tab is gone, so a new tab can
+take it while an earlier notice still names it (accepted).
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::tab_numbers_reserve_stored_numbers_before_filling_gaps,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_learns_a_tab_placeholders_tag_and_keeps_known_metadata_on_failure,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_restarted_supervisor_keeps_a_host_tab_attachable_with_its_screen,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_close_question_goes_when_its_tab_is_renamed, review
 
 ### R-1TMAS: Closing a tab
 

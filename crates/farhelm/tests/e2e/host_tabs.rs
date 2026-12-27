@@ -594,6 +594,9 @@ async fn an_exited_host_tab_is_reaped_on_its_hosts_exit() {
 /// them), and a host tab has no window marker to be rediscovered by: the
 /// restarted supervisor must find it by its record and tag, recover its
 /// terminal, and drive it, or every update would strand open tab shells.
+/// Closing Terminal 1 before restarting distinguishes recovery of
+/// Terminal 2's number from assigning one by list position. The next
+/// tab must still open as Terminal 3 (R-PEVNX).
 /// Spec: a host tab of a host agent's session that echoed a line is stopped
 /// in order with its supervisor (its host keeps running); the next
 /// supervisor on the same state directory lists the tab, holds a runtime for
@@ -608,7 +611,17 @@ async fn a_restarted_supervisor_keeps_a_host_tab_attachable_with_its_screen() {
     let home = farhelm_teststate::tempdir().expect("home");
     let (sup, client) = stack.supervisor(checkpointing_tab_seams(home.path())).await;
     let session = create(&client, stack.work.path()).await;
-    let tab = client.open_tab(&session.id).await.expect("open a tab");
+    let first = client.open_tab(&session.id).await.expect("open first tab");
+    let tab = client.open_tab(&session.id).await.expect("open second tab");
+    assert_eq!((first.number, tab.number), (Some(1), Some(2)));
+    client
+        .close_tab(&session.id, &first.id)
+        .await
+        .expect("close first tab");
+    assert_eq!(
+        listed_tabs(&client, &session.id).await,
+        vec![tab.id.clone()]
+    );
     let host = tab_host(&sup, &session.id, &tab.id).await;
     type_line(&host, "echo BEFORE-RESTART-$((1+1))").await;
     wait_for_screen(&host, "BEFORE-RESTART-2").await;
@@ -628,10 +641,13 @@ async fn a_restarted_supervisor_keeps_a_host_tab_attachable_with_its_screen() {
     );
 
     let (sup, client) = stack.supervisor(tab_seams(home.path())).await;
-    assert_eq!(
-        listed_tabs(&client, &session.id).await,
-        vec![tab.id.clone()]
-    );
+    let listed = client.list_sessions().await.expect("list after restart");
+    let row = listed
+        .sessions
+        .iter()
+        .find(|s| s.id == session.id)
+        .expect("session recovered");
+    assert_eq!(row.tabs, [tab.clone()], "the sole tab is still Terminal 2");
     let host = tab_host(&sup, &session.id, &tab.id).await;
     assert_eq!(host.socket(), socket, "the same host");
     wait_until_caught_up(&host).await;
@@ -651,6 +667,11 @@ async fn a_restarted_supervisor_keeps_a_host_tab_attachable_with_its_screen() {
     type_line(&host, "echo AFTER-RESTART-$((2+2))").await;
     wait_for_screen(&host, "AFTER-RESTART-4").await;
     drop(stream);
+    let next = client
+        .open_tab(&session.id)
+        .await
+        .expect("open after restart");
+    assert_eq!(next.number, Some(3));
     client.delete_session(&session.id).await.expect("delete");
     drop(host);
     retire(stack.state.path(), sup, client).await;
@@ -1364,6 +1385,7 @@ async fn close_spares_a_different_terminal_at_the_recorded_socket() {
         session_id: session.id.clone(),
         created_ns: farhelm_supervisor::hosts::tag::creation_stamp(),
         role: HostRole::Tab {
+            number: None,
             tab_id: "4c9a0197-62cd-451a-ba6a-cecd19dcdd26".into(),
             scoped: false,
         },

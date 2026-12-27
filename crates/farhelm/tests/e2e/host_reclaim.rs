@@ -467,6 +467,7 @@ async fn unrecorded_orphans_are_ended_and_a_stale_socket_removed_at_start() {
         state,
         &unknown_session(),
         HostRole::Tab {
+            number: None,
             tab_id: uuid::Uuid::new_v4().to_string(),
             scoped: false,
         },
@@ -476,6 +477,7 @@ async fn unrecorded_orphans_are_ended_and_a_stale_socket_removed_at_start() {
         state,
         &kept.id,
         HostRole::Tab {
+            number: None,
             tab_id: uuid::Uuid::new_v4().to_string(),
             scoped: false,
         },
@@ -558,6 +560,7 @@ async fn hosts_this_build_cannot_read_are_never_reclaimed() {
         state,
         &kept.id,
         HostRole::Tab {
+            number: None,
             tab_id: uuid::Uuid::new_v4().to_string(),
             scoped: false,
         },

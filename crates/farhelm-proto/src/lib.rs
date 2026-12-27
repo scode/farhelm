@@ -2490,10 +2490,9 @@ pub enum TerminalSelector {
 /// that the tab still exists. Keep decoding tolerant of the shell activity
 /// field in older rows (R-W8FW7).
 ///
-/// Deliberately minimal: R-1TMAS gives tabs no names and close is their
-/// only operation, so an id is the whole identity. Clients derive their
-/// positional labels ("Terminal 1", "Terminal 2") from list order, which
-/// the supervisor keeps stable (creation order) across rediscovery.
+/// The tab's number is for display only. Use [`tab_numbers`] on the
+/// creation-ordered list to name each tab, including ones whose numbers
+/// the supervisor couldn't read (R-PEVNX).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TabInfo {
     /// Supervisor-assigned opaque tab identity — MINTED per tab and kept
@@ -2505,6 +2504,47 @@ pub struct TabInfo {
     /// (`TerminalSelector::Tab`, `ControlMsg::CloseTab`) and never parse
     /// it.
     pub id: String,
+    /// The number kept by the terminal host (R-30NDZ). Older peers
+    /// and cached rows omit it. Accept zero as absent for display so
+    /// one bad number can't make the whole session list unreadable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
+}
+
+/// The numbers shown in the strip and used in notices, in list order
+/// (R-PEVNX). Pass all the listed tabs of one session. An unreadable
+/// tab can regain a number a newer tab has since claimed. The older
+/// tab gets it back, so don't use these numbers to identify a tab.
+pub fn tab_numbers(tabs: &[TabInfo]) -> Vec<u32> {
+    // Reserve even the last tab's number before naming the first
+    // unnumbered one. Zero marks the places still to fill.
+    let mut reserved = std::collections::HashSet::with_capacity(tabs.len());
+    let mut numbers: Vec<_> = tabs
+        .iter()
+        .map(|tab| {
+            tab.number
+                .filter(|&n| n != 0 && reserved.insert(n))
+                .unwrap_or(0)
+        })
+        .collect();
+
+    // Each missing number starts at its tab's one-based position.
+    // Everything from the previous search's start through the number
+    // it chose is taken, so we never need to scan that range again.
+    // Neither the index nor the search can reach u32::MAX in a list
+    // that fits in MAX_FRAME_LEN, even if a stored number is that high.
+    let mut next = 1;
+    for (index, number) in numbers.iter_mut().enumerate() {
+        if *number == 0 {
+            next = next.max(index as u32 + 1);
+            while reserved.contains(&next) {
+                next += 1;
+            }
+            *number = next;
+            next += 1;
+        }
+    }
+    numbers
 }
 
 /// Ceiling for one attachment-upload data frame's body (PLAN_M4.md item
@@ -5054,11 +5094,9 @@ pub enum ControlMsg {
     /// `TerminalSelector::Tab`. Carries the `TabInfo` alone rather than a
     /// whole refreshed `SessionInfo` because opening a tab changes
     /// nothing else about the session — which also means this reply
-    /// says nothing about ORDER: a client deriving positional labels
-    /// (or racing another client's opens) reads the creation-ordered
-    /// list from a refreshed `SessionInfo::tabs`, the one place ordering
-    /// is authoritative; this reply is only what the opener needs to
-    /// attach immediately.
+    /// says nothing about order. A client that needs the tab's place in
+    /// the strip, or the name of a tab without a stored number, reads
+    /// the creation-ordered list from a refreshed `SessionInfo::tabs`.
     TabOpened { req_id: u64, tab: TabInfo },
     /// Close a terminal tab: kill its shell and every process it left
     /// behind (R-1TMAS: close "kills that shell and its processes" —
@@ -6826,7 +6864,10 @@ mod tests {
         assert!(row.bulk_replace_refusal(None).is_some());
         row.terminal_missing = true;
         assert_eq!(row.bulk_replace_refusal(Some(DeleteGuard::NoTabs)), None);
-        row.tabs.push(TabInfo { id: "t".into() });
+        row.tabs.push(TabInfo {
+            id: "t".into(),
+            number: None,
+        });
         assert!(
             row.bulk_replace_refusal(Some(DeleteGuard::NoTabs))
                 .is_some()
@@ -6847,7 +6888,10 @@ mod tests {
             row.bulk_replace_refusal(Some(DeleteGuard::AgentEnded))
                 .is_some()
         );
-        row.tabs.push(TabInfo { id: "t".into() });
+        row.tabs.push(TabInfo {
+            id: "t".into(),
+            number: None,
+        });
         assert_eq!(
             row.bulk_replace_refusal(Some(DeleteGuard::AgentEnded)),
             None
@@ -6892,7 +6936,10 @@ mod tests {
         assert!(row.bulk_replace_refusal(Some(missing)).is_some());
         row.status = failed(2);
         assert!(row.bulk_replace_refusal(Some(shown)).is_some());
-        row.tabs.push(TabInfo { id: "tab".into() });
+        row.tabs.push(TabInfo {
+            id: "tab".into(),
+            number: None,
+        });
         let with_tabs = DeleteGuard::for_session(&row);
         assert_eq!(with_tabs.failed_run(), Some(FailedRun::Id([2; 16])));
         assert!(!with_tabs.refuse_if_tabs_open());
@@ -7031,7 +7078,10 @@ mod tests {
             .failed_run_refusal(&row)
             .is_some()
         );
-        row.tabs.push(TabInfo { id: "tab".into() });
+        row.tabs.push(TabInfo {
+            id: "tab".into(),
+            number: None,
+        });
         assert_eq!(DeleteGuard::for_session(&row), DeleteGuard::AgentEnded);
         assert!(
             row.bulk_replace_refusal(Some(drawn_while_running))
@@ -9830,9 +9880,8 @@ mod tests {
         assert_eq!(info.effective_work_started_at(), 42);
     }
 
-    /// A listing carries just the tab ids in creation order. Clients use
-    /// that order for labels. A round trip alone would miss an extra field
-    /// or a changed spelling on the wire.
+    /// The presence of a number on one tab must leave an older tab's
+    /// wire shape alone. A round trip wouldn't catch a changed spelling.
     #[farhelm_testtrace::test]
     fn session_info_tabs_json_shape_is_pinned() {
         let info = SessionInfo {
@@ -9861,9 +9910,11 @@ mod tests {
             tabs: vec![
                 TabInfo {
                     id: "t1".to_string(),
+                    number: None,
                 },
                 TabInfo {
                     id: "t2".to_string(),
+                    number: Some(4),
                 },
             ],
             github_repo: None,
@@ -9872,8 +9923,69 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&info).unwrap()["tabs"],
-            serde_json::json!([{"id": "t1"}, {"id": "t2"}])
+            serde_json::json!([{"id": "t1"}, {"id": "t2", "number": 4}])
         );
+    }
+
+    /// Older supervisors and caches supply just the id. An open reply
+    /// must preserve the same number as the next listing, since the helm
+    /// already shows the new tab before that listing arrives.
+    #[farhelm_testtrace::test]
+    fn tab_numbers_round_trip_in_lists_and_open_replies() {
+        let row: SessionInfo = serde_json::from_value(serde_json::json!({
+            "id": "s", "title": "demo", "cwd": "/work", "invocation": "agent",
+            "launch": SessionLaunch::plain_command("agent"),
+            "tabs": [{"id": "old"}, {"id": "zero", "number": 0}, {"id": "new", "number": 7}]
+        }))
+        .unwrap();
+        assert_eq!(row.tabs[0].number, None);
+        assert_eq!(row.tabs[1].number, Some(0));
+        assert_eq!(row.tabs[2].number, Some(7));
+        for msg in [
+            ControlMsg::TabOpened {
+                req_id: 1,
+                tab: row.tabs[2].clone(),
+            },
+            ControlMsg::SessionList {
+                req_id: 2,
+                sessions: vec![row],
+                truncated: false,
+                sealed: false,
+            },
+        ] {
+            assert_eq!(
+                crate::io::parse_control(&Frame::control(&msg)).unwrap(),
+                msg
+            );
+        }
+    }
+
+    /// A placeholder can't take a later tab's number. A duplicate gives
+    /// way to the first owner only as long as both tabs are present.
+    /// Old listings without any numbers still show the positional names.
+    #[farhelm_testtrace::test]
+    fn tab_numbers_reserve_stored_numbers_before_filling_gaps() {
+        let shown = |numbers: &[Option<u32>]| {
+            let tabs: Vec<_> = numbers
+                .iter()
+                .enumerate()
+                .map(|(i, &number)| TabInfo {
+                    id: i.to_string(),
+                    number,
+                })
+                .collect();
+            tab_numbers(&tabs)
+        };
+        assert_eq!(shown(&[None, None, None]), [1, 2, 3]);
+        assert_eq!(shown(&[Some(8), None]), [8, 2]);
+        assert_eq!(shown(&[Some(2), None]), [2, 3]);
+        assert_eq!(
+            shown(&[None, Some(0), Some(1), Some(2), Some(u32::MAX)]),
+            [3, 4, 1, 2, u32::MAX]
+        );
+        let duplicates = [Some(7), Some(7), Some(2)];
+        assert_eq!(shown(&duplicates), [7, 3, 2]);
+        assert_eq!(shown(&duplicates[1..]), [7, 2]);
     }
 
     /// Cached sessions keep their tabs across the removal of terminal kinds
@@ -9909,9 +10021,11 @@ mod tests {
             tabs: vec![
                 TabInfo {
                     id: "t1".to_string(),
+                    number: None,
                 },
                 TabInfo {
                     id: "t2".to_string(),
+                    number: None,
                 },
             ],
             github_repo: None,
@@ -10123,15 +10237,9 @@ mod tests {
         );
     }
 
-    /// The decode-direction counterpart to `session_info_tabs_json_shape_is_pinned`
-    /// (which only pins the encode side): a `SessionList` frame carrying
-    /// multiple tabs must decode through the REAL `parse_control` path
-    /// with both tab IDENTITY and ORDER intact — order matters because
-    /// `TabInfo`'s own doc comment promises clients derive their
-    /// positional labels ("Terminal 1", "Terminal 2", ...) from list
-    /// order, so a decoder that silently reordered (a `HashSet`-backed
-    /// field, say) would relabel every tab without any field actually
-    /// being wrong.
+    /// A listing from an older peer keeps its tab ids in creation order
+    /// through the real decoder. The strip lists the tabs in that order,
+    /// and a tab without a stored number takes its name from its place.
     #[farhelm_testtrace::test]
     fn session_list_tabs_decode_in_order_through_parse_control() {
         let frame = Frame {
@@ -10165,12 +10273,15 @@ mod tests {
             vec![
                 TabInfo {
                     id: "t1".to_string(),
+                    number: None,
                 },
                 TabInfo {
                     id: "t2".to_string(),
+                    number: None,
                 },
                 TabInfo {
                     id: "t3".to_string(),
+                    number: None,
                 },
             ],
             "tab identity and creation order must both survive the wire"
@@ -11148,6 +11259,7 @@ mod tests {
                     req_id: 20,
                     tab: TabInfo {
                         id: "t1".to_string(),
+                        number: None,
                     },
                 },
                 serde_json::json!({
@@ -11198,6 +11310,7 @@ mod tests {
                 req_id: 1,
                 tab: TabInfo {
                     id: "t1".to_string(),
+                    number: None,
                 },
             },
             ControlMsg::CloseTab {

@@ -142,7 +142,8 @@ the test in R-8E0C9.
   is gone, a session's or group's sidebar menu or a host's menu would show different items or shift them within it, the
   actions a marked-session menu offers change, fewer than two marked sessions remain shown for a marked menu opened by
   right press or Shift+F10, the attention list above a sidebar menu changes (R-M37S7), an anchored question's anchor
-  goes, or the connection to the helm resets (Settings unsaved-changes and configuration import exceptions in detail).
+  goes, the tab a close question names is renamed, or the connection to the helm resets (Settings unsaved-changes and
+  configuration import exceptions in detail).
 
 **Things changing underneath**
 
@@ -811,10 +812,12 @@ The marked-session menu closes when the actions it offers change or, when a righ
 fewer than two marked sessions are shown. Otherwise, a change only in the text under an item or in the marked count
 leaves it open. A change in the attention list closes the sidebar's menus below it (R-M37S7).
 
-Two more things close a question the user has not answered. An anchored question closes when its anchor (the control it
-hangs from) goes, even while its subject is still there: a tab close question asked under the all-tabs button closes
+Three more things close a question the user has not answered. An anchored question closes when its anchor (the control
+it hangs from) goes, even while its subject is still there: a tab close question asked under the all-tabs button closes
 when that button hides. And a reset of the connection to the helm closes every dialog and question, a centered one
-waiting on its answer's request included, since everything open starts over on a reset (R-KD04V).
+waiting on its answer's request included, since everything open starts over on a reset (R-KD04V). A terminal tab's close
+question also closes when the tab's shown name changes, so the name it asked about never comes to mean another tab
+(R-MSEN9).
 
 The Settings exceptions: choosing **Save** for a Settings form (a custom agent's, a recipe's or a credential's) in an
 unsaved-changes question (Settings' question on closing, or the recipe editor's on leaving) takes that form's own
@@ -831,6 +834,7 @@ enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_closes_
 test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::the_marked_menu_closes_when_its_offers_change,
 test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::a_changed_description_leaves_the_marked_menu_open,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_close_question_goes_when_its_tab_does_wherever_it_hangs,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_close_question_goes_when_its_tab_is_renamed,
 test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::the_leave_questions_save_takes_an_unanswered_delete_question_away,
 test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::keep_editing_keeps_an_unanswered_delete_question,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_close_save_takes_an_unanswered_credential_delete_question_away,

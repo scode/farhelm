@@ -8131,6 +8131,7 @@ mod tests {
                     req_id,
                     tab: farhelm_proto::TabInfo {
                         id: "t1".to_string(),
+                        number: None,
                     },
                 })
                 .await
