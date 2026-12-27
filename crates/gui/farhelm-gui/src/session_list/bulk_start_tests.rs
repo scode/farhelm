@@ -621,6 +621,70 @@ fn with_confirmations_skipped_each_request_carries_the_drawn_rows_consent(cx: &m
     assert_eq!(field(&last[0], "refuse_if_tabs_open"), json!(true));
 }
 
+/// A missing conversation can withdraw Resume. Restoring the file alone leaves
+/// the offer at NotCaptured (codex_identity's missing transcript check). Only a
+/// new press can replace the session, under that press's ordinary Skip rules.
+fn retry_after_withdrawal(cx: &mut TestAppContext, skip: bool) {
+    let (mut fake, list, cx) = open_list(cx, snapshot(&[(ended("a"), 0)], skip));
+    requests(&mut fake);
+    mark(cx, &["session-row-a"]);
+    press(cx);
+    let first = settle_queries(&mut fake);
+    assert_eq!(paths(&first), ["/api/sessions/a/restart"]);
+    assert_eq!(field(&first[0], "bulk"), json!(true));
+    fake.reply(
+        first[0].id,
+        409,
+        Some(json!("conversation missing or inconsistent")),
+    );
+    test_support::settle(cx);
+    assert!(!stored(&list, "a", cx));
+    assert!(
+        label_of(cx, "session-outcome-a")
+            .unwrap()
+            .contains("conversation missing")
+    );
+    push(&mut fake, &["a"], &[(unresumable("a"), 0)], cx);
+    assert!(
+        settle_queries(&mut fake).is_empty(),
+        "no automatic fallback"
+    );
+
+    mark(cx, &["session-row-a"]);
+    press(cx);
+    if !skip {
+        assert_asks(cx, "Replace 1 session?");
+        assert_eq!(listed(cx), ["a"]);
+        assert!(consequence(cx, "a").contains("You lose the old session and its output."));
+        assert!(settle_queries(&mut fake).is_empty());
+        test_support::click(cx, "prompt-cancel");
+        test_support::settle(cx);
+        assert!(stored(&list, "a", cx));
+        assert!(settle_queries(&mut fake).is_empty());
+        press(cx);
+        assert_asks(cx, "Replace 1 session?");
+        confirm(cx);
+    }
+    let sent = settle_queries(&mut fake);
+    assert_eq!(paths(&sent), ["/api/sessions/a/replace"]);
+    assert_eq!(field(&sent[0], "bulk"), json!(true));
+    assert_eq!(field(&sent[0], "only_if_nothing_alive"), json!(true));
+}
+
+/// Repeating the same gesture can now cost the session. Ask, let Cancel
+/// keep the mark and require confirmation again on the next press.
+#[gpui::test]
+fn retry_after_a_refused_restart_asks_before_replacing(cx: &mut TestAppContext) {
+    retry_after_withdrawal(cx, false);
+}
+
+/// A previous refusal adds no special exception to Skip. A tabless ended
+/// session without a draft can still be replaced on the user's next click.
+#[gpui::test]
+fn retry_after_a_refused_restart_respects_skip(cx: &mut TestAppContext) {
+    retry_after_withdrawal(cx, true);
+}
+
 /// With Skip on, one lost status on a Replace must hold the entire press for one answer.
 /// Confirm still sends the batch marker and the guard against tabs opened since the warning.
 #[gpui::test]

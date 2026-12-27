@@ -92,11 +92,11 @@ sessions-lifecycle, and the main pane in session-view.
 - R-CH7N8: Restart/Replace gives each resumable session its ordinary Restart and otherwise uses ordinary Replace where
   available (R-2RVX3). Its hover help says "Restart when possible, Replace when not" and explains that Restart can stop
   background jobs even when the agent is idle or has exited. Separate terminal tabs survive Restart. Identify each
-  replacement in the batch question (R-4B1FS).
+  replacement in the batch question (R-4B1FS). Each press uses the current Resume offer, even after a refusal.
 - R-4B1FS: Before any work, Restart/Replace asks once if it would replace any session. Skip session confirmations waives
   the question unless a replacement would close an open terminal tab, its status is permanently lost or an unsent draft
   would be lost. Keep the exclusions in R-HEN3Y. Each request carries the same consent as an unasked click (Restart) or
-  the displayed row's Delete guard (Replace).
+  the displayed row's Delete guard (Replace). The same question and Skip rules apply on a retry.
 - R-HEN3Y: Restart/Replace leaves out a row whose Replace would end an agent that may still be running, with a line
   pointing to its own Replace, unless session confirmations are skipped (and even then a row whose status is permanently
   lost or whose unsent draft would be lost asks first, R-4B1FS); an open terminal tab does not leave a row out, but
@@ -625,11 +625,14 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::restart_replac
 
 ### R-CH7N8: Restart when possible, Replace when not
 
-A session that can resume is never started over. Identify each session that starts fresh in the question (R-4B1FS). The
-marked bar and menu give Restart's warning about background jobs (R-ZHVGQ) and distinguish the two actions. Both can
-stop background jobs (R-A4QZ1, R-6EZDQ). Restart leaves separate terminal tabs running. Replace closes them (R-CBH9A).
+A session that can resume is never started over. A later press uses the current Resume offer, including after a refused
+Restart. Identify each session that starts fresh in the question (R-4B1FS). The marked bar and menu give Restart's
+warning about background jobs (R-ZHVGQ) and distinguish the two actions. Both can stop background jobs (R-A4QZ1,
+R-6EZDQ). Restart leaves separate terminal tabs running. Replace closes them (R-CBH9A).
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::retry_after_a_refused_restart_asks_before_replacing,
+test:crates/farhelm/tests/e2e/codex_identity.rs::nested_native_codex_reports_cannot_replace_the_foreground_conversation,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::restart_replace_is_offered_only_while_every_marked_session_has_ended,
 test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::a_right_press_on_a_marked_row_opens_the_marked_menu_with_lifecycle_actions,
@@ -645,15 +648,18 @@ confirmations waives this question only if no replacement shows open terminal ta
 replacement would strand a retained draft (R-CR7XB). Identify the drafts at risk in that same question. Apply the
 exclusions in R-HEN3Y first.
 
-The question lists every session it would act on. A session whose listed failed run is no longer the one shown, whose
-agent runs again, or that can no longer be started from here leaves it with a line on its row. Cancel sends nothing and
-keeps the marks.
+The question lists every session it would act on. Apply the same confirmation and Skip rules on each new press,
+including a replacement after a refused Restart loses Resume. A session whose listed failed run is no longer the one
+shown, whose agent runs again, or that can no longer be started from here leaves it with a line on its row. Cancel sends
+nothing and keeps the marks.
 
 A session waiting for its turn after the press or the answer is not sent either if its row then shows another run or a
 different action (R-T6SEX), it would lose an unsent draft the user wasn't warned about, or it is no longer one
 Restart/Replace is offered for (R-3V5KZ).
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::retry_after_a_refused_restart_asks_before_replacing,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::retry_after_a_refused_restart_respects_skip,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_draft_on_a_replace_makes_the_whole_press_ask,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::one_question_covers_a_press_that_would_close_tabs,

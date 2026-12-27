@@ -733,6 +733,7 @@ an I/O read failure refuses that Restart with a retry message and preserves Resu
 differently (R-8DKG3).
 
 enforced_by:
+test:crates/farhelm/tests/e2e/codex_identity.rs::nested_native_codex_reports_cannot_replace_the_foreground_conversation,
 test:crates/farhelm-supervisor/src/service/core.rs::grok_prepublication_binding_reconciles_and_file_loss_withdraws_resume,
 review
 

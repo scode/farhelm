@@ -72,20 +72,6 @@
   throughout.
 - Execution: planned in `plans/queue/preserve-answer.md`
 
-## repeated-restart-replace-deletes-refused-session.md
-
-- Outcome: `fix spec+code`
-- Assessment: Code inspection confirms the reported behavior. A missing conversation file can withdraw Resume. Restoring
-  the file alone does not restore that offer. A second bulk action can therefore replace a previously refused session.
-  No live reproduction during triage.
-- Decision: On 2026-12-26, “When should Farhelm ask before stopping, deleting or starting over?” settled 5 items. The
-  maintainer chose “Ask about work at risk — Explain conversation loss in Replace with. Ask once for any batch
-  replacements, interrupted deletions, or stopping busy agents and live shells, including Stop and suspend. Medium
-  change.” Apply the same replacement question on a retry. Update R-4B1FS, R-CH7N8.
-- Completion criteria: When a previously refused restart now falls back to replacement, name it in the batch question
-  before proceeding. Respect Skip session confirmations. No automatic retry or extra exclusion policy.
-- Execution: planned in `plans/queue/confirm-retry-replace.md`
-
 ## interrupted-sessions-deleted-without-question.md
 
 - Outcome: `fix spec+code`

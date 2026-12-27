@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-26 (R-4B1FS, R-CH7N8) A missing conversation can cost a session its Resume offer even after the file returns.
+  The maintainer chose to apply the ordinary replacement question and Skip rules to the next press. The first refusal
+  gives no permission to start over. See `repeated-restart-replace-deletes-refused-session.md` in #6855.
+
 - 2026-12-26 (R-MSEN9, R-FHFW5, R-A24HN) The maintainer confirmed that Delete and Replace may remove the session's
   temporary prompt copies without a separate warning or recovery offer. Keeping checkout files does not preserve those
   copies. Source: triage outcome `delete-question-omits-attached-files.md`.

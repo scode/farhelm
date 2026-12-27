@@ -37,10 +37,6 @@ consequences.
   session or several, that was opened while a sandbox was reconnecting still says Farhelm can't reach it once it is
   back. Confirming destroys the whole sandbox, though the marked session alone could now be deleted.
 
-- [`repeated-restart-replace-deletes-refused-session.md`](repeated-restart-replace-deletes-refused-session.md) — If
-  Restart/Replace can't find a session's saved conversation, it refuses and says to refresh. Pressing it again deletes
-  that session and starts an empty one, without asking and with no hint that the button now does something else.
-
 - [`interrupted-sessions-deleted-without-question.md`](interrupted-sessions-deleted-without-question.md) — After a host
   reboot, Delete in a session's row menu, or on any number of marked interrupted sessions, removes them on one click
   with no question and no undo, although Restart could have resumed them. The open session's Delete asks.

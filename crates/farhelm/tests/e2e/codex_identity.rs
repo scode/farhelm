@@ -708,7 +708,8 @@ async fn a_shell_child_can_report_first_until_its_codex_parent_reports() {
 /// Once B is bound, even another valid foreground report must not silently
 /// rebind its exact file to a different persistent thread. A Restart that
 /// finds such a file refuses and withdraws the offer (R-816JY), until a new
-/// report proves B again.
+/// report proves B again. Restoring a missing file alone must leave the
+/// offer withdrawn, which changes what a later Restart/Replace press does.
 #[farhelm_testtrace::test]
 async fn nested_native_codex_reports_cannot_replace_the_foreground_conversation() {
     let fixture = crate::structured_launches::fake_harness();
@@ -1706,6 +1707,14 @@ async fn nested_native_codex_reports_cannot_replace_the_foreground_conversation(
         "only Restart finding a missing file records the withdrawal"
     );
     std::fs::write(&path, intact).unwrap();
+    // Mirror the next listing before another hook can re-establish Resume. This
+    // is the offer the marked bar gets even after the user restores the file.
+    h.sup.reconcile_for_test().await;
+    assert_eq!(
+        listed(&h.client, &session.id).await.restart_offer,
+        farhelm_proto::RestartOffer::NotCaptured,
+        "restoring the transcript alone cannot reinstate Resume"
+    );
     send_and_wait(
         &h.client,
         channel,
