@@ -13,7 +13,7 @@ Priority: direct-agent-codex expedited f9e85cb0b703d79c
 - [pending] `confirm-stop-work.md` — Ask before stopping busy agents or live shells. (after `confirm-interrupted.md`)
 - [in-flight c40942] `sandbox-reconnect.md` — Recheck deletion after a sandbox reconnects. (after `confirm-interrupted.md`)
 - [pending] `permanent-refusals-and-missing-hosts.md` — Explain lasting terminal and chat refusals and point to Delete when a sandbox or container is gone. (after `terminal-lost-input-warnings.md`)
-- [complete] `uncertain-launch-and-restart-notices.md` — Warn when Restart may have succeeded or an unconfirmed environment launch also fails cleanup. (after `late-action-bell-notifications.md`)
+- [landing 38c01c] `uncertain-launch-and-restart-notices.md` — Warn when Restart may have succeeded or an unconfirmed environment launch also fails cleanup. (after `late-action-bell-notifications.md`)
 - [complete] `chat-cancel-file-checks.md` — Cancel pending file checks when leaving chat without interrupting downloads or copies.
 - [complete] `switcher-highlight-stability.md` — Keep Enter from switching targets after a session disappears or an exact template match arrives.
 - [complete] `trash-delete-confirmation-wording.md` — Explain which folders Checkout Trash can delete in both Delete all confirmations.
