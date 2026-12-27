@@ -48,8 +48,9 @@
 //!
 //! ## What crosses the socket
 //!
-//! Binary frames are the attachment's grid stream (`farhelm_proto::grid`),
-//! one grid message per frame in each direction, relayed without being read.
+//! Binary frames carry the attachment's grid or direct-agent stream,
+//! one message per frame in each direction. The attention hook reads
+//! just enough of each forwarded input to recognize user activity.
 //! Text frames are the control channel, typed once for both ends in
 //! `farhelm_proto::terminal_socket`: resize and the heartbeat's ping from the
 //! client, and from this side the pong, the marker that separates the
@@ -57,16 +58,16 @@
 //!
 //! ## Bounds and flow control
 //!
-//! The helm reads no grid message; what it enforces is per frame and per
-//! queue:
+//! Both streams use the same frame and queue limits.
 //!
 //! - Outbound frames can be up to `GRID_MAX_MESSAGE` (1 MiB), and the
 //!   per-terminal queue holds up to 4,096 of them, bounded by its 16 MiB of
 //!   bytes (the supervisor client's `GRID_EVENT_QUEUE` and
 //!   `TERM_QUEUE_BYTES`).
-//! - Each inbound binary message is one grid input message and goes up as
+//! - Each inbound binary message goes up as
 //!   one data frame (`SupervisorClient::send_grid_input`); one over
-//!   `GRID_MAX_INPUT_MESSAGE` ends the attachment.
+//!   `GRID_MAX_INPUT_MESSAGE` ends the attachment with `input_failed`
+//!   for a grid and `other` for a directly integrated agent.
 //! - The client sends no pause or resume, so the helm pauses and resumes the
 //!   supervisor from its own queue's fill (the supervisor client's
 //!   `GRID_PAUSE_BYTES`, which also works out how slow a client that still
@@ -267,10 +268,8 @@ fn resolve_attach_request(q: &TermQuery) -> anyhow::Result<(TerminalSelector, &s
 ///
 /// That uniformity is also what gives the terminal socket its half of
 /// the session-view part's host-unreachable story (`CONTRACT/session-view.md`) for free: the refusal text names the
-/// host's actual state, and it arrives as the same
-/// `{"type":"detached","reason":...}` notice a takeover would, so the old
-/// browser client needed no new message shape to render it. The desktop
-/// client treats it as transport trouble (code `other`) and retries.
+/// host's actual state. Leave an unreachable host's `other` unmarked. Only an explicit
+/// supervisor refusal can set the tab marker here (R-2VD3M, R-NVPBC).
 ///
 /// The client is returned alongside the attachment because `serve_term`
 /// must keep talking to the SAME connection for the socket's whole life —
@@ -332,8 +331,9 @@ fn refused_as_missing_tab(error: &anyhow::Error, q: &TermQuery) -> bool {
             .is_some_and(|supervised| supervised.kind() == ErrorKind::NotFound)
 }
 
-/// A detach after attach uses the supervisor stream's existing code and reason. Only the initial attach path can
-/// report a supervisor marking the requested shell tab unavailable.
+/// Preserve the code and reason whether the supervisor ended the stream or
+/// the helm rejected input locally. Only the initial attach can mark a
+/// shell tab unavailable.
 fn detached_notice(detach: &crate::client::Detach) -> TerminalServerMessage {
     TerminalServerMessage::Detached {
         reason: detach.reason.clone(),
@@ -496,12 +496,10 @@ const TEST_PANIC_TEXT_MESSAGE: &str = r#"{"type":"panic"}"#;
 /// which reads an input message's kind after forwarding it, to tell the
 /// user's input from the app's focus reports and pointer motion.
 ///
-/// The socket always outlives its attachment by exactly one message: when
-/// the supervisor ends the attachment (takeover, dead terminal), the
-/// detach notice goes out *before* the close, because a bare close renders
-/// as a generic "connection closed" while R-PSX9S has the helm forward the
-/// detach code in its notice, and the app decides from that code whether
-/// to reattach (R-NVPBC). `detach` runs on every exit path, including an
+/// Try to send the detach notice before closing the socket. A bare close
+/// would lose the code (R-PSX9S) the app uses both to decide whether to
+/// reattach (R-NVPBC) and to warn of lost input (R-48MNQ).
+/// `detach` runs on every exit path, including an
 /// inbound task panic, so the supervisor never keeps an attachment alive for
 /// a client that is gone.
 ///
@@ -1478,10 +1476,24 @@ mod tests {
     /// Drive a scripted supervisor peer through an attach, returning the
     /// reader/writer halves positioned right after the `Attached` reply.
     ///
-    /// Every WebSocket test below needs the same preamble — handshake,
-    /// answer one `Attach` — and none of them is about that preamble.
+    /// Most relay tests use a grid. Tests of the shared input path
+    /// call `accept_stream` directly to cover both kinds.
     async fn scripted_supervisor_attach(
         peer_side: tokio::io::DuplexStream,
+    ) -> (
+        FrameReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>,
+        FrameWriter<tokio::io::WriteHalf<tokio::io::DuplexStream>>,
+        u32,
+    ) {
+        accept_stream(peer_side, farhelm_proto::StreamKind::Grid).await
+    }
+
+    /// Check the attachment's stream at admission. A direct-agent test
+    /// accidentally attached to the default grid would test the wrong
+    /// policy even with exactly the same bytes on the socket.
+    async fn accept_stream(
+        peer_side: tokio::io::DuplexStream,
+        expected: farhelm_proto::StreamKind,
     ) -> (
         FrameReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>,
         FrameWriter<tokio::io::WriteHalf<tokio::io::DuplexStream>>,
@@ -1496,16 +1508,20 @@ mod tests {
         let request =
             farhelm_proto::io::parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
         let ControlMsg::Attach {
-            req_id, channel, ..
+            req_id,
+            channel,
+            stream,
+            ..
         } = request
         else {
             panic!("expected an Attach, got {request:?}");
         };
+        assert_eq!(stream, expected);
         writer
             .write_control(&ControlMsg::Attached {
                 req_id,
                 channel,
-                stream: farhelm_proto::StreamKind::Grid,
+                stream,
             })
             .await
             .unwrap();
@@ -1740,29 +1756,88 @@ mod tests {
         }
     }
 
-    /// A grid input message over the input bound ends the attachment, as
-    /// the supervisor would, and nothing the client sends after it is
-    /// forwarded.
-    ///
-    /// Why: the helm cannot cut a grid message into frames, and forwarding a
-    /// client message whole can exceed what the connection's writer can
-    /// encode, which would end every attachment sharing the connection;
-    /// dropping it and carrying on would deliver later input without what
-    /// came before it. Spec: a binary message of 64 KiB + 1
-    /// and then a small one in the same send buffer. The client gets a `detached`
-    /// notice with code `other` whose reason begins "terminal input failed",
-    /// then the close; the supervisor receives a `Detach` for the channel and
-    /// no data frame.
+    /// A supervisor can lose confirmation of a write even for a short
+    /// message. A shell tab must get its reason and code intact, since
+    /// the code determines whether an input warning survives reconnect.
+    /// Identical text on an ordinary detach must leave it ordinary.
+    #[farhelm_testtrace::test]
+    async fn the_relay_preserves_the_supervisors_input_failure_code_and_reason() {
+        use farhelm_proto::DetachCode;
+
+        for (code, spelling) in [
+            (DetachCode::InputFailed, "input_failed"),
+            (DetachCode::Other, "other"),
+        ] {
+            let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
+            let peer = tokio::spawn(scripted_supervisor_attach(peer_side));
+            let mut harness = rest_harness::spliced_helm(client_side).await;
+            let addr = harness.serve().await;
+            let (mut ws, peer) = tokio::join!(
+                connect_session(&harness, addr, "/api/sessions/sess-1/term?tab=tab-1"),
+                peer
+            );
+            let (_reader, mut writer, channel) = peer.unwrap();
+            // Prove this shell is live. Its initial attach can also send
+            // an ordinary detach, with a different meaning for the tab.
+            writer
+                .write_control(&ControlMsg::ReplayComplete { channel })
+                .await
+                .unwrap();
+            let (opcode, marker) = tokio::time::timeout(Duration::from_secs(5), ws.recv())
+                .await
+                .expect("no replay-complete marker arrived")
+                .expect("socket closed before the marker");
+            assert_eq!(opcode, 1);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&marker).unwrap(),
+                serde_json::json!({"type": "replay_complete"})
+            );
+            let reason = "The terminal did not confirm the write.";
+            writer
+                .write_control(&ControlMsg::Detached {
+                    channel,
+                    reason: reason.into(),
+                    code,
+                })
+                .await
+                .unwrap();
+            let (opcode, payload) = tokio::time::timeout(Duration::from_secs(5), ws.recv())
+                .await
+                .expect("no detach notice arrived")
+                .expect("socket closed before the detach notice");
+            assert_eq!(opcode, 1);
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&payload).unwrap(),
+                serde_json::json!({"type": "detached", "reason": reason, "code": spelling})
+            );
+        }
+    }
+
+    /// A grid input refused here needs the same warning as one refused
+    /// by the supervisor. Sending the next message could turn the user's
+    /// command into a different one.
     #[farhelm_testtrace::test]
     async fn an_oversized_grid_input_message_ends_the_attachment() {
+        check_oversized_input(farhelm_proto::StreamKind::Grid, "input_failed").await;
+    }
+
+    /// Chat shares the frame bound but has its own prompt recovery.
+    /// Rejecting a chat message must never imply missing terminal input.
+    #[farhelm_testtrace::test]
+    async fn an_oversized_direct_agent_message_keeps_the_ordinary_detach_code() {
+        check_oversized_input(farhelm_proto::StreamKind::DirectAgent, "other").await;
+    }
+
+    /// Queue a small message behind a 64 KiB + 1 message without waiting
+    /// for the refusal. Neither may reach the supervisor. The client gets
+    /// a typed detach notice before the close.
+    async fn check_oversized_input(stream: farhelm_proto::StreamKind, expected_code: &str) {
         let (client_side, peer_side) = tokio::io::duplex(1024 * 1024);
-        let peer = tokio::spawn(scripted_supervisor_attach(peer_side));
+        let peer = tokio::spawn(accept_stream(peer_side, stream));
         let mut harness = rest_harness::spliced_helm(client_side).await;
         let addr = harness.serve().await;
-        let (mut ws, peer) = tokio::join!(
-            connect_session(&harness, addr, "/api/sessions/sess-1/term"),
-            peer
-        );
+        let path = format!("/api/sessions/sess-1/term?stream={}", stream.word());
+        let (mut ws, peer) = tokio::join!(connect_session(&harness, addr, &path), peer);
         let (mut reader, _writer, channel) = peer.unwrap();
 
         // Queue the small frame immediately after the oversized one,
@@ -1778,12 +1853,14 @@ mod tests {
         assert_eq!(opcode, 1, "the detach notice is a text frame");
         let notice: serde_json::Value = serde_json::from_slice(&payload).unwrap();
         assert_eq!(notice["type"], "detached", "{notice}");
-        assert_eq!(notice["code"], "other", "{notice}");
+        assert_eq!(notice["code"], expected_code, "{notice}");
+        assert!(notice.get("tab_unavailable").is_none(), "{notice}");
+        let expected = match stream {
+            farhelm_proto::StreamKind::Grid => "terminal input was too large",
+            farhelm_proto::StreamKind::DirectAgent => "message was too large",
+        };
         assert!(
-            notice["reason"]
-                .as_str()
-                .unwrap()
-                .starts_with("terminal input failed"),
+            notice["reason"].as_str().unwrap().starts_with(expected),
             "{notice}"
         );
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -1796,24 +1873,20 @@ mod tests {
         .await
         .expect("the socket must close after the notice");
 
-        let before = read_until(&mut reader, "the Detach", |frame| {
-            is_control(frame, &ControlMsg::Detach { channel })
-        })
-        .await;
-        assert!(
-            before.is_empty(),
-            "nothing may reach the supervisor before the Detach: {before:?}"
-        );
-        // The socket has closed, so `serve_term` has sent everything it ever
-        // will; what is left to read is at most its own second `Detach`.
-        while let Ok(frame) =
-            tokio::time::timeout(Duration::from_millis(200), reader.read_frame()).await
-        {
-            let frame = frame.unwrap().expect("connection closed");
-            assert_eq!(
+        // Both the refusal and the handler's teardown release the channel.
+        // Teardown waits for the inbound task, so any input it forwarded
+        // would precede at least the second Detach on the writer FIFO.
+        for _ in 0..2 {
+            let frame = tokio::time::timeout(Duration::from_secs(5), reader.read_frame())
+                .await
+                .expect("the supervisor never received both detaches")
+                .unwrap()
+                .expect("connection closed");
+            assert!(
+                is_control(&frame, &ControlMsg::Detach { channel }),
+                "only detach may reach the supervisor, got {:?} on {}",
                 frame.kind,
-                farhelm_proto::FrameKind::Control,
-                "no input may be forwarded after the oversized message: {frame:?}"
+                frame.channel
             );
         }
     }

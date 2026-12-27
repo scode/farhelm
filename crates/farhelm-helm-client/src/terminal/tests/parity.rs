@@ -3,7 +3,7 @@
 //! GUI tests drive a `FakeTerminal` in place of a real stream, because GPUI's deterministic test executor panics on
 //! anything that waits on tokio. The fake therefore restates the real stream's rules rather than running them: its
 //! states, when it shows a reconnect wait and an attempt, at what size each attach asks, and which requests each state
-//! ignores. Only `detach_stops`, the ladder's numbers and the codec's encoding are shared code. A rule changed in
+//! ignores. They share the detach policy, reconnect causes, ladder numbers and codec's encoding. A rule changed in
 //! `terminal.rs` and not in the fake would leave every GUI test built on the fake passing against the old rule, so this
 //! test plays one script against both and requires them to agree, step by step, on what the GUI was shown and on what
 //! reached the helm.
@@ -159,6 +159,7 @@ fn script() -> Vec<Step> {
     for code in [
         Some(DetachCode::Replaced),
         Some(DetachCode::TakenOver),
+        Some(DetachCode::InputFailed),
         Some(DetachCode::Other),
         None,
         Some(DetachCode::TabClosed),

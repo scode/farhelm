@@ -679,8 +679,7 @@ pub enum TermEvent {
     /// backed up, the marker waits behind the very data it describes —
     /// that wait is the feature, not a cost of reusing the queue.
     ReplayComplete,
-    /// The attachment ended: taken over by another client, or the
-    /// session's terminal went away.
+    /// The attachment ended. Preserve both fields for the relay (R-PSX9S).
     Detached(Detach),
 }
 
@@ -695,12 +694,9 @@ impl TermEvent {
     }
 }
 
-/// Why one attachment ended: the supervisor's user-legible `reason`, and the
+/// A display `reason` from the supervisor or helm and the
 /// [`DetachCode`](farhelm_proto::DetachCode) a consumer may act on.
-///
-/// The helm decides nothing from `reason`'s text; it relays both to the
-/// client, which acts on the code (the desktop app holds a stall until the
-/// user reconnects and hides a closed tab) and shows the text.
+/// Keep the code intact for the viewer (R-NVPBC, R-48MNQ).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Detach {
     pub reason: String,
@@ -737,6 +733,9 @@ impl std::fmt::Display for Detach {
 /// client that has stopped reading. A watch never blocks and never needs
 /// capacity.
 struct TerminalHandle {
+    /// Both streams share an input limit. Only a grid refusal should
+    /// leave the user checking a terminal for missing input.
+    stream_kind: StreamKind,
     events: mpsc::Sender<TermEvent>,
     detach: watch::Sender<Option<Detach>>,
     /// The queue's byte and frame bounds, shared with the [`TermStream`].
@@ -4325,6 +4324,7 @@ impl SupervisorClient {
         self.terminals.lock().await.insert(
             channel,
             TerminalHandle {
+                stream_kind,
                 events: events_tx,
                 detach: detach_tx,
                 gauge,
@@ -4380,8 +4380,8 @@ impl SupervisorClient {
         }
     }
 
-    /// Give up an attachment. Safe to call on a channel already torn down
-    /// by a takeover, so every exit path can call it unconditionally.
+    /// Every exit path can give up its attachment, even when a takeover
+    /// or input failure already removed the channel.
     ///
     /// The local sender is removed from `terminals` before the message
     /// goes out, which discards output still in flight instead of
@@ -4395,14 +4395,13 @@ impl SupervisorClient {
         let _ = self.release_upstream(channel).await;
     }
 
-    /// Forward one grid input message (`farhelm_proto::grid::GridInput`)
+    /// Forward one grid or direct-agent input message
     /// as exactly one data frame, unread, while the attachment lasts.
     ///
-    /// Never chunked: one data frame is one message, and a message cut in two
-    /// is two malformed ones. A message over `GRID_MAX_INPUT_MESSAGE` (64 KiB,
-    /// which the grid client never sends) is not forwarded. It ends the
-    /// attachment here instead, as the supervisor would end it, with the detach
-    /// notice published to the attachment's stream and the supervisor released.
+    /// Cutting one message in two gives the supervisor two malformed
+    /// messages. An input over `GRID_MAX_INPUT_MESSAGE` (64 KiB) ends
+    /// the attachment here. The stream gets an input failure for a grid
+    /// or an ordinary detach for a direct agent. Both release the supervisor.
     /// Refusing here keeps a client's message, which can be up to
     /// `MAX_FRAME_LEN`, from becoming a frame the shared connection's writer
     /// cannot encode, which would end every attachment on it.
@@ -4415,19 +4414,25 @@ impl SupervisorClient {
     /// stops reading its client.
     pub async fn send_grid_input(&self, channel: u32, message: Vec<u8>) -> Result<(), Detach> {
         let mut terminals = self.terminals.lock().await;
-        if !terminals.contains_key(&channel) {
+        let std::collections::hash_map::Entry::Occupied(entry) = terminals.entry(channel) else {
             return Err(Detach::other("the terminal attachment has ended"));
-        }
+        };
         if message.len() > farhelm_proto::grid::GRID_MAX_INPUT_MESSAGE {
-            let detach = Detach::other(format!(
-                "terminal input failed: a grid input message of {} bytes is over the {} byte bound",
-                message.len(),
-                farhelm_proto::grid::GRID_MAX_INPUT_MESSAGE
-            ));
-            if let Some(handle) = terminals.remove(&channel) {
-                signal_detached(&handle, detach.clone());
-                self.release_upstream(channel);
-            }
+            let handle = entry.remove();
+            let (subject, code) = match handle.stream_kind {
+                StreamKind::Grid => ("terminal input", farhelm_proto::DetachCode::InputFailed),
+                StreamKind::DirectAgent => ("message", farhelm_proto::DetachCode::Other),
+            };
+            let detach = Detach {
+                reason: format!(
+                    "{subject} was too large ({} bytes, limit {} bytes)",
+                    message.len(),
+                    farhelm_proto::grid::GRID_MAX_INPUT_MESSAGE
+                ),
+                code,
+            };
+            signal_detached(&handle, detach.clone());
+            self.release_upstream(channel);
             return Err(detach);
         }
         // Not held across the send: the demultiplexer takes this lock for
@@ -5110,6 +5115,7 @@ mod tests {
         client.terminals.lock().await.insert(
             channel,
             TerminalHandle {
+                stream_kind: StreamKind::Grid,
                 events: events_tx,
                 detach: detach_tx,
                 gauge: Arc::clone(&gauge),
@@ -6908,6 +6914,7 @@ mod tests {
         let (events, _events_rx) = mpsc::channel(1);
         let (detach, _detach_rx) = watch::channel(None);
         drop(TerminalHandle {
+            stream_kind: StreamKind::Grid,
             events,
             detach,
             gauge: Arc::clone(&gauge),
@@ -7187,10 +7194,10 @@ mod tests {
     /// The WebSocket test observes detach, socket close and no forwarding.
     /// This one calls the client directly after the refusal to establish
     /// that the client itself enforces the rule. Spec: a 40 KiB message reaches the
-    /// supervisor as one identical data frame; one of 64 KiB + 1 is refused
-    /// with a reason beginning "terminal input failed", the supervisor
-    /// receives a `Detach`, and the stream ends with that reason; a small
-    /// message after it is refused too, so the next frame the supervisor
+    /// supervisor as one identical data frame. One of 64 KiB + 1 fails
+    /// with `InputFailed` and a reason beginning "terminal input was too large".
+    /// The supervisor receives a `Detach` and the stream ends with that
+    /// reason. A small message after it is refused too, so the next frame the supervisor
     /// receives is the `Resize` sent after both.
     #[farhelm_testtrace::test]
     async fn grid_input_after_an_oversized_message_is_never_forwarded() {
@@ -7220,8 +7227,9 @@ mod tests {
             )
             .await
             .expect_err("a message over the bound must not be forwarded");
+        assert_eq!(refused.code, farhelm_proto::DetachCode::InputFailed);
         assert!(
-            refused.reason.starts_with("terminal input failed"),
+            refused.reason.starts_with("terminal input was too large"),
             "{refused:?}"
         );
         assert_eq!(

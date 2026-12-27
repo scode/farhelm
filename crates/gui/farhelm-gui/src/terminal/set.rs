@@ -2133,6 +2133,13 @@ impl TerminalSet {
                 // Not fitted here: the notify below redraws the shown terminal, whose measured pane fits it (`measured`).
                 tab.terminal = Some(terminal);
             }
+            // Remember the trusted display name with its stream. A failure can arrive while
+            // this session's row is filtered out, and the warning can outlive the tab.
+            if let Some(terminal) = &tab.terminal {
+                terminal.update(cx, |terminal, _| {
+                    terminal.tab_label = Some(tab.label.clone());
+                });
+            }
             self.tabs.push(tab);
         }
         // Tabs left in `old` are gone. End their uploads (R-DYVZK) before routing carried

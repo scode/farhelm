@@ -646,10 +646,8 @@ consequences.
 - [`double-click-opens-link-twice.md`](double-click-opens-link-twice.md) — `pressed` (`direct_agent/links.rs`) takes no
   click count, so a double-click on a web address in a transcript opens it twice, and one on a file can save it twice.
 
-- [`reconnect-card-hides-host-refusal-reason.md`](reconnect-card-hides-host-refusal-reason.md) — The reconnect card's
-  words (`farhelm-gui/src/terminal/chrome.rs`) promise an automatic reconnect even when the host's refusal is lasting,
-  and name no way out. A detach that ends a live attachment, such as one that warns of lost input, still shows no
-  reason.
+- [`reconnect-card-hides-host-refusal-reason.md`](reconnect-card-hides-host-refusal-reason.md) — The reconnect card
+  offers another attempt without saying what can help when the host will keep refusing.
 
 - [`automatic-update-logs-host-error-text.md`](automatic-update-logs-host-error-text.md) — `refused`
   (`provisioning/automatic.rs:412`) logs a failed update plan with the SSH or host error text in it, which R-H3RQE may
@@ -2776,8 +2774,8 @@ consequences.
 - [`steady-block-cursor-blinks.md`](steady-block-cursor-blinks.md) — A user whose editor or shell asks for a steady
   block cursor still sees it blink in Farhelm, and no setting stops it apart from reduced motion.
 
-- [`undelivered-input-never-reported.md`](undelivered-input-never-reported.md) — A terminal can lose typing or part of a
-  paste while the window shows only a brief reconnect card.
+- [`undelivered-input-never-reported.md`](undelivered-input-never-reported.md) — A supervisor that stops before it can
+  report a terminal input failure leaves the window without delivery evidence.
 
 - [`combined-emoji-split-in-terminal.md`](combined-emoji-split-in-terminal.md) — In a terminal, a thumbs-up with a skin
   tone, a woman technologist or a flag shows as its separate parts. Joined and skin-tone emoji take four or more

@@ -566,11 +566,13 @@ where
                                     } = old;
                                     join_forwarder(&route.key, forwarder).await;
                                     drop(input);
+                                    // Only the outer diagnostic is safe to display. The
+                                    // decoder's source error can quote pasted text.
                                     notify_detached(
                                         &notify,
                                         channel,
-                                        format!("terminal input failed: {e:#}"),
-                                        DetachCode::Other,
+                                        format!("terminal input failed — {e}"),
+                                        DetachCode::InputFailed,
                                     );
                                 }
                                 true
@@ -1322,6 +1324,7 @@ pub(crate) fn report_forwarder_end(
                 tx,
                 origin,
                 "session terminal ended".to_string(),
+                DetachCode::Other,
             );
         }
         ForwarderEnd::StreamFailed(reason) => {
@@ -1335,7 +1338,8 @@ pub(crate) fn report_forwarder_end(
                 channel,
                 tx,
                 origin,
-                format!("output stream failed: {reason}"),
+                format!("could not display output — {reason}"),
+                DetachCode::Other,
             );
         }
         ForwarderEnd::InputFailed(reason) => {
@@ -1346,7 +1350,8 @@ pub(crate) fn report_forwarder_end(
                 channel,
                 tx,
                 origin,
-                format!("terminal input failed: {reason}"),
+                format!("terminal input failed — {reason}"),
+                DetachCode::InputFailed,
             );
         }
         ForwarderEnd::Stalled => {
@@ -1510,6 +1515,9 @@ fn detach_stalled(
 /// the same channel of the same connection installs a replacement that
 /// matches on channel and connection alone.
 ///
+/// Keep the code and reason together until ownership is settled. A stale
+/// input failure must not leave a warning on the new viewer (R-48MNQ).
+///
 /// Every verdict (a terminal that ended, a failed stream or input) for a
 /// session a Delete is tearing down waits for the Delete to have detached
 /// the session's viewers, or returned, before it claims anything: the
@@ -1524,6 +1532,7 @@ fn detach_naturally(
     tx: mpsc::Sender<Frame>,
     origin: tokio::task::Id,
     reason: String,
+    code: DetachCode,
 ) {
     let sup = Arc::clone(sup);
     tokio::spawn(async move {
@@ -1549,7 +1558,7 @@ fn detach_naturally(
         // can acquire the lock and start sending its own input.
         drop(old.input);
         drop(attachments);
-        notify_detached(&tx, channel, reason, DetachCode::Other);
+        notify_detached(&tx, channel, reason, code);
     });
 }
 

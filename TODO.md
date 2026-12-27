@@ -182,15 +182,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
   From plan `launch-answers-tell-the-truth`. Plan: `plans/queue/uncertain-launch-and-restart-notices.md`.
 
-- **Keep lost terminal input visible across reconnects.** A reconnect can take the warning away in half a second
-  (R-48MNQ, R-NVPBC, `review_feedback_queue/undelivered-input-never-reported.md`).
-  - Show the disconnect reason while disconnected. Reserve “Last attempt failed” for an actual failed retry. If typing
-    or a paste may have been lost, keep a dismissible warning on the session across retries and after reconnect. Never
-    resend uncertain input automatically. Leave dead-network detection separate.
-  - Refuse pastes over 8 MiB in the app before sending anything. Give the limit and suggest uploading a file (R-VE2JB).
-
-  From plan `hosts-reconnect-with-reasons`. Plan: `plans/queue/terminal-lost-input-warnings.md`.
-
 - **Distinguish permanent session refusals and missing hosts from temporary disconnects.** Carry the cause to the app
   explicitly so the reconnect card can give the right remedy (R-48MNQ, R-08DR0).
   - For terminal and chat refusals that waiting won't cure, drop the spinner and automatic reconnect promise. Explain

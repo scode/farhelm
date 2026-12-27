@@ -299,9 +299,9 @@ pub(crate) struct GridStreamParts {
     /// The size the viewer asked for when it attached, which the attach
     /// waits a moment for ([`ATTACH_SIZE_WAIT`]); `None` to start at once.
     pub(crate) attach_size: Option<Size>,
-    /// Set by the attachment's input pump when its input failed
-    /// ([`HostAttach::new`]).
-    pub(crate) input_failure: Option<watch::Receiver<Option<String>>>,
+    /// How the stream learns of input failures and asks the pump about
+    /// outstanding writes before reporting a stream failure.
+    pub(crate) input_failure: Option<InputMonitor>,
     /// What tests observe the stream through; nothing in production.
     pub(crate) seams: StreamSeams,
 }
@@ -331,7 +331,7 @@ pub(crate) struct GridStream {
     pause_rx: watch::Receiver<Option<tokio::time::Instant>>,
     stall_timeout: Duration,
     attach_size: Option<Size>,
-    input_failure: Option<watch::Receiver<Option<String>>>,
+    input_failure: Option<InputMonitor>,
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "test seams, empty outside tests")
@@ -445,10 +445,22 @@ impl GridStream {
     /// Stream the terminal until something ends the attachment, and say
     /// what did. The caller reports it ([`GridSender::run`]).
     pub(crate) async fn run(mut self) -> ForwarderEnd {
-        if let Err(end) = self.catch_up().await {
-            return end;
+        let end = match self.catch_up().await {
+            Ok(()) => self.live().await,
+            Err(end) => end,
+        };
+        // The same disconnect can leave a write unconfirmed and end the
+        // stream. The status change can reach us before the pump has even
+        // run to see the write's fate. Only the input verdict warns the viewer.
+        if matches!(
+            end,
+            ForwarderEnd::TerminalEnded | ForwarderEnd::StreamFailed(_)
+        ) && let Some(monitor) = self.input_failure.take()
+            && let Some(reason) = monitor.finish().await
+        {
+            return ForwarderEnd::InputFailed(reason);
         }
-        self.live().await
+        end
     }
 
     /// The attach sequence: the waits before it, then `hello`, `state`, the
@@ -921,7 +933,7 @@ impl GridStream {
     fn input_failure_now(&self) -> Option<String> {
         self.input_failure
             .as_ref()
-            .and_then(|failure| failure.borrow().clone())
+            .and_then(|monitor| monitor.failure.borrow().clone())
     }
 }
 
@@ -941,11 +953,34 @@ fn state_of(emulator: &EmulatorRef<'_>) -> TerminalState {
     }
 }
 
+/// The stream can ask the pump for its final verdict while the attachment
+/// still owns it. Explicit detach can cancel both tasks throughout that wait.
+pub(crate) struct InputMonitor {
+    failure: watch::Receiver<Option<String>>,
+    settle: oneshot::Sender<tokio::time::Instant>,
+}
+
+impl InputMonitor {
+    /// A dying runtime normally resolves all outstanding writes immediately.
+    /// Limit the wait in case the stream failed while the runtime is still
+    /// alive (e.g. encoding a message failed) and a write is stuck.
+    async fn finish(mut self) -> Option<String> {
+        // Only the pump knows whether there are receipts to time out. A quiet
+        // terminal must not get an input warning just because its task ran late.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        if self.settle.send(deadline).is_ok() {
+            // The pump owns the only sender. Its clean exit closes this watch.
+            let _ = self.failure.changed().await;
+        }
+        self.failure.borrow().clone()
+    }
+}
+
 /// Resolve with the reason once the attachment's input has failed; never
 /// for an attachment without an input side, or once its pump is gone
 /// without saying.
-async fn input_failed(failure: &mut Option<watch::Receiver<Option<String>>>) -> String {
-    let Some(failure) = failure else {
+async fn input_failed(monitor: &mut Option<InputMonitor>) -> String {
+    let Some(InputMonitor { failure, .. }) = monitor else {
         return std::future::pending().await;
     };
     loop {
@@ -1095,11 +1130,11 @@ pub(super) struct InputEffect {
 }
 
 impl HostAttach {
-    /// A grid attachment's input side for `host`, and the watch its pump
-    /// says why it failed on, for the attachment's [`GridStream`]. Starts
+    /// A grid attachment's input side for `host`, and the monitor its
+    /// [`GridStream`] uses to learn of input failures. Starts
     /// the pump, with the one input sequence the attachment's input goes
     /// through.
-    pub(crate) fn new(host: HostTerminal) -> (HostAttach, watch::Receiver<Option<String>>) {
+    pub(crate) fn new(host: HostTerminal) -> (HostAttach, InputMonitor) {
         let (queue, queued) = mpsc::unbounded_channel();
         let (failure_tx, failure) = watch::channel(None);
         let (cancel, cancelled) = oneshot::channel();
@@ -1113,7 +1148,8 @@ impl HostAttach {
             failure: failure_tx,
             fates: VecDeque::new(),
         };
-        let pump = tokio::spawn(pump.run(cancelled));
+        let (settle, settling) = oneshot::channel();
+        let pump = tokio::spawn(pump.run(cancelled, settling));
         (
             HostAttach {
                 status,
@@ -1125,7 +1161,7 @@ impl HostAttach {
                 cancel: Some(cancel),
                 pump,
             },
-            failure,
+            InputMonitor { failure, settle },
         )
     }
 
@@ -1164,7 +1200,7 @@ impl HostAttach {
         if let Some(reason) = self.failure.borrow().clone() {
             anyhow::bail!(reason);
         }
-        let input = input.context("a malformed grid input message")?;
+        let input = input.context("malformed input")?;
         let (modes, size) = {
             let status = self.status.borrow();
             (status.modes, status.size)
@@ -1247,8 +1283,7 @@ impl HostAttach {
         if held > INPUT_BACKLOG {
             self.backlog.fetch_sub(len, Ordering::SeqCst);
             anyhow::bail!(
-                "more than {} MiB of input is waiting: a paste that large, or a program that \
-                 is not reading its input",
+                "more than {} MiB of input is waiting. The paste may be too large or the program may not be reading input",
                 INPUT_BACKLOG / (1024 * 1024)
             );
         }
@@ -1314,7 +1349,20 @@ impl Pump {
     /// then stop. What it has handed to the host's runtime is the runtime's
     /// to write (a paste whole, or closed if a loss cuts it short); what it
     /// has not is dropped.
-    async fn run(mut self, mut cancelled: oneshot::Receiver<()>) {
+    async fn run(
+        mut self,
+        mut cancelled: oneshot::Receiver<()>,
+        settling: oneshot::Receiver<tokio::time::Instant>,
+    ) {
+        // A dropped monitor leaves ownership with the attachment. Only
+        // an explicit request from the stream stops new hand-overs here.
+        let settling = async {
+            match settling.await {
+                Ok(deadline) => deadline,
+                Err(_) => std::future::pending().await,
+            }
+        };
+        tokio::pin!(settling);
         let failed = loop {
             let oldest = async {
                 match self.fates.front_mut() {
@@ -1325,6 +1373,7 @@ impl Pump {
             tokio::select! {
                 biased;
                 _ = &mut cancelled => break None,
+                deadline = &mut settling => break self.settle(cancelled, deadline, false).await,
                 fate = oldest => {
                     self.fates.pop_front();
                     if let Some(reason) = lost(fate) {
@@ -1340,6 +1389,7 @@ impl Pump {
                     let handled = tokio::select! {
                         biased;
                         _ = &mut cancelled => break None,
+                        deadline = &mut settling => break self.settle(cancelled, deadline, true).await,
                         handled = self.handle(input) => handled,
                     };
                     if let Err(reason) = handled {
@@ -1352,9 +1402,34 @@ impl Pump {
             warn!(socket = %self.socket.display(), %reason, "a grid viewer's input failed");
             self.failure.send_replace(Some(reason));
         }
-        // What was not handed to the host goes no further: its attachment
-        // has ended, or its input broke.
         self.queue.close();
+    }
+
+    /// The stream is ending. Check the writes the runtime already owns,
+    /// oldest first, while explicit detach can still stop the pump at once.
+    /// Closing admission leaves any queued keys in the channel. Those and an
+    /// interrupted handoff have no receipt to check, but still need a warning.
+    async fn settle(
+        &mut self,
+        mut cancelled: oneshot::Receiver<()>,
+        deadline: tokio::time::Instant,
+        interrupted: bool,
+    ) -> Option<String> {
+        self.queue.close();
+        let unsent = interrupted || !self.queue.is_empty();
+        while let Some(fate) = self.fates.pop_front() {
+            tokio::select! {
+                biased;
+                _ = &mut cancelled => return None,
+                fate = fate => {
+                    if let Some(reason) = lost(fate) {
+                        return Some(reason);
+                    }
+                }
+                _ = tokio::time::sleep_until(deadline) => return lost(InputFate::Unknown),
+            }
+        }
+        unsent.then(|| "the terminal stopped accepting input before all of it was sent".to_owned())
     }
 
     /// Hand one queued input to the host's runtime and keep its fate.
@@ -1402,7 +1477,7 @@ fn lost(fate: InputFate) -> Option<String> {
     match fate {
         InputFate::Written | InputFate::Discarded => None,
         InputFate::Unknown => Some(
-            "the connection to the terminal host ended before it confirmed the input, so some \
+            "the connection to the terminal ended before it confirmed the input, so some \
              of it may be lost"
                 .to_string(),
         ),

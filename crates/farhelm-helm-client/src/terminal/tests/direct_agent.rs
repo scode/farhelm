@@ -99,24 +99,6 @@ async fn until_agent(events: &mut DirectAgentEvents, wanted: DirectAgentEvent) {
     while next_agent(events).await != wanted {}
 }
 
-/// The `Reconnecting` event for `attempt` on a ladder of `of` retries, waiting `ms` milliseconds (`None`: in flight).
-fn agent_reconnecting(
-    attempt: u32,
-    of: u32,
-    phase: ReconnectPhase,
-    ms: Option<u64>,
-) -> DirectAgentEvent {
-    DirectAgentEvent::State(StreamState::Reconnecting {
-        status: ReconnectStatus {
-            attempt,
-            of,
-            phase,
-            next_attempt_in: ms.map(Duration::from_millis),
-        },
-        reason: None,
-    })
-}
-
 /// Read the next binary frame the client sent, skipping its pings and other control messages, as a direct-agent input.
 async fn next_input(socket: &mut WebSocketStream<TcpStream>) -> DirectAgentInput {
     loop {
@@ -203,11 +185,7 @@ async fn a_direct_agent_attach_names_its_stream_and_relays_the_catch_up_in_order
         assert_eq!(next_input(&mut first.socket).await, prompt("fix the bug"));
 
         drop(first);
-        until_agent(
-            &mut events,
-            agent_reconnecting(1, 1, ReconnectPhase::Retrying, None),
-        )
-        .await;
+        until_agent(&mut events, after_disconnect(1, None, None, false)).await;
         let second = accepted.recv().await.unwrap();
         assert_eq!(second.uri, expected_uri, "the reconnect's query");
     })
@@ -417,14 +395,14 @@ async fn a_reattach_that_answers_no_ping_ends_before_the_wait_for_its_snapshot()
         for wait in [Some(10), None] {
             assert_eq!(
                 next_agent(&mut events).await,
-                agent_reconnecting(1, 3, ReconnectPhase::Retrying, wait)
+                after_disconnect(3, wait, None, false)
             );
         }
         let mut silent = accepted.recv().await.unwrap();
         read_ping(&mut silent.socket).await;
         assert_eq!(
             next_agent(&mut events).await,
-            agent_reconnecting(2, 3, ReconnectPhase::Retrying, Some(10))
+            reconnecting(2, 3, ReconnectPhase::Retrying, Some(10))
         );
     })
     .await
@@ -454,7 +432,7 @@ async fn an_attach_that_brings_no_snapshot_climbs_the_ladder_after_the_longer_wa
         for wait in [Some(10), None] {
             assert_eq!(
                 next_agent(&mut events).await,
-                agent_reconnecting(1, 2, ReconnectPhase::Retrying, wait)
+                after_disconnect(2, wait, None, false)
             );
         }
         let mut silent = accepted.recv().await.unwrap();
@@ -469,7 +447,7 @@ async fn an_attach_that_brings_no_snapshot_climbs_the_ladder_after_the_longer_wa
         );
         assert_eq!(
             ended,
-            agent_reconnecting(2, 2, ReconnectPhase::Retrying, Some(20))
+            reconnecting(2, 2, ReconnectPhase::Retrying, Some(20))
         );
         assert!(
             dropped.elapsed() >= first_snapshot,
@@ -540,8 +518,8 @@ async fn an_undecodable_message_ends_the_stream_as_a_protocol_fault() {
 /// Why: the detach policy (R-NVPBC) is the codec-independent half of reconnecting, and a direct-agent session meets
 /// every code a terminal does (`tab_closed` cannot come for the main surface, but the policy must not depend on that).
 ///
-/// Spec: `tab_closed` and `stalled` show `Detached` and wait for the user; `replaced`, `taken_over` and `other` show the
-/// ladder's first wait and attach again with the query they first attached with.
+/// Spec: `tab_closed` and `stalled` show `Detached` and wait for the user. The others report the disconnect
+/// reason and attach again with the original query. Even `input_failed` raises no terminal warning on chat.
 #[tokio::test]
 async fn each_detach_code_stops_or_reattaches_a_direct_agent_stream_as_the_policy_says() {
     tokio::time::timeout(Duration::from_secs(60), async {
@@ -554,6 +532,7 @@ async fn each_detach_code_stops_or_reattaches_a_direct_agent_stream_as_the_polic
             ("stalled", true),
             ("replaced", false),
             ("taken_over", false),
+            ("input_failed", false),
             ("other", false),
         ] {
             let (_handle, mut events, mut accepted, mut first) =
@@ -568,10 +547,14 @@ async fn each_detach_code_stops_or_reattaches_a_direct_agent_stream_as_the_polic
                     tab_unavailable: false,
                 })
             } else {
-                agent_reconnecting(1, 1, ReconnectPhase::Retrying, Some(10))
+                after_disconnect(1, Some(10), Some("why"), false)
             };
             assert_eq!(next_agent(&mut events).await, expected, "{code}");
             if !stops {
+                assert_eq!(
+                    next_agent(&mut events).await,
+                    after_disconnect(1, None, Some("why"), false)
+                );
                 let again = accepted.recv().await.unwrap();
                 assert_eq!(again.uri, first.uri, "{code}: the reattach's query");
             }
@@ -767,16 +750,11 @@ async fn an_unreachable_direct_agent_climbs_the_terminal_ladder() {
         } else {
             ReconnectPhase::Probing
         };
-        expected.push(agent_reconnecting(attempt, 6, phase, Some(wait)));
-        expected.push(agent_reconnecting(attempt, 6, phase, None));
+        expected.push(reconnecting(attempt, 6, phase, Some(wait)));
+        expected.push(reconnecting(attempt, 6, phase, None));
     }
     // The eighth attempt's wait: shown only after the seventh was made, so the record below is complete.
-    expected.push(agent_reconnecting(
-        8,
-        6,
-        ReconnectPhase::Probing,
-        Some(30_000),
-    ));
+    expected.push(reconnecting(8, 6, ReconnectPhase::Probing, Some(30_000)));
     for want in expected {
         let event = timeout(Duration::from_secs(3600), events.recv())
             .await

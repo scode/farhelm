@@ -1706,6 +1706,42 @@ fn a_dropped_stream_shows_the_reconnect_card_over_the_kept_screen(cx: &mut TestA
     );
 }
 
+/// Both an initial refusal and losing a live attachment start the ladder at one. Neither
+/// means a retry failed. The next refusal without an explanation clears the disconnect reason.
+#[gpui::test]
+fn the_reconnect_card_distinguishes_first_refusal_and_live_cut(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let reason = |h: &mut Harness<'_>| {
+        test_support::label(h.cx, crate::terminal::chrome::RECONNECT_REASON_ID)
+    };
+    h.fake().attach();
+    h.fake()
+        .detach(Some(farhelm_proto::DetachCode::Other), "not ready");
+    settle(h.cx);
+    assert_eq!(
+        reason(&mut h).as_deref(),
+        Some("Could not connect: not ready")
+    );
+
+    h.attach_showing("screen");
+    assert_eq!(reason(&mut h), None);
+    h.fake().detach(
+        Some(farhelm_proto::DetachCode::Other),
+        "session restarted\u{202e}",
+    );
+    settle(h.cx);
+    assert_eq!(
+        reason(&mut h).as_deref(),
+        Some("Disconnected: session restarted<U+202E>")
+    );
+
+    h.fake().attach();
+    h.fake()
+        .detach(Some(farhelm_proto::DetachCode::Other), "   ");
+    settle(h.cx);
+    assert_eq!(reason(&mut h), None);
+}
+
 /// The card says why the last attempt was refused, in the refuser's words, and stops saying it once another attempt has
 /// ended or attached (R-48MNQ).
 ///
@@ -2729,14 +2765,13 @@ fn a_reset_under_the_stream_error_leaves_reconnect_inert(cx: &mut TestAppContext
     assert_eq!(h.fake().phase(), FakePhase::Closed, "no stream opened");
 }
 
-/// The phase line's words are the old card's, which users and the old e2e specs read ("attempt 1 of 6", "Retrying
-/// every"), so they are written out here as literals: a test that rebuilt them from the same format strings would pass
-/// for any rewording. The seconds are the old `Math.round` of the scheduled wait, which matters at the first rung: a
+/// Pin the retry count and probe interval without assuming a network outage. Rounding the
+/// scheduled wait matters at the first rung, as on the old card. A
 /// truncating conversion would tell the user "Reconnecting in 0s" for the half-second wait. Specified: a retry in
 /// flight names its attempt; a retry's wait names its rounded seconds and attempt (0.5 s and 1.499 s read "1s", 15 s
 /// reads "15s"); a probe in flight and a probe's wait use the probing sentences, which name no attempt.
 #[test]
-fn the_phase_line_says_the_old_cards_words() {
+fn the_phase_line_names_the_attempt_or_probe_interval() {
     let status = |attempt, phase, ms: Option<u64>| ReconnectStatus {
         attempt,
         of: 6,
@@ -2762,10 +2797,7 @@ fn the_phase_line_says_the_old_cards_words() {
             status(7, Probing, None),
             "Checking whether the session is reachable again…",
         ),
-        (
-            status(9, Probing, Some(30_000)),
-            "Retrying every 30s — it will reconnect automatically when back online",
-        ),
+        (status(9, Probing, Some(30_000)), "Retrying every 30s"),
     ];
     for (status, words) in cases {
         assert_eq!(reconnect_line(status), words, "for {status:?}");
@@ -2826,10 +2858,7 @@ fn the_phase_line_follows_the_ladder_into_probing(cx: &mut TestAppContext) {
 
     h.fake().drop_link();
     settle(h.cx);
-    assert_eq!(
-        h.phase_line().as_deref(),
-        Some("Retrying every 30s — it will reconnect automatically when back online")
-    );
+    assert_eq!(h.phase_line().as_deref(), Some("Retrying every 30s"));
     assert_eq!(h.shown_attempt(), Some(7), "the count goes on past six");
     assert!(h.cx.debug_bounds(RECONNECT_NOW_ID).is_some());
 
@@ -2844,7 +2873,7 @@ fn the_phase_line_follows_the_ladder_into_probing(cx: &mut TestAppContext) {
     assert_eq!(h.shown_attempt(), Some(8));
     assert!(
         h.phase_line()
-            .is_some_and(|line| line.starts_with("Retrying every 30s —"))
+            .is_some_and(|line| line == "Retrying every 30s")
     );
 }
 

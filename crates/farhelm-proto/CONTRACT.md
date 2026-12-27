@@ -180,9 +180,11 @@ supervisor use the protocol; they live here because both ends must agree on them
   that restart's turn-finished sound (R-5SAXR).
 - R-3YVZD: `AgentSession::host` is optional, so a reply can say a session exists without a host name the helm can vouch
   for.
-- R-PSX9S: Every terminal detach carries a DetachCode (taken_over, stalled, tab_closed, replaced, other) beside
-  free-text reason (both forwarded in the helm's detached notice), and a non-displacing attach refused for another
-  holder returns `ErrorKind::TakenOver` rather than a message-matched `Conflict`.
+- R-PSX9S: Every terminal detach carries a DetachCode (`taken_over`, `stalled`, `tab_closed`, `replaced`,
+  `input_failed`, `other`) beside its free-text reason. A reported grid input failure uses `input_failed`, including
+  when delivery is uncertain. The helm forwards both code and reason in its detached notice. A non-displacing attach
+  refused because another client holds the terminal returns `ErrorKind::TakenOver` rather than a message-matched
+  `Conflict`.
 - R-7WTY8: `ResolvedGithubCheckout` carries the frozen `keep_spare`; the hello refuses older protocols, and omitting
   false keeps old fingerprint bytes.
 
@@ -680,7 +682,12 @@ enforced_by: review
 A non-displacing attach refused because another client holds the terminal is `ErrorKind::TakenOver`, never a `Conflict`
 recognized by its message. The reason is display text and its wording is free to change.
 
+A viewer recognizes a reported grid input failure by its code, even when the reason changes. An unavailable shell tab's
+initial refusal still uses `other` with the separate marker in R-2VD3M.
+
 enforced_by: test:crates/farhelm-proto/src/lib.rs::detach_code_spellings_are_pinned,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::rejected_grid_input_detaches_without_echoing_or_accepting_more_input,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::unconfirmed_grid_input_detaches_without_another_key,
 test:crates/farhelm-proto/src/lib.rs::error_kind_json_shape_is_pinned, review
 
 ### R-7WTY8: The frozen spare choice

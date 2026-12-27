@@ -425,7 +425,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use farhelm_helm_client::terminal::{
     Attachment, AttachmentLease, DirectAgentAttach, DirectAgentEvent, DirectAgentEvents,
-    DirectAgentHandle, ReconnectStatus, StreamEvent, StreamState,
+    DirectAgentHandle, ReconnectOrigin, ReconnectStatus, StreamEvent, StreamState,
 };
 use farhelm_input_mapping::Platform;
 use farhelm_proto::approvals::PendingApproval;
@@ -3806,10 +3806,20 @@ impl DirectAgentView {
             self.answering = None;
         }
         match &state {
-            StreamState::Reconnecting { status, reason } => {
+            StreamState::Reconnecting {
+                status,
+                reason,
+                origin,
+                ..
+            } => {
                 let reattach_dropped =
                     self.recovery.is_some() && matches!(self.stream, StreamState::Attached(_));
-                self.recovering(*status, reason.as_deref(), reattach_dropped, cx);
+                self.recovering(
+                    *status,
+                    reason.as_deref().map(|why| (*origin, why)),
+                    reattach_dropped,
+                    cx,
+                );
             }
             StreamState::Attached(_) => {
                 if let Some(recovery) = &mut self.recovery {
@@ -3832,7 +3842,7 @@ impl DirectAgentView {
     fn recovering(
         &mut self,
         status: ReconnectStatus,
-        reason: Option<&str>,
+        reason: Option<(ReconnectOrigin, &str)>,
         failed: bool,
         cx: &mut Context<Self>,
     ) {

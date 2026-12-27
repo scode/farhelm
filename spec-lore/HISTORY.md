@@ -21,6 +21,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   Tab to move from typing to answering and Escape to return without acting on the request or stopping the agent. Option
   or Alt plus a digit still answers from chat. See `first-letter-answers-permission-request.md` in #6855.
 
+- 2026-12-26 (R-48MNQ, R-PSX9S, R-GRV1B, R-NVPBC) The maintainer adopted recommendation 1 in
+  `product-council/decisions/2026-12-26-hosts-reconnect-with-reasons-review.md`. A fast reconnect can hide the card
+  before anyone sees it. Keep a separate warning about terminal input because sending a command again could run it
+  twice.
+
 - 2026-12-26 (R-DMFXM) The maintainer adopted recommendation 1 in
   `product-council/decisions/2026-12-26-hosts-reconnect-with-reasons-review.md`. Refuse a terminal paste over 8 MiB
   before sending a prefix the user could accidentally run. Offer file upload and leave the choice to the user.

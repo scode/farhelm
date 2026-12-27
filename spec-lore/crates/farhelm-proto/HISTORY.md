@@ -14,6 +14,9 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 
 ## Protocol changelog
 
+- 2026-12-26 (R-PSX9S, R-48MNQ) Protocol 126 adds `input_failed`. An older peer cannot decode it. Matching the reason's
+  wording would silently lose warnings when the message changes. Source is the `terminal-lost-input-warnings` plan.
+
 - 2026-12-26 (R-ATZEG, R-PEVNX, R-GHG95): an older peer can ignore a tab's number because Close and attach still name
   the tab by id. The protocol version stays the same. Source is the `shell-tab-numbers-guard-and-wording` plan.
 

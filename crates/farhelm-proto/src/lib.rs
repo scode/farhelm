@@ -298,7 +298,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// defaults never travel here: the helm resolves them into a concrete launch
 /// bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_125` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_126` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -309,7 +309,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 125;
+pub const PROTOCOL_VERSION: u32 = 126;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -668,13 +668,11 @@ pub const ATTACH_REFUSED_TAKEN_OVER: &str = "another client attached";
 /// Why an attachment ended, for code to act on; `reason` beside it is for
 /// people to read.
 ///
-/// Clients decide real behavior from a detach: a view that was taken over
-/// latches and offers take-control instead of reconnecting, a stalled one
-/// waits for the user instead of reconnecting into the same wedge, and a
-/// closed tab disappears silently. Those decisions used to compare the
-/// English `reason` against copies of these sentences in the helm and the
-/// browser, so rewording a message silently broke them. The code is the
-/// contract now, and the text is free to change.
+/// See R-NVPBC and R-48MNQ for how viewers use this distinction.
+/// The helm and browser once recognized detaches by
+/// comparing the English `reason` with their own copies of the messages.
+/// Rewording a message silently broke them. The code is the contract
+/// now, and the text is free to change.
 ///
 /// Closed on purpose: a new code is a new decision for clients, which is a
 /// protocol bump, not an optional field.
@@ -694,6 +692,9 @@ pub enum DetachCode {
     /// The same client's newer attachment (equal lease) replaced this one:
     /// an ordinary reconnect, not a takeover.
     Replaced,
+    /// Grid input was refused or its delivery could not be confirmed.
+    /// Reconnecting restores the stream but cannot say which input arrived.
+    InputFailed,
     /// Anything else (the session was stopped, restarted, or deleted, the
     /// connection was lost): show the reason, decide nothing from it.
     Other,
@@ -5221,9 +5222,7 @@ pub enum ControlMsg {
     Detach { channel: u32 },
     /// Unsolicited: this channel's attachment was taken over or torn down.
     ///
-    /// `reason` is a user-legible string clients render inside their detach
-    /// banner; `code` is what a client may decide behavior from (see
-    /// [`DetachCode`]). Nothing matches on `reason`'s text.
+    /// Carry display text separately from the typed cause (R-PSX9S, see [`DetachCode`]).
     Detached {
         channel: u32,
         reason: String,
@@ -7693,6 +7692,8 @@ mod tests {
     /// Version 125 keeps the alternate screen at its size at exit. An
     /// older supervisor could discard rows and columns on resize or
     /// reattach. An older viewer cannot pan to see the retained cells.
+    /// Version 126 adds `input_failed`. A peer that knows only the
+    /// earlier detach codes cannot decode this notice.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -7703,8 +7704,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_125() {
-        assert_eq!(PROTOCOL_VERSION, 125);
+    fn protocol_version_is_pinned_at_126() {
+        assert_eq!(PROTOCOL_VERSION, 126);
     }
 
     /// An edit omits empty clears and carries only the requested removals.
@@ -8587,6 +8588,7 @@ mod tests {
             (DetachCode::Stalled, "stalled"),
             (DetachCode::TabClosed, "tab_closed"),
             (DetachCode::Replaced, "replaced"),
+            (DetachCode::InputFailed, "input_failed"),
             (DetachCode::Other, "other"),
         ] {
             assert_eq!(serde_json::to_value(code).unwrap(), serde_json::json!(word));
