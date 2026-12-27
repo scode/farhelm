@@ -39,3 +39,29 @@ no errors. No results reused. Skipped application tests because only developer t
 Opus High caught an unnecessary full-spec read and repeated scans. The tool now indexes tests once per revision and
 tells reviewers when a follow-up changes another enforcing test, even if they already read its rules. No in-app or
 end-user command wording changed, so the wording review did not apply. Full spec review was clean at `50988c0f`.
+
+### Landing
+
+The full independent spec review and cross-plan review checked the lookup against real tests, including the file checks
+in chat and the Checkout Trash prompts in this round. The new routes supplement the existing lists. They leave the quick
+switcher, container recovery and terminal reconnect behavior alone.
+
+The first lookup self-test ran directly. I repeated all 239 tests through the recorder on main at `abfac29a` with
+`python3 -B scripts/test-spec-for.py`. All passed in run `eff3d2c9-8968-4fbd-9fea-e6f3e7725fb1`.
+
+The aarch64 test worker passed all 3,986 selected tests on the combined tree at `4db08880` with no runtime skips.
+Recorder run `c1a27656-b6c0-40b1-8f04-2aa1350c9da5` ran
+`cargo nextest run --locked -p farhelm-gui -p farhelm-helm --lib -E 'test(/direct_agent|file_link|quick_switcher|session_list|trash::|templates::|podman|container|launcher::/)'`.
+The fixtures cover the shared selection, cancellation and cleanup paths. I skipped live agents and the full workspace
+because the changes stay within those paths and the rule lookup tool.
+
+`python3 -B scripts/spec-for check` passed on each rebased plan (382 warnings on the first four, 376 on the last). The
+combined tree passed all 239 tests in `python3 -B scripts/test-spec-for.py`, `git diff --check`, `dprint check` on
+changed Markdown, `cargo fmt --all -- --check`, `python3 scripts/check-agents-md.py`,
+`python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check` and
+`python -B scripts/check-test-sleeps.py`. I reused these results where only plan bookkeeping changed.
+
+The full desktop screenshot comparison passed on the x86_64 boat at `4db08880`
+(`python3 scripts/check-gui-goldens.py --jobs 16`, recorder `a3d04ad1-b57c-4593-9ebe-37007b572daa`). I reused that
+comparison after the switcher test edit because neither rendering nor the reference pictures changed. I reran the
+formatting, test delay and spec checks on the corrected tree.
