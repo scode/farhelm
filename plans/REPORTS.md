@@ -136,3 +136,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`uncertain-launch-and-restart-notices`](reports/uncertain-launch-and-restart-notices.report.md) landed 2026-12-27 in #6970, #6971: Warn when Restart may have succeeded or an unconfirmed environment launch also fails cleanup.
 - [`chat-cancel-file-checks`](reports/chat-cancel-file-checks.report.md) landed 2026-12-27 in #6980: Cancel pending file checks when leaving chat without interrupting downloads or copies.
 - [`switcher-highlight-stability`](reports/switcher-highlight-stability.report.md) landed 2026-12-27 in #6983: Keep Enter from switching targets after a session disappears or an exact template match arrives.
+- [`trash-delete-confirmation-wording`](reports/trash-delete-confirmation-wording.report.md) landed 2026-12-27 in #6985: Explain which folders Checkout Trash can delete in both Delete all confirmations.
