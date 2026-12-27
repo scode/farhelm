@@ -36,3 +36,28 @@ the wording fix to Delete. Release curation can decide whether to publish the dr
 Opus high review passed after corrections. Naming the button prevents duplicate retry advice after a failed launch. The
 whole-plan spec review was clean at `2c1e7eb4`, then verified locally through `4ed573dd` after one Gemini 4 Neon high
 wording fix and its matching test update. The message also fits users who never pressed Delete themselves.
+
+### Landing
+
+The full independent spec review and the cross-plan review found no conflict.
+
+I checked the message together with the launch warning that landed on main. If a session may have started, the warning
+still tells you to check Hosts first. The cleanup message names Delete container, so Farhelm doesn't add a second
+instruction to retry. Checkout Trash deletes different things, and the chat and switcher changes don't alter this wait.
+
+The aarch64 test worker passed all 3,986 selected tests on the combined tree at `4db08880` with no runtime skips.
+Recorder run `c1a27656-b6c0-40b1-8f04-2aa1350c9da5` ran
+`cargo nextest run --locked -p farhelm-gui -p farhelm-helm --lib -E 'test(/direct_agent|file_link|quick_switcher|session_list|trash::|templates::|podman|container|launcher::/)'`.
+The fixtures cover the shared selection, cancellation and cleanup paths. I skipped live agents and the full workspace
+because the changes stay within those paths and the rule lookup tool.
+
+`python3 -B scripts/spec-for check` passed on each rebased plan (382 warnings on the first four, 376 on the last). The
+combined tree passed all 239 tests in `python3 -B scripts/test-spec-for.py`, `git diff --check`, `dprint check` on
+changed Markdown, `cargo fmt --all -- --check`, `python3 scripts/check-agents-md.py`,
+`python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check` and
+`python -B scripts/check-test-sleeps.py`. I reused these results where only plan bookkeeping changed.
+
+The full desktop screenshot comparison passed on the x86_64 boat at `4db08880`
+(`python3 scripts/check-gui-goldens.py --jobs 16`, recorder `a3d04ad1-b57c-4593-9ebe-37007b572daa`). I reused that
+comparison after the switcher test edit because neither rendering nor the reference pictures changed. I reran the
+formatting, test delay and spec checks on the corrected tree.
