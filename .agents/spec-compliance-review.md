@@ -23,8 +23,8 @@ calling flow, which routes them (the planning questions page, the block path, or
   costs a paragraph; caught during execution it costs a rebuilt stack.
 - **Execution**: once on the whole stack before delivery, never per PR (`plans/.agents/executing.md`, "Executing one
   plan", step 11). The exception there for #6855 defers that review to landing when execution follows the plan.
-- **Landing**: after careful rebase, use "Choosing the landing review" below. Keep the independent cross-plan review
-  even when the plan itself qualifies for the bookkeeping skip.
+- **Landing**: after careful rebase, use "Choosing the landing review" below. The round's independent interaction check
+  has its own one-plan bookkeeping exception in `plans/.agents/landing.md`, "A landing round".
 - **Any other change** that edits a spec file or changes behavior a rule describes, when its task asks for this review
   (an interactive PR, a triage outcome, a trailing-review fix).
 
@@ -112,8 +112,10 @@ version of a file than the one under review).
 
 ## Fan-out over shards
 
-This section describes full coverage. For `single` and `targeted` only, "Choosing the landing review" overrides which
-shards run, who leads, and which rules get a second verdict. Every assigned shard is still read in full.
+This section governs spec reviews. The separate round interaction check uses the cross-plan reading list in
+`plans/AGENTS.md`, "Flows and reading lists", instead of this fan-out. For a plan's `single` and `targeted` checks,
+"Choosing the landing review" overrides which shards run and who leads. For deltas, "Repeating a review" defines the
+scope of judgment and lead duties. Every assigned shard is still read in full.
 
 When a routing command's must-read set is over one reviewer's target (normally about 45,000 tokens), `scripts/spec-for`
 warns, splits it into shards of whole concerns, and prints a SHARDS block after the totals (JSON `shards`). A concern is
@@ -330,9 +332,10 @@ trigger would have caught it; a semantic change no path or pattern can recognize
 - Does it add a per-harness or per-provider branch outside the places `AGENTS.md`, "Code rules", names?
 
 **At landing**, route what main gained (`scripts/spec-for --diff <pre-rebase base>..<rebased base>`) and the round's
-other plans' ranges, and besides reviewing the rebased plan, check the rule and routing changes in those ranges that
-intersect this plan's effects or the rules it relies on. Name the originating range in each such finding. The general
-cross-plan review stays with the landing round; do not repeat it.
+other plans' ranges. Use those additional listings as indexes to find intersecting rule and routing changes. Check those
+against this plan and the rules it relies on, expanding the relevant details. This does not narrow the plan's own
+assigned reading. Name the originating range in each such finding. The general cross-plan review stays with the landing
+round; do not repeat it.
 
 ## Disagreements
 
@@ -476,7 +479,10 @@ pass's scope. Report concrete bugs even where the rules are silent.
    changed-line triggers count. Assign the relevant shards, read those in full and check both sides together at the
    combined round tip from `landing.py stack` (rebased tip for main alone). Supply each range's own head checkout for
    routing. Apply lead duties within this scope. Use ordinary full review instead if the boundary is unclear or the
-   combined assignment count would reach the ordinary shard count. Full reviews need no extra specialist.
+   combined assignment count would reach the ordinary shard count. Full reviews need no extra specialist. Count a
+   completed independent cross-plan specialist once toward that assignment if it met all these requirements. Log how you
+   verified both net diffs, intent and Decisions are unchanged and no intervening change affected the code, consumers or
+   rules it relied on. If unsure, assign it afresh. This never replaces the plan review.
 6. Audit the first single-reader plan and every tenth one thereafter. Keep the running count and selected slugs in the
    monitor log across rounds and resumes, counting each slug once. On the same inputs run an independent full review
    (`audit`) in parallel. Keep readers blind to each other's findings. Compare by failed case and record misses in the
@@ -512,21 +518,39 @@ check its own follow-up.
    items 3–5 below.
 3. **Tier 0 — Close locally (no review) when positively determined.** Do not launch another spec-compliance review when
    the fix is fully determined by already-reviewed, mutually consistent authority: no changed behavior, obligation,
-   exception, ordering, accepted gap, approval, test claim, ownership or routing, and no unexamined caller, concern or
-   dependent. Typical local closes: bringing a summary line in line with an unambiguous, already-reviewed detail and
-   code, replacing a restated contract in a comment with its rule ID, or trimming intra-PR narration from `HISTORY.md`.
+   exception, ordering, accepted gap, approval, test claim or ownership, and no unexamined caller, concern or dependent.
+   Routing must also be unchanged except as allowed below. Never override item 5. Typical local closes include aligning
+   a summary with reviewed detail and code or replacing a restated contract with its rule ID.
+
+   At execution and landing, ask of **each edit** whether it could be wrong in a way the earlier independent review
+   didn't check. A changed assumption needs fresh review even when only prose changed. For example, if a lookup assumed
+   one session per host and there can be several, check which session gets the message. These repairs can close locally
+   with evidence:
+
+   - Pin a rule the review already judged. Check the manifest and both mappings. No lost coverage or new owner.
+   - Align a list or document an invariant whose writers and consumers the review traced. Never infer a guarantee from
+     another assertion or extend a permission list this way.
+   - Add an assertion for an already checked outcome or correct an enforcement reference. Verify the test ran and
+     distinguishes the failure. No weaker expectation, changed fixture, new test claim or reduced review coverage.
+   - Refresh screenshot hashes alone for the same scenes. Inspect every changed image on the final combined tree,
+     account for each change and pass the golden check. Added, missing or unexplained scenes need review.
+
    Re-read the final diff against the cited authority and the failed case, run
    `python3 -B scripts/spec-for check --warnings <touched paths>`, and check
    `scripts/spec-for --diff <base>..<head> --since <prev>` (or re-run planning routing) whenever changed lines or
-   citations could trip a content trigger or expose a newly routed rule. If `spec-for check` fails, raises a new
-   undeclared-part citation warning on a touched path, or `--since <prev>` reports any newly routed path (`newly_routed`
-   non-empty) or new blast-radius obligation, it cannot close locally — go to item 4. Otherwise record the disposition
-   as "fixed and verified locally" rather than claiming a clean rerun. Verified local prose, comment and spec fixes do
-   not restart ordinary code review, scope reassessment or unaffected runtime tests.
+   citations could trip a content trigger or expose a newly routed rule, always for the repairs above. Read the required
+   material yourself. A failed check or new undeclared-part citation warning on a touched path prevents local close.
+   Account for every `newly_routed` entry and its reason, including stronger tiers, remappings and new triggers. Only at
+   execution or landing may a nonempty list close locally, and only when you can show that each obligation was already
+   independently examined. A prior path match alone proves nothing. Record the case, authority, earlier review evidence,
+   route comparison and checks in the working log. Any unverified edit or new consequence sends the batch to item 4
+   or 5. Otherwise record the disposition as "fixed and verified locally" rather than claiming a clean rerun. Verified
+   local prose, comment and spec fixes do not restart ordinary code review, scope reassessment or unaffected runtime
+   tests.
 4. **Tier 1b — Scoped blind delta review (`scripts/spec-for --diff <base>..<head> --since <prev>`).** Whenever a
    completed review at `<prev>` exists, item 3 does not apply, and item 5 does not require a full rerun, run a fresh
    blind review routed by `scripts/spec-for --diff <base>..<head> --since <prev>` (one reviewer per shard of the delta
-   listing, with lead duties on its last shard, per "Fan-out over shards"). This covers:
+   listing, with lead duties on its last shard, per "Fan-out over shards"). Examples outside item 3 include:
    - manifest-only routing changes (`implements`, `implements_rules`, `depends`, `wire_depends`, `[[owns]]`,
      `participants` or triggers) (`--since` routes only the root files, the edited manifest and the newly routed or
      dropped-obligation files);
@@ -547,8 +571,15 @@ check its own follow-up.
    `scripts/spec-for --diff <base>..<head> --since <prev>` command including any target override. Each delta reviewer
    reads its delta must-read set in full, checks `<prev>..<head>` against its delta rules, checks `<base>..<head>`
    against every file marked `(newly routed since <prev>)`, and verifies manifest honesty and `HISTORY.md` accuracy for
-   the touched files. If `<prev>` no longer resolves in git (for example, an unpushed rewritten commit after a
-   cross-host handoff), fall back to item 5.
+   the touched files. At execution and landing the caller gives the reviewer the changed premise as a neutral question,
+   without earlier verdicts or proposed answers. Read every interdiff hunk. Scope judgment and lead duties to those
+   changes, their consequences and newly routed obligations. Trace assumptions through the code that creates, changes
+   and consumes the state, including unchanged callers. Expand the relevant details and route any missing paths. Report
+   incomplete coverage if another area needs review. The caller assigns that work or uses item 5 if earlier conclusions
+   no longer hold. Do not reopen unrelated parts of the stack.
+
+   If `<prev>` no longer resolves in git (for example, an unpushed rewritten commit after a cross-host handoff), fall
+   back to item 5.
 5. **Tier 2 — Full fresh blind all-shard rerun (`scripts/spec-for --diff <base>..<head>`).** Require a full rerun over
    the whole candidate whenever:
    - `<prev>..<head>` edits a root spec (`INTERNALS.md`, `CONTRACT/global.md`) or changes the meaning of a category 1 or
