@@ -68,3 +68,10 @@ Use `environment::host_name` for the unavailable card and the hover card. Decide
 questions before a bulk action (`session_list/bulk.rs`, `host_name`) and Replace's YOLO question
 (`session_list/replace_yolo.rs`, `host_name`) also name such a host without the sidebar's label. R-MVW5B asks the bulk
 question for the full host, so decide on those two with the approval.
+
+## Follow-up
+
+Use the sidebar label for the hover card and the unavailable card's explanation. Keep the exact name on its
+troubleshooting line. Show both the friendly label and the exact resource name or alias in approvals, bulk questions,
+Replace's skip-permissions question and Notifications (`rail_notices.rs`). Two sandboxes can have the same recipe label.
+Never replace the full target in a confirmation with that label alone (R-MVW5B).

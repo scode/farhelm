@@ -56,3 +56,8 @@ with the name the registry gives the local host; names are unique (R-SD8RV). Age
 Confidence: confirmed from source; not executed.
 
 Possible cover: none found.
+
+## Follow-up
+
+Use actual host identity on every card surface. Carry identity where only text is available. A remote host called “this
+machine” must keep that name even if the local host has an alias. Leave the agent-facing list and instructions separate.

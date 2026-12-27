@@ -37,3 +37,8 @@ Fix: lower only the cause's first letter. The other causes have no capital after
 Confidence: confirmed from source.
 
 Possible cover: none found.
+
+## Follow-up
+
+Lowercase only the initial letter of the reason. Expect “Session unavailable — host managed by another Farhelm” in
+`session_pane/unavailable_tests.rs` and retire this finding with that change.

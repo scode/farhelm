@@ -52,3 +52,8 @@ the plan, which edits R-3Q60E. The docs of `PlacedBeside::panels` say that only 
 Confidence: confirmed from source and geometry; not seen on a screen.
 
 Possible cover: none. R-3Q60E requires the opposite.
+
+## Follow-up
+
+Apply the placement check to keyboard-focus help too. Try the other vertical side before hiding. A control inside a
+popup may use its own panel's space. Check ordinary help against the sidebar behavior in `layers/beside.rs`.
