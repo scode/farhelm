@@ -53,6 +53,7 @@ use super::view::{
 use super::{DirectAgentTarget, DirectAgentView, OpenDirectAgent};
 use crate::session::Connection;
 use crate::terminal::attachments::{DISMISS_ID as UPLOAD_DISMISS, STRIP_ID};
+use crate::terminal::chrome::{RECONNECT_BUSY_DELAY, RECONNECT_NOW_ID, tests as reconnect_tests};
 use crate::terminal::{CellMetrics, text_size};
 use crate::test_support::{self, advance, click, keys, settle};
 use crate::voice::files::{Stopped, Undelivered};
@@ -6019,6 +6020,97 @@ fn an_end_marker_before_the_snapshot_restarts_the_stream(cx: &mut TestAppContext
         "the faulted stream is closed"
     );
     h.restart_after(1, RUNGS[0]);
+}
+
+/// The chat owns its own stream and deadline. Check that it keeps the same button focused and
+/// unpressable as the terminal during a long attempt and skips the busy look for a quick one.
+#[gpui::test]
+fn reconnect_now_tracks_attempts_and_waits(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    let after = h.cx.update(|_, cx| h.pane.read(cx).after.clone());
+    test_support::request_focus(h.cx, &after);
+    reconnect_tests::check_retries(h.cx, h.opened.fake.borrow_mut().as_mut().unwrap());
+
+    // The automatic request when a host returns bypasses the busy button.
+    h.view.update(h.cx, DirectAgentView::reconnect_now);
+    assert_eq!(h.fake().received(), [FakeDirectAgentRequest::ReconnectNow]);
+}
+
+/// A hidden conversation can reattach while the user reads a shell tab. The deadline must go
+/// away while hidden, but the time already spent connecting still counts on return.
+#[gpui::test]
+fn reconnect_now_counts_hidden_time_and_catch_up(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.cx.update(|window, cx| {
+        window.set_driver_enabled(true);
+        crate::ticker::set_reduced_motion(true, cx);
+    });
+    let armed = |h: &mut Harness<'_>| h.read(|view, _| view.holds_reconnect_deadline());
+    for hidden in [RECONNECT_BUSY_DELAY / 2, RECONNECT_BUSY_DELAY] {
+        h.fake().drop_link();
+        h.fake().end_wait();
+        settle(h.cx);
+        reconnect_tests::check_button(h.cx, false);
+        assert!(armed(&mut h));
+        h.show(false);
+        h.view.update(h.cx, DirectAgentView::tab_hidden);
+        assert!(!armed(&mut h));
+        advance(h.cx, hidden);
+        h.fake().attach();
+        h.fake().announce();
+        settle(h.cx);
+        assert!(!armed(&mut h));
+        h.show(true);
+        reconnect_tests::check_button(h.cx, hidden == RECONNECT_BUSY_DELAY);
+        if hidden < RECONNECT_BUSY_DELAY {
+            assert!(armed(&mut h));
+            advance(h.cx, RECONNECT_BUSY_DELAY - hidden);
+        }
+        reconnect_tests::check_busy_help(h.cx);
+        assert!(!armed(&mut h));
+    }
+}
+
+/// The app opens a fresh stream after a protocol fault, so no stream report starts the delay.
+/// Keep the reason available and the whole card readable from the busy button in a short pane.
+#[gpui::test]
+fn reconnect_now_stays_scrollable_during_a_fault_restart(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.undecodable();
+    test_support::frame(h.cx);
+    reconnect_tests::check_button(h.cx, false);
+    h.restart_after(1, RUNGS[0]);
+    reconnect_tests::check_button(h.cx, false);
+    advance(h.cx, RECONNECT_BUSY_DELAY);
+    reconnect_tests::check_busy_help(h.cx);
+    h.resize(110.);
+    let after = h.cx.update(|_, cx| h.pane.read(cx).after.clone());
+    test_support::request_focus(h.cx, &after);
+    keys(h.cx, "shift-tab");
+    let button_visible = |cx: &mut VisualTestContext| {
+        assert_eq!(
+            test_support::focused_id(cx).as_deref(),
+            Some(RECONNECT_NOW_ID)
+        );
+        test_support::frame(cx)
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(RECONNECT_NOW_ID))
+            .is_some_and(|node| {
+                node.visible_bounds.size.height >= node.bounds.size.height - px(0.5)
+            })
+    };
+    assert!(button_visible(h.cx), "Tab revealed the button");
+    for key in ["pageup", "pagedown", "home", "end"] {
+        keys(h.cx, key);
+        assert_eq!(
+            button_visible(h.cx),
+            matches!(key, "pagedown" | "end"),
+            "{key}"
+        );
+    }
 }
 
 /// Why: the Farhelm interface shows the terminal's reconnect card and keeps its own copy of what the card says, so it

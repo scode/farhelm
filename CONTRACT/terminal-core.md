@@ -178,8 +178,9 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
   also acceptable: R-69EG5).
 - R-QX3VH: Terminal recovery follows the host-connection regimes: bounded retries, then periodic re-probing, so a
   terminal whose network returns overnight is there again.
-- R-X2Z4P: The recovery phase shows in the terminal with a way to retry at once; a recovered terminal reattaches like
-  any attach, landing where the session is now.
+- R-X2Z4P: The recovery phase shows in the terminal with a way to retry at once during scheduled waits (shown
+  unavailable while an attempt is under way). A recovered terminal reattaches like any attach, landing where the session
+  is now.
 - R-13JEK: A stream that keeps sending messages the terminal cannot read gets the bounded retries, then stops on an
   error line with a way to retry, without re-probing.
 
@@ -760,8 +761,13 @@ test:crates/farhelm-helm-client/src/terminal/tests.rs::a_successful_attachment_s
 
 A recovered terminal does not scroll its history past again.
 
+`Reconnect now` is unavailable while an attempt is under way, as R-48MNQ describes.
+
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_phase_line_follows_the_ladder_into_probing,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::reconnect_now_sends_one_request_per_press,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::reconnect_now_tracks_attempts_and_waits,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::reconnect_now_counts_hidden_time_and_catch_up,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::reconnect_now_skips_a_restarts_wait,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_card_stays_through_the_reconnects_catch_up_and_goes_when_it_is_live,
 review
 

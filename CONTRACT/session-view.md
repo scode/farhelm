@@ -44,7 +44,8 @@ filters in the session-list part, and the terminal's own behavior in the termina
   interrupted card.
 - R-48MNQ: A dropped terminal stream between window and helm shows the same card with
   `Session unavailable — reconnecting`, the reason if the last attempt was refused with one, and Reconnect now, not a
-  red banner (exceptions in detail).
+  red banner (exceptions in detail). On terminals and chats the button works during scheduled waits. After a brief delay
+  during an attempt it shows why it's unavailable, keeps focus and ignores presses.
 
 **The empty pane**
 
@@ -264,6 +265,11 @@ and a neutral `Reconnect now` button. Recoverable drops show no red detach banne
 with a reason, whether the host or the helm gave it, the card also shows that reason while the retries go on. The next
 attempt's result replaces or removes it.
 
+While an attempt is under way, `Reconnect now` is shown unavailable and says why, keeps keyboard focus and ignores
+presses. A brief delay first keeps quick attempts from flickering. It is available again during scheduled waits. This
+holds for terminals and directly integrated agents alike. R-FCWQN and R-48NJ4 give the scheduled waits and how long an
+attempt may take.
+
 Exceptions: the recovery card (R-ZW3YM) takes over in the main tab's place when a reachable host reports no agent
 terminal; stall decisions keep their explicit banners; and a window displaced from the seat says so in place of
 everything else (the helm-connection part's one GUI at a time).
@@ -271,7 +277,11 @@ everything else (the helm-connection part's one GUI at a time).
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_refused_delete_shows_the_notices_it_held,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::detached_and_refused_offer_reconnect,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_reconnect_card_gives_the_last_refusals_reason,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_reconnect_card_gives_the_last_refusals_reason, review
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_reconnect_card_gives_the_last_refusals_reason,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::reconnect_now_tracks_attempts_and_waits,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::reconnect_now_tracks_attempts_and_waits,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_page_keys_scroll_a_cut_card_from_reconnect_now,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::reconnect_now_stays_scrollable_during_a_fault_restart, review
 
 ### R-H0KM3: Welcome to Farhelm
 

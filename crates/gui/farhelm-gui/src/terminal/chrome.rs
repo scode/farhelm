@@ -26,24 +26,25 @@
 //! The words are shared too, so they speak of the session and never of "this terminal": a directly integrated agent's
 //! surface shows them unchanged.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use farhelm_helm_client::terminal::{ReconnectPhase, ReconnectStatus, StreamState, TerminalLadder};
 use farhelm_proto::DetachCode;
 use farhelm_proto::host_appearance::HostColor;
 use farhelm_proto::ui_channel::{HostView, PREFERENCES_KEY, Preferences, SessionRow};
 use gpui::{
-    AnyElement, App, Div, ExternalPaths, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, App, Context, Div, ExternalPaths, InteractiveElement, IntoElement, ParentElement,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 
 use crate::components::{
     Banner, Button, HoverHelp, Role, Tier, scroll_from_controls, status_card, status_heading,
+    unavailable_name,
 };
 use crate::focus;
 use crate::host_text::{HostSentence, HostText};
-use crate::theme;
+use crate::{theme, ticker};
 
 // ---- Words and ids -------------------------------------------------------------------------------------------------
 
@@ -74,6 +75,11 @@ const RECONNECT_REASON_LEAD: &str = "Last attempt failed: ";
 
 /// Reconnect now's hover help, the old button's tooltip word for word.
 const RECONNECT_NOW_HELP: &str = "Try reconnecting right away";
+
+const RECONNECT_BUSY_HELP: &str = "A reconnect attempt is already underway";
+
+/// Avoid flashing the button unavailable for an attempt that finishes almost immediately.
+pub(crate) const RECONNECT_BUSY_DELAY: Duration = Duration::from_millis(250);
 
 /// Reconnect now's id, which tests and the test bridge find it by.
 pub(crate) const RECONNECT_NOW_ID: &str = "terminal-reconnect-now";
@@ -219,8 +225,8 @@ pub(crate) fn status_banner(
 
 // ---- The reconnect card --------------------------------------------------------------------------------------------
 
-/// Where a surface that is coming back by itself stands, as its reconnect card shows it. Every report replaces it whole,
-/// and an attachment clears the reason, so the reason stays until the next attempt's result and no longer (R-48MNQ).
+/// Each report replaces the reconnect card's phase and reason. The attempt's start survives further
+/// reports and the catch-up after attachment, so neither postpones the busy indication (R-CSP8M).
 #[derive(Clone, Debug)]
 pub(crate) struct Recovery {
     /// What the phase line says.
@@ -228,23 +234,54 @@ pub(crate) struct Recovery {
     /// Why the last attempt was refused, when it was refused with a reason; `None` draws no reason line. A host can
     /// have written it, so it is host text (R-07RYQ).
     pub(crate) reason: Option<HostText>,
+    attempt_since: Option<Instant>,
 }
 
 impl Recovery {
-    /// The stream's own report of a reconnect.
-    pub(crate) fn reported(status: ReconnectStatus, reason: Option<&str>) -> Recovery {
+    /// Only a scheduled wait separates attempts on the card. A protocol fault schedules one
+    /// locally, with no refusal to report.
+    pub(crate) fn reported(
+        status: ReconnectStatus,
+        reason: Option<&str>,
+        previous: Option<&Self>,
+        now: Instant,
+    ) -> Recovery {
         Recovery {
             status,
             reason: reason.map(HostText::from_host),
+            attempt_since: status
+                .next_attempt_in
+                .is_none()
+                .then(|| previous.and_then(|old| old.attempt_since).unwrap_or(now)),
         }
+    }
+
+    /// A local restart opens a fresh stream, which won't report the end of the wait we scheduled.
+    pub(crate) fn start_attempt(&mut self, now: Instant) {
+        self.status.next_attempt_in = None;
+        self.attempt_since = Some(now);
+    }
+
+    /// Time until the button changes. Zero means already busy, absent means between attempts.
+    fn busy_remaining(&self, now: Instant) -> Option<Duration> {
+        self.attempt_since
+            .map(|start| RECONNECT_BUSY_DELAY.saturating_sub(now.saturating_duration_since(start)))
+    }
+
+    fn is_busy(&self, now: Instant) -> bool {
+        self.busy_remaining(now) == Some(Duration::ZERO)
     }
 }
 
-/// A restart the surface makes itself after a protocol fault: no peer refused anything, so there is no reason.
-impl From<ReconnectStatus> for Recovery {
-    fn from(status: ReconnectStatus) -> Recovery {
-        Recovery::reported(status, None)
-    }
+/// Wake the card once even when the spinner is still. The view owns this deadline only while
+/// drawn. On return from a hidden tab the attempt may already have crossed the threshold.
+pub(crate) fn busy_deadline<T: 'static>(
+    card: Option<&Recovery>,
+    cx: &mut Context<T>,
+) -> Option<ticker::Deadline> {
+    let left = card?.busy_remaining(cx.background_executor().now())?;
+    let view = cx.entity_id();
+    (!left.is_zero()).then(|| ticker::after(left, cx, move |cx| cx.notify(view)))
 }
 
 /// The reconnect card's phase line for `status`, in the old card's templates word for word (see "The phase line" in
@@ -280,7 +317,7 @@ fn rounded_seconds(wait: Duration) -> u128 {
 /// The reconnect card over its scrim, its spinner at `step` (see "The reconnect card" in the attached terminal's
 /// module docs): the old `.terminal-connecting.terminal-reconnecting` overlay and its `.session-unavailable-card`,
 /// with the heading, the explanation, the phase line for `recovery`, its reason if it has one, and Reconnect now, which
-/// calls `reconnect_now`.
+/// calls `reconnect_now` unless the attempt has made the button unavailable (R-CSP8M).
 /// `scroll` is the card's own scroll position, which the owner keeps across frames and makes anew per outage.
 ///
 /// The card takes the pointer, so it hides the surface's own drop target under it; `dropped` is the surface's drop
@@ -301,12 +338,23 @@ pub(crate) fn reconnect_card(
     cx: &App,
 ) -> AnyElement {
     let palette = theme::palette(cx);
+    let busy = recovery.is_busy(cx.background_executor().now());
+    let help = if busy {
+        RECONNECT_BUSY_HELP
+    } else {
+        RECONNECT_NOW_HELP
+    };
     let button = Button::new(
         RECONNECT_NOW_ID,
         "Reconnect now",
-        HoverHelp::tooltip(RECONNECT_NOW_HELP),
+        HoverHelp::tooltip(help),
         Role::Button,
     )
+    .when(busy, |button| {
+        button
+            .busy(true)
+            .accessible_name(unavailable_name("Reconnect now", help))
+    })
     .tier(Tier::Neutral)
     .compact()
     .on_click(move |_, _, cx| reconnect_now(cx));
@@ -470,8 +518,112 @@ pub(crate) fn inert_scrim(cx: &App) -> Div {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::layers;
+    use crate::test_support::{self, advance, click, keys, settle};
+    use farhelm_helm_client::fake::terminal::{FakeStream, FakeStreamRequest};
+    use gpui::{Modifiers, VisualTestContext};
+
+    /// Read the last draw, without requesting one. An extra frame here would hide a missed
+    /// deadline, especially when reduced motion leaves no spinner to redraw the card.
+    pub(crate) fn check_button(cx: &mut VisualTestContext, busy: bool) {
+        cx.update(|window, _| {
+            let button = window
+                .driver_nodes()
+                .iter()
+                .find(|node| node.element_id.as_deref() == Some(RECONNECT_NOW_ID))
+                .expect("Reconnect now on the card");
+            assert_eq!(button.disabled, busy);
+            let name = if busy {
+                "Reconnect now: a reconnect attempt is already underway"
+            } else {
+                "Reconnect now"
+            };
+            assert_eq!(button.label.as_deref(), Some(name));
+        });
+    }
+
+    /// Hover afresh to check the busy button's help without picking up
+    /// a tooltip left over from the previous state (R-KYSGE).
+    pub(crate) fn check_busy_help(cx: &mut VisualTestContext) {
+        check_button(cx, true);
+        let away = test_support::center(cx, RECONNECT_CARD_ID);
+        cx.simulate_mouse_move(away, None, Modifiers::none());
+        settle(cx);
+        let at = test_support::center(cx, RECONNECT_NOW_ID);
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        advance(cx, layers::HOVER_DELAY);
+        let shown = cx.update(|window, cx| layers::shown_tooltip(window, cx));
+        assert_eq!(
+            shown.as_ref().map(|help| help.text.as_ref()),
+            Some(RECONNECT_BUSY_HELP)
+        );
+    }
+
+    /// Both surfaces get the same ladder from the fake. Exercise a short attempt and two long
+    /// ones, including a manual retry. Inspect requests because a stream ignores a retry it
+    /// receives mid-attempt, which would otherwise hide a press getting past the busy button.
+    pub(crate) fn check_retries<I, O>(cx: &mut VisualTestContext, stream: &mut FakeStream<I, O>) {
+        cx.update(|window, cx| {
+            window.set_driver_enabled(true);
+            ticker::set_reduced_motion(true, cx);
+        });
+        stream.drop_proven_link();
+        settle(cx);
+        check_button(cx, false);
+        let focused = |cx: &mut VisualTestContext| {
+            assert_eq!(
+                test_support::focused_id(cx).as_deref(),
+                Some(RECONNECT_NOW_ID)
+            );
+        };
+        keys(cx, "shift-tab");
+        focused(cx);
+        stream.received();
+        advance(cx, RECONNECT_BUSY_DELAY);
+        check_button(cx, true);
+        focused(cx);
+        click(cx, RECONNECT_NOW_ID);
+        keys(cx, "enter space");
+        focused(cx);
+        assert!(
+            !stream
+                .received()
+                .iter()
+                .any(|request| matches!(request, FakeStreamRequest::ReconnectNow))
+        );
+
+        stream.drop_link();
+        settle(cx);
+        check_button(cx, false);
+        focused(cx);
+        keys(cx, "enter");
+        assert!(
+            stream
+                .received()
+                .iter()
+                .any(|request| matches!(request, FakeStreamRequest::ReconnectNow))
+        );
+        settle(cx);
+        advance(cx, RECONNECT_BUSY_DELAY - Duration::from_millis(1));
+        check_button(cx, false);
+        stream.drop_link();
+        settle(cx);
+        advance(cx, RECONNECT_BUSY_DELAY);
+        check_button(cx, false);
+
+        stream.end_wait();
+        settle(cx);
+        check_button(cx, false);
+        advance(cx, RECONNECT_BUSY_DELAY);
+        check_button(cx, true);
+        focused(cx);
+        // Moving the pointer alone can't dismiss help that keyboard focus
+        // owns. Leave the button before checking its new hover text (R-AXZPT).
+        keys(cx, "tab");
+        check_busy_help(cx);
+    }
 
     /// The fault ladder is shared by the terminal and the direct-agent view, so its numbers are pinned here once:
     /// faults 1 to 6 wait the stream ladder's six active rungs in order, numbered "of 6", and the seventh has no
