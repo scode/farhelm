@@ -61,6 +61,21 @@ pub(super) const SKIPPED: &str = "Copy skipped: a newer copy was started";
 /// Why an image cannot be copied on Linux, whether the hover's path or the read's says so.
 const LINUX_IMAGE_REFUSAL: &str = "only text can be copied on Linux (image copy is macOS-only)";
 
+/// Either text check can reject another encoding. Offer a download (R-N7S0F) and name only what this clipboard accepts.
+fn text_refusal(platform: Platform) -> String {
+    match platform {
+        Platform::Mac => {
+            "Farhelm can copy only supported images or UTF-8 text without null bytes. \
+             Click the file link to download it instead."
+        }
+        Platform::Linux => {
+            "Farhelm can copy only UTF-8 text without null bytes. \
+             Click the file link to download it instead."
+        }
+    }
+    .into()
+}
+
 /// The raster image extensions a copy recognizes, lower case. Each names one of GPUI's clipboard image formats
 /// ([`image_format`]); SVG is not here because it is text and copies as such, and AVIF is not because GPUI cannot put it
 /// on the clipboard.
@@ -161,11 +176,11 @@ pub(super) fn classify(path: &str, bytes: Vec<u8>, platform: Platform) -> Result
         return Ok(Clip::Image(Image::from_bytes(format, bytes)));
     }
     if bytes.contains(&0) {
-        return Err("the file is not text or a supported image".into());
+        return Err(text_refusal(platform));
     }
     String::from_utf8(bytes)
         .map(Clip::Text)
-        .map_err(|_| "the file is not text or a supported image".into())
+        .map_err(|_| text_refusal(platform))
 }
 
 /// A format's name with its article, as it reads before "extension" in a refusal.

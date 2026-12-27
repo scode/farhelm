@@ -71,7 +71,7 @@ const BRICK_ANNOUNCEMENTS_PATH: &str = "announcements-test.json";
 /// This is separate from hardened webbrowser: local paths are admitted only
 /// by the download handler's extension policy, never by the HTTP(S) opener.
 /// Errors become the reason after `not opened:` in the save notice, so their
-/// authored text stays a lowercase clause rather than a standalone label.
+/// text starts with a clause before any advice on what to try next.
 #[cfg(target_os = "macos")]
 fn open_saved_file(path: &Path) -> Result<(), String> {
     let status = Command::new("/usr/bin/open")
@@ -84,7 +84,10 @@ fn open_saved_file(path: &Path) -> Result<(), String> {
     if status.success() {
         Ok(())
     } else {
-        Err(format!("the default-app opener exited with {status}"))
+        // The status alone doesn't tell us why opening failed. Offer a way to try another app.
+        Err(format!(
+            "macOS couldn't open the file ({status}). In Finder, use Open With to choose an app."
+        ))
     }
 }
 

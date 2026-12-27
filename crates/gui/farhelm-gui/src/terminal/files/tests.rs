@@ -304,11 +304,16 @@ fn each_click_chord_names_exactly_one_action() {
 /// copied as text, and nothing but valid UTF-8 without NUL is text. Specified: text, text with escape sequences and an
 /// SVG copy as text on both platforms, an empty file as empty text; each listed raster extension (any case) holding its
 /// format's signature copies as that image on a Mac, and as nothing on Linux; a PNG name over text, an AVIF and a PDF
-/// (binary) are refused, as are invalid UTF-8 and text holding a NUL byte.
+/// (binary) are refused, as are invalid UTF-8 and text holding a NUL byte. The Linux refusal must not suggest
+/// that its clipboard accepts images.
 #[test]
 fn only_text_and_listed_images_reach_the_clipboard() {
     use copy::{Clip, classify};
     use gpui::{Image, ImageFormat};
+    assert_eq!(
+        classify("customers.csv", b"caf\xe9".to_vec(), Platform::Linux),
+        Err("Farhelm can copy only UTF-8 text without null bytes. Click the file link to download it instead.".into())
+    );
     for platform in [Platform::Mac, Platform::Linux] {
         for (path, bytes) in [
             ("/w/notes.md", b"# notes\n".to_vec()),
@@ -2195,8 +2200,8 @@ fn a_success_fades_and_a_failure_stays_until_the_next_press_or_download(cx: &mut
 /// and "a native modified click saves without opening when hover offered only download"): off a Mac a Ctrl-click on a
 /// file the helm offered opening asks to open, and the line adds "opened", or, when the helm could not, "not opened:"
 /// and its reason after where the file was saved; Cmd does nothing there; on a Mac Cmd opens and Ctrl does not; a
-/// modified click on a file the hover offered no opening for saves without asking to open and says opening was not
-/// offered.
+/// modified click on a file the hover offered no opening for saves without asking to open and points to the
+/// file type setting.
 #[gpui::test]
 fn the_modifier_click_opens_only_what_the_helm_offered(cx: &mut TestAppContext) {
     let (ctrl, cmd) = (
@@ -2253,7 +2258,7 @@ fn the_modifier_click_opens_only_what_the_helm_offered(cx: &mut TestAppContext) 
     assert_eq!(
         h.status().as_deref(),
         Some(
-            "Saved to /home/u/Downloads/data.bin · not opened (this file type can't be opened automatically)"
+            "Saved to /home/u/Downloads/data.bin · not opened: this type wasn't set to open. Check Settings → Terminal → File types to open."
         )
     );
 
@@ -2403,7 +2408,10 @@ fn a_copy_click_puts_the_contents_on_the_clipboard_without_saving(cx: &mut TestA
     h.read_back(Ok(b"\x7fELF\x02\x01\x01\0".to_vec()));
     assert_eq!(
         h.status().as_deref(),
-        Some("Copy failed: the file is not text or a supported image")
+        Some(
+            "Copy failed: Farhelm can copy only supported images or UTF-8 text without null bytes. \
+             Click the file link to download it instead."
+        )
     );
     assert_eq!(
         h.clipboard().as_deref(),

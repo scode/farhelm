@@ -796,7 +796,7 @@ impl EndedDownload {
                     Some(Opening::Refused(why)) => line.text(" · not opened: ").host(why),
                     Some(Opening::Unanswered) => line.text(" · not opened"),
                     Some(Opening::NotOffered) => {
-                        line.text(" · not opened (this file type can't be opened automatically)")
+                        line.text(" · not opened: this type wasn't set to open. Check Settings → Terminal → File types to open.")
                     }
                 }
             }
