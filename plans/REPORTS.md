@@ -131,3 +131,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`uninstall-retained-keys`](reports/uninstall-retained-keys.report.md) landed 2026-12-27 in #6949: Explain which keys stay on the host.
 - [`attachment-lifetime`](reports/attachment-lifetime.report.md) landed 2026-12-27 in #6950: Specify when temporary attachments go away.
 - [`slow-host-remove-and-forget`](reports/slow-host-remove-and-forget.report.md) landed 2026-12-27 in #6945: Show neutral progress and the matching late result for SSH Remove and confirmed Forget in Hosts.
+- [`recover-waiting`](reports/recover-waiting.report.md) landed 2026-12-27 in #6951: Recover waiting messages after a host reboot.
