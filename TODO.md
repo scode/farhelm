@@ -57,6 +57,14 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
+- **Clear stale Always update failures after an import.** Clear the attention entry whenever import replaced or might
+  have replaced configuration, even if automatic updates remain off or Settings closed during import. Keep it on refusal
+  before any change. From plan `settings-pages-keep-edits`. Plan: `plans/queue/clear-imported-update-failures.md`.
+
+- **Close the active Open-Source Notices window from the keyboard.** Handle Escape on Mac and Linux and Cmd+W on Mac in
+  that window. Leave the main window's tabs and sessions alone and add no menu command. From plan
+  `screen-readers-reach-controls`. Plan: `plans/queue/close-notices-window.md`.
+
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to
