@@ -27,8 +27,8 @@ sessions-restart part.
   must be surfaced as a retirement: older OMP sessions lose tracking until relaunched.
 - R-EYYXD: OMP sessions launched under the old gateless asset fail closed (they run with no capture) until a relaunch
   installs the current asset.
-- R-KX083: An OMP launch whose conversation reporter does not match the running Farhelm gets a session-tracking
-  notification; it is the only refused conversation report that notifies.
+- R-KX083: An OMP launch whose conversation reporter is unrecorded or differs from the running Farhelm's gets a
+  session-tracking notification. Only these refused reports notify.
 
 **Reports and locators**
 
@@ -98,12 +98,15 @@ They stay runnable, with Restart unavailable for lack of a capture.
 enforced_by: test:crates/farhelm-supervisor/src/pi_extension.rs::omp_gated_asset_publishes_beside_the_old_artifact,
 review
 
-### R-KX083: A mismatched OMP reporter notifies
+### R-KX083: An unverified or mismatched OMP reporter notifies
 
-The session-tracking notifications cover this case. Every other refused report is the system working and never notifies
-(R-EZETZ, in the notifications-notices part).
+When there is no record of the launch's reporter, for example after restoring an older backup, the session-tracking
+notification says that Farhelm cannot verify the reporter. A missing or unreadable file alone does not notify. Every
+other refused report is the system working and never notifies (R-EZETZ, in the notifications-notices part).
 
-enforced_by: review
+enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::omp_recorded_older_reporter_warns_once_per_launch,
+test:crates/farhelm-supervisor/src/service/notifications.rs::unverified_omp_reporter_advice_depends_on_the_saved_conversation,
+review
 
 ### R-D3WQT: What refuses OMP attribution
 

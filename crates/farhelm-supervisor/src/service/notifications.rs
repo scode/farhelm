@@ -26,7 +26,7 @@
 //! - [`NotificationKind::ResumeWithdrawn`]: Restart withdrew the resume offer (R-8CRM9).
 //! - [`NotificationKind::ThreadReadRefused`]: Codex refused the metadata read on Restart (R-8CRM9).
 //! - [`NotificationKind::ReporterMismatch`]: OMP admission, when the launch's
-//!   recorded reporter does not match this build.
+//!   reporter is unrecorded or does not match this build.
 //! - [`NotificationKind::CodexPinCorrected`]: Codex admission, when the hook's
 //!   emitter is a recorded ancestor of the pinned process and corrects its conversation.
 //! - [`NotificationKind::GrokPinCorrected`]: Grok admission, when an ancestor's
@@ -85,8 +85,8 @@ pub(crate) enum NotificationKind {
     /// The next capture pass would immediately mark a withdrawal resolved,
     /// even though it has no new evidence that Codex can read the thread.
     ThreadReadRefused,
-    /// A launch whose conversation reporter does not match this build, so
-    /// its reports cannot be accepted.
+    /// The conversation reporter is unrecorded or differs from this build's.
+    /// Either way we cannot accept reports for this launch.
     ReporterMismatch,
     /// The Codex hook came from a recorded ancestor of the pinned reporter and
     /// selected the ancestor's verified conversation.
@@ -386,6 +386,10 @@ pub(crate) fn resume_withdrawn_text(agent: &str) -> String {
 /// Why an OMP launch's reports could not be accepted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReporterMismatch {
+    /// The launch record can be missing after a restore, a failed write
+    /// or an upgrade from a build that never recorded the reporter. The file
+    /// on disk today cannot tell us which reporter the session loaded.
+    UnverifiedReporter,
     /// The launch installed an older reporter than this build's (it started
     /// before an upgrade). A new launch gets the current one.
     OlderReporter,
@@ -401,6 +405,16 @@ pub(crate) enum ReporterMismatch {
 /// that later switches go unseen.
 pub(crate) fn reporter_mismatch_text(cause: ReporterMismatch, captured: bool) -> &'static str {
     match (cause, captured) {
+        (ReporterMismatch::UnverifiedReporter, true) => {
+            "Farhelm can't verify how conversation tracking was set up for this OMP session, \
+             so it can no longer follow conversation changes. Restart restores tracking and \
+             resumes the last conversation Farhelm knew about."
+        }
+        (ReporterMismatch::UnverifiedReporter, false) => {
+            "Farhelm can't verify how conversation tracking was set up for this OMP session, \
+             so it can't follow conversation changes and Restart can't resume this conversation. \
+             Use Replace with… to start a new conversation with tracking enabled."
+        }
         (ReporterMismatch::OlderReporter, true) => {
             "This OMP session was started with an older conversation reporter, so Farhelm no \
              longer follows which conversation it is in. Restart starts it again with the current \
@@ -750,6 +764,23 @@ fn newer_or_equal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Losing the launch record tells us nothing about the reporter's age.
+    /// Only a saved conversation gives Restart something to resume.
+    #[test]
+    fn unverified_omp_reporter_advice_depends_on_the_saved_conversation() {
+        for captured in [true, false] {
+            let text = reporter_mismatch_text(ReporterMismatch::UnverifiedReporter, captured);
+            assert!(text.contains("can't verify"));
+            assert!(!text.contains("older"));
+            assert!(text.contains("conversation tracking"));
+            assert_eq!(text.contains("Restart restores tracking"), captured);
+            assert_eq!(text.contains("tracking enabled"), !captured);
+            assert_eq!(text.contains("resumes the last conversation"), captured);
+            assert_eq!(text.contains("Restart can't resume"), !captured);
+            assert_eq!(text.contains("Replace with"), !captured);
+        }
+    }
 
     /// The conflict notice explains the cost of preserving the user's
     /// flag. A launch carrying an identity can already resume, so the

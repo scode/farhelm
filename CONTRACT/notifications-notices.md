@@ -38,7 +38,7 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
   launch names the dropped conversation's ID, offers to copy it (eligibility and feedback in detail), and says how to
   try to reopen it, or where that is not possible. It stays unresolved (accepted gap in detail).
 - R-EZETZ: Other refused conversation reports (subagent, child agent process, overtaken by relaunch or delete, passing
-  error) never notify (exception: the OMP reporter mismatch, R-KX083).
+  error) never notify (exception: OMP's unverified or mismatched reporter, R-KX083).
 - R-S25PS: Each session-tracking notification says what happened and what the user can do, or what they lose; it never
   points at a log.
 - R-TPNTJ: The silent-hook warning names the agent and its normal report timing and says Restart cannot resume until the
@@ -288,7 +288,7 @@ test:crates/gui/farhelm-gui/src/notices_bell/tests.rs::keyboard_copy_keeps_the_l
 
 A report refused because it came from a subagent, from an agent process the session's agent started itself, was
 overtaken by a relaunch or delete, or was turned away by a passing error is the system working. The one refused report
-that notifies is OMP's reporter mismatch (R-KX083, in the harness-omp part).
+that notifies comes from an OMP launch whose reporter is unverified or mismatched (R-KX083, in the harness-omp part).
 
 enforced_by: review
 

@@ -2,6 +2,12 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## OMP reporter notices
+
+- 2026-12-27 (R-KK4K6, R-KX083, R-EZETZ) Restoring an older database can lose the record of a newer launch's reporter.
+  That leaves the same gap as an upgrade from a build that never wrote the record. Both prevent tracking conversation
+  changes, but only a recorded older asset justifies telling the user that the reporter is old.
+
 ## Last activity
 
 - 2026-12-26 (R-R1Z4Y, R-RRR6Z, R-2Y4WV, R-3YG7J, R-N51NF, R-88N50) A dispatched prompt dates its turn, and a run found
