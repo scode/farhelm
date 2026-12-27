@@ -21,13 +21,12 @@ use serde::{Deserialize, Serialize};
 ///
 /// Stored in every checkpoint, the host's initial one included, so a
 /// supervisor that adopts the host learns what it runs from the host alone.
-/// Part of checkpoint formats 1 to 10, so frozen like them: a field is
+/// Part of every checkpoint format, so frozen like them. A field is
 /// never changed or removed (`CONTRACT.md`, R-AE47K).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LaunchPlan {
-    /// The agent's working directory, absolute: ACP sessions are opened in
-    /// it.
+    /// Absolute working directory for the agent's conversation.
     pub(crate) cwd: String,
     /// A conversation to continue (a named start's `--conversation`, or
     /// Restart's resume), or none for a new one.
@@ -42,16 +41,18 @@ pub(crate) struct LaunchPlan {
     /// selector, leaving that setting up to the agent.
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) exact_config_overrides: bool,
-    /// Whether the launch is Guarded: the driver switches the agent to its
-    /// asking mode before anything else runs. A YOLO launch carries its
-    /// flag on the command line instead and leaves the mode alone.
+    /// Which permission policy the driver must establish before taking input.
     pub(crate) guarded: bool,
+    /// Format 11. An omitted reviewer leaves the protocol's Guarded
+    /// default in force. An explicit choice must survive adoption.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) guarded_reviewer: Option<farhelm_proto::GuardedReviewer>,
     /// A prompt sent as the session's first turn, once the settings above
     /// are applied.
     pub(crate) initial_prompt: Option<String>,
-    /// Text appended to the agent's system prompt (the instructions pointer
-    /// and the launch's extra instructions), or none when instructions are
-    /// off (`FARHELM_AGENT_INSTRUCTIONS=off`).
+    /// The instructions pointer and the launch's extra instructions, or
+    /// none when instructions are off. Each driver applies this through
+    /// its own protocol. Never store the agent's own instructions here.
     pub(crate) system_prompt_append: Option<String>,
     /// This run is a Restart continuing the session's own conversation
     /// (`conversation`), a named Restart with included, rather than a first
@@ -122,7 +123,8 @@ pub(crate) enum OutboundKind {
     Prompt,
     /// The user's answer to a permission request.
     PermissionAnswer,
-    /// The user's cancel of a turn.
+    /// A turn interrupted by the user or because the agent changed
+    /// permissions mid-turn.
     Cancel,
     /// The mid-run `session/new` requested by `/clear` (R-BWGME). Unlike
     /// [`OutboundKind::Protocol`], it is the user's request and its loss
@@ -183,6 +185,9 @@ pub(crate) struct Outbound {
     /// Pairs the write-ahead intent with the driver's evidence. Kept
     /// outside the bytes because this ID never goes to the agent.
     pub(crate) prompt_id: Option<String>,
+    /// The protocol's own identifier for the same message. Recovery
+    /// can match a history item without giving the agent our prompt ID.
+    pub(crate) client_user_message_id: Option<String>,
 }
 
 /// The observation time supplied to one driver step and what it produced, in order.
@@ -196,6 +201,13 @@ pub(crate) struct Effects {
     /// Messages to write to the agent's stdin, in this order, after the
     /// runtime has recorded them write-ahead.
     pub(crate) outbound: Vec<Outbound>,
+    /// A failure made it unsafe to finish sending earlier messages. Drop
+    /// those still in the runtime's hands except cancels. The host can
+    /// still deliver a message already handed over. This step may itself
+    /// send an interrupt, which goes through ordinary write-ahead delivery.
+    /// Only after reconciliation, when the runtime knows what it can
+    /// still withdraw.
+    pub(crate) withdraw_unsent: bool,
     /// Events for the transcript and every viewer.
     pub(crate) events: Vec<DirectAgentOutput>,
     /// A session/load began replaying history: the runtime sets the
@@ -278,8 +290,8 @@ pub(crate) enum Rehydrate {
 ///
 /// The runtime admits a step (a line of the agent's stdout, an output gap,
 /// the last line when stdout closes, the protocol's start and settlement
-/// of saved requests, a viewer's input) only while this much room is left
-/// below the checkpoint's bounds
+/// of saved requests, a request timeout, a viewer's input) only while
+/// this much room is left below the checkpoint's bounds
 /// on unwritten messages (`super::checkpoint::MAX_INTENTS`,
 /// `super::checkpoint::MAX_INTENT_BYTES`), and otherwise defers it until
 /// the agent has read enough of its input (`CONTRACT.md`, R-PS4ZX). So the
@@ -306,6 +318,7 @@ impl Effects {
         let Effects {
             event_time: _,
             outbound,
+            withdraw_unsent,
             events,
             rehydrate,
             fresh_transcript,
@@ -316,6 +329,7 @@ impl Effects {
             protocol_broken,
         } = self;
         outbound.is_empty()
+            && !withdraw_unsent
             && events.is_empty()
             && rehydrate.is_none()
             && !fresh_transcript
@@ -337,6 +351,7 @@ impl Effects {
             bytes,
             kind,
             prompt_id: None,
+            client_user_message_id: None,
         });
     }
 
@@ -358,11 +373,11 @@ pub(crate) enum DriverPhase {
     /// no checkout-preparation notices, never an early end), though the
     /// driver holds prompts until the new conversation is ready.
     Ready,
-    /// The run failed to start, for good: the handshake or the session could
+    /// The run failed for good. The handshake or the session could
     /// not be opened, a named start or a Restart could not continue its
-    /// conversation, or a Guarded launch could not be guarded. No prompt,
-    /// permission answer or setting reaches the agent from then on (it is
-    /// only told "no" to what it asks); the detail says why.
+    /// conversation, or a Guarded launch could not establish or keep its
+    /// permissions. The driver sends no new prompt or setting and denies
+    /// any further requests. The detail says why.
     Failed(String),
 }
 
@@ -394,8 +409,8 @@ pub(crate) struct DriverView {
     /// a supervisor restart may clear it, never set it
     /// ([`DirectAgentDriver::after_supervisor_restart`], R-3CZP5).
     pub(crate) yolo_latched: bool,
-    /// The conversation the agent's protocol opened, which the session
-    /// captures for Restart (R-K32D7). `None` until one is open, and always
+    /// The conversation the session can capture for Restart (R-K32D7).
+    /// `None` until one is open and confirmed, and always
     /// for an agent that advertises no way to continue a conversation: a
     /// capture would offer a Restart that Farhelm already knows cannot
     /// resume (R-3XDE5).
@@ -416,6 +431,12 @@ pub(crate) struct DriverView {
 /// clock). `now_ms` is Unix milliseconds, for the turn timestamps viewers
 /// show.
 pub(crate) trait DirectAgentDriver: Send {
+    /// A partial reply can contain private fields the driver would never
+    /// retain. These protocols rebuild the line from the host journal.
+    fn replay_partial_stdout(&self) -> bool {
+        false
+    }
+
     /// The pair plain Restart should keep. None means leave the saved
     /// choices alone, including while a fresh conversation is opening.
     fn settled_config_overrides(&self) -> Option<crate::store::DirectConfigOverrides>;
@@ -430,8 +451,22 @@ pub(crate) trait DirectAgentDriver: Send {
     /// Zero means no choice has been accepted on this host.
     fn config_accepted_at(&self) -> u64;
 
-    /// Start the protocol: the handshake's first message.
+    /// Start the protocol. `out.event_time` dates this live step so
+    /// the first request can have a deadline too.
     fn begin(&mut self, plan: &LaunchPlan, out: &mut Effects);
+
+    /// Earliest outstanding request deadline, in Unix milliseconds so
+    /// adoption can keep the original wait. A driver without timed
+    /// requests doesn't wake the runtime.
+    fn next_deadline_ms(&self) -> Option<u64> {
+        None
+    }
+
+    /// Settle due requests after journal replay. Like a line of output,
+    /// this gets room for one step. Retire or advance the deadline even
+    /// if nothing is sent, or the runtime will wake again immediately.
+    fn on_deadline(&mut self, _now_ms: u64, _out: &mut Effects) {}
+
     /// One line of stdout without its newline. `end_offset` is the host's
     /// output position after the line, including the newline if present.
     ///
@@ -553,8 +588,9 @@ pub(crate) trait DirectAgentDriver: Send {
 
     /// The most any one step of this driver adds to the write-ahead record:
     /// [`Self::begin`] together with [`Self::settle_restored`],
-    /// [`Self::on_line`], [`Self::on_input`], [`Self::on_gap`] or
-    /// [`Self::on_dropped`], whatever state the driver is in ([`StepBound`]).
+    /// [`Self::on_line`], [`Self::on_input`], [`Self::on_gap`],
+    /// [`Self::on_dropped`], or [`Self::on_deadline`], whatever state
+    /// the driver is in ([`StepBound`]).
     /// A protocol's own figure, since only the driver knows how many
     /// messages one step of its protocol can send (held prompts let go at
     /// once, requests answered, the launch's opening).
@@ -586,6 +622,13 @@ pub(crate) trait DirectAgentDriver: Send {
     /// Where the protocol session stands: [`DriverView::phase`] without
     /// building the rest of the view, for the runtime's per-line checks.
     fn phase(&self) -> DriverPhase;
+    /// A driver can fail a previously usable session while its process
+    /// is still running. Viewers must keep startup output hidden and
+    /// mustn't tell the user the agent never took prompts. This answer
+    /// has to survive adoption, including adoption after the failure.
+    fn lost_session(&self) -> bool {
+        false
+    }
     /// The open turn and how many questions wait: the parts of
     /// [`DriverView`] that say what the agent has open, likewise without
     /// building the rest, for the runtime's per-line checks.
@@ -607,6 +650,14 @@ pub(crate) trait DirectAgentDriver: Send {
     /// The runtime checks under the same lock as delivery so it can
     /// accept a take-back even when a cancel could overflow the journal.
     fn queued(&self, prompt_id: &str) -> bool;
+    /// A root the agent has opened but may not yet have persisted. Keep
+    /// it out of `DriverView::conversation` until the agent acknowledges
+    /// the first user turn. The runtime withdraws the previous Restart
+    /// target before showing the new root, including on adoption.
+    fn unconfirmed_conversation(&self) -> Option<&str> {
+        None
+    }
+
     fn view(&self) -> DriverView;
     /// This driver was just restored, by the runtime of a supervisor that
     /// started since the checkpoint was written, from a checkpoint an

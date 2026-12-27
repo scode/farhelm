@@ -1,6 +1,6 @@
 //! The runtime: its core against scripted host records, and the whole
 //! runtime against real agent hosts (started from this test binary,
-//! `crate::hosts::test_program`) running a small shell-script ACP agent.
+//! `crate::hosts::test_program`) running scripted ACP and Codex peers.
 
 use std::os::unix::fs::OpenOptionsExt;
 use std::time::Duration;
@@ -88,6 +88,174 @@ fn output_is_reassembled_into_whole_lines() {
         event,
         DirectAgentOutput::Notice { kind: NoticeKind::Warning, text } if text.contains("longer than")
     )));
+}
+
+/// A Guarded run with no launch prompt. Only protocol messages can be
+/// in flight, so an extra write after failure is visible in the count.
+fn guarded_codex_core() -> Core {
+    let (driver, protocol) =
+        new_driver(AgentKind::CodexDirect, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    Core::fresh(
+        LaunchPlan {
+            conversation: None,
+            model: None,
+            effort: None,
+            initial_prompt: None,
+            guarded_reviewer: Some(farhelm_proto::GuardedReviewer::AutoReview),
+            ..fixture_plan()
+        },
+        protocol,
+        driver,
+        Vec::new(),
+    )
+}
+
+/// Rebuild from the same bytes a replacement supervisor would read.
+/// The caller supplies the host's input and replay positions separately.
+fn restored_codex_core(body: CheckpointV1Out, offset: u64) -> Core {
+    let saved = checkpoint::decode(&checkpoint::encode(body)).expect("saved");
+    let (driver, protocol) = crate::direct_agent::restore_driver(
+        AgentKind::CodexDirect,
+        &saved.protocol,
+        saved.driver.clone(),
+    )
+    .expect("driver");
+    Core::restore(saved, offset, driver, protocol).expect("restored")
+}
+
+/// Adoption must neither restart the timeout nor give up before a
+/// possible reply in the journal. If the agent stays silent after
+/// replay, the original deadline wakes the runtime and ends startup
+/// once, withdrawing even an initialize still waiting to go out.
+#[test]
+fn an_unanswered_handshake_expires_after_replay_at_its_original_deadline() {
+    let mut core = guarded_codex_core();
+    let start = 1_700_000_000_000;
+    assert!(core.begin(start));
+    assert_eq!(core.intents.len(), 1);
+    let deadline = core.driver_deadline_ms().expect("initialize is pending");
+    assert!(deadline > start);
+
+    core.settle_driver_deadline(deadline - 1);
+    assert_eq!(
+        core.wake_after(deadline - 1, true),
+        Some(Duration::from_millis(1))
+    );
+    let mut core = restored_codex_core(core.checkpoint_body(), 0);
+    core.reconcile(&adoption_info(1, None));
+    assert_eq!(core.wake_after(deadline, true), None, "one byte left");
+    core.settle_driver_deadline(deadline);
+    assert_eq!(core.status().phase, DriverPhase::Starting);
+    core.on_output(0, Stream::Stderr, b"\n", deadline);
+    assert!(core.begin(deadline));
+    assert_eq!(core.driver_deadline_ms(), Some(deadline));
+    assert_eq!(core.wake_after(deadline, true), Some(Duration::ZERO));
+    core.take_urgent();
+    core.settle_driver_deadline(deadline);
+    assert!(matches!(core.status().phase, DriverPhase::Failed(_)));
+    assert!(core.intents.is_empty());
+    assert!(core.take_urgent());
+    assert!(
+        core.take_fresh()
+            .contains(&DirectAgentOutput::PhaseChanged {
+                phase: DirectAgentPhase::Failed,
+            })
+    );
+    assert_eq!(core.wake_after(deadline, true), None);
+    core.settle_driver_deadline(deadline + 1);
+    assert!(core.take_fresh().is_empty());
+}
+
+/// Widening permissions during a turn loses an established session.
+/// A viewer must never read this as a failed startup, even when the
+/// supervisor reconnects before the host accepts the interrupt.
+#[test]
+fn widening_permissions_loses_the_session_and_interrupts_the_active_turn() {
+    let root = "019435b7-ae5c-7be2-b081-dc2e37731aa7";
+    // Start just after the handshake and the root's turn/started.
+    let mut body = guarded_codex_core().checkpoint_body();
+    body.driver["root"] = root.into();
+    body.driver["next_id"] = 6.into();
+    body.driver["provider"] = "openai".into();
+    body.driver["active_turn"] = "active".into();
+    let mut core = restored_codex_core(body, 0);
+    core.reconcile(&adoption_info(0, None));
+    assert_eq!(core.direct_agent_phase(), DirectAgentPhase::Ready);
+    let update = serde_json::json!({
+        "method":"thread/settings/updated",
+        "params":{"threadId":root,"threadSettings":{
+            "cwd":core.plan.cwd,"modelProvider":"openai","activePermissionProfile":null,
+            "approvalPolicy":"on-request","approvalsReviewer":"auto_review",
+            "sandboxPolicy":{"type":"dangerFullAccess"}
+        }}
+    });
+    stdout(&mut core, format!("{update}\n").as_bytes(), 1);
+    assert!(
+        core.take_fresh()
+            .contains(&DirectAgentOutput::PhaseChanged {
+                phase: DirectAgentPhase::SessionLost,
+            })
+    );
+    assert_eq!(core.intents.len(), 1);
+    assert!(core.assign(0));
+    let mut restored = restored_codex_core(core.checkpoint_body(), core.offset());
+    restored.reconcile(&adoption_info(core.offset(), None));
+    assert_eq!(restored.direct_agent_phase(), DirectAgentPhase::SessionLost);
+    assert_eq!(restored.intents.len(), 1);
+    assert!(restored.assign(0));
+    let (_, bytes) = restored.next_unsent().expect("interrupt is still pending");
+    let message: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(message["method"], "turn/interrupt");
+    assert_eq!(
+        message["params"],
+        serde_json::json!({"threadId":root,"turnId":"active"})
+    );
+}
+
+/// A failure may overtake a checkpoint that already gave a prompt
+/// and an approval their host positions. The host still owns the
+/// handed-off prefix. The interrupt needs a new checkpoint at the
+/// first withdrawn position, and the prompt is definitely unsent.
+#[test]
+fn withdrawing_unsent_messages_preserves_the_handoff_and_the_interrupt() {
+    let mut core = ready_core();
+    all_written(&mut core);
+    assert_eq!(core.wake_after(3, true), None, "ACP has no deadline");
+    stdout(&mut core, &unserved_request("first"), 3);
+    core.on_input(identified("pending"), 4).unwrap();
+    let mut approval = Effects::default();
+    approval.send(
+        OutboundKind::PermissionAnswer,
+        &serde_json::json!({"allow":true}),
+    );
+    core.apply(approval, 5);
+    assert_eq!(core.intents.len(), 3);
+    assert!(core.assign(100));
+    core.recorded_through(core.input_mark());
+    let (start, bytes) = core.next_unsent().unwrap();
+    core.mark_sent(start);
+    let next = start + bytes.len() as u64;
+    assert_eq!(core.next_unsent().unwrap().0, next);
+
+    let mut failure = Effects {
+        withdraw_unsent: true,
+        ..Effects::default()
+    };
+    failure.send(OutboundKind::Cancel, &serde_json::json!({"interrupt":true}));
+    core.apply(failure, 6);
+    assert_eq!(core.intents.len(), 2);
+    assert_eq!(core.intents[0].delivery, Delivery::Sent { start });
+    assert_eq!(core.intents[1].kind, OutboundKind::Cancel);
+    assert_eq!(core.next_unsent(), None);
+    assert!(core.take_urgent());
+    assert!(core.assign(next));
+    assert_eq!(
+        core.next_unsent(),
+        Some((next, b"{\"interrupt\":true}\n".to_vec()))
+    );
+    assert_eq!(core.undelivered.0.len(), 1);
+    assert_eq!(core.undelivered.0[0].prompt_id, "pending");
+    assert!(!core.undelivered.0[0].uncertain);
 }
 
 /// Why: a reply the runtime drops for running past its bound is lost
@@ -5112,6 +5280,7 @@ fn checkpoint_with_b_in_flight() -> Core {
     let outbound = [b"a\n".as_slice(), b"bb\n", b"cccc\n"]
         .into_iter()
         .map(|bytes| crate::direct_agent::driver::Outbound {
+            client_user_message_id: None,
             prompt_id: None,
             kind: OutboundKind::PermissionAnswer,
             bytes: bytes.to_vec(),
@@ -5155,6 +5324,7 @@ fn checkpoint_with_b_in_flight() -> Core {
 #[test]
 fn only_unaccepted_input_is_offered_again_across_two_disconnects() {
     let message = |start, bytes: &[u8]| IntentV1 {
+        client_user_message_id: None,
         prompt_id: None,
         start: Some(start),
         bytes: checkpoint::base64(bytes),
@@ -8144,6 +8314,7 @@ fn a_late_clear_reply_cannot_release_a_prompt_held_for_a_retry() {
     assert_eq!(
         switch.runtime.intents,
         [IntentV1 {
+            client_user_message_id: None,
             prompt_id: Some("prompt-1".into()),
             start: Some(start),
             kind: OutboundKind::Prompt,
@@ -10024,6 +10195,8 @@ fn a_clear_stays_ready_unless_it_fails_the_run() {
 
 // ---- Real hosts ---------------------------------------------------------------------
 
+pub(crate) mod codex;
+
 /// A tiny ACP agent in POSIX sh: it answers the handshake and opening
 /// (advertising `session/load`, and an asking `default` and `auto` mode so
 /// a Guarded plan can be applied), echoes each prompt's request id as its
@@ -10138,9 +10311,29 @@ pub(crate) async fn host(script: &str, checkpoint: Vec<u8>) -> Host {
             checkpoint_interval: CHECKPOINT_INTERVAL,
             wire_tap: None,
             adoption_gate: None,
+            capture: None,
             known: KnownRun::default(),
         },
     }
+}
+
+/// The scripted peer has a reader on the FIFO by the time the thread
+/// ID prefix reaches the core. A nonblocking open also catches an exit
+/// between observing that prefix and releasing the rest of the answer.
+pub(crate) async fn finish_codex_opening(host: &Host, handle: &DirectAgentHandle) {
+    until_core(handle, "the split thread ID", |core| {
+        core.stdout
+            .partial
+            .ends_with(br#""thread":{"id":"019435b7"#)
+    })
+    .await;
+    assert_eq!(handle.status().agent_running(), Some(true));
+    let mut go = std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(host.dir.path().join("go"))
+        .unwrap();
+    std::io::Write::write_all(&mut go, b"go\n").unwrap();
 }
 
 /// Start an agent host in `state_dir`'s agent socket directory, tagged as
@@ -10250,6 +10443,7 @@ pub(crate) fn launch(initial_prompt: Option<&str>) -> Vec<u8> {
             model: None,
             effort: None,
             exact_config_overrides: false,
+            guarded_reviewer: None,
             guarded: false,
             initial_prompt: initial_prompt.map(str::to_string),
             system_prompt_append: None,
@@ -11373,6 +11567,7 @@ async fn a_connection_that_lasted_brings_the_reconnect_delay_back_to_its_start()
         checkpoint_interval: CHECKPOINT_INTERVAL,
         wire_tap: None,
         adoption_gate: None,
+        capture: None,
         known: KnownRun::default(),
     });
 
@@ -11985,6 +12180,24 @@ async fn format_ten_golden_checkpoints_are_adopted() {
     adopts_golden_questions(10).await;
 }
 
+/// Adding a second protocol must leave ACP hosts adoptable in every
+/// phase, including a split whose earlier prompt is still unanswered.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_eleven_acp_golden_checkpoints_are_adopted() {
+    adopts_golden_launches_and_clears(11).await;
+    adopts_golden_settings(11).await;
+    adopts_golden_after_gap(11).await;
+    adopts_golden_questions(11).await;
+    let split = host("exec cat >/dev/null", golden_blob(11, "split")).await;
+    let handle = DirectAgentHandle::start(split.config.clone());
+    until_core(&handle, "both outstanding split prompts", |core| {
+        core.record.unread() == 2 && core.undelivered.contains("lost")
+    })
+    .await;
+    handle.close();
+    drop(split.dir);
+}
+
 /// Adopt golden `questions` and `question-answer` blobs, as
 /// [`format_eight_golden_checkpoints_are_adopted`] specifies.
 async fn adopts_golden_questions(format: u16) {
@@ -12173,14 +12386,14 @@ async fn a_saved_switch_cannot_be_ahead_of_its_checkpoint() {
 async fn an_unreadable_checkpoint_leaves_the_host_alone() {
     let host = host(
         "exec cat >/dev/null",
-        b"FHDA\x00\x0bfrom the future".to_vec(),
+        b"FHDA\x00\x0cfrom the future".to_vec(),
     )
     .await;
     let handle = DirectAgentHandle::start(host.config.clone());
     until(&handle, "the refusal", |status| {
         matches!(
             &status.link,
-            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 11")
+            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 12")
         )
     })
     .await;
@@ -12366,7 +12579,7 @@ async fn a_host_that_becomes_unusable_ends_its_viewers() {
     let stored = takeover
         .checkpoint(
             info.end,
-            b"FHDA\x00\x0bfrom the future".to_vec(),
+            b"FHDA\x00\x0cfrom the future".to_vec(),
             &mut |_| {},
         )
         .await
@@ -12400,7 +12613,7 @@ async fn a_host_that_becomes_unusable_ends_its_viewers() {
     .await;
     assert!(ended.is_ok(), "the viewer was not ended");
     let refusal = handle.attach().expect_err("a new attach is refused");
-    assert!(refusal.0.contains("format 11"), "{}", refusal.0);
+    assert!(refusal.0.contains("format 12"), "{}", refusal.0);
     let status = handle.status();
     assert_eq!(session(&status), SessionStatus::Unknown);
     assert!(
@@ -12713,6 +12926,7 @@ pub(crate) fn config_at(socket: std::path::PathBuf, known: KnownRun) -> RuntimeC
         checkpoint_interval: CHECKPOINT_INTERVAL,
         wire_tap: None,
         adoption_gate: None,
+        capture: None,
         known,
     }
 }
@@ -13257,13 +13471,16 @@ const READ_WITH_STDOUT_OPEN: &str = "while IFS= read -r _; do :; done";
 /// Wait only for connection so we don't wait out a transient Waiting.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unusable_saved_request_is_cancelled_before_the_first_snapshot() {
-    for format in [8, 9, 10] {
+    for format in [8, 9, 10, 11] {
         for input in [DirectAgentInput::NewConversation, identified("now")] {
             let body = ambiguous_permission(idle_with_history(), &[]);
             let blob = if format < 10 {
                 checkpoint::tests::before_prompt_record(body, format)
             } else {
-                checkpoint::encode(body)
+                // No format 11 fields occur on this ACP launch.
+                let mut blob = checkpoint::encode(body);
+                blob[4..6].copy_from_slice(&format.to_be_bytes());
+                blob
             };
             let host = host(READ_WITH_STDOUT_OPEN, blob).await;
             let (connection, info) =

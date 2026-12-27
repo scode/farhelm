@@ -6287,6 +6287,36 @@ impl SessionStore {
             .await
     }
 
+    /// Once viewers can see the new conversation, even a machine reboot
+    /// must leave Restart unable to resume the old one. An unconfirmed
+    /// root has the same durable representation as no report. Only the
+    /// driver's checkpoint knows its ID until it can be resumed.
+    pub(crate) async fn withdraw_direct_conversation(
+        &self,
+        id: &str,
+        generation: i64,
+    ) -> anyhow::Result<bool> {
+        let id = id.to_owned();
+        self.conn
+            .call(
+                "direct conversation withdrawal task panicked",
+                move |conn: &mut Connection| {
+                    crate::db::with_full_sync(conn, |conn| {
+                        let changed = conn
+                            .execute(
+                                "UPDATE sessions SET captured_conversation = NULL, \
+                             conversation_source = NULL, capture_ownership_version = 0 \
+                             WHERE id = ?1 AND generation = ?2 AND terminal_kind = 'agent_host'",
+                                rusqlite::params![id, generation],
+                            )
+                            .context("withdrawing a direct agent's previous conversation")?;
+                        Ok(changed != 0)
+                    })
+                },
+            )
+            .await
+    }
+
     /// Commit a reported locator only if its complete prior capture still matches.
     ///
     /// Pi uses this to withdraw a stale file, and Codex uses it for both refresh

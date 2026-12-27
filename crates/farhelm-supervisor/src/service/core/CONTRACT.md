@@ -68,8 +68,9 @@ report goes through in the `INTERNALS.md` of `crates/farhelm-supervisor/src/serv
 - R-JB9SF: Plain Restart resumes the session's own conversation (exceptions in detail); the agent relay has no selector
   for a different conversation.
 - R-F9K19: `RestartOffer` is `resume` when captured conversation fills the resume command (plus old-Grok R-SMPC8) or,
-  for a direct agent, its protocol captured a conversation and its run can continue (R-A6JEC); else `not_captured`,
-  `no_conversation_reporting`, or `no_resume_command` (detail).
+  for a direct agent, its protocol confirmed a captured conversation and its run can continue (R-A6JEC). An unconfirmed
+  Codex (Farhelm) root means `not_captured` (R-W5NN8), with no fallback to a previous ID. Other refusals are
+  `not_captured`, `no_conversation_reporting`, or `no_resume_command` (detail).
 - R-28TJF: The `resume` offer keeps its spelling, because agents in running sessions read it.
 - R-8J5JV: A restart whose current offer is not `resume` is refused with a `Conflict` naming the reason, before anything
   is stopped (named Restart with bypasses the captured-target offer: R-RG0ME; a directly integrated agent's offer
@@ -247,10 +248,15 @@ enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::a_restart_runs_
 accepts. For old Grok, keep the capture on a compatibility refusal and explain the reason separately (R-1DHJ0, R-C34JG).
 Recheck compatibility before stopping anything.
 
-A directly integrated agent has no resume command (R-CWSC0): its offer is `resume` once the conversation its protocol
-reported has been captured, and `not_captured` until then, and also while its current run is known to continue no
-conversation (its agent advertised neither resume nor load), though the capture is kept
-(`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC). Otherwise it names why it cannot:
+A directly integrated agent has no resume command (R-CWSC0). For Codex (Farhelm), a new thread ID alone never qualifies.
+Opening a fresh root withdraws any earlier capture before publication (R-W5NN8). Until confirmation, neither that root
+nor an older ID in a racing snapshot can supply an unnamed Restart target. Codex gives no flush guarantee even on
+accepting a turn. If resume fails, surface the failure. Never start fresh or retry the old ID.
+
+A direct agent's offer is `resume` once the conversation its protocol reported has been captured, and `not_captured`
+until then, and also while its current run is known to continue no conversation (its agent advertised neither resume nor
+load), though the capture is kept (`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC). Otherwise it names why it
+cannot:
 
 - `not_captured`: an agent type that reports conversations but has no usable identity (nothing reported yet, an identity
   from before ownership proofs, a Pi or OMP file that no longer matches, or an old Grok identity whose compatible

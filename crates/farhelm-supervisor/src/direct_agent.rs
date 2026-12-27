@@ -16,9 +16,9 @@
 //!    host (`checkpoint`), derives status, and serves viewers. It knows no
 //!    protocol: it drives one through the thin `driver::DirectAgentDriver`
 //!    trait.
-//! 2. **The protocol driver** (`acp`): the Agent Client Protocol, version 1,
-//!    as JSON-RPC 2.0 over newline-delimited JSON. Pure: lines and user
-//!    input in, effects out.
+//! 2. **The protocol driver** (`acp` or `codex`) speaks ACP version 1 or
+//!    the Codex app-server protocol. Both turn lines and user input into
+//!    effects without doing I/O.
 //! 3. **The harness adapter** (`antigravity`): what is one agent's own on
 //!    top of its protocol (Antigravity's Guarded mode, its instructions
 //!    key).
@@ -36,7 +36,9 @@
 pub(crate) mod acp;
 pub(crate) mod antigravity;
 pub(crate) mod checkpoint;
+pub(crate) mod codex;
 pub(crate) mod driver;
+mod json;
 pub(crate) mod prompts;
 pub(crate) mod runtime;
 pub(crate) mod transcript;
@@ -49,9 +51,10 @@ use driver::{DirectAgentDriver, LaunchPlan};
 
 pub(crate) use runtime::{CoreInstall, DirectAgentHandle, DirectEventBatch, DirectStatus};
 
-/// The protocol name checkpoints (formats 1 to 10) record for the ACP
-/// driver.
+/// Protocol names are permanent. They identify the decoder for the
+/// driver's private state independently of the enclosing format number.
 pub(crate) const PROTOCOL_ACP: &str = "acp";
+pub(crate) const PROTOCOL_CODEX: &str = "codex";
 
 /// Antigravity (Farhelm)'s adapter.
 static ANTIGRAVITY_ACP: antigravity::AntigravityAcp = antigravity::AntigravityAcp;
@@ -82,7 +85,9 @@ pub(crate) fn new_driver(
     run_tag: u64,
 ) -> Option<(Box<dyn DirectAgentDriver>, &'static str)> {
     match direct_driver(kind)? {
-        DirectDriver::CodexDirect => None,
+        DirectDriver::CodexDirect => {
+            Some((Box::new(codex::CodexDriver::new(run_tag)), PROTOCOL_CODEX))
+        }
         DirectDriver::AntigravityAcp => Some((
             Box::new(acp::AcpDriver::new(&ANTIGRAVITY_ACP, run_tag)),
             PROTOCOL_ACP,
@@ -134,21 +139,23 @@ pub(crate) fn restore_driver(
             "a {kind:?} session runs in a terminal, not as a direct agent"
         )));
     };
-    match driver {
-        DirectDriver::CodexDirect => Err(Unreadable::Bound(
-            "This supervisor cannot run Codex (Farhelm) yet.".into(),
-        )),
-        DirectDriver::AntigravityAcp => {
-            if protocol != PROTOCOL_ACP {
-                return Err(Unreadable::Bound(format!(
-                    "the checkpoint is for protocol {protocol:?}, not {PROTOCOL_ACP:?}"
-                )));
-            }
-            let driver = acp::AcpDriver::restore(&ANTIGRAVITY_ACP, saved)
-                .map_err(|error| Unreadable::Body(format!("the driver state: {error}")))?;
-            Ok((Box::new(driver), PROTOCOL_ACP))
-        }
+    let expected = match driver {
+        DirectDriver::CodexDirect => PROTOCOL_CODEX,
+        DirectDriver::AntigravityAcp => PROTOCOL_ACP,
+    };
+    if protocol != expected {
+        return Err(Unreadable::Bound(format!(
+            "the checkpoint is for protocol {protocol:?}, not {expected:?}"
+        )));
     }
+    let invalid = |error: String| Unreadable::Body(format!("the driver state: {error}"));
+    let restored: Box<dyn DirectAgentDriver> = match driver {
+        DirectDriver::CodexDirect => Box::new(codex::CodexDriver::restore(saved).map_err(invalid)?),
+        DirectDriver::AntigravityAcp => {
+            Box::new(acp::AcpDriver::restore(&ANTIGRAVITY_ACP, saved).map_err(invalid)?)
+        }
+    };
+    Ok((restored, expected))
 }
 
 /// The agent protocols whose driver state a checkpoint can hold, by the
@@ -162,6 +169,8 @@ pub(crate) fn restore_driver(
 enum CheckpointProtocol {
     /// [`PROTOCOL_ACP`]: the ACP driver's [`acp::AcpState`].
     Acp,
+    /// Codex app-server state first appeared in format 11.
+    Codex,
 }
 
 impl CheckpointProtocol {
@@ -171,6 +180,7 @@ impl CheckpointProtocol {
     fn named(name: &str) -> Option<Self> {
         match name {
             PROTOCOL_ACP => Some(Self::Acp),
+            PROTOCOL_CODEX => Some(Self::Codex),
             _ => None,
         }
     }
@@ -181,7 +191,7 @@ impl CheckpointProtocol {
 fn omit_driver_context(protocol: &str, saved: &mut serde_json::Value) -> bool {
     match CheckpointProtocol::named(protocol) {
         Some(CheckpointProtocol::Acp) => acp::omit_context(saved),
-        None => false,
+        Some(CheckpointProtocol::Codex) | None => false,
     }
 }
 
@@ -199,6 +209,10 @@ pub(crate) fn driver_state_fits_format(
     };
     match protocol {
         CheckpointProtocol::Acp => acp::state_fits_format(format, saved),
+        CheckpointProtocol::Codex if format < checkpoint::FORMAT_V11 => {
+            Err("Codex requires format 11".into())
+        }
+        CheckpointProtocol::Codex => Ok(()),
     }
 }
 

@@ -59,11 +59,13 @@ part; each harness's own status reading is in its harness part.
   flags and the full stored command.
 - R-5TBDD: The launcher's permission choice has a separate ? button with the same help, opening the docs section on
   permission modes.
-- R-X3YRS: For Claude, Grok, Muse, and Cursor, a definite no-checks status reading (or a direct agent's switch to an
-  unrestricted mode, reported, or counted as made after lost output or once the user stopped waiting for its answer)
-  escalates non-YOLO shields to YOLO, with hover and screen-reader text naming the source (detail).
-- R-P951M: Observed YOLO latches for the rest of the agent run and never makes a shield safer; Restart, Replace, resume
-  or a supervisor restart clear it.
+- R-X3YRS: A definite no-checks status reading for Claude, Grok, Muse or Cursor, or a direct agent's reported switch to
+  unrestricted access, escalates non-YOLO shields to YOLO. This includes a Codex (Farhelm) root reporting unrestricted
+  access even when that fails the run, and switches counted as made after lost output or once the user stopped waiting
+  for an answer. Hover and screen-reader text name the source (detail).
+- R-P951M: Observed YOLO latches for the rest of the agent run and never makes a shield safer. Restart, Replace and
+  resume clear it. A supervisor restart clears it until definite evidence, including a direct agent's checkpoint
+  recording unrestricted access (R-30RW7).
 - R-SGT28: Status-line permission reading is advisory and best effort: a missed or late reading is outside the
   guarantee, and it cannot see allow rules, hooks or policy (accepted).
 - R-9K96Q: The observed permission mode is display only: host YOLO guards, spawned-session permission inheritance and
@@ -344,12 +346,12 @@ test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::a_command_or_le
 
 Every guarded hover names the agent's mode and its meaning, shows the actual stored command under **Launched with**, and
 explains that allow rules, hooks, plugins, always-allow answers, sandbox settings and in-session switches can loosen it,
-and that agents may change behavior between versions. A directly integrated agent's stored command is the bare protocol
-command (`agy acp`), so every permission hover of its launch, whatever the mode, and the session details bar's command
-field also name the model, effort and mode that Farhelm requested through the agent's protocol at launch. An unavailable
-model or effort falls back to the agent's own with a warning, and a later `/model` or `/effort` choice never shows in
-those hovers or that field; the live model and effort are on the session's prompt strip, above the editor or alone where
-there is none (R-QHC43).
+and that agents may change behavior between versions. A directly integrated agent's command alone need not name the
+settings requested over its protocol (`agy acp` or Codex's app server). Every permission hover for such an agent and the
+details bar's command field also name the model, effort and mode that Farhelm requested through the protocol at launch.
+An unavailable model or effort falls back to the agent's own with a warning, and a later `/model` or `/effort` choice
+never shows in those hovers or that field; the live model and effort are on the session's prompt strip, above the editor
+or alone where there is none (R-QHC43).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::an_agent_launch_description_gives_the_mode_its_help_and_the_stored_command,
@@ -381,6 +383,10 @@ was still unanswered when output was lost (R-2G0T3) or when the user stopped wai
 screen-reader text say the agent reported such a switch over its protocol, or was asked for one that Farhelm never
 received confirmation of, and keep the launch description.
 
+For Codex (Farhelm), the opening reply or a root settings update reporting unrestricted access latches the warning even
+though it also fails a Guarded run (R-072SE). A child's update or an inability to verify Guarded alone gives no such
+evidence.
+
 When the user requests a switch to an unrestricted mode in Antigravity (Farhelm), count a bare acknowledgment or a
 successful reply listing the mode option without a current value as a reported switch for the shield unless a later
 pending change supersedes it (R-3CZP5). A replacement menu that drops the mode option gives no such evidence. This
@@ -389,6 +395,7 @@ inference never confirms Guarded.
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::status_line_evidence_escalates_the_shield_and_keeps_the_launch_described,
 test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::protocol_evidence_escalates_a_direct_agents_shield_and_keeps_its_launch_described,
+test:crates/farhelm-supervisor/src/direct_agent/codex/tests.rs::widening_interrupts_only_the_running_root_and_latches_the_warning,
 review
 
 ### R-P951M: Observed YOLO latches for the run
@@ -396,7 +403,8 @@ review
 Once observed, YOLO stays for the rest of the agent run: a recognized non-YOLO mode, an unreadable or obscured status
 line, or an unrecognized mode cannot clear it. The observation never makes the shield safer than its launch choice.
 Restart, Replace and resume start a new run with no observed evidence; a supervisor restart also clears it until new
-definite samples arrive.
+definite samples arrive. A checkpoint reporting the direct agent's current unrestricted mode is itself a definite sample
+(R-30RW7). This includes the unrestricted report that ended a Guarded Codex (Farhelm) run.
 
 Why: it errs toward safety; restoring a safer shield would risk leaving it there if a later switch back to YOLO went
 unnoticed.

@@ -99,6 +99,7 @@
 
 mod agent_relay;
 mod capture;
+pub(crate) use capture::DirectCapture;
 mod channels;
 mod connection;
 mod core;

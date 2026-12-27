@@ -5,6 +5,10 @@ admission. Read before changing or removing a cited rule; nothing here is a curr
 
 ## Decisions
 
+- undated (R-F9K19, R-W5NN8, R-X4A5H) The maintainer chose to withdraw the old Restart target before anyone can see a
+  new Codex (Farhelm) conversation. Codex can issue an ID for an empty thread it never saves. Accepting the first user
+  turn suffices for capture even though Codex gives no flush guarantee. A later Restart can fail visibly. Falling back
+  to the conversation the user cleared is worse. Source is decision 6 of `direct-agent-codex`.
 - 2026-12-08 (R-XV9Y4): the maintainer decided that after a fresh Claude start whose new run never reports, offering no
   Restart is preferred but not mandated, and keeping the old capture (each Restart starts fresh again) is permitted,
   settling the open question between I0446.6 (keep the old capture) and P0433.10 and P0213.2 (no report, no Restart);

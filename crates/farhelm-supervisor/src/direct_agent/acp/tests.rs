@@ -83,6 +83,7 @@ pub(crate) fn plan() -> LaunchPlan {
         model: None,
         effort: None,
         exact_config_overrides: false,
+        guarded_reviewer: None,
         guarded: false,
         initial_prompt: None,
         system_prompt_append: Some("read the farhelm instructions".to_string()),
@@ -11410,6 +11411,8 @@ fn a_queue_entry_measures_as_the_protocol_measures_it() {
     ] {
         let expected = queued_prompt_bytes(text, &attachments, &recordings, prompt_id);
         let entry = QueuedPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: text.to_owned(),
             attachments,
             recordings: recordings.into_iter().map(QueuedRecording::from).collect(),

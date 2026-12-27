@@ -721,3 +721,24 @@ cited rule; nothing here is a current rule.
   including after a failed setup. When the host is gone, the supervisor can still be the only place that knows which
   prompts were waiting. An unconfirmed replacement must not cost the user that copy. Source: plan
   `chat-reconnect-and-reload-warnings`.
+
+## Codex (Farhelm)
+
+- 2026-12-27 (R-AE47K, R-PS4ZX, R-650Q4, R-CR9TC, R-GB1W8): A replacement supervisor inherits a live app-server
+  connection. Repeating initialization or renewing an unanswered call on each adoption would change the exchange. Format
+  11 keeps the outstanding calls and deadlines alongside the prompt record, with separate IDs for Codex and the app.
+  Earlier ACP formats and their fixtures stay frozen. Source: plan `direct-agent-codex`.
+- 2026-12-27 (R-A6JEC, R-3CZP5): The maintainer accepted using Codex's existing sign-in on the host. The gateway check
+  comes before authenticated calls. The stable API lets Guarded use automatic review. The probes did not establish
+  complete permission and decision details for human review, so it stays unavailable. Interrupting an active turn cannot
+  guarantee containment after a settings change. Stop sending prompts and grants and fail the run visibly. Source: plan
+  `direct-agent-codex`, decision 4 and the sign-in decision of 2026-12-27.
+- 2026-12-27 (R-A6JEC): Codex re-injects developer instructions on compaction. Its override replaces the whole value.
+  The maintainer accepted that opening a writable thread can cause Codex to save trust before the first prompt. That can
+  change which project instructions apply between reading the configuration and opening the thread. Omit the override
+  when the effective value is uncertain. Source: plan `direct-agent-codex`, decision 5 and the folder trust decision of
+  2026-12-27.
+- 2026-12-27 (R-K32D7, R-BQ832, R-QNCX4, R-05KGH, R-ZE9PQ): Codex can issue an ID for a thread it has yet to save.
+  Keeping the previous capture until the new one is resumable could bring back a conversation the user cleared. Withdraw
+  it before showing the new root, even though Restart then has no target. The maintainer accepted that Codex can still
+  lose an accepted turn before flushing it. Source: plan `direct-agent-codex`, decision 6.

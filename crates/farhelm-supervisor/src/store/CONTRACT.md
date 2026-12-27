@@ -50,6 +50,10 @@ durability-and-upgrades and session-creation parts; the rules for changing the s
   power loss can lose the last commits.
 - R-EA7E2: The host identity is generated once, at first run, and committed with a temporary FULL sync (EXTRA under a
   rollback journal) before it can reach a helm; the previous sync setting is restored before the identity is returned.
+- R-W5NN8: Before showing a fresh Codex (Farhelm) root, including on `/clear` or adoption, require its checkpoint and
+  withdraw any capture and provenance together for that session and launch generation at FULL sync (EXTRA under
+  rollback). Leave no saved ID until a checkpoint confirms Codex took the first user turn or a cold read proved
+  persistence.
 - R-7E0PW: Accepted: on macOS, FULL and EXTRA make a write durable only up to the drive's cache.
 - R-ST22X: Schema migrations are atomic, database-only operations: a lost migration leaves a complete earlier schema to
   migrate again.
@@ -194,7 +198,7 @@ test:crates/farhelm-supervisor/src/store.rs::record_boot_interrupts_live_session
 ### R-0DVA3: What WAL with NORMAL sync loses
 
 WAL with `synchronous=NORMAL` preserves database consistency and committed state across process crashes. An OS crash or
-power loss can lose the last commits; R-EA7E2 is the write held to more.
+power loss can lose the last commits. R-EA7E2 and R-W5NN8 require stronger writes.
 
 enforced_by: review
 
@@ -213,10 +217,29 @@ test:crates/farhelm-supervisor/src/store.rs::host_identity_refuses_mint_when_ful
 test:crates/farhelm-supervisor/src/store.rs::host_identity_is_minted_once_and_stable_across_reopen,
 test:crates/farhelm-common/src/db.rs::full_sync_uses_extra_for_rollback_and_restores_previous_mode
 
+### R-W5NN8: A new root withdraws the old Restart target
+
+Codex (Farhelm) can name a fresh thread before it saves anything Restart could load. Until confirmation, keep the ID in
+the agent host's checkpoint. In `supervisor.db` the agent host's session has NULL for both `captured_conversation` and
+`conversation_source` and zero for `capture_ownership_version`.
+
+After the host accepts the opening checkpoint, commit that withdrawal before publishing the new conversation. Match the
+session and its current launch generation. A failed write or a missed match cannot authorize publication. An adopter of
+an unconfirmed checkpoint must make the same withdrawal, since the previous supervisor could have stopped between the
+checkpoint and the database commit. Use R-EA7E2's temporary sync policy so a reboot cannot bring back the conversation
+the user cleared (R-7E0PW).
+
+Once the host has checkpointed confirmation, ordinary capture applies (R-K32D7). Losing that write can cost the new
+Restart offer (R-0DVA3). It cannot restore the old one.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unconfirmed_root_withdraws_only_its_own_generations_capture,
+review
+
 ### R-7E0PW: macOS stops at the drive cache
 
-SQLite does not request `F_FULLFSYNC`, so on macOS the FULL and EXTRA writes of R-EA7E2 are durable only up to the
-drive's cache.
+SQLite does not request `F_FULLFSYNC`, so on macOS the FULL and EXTRA writes of R-EA7E2 and R-W5NN8 are durable only up
+to the drive's cache.
 
 Why: the maintainer judged the additional protection marginal and expects most Macs running Farhelm to have batteries.
 

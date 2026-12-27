@@ -2068,6 +2068,269 @@ pub(super) fn direct_row(id: &str, generation: i64) -> crate::store::StoredSessi
     }
 }
 
+/// A rejected withdrawal must not change the offer. Once it succeeds,
+/// even an entry built from a pre-withdrawal row and a second database
+/// connection must agree that there is nothing to resume.
+#[farhelm_testtrace::test]
+async fn an_unconfirmed_root_withdraws_only_its_own_generations_capture() {
+    use crate::service::DirectCapture;
+
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    let mut row = direct_row("s1", 3);
+    row.launch = codex_direct_launch(None);
+    row.conversation_source = Some("hook".into());
+    row.captured_conversation = Some("old-root".into());
+    sup.store.insert_session(row, None).await.unwrap();
+    let binding = |generation| {
+        DirectCapture::new(
+            "s1",
+            generation,
+            &sup.store,
+            &sup.capture_locks,
+            &sup.may_record,
+        )
+    };
+    let old = || CaptureState::Reported {
+        conversation: "old-root".into(),
+        ownership_version: 0,
+    };
+    let runtime = binding(3);
+    let mirror = runtime.mirror(old());
+    let capture = || {
+        mirror
+            .lock()
+            .unwrap()
+            .committed_conversation()
+            .map(str::to_owned)
+    };
+    assert!(sup.may_record());
+    assert_eq!(capture().as_deref(), Some("old-root"));
+    let db = rusqlite::Connection::open(state.path().join("supervisor.db")).unwrap();
+    let read = || -> (Option<String>, Option<String>, i64) {
+        db.query_row(
+            "SELECT captured_conversation, conversation_source, capture_ownership_version \
+             FROM sessions WHERE id = 's1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap()
+    };
+    let before = (Some("old-root".to_owned()), Some("hook".to_owned()), 0);
+    assert_eq!(read(), before);
+    assert!(binding(2).withdraw(|| false).await.is_err());
+    assert!(runtime.withdraw(|| true).await.is_err());
+    assert_eq!(read(), before);
+    db.execute_batch(
+        "CREATE TRIGGER refuse_withdrawal BEFORE UPDATE OF captured_conversation ON sessions
+         WHEN NEW.captured_conversation IS NULL
+         BEGIN SELECT RAISE(ABORT, 'injected withdrawal failure'); END;",
+    )
+    .unwrap();
+    let error = runtime.withdraw(|| false).await.unwrap_err();
+    assert!(format!("{error:#}").contains("injected withdrawal failure"));
+    assert_eq!(capture().as_deref(), Some("old-root"));
+    assert_eq!(read(), before);
+    db.execute_batch("DROP TRIGGER refuse_withdrawal").unwrap();
+    runtime.withdraw(|| false).await.unwrap();
+    assert_eq!(capture(), None);
+    assert_eq!(read(), (None, None, 0));
+
+    // A supervisor restarting after the host accepted its checkpoint
+    // can finish the same write before the reload publishes its entry.
+    let adopted = binding(3);
+    adopted.withdraw(|| false).await.unwrap();
+    assert!(
+        adopted
+            .mirror(old())
+            .lock()
+            .unwrap()
+            .committed_conversation()
+            .is_none()
+    );
+}
+
+/// A supervisor can disappear after the host accepted the opening but
+/// before it withdrew the previous capture. Hold the claim on both
+/// sides of that interruption. Neither the live nor the adopting
+/// runtime may show the new root before supervisor.db has forgotten
+/// the old one.
+#[farhelm_testtrace::test]
+async fn a_codex_opening_waits_for_withdrawal_even_after_adoption() {
+    use crate::direct_agent::runtime::{
+        Link,
+        tests::{codex::peer, finish_codex_opening},
+    };
+
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    let host = peer("adopt").await;
+    let id = host.config.tag.session_id.as_str();
+    let mut row = direct_row(id, 1);
+    row.launch = codex_direct_launch(None);
+    row.captured_conversation = Some("before".into());
+    row.conversation_source = Some("hook".into());
+    sup.store.insert_session(row, None).await.unwrap();
+    let locks = &sup.capture_locks;
+    let start = || sup.start_direct_runtime(id, 1, AgentKind::CodexDirect, &host.config.socket);
+    let first = start();
+    let holder = locks.claim(id).await;
+    let before = locks.claims_for_test(id);
+    finish_codex_opening(&host, &first).await;
+    tokio::time::timeout(WAIT, locks.claims_reached_for_test(id, before + 1))
+        .await
+        .expect("the live runtime reached withdrawal");
+    assert_eq!(first.status().link, Link::Connected);
+    assert!(first.attach().is_err(), "no snapshot during withdrawal");
+    first.close();
+    drop(holder);
+    until(&first, "the first runtime to release the host", |s| {
+        matches!(s.link, Link::Closed { .. })
+    })
+    .await;
+    // Shutdown raced withdrawal, not the host save. A lost acknowledgement
+    // would leave the old capture eligible for a restart.
+    assert!(first.known_run().recovery.run.unconfirmed);
+    let row = sup.store.session(id).await.unwrap().unwrap();
+    assert_eq!(row.captured_conversation.as_deref(), Some("before"));
+
+    let holder = locks.claim(id).await;
+    let before = locks.claims_for_test(id);
+    let adopted = start();
+    tokio::time::timeout(WAIT, locks.claims_reached_for_test(id, before + 1))
+        .await
+        .expect("adoption repeated withdrawal");
+    assert!(
+        adopted.attach().is_err(),
+        "the host checkpoint alone cannot release the snapshot"
+    );
+    drop(holder);
+    until(&adopted, "an idle adopted root", |s| {
+        s.link == Link::Connected && s.session_status() == SessionStatus::Idle
+    })
+    .await;
+    assert!(adopted.attach().is_ok());
+    assert!(adopted.status().core.unwrap().conversation.is_none());
+    assert!(adopted.restart_decision().unconfirmed);
+    assert!(
+        sup.store
+            .session(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .captured_conversation
+            .is_none()
+    );
+    adopted.close();
+    until(&adopted, "adopting runtime close", |s| {
+        matches!(s.link, Link::Closed { .. })
+    })
+    .await;
+}
+
+/// A tick sampled a resumable root just before the switch. Put that
+/// tick behind the withdrawal on the real claim and prove it cannot
+/// write its stale sample back. A confirmed first turn can still use
+/// the ordinary capture path to publish the new root.
+#[farhelm_testtrace::test]
+async fn a_withdrawal_serializes_with_conversation_reports() {
+    use crate::direct_agent::{DirectStatus, runtime::Link};
+
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    let mut row = direct_row("s1", 0);
+    row.launch = codex_direct_launch(None);
+    row.captured_conversation = Some("before".into());
+    row.conversation_source = Some("hook".into());
+    let mut entry = entry_with(None, LastOutcome::Running);
+    entry.info.launch = row.launch.clone();
+    entry.snapshot = IntegrationSnapshot::of(&row.launch);
+    entry.info.agent_kind = entry.snapshot.kind;
+    sup.store.insert_session(row, None).await.unwrap();
+    let capture = crate::service::DirectCapture::new(
+        "s1",
+        0,
+        &sup.store,
+        &sup.capture_locks,
+        &sup.may_record,
+    );
+    entry.run.capture = capture.mirror(CaptureState::Reported {
+        conversation: "before".into(),
+        ownership_version: 0,
+    });
+    let status = |conversation: Option<&str>| {
+        let mut core = idle_core_status();
+        core.conversation = conversation.map(str::to_owned);
+        DirectStatus {
+            link: Link::Connected,
+            core: Some(core),
+            refused_before: false,
+        }
+    };
+    let runtime = DirectAgentHandle::reporting(status(Some("pending")));
+    entry.direct = Some(runtime.clone());
+    let entry = Arc::new(entry);
+    let locks = &sup.capture_locks;
+    let before = locks.claims_for_test("s1");
+    let holder = locks.claim("s1").await;
+    let withdrawal = tokio::spawn(async move { capture.withdraw(|| false).await });
+    tokio::time::timeout(WAIT, locks.claims_reached_for_test("s1", before + 2))
+        .await
+        .expect("withdrawal waiting on admission");
+    let tick = tokio::spawn({
+        let sup = Arc::clone(&sup);
+        let entry = Arc::clone(&entry);
+        async move { sup.commit_direct_conversation(&entry).await }
+    });
+    tokio::time::timeout(WAIT, locks.claims_reached_for_test("s1", before + 3))
+        .await
+        .expect("tick sampled pending root");
+    runtime.report(status(None));
+    drop(holder);
+    withdrawal.await.unwrap().unwrap();
+    tick.await.unwrap();
+    assert_eq!(
+        sup.store
+            .session("s1")
+            .await
+            .unwrap()
+            .unwrap()
+            .captured_conversation,
+        None
+    );
+    assert!(
+        entry
+            .run
+            .capture
+            .lock()
+            .unwrap()
+            .committed_conversation()
+            .is_none()
+    );
+    runtime.report(status(Some("after")));
+    sup.commit_direct_conversation(&entry).await;
+    assert_eq!(
+        sup.store
+            .session("s1")
+            .await
+            .unwrap()
+            .unwrap()
+            .captured_conversation
+            .as_deref(),
+        Some("after")
+    );
+    assert_eq!(
+        entry.run.capture.lock().unwrap().committed_conversation(),
+        Some("after")
+    );
+}
+
 /// Plant session row `id` at launch generation 1 for an Antigravity (Farhelm)
 /// agent whose host runs `SH_AGENT` from `checkpoint`, recorded at that
 /// host's socket, with `captured` as its captured conversation, then start
@@ -2483,6 +2746,16 @@ fn a_restarts_carried_transcript_matches_what_it_resumes() {
 
     assert_eq!(carry(None, false).expect("no runtime"), Vec::new());
 
+    // A decision can still hold the old capture when the new root
+    // has no resumable name. Treating that like an ordinary nameless
+    // run would attach the cleared transcript to the old ID.
+    let mut unconfirmed = run(None);
+    unconfirmed.unconfirmed = true;
+    assert_eq!(
+        carry(Some(unconfirmed), false).unwrap_err().kind,
+        ErrorKind::Conflict
+    );
+
     // Splitting off the warnings of a failed start can expose the
     // previous divider. There's nothing to divide a second time.
     let mut failed = run(None);
@@ -2746,7 +3019,7 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
             owner,
             generation,
             "exit 127",
-            b"FHDA\x00\x0bfrom the future".to_vec(),
+            b"FHDA\x00\x0cfrom the future".to_vec(),
         )
         .await;
         let row = failed_direct_row(&socket);
@@ -2948,7 +3221,7 @@ async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
 
     let state = StateDir::new();
     let stored =
-        stored_direct_session(&state, b"FHDA\x00\x0bfrom the future".to_vec(), Some("s1")).await;
+        stored_direct_session(&state, b"FHDA\x00\x0cfrom the future".to_vec(), Some("s1")).await;
     let runtime = published_runtime(&stored.sup, &stored.id).await;
     until(&runtime, "the runtime to stop retrying", |status| {
         matches!(
@@ -3593,7 +3866,7 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
         )
     };
     let newer = refusal(
-        "the checkpoint is in format 11, which this build cannot read",
+        "the checkpoint is in format 12, which this build cannot read",
         Stopped::NewerCheckpoint,
     );
     assert!(
@@ -6792,6 +7065,7 @@ fn restart_of_c1() -> Vec<u8> {
         farhelm_proto::AgentKind::AntigravityAcp,
         crate::direct_agent::driver::LaunchPlan {
             exact_config_overrides: false,
+            guarded_reviewer: None,
             cwd: "/tmp".to_string(),
             conversation: Some("c-1".to_string()),
             model: None,
@@ -6942,6 +7216,7 @@ done
         farhelm_proto::AgentKind::AntigravityAcp,
         LaunchPlan {
             exact_config_overrides: false,
+            guarded_reviewer: None,
             cwd: "/tmp".to_string(),
             conversation: Some("c-1".to_string()),
             model: None,
@@ -7529,7 +7804,7 @@ async fn a_reload_adopts_an_unconfirmed_launch_without_repeating_its_prompt() {
     let socket = agent_host_in(state.path(), &id, 0, SH_AGENT, launch(Some("hello"))).await;
     // The crashed supervisor's runtime: it sends the first prompt and sees
     // it answered, then goes away without the row ever being confirmed.
-    let first = start_reloaded_runtime(&id, 0, AgentKind::AntigravityAcp, &socket);
+    let first = start_reloaded_runtime(&id, 0, AgentKind::AntigravityAcp, &socket, None);
     until_caught_up(&first, "the first prompt's answer").await;
     let answered = first.carried_run().transcript;
     assert_eq!(prompts_in(&answered), 1, "premise: {answered:?}");
@@ -8427,7 +8702,7 @@ async fn latched_unconfirmed_host(state: &StateDir, id: &str) -> PathBuf {
     use crate::service::core::direct_agents::start_reloaded_runtime;
 
     let socket = agent_host_in(state.path(), id, 0, FLIP_AGENT, launch(Some("flip"))).await;
-    let first = start_reloaded_runtime(id, 0, AgentKind::AntigravityAcp, &socket);
+    let first = start_reloaded_runtime(id, 0, AgentKind::AntigravityAcp, &socket, None);
     until(&first, "the flip's turn to end, latched", |status| {
         status.session_status() == SessionStatus::Idle
             && status.core.as_ref().is_some_and(|core| core.yolo_latched)
@@ -10624,7 +10899,7 @@ async fn check_delete_after_a_permanent_refusal(follow_up: bool) {
     use crate::service::status::entry_info;
     use farhelm_proto::DeleteGuard;
 
-    let newer = b"FHDA\x00\x0bfrom the future".to_vec();
+    let newer = b"FHDA\x00\x0cfrom the future".to_vec();
     for (generation, checkpoint, cause, reason) in [
         (1, newer, Stopped::NewerCheckpoint, "newer Farhelm"),
         (2, launch(None), Stopped::Unusable, "later launch"),
@@ -11573,6 +11848,7 @@ fn each_run_s_host_starts_with_a_tag_of_its_own() {
     use crate::service::core::direct_agents::run_initial_checkpoint;
     let plan = |restart: bool| LaunchPlan {
         exact_config_overrides: false,
+        guarded_reviewer: None,
         cwd: "/tmp".to_string(),
         conversation: restart.then(|| "c-1".to_string()),
         model: None,
@@ -13215,7 +13491,7 @@ async fn an_unreadable_old_host_refuses_the_restart_and_delete_ends_it() {
     let left = FailedRestart::leaving(
         &state,
         &last_words_agent("last words"),
-        b"FHDA\x00\x0bfrom the future".to_vec(),
+        b"FHDA\x00\x0cfrom the future".to_vec(),
         "s1",
     )
     .await;
@@ -13981,7 +14257,7 @@ async fn a_reload_finds_a_direct_agent_restarted_after_the_backup() {
         let state = StateDir::new();
         row.captured_conversation = Some("s1".into());
         let socket = agent_host_in(state.path(), &id, 1, SH_AGENT, launch(Some("hello"))).await;
-        let first = start_reloaded_runtime(&id, 1, AgentKind::AntigravityAcp, &socket);
+        let first = start_reloaded_runtime(&id, 1, AgentKind::AntigravityAcp, &socket, None);
         until_caught_up(&first, "the first prompt's answer").await;
         let answered = first.carried_run().transcript;
         assert_eq!(prompts_in(&answered), 1, "premise: {answered:?}");
