@@ -22,4 +22,4 @@ Priority: direct-agent-codex expedited f4003b553ab7a32e
 - [in-flight 626808] `switcher-highlight-stability.md` — Keep Enter from switching targets after a session disappears or an exact template match arrives.
 - [in-flight f9fadc] `trash-delete-confirmation-wording.md` — Explain which folders Checkout Trash can delete in both Delete all confirmations.
 - [in-flight ba52a4] `container-delete-wait-wording.md` — Document the 15-minute container creation wait and say when to try Delete again.
-- [pending] `spec-for-enforced-by-lookup.md` — Show rules enforced by tests in changed files in spec-for.
+- [in-flight 1b83c4] `spec-for-enforced-by-lookup.md` — Show rules enforced by tests in changed files in spec-for.
