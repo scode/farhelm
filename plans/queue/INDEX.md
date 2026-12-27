@@ -25,5 +25,4 @@ Priority: direct-agent-codex expedited 2594497fc7ffd397
 - [complete] `preserve-final-screen.md` — Keep the last screen after an agent crashes. (after `resize-history.md`)
 - [pending] `terminal-lost-input-warnings.md` — Keep input-loss warnings after reconnect and refuse terminal pastes over 8 MiB before sending. (after `chat-reconnect-and-reload-warnings.md`)
 - [pending] `permanent-refusals-and-missing-hosts.md` — Explain lasting terminal and chat refusals and point to Delete when a sandbox or container is gone. (after `terminal-lost-input-warnings.md`)
-- [landing a2b2ea] `slow-host-remove-and-forget.md` — Show neutral progress and the matching late result for SSH Remove and confirmed Forget in Hosts.
 - [pending] `uncertain-launch-and-restart-notices.md` — Warn when Restart may have succeeded or an unconfirmed environment launch also fails cleanup. (after `late-action-bell-notifications.md`)

@@ -65,3 +65,124 @@ The whole plan was reviewed, then verified via delta review after corrections to
 lifetime. Gemini 4 Neon High found four wording issues. I clarified the unknown outcome, the advice for an unavailable
 machine and what changed after the question opened, and capitalized the standalone errors. I verified these copy changes
 locally.
+
+### Landing
+
+#### What else landed
+
+Three plans landed together in this round, this one third. The others are `uninstall-retained-keys` and
+`attachment-lifetime`.
+
+Since this plan was started, main had also gained these, besides the bookkeeping of the plans:
+
+- Two rounds ago: `late-action-bell-notifications` (#6887, #6889 and #6892), `ready-checkout-and-cache-follow-ups`
+  (#6860, #6862, #6878 and #6900), `delete-jobs` (#6896), `confirm-trash-row` (#6897), `confirm-old-template` (#6898),
+  `confirm-tensorlake-key` (#6899), `import-losses` (#6901), `confirm-adopt` (#6906), `confirm-takeover` (#6902),
+  `forget-host` (#6903), `uninstall-local-loss` (#6904), `voice-send` (#6905), `claude-endpoint` (#6907),
+  `expired-signin` (#6916), `new-tab-focus` (#6913), `sandbox-origin` (#6911), `linux-survivors` (#6910),
+  `checkout-lifetime` (#6908) and `close-restart-screen` (#6909).
+- The round before this one: `sandbox-advice` (#6922), `visible-yolo` (#6923), `template-mode-help` (#6927),
+  `shared-job-lifetime` (#6925), `confirm-batch-replace` (#6937), `visible-template-undo` (#6947), `temporary-input`
+  (#6948), `mac-tab-away` (#6946), `busy-template-keys` (#6924), `resize-history` (#6926), `hold-yolo-to-checkout`
+  (#6930), `invisible-chars-and-undo` (#6936), `ssh-signin-service-wait` (#6933), `hooks-quiet-after-uninstall` (#6929),
+  `startup-duplicate-and-version-recovery` (#6939), `mac-moved-app-and-retry-schedule` (#6932 and #6938),
+  `mac-release-test-evidence` (#6934, #6935 and #6941), `recipe-delete-keeps-snapshots` (#6940),
+  `chat-restart-missing-folder-test` (#6942), `mac-dictation-activation-modifiers` (#6944) and
+  `delete-empty-tensorlake-without-key` (#6943).
+
+Several of these touch the same code. `late-action-bell-notifications` taught the app to clear the message of a session
+action once the result arrives. The landing joined that by hand with this plan's messages for Remove and Forget, and the
+reviewer of the whole round checked the result. `forget-host` changed what Remove says it forgets, and
+`delete-empty-tensorlake-without-key` changed what happens to a sandbox entry without a key. Both still work as they
+did.
+
+#### The landing's review
+
+The executor had already checked this plan against the written rules. The landing checked it again in full after the
+rebase, because it had joined code by hand. Three reviewers shared the written rules between them, and read the code and
+tests for bugs. One more read the three plans of the round against each other and against what main gained. They found
+no bug that needs a fix and nothing that needs a decision from you. The landing changed only written rules:
+
+- Main had gained a list of the messages that can stay after a command has answered. It now includes the one for a slow
+  Remove or Forget (R-B403W).
+- The rule on which signals only Farhelm itself may send now names the new "removal continues" signal and its test
+  (R-YFS7C).
+- The list of parts the app's shared state depends on was missing one entry.
+
+Two more reviewers, who hadn't seen the first reviews, then read all the landing's fixes in this round and found nothing
+to correct.
+
+#### What changed in the report
+
+- The commits and test results in the report are from before the landing's rebase. The results below are from after it.
+- The report reuses some results because what they cover hadn't changed. Main has since changed the messages between the
+  app and the helm, and some reference pictures. Those checks ran again.
+- The PR is no longer a draft.
+- The rest still holds.
+
+#### Leftovers
+
+From the report, left by the executor:
+
+- The guides on Tensorlake sandboxes and on managing hosts say that Retry appears in more cases than it does. The
+  executor left them because only a docs refresh may edit them. No note tracks it.
+- If starting a session keeps Remove from running, the message about it can keep an old Retry error on screen after that
+  error is gone. The executor left it because it is older than this plan and fixing it means changing how these messages
+  work in general. Nothing tracks it.
+
+From the landing's review:
+
+- When a Remove or Forget fails late and you have already read why, the window notice about it appears again if Hosts is
+  closed and the app reconnects to the helm, for example after the computer sleeps. It stops when you try again, when
+  the host is gone or when the helm restarts. All three reviewers noticed. Failed setups, updates and uninstalls already
+  behave the same way, so the landing left it. Nothing tracks it.
+- If you choose Remove again while the first one is still running, Farhelm refuses the second. A later failure of the
+  first is then only in the log. All three reviewers noted this. The plan asks for it, the report mentions it and a test
+  checks it, so the landing left it.
+
+The landing leaves nothing else.
+
+#### Checks
+
+Checks run now, on the three plans of this round together. The first reviewers read commit a57c95f5. The landing then
+made its fixes, which gave f8cc238e, the final version. Those fixes change written rules and one line of a test script,
+and nothing in Farhelm itself. So the results at a57c95f5 still count. Merging gives the commits new ids.
+
+On the test worker (Linux on arm64):
+
+- All unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`, at a57c95f5; all 6904 passed, 19
+  more are ignored by design (run 64cb133f-1043-444f-8643-7b39e999cb8e).
+  `cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings` passed there too.
+- The first of the two suites that drive the real app, `scripts/test-worker/test-worker.sh gui smoke`, at f8cc238e. Of
+  49 tests, 48 passed, and the one that pastes is always skipped on Linux (run 814c84ae-f47d-4b24-b445-c11ca46f1748).
+- The second, `scripts/test-worker/test-worker.sh gui lifecycle`, at a57c95f5; every step passed (run
+  0f166971-6c86-4445-b7c4-57497f1291f9).
+
+On two rented cloud machines (Linux on x86_64):
+
+- All tests except the app's, `cargo nextest run --locked --workspace --exclude farhelm-gui`, at a57c95f5; all 8155
+  passed, 182 more are ignored by design (run 44fffd10-0487-49ed-871e-72f91c185f85). One of them,
+  `the_protocol_survives_a_login_zsh`, passes without checking anything where zsh is not installed, as here.
+- The reference pictures of the app, `scripts/boat/boat-tests.ts goldens`, at a57c95f5; all match, so none had to change
+  (run 074f6709-f17b-49ce-891d-d4e587c17c29).
+
+On the development machine these passed at f8cc238e: `python3 -B scripts/spec-for check` at each of the round's three
+commits (0 errors and 384 warnings at the last), `cargo fmt --all --check`, `python3 scripts/check-agents-md.py`,
+`python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+`python3 -B scripts/test-gui-agent.py`, `python3 -B scripts/test-gui-e2e-smoke.py`,
+`python -B scripts/check-test-sleeps.py` with the isolated interpreter, and `dprint check` (Markdown formatting) on the
+changed files, except the triage archive, which main already had unformatted. `python3 -B scripts/check-gui-lints.py`
+and `python3 scripts/check-crate-layering.py` passed at a57c95f5.
+
+An earlier run that failed, and why:
+
+- The first of the two suites that drive the real app, at a57c95f5, before the landing's fix (run
+  ebd422a5-f94f-469c-b2dc-1e0955afa3ac). Its uninstall test waited for the old wording of the notice, as the notes of
+  `uninstall-retained-keys` explain.
+
+Reused: nothing from the reports. Their runs are from before the rebase.
+
+Skipped:
+
+- A Mac, a real agent and a real cloud sandbox. The tests use stand-ins.
+- The project's own on-demand CI. Landing does not require it.

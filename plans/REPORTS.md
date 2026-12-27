@@ -130,3 +130,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`delete-empty-tensorlake-without-key`](reports/delete-empty-tensorlake-without-key.report.md) landed 2026-12-27 in #6943: Let Delete remove a failed Tensorlake entry without a key when no sandbox ID or creation request is recorded, and warn about possible leftovers.
 - [`uninstall-retained-keys`](reports/uninstall-retained-keys.report.md) landed 2026-12-27 in #6949: Explain which keys stay on the host.
 - [`attachment-lifetime`](reports/attachment-lifetime.report.md) landed 2026-12-27 in #6950: Specify when temporary attachments go away.
+- [`slow-host-remove-and-forget`](reports/slow-host-remove-and-forget.report.md) landed 2026-12-27 in #6945: Show neutral progress and the matching late result for SSH Remove and confirmed Forget in Hosts.
