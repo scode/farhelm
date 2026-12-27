@@ -9,7 +9,7 @@
 //! - **Ask about live work and interruptions.** After ordinary completion without tabs, the menu deletes at once.
 //!   An interruption still asks with the same [`DeleteGuard::NothingAlive`], so a stale row cannot kill a new run.
 //!   The helm-wide **Skip session confirmations** preference can skip either kind of question. Then the click
-//!   goes ahead with the guard of what the row showed. Open terminal tabs and a status Farhelm has lost for good ask
+//!   goes ahead with the guard of what the row showed. Open terminal tabs and an unreliable last status ask
 //!   even then ([`always_asks`], R-CR7XB).
 //! - **The answer authorizes only what the question said.** The guard is chosen from the same row the question was
 //!   drawn from and frozen into the question with it ([`Frozen`]); confirming sends that guard, never one recomputed at
@@ -436,26 +436,25 @@ pub(super) fn asks_row(
         }
 }
 
-/// The exceptions to Skip session confirmations that Delete and Replace share (R-CR7XB).
-/// Keep them together for individual actions, marked sessions and the header's Delete help.
-/// The list doesn't show a session's tabs, and on a Mac a ⌘W intended for a tab can reach
+/// The exceptions to Skip session confirmations that Delete and Replace share (R-CR7XB). Both ask when the last
+/// known status is no longer reliable. Keep the exceptions together for individual actions, marked sessions and the
+/// header's Delete help. The list doesn't show a session's tabs, and on a Mac a ⌘W intended for a tab can reach
 /// Delete instead. Either action would end every program running in those tabs (R-PAD9D).
 ///
 /// A tab can open between the last frame and the press. Even when the question is skipped, [`guard`] uses
 /// the row that supplied this decision, so seeing no tabs still gives the request a tab precondition (R-9BG71).
 pub(crate) fn always_asks(row: &SessionRow) -> bool {
-    !row.info.tabs.is_empty() || status_lost_for_good(row)
+    !row.info.tabs.is_empty() || last_status_unreliable(row)
 }
 
-/// Whether the supervisor has lost `row`'s status for good: it said that it cannot tell what this session's agent is
-/// doing, so the agent may still be running (R-A2A3P, R-8F034). The row shows no status then, or only the waiting mark
-/// of a blocked session. A skipped question authorizes only what the screen showed (R-MSEN9), and neither says that the
+/// Whether the last known status is no longer reliable. The supervisor cannot tell what the agent is doing, so the
+/// agent may still be running (R-A2A3P, R-8F034). The row shows no status then, or only the waiting mark of a
+/// blocked session. A skipped question authorizes only what the screen showed (R-MSEN9), and neither says that the
 /// status is lost, so the Delete or Replace question is where the user learns of it.
 ///
-/// A session merely waiting for its first status after a supervisor restart does not count. It is unknown too, but
-/// only until the next look at its agent, and asking then would bring back the question the user turned off for
-/// ordinary sessions.
-fn status_lost_for_good(row: &SessionRow) -> bool {
+/// Use the row's authoritative flag (R-8F034, R-PR742). Asking on every Unknown would also warn during an
+/// ordinary supervisor restart.
+fn last_status_unreliable(row: &SessionRow) -> bool {
     row.info.status == farhelm_proto::SessionStatus::Unknown
         && !row.info.has_provisional_unknown_status()
 }

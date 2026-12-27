@@ -1494,11 +1494,11 @@ fn with_confirmations_skipped_one_session_with_tabs_makes_a_bulk_delete_ask_abou
     assert!(sent_deletes(&mut fake).is_empty(), "each was sent once");
 }
 
-/// Why this matters: marked rows are deleted by one press over a list, where a row with no status is easy to miss, and
-/// its agent may still be running (R-CR7XB, R-A2A3P). One such row makes the whole batch ask, as one with tabs does
-/// (R-BTHWQ). Specified: with Skip on and a (status lost for good), b (running) and c (still waiting for its first
-/// status) marked, Delete asks once about all three, a's row says that its agent may still be running, and nothing is
-/// sent. Cancelled, and with a unmarked, Delete asks nothing and sends the other two in turn.
+/// Why this matters: marked rows are deleted by one press over a list, where a row with no status is easy to miss,
+/// and its agent may still be running (R-CR7XB, R-A2A3P). One such row makes the whole batch ask, as one with tabs
+/// does (R-BTHWQ). Specified: with Skip on and a (unreliable last status), b (running) and c (still waiting for its
+/// first status) marked, Delete asks once about all three, a's row says that its agent may still be running, and
+/// nothing is sent. Cancelled, and with a unmarked, Delete asks nothing and sends the other two in turn.
 #[gpui::test]
 fn with_confirmations_skipped_one_lost_status_makes_a_bulk_delete_ask_about_all(
     cx: &mut TestAppContext,

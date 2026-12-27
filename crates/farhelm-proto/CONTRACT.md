@@ -181,10 +181,11 @@ supervisor use the protocol; they live here because both ends must agree on them
   back to `created_at` for the displayed age.
 - R-0QZ1T: `last_work_started_at` orders work bursts; absent is zero, zero falls back to `created_at * 1000`, never to
   `last_activity_at`.
-- R-8F034: SessionInfo distinguishes an authoritative unknown status (from a permanently refused host, or a later
-  launch's host that cannot be read (R-6EKEX), whose Unknown must replace any cached status, R-PR742) from a provisional
-  unknown; the field defaults to provisional when absent so older cached rows decode (R-W8FW7), and the hello refuses
-  older protocol versions because a peer ignoring it retains stale Exited (R-BHMV9, R-62WE3).
+- R-8F034: SessionInfo distinguishes an authoritative unknown status (from a permanently refused host, an unreadable
+  later host or launch folder (R-6EKEX), or a later launch of a directly integrated agent awaiting its first state
+  (R-N0Z5E), whose Unknown must replace any cached status, R-PR742) from a provisional unknown; the field defaults to
+  provisional when absent so older cached rows decode (R-W8FW7), and the hello refuses older protocol versions because a
+  peer ignoring it retains stale Exited (R-BHMV9, R-62WE3).
 - R-SCEC9: `SessionInfo` carries confirmed background work and incomplete child observations separately. Waiting can
   coexist with either. Stop clears both flags. Both default to false and are omitted when false.
 - R-36NEP: `SessionInfo.restart_settling` is an additive bool, omitted when false (R-GHG95) and set only beside

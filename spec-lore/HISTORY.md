@@ -4540,3 +4540,8 @@ retired: R-QKS1Y
 - 2026-12-26 (R-F6ZZ7, R-FMMJV, R-HE8FA, R-HKQQ0, R-P529B) The maintainer chose to ask again when a sandbox or container
   reconnects during a session Delete. The original offer would destroy other sessions even though Farhelm can now ask to
   delete just those selected. Source: triage outcome `bulk-delete-keeps-stale-sandbox-delete.md`.
+- 2026-12-26 (R-CR7XB, R-BTHWQ, R-0CP42, R-4B1FS, R-HEN3Y, R-9H18Q, R-3VXG8) The maintainer confirmed that Delete and
+  Replace ask even with confirmations skipped while a later chat found after a restore has yet to report. The backup's
+  status belongs to an older launch. This extends the decisions of 2026-12-24 and 2026-12-26 to a gap that can clear on
+  its own. Source is the TODO entry “Reuse verified post-restore chat agents at startup instead of probing twice and
+  keeping stale status.” and plan `post-restore-recovery-follow-ups`.

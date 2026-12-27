@@ -148,9 +148,9 @@ fn terminal_evidence(terminal: Option<&HostTerminal>) -> TerminalEvidence {
 /// and the next reload would then never look for the host again (R-1PMHJ).
 ///
 /// An entry that stands for a later launch the reload could not read
-/// ([`super::core::RunCells::later_launch_unread`]) concludes nothing either,
-/// whatever its handle says: the row describes an earlier launch, so even that
-/// host's end is not something to record there.
+/// ([`super::core::RunCells::recovery`]) concludes nothing either, whatever its
+/// handle says: the row describes an earlier launch, so even that host's end is not
+/// something to record there.
 pub(super) fn entry_evidence(entry: &SessionEntry) -> TerminalEvidence {
     let direct = entry.direct.as_ref().map(DirectAgentHandle::status);
     entry_evidence_with_direct(entry, direct.as_ref())
@@ -164,7 +164,7 @@ fn entry_evidence_with_direct(
     direct: Option<&DirectStatus>,
 ) -> TerminalEvidence {
     match direct {
-        _ if entry.run.later_launch_unread => TerminalEvidence::Unattributed,
+        _ if entry.run.recovery.unreadable() => TerminalEvidence::Unattributed,
         Some(status) => direct_evidence(status),
         None if super::core::runs_direct(entry.info.agent_kind)
             && !entry.run.known_to_have_no_host() =>
@@ -824,7 +824,9 @@ pub(super) fn entry_info_with_direct(
     // Decided from the final status: an Error above replaces the Unknown of a
     // refused host, and must not carry the mark.
     info.unknown_authoritative = info.status == SessionStatus::Unknown
-        && (direct.is_some_and(DirectStatus::refused_for_good) || entry.run.later_launch_unread);
+        && (direct.is_some_and(|status| {
+            status.refused_for_good() || entry.run.recovery.awaiting_first_state(status)
+        }) || entry.run.recovery.unreadable());
     // A dead terminal can retain its last rendered question. It is no longer a
     // live opportunity to answer, so do not advertise the checkout setting.
     info.claude_trust_prompt &= info.status.is_live();
@@ -2174,6 +2176,31 @@ mod tests {
             stopped: None,
             run_id: None,
         };
+        // A backup's exit belongs to the old launch. Once the new one
+        // reports, its own cached state can survive a disconnect. Absence
+        // settles the question even if no state ever arrived.
+        for (link, core, expected, authoritative) in [
+            (retrying.clone(), None, SessionStatus::Unknown, true),
+            (retrying.clone(), core(false), SessionStatus::Unknown, false),
+            (
+                Link::Gone,
+                None,
+                SessionStatus::Exited { exit_code: None },
+                false,
+            ),
+        ] {
+            let mut entry = entry_with(None, LastOutcome::Running);
+            entry.run.recovery = crate::service::core::LaunchRecovery::AwaitingFirstState;
+            entry.info.agent_kind = AgentKind::AntigravityAcp;
+            entry.direct = Some(DirectAgentHandle::reporting(DirectStatus {
+                link,
+                core,
+                refused_before: false,
+            }));
+            let shown = entry_info(&entry);
+            assert_eq!(shown.status, expected);
+            assert_eq!(shown.unknown_authoritative, authoritative);
+        }
         let closed = Link::Closed { refused: false };
         let exited = SessionStatus::Exited { exit_code: Some(0) };
         for (link, core, expected, running) in [

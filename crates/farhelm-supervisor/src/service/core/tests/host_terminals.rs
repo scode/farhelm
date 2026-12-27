@@ -3523,7 +3523,7 @@ async fn startup_clears_earlier_boot_records_before_reloading_sessions() {
         let sessions = next.sessions.lock().await;
         for id in ["terminal", "direct"] {
             let entry = &sessions[id];
-            assert!(!entry.run.later_launch_unread, "{id}");
+            assert!(!entry.run.recovery.unreadable(), "{id}");
             assert!(entry.session.host_tabs.lock().unwrap().is_empty(), "{id}");
             assert_eq!(session_status(entry).0, SessionStatus::Interrupted, "{id}");
         }
@@ -8640,7 +8640,7 @@ async fn only_a_later_launchs_record_settles_a_pending_create() {
             let (sessions, _) = Supervisor::reload_sessions(state.path(), &sup.store, &seams, true)
                 .await
                 .expect("reload");
-            sessions["s1"].run.later_launch_unread
+            sessions["s1"].run.recovery.unreadable()
         };
 
         let launches = state.path().join("launch");

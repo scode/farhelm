@@ -360,6 +360,9 @@ pub(super) async fn find_recorded_launch_host(
         };
     match HostTag::decode(&info.tag) {
         Ok(tag) if tag.session_id == session_id && tag.role == (HostRole::Agent { generation }) => {
+            if let Some(verified) = faults.agent_record_verified() {
+                verified();
+            }
             RecordedLaunchHost::Matched(RecordedHost { name, socket })
         }
         tag => {
@@ -571,15 +574,14 @@ fn starter_unconfirmed(path: &Path, record: &AgentLaunchRecord, why: &str) -> an
 /// host carries exactly this launch's tag, for the reload to confirm and
 /// adopt (R-1PMHJ, R-HQJ57), else `None`, which leaves the row as it is.
 ///
-/// Only the row's own generation is looked at, which for a row an older
-/// database left behind is the later launch [`bring_up_to_date`] has moved it
-/// to. A missing record, a gone host or anything unresolved recovers nothing,
-/// and no other generation's host stands in: after a Restart that claimed its
-/// generation and crashed before recording a host, the earlier run's host is
-/// the run Restart was replacing, and taking it as this launch would describe
-/// the wrong run.
-/// Those hosts stay for the session's next Restart or Delete (R-BQ832,
-/// R-BYFGV). The next start, or a keyed create retry, looks again.
+/// Only the row's own generation is looked at. A later host was already verified by
+/// [`bring_up_to_date`] and must not be probed twice. A missing record, a gone host
+/// or anything unresolved recovers nothing, and no other generation's host stands
+/// in: after a Restart that claimed its generation and crashed before recording a
+/// host, the earlier run's host is the run Restart was replacing, and taking it as
+/// this launch would describe the wrong run. Those hosts stay for the session's
+/// next Restart or Delete (R-BQ832, R-BYFGV). The next start, or a keyed create
+/// retry, looks again.
 ///
 /// Runs before the supervisor exists; the caller must own the state
 /// directory, since reading the tag connects, which would take the host
@@ -636,7 +638,7 @@ async fn later_direct_launch(
     faults: &super::FaultHooks,
     held: &std::collections::HashSet<HostName>,
     row: &crate::store::StoredSession,
-) -> LaterLaunch<i64, anyhow::Error> {
+) -> LaterLaunch<(i64, RecordedHost), anyhow::Error> {
     let Some(recorded) = later.recorded.of(&row.id) else {
         return LaterLaunch::Unreadable(anyhow::anyhow!("the launch records could not be listed"));
     };
@@ -668,34 +670,36 @@ async fn later_direct_launch(
         .await
         {
             RecordedLaunchHost::NoRecord | RecordedLaunchHost::Gone => {}
-            RecordedLaunchHost::Matched(_) => return LaterLaunch::Found(generation),
+            RecordedLaunchHost::Matched(host) => return LaterLaunch::Found((generation, host)),
             RecordedLaunchHost::Unresolved(error) => return LaterLaunch::Unreadable(error),
         }
     }
     LaterLaunch::None
 }
 
-/// Bring `row`, a direct agent's, up to its session's newest later launch
-/// ([`later_direct_launch`]) before anything is decided from it, as
-/// `host_handover` does a terminal agent's. Returns whether the row, in memory,
-/// now stands for a later launch that may run and could not be read or
-/// recorded: it gets no runtime, and its own launch's host is not looked up
-/// either, being an older one than what may still run.
-///
-/// A row that was moved awaits confirmation ([`awaits_confirmation`]), so the
-/// reload finds and adopts its host as it does any unconfirmed launch's.
+/// The tag check already identified the socket the runtime should adopt. A second
+/// probe could fail after the row moved, stranding the session without a runtime to
+/// retry the connection.
+pub(super) enum LaterDirect {
+    Unchanged,
+    Adopted(RecordedHost),
+    Unreadable,
+}
+
+/// Move the row only on proof of a later launch. An unresolved later launch rules
+/// out attaching to the older host recorded in the backup.
 pub(super) async fn bring_up_to_date(
     state_dir: &Path,
     later: &LaterLaunches<'_>,
     faults: &super::FaultHooks,
     held: &std::collections::HashSet<HostName>,
     row: &mut crate::store::StoredSession,
-) -> bool {
+) -> LaterDirect {
     let why = match later_direct_launch(state_dir, later, faults, held, row).await {
-        LaterLaunch::None => return false,
-        LaterLaunch::Found(generation) => {
+        LaterLaunch::None => return LaterDirect::Unchanged,
+        LaterLaunch::Found((generation, host)) => {
             if later.move_row(row, generation).await {
-                return false;
+                return LaterDirect::Adopted(host);
             }
             anyhow::anyhow!("it runs launch {generation}, which could not be recorded")
         }
@@ -705,7 +709,7 @@ pub(super) async fn bring_up_to_date(
         "the session was restarted after its record was written, and the later launch's agent \
          host cannot be used; leaving the session unknown and its record as it is");
     stand_for_later_launch(row);
-    true
+    LaterDirect::Unreadable
 }
 
 /// Whether the launch record of `row`, a direct agent's Error with no address
@@ -2570,8 +2574,8 @@ impl Supervisor {
                 entry.direct.is_none()
                     && entry.generation == row.generation
                     // The row's own launch is then an older one than what may
-                    // still run (`RunCells::later_launch_unread`).
-                    && !entry.run.later_launch_unread
+                    // still run (`RunCells::recovery`).
+                    && !entry.run.recovery.unreadable()
             })
             .cloned()
         else {
@@ -3008,7 +3012,7 @@ impl Supervisor {
             .await
             .context("reading this session's saved state")?
             .is_none_or(|row| !row.terminal_address.is_empty());
-        if confirmed && !entry.run.later_launch_unread {
+        if confirmed && !entry.run.recovery.unreadable() {
             return Ok(None);
         }
         let EarlierHost {
@@ -4893,7 +4897,7 @@ impl Supervisor {
     ///
     /// An entry that stood for a later launch the start could not read still
     /// does, with its own outcome, whatever a failed Restart restored
-    /// ([`super::RunCells::later_launch_unread`]): the restored row may have
+    /// ([`super::RunCells::recovery`]): the restored row may have
     /// the confirmed address of a launch the entry never had a runtime for,
     /// and taking it as confirmed would end that launch's host without
     /// carrying its history (R-BQ832).
@@ -4929,9 +4933,22 @@ impl Supervisor {
                     old.known_run(),
                 )
             });
-        let unread = entry.run.later_launch_unread;
+        // A new runtime starts without a core even if this launch already
+        // reported. In that case the helm can keep its last live reading.
+        let recovery = match entry.run.recovery {
+            super::LaunchRecovery::AwaitingFirstState
+                if entry.direct.as_ref().is_some_and(|old| {
+                    old.followed_a_run() || !entry.run.recovery.awaiting_first_state(&old.status())
+                }) =>
+            {
+                super::LaunchRecovery::Ordinary
+            }
+            state => state,
+        };
         let (outcome, launch_boot_ended) = match aborted {
-            Some((_, prior)) if !unread => (prior.outcome.clone(), prior.launch_boot_ended),
+            Some((_, prior)) if !recovery.unreadable() => {
+                (prior.outcome.clone(), prior.launch_boot_ended)
+            }
             _ => (
                 entry
                     .run
@@ -4955,7 +4972,7 @@ impl Supervisor {
         Arc::get_mut(&mut republished)
             .expect("an entry nothing else holds yet")
             .run
-            .later_launch_unread = unread;
+            .recovery = recovery;
         sessions.insert(id.clone(), republished);
         self.fence_republished_tabs(&entry.session.host_tabs);
         drop(sessions);

@@ -95,9 +95,10 @@ part; each harness's own status reading is in its harness part.
 - R-2FVZK: After a supervisor restart a live terminal keeps its cached status until real evidence; the first new screen
   alone does not make it running. A directly integrated agent's status comes back from its agent host's checkpoint and
   journal, including the evidence of background work.
-- R-A2A3P: A session with no cached status stays unclassified during the post-restart gap (known gap). One whose status
-  is lost for good (the supervisor refused its agent's host for good, or cannot read a later launch's host) also shows
-  none, and its Delete and Replace always ask (blocked, Error and restart cases in detail).
+- R-A2A3P: A session with no cached status stays unclassified during the post-restart gap (known gap). One whose last
+  known status is no longer reliable (the supervisor refused its agent's host for good, cannot read a later host or the
+  launch folder, or found a later launch of a directly integrated agent awaiting its first state) also shows none, and
+  its Delete and Replace always ask (blocked, Error and restart cases in detail).
 - R-CYAAA: Unclassified status alone triggers no stop question on Restart, even though the terminal may be live. A Codex
   (Farhelm) goal can still require confirmation.
 
@@ -514,7 +515,8 @@ status, unless it is blocked and reads as waiting (R-ZXCRA). As its agent may st
 ask even with session confirmations skipped (R-CR7XB). A refused session that has failed keeps showing Error and follows
 the ordinary Delete and Replace rules. After a supervisor restart, a refused session counts as merely waiting for its
 status until the new supervisor refuses its host again. The same holds for a session whose later launch has a host the
-supervisor cannot read (R-6EKEX): it shows no status unless it is blocked, and its Delete and Replace ask.
+supervisor cannot read (R-6EKEX): it shows no status unless it is blocked, and its Delete and Replace ask. The same
+holds for a directly integrated agent found after a restored backup until it reports its status (R-N0Z5E).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/row_tests.rs::an_unclassified_row_draws_no_status_until_a_push_classifies_it,

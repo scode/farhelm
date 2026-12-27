@@ -231,13 +231,12 @@ test:crates/farhelm/tests/e2e/host_tabs.rs::an_exited_host_tab_is_reaped_on_its_
 ### R-5P8S9: Restart reserves the next unused launch
 
 Settlement lists the launch directory in full. Every recognized agent artifact for this session counts, even if
-settlement retires it. Tab records do not count. The generation transaction takes one more than the larger of the
-stored generation and the highest number seen, refusing overflow. No preliminary move of the row is needed. A restored
-backup can leave files of a later launch, including a failure sentinel which would otherwise apply to the new run
-(R-HWJTJ). Recovery orders launches by these numbers and running hosts carry them in their tags (R-HQJ57, R-PJ6RK).
+settlement retires it. Tab records do not count. The generation transaction takes one more than the larger of the stored
+generation and the highest number seen, refusing overflow. No preliminary move of the row is needed. A restored backup
+can leave files of a later launch, including a failure sentinel which would otherwise apply to the new run (R-HWJTJ).
+Recovery orders launches by these numbers and running hosts carry them in their tags (R-HQJ57, R-PJ6RK).
 
-enforced_by:
-test:crates/farhelm/tests/e2e/host_relaunches.rs::undo_after_restore_keeps_the_surviving_later_terminal,
+enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::undo_after_restore_keeps_the_surviving_later_terminal,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_terminal_restart_steps_past_a_later_status_file,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_skips_every_kind_of_launch_artifact,
 test:crates/farhelm-supervisor/src/store.rs::a_relaunch_generation_cannot_wrap_or_move_the_row_on_overflow
@@ -344,10 +343,10 @@ Beyond R-KZ016 (a failed start Farhelm confirms has ended keeps the previous ter
 supervisor tries to restore the previous outcome, the row's `terminal_address`, and the old host as the session's
 terminal. The generation stays advanced, so the row's `terminal_address` then names a host tagged with an earlier
 generation, which reload takes as the row's own. If Restart kept a host of a launch later than the row's, undo leaves
-the outcome launching and the address empty (R-6EKEX). The next start then takes that newer host instead of ending it
-as superseded (R-SC37A). The restored terminal, like a published one, goes back only before an
-orderly stop gathers the host terminals; otherwise a placeholder goes back, with its runtime stopped. A runtime the
-restored entry does not hold is stopped.
+the outcome launching and the address empty (R-6EKEX). The next start then takes that newer host instead of ending it as
+superseded (R-SC37A). The restored terminal, like a published one, goes back only before an orderly stop gathers the
+host terminals; otherwise a placeholder goes back, with its runtime stopped. A runtime the restored entry does not hold
+is stopped.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_refused_replacement_keeps_the_previous_host_for_this_and_the_next_supervisor,
@@ -382,8 +381,9 @@ the next Restart seeds from it and ends it.
 
 Only a restored older database leaves a row with later launches (a terminal agent's: R-PJ6RK). For an `agent_host` row,
 reload reads their records newest first. A gone host is passed over; a host whose tag names its launch moves the row to
-that launch, which then awaits confirmation as below; one that cannot be settled ends the search, starts no runtime for
-the row and records nothing (R-6EKEX). A retry never does this, and adopts nothing for such a row.
+that launch, and reload confirms the launch and adopts that host from the same check, without asking the socket again;
+one that cannot be settled ends the search, starts no runtime for the row and records nothing (R-6EKEX). A retry never
+does this, and adopts nothing for such a row.
 
 An `agent_host` row gets no earlier-generation fallback. For a launching `agent_host` row without an address, reload and
 a keyed retry use the current launch's record to recover and confirm a host whose tag matches the session and launch
@@ -398,6 +398,7 @@ address restored after a definitive failure keeps its existing meaning. Other re
 next Restart, which settles them first (R-BQ832), or its Delete (R-BYFGV).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_direct_host_needs_only_one_probe_before_its_first_status,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_crash_right_after_the_generation_claim_keeps_the_old_terminal,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_crash_after_a_failed_replacement_was_cleaned_up_keeps_the_old_terminal,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::the_claim_window_fallback_takes_only_the_newest_recorded_host,

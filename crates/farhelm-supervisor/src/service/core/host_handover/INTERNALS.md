@@ -235,10 +235,12 @@ enforced_by: test:crates/farhelm/tests/e2e/host_restarts.rs::a_killed_host_is_ab
 
 ### R-T4JF9: `serve`'s second reload
 
-Socket names are never reused. The superseded agent terminal hosts of restarts are R-SC37A's.
+The second reload also keeps why a session's status is unknown. Socket names are never reused. The superseded agent
+terminal hosts of restarts are R-SC37A's.
 
-enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::serve_keeps_held_tab_runtimes_without_contacting_their_hosts,
-review
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_direct_host_needs_only_one_probe_before_its_first_status,
+test:crates/farhelm/tests/e2e/host_tabs.rs::serve_keeps_held_tab_runtimes_without_contacting_their_hosts, review
 
 ### R-NCAFY: Settling an interrupted tab start
 

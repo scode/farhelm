@@ -623,10 +623,11 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   after exit; provisional Unknown while an open runtime cannot tell whether the agent runs, a recorded exit included,
   unless a failure, an interruption or an exit from before a restart of the computer is recorded, or its core witnessed
   the exit; Unknown while closed without permanent refusal unless a durable exit, interruption or failure is recorded;
-  and authoritative Unknown once refused for good unless Error applies (a gone host reads Exited); Stop while starting,
-  `agent_ended`, and R-BDDCN precedence in detail). A pending permission or blocking form takes precedence over Running.
-  Report confirmed background work separately even while Waiting, and incomplete coverage separately again. After a
-  failed start send only Codex refusals and targeted containment interrupts (detail).
+  and authoritative Unknown once refused for good or until a later launch found after a restore first reports, unless
+  Error applies (a gone host reads Exited); Stop while starting, `agent_ended`, and R-BDDCN precedence in detail). A
+  pending permission or blocking form takes precedence over Running. Report confirmed background work separately even
+  while Waiting, and incomplete coverage separately again. After a failed start send only Codex refusals and targeted
+  containment interrupts (detail).
 - R-KS6WW: `terminal_missing` is set once nothing serves the agent's host or no runtime runs for it.
 - R-8SQ2T: Stdout closing with no exit within five seconds is an Error quoting stderr, unless the run already failed;
   stderr closing is not; while starting, up to 40 nonblank stderr lines show as checkout-preparation notices, and
@@ -789,7 +790,9 @@ The runtime's status takes the precedence terminals' does, with R-BDDCN's three 
 exit keeps the stop annotation and exit code the session's record holds. Only a runtime connected to its host can say
 what the agent is doing: one that is connecting, catching up, reconnecting or closed (without a permanent refusal) reads
 provisional Unknown even while it keeps the core it served before, so the session list changes when the connection does.
-A recorded failure or Interrupted still shows, as does, while the runtime is not closed, an exit that core witnessed. A
+A runtime started for a launch later than the restored row's (R-HQJ57) reads authoritative Unknown until it restores its
+first state or finds the host gone. This drops the backup's status at once. Later disconnects are provisional. A
+recorded failure or Interrupted still shows, as does, while the runtime is not closed, an exit that core witnessed. A
 closed runtime's own core exit is unattributed per R-1PMHJ, so only a durable exit still shows.
 
 A durable exit alone does not show while a runtime that is not closed cannot say that the agent ended, as after a
@@ -831,7 +834,9 @@ guarded fails the run (R-3CZP5): the session is Error, as for a failed start, bu
 ending or a Stop afterwards does not read it as one that never opened. An agent that ends while a clear runs is an
 ordinary exit.
 
-enforced_by: test:codex/children.rs::a_command_outlives_its_turn_and_the_root_switch,
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_direct_host_needs_only_one_probe_before_its_first_status,
+test:codex/children.rs::a_command_outlives_its_turn_and_the_root_switch,
 test:codex/children.rs::tracking_limits_preserve_confirmed_work,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::background_changes_refresh_a_waiting_session,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::status_follows_the_session_state,

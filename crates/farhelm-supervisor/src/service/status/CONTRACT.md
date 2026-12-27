@@ -190,14 +190,17 @@ durably recorded Exited, and Interrupted, with no annotation) and sits below Err
 failure report not yielded to a user Stop, or a cached launch error, R-N0Z5E, R-CF6Z6, R-PR742); and (3) while a runtime
 that is not closed cannot say that the agent ended (its host neither read nor found gone, or its connection lost before
 an exit was witnessed), a durably recorded Exited does not count (one from before a restart of the computer does): the
-session reads provisional Unknown and keeps the recorded stop annotation (R-N0Z5E). A session never opened is also how a
-user's Stop during startup ends the agent, which the runtime cannot see, so that one report yields to a recorded Stop
-and the session is Exited with the stop's annotation (R-158VX); a report the run gave before the Stop ranks as usual. A
-run that fails on a conversation clear, its new conversation unguarded (`crates/farhelm-supervisor/src/direct_agent`,
-R-BWGME), had opened its session: its report is never the never-opened one, so it ranks as usual too. A clear is no
-startup. The clear itself leaves the root idle. Background work still counts (R-N0Z5E).
+session reads provisional Unknown and keeps the recorded stop annotation (R-N0Z5E). A later launch's Unknown is
+authoritative until the runtime restores its first state or finds the host gone (R-N0Z5E). A session never opened is
+also how a user's Stop during startup ends the agent, which the runtime cannot see, so that one report yields to a
+recorded Stop and the session is Exited with the stop's annotation (R-158VX); a report the run gave before the Stop
+ranks as usual. A run that fails on a conversation clear, its new conversation unguarded
+(`crates/farhelm-supervisor/src/direct_agent`, R-BWGME), had opened its session: its report is never the never-opened
+one, so it ranks as usual too. A clear is no startup. The clear itself leaves the root idle. Background work still
+counts (R-N0Z5E).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_direct_host_needs_only_one_probe_before_its_first_status,
 test:crates/farhelm-supervisor/src/service/status.rs::classification_precedence_between_live_probing_and_the_recorded_outcome,
 test:crates/farhelm-supervisor/src/service/status.rs::a_dead_terminal_is_never_reported_waiting_on_its_last_screen,
 test:crates/farhelm-supervisor/src/service/status.rs::a_direct_agents_failure_report_ranks_below_a_launch_error_and_above_an_exit,
