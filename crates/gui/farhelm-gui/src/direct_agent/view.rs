@@ -156,8 +156,8 @@
 //! While a permission request waits, the view's own key listener (never a keymap binding, R-AMSNJ) answers it: `y`
 //! allows once, `a` allows always, `n` rejects, a digit picks that option, and Up, Down and Enter pick and answer.
 //! Letters and digits answer only on the option buttons. Tab from chat reaches them even on Mac, and Escape
-//! returns to the draft. Up, Down and Enter still pick and answer in an empty editor (no text or completed
-//! attachment, R-N40W8). Alt with a digit answers even with a draft. The bar's hints
+//! returns to the draft. Enter in chat never answers. On a button it needs an explicit arrow choice since
+//! focus arrived (R-N40W8). Alt with a digit answers even with a draft. The bar's hints
 //! say which keys apply. Every key and every click on an answer waits out a short guard after the request is shown
 //! ([`ASK_GUARD`]), so a key or click already on its way as it arrived lands on nothing rather than approving something
 //! unread. Past the guard only a fresh press answers: a held key's auto-repeat, Alt with a digit included, goes on to
@@ -171,9 +171,7 @@
 //! (`RenderedAsk`) and draws its buttons and hints from that same request; the keys and clicks read the record, and an
 //! answer goes only while the pending request has the same content and came over the same connection (R-N40W8,
 //! R-K1HWE). The supervisor can reuse IDs for a different question or reordered answers after recovery. A change
-//! in content resets the pick to the first option and starts a new guard. A new connection always starts a new
-//! guard, but keeps the pick if the content still matches. Losing the request timestamp alone must never move
-//! a highlighted Reject back to an Allow listed first. An unchanged uncovered redraw keeps the record and its guard.
+//! in content or connection clears the choice and starts a new guard. An unchanged uncovered redraw keeps both.
 //! The record goes as soon as an applied event leaves its request no longer waiting first, drawn or not, so a request
 //! resolved and then asked again identically under the same ID is a new record with a new guard, even within one
 //! delivery, and an answer given to the first no longer holds the second busy (R-K1HWE, R-9AFFA). A press from a
@@ -184,11 +182,10 @@
 //! under no dialog or menu, with no agent approval card waiting, in an active window, on the tab and session shown
 //! (R-N40W8, R-K1HWE). A guard that ran out behind a dialog would let the key after the one that closed it approve
 //! something unread. Losing any of these disarms the record ([`RenderedAsk::disarm`]), and the next uncovered frame to
-//! be shown starts over. The pick stays, since the question is still the same one.
+//! be shown starts over, without a selection.
 //!
-//! The guard starts again when the editor empties too (R-N40W8). Enter can then answer again, so without the pause
-//! the second of two quick Enters meant for a message would approve what the
-//! message was about. The record remembers whether it was last drawn with a draft ([`RenderedAsk::drafted`]), which
+//! Emptying the editor also restarts the guard against shortcuts and clicks already on their way.
+//! The record remembers whether it was last drawn with a draft ([`RenderedAsk::drafted`]), which
 //! covers a sent message, a slash command, Ctrl+C, deleted text and a removed attachment without any of them knowing
 //! about the request. A click can arrive before that draw, so the check every answer passes looks for a vanished draft
 //! as well.
@@ -1932,7 +1929,7 @@ impl AnswerGuard {
 
 /// The action and ordered choices a key or click would answer. The guard starts over when these, the request ID or
 /// the connection change (R-N40W8, R-K1HWE). Request time is display metadata. A reconnect can lose it without
-/// changing the question, in which case the new guard must still leave a highlighted Reject where the user put it.
+/// changing the question. A new connection gets new buttons and no selection even in that case.
 struct RenderedAsk {
     /// The view's [`DirectAgentView::connection`] this request came from. Request and option IDs are only unique
     /// within one connection's state: after a recovery the supervisor can give a different request the same IDs.
@@ -1946,7 +1943,7 @@ struct RenderedAsk {
     drawing: u64,
     /// A new drawing starts at its own title, even when it replaces a scrolled request.
     details: ScrollHandle,
-    /// A new presentation starts at the first row even if a reconnect preserves a pick further down.
+    /// The answers scroll independently of the details so they remain reachable on small screens.
     options: ScrollHandle,
     /// Only these buttons take plain answer keys. A replacement request must never inherit that focus.
     buttons: Vec<FocusHandle>,
@@ -1962,13 +1959,13 @@ struct RenderedAsk {
     /// the draft gone starts the guard again (R-N40W8). [`DirectAgentView::ask_ready`] also asks for it: a key-down draws
     /// a changed window before anything handles it, but a click does not, and one landing in between must wait as well.
     drafted: bool,
-    /// The option Up and Down picked, which Enter in an empty editor answers.
-    pick: usize,
+    /// Only an arrow can authorize Enter. GPUI reports blur on the next draw, before the next
+    /// key-down. Returning with Tab then focuses the button without choosing it again.
+    pick: Option<(usize, Subscription)>,
 }
 
 impl RenderedAsk {
-    /// Follow actual keyboard focus, including a click or a reverse Tab into the bar. The editor's
-    /// highlighted choice is independent of focus and cannot enable single-key answers.
+    /// Direct shortcuts need button focus but no arrow selection.
     fn focused_button(&self, window: &Window) -> Option<usize> {
         self.buttons
             .iter()
@@ -1980,9 +1977,9 @@ impl RenderedAsk {
     /// cancels any pending callback for that drawing. The next uncovered draw starts over
     /// ([`DirectAgentView::ask_bar`]).
     ///
-    /// The pick and the scroll positions stay. It is the same question, and moving a highlighted Reject back to the
-    /// Allow listed first would be worse than any guard (R-N40W8, R-K1HWE).
+    /// Preserve scroll positions so the user can continue reading, but require a new choice.
     fn disarm(&mut self) {
+        self.pick = None;
         self.guard.disarm();
         for frame in self.visible.borrow_mut().iter_mut() {
             frame.clear();
@@ -2032,7 +2029,7 @@ impl RenderedAsk {
         }
     }
 
-    /// All answer paths use this check. A reveal leaves the editor's pick and the request's guard alone.
+    /// All answer paths use this check. A reveal leaves the answer selection and the request's guard alone.
     fn presented(&self, index: usize, window: &Window) -> bool {
         Self::whole(&self.options, index, window)
             && self.visible.borrow()[index]
@@ -3161,6 +3158,16 @@ impl DirectAgentView {
         )
     }
 
+    /// Tests distinguish keyboard focus (where Tab arrived) from the choice Enter can send.
+    #[cfg(test)]
+    pub(super) fn rendered_answer_pick(&self) -> Option<usize> {
+        self.rendered_ask
+            .as_ref()?
+            .pick
+            .as_ref()
+            .map(|(index, _)| *index)
+    }
+
     /// The request the ask bar's drawing holds, for tests: `None` before the bar has drawn one, and from the moment an
     /// applied event leaves another request, or none, waiting first (its own resolution, or a snapshot that omits it
     /// or puts another request first), until the bar draws again.
@@ -4160,7 +4167,7 @@ impl DirectAgentView {
     /// its own guard (R-N40W8, R-K1HWE); compared only at the draw, the two would look like one unchanged request.
     ///
     /// A request that stays first, a reattach's snapshot listing it again included, keeps its drawing: the bar's
-    /// next draw keeps the user's pick and restarts the guard for the new connection, as before.
+    /// next draw checks the connection independently and renews the buttons if it changed.
     fn release_rendered_ask(&mut self) {
         if self.rendered_ask.as_ref().is_some_and(|rendered| {
             self.transcript
@@ -4181,8 +4188,8 @@ impl DirectAgentView {
 
     /// An explicit pick survives closing the menu. With none, a visible default can still
     /// run, but only with the presentation checks below. A message stays a message (R-51AQN).
-    /// With neither text nor chips Enter answers a waiting request with the option Up and Down
-    /// picked. Chips alone are a prompt, sent like any other (R-P8XKC).
+    /// A second Enter after sending must never answer a waiting request, even after the guard.
+    /// Only a focused answer can handle Enter as consent (R-P8XKC).
     ///
     /// While a form that opened by itself stands in the editor's place, Enter is the form's
     /// (`DirectAgentView::dock_enter`).
@@ -4204,16 +4211,6 @@ impl DirectAgentView {
             return;
         };
         let state = composer.state.clone();
-        if intent == PromptIntent::Default
-            && !self.has_draft(cx)
-            && !state.is_composing(window, cx)
-            && self.ask_ready(window, cx)
-        {
-            if let Some(pick) = self.rendered_ask.as_ref().map(|ask| ask.pick) {
-                self.answer_rendered(pick, window, cx);
-            }
-            return;
-        }
         let Some(target) = self.slash_target(None, window, cx) else {
             return;
         };
@@ -4407,6 +4404,7 @@ impl DirectAgentView {
             handle.input(attachment, vec![input]);
         }
         state.set_text("", window, cx);
+        self.clear_answer_pick();
         self.chips.clear();
         self.recordings.clear();
         self.end_history_walk(HistoryExit::Sent, cx);
@@ -4866,8 +4864,8 @@ impl DirectAgentView {
     }
 
     /// GPUI pairs a click by element id. Require its original primary press on this drawing too,
-    /// then repeat the live request and visibility checks at release. Enter and Space come directly
-    /// from the button's fresh key-down and need no pointer press (R-N40W8).
+    /// then repeat the live request and visibility checks at release. Space comes directly
+    /// from the button's fresh key-down and needs no pointer press (R-N40W8).
     fn option_clicked(
         &mut self,
         drawing: u64,
@@ -4929,10 +4927,7 @@ impl DirectAgentView {
     }
 
     /// Whether the editor holds a draft as the answer keys see it: any text, even a space, or a completed attachment.
-    /// The one predicate for Enter, the arrows' pick and the bar's key hints, so none of them
-    /// reads an editor holding only chips as empty (R-N40W8, R-P8XKC). An attachment alone is a prompt, and Enter
-    /// pressed to send it must never approve the waiting request instead. Uploads still under way are not chips yet and
-    /// do not count (R-1S9PD).
+    /// A completed attachment alone is a prompt. An upload still in progress isn't (R-1S9PD).
     fn has_draft(&self, cx: &App) -> bool {
         !self.chips.is_empty()
             || self
@@ -5064,6 +5059,76 @@ impl DirectAgentView {
         true
     }
 
+    /// The focused button normally activates on Enter. Consume that key even without a pick,
+    /// or a Tab meant only to inspect the first answer would authorize it (R-N40W8).
+    /// Space and the direct shortcuts retain their own activation rules.
+    fn answer_navigation(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = event.keystroke.key.as_str();
+        if event.keystroke.modifiers.modified() || !matches!(key, "up" | "down" | "enter") {
+            return false;
+        }
+        let Some(index) = self
+            .rendered_ask
+            .as_ref()
+            .and_then(|ask| ask.focused_button(window))
+        else {
+            return false;
+        };
+        if event.is_held
+            || !self.ask_ready(window, cx)
+            || self
+                .composer_state()
+                .is_none_or(|state| state.is_composing(window, cx))
+        {
+            return true;
+        }
+        let Some(ask) = &mut self.rendered_ask else {
+            return true;
+        };
+        if key == "enter" {
+            if ask
+                .pick
+                .as_ref()
+                .is_some_and(|(picked, _)| *picked == index)
+            {
+                self.answer_rendered(index, window, cx);
+            }
+            return true;
+        }
+
+        // At an edge the arrow selects the focused button, including a request with just one option.
+        let next = if key == "up" {
+            index.saturating_sub(1)
+        } else {
+            (index + 1).min(ask.buttons.len() - 1)
+        };
+        let button = &ask.buttons[next];
+        ask.pick = None;
+        focus::focus_control(button, &focus::Mark::take(cx), window, cx);
+        if button.is_focused(window) {
+            let blur = cx.on_blur(button, window, |view, _, cx| {
+                view.clear_answer_pick();
+                cx.notify();
+            });
+            ask.pick = Some((next, blur));
+            ask.options.scroll_to_item(next);
+        }
+        cx.notify();
+        true
+    }
+
+    /// A draft can change without moving focus, for instance when an upload finishes.
+    fn clear_answer_pick(&mut self) {
+        if let Some(ask) = &mut self.rendered_ask {
+            ask.pick = None;
+        }
+    }
+
     /// Which drawn option `keystroke` answers with, if it answers at all: Alt with a digit at any time, the plain
     /// letters and digits only on an answer button, and nothing while an input method composes or
     /// before the guard. It reads the keystroke alone, so it cannot tell a repeat from a press: the caller
@@ -5157,7 +5222,7 @@ impl DirectAgentView {
             }
             return;
         }
-        if self.dock_key(event, window, cx) {
+        if self.answer_navigation(event, window, cx) || self.dock_key(event, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -5234,16 +5299,7 @@ impl DirectAgentView {
     }
 
     /// The editor offered Up or Down: take up a form that opened over it, move the open slash-command menu's highlight,
-    /// pick among a waiting request's options with no draft ([`Self::has_draft`]), or walk the prompt history from the
-    /// first or last line. `true` takes the arrow; `false` leaves it to move the caret.
-    ///
-    /// Only a fresh press moves the pick (R-N40W8, R-K1HWE): a held arrow's repeat is taken and does nothing, so the
-    /// answer a fresh Enter sends is never one a held key walked to. The hazard is the same as for the answer keys: an
-    /// arrow held while walking the slash menu, still down when a click on a choice closes the menu and empties the
-    /// editor, would otherwise walk the pick to the last option. That click also starts the guard again, so the repeat is
-    /// taken while the request takes no answers too, or it would start a history walk and put an old prompt in the
-    /// editor. A held arrow still moves through the open slash menu, goes on with a history walk and moves the caret,
-    /// since none of those is an answer.
+    /// or walk prompt history from the first or last line. Only the buttons can take an arrow as a choice.
     fn vertical(
         &mut self,
         vertical: Vertical,
@@ -5271,26 +5327,14 @@ impl DirectAgentView {
             }
             return true;
         }
-        let picks =
-            !self.has_draft(cx) && self.history.is_none() && !state.is_composing(window, cx);
-        // Taken while the request waits, ready or not, so a held arrow cannot fall through to the history walk or the
-        // caret either. Kit's binding runs this before any key listener could read the key-down, so the held flag comes
-        // from the focus coordinator's record of it (R-7H6BW).
-        if picks && self.rendered_ask.is_some() && crate::focus::key_held(cx) {
-            return true;
-        }
-        if picks
-            && self.ask_ready(window, cx)
-            && let Some(ask) = &mut self.rendered_ask
+        // A repeat crossing from the slash menu into an empty editor must not recall an old prompt
+        // while a permission request waits (R-7H6BW).
+        if self.rendered_ask.is_some()
+            && !self.has_draft(cx)
+            && self.history.is_none()
+            && !state.is_composing(window, cx)
+            && crate::focus::key_held(cx)
         {
-            let last = ask.request.options.len().saturating_sub(1);
-            ask.pick = match vertical {
-                Vertical::Up => ask.pick.saturating_sub(1),
-                Vertical::Down => (ask.pick + 1).min(last),
-            };
-            // Focus stays in the editor, so the coordinator's ordinary Tab reveal doesn't run.
-            ask.options.scroll_to_item(ask.pick);
-            cx.notify();
             return true;
         }
         let (line, lines) = state.caret_line(cx);
@@ -5307,9 +5351,8 @@ impl DirectAgentView {
     /// then the drafts the user cleared or a history walk left
     /// behind and the prompts handed back that found the editor taken, then the prompts the supervisor holds and those
     /// on their way, with a repeat right after itself shown once. An entry without text, such as a prompt sent with
-    /// files alone, is left out ([`recallable`]): a walk stopped on one looks like an empty editor, and the arrows
-    /// would go on walking the history while a waiting permission request asks for them (R-F8PMQ, R-N40W8). Each entry
-    /// carries its kind. A submitted message never borrows the command of a kept draft with identical text.
+    /// files alone, is left out ([`recallable`]) because a walk stopped on one looks like an empty editor (R-F8PMQ).
+    /// Each entry carries its kind. A submitted message never borrows the command of a kept draft with identical text.
     fn history_entries(&self, cx: &App) -> Vec<Kept> {
         let outbox = self.outbox.borrow();
         let mut entries: Vec<Kept> = self
@@ -5455,8 +5498,7 @@ impl DirectAgentView {
         self.late_paste = false;
         self.follow_slash(true, window, cx);
         self.end_history_walk(HistoryExit::Edit, cx);
-        // The ask bar's key hints follow whether the editor holds a draft (`has_draft`). A chip's arrival or removal
-        // redraws the bar too.
+        // The next draw restarts the permission guard if the edit emptied the draft.
         cx.notify();
     }
 
@@ -5507,6 +5549,9 @@ impl DirectAgentView {
             let text = composer.state.text(cx);
             let draft = &mut self.slash.draft;
             if start.is_some() || draft.text != text.as_ref() {
+                if let Some(ask) = &mut self.rendered_ask {
+                    ask.pick = None;
+                }
                 draft.kind.edit(&draft.text, &text, start);
                 draft.text = text.to_string();
                 draft.reopen = false;
@@ -5883,6 +5928,7 @@ impl DirectAgentView {
         // The chips stay, and with them which of them are recordings.
         forget_instructions(&mut self.recordings);
         state.set_text(command.text.clone(), window, cx);
+        self.clear_answer_pick();
         self.slash.draft = command;
         self.keep_current_ranges(cx);
     }
@@ -5932,6 +5978,8 @@ impl DirectAgentView {
             follow_instructions(&mut recordings, &text, &draft.text);
             self.recordings = recordings;
             state.set_text(draft.text.clone(), window, cx);
+            // Restoring a message bypasses the editor's change notification.
+            self.clear_answer_pick();
             self.slash.draft = draft;
             for (name, path) in attachments {
                 self.add_chip(name, path);
@@ -6599,6 +6647,7 @@ impl DirectAgentView {
     fn add_chip(&mut self, name: HostText, path: String) {
         let id = self.next_chip_id;
         self.next_chip_id += 1;
+        self.clear_answer_pick();
         self.chips.push(Chip { id, name, path });
     }
 
@@ -6606,6 +6655,7 @@ impl DirectAgentView {
     fn remove_chip(&mut self, id: usize, cx: &mut Context<Self>) {
         if let Some(index) = self.chips.iter().position(|chip| chip.id == id) {
             self.invalidate_voice_steer();
+            self.clear_answer_pick();
             self.chips.remove(index);
             // Wire indices count all chips, ordinary uploads included.
             self.recordings.retain_mut(|record| {
@@ -7476,7 +7526,7 @@ fn alt_digit(digit: impl std::fmt::Display) -> String {
 /// the request has no answer for. It knows nothing of whether they answer yet: the bar keeps the line's room but
 /// hides it while the request takes no answer (`DirectAgentView::ask_bar`). The editor and
 /// the answers have different shortcuts, and the open slash menu already uses Tab.
-fn ask_hint(options: &[PermissionOption], focused: bool, draft: bool, menu: bool) -> String {
+fn ask_hint(options: &[PermissionOption], focused: bool, menu: bool) -> String {
     let count = options.len().min(9);
     let digits = match count {
         0 => None,
@@ -7490,11 +7540,7 @@ fn ask_hint(options: &[PermissionOption], focused: bool, draft: bool, menu: bool
         if menu {
             return format!("{} to answer", alt_digit(digits));
         }
-        let mut keys = vec!["Tab to answers".to_owned(), alt_digit(digits)];
-        if !draft {
-            keys.push("↑↓ then Enter".to_owned());
-        }
-        return keys.join(" · ");
+        return format!("Tab to answers · {}", alt_digit(digits));
     }
     let offers =
         |kinds: &[PermissionOptionKind]| options.iter().any(|option| kinds.contains(&option.kind));
@@ -7518,6 +7564,7 @@ fn ask_hint(options: &[PermissionOption], focused: bool, draft: bool, menu: bool
         if menu {
             return parts.join(", ");
         }
+        parts.push("↑↓ then Enter".to_owned());
         parts.push("Esc back".to_owned());
     }
     parts.join(" · ")
@@ -9311,8 +9358,7 @@ impl DirectAgentView {
     /// call before the request changed it (R-2G0T3). Its title alone can wrap past the bottom of the pane. Scroll it
     /// together with the whole action, keeping the answers and their keys in reach.
     ///
-    /// A new connection or changed request needs a fresh drawing and guard from presentation. Keep the pick
-    /// across a reconnect only for the same request. Ordinary redraws keep both pick and guard (R-N40W8, R-K1HWE).
+    /// Only redraws of the same request on the same connection can retain a choice (R-N40W8, R-K1HWE).
     ///
     /// Only an uncovered draw starts the guard, and a covered one ends it ([`Self::ask_uncovered`]). A dialog or menu
     /// opening tells this view nothing, but it always redraws the window, and the view with it since no view here is
@@ -9343,7 +9389,6 @@ impl DirectAgentView {
             .as_ref()
             .filter(|rendered| rendered.request.same_ask_content(&ask));
         if same_request.is_none_or(|rendered| rendered.connection != self.connection) {
-            let pick = same_request.map_or(0, |rendered| rendered.pick);
             self.rendered_ask = Some(RenderedAsk {
                 connection: self.connection,
                 request: ask.clone(),
@@ -9361,16 +9406,17 @@ impl DirectAgentView {
                 )),
                 guard: AnswerGuard::default(),
                 drafted: false,
-                pick,
+                pick: None,
             });
             self.next_ask_drawing += 1;
         }
-        // Emptying the draft enables Enter, independently of focus on an answer button.
+        // Guard shortcuts and clicks again when a draft disappears, even with focus on a button.
         let draft = self.has_draft(cx);
         if let Some(rendered) = &mut self.rendered_ask
             && std::mem::replace(&mut rendered.drafted, draft)
             && !draft
         {
+            rendered.pick = None;
             rendered.guard.disarm();
             // A click held through the whole pause began before the message went, so it was never aimed at what follows.
             rendered.pressed = None;
@@ -9383,7 +9429,7 @@ impl DirectAgentView {
             self.rendered_ask.as_mut()?.guard.arm(window, cx);
         }
         let rendered = self.rendered_ask.as_ref()?;
-        let (pick, drawing) = (rendered.pick, rendered.drawing);
+        let drawing = rendered.drawing;
         let card_waits = approval_card_open(cx);
         let busy = !self.ask_ready(window, cx);
         let warning = tone_color(Tone::Warning);
@@ -9512,7 +9558,12 @@ impl DirectAgentView {
                     .accessible_name()
             });
             let view = cx.weak_entity();
-            let primary = index == pick && !draft && !focused;
+            let primary = rendered.pick.as_ref().is_some_and(|(i, _)| *i == index);
+            // At the first and last option an arrow can select without moving focus.
+            // Give the spoken name the same distinction as the button fill.
+            let name = blocked_name.or_else(|| {
+                primary.then(|| sentence.clone().text(" (selected)").accessible_name())
+            });
             let button = Button::new(
                 format!("{ASK_OPTION_ID}-{identity}"),
                 label,
@@ -9524,7 +9575,7 @@ impl DirectAgentView {
                 Role::Button,
             )
             .focus(&rendered.buttons[index])
-            .when_some(blocked_name, Button::accessible_name)
+            .when_some(name, Button::accessible_name)
             // The key hint is drawn beside the label and is no part of the button's name.
             .on_dark(true)
             .content(
@@ -9595,7 +9646,6 @@ impl DirectAgentView {
         let hint = ask_hint(
             &ask.options,
             focused,
-            draft,
             self.slash_shown_open(window, cx).is_some(),
         );
         Some(
@@ -9646,7 +9696,6 @@ impl DirectAgentView {
                             ask_hint(
                                 &ask.options,
                                 !focused,
-                                draft,
                                 self.slash_shown_open(window, cx).is_some(),
                             ),
                         ))
@@ -9684,7 +9733,7 @@ impl DirectAgentView {
             let state = TextInputState::new_composer(1, window, cx);
             let edits = state.subscribe_composer_edits(window, cx, Self::composer_changed);
             let enter = state.subscribe(window, cx, |view: &mut Self, event, window, cx| {
-                // Only a fresh press sends or answers a waiting request (R-9K1CK, R-K1HWE).
+                // The editor never answers permissions, and a repeat must not send twice (R-9K1CK).
                 if let TextInputEvent::Submitted { held: false } = event {
                     view.submit(window, cx);
                 }

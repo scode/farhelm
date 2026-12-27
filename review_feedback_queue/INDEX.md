@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`second-enter-approves-permission-request.md`](second-enter-approves-permission-request.md) — A user who objects to
-  an agent's permission request in words sees it still waiting and presses Enter again, which picks the highlighted
-  first answer, normally Allow, for the very action they objected to.
-
 - [`permission-interrupts-form-answer.md`](permission-interrupts-form-answer.md) — When an agent's permission request
   arrives while the user types an answer into its question form, the form goes away, the next letters go to the prompt
   or answer the request, and the form does not come back afterwards.

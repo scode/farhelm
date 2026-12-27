@@ -198,10 +198,10 @@ linux/direct-agent-voice-open--dark.png 8e3e5d71a288ff218a34bb032cf8bffceacf1c01
 linux/direct-agent-voice-open--light.png 88f4996c2e81fee3eaf2eeb145f763cde966eddf
 linux/direct-agent-voice-open-compact--dark.png f2d481a7e36e8acacd568889f0bccbfc069b9795
 linux/direct-agent-voice-open-compact--light.png 4ffc9206e64c252a3a98aa07910b59a3bf14bcd0
-linux/direct-agent-voice-queued--dark.png f36abe022aebc85b363230e8bba4fa727b1c678f
-linux/direct-agent-voice-queued--light.png 88a44b895730d4023d9729acd55c3663e62258f3
-linux/direct-agent-voice-queued-compact--dark.png ff4977e7faca57ffe52294499a5fb985b1440274
-linux/direct-agent-voice-queued-compact--light.png cf490d13b43a82068cf0ade59ed3e7d8beb3e924
+linux/direct-agent-voice-queued--dark.png 469ffadcf8ce9d2220c8298c971203cf5451b28a
+linux/direct-agent-voice-queued--light.png 404016f5d71e08ba5d4e6aaf08607a0a5b3c66b9
+linux/direct-agent-voice-queued-compact--dark.png f8ddb4b61f57fb58504aa3e350901feef0bd8424
+linux/direct-agent-voice-queued-compact--light.png 015e584e2d50503afb513b02366fd6ecd7026802
 linux/direct-agent-voice-reconnected--dark.png 8e3e5d71a288ff218a34bb032cf8bffceacf1c01
 linux/direct-agent-voice-reconnected--light.png 88f4996c2e81fee3eaf2eeb145f763cde966eddf
 linux/direct-agent-voice-reconnected-compact--dark.png f2d481a7e36e8acacd568889f0bccbfc069b9795

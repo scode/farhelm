@@ -65,16 +65,17 @@ links are found and followed.
 - R-40VYY: Focus on the surface's handle forwards to the prompt editor (or the transcript scroll stop once closed); an
   inert surface keeps none. With a form in the editor's place (R-YC4WY), it goes to the editor until the user takes the
   form up, then to the form.
-- R-7Q1B1: With the slash menu closed, Tab from the editor reaches the permission answers first, even on macOS.
-  Transcript, permission details, the upload strip, the escaped copy of a draft (R-67S0N) and a closed surface's
-  read-only draft (R-F8PMQ) each have a named scroll stop; Shift+Tab from the editor reaches the transcript (even with
-  the slash menu open); Shift+PageUp/PageDown scroll from the editor. Fold rows, group headers, body toggles, link
-  labels, shortened paths and the surface handle are not tab stops. Overflowing answers scroll from their buttons even
-  while busy. Only fully visible, presented options can answer. A reply table's controls come before the transcript in
-  forward Tab order and hand focus back to it when they disappear, and a table's stop splits its axes (R-2ZY9Q). An open
-  form (R-YC4WY) is one more named stop that scrolls, with its steps, text field and buttons as ordinary stops. Page Up,
-  Page Down, Home and End scroll the upload strip from Copy and Dismiss (R-4QMTF). Queue adds one stop after the editor
-  and answers during a steerable turn. A consequential review opens with focus in its scrolling body.
+- R-7Q1B1: With the slash menu closed, Tab from the editor reaches the permission answers first, even on macOS. Tab
+  selects nothing. In the answers Up and Down select, focus and reveal an option (endpoints in detail). Transcript,
+  permission details, the upload strip, the escaped copy of a draft (R-67S0N) and a closed surface's read-only draft
+  (R-F8PMQ) each have a named scroll stop; Shift+Tab from the editor reaches the transcript (even with the slash menu
+  open); Shift+PageUp/PageDown scroll from the editor. Fold rows, group headers, body toggles, link labels, shortened
+  paths and the surface handle are not tab stops. Overflowing answers scroll from their buttons even while busy. Only
+  fully visible, presented options can answer. A reply table's controls come before the transcript in forward Tab order
+  and hand focus back to it when they disappear, and a table's stop splits its axes (R-2ZY9Q). An open form (R-YC4WY) is
+  one more named stop that scrolls, with its steps, text field and buttons as ordinary stops. Page Up, Page Down, Home
+  and End scroll the upload strip from Copy and Dismiss (R-4QMTF). Queue adds one stop after the editor and answers
+  during a steerable turn. A consequential review opens with focus in its scrolling body.
 
 **The slash-command menu**
 
@@ -89,19 +90,22 @@ links are found and followed.
 
 **Keys, attachments, drafts and copy**
 
-- R-K1HWE: Beyond R-N40W8, take plain answer letters and digits only with focus on the permission answers. Keep Alt or
-  Option plus a digit from chat. Check all answer keys against the executor clock's 400 ms guard. Ignore repeats, IME
-  composition, and plain keys without native key identity (mapping, cover, inactivity and hide resets in detail). Keys
-  and clicks require a wholly visible, presented option in an uncovered, active window, and permission options plus form
-  Submit/Decline/Cancel buttons set `Button::first_click_only(true)` (with `click_count <= 1` in their capture press
-  checks) while form navigation stays fast. A key scrolls to a hidden answer without taking it. Draw the buttons busy
-  and hide the line of keys while `ask_ready` refuses; an approval card puts its reason there (detail). What sends or
-  refuses a form (R-YC4WY) keeps the same guard, and before the user takes the form up, everything that could be typing
-  goes to the editor (detail). While `dock_ready` refuses, draw those actions busy and hide the key hint. On a live form
-  that isn't sending, explain a waiting approval card there, in hover help and in spoken names. Both guards redraw at
-  expiry and a cover cancels even a pending presentation. A consequential answer requires an explicit choice or text and
-  then the guarded Submit button on a separate review showing every field, option and description beside the answers.
-  Offer only actions the form accepts.
+- R-K1HWE: Beyond R-N40W8, take plain answer letters and digits only with focus on the permission answers. Enter answers
+  only on the button selected with Up or Down while it still has focus. Start with no selection and clear it on blur,
+  draft edit or send, cover, inactivity, hiding, reconnect or request change. Show the arrow hint only in the answers
+  with the slash menu closed. Keep Alt or Option plus a digit from chat. Check all answer keys against the executor
+  clock's 400 ms guard. Ignore repeats, IME composition, and plain answer letters and digits without native key identity
+  (mapping, cover, inactivity and hide resets in detail). Keys and clicks require a wholly visible, presented option in
+  an uncovered, active window, and permission options plus form Submit/Decline/Cancel buttons set
+  `Button::first_click_only(true)` (with `click_count <= 1` in their capture press checks) while form navigation stays
+  fast. A key scrolls to a hidden answer without taking it. Draw the buttons busy and hide the line of keys while
+  `ask_ready` refuses; an approval card puts its reason there (detail). What sends or refuses a form (R-YC4WY) keeps the
+  same guard, and before the user takes the form up, everything that could be typing goes to the editor (detail). While
+  `dock_ready` refuses, draw those actions busy and hide the key hint. On a live form that isn't sending, explain a
+  waiting approval card there, in hover help and in spoken names. Both guards redraw at expiry and a cover cancels even
+  a pending presentation. A consequential answer requires an explicit choice or text and then the guarded Submit button
+  on a separate review showing every field, option and description beside the answers. Offer only actions the form
+  accepts.
 - R-1S9PD: Drafts share 32 attachment slots across chips and in-flight uploads, including uploads started before the
   user left and came back. Refuse over-budget offers whole before upload, keep refusals beside prompt notes, send only
   finished chips' paths, and refuse new offers on closed surfaces while their draft's chips (file uploads admitted
@@ -671,9 +675,11 @@ When shrinking the details still leaves too many answers to fit, the buttons scr
 (`focus::scroll_region` with `scroll_from_controls`). Start a new request at the top. Tab and Shift+Tab reveal the
 focused button (R-4XB1H). Page Up, Page Down, Home and End scroll from it, without another stop (R-4QMTF, R-HHRNV). Keep
 those buttons focusable for scrolling on a non-inert surface even while an answer is in flight, with a second answer
-disabled. With focus in the editor, Up and Down scroll to the highlighted option. A key targeting an option even partly
-out of view scrolls to it without answering. Neither a click nor a key can answer until the whole option has been
-presented in view (R-K1HWE).
+disabled. Tab never selects an answer. With focus in the answers, a fresh plain Up or Down selects the previous or next
+option from the focused button, moves focus to it and scrolls it into view. Stop at either end, so Up on the first
+button selects it and Down there selects the second if there is one. A key targeting an option even partly out of view
+scrolls to it without answering. Neither a click nor a key can answer until the whole option has been presented in view
+(R-K1HWE).
 
 The upload strip keeps to two lines' room between the transcript and the prompt area and scrolls past it. Its stop is
 named by every line it holds, under the status role rather than the region role other scroll stops take (R-2ZY9Q's
@@ -980,46 +986,50 @@ test:tests.rs::a_set_aside_typed_clear_still_runs_farhelms_clear
 Beyond R-N40W8 and the GUI's R-AMSNJ, the surface's root `capture_key_down` reads `y`, `a`, `n` and the digits 1 to 9 as
 permission shortcuts only while an answer button has focus. In the editor they type. Alt or Option with one of those
 digits answers from the editor even with a draft. Show the corresponding keys for the current focus. An option past the
-ninth has no number. The listener stops a key it takes so it never types. Kit's field binds none of them. Up, Down and
-Enter are Kit's bindings, so they reach the surface through the editor's `on_vertical_if` hook and its `Submitted` event
-instead. Every one checks the guard against `cx.background_executor().now()`, the clock the tests advance, from
-uncovered presentation of the current request in an active window (`ticker::is_active`, never the platform's flag,
-R-ARD2Y, R-SF45Q), and checks composition. Keys and clicks act only on that same connection, request, action details and
-ordered choices, while the surface is live, not inert and not behind a focus-taking layer (`layers::focus_layer_open`,
-so the slash menu, which never takes focus, does not count), no agent approval card is waiting (`PendingApproval` in
-`session::current_store`; a standalone `Notice::LateAnswer` does not count) and the window is active. Rebuild the option
-mapping and restart the 400 ms guard on any change to them. Losing any of those conditions, or hiding the surface
-(`tab_hidden`, parking included), disarms the guard, each option's presentation and a click begun before it, and keeps
-the highlighted answer. The next uncovered frame shown in an active window starts the guard over and presents each
-option again. Approval cards reach the view through the store, so `follow_store` disarms the bar and any open form when
-the first card arrives and when the last one clears, even with no draw in between, and asks for a redraw when a request
-or form waits. The bar's answer buttons are drawn busy and the line of keys is hidden, its room kept, whenever
-`ask_ready` refuses. What refuses only one option or one key changes neither: a clipped option, an option ID that
-another option shares, a composing input method. The look follows at the next draw, so every handler still checks for
-itself. A card can wait for long with the bar in plain sight and the editor focused, so meanwhile the line says why, as
-do the buttons' help and names. The keys then go to the editor. A ticker deadline (R-2HHWP) that starts with the guard
-and is cancelled with it asks for the draw that ends the pause; it decides nothing about an answer. Identical uncovered
-redraws in an active window keep the guard, unless the draft is gone since the last one: that restarts it and drops a
-click begun before it, but keeps what the user has already seen of the options. Comparing draws sees every way the
-editor empties, because GPUI draws a changed window before it handles the next key. A click doesn't draw first, so the
-check every answer passes also refuses while the draft is gone but no draw has seen it. Refuse ambiguous or stale
-answers. A new connection that shows the identical request restarts the guard but keeps the highlighted answer. A change
-to the request puts the highlight back on its first answer. The time the supervisor observed the request is display
-metadata (R-6A50T). Omitting it to fit a snapshot changes neither the answer target nor the options and must never move
-the highlight from Reject to Allow.
+ninth has no number. The listener stops a key it takes so it never types. Kit's field binds none of them.
+
+Only Up and Down in the focused answers select an option (R-7Q1B1). Enter answers only while that same button has focus
+and the arrow selection still holds. Neither focusing a button nor submitting the editor selects anything. Show the
+arrow and Enter hint only with focus on an answer and the slash menu closed. Space on a focused button, clicks and
+direct shortcuts work without an arrow selection.
+
+Check the 400 ms guard for answer keys and arrow selection. Measure it with `cx.background_executor().now()`, the clock
+the tests advance, from uncovered presentation of the current request in an active window (`ticker::is_active`, never
+the platform's flag, R-ARD2Y, R-SF45Q). Check composition too. Keys and clicks act only on that same connection,
+request, action details and ordered choices, while the surface is live, not inert and not behind a focus-taking layer
+(`layers::focus_layer_open`, so the slash menu, which never takes focus, does not count), no agent approval card is
+waiting (`PendingApproval` in `session::current_store`; a standalone `Notice::LateAnswer` does not count) and the window
+is active. Rebuild the option mapping and restart the 400 ms guard on any change to them. Losing any of those
+conditions, or hiding the surface (`tab_hidden`, parking included), disarms the guard, each option's presentation and a
+click begun before it, and clears the highlighted answer. The next uncovered frame shown in an active window starts the
+guard over and presents each option again. Approval cards reach the view through the store, so `follow_store` disarms
+the bar and any open form when the first card arrives and when the last one clears, even with no draw in between, and
+asks for a redraw when a request or form waits. The bar's answer buttons are drawn busy and the line of keys is hidden,
+its room kept, whenever `ask_ready` refuses. What refuses only one option or one key changes neither: a clipped option,
+an option ID that another option shares, a composing input method. The look follows at the next draw, so every handler
+still checks for itself. A card can wait for long with the bar in plain sight and the editor focused, so meanwhile the
+line says why, as do the buttons' help and names. The keys then go to the editor. A ticker deadline (R-2HHWP) that
+starts with the guard and is cancelled with it asks for the draw that ends the pause; it decides nothing about an
+answer. Identical uncovered redraws in an active window keep the guard, unless the draft is gone since the last one:
+that restarts it and drops a click begun before it, but keeps what the user has already seen of the options. Comparing
+draws sees every way the editor empties, because GPUI draws a changed window before it handles the next key. A click
+doesn't draw first, so the check every answer passes also refuses while the draft is gone but no draw has seen it.
+Refuse ambiguous or stale answers. A new or changed request starts without a highlight. A new connection clears it even
+for an identical request. Clear it too when focus leaves the selected button or the user edits or sends a draft. The
+time the supervisor observed the request is display metadata (R-6A50T). Omitting it to fit a snapshot changes neither
+the answer target nor the options and must never move the highlight from Reject to Allow.
 
 Key each button and its label by request presentation and option identity (R-SAMRN). Keep ambiguous duplicates distinct
 and unanswerable. Help prefers below on hover and keyboard focus (R-RKT1Z).
 
 Require the target button wholly visible, both in the options viewport and inside the window's visible area, and
-presented in an uncovered, active view for all shortcuts above, editor Enter, a focused button's Enter or Space, and
-clicks. Check again after scrolling, resize or reconnect, and after the bar was covered, its window inactive or its
-surface hidden. A click on a clipped option cannot answer, even if the option scrolls into view before release. Consume
-an otherwise valid answer key for a partly or wholly hidden option and scroll to it without answering. Where a narrow
-window cuts it off (R-3WZ1J), scroll the main row sideways too. Show it in full if it fits. A taller option can be read
-by scrolling but cannot be chosen until it fits. Require a fresh press after presentation. Scrolling alone changes
-neither the highlight nor the guard. The editor's `on_vertical_if` scrolls to the new highlight on Up or Down. This
-exception to R-P2EH0 leaves slash-menu choices alone (R-51AQN).
+presented in an uncovered, active view for all shortcuts above, a focused button's Enter or Space, and clicks. Check
+again after scrolling, resize or reconnect, and after the bar was covered, its window inactive or its surface hidden. A
+click on a clipped option cannot answer, even if the option scrolls into view before release. Consume an otherwise valid
+answer key for a partly or wholly hidden option and scroll to it without answering. Where a narrow window cuts it off
+(R-3WZ1J), scroll the main row sideways too. Show it in full if it fits. A taller option can be read by scrolling but
+cannot be chosen until it fits. Require a fresh press after presentation. Scrolling alone changes neither the highlight
+nor the guard. This exception to R-P2EH0 leaves slash-menu choices alone (R-51AQN).
 
 From the permission answers Escape only returns to the draft (R-DBDAA). In the editor Escape's stop is not an answer key
 and waits for no answer guard, but needs a fresh press and the request shown on this connection. With no turn open it
@@ -1028,13 +1038,12 @@ what that turn has asked (R-HCKBW).
 
 Only a fresh press answers or moves the highlighted answer. The listener reads the key-down's `is_held`. With focus in
 the editor, an auto-repeat, Alt with a digit included, goes on to the editor unanswered. The `Submitted` event carries
-the same flag for Enter, and a held Enter does nothing (R-9K1CK). Up and Down arrive as Kit's actions, which run before
-any key listener (R-RP3S2), so the arrow hook reads the flag from the focus coordinator's record of the key-down, made
-before any binding runs (R-7H6BW). A held arrow that would move the highlighted answer is taken and leaves it where it
-is, also while the request takes no answers; one that walks the open slash menu or the history, or moves the caret,
-repeats as usual. The guard and the empty editor cannot stand in for the held flag: a click on a slash-menu choice
-empties the editor and leaves focus there, so a held arrow could otherwise move the highlight as soon as the guard is
-over.
+the same flag for Enter, and a held Enter does nothing (R-9K1CK). In the editor Up and Down arrive as Kit's actions,
+which run before any key listener (R-RP3S2), so the arrow hook reads the flag from the focus coordinator's record of the
+key-down, made before any binding runs (R-7H6BW). In the editor the arrows never select a permission answer. With a
+request waiting and an empty editor outside composition, the slash menu and a history walk, swallow held Up and Down
+even during the guard so a repeat cannot start a history walk. The open slash menu, an existing history walk and caret
+movement keep their usual repeats.
 
 The held flag covers what the platform marks. On Wayland GPUI's own timer repeats a key the keyboard sent and marks each
 repeat, and on macOS the flag is the event's own repeat mark. A single ASCII character an input method commits on
@@ -1127,7 +1136,8 @@ test:tests.rs::the_ask_bar_offers_no_answers_while_an_approval_card_waits,
 test:tests.rs::a_held_back_answers_name_keeps_its_label_escaped,
 test:tests.rs::a_new_request_looks_answerable_only_once_its_guard_is_over,
 test:tests.rs::a_guard_cut_short_does_not_end_the_next_ones_dimmed_look,
-test:tests.rs::an_emptied_editor_pauses_the_answers,
+test:tests.rs::chat_enter_never_answers_even_after_the_pause,
+test:tests.rs::a_completed_attachment_clears_the_answer_choice, test:tests.rs::an_emptied_editor_pauses_the_answers,
 test:tests.rs::the_pause_after_a_message_holds_clicks_and_alt_digits_and_lets_typing_through,
 test:tests.rs::a_click_held_through_the_pause_after_a_message_answers_nothing,
 test:tests.rs::a_held_arrow_recalls_nothing_while_the_answers_pause,

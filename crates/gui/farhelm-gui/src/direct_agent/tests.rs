@@ -6974,6 +6974,132 @@ fn tab_to_answers(h: &mut Harness<'_>) {
     assert!(first.flags.focused);
     assert!(!first.bounds.is_empty());
     assert_eq!(first.visible_bounds, first.bounds);
+    assert_eq!(h.read(|view, _| view.rendered_answer_pick()), None);
+}
+
+/// Check both halves of an arrow choice. Enter needs the button that has focus
+/// to be the same one the bar highlights, even after scrolling.
+fn pick_answer(h: &mut Harness<'_>, arrow: &str, index: usize) {
+    keys(h.cx, arrow);
+    h.present();
+    assert!(option_node(&test_support::frame(h.cx), index).flags.focused);
+    assert_eq!(h.read(|view, _| view.rendered_answer_pick()), Some(index));
+    assert!(h.sent().is_empty(), "an arrow alone answered");
+}
+
+/// The user can object to a command in chat while it waits for permission.
+/// Even a second Enter well past the pause must leave the request alone.
+/// Tab only focuses a button. Require a fresh arrow before Enter can answer it.
+#[gpui::test]
+fn chat_enter_never_answers_even_after_the_pause(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    advance(h.cx, ASK_GUARD);
+    assert!(h.editor_focused());
+    assert_eq!(h.ask_look(), AskLook::Ready);
+    assert_eq!(h.read(|view, _| view.rendered_answer_pick()), None);
+    h.submit("use the other folder");
+    assert!(
+        matches!(h.sent().as_slice(), [(DirectAgentInput::SendPrompt { text, .. }, true)] if text == "use the other folder")
+    );
+    h.present();
+    assert_eq!(h.ask_look(), AskLook::Dimmed);
+    advance(h.cx, ASK_GUARD * 2);
+    assert_eq!(h.ask_look(), AskLook::Ready);
+    assert!(h.editor_focused());
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    assert_eq!(h.in_flight(), ["use the other folder"]);
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "the second Enter answered from chat");
+
+    tab_to_answers(&mut h);
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "Tab chose the first answer");
+    keyboard(&mut h, "down", true);
+    assert_eq!(h.read(|view, _| view.rendered_answer_pick()), None);
+    pick_answer(&mut h, "down", 1);
+    keyboard(&mut h, "enter", true);
+    assert!(h.sent().is_empty(), "held Enter confirmed an answer");
+    keys(h.cx, "escape");
+    assert!(h.editor_focused());
+    assert_eq!(h.read(|view, _| view.rendered_answer_pick()), None);
+    tab_to_answers(&mut h);
+    keys(h.cx, "tab");
+    assert!(option_node(&test_support::frame(h.cx), 1).flags.focused);
+    keys(h.cx, "enter");
+    assert!(
+        h.sent().is_empty(),
+        "returning to the same button restored the choice"
+    );
+    pick_answer(&mut h, "down", 2);
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [answered("r1", "o-no")]);
+}
+
+/// A refused message returns without an edit event. Even if the focused button
+/// stays put, Enter must wait for another choice once the draft has changed.
+#[gpui::test]
+fn a_returned_message_clears_the_answer_choice(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    h.submit("wait");
+    assert_eq!(h.sent(), [send_prompt("wait")]);
+    h.present();
+    advance(h.cx, ASK_GUARD);
+    tab_to_answers(&mut h);
+    pick_answer(&mut h, "up", 0);
+    let frame = test_support::frame(h.cx);
+    let label = option_node(&frame, 0).label.as_deref().unwrap();
+    assert!(label.ends_with(" (selected)"));
+    h.refuse("wait");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("wait"));
+    let frame = test_support::frame(h.cx);
+    assert!(option_node(&frame, 0).flags.focused);
+    assert_eq!(
+        option_node(&frame, 0).label.as_deref(),
+        label.strip_suffix(" (selected)")
+    );
+    assert_eq!(h.read(|view, _| view.rendered_answer_pick()), None);
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+}
+
+/// An upload can change the draft without taking focus from an answer.
+/// Enter must wait for a new choice even when the same button still has focus.
+#[gpui::test]
+fn a_completed_attachment_clears_the_answer_choice(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    h.drop_file(&real_file());
+    advance(h.cx, ASK_GUARD);
+    tab_to_answers(&mut h);
+    pick_answer(&mut h, "down", 1);
+    h.finish_upload(&real_file(), "/srv/up/Cargo.toml");
+    h.present();
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+    assert!(option_node(&test_support::frame(h.cx), 1).flags.focused);
+    assert_eq!(h.ask_look(), AskLook::Ready);
+    assert_eq!(h.read(|view, _| view.rendered_answer_pick()), None);
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    pick_answer(&mut h, "up", 0);
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [answered("r1", "o-once")]);
 }
 
 /// The first character used to be enough to grant lasting permission. Try each shortcut first after
@@ -7093,13 +7219,9 @@ fn tab_completes_the_slash_menu_before_it_reaches_permission_answers(cx: &mut Te
     assert!(h.sent().is_empty());
 }
 
-/// Why: while a request waits over an empty editor, the bar says that the arrows choose an answer and Enter confirms it.
-/// With a message of files alone in the history, Up used to recall its empty text: the editor still looked empty, the
-/// arrows walked the history instead, and Down then Enter to pick the second answer sent the first, normally the one that
-/// allows the action (R-N40W8, R-F8PMQ).
-///
-/// Spec: with a message of one file and no text in the transcript, Up in the empty editor starts no walk. A request
-/// arrives, and past the guard Up then Down moves the highlight to the second option, which Enter answers.
+/// Up used to recall the empty text of a file-only message, leaving an invisible
+/// history walk. An arrow in chat must leave the request alone. After Tab the
+/// arrows choose among the answers independently of history.
 #[gpui::test]
 fn arrows_choose_the_answer_after_a_message_that_had_only_files(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -7121,7 +7243,12 @@ fn arrows_choose_the_answer_after_a_message_that_had_only_files(cx: &mut TestApp
     h.present();
     advance(h.cx, ASK_GUARD);
     keys(h.cx, "up");
-    keys(h.cx, "down");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    tab_to_answers(&mut h);
+    pick_answer(&mut h, "up", 0);
+    pick_answer(&mut h, "down", 1);
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [answered("r1", "o-always")]);
 }
@@ -7173,11 +7300,11 @@ fn enter_sends_an_attachment_only_draft_rather_than_answering(cx: &mut TestAppCo
 
 /// Why: with a file attached the user is writing a prompt, as with text typed, so the plain answer keys must type and
 /// the arrows must leave the request's choice alone, while Alt with a digit stays the deliberate way to answer past a
-/// draft. The hints must follow, or they would offer keys that now type (R-N40W8).
+/// draft. The hint in chat must offer only keys that work there (R-N40W8).
 ///
 /// Spec: past [`ASK_GUARD`] with only a completed chip in the editor, the bar's hint names the Alt chord rather than
-/// the plain keys, and Down answers nothing and leaves the pick where it was: once the chip is removed, Enter answers
-/// with the first option. For the next request, with a chip again, a keyboard's `n` answers nothing and goes on to the
+/// the plain keys. Down selects nothing and Enter after removal still answers nothing.
+/// With a chip again, a keyboard's `n` answers nothing and goes on to the
 /// editor to type; Alt+2 then answers with the second option's ID as drawn and leaves the chip in the editor.
 #[gpui::test]
 fn an_attachment_makes_the_plain_answer_keys_type_and_alt_digits_answer(cx: &mut TestAppContext) {
@@ -7210,17 +7337,11 @@ fn an_attachment_makes_the_plain_answer_keys_type_and_alt_digits_answer(cx: &mut
     // Removing the last chip empties the editor, which starts the guard again.
     h.present();
     advance(h.cx, ASK_GUARD);
+    assert!(h.editor_focused());
+    assert_eq!(h.ask_look(), AskLook::Ready);
+    assert_eq!(h.read(|view, _| view.rendered_answer_pick()), None);
     keys(h.cx, "enter");
-    assert_eq!(
-        h.sent(),
-        [answered("r1", "o-once")],
-        "Down past the chip moved no pick"
-    );
-    h.send(resolved("r1", "o-once"));
-    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
-        "r2", None,
-    )));
-    h.present();
+    assert!(h.sent().is_empty());
     h.attach_file(real_file(), "/srv/up/Cargo-2.toml");
     advance(h.cx, ASK_GUARD);
     // A native key distinguishes typing from the input method path. The test window
@@ -7235,7 +7356,7 @@ fn an_attachment_makes_the_plain_answer_keys_type_and_alt_digits_answer(cx: &mut
     );
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
     keys(h.cx, "alt-2");
-    assert_eq!(h.sent(), [answered("r2", "o-always")]);
+    assert_eq!(h.sent(), [answered("r1", "o-always")]);
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo-2.toml"]);
 }
 
@@ -7390,10 +7511,10 @@ fn keyboard_event(key: &'static str, held: bool) -> gpui::PlatformInput {
 ///
 /// The model click clears the editor. Once the guard expires, repeats of a and 2
 /// still reach the editor. Tab to the answers for those two, then a fresh press
-/// selects Allow always. Alt+2 and Enter still work directly from chat. For the
+/// selects Allow always. Alt+2 works directly from chat. Enter needs an arrow after Tab. For the
 /// fifth request, with `/model ` typed, a held Down moves the highlight from the
 /// active Neon to Carbon; a click on Carbon sends the setting and empties the editor; two more repeats of Down are
-/// taken and answer nothing; and a fresh Enter answers with the first option, the highlight never having moved.
+/// taken and leave nothing selected, even after the guard expires.
 #[gpui::test]
 fn a_held_key_never_answers_across_a_click_and_a_fresh_press_does(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -7449,8 +7570,11 @@ fn a_held_key_never_answers_across_a_click_and_a_fresh_press_does(cx: &mut TestA
             }
         }
         assert!(h.sent().is_empty(), "{key}: a repeat answers nothing");
-        if types {
+        if types || key == "enter" {
             tab_to_answers(&mut h);
+        }
+        if key == "enter" {
+            pick_answer(&mut h, "up", 0);
         }
         keyboard(&mut h, key, false);
         assert_eq!(
@@ -7463,7 +7587,7 @@ fn a_held_key_never_answers_across_a_click_and_a_fresh_press_does(cx: &mut TestA
         assert!(h.editor_focused());
     }
 
-    let request = next_request(&mut h, rounds.len());
+    next_request(&mut h, rounds.len());
     h.type_in("/model ");
     assert!(
         matches!(h.highlighted(), Some(super::slash::Entry::Choice { id, .. }) if id.raw() == "neon"),
@@ -7480,11 +7604,8 @@ fn a_held_key_never_answers_across_a_click_and_a_fresh_press_does(cx: &mut TestA
     }
     assert!(h.sent().is_empty(), "down: a repeat answers nothing");
     keyboard(&mut h, "enter", false);
-    assert_eq!(
-        h.sent(),
-        [answered(&request, "o-once")],
-        "the held Down left the highlighted answer on the first option"
-    );
+    assert!(h.sent().is_empty(), "Enter in chat answered");
+    assert_eq!(h.read(|view, _| view.rendered_answer_pick()), None);
 }
 
 /// How a draft leaves the editor in [`an_emptied_editor_pauses_the_answers`].
@@ -7507,10 +7628,8 @@ enum Emptied {
 /// maintainer decided that a waiting request takes no answer for a moment whenever the message box empties, however it
 /// does, by key or by click (R-N40W8, R-K1HWE).
 ///
-/// Spec, for each way in [`Emptied`], with a request past its guard and its second answer highlighted: the draft leaves
-/// and the bar is dimmed at once. Before any frame has been shown, right after it and until 1 ms before a whole
-/// [`ASK_GUARD`] has passed, a fresh Enter answers nothing. Then the bar is ready and Enter sends the answer that was
-/// highlighted before, so the pause moved no pick.
+/// For each way in [`Emptied`], check the whole pause with Alt+2. Enter in
+/// chat would answer nothing even if the pause were missing.
 #[gpui::test]
 fn an_emptied_editor_pauses_the_answers(cx: &mut TestAppContext) {
     for way in [
@@ -7528,10 +7647,9 @@ fn an_emptied_editor_pauses_the_answers(cx: &mut TestAppContext) {
         ));
         h.choose();
         advance(h.cx, ASK_GUARD);
-        keyboard(&mut h, "down", false);
         assert_eq!(h.ask_look(), AskLook::Ready, "the premise: {way:?}");
         empty_the_editor(&mut h, way);
-        h.answers_only_after_a_new_guard("enter", "o-always");
+        h.answers_only_after_a_new_guard("alt-2", "o-always");
         app.quit();
     }
 }
@@ -7883,11 +8001,11 @@ fn reattach_undrawn(h: &mut Harness<'_>, snapshot: DirectAgentOutput) {
     );
 }
 
-/// A reconnect can drop the request time to make room for another pending action. Enter must still answer
-/// with the highlighted Reject after the new presentation's guard, even though Allow is listed first.
-/// The reordered case below checks that the same index cannot carry over to a different list of options.
+/// A reconnect can drop the request time to make room for another pending action.
+/// If the user had picked Reject, Enter must never fall back to the first answer,
+/// Allow. As with any reconnect, require a fresh choice.
 #[gpui::test]
-fn losing_the_request_time_on_reconnect_keeps_reject_highlighted(cx: &mut TestAppContext) {
+fn losing_the_request_time_on_reconnect_leaves_no_answer_selected(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let allow = ("o-allow", "Allow", PermissionOptionKind::AllowOnce);
     let reject = ("o-reject", "Reject", PermissionOptionKind::RejectOnce);
@@ -7897,9 +8015,8 @@ fn losing_the_request_time_on_reconnect_keeps_reject_highlighted(cx: &mut TestAp
     h.choose();
     advance(h.cx, ASK_GUARD);
     assert!(h.read(|view, _| view.rendered_request() == Some(&ask)));
-    keys(h.cx, "down");
-    h.present();
-    assert!(h.sent().is_empty(), "Down only moves the highlight");
+    tab_to_answers(&mut h);
+    pick_answer(&mut h, "down", 1);
 
     ask.requested_at_ms = None;
     reattach_undrawn(&mut h, snapshot(Vec::new(), turn_one(), vec![ask.clone()]));
@@ -7908,6 +8025,15 @@ fn losing_the_request_time_on_reconnect_keeps_reject_highlighted(cx: &mut TestAp
     keys(h.cx, "enter");
     assert!(h.sent().is_empty(), "the new connection restarts the guard");
     advance(h.cx, ASK_GUARD);
+    assert_eq!(h.read(|view, _| view.rendered_answer_pick()), None);
+    keys(h.cx, "enter");
+    assert!(
+        h.sent().is_empty(),
+        "the previous choice survived reconnect"
+    );
+    h.choose();
+    tab_to_answers(&mut h);
+    pick_answer(&mut h, "down", 1);
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [answered("r1", "o-reject")]);
 }
@@ -7920,12 +8046,9 @@ fn losing_the_request_time_on_reconnect_keeps_reject_highlighted(cx: &mut TestAp
 ///
 /// Spec: `r1` offers Allow then Reject and waits past [`ASK_GUARD`]; Down highlights Reject, and the first button's
 /// place is noted. The link drops and the new connection's snapshot holds `r1` with Reject first. A click at the noted place before the bar
-/// draws again sends nothing. Once the bar shows Reject then Allow, Enter and a click on the first button inside the
-/// new guard send nothing. Past it, Alt+1 answers with `o-reject`, the answer now first, as do Enter and then a click on
-/// the first button, each after a further reattach with the same snapshot and its guard. Enter answering `o-reject`
-/// shows the reordering put the highlight back on the first answer: kept at the second place, it would now sit on
-/// Allow. Alt+1 is the digit path a simulated key can take (a plain digit needs a keyboard's native key, R-K1HWE), and
-/// it reads the drawn order as the plain digits do.
+/// draws again sends nothing. The reordered request has no selection. Alt+1,
+/// Up then Enter in the answers and a click on the first button after separate
+/// reconnects must all answer Reject, which now comes first.
 #[gpui::test]
 fn a_reconnect_that_reorders_a_requests_answers_restarts_the_guard_and_keys_follow(
     cx: &mut TestAppContext,
@@ -7946,8 +8069,8 @@ fn a_reconnect_that_reorders_a_requests_answers_restarts_the_guard_and_keys_foll
     );
     // Reject highlighted: a reconnect that reorders the answers must not leave the highlight at this place, where
     // Allow will then be.
-    keys(h.cx, "down");
-    assert!(h.sent().is_empty(), "Down only moves the highlight");
+    tab_to_answers(&mut h);
+    pick_answer(&mut h, "down", 1);
     let initial = test_support::frame(h.cx);
     let first = option_node(&initial, 0).bounds.center();
     reattach_undrawn(
@@ -7980,12 +8103,15 @@ fn a_reconnect_that_reorders_a_requests_answers_restarts_the_guard_and_keys_foll
             "the same answer also has a new presentation"
         );
     }
-    keys(h.cx, "enter");
+    assert_eq!(h.read(|view, _| view.rendered_answer_pick()), None);
+    h.choose();
+    keys(h.cx, "alt-1");
     h.click_option(0);
     assert!(
         h.sent().is_empty(),
         "inside the new connection's guard neither a key nor a click answers"
     );
+    h.choose();
     advance(h.cx, ASK_GUARD);
     keys(h.cx, "alt-1");
     assert_eq!(
@@ -8006,6 +8132,9 @@ fn a_reconnect_that_reorders_a_requests_answers_restarts_the_guard_and_keys_foll
     settle(h.cx);
     h.attach(reordered());
     advance(h.cx, ASK_GUARD);
+    h.choose();
+    tab_to_answers(&mut h);
+    pick_answer(&mut h, "up", 0);
     keys(h.cx, "enter");
     assert_eq!(
         h.sent(),
@@ -8030,12 +8159,9 @@ fn a_reconnect_that_reorders_a_requests_answers_restarts_the_guard_and_keys_foll
 /// restarting the guard each time (R-N40W8, R-K1HWE).
 ///
 /// Spec: `r1` "Run make" waits past [`ASK_GUARD`]; a reattach's snapshot holds `r1` with another title and the same
-/// answers, and Enter inside the new guard sends nothing. Half the guard later the agent's reply redraws the bar
-/// unchanged, and Enter at the guard's full length answers with `o-once`. A reattach whose snapshot holds the same
-/// request again restarts the guard too: Enter inside it sends nothing. Past it, Down highlights the second answer, and
-/// a further reattach with the same request keeps that highlight while restarting the guard: Enter inside the guard
-/// sends nothing, and past it answers with `o-always`. A reconnect must never move a highlighted choice back to the
-/// first answer, often Allow, when the request it shows has not changed.
+/// answers. Alt+1 works only after the guard, even with a reply halfway
+/// through it. Reconnecting with the same request starts another guard and
+/// clears the choice even if the options haven't moved.
 #[gpui::test]
 fn a_changed_request_restarts_the_guard_and_an_unchanged_redraw_does_not(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -8057,7 +8183,8 @@ fn a_changed_request_restarts_the_guard_and_an_unchanged_redraw_does_not(cx: &mu
         h.painted().1.iter().any(|label| label == "Run make clean"),
         "the premise: the bar shows the changed action"
     );
-    keys(h.cx, "enter");
+    h.choose();
+    keys(h.cx, "alt-1");
     assert!(
         h.sent().is_empty(),
         "a changed action waits out a new guard"
@@ -8072,7 +8199,7 @@ fn a_changed_request_restarts_the_guard_and_an_unchanged_redraw_does_not(cx: &mu
     });
     h.present();
     advance(h.cx, ASK_GUARD / 2);
-    keys(h.cx, "enter");
+    keys(h.cx, "alt-1");
     assert_eq!(
         h.sent(),
         [answered("r1", "o-once")],
@@ -8082,29 +8209,28 @@ fn a_changed_request_restarts_the_guard_and_an_unchanged_redraw_does_not(cx: &mu
     h.fake().drop_proven_link();
     settle(h.cx);
     h.attach(snapshot(Vec::new(), turn_one(), vec![changed.clone()]));
-    keys(h.cx, "enter");
+    h.choose();
+    keys(h.cx, "alt-2");
     assert!(
         h.sent().is_empty(),
         "a new connection waits out a new guard"
     );
     advance(h.cx, ASK_GUARD);
-    keys(h.cx, "down");
-    assert!(h.sent().is_empty(), "Down only moves the highlight");
+    tab_to_answers(&mut h);
+    pick_answer(&mut h, "down", 1);
     h.fake().drop_proven_link();
     settle(h.cx);
     h.attach(snapshot(Vec::new(), turn_one(), vec![changed]));
-    keys(h.cx, "enter");
+    assert_eq!(h.read(|view, _| view.rendered_answer_pick()), None);
+    h.choose();
+    keys(h.cx, "alt-2");
     assert!(
         h.sent().is_empty(),
         "the identical request on a new connection still waits out a new guard"
     );
     advance(h.cx, ASK_GUARD);
-    keys(h.cx, "enter");
-    assert_eq!(
-        h.sent(),
-        [answered("r1", "o-always")],
-        "the highlight Down moved survived the reconnect"
-    );
+    keys(h.cx, "alt-2");
+    assert_eq!(h.sent(), [answered("r1", "o-always")]);
 }
 
 /// Why: the guard exists so a key already on its way as a request appears cannot approve it unread, and a frame drawn
@@ -8173,7 +8299,7 @@ impl Harness<'_> {
     }
 
     /// Put `cover` between the user and the surface, and show the frame that has it. The returned step takes it away
-    /// again, with focus back in the editor where the app would put it, and shows no frame.
+    /// again and shows no frame. Some covers leave focus where it was.
     fn cover(&mut self, cover: Cover) -> Box<dyn FnOnce(&mut Self)> {
         let inert = |h: &mut Self, inert| {
             let view = h.view.clone();
@@ -8295,8 +8421,8 @@ fn open_empty_dialog(window: &mut Window, cx: &mut gpui::App) -> crate::layers::
 
 /// The two ways a cover could spend the guard, checked in an app each.
 ///
-/// A request the user already read past its guard, with the second answer highlighted, is covered and uncovered. Enter
-/// must wait out a new guard and then send the highlighted answer, so the cover restarted the guard and kept the pick.
+/// A request the user already read past its guard, with the second answer highlighted, is covered and uncovered.
+/// The cover must clear the pick, and Alt+2 must wait out a new guard.
 /// The covered bar, where it is drawn at all, is dimmed, and names the reason only for an approval card.
 ///
 /// A request that arrives while covered waits there for longer than the guard. `Alt+1` must still wait out a whole guard
@@ -8312,8 +8438,9 @@ fn a_cover_restarts_the_guard(cx: &mut TestAppContext, cover: Cover) {
     ));
     h.choose();
     advance(h.cx, ASK_GUARD);
-    keyboard(&mut h, "down", false);
     assert_eq!(h.ask_look(), AskLook::Ready, "the premise: past its guard");
+    tab_to_answers(&mut h);
+    pick_answer(&mut h, "down", 1);
     let uncover = h.cover(cover);
     advance(h.cx, ASK_GUARD * 2);
     match cover {
@@ -8325,7 +8452,9 @@ fn a_cover_restarts_the_guard(cx: &mut TestAppContext, cover: Cover) {
         }
     }
     uncover(&mut h);
-    h.answers_only_after_a_new_guard("enter", "o-always");
+    assert_eq!(h.read(|view, _| view.rendered_answer_pick()), None);
+    h.choose();
+    h.answers_only_after_a_new_guard("alt-2", "o-always");
     app.quit();
 
     let mut app = cx.new_app();
@@ -8357,9 +8486,8 @@ fn the_guard_starts_over_when_an_inert_surface_comes_back(cx: &mut TestAppContex
     a_cover_restarts_the_guard(cx, Cover::Veil);
 }
 
-/// Why: closing a dialog hands focus back to the empty editor, where Enter and `Alt+1` answer. A user pressing Enter to
-/// leave the dialog can easily press it once more, and a request that arrived behind the dialog must not take that press
-/// (R-N40W8, R-K1HWE).
+/// A dialog can hide an incoming request or a choice the user already made.
+/// Restoring focus must leave time to read the request again.
 ///
 /// Spec: [`a_cover_restarts_the_guard`], for a dialog over the window.
 #[gpui::test]
@@ -8418,8 +8546,8 @@ fn the_guard_starts_over_when_a_hidden_surface_returns(cx: &mut TestAppContext) 
 /// approve it the moment the card went (R-N40W8, R-K1HWE).
 ///
 /// Spec: with the second answer of a waiting request highlighted, the link drops and a new connection's snapshot holds
-/// the same request. The bar is drawn and shown under the card for longer than the guard. Once the catch-up ends, Enter
-/// waits out a whole new guard and then sends the highlighted answer.
+/// the same request. The bar is drawn and shown under the card for longer than the guard.
+/// Once catch-up ends the choice is gone and Alt+2 waits out a whole new guard.
 #[gpui::test]
 fn the_guard_starts_over_when_the_reconnect_card_goes(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -8427,7 +8555,8 @@ fn the_guard_starts_over_when_the_reconnect_card_goes(cx: &mut TestAppContext) {
     h.attach(snapshot(Vec::new(), turn_one(), vec![ask.clone()]));
     h.choose();
     advance(h.cx, ASK_GUARD);
-    keyboard(&mut h, "down", false);
+    tab_to_answers(&mut h);
+    pick_answer(&mut h, "down", 1);
     h.fake().drop_proven_link();
     settle(h.cx);
     h.fake().attach();
@@ -8445,7 +8574,9 @@ fn the_guard_starts_over_when_the_reconnect_card_goes(cx: &mut TestAppContext) {
     h.fake().replay_complete();
     settle(h.cx);
     assert!(h.read(|view, _| view.is_live() && !view.reconnecting()));
-    h.answers_only_after_a_new_guard("enter", "o-always");
+    assert_eq!(h.read(|view, _| view.rendered_answer_pick()), None);
+    h.choose();
+    h.answers_only_after_a_new_guard("alt-2", "o-always");
 }
 
 /// Why: an agent's request to Farhelm puts an approval card over the top of the session without taking focus, so the
@@ -8469,7 +8600,6 @@ fn the_guard_starts_over_when_an_approval_card_goes(cx: &mut TestAppContext) {
     ));
     h.choose();
     advance(h.cx, ASK_GUARD);
-    keyboard(&mut h, "down", false);
     h.approvals(&["first"], &[]);
     h.approvals(&["first", "second"], &[]);
     h.approvals(&["second"], &["first"]);
@@ -8480,12 +8610,12 @@ fn the_guard_starts_over_when_an_approval_card_goes(cx: &mut TestAppContext) {
         "the premise: the card {card:?} is clear of the bar"
     );
     advance(h.cx, ASK_GUARD * 2);
-    keyboard(&mut h, "enter", false);
+    keyboard(&mut h, "alt-2", false);
     h.click_option(0);
     assert!(h.sent().is_empty(), "the second card still waits");
     h.choose();
     h.approvals(&[], &["second"]);
-    h.answers_only_after_a_new_guard("enter", "o-always");
+    h.answers_only_after_a_new_guard("alt-2", "o-always");
 }
 
 /// Why: a card can be answered from another window, or expire, before this one draws again. No draw then sees the bar
@@ -9062,7 +9192,7 @@ fn the_slash_menu_leaves_the_guard_alone(cx: &mut TestAppContext) {
 /// choice must do nothing, and the request's history line must name the request the bar showed (R-N40W8).
 ///
 /// Spec: `r1` "Run make" waits, and a second `r1` with another title arrives; past [`ASK_GUARD`] the bar still shows
-/// "Run make", dimmed, and Enter and a click on its first answer send nothing. Resolving `r1` leaves `asked: Run make →
+/// "Run make", dimmed, and Alt+1 and a click on its first answer send nothing. Resolving `r1` leaves `asked: Run make →
 /// Reject`. Then `r2` offers two answers under `o-x` and a third, `o-never`: past its guard the bar looks answerable, as
 /// the request is, Enter on the first and a click on the second send nothing, and a click on the third answers with
 /// `o-never`.
@@ -9088,7 +9218,7 @@ fn ambiguous_requests_and_answers_send_nothing(cx: &mut TestAppContext) {
         AskLook::Dimmed,
         "neither request can be answered"
     );
-    keys(h.cx, "enter");
+    keys(h.cx, "alt-1");
     h.click_option(0);
     assert!(
         h.sent().is_empty(),
@@ -9121,6 +9251,9 @@ fn ambiguous_requests_and_answers_send_nothing(cx: &mut TestAppContext) {
         option_node(&duplicate, 1).element_id
     );
     assert_eq!(h.ask_look(), AskLook::Ready, "the third answer still works");
+    h.choose();
+    tab_to_answers(&mut h);
+    pick_answer(&mut h, "up", 0);
     keys(h.cx, "enter");
     h.click_option(1);
     assert!(
@@ -9301,7 +9434,7 @@ impl Harness<'_> {
         }
     }
 
-    /// Scroll just the answers, leaving focus and the editor's choice where they were.
+    /// Scroll just the answers, leaving focus and any arrow choice where they were.
     fn wheel_answers(&mut self, dy: f32) {
         let at = test_support::center(self.cx, ASK_OPTIONS_ID);
         self.cx.simulate_event(wheel_at(at, dy));
@@ -9650,7 +9783,8 @@ impl CutOff<'_> {
 /// sideways, so without the scroll a keyboard user could never answer.
 ///
 /// Spec: in a 360-pixel window beside the narrowed sidebar, 64 pixels of the pane are inside the window and no answer is
-/// whole. Each of Alt+1, Alt+3, Alt+2 and Enter scrolls the pane into the window without answering.
+/// whole. Enter in chat leaves the answers alone. Each of Alt+1, Alt+3 and Alt+2
+/// scrolls the pane into the window without answering.
 /// Pressed again before that frame has been shown it still answers nothing, and once more after that it gives its answer.
 #[test]
 fn a_key_scrolls_to_an_answer_outside_the_window_before_giving_it() {
@@ -9658,10 +9792,11 @@ fn a_key_scrolls_to_an_answer_outside_the_window_before_giving_it() {
         ("alt-1", "o-once"),
         ("alt-3", "o-no"),
         ("alt-2", "o-always"),
-        ("enter", "o-once"),
     ] {
         crate::launcher::view_tests::with_real_text_system(|cx| {
             let mut window = CutOff::open(cx, 360.);
+            window.press("enter");
+            assert!(window.sent().is_empty());
             assert_eq!(
                 window.look(),
                 PaneLook {
@@ -9742,8 +9877,9 @@ fn an_answer_inside_a_wide_window_needs_no_scrolling() {
     });
 }
 
-/// An identical reconnect keeps the pick, but the fresh viewport starts at the top. Enter must
-/// reveal it again. A resize can hide that same pick without changing it.
+/// A reconnect clears the pick even with identical options. Choose the last
+/// answer again, then hide it by scrolling and by resizing. Each time Enter
+/// must reveal the choice before another press can answer.
 #[test]
 fn ask_arrows_reveal_the_pick_and_enter_checks_it_after_reconnect_and_resize() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -9759,18 +9895,27 @@ fn ask_arrows_reveal_the_pick_and_enter_checks_it_after_reconnect_and_resize() {
                 .visible_bounds
                 .is_empty()
         );
-        for _ in 0..23 {
-            keys(h.cx, "down");
-        }
-        h.present();
-        let nodes = test_support::frame(h.cx);
-        let last = option_node(&nodes, 23);
-        assert_eq!(last.bounds, last.visible_bounds);
-        assert!(h.editor_focused());
+        let choose_last = |h: &mut Harness<'_>| {
+            tab_to_answers(h);
+            for _ in 0..22 {
+                keys(h.cx, "down");
+            }
+            pick_answer(h, "down", 23);
+            let nodes = test_support::frame(h.cx);
+            let last = option_node(&nodes, 23);
+            assert_eq!(last.bounds, last.visible_bounds);
+        };
+        choose_last(&mut h);
         h.fake().drop_proven_link();
         settle(h.cx);
         h.attach(waiting());
         advance(h.cx, ASK_GUARD);
+        assert_eq!(h.read(|view, _| view.rendered_answer_pick()), None);
+        keys(h.cx, "enter");
+        assert!(h.sent().is_empty());
+        h.choose();
+        choose_last(&mut h);
+        h.wheel_answers(10_000.);
         assert!(
             option_node(&test_support::frame(h.cx), 23)
                 .visible_bounds
@@ -9807,6 +9952,7 @@ fn focused_ask_buttons_reveal_before_answering_and_stay_scrollable_while_busy() 
         advance(h.cx, ASK_GUARD);
         assert!(h.editor_focused());
         keys(h.cx, "alt-shift-tab");
+        pick_answer(&mut h, "down", 23);
         for key in ["enter", "space"] {
             h.present();
             let nodes = test_support::frame(h.cx);
@@ -9858,6 +10004,7 @@ fn ask_last_answer_at_fractional_scale_uses_the_drawn_edge() {
         advance(h.cx, ASK_GUARD);
         assert!(h.editor_focused());
         keys(h.cx, "alt-shift-tab end");
+        pick_answer(&mut h, "down", 23);
         h.present();
         let frame = test_support::frame(h.cx);
         let last = option_node(&frame, 23);
@@ -9899,6 +10046,8 @@ fn ask_oversized_answer_stays_readable_without_blocking_the_other_answers() {
                 && draft.bottom() <= node_bounds(&nodes, VIEW_ID).bottom()
         );
         assert!(h.editor_focused());
+        keys(h.cx, "tab");
+        pick_answer(&mut h, "up", 0);
         keys(h.cx, "enter");
         assert!(h.sent().is_empty());
         h.wheel_answers(-10_000.);
@@ -15721,8 +15870,8 @@ fn a_finished_commands_help_explains_the_unknown_exit(cx: &mut TestAppContext) {
 /// Why: the ask bar's key line is how the user learns which keys answer; naming a key whose kind of option the request
 /// does not offer, or a digit past its options, promises an answer that does nothing.
 ///
-/// A request with no lasting grant offers only y and n after Tab. In chat, only an
-/// empty editor offers the arrows and Enter, but the Alt chords always apply.
+/// A request with no lasting grant offers only y and n after Tab. Only the
+/// answers offer arrows and Enter. Chat keeps the Alt chords with or without a draft.
 #[gpui::test]
 fn the_ask_bar_names_only_the_keys_that_answer(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -15737,10 +15886,7 @@ fn the_ask_bar_names_only_the_keys_that_answer(cx: &mut TestAppContext) {
         "Tab to answers · Alt+1–2"
     };
     let (texts, _) = h.painted();
-    assert!(
-        texts.contains(&format!("{typed} · ↑↓ then Enter")),
-        "{texts:?}"
-    );
+    assert!(texts.iter().any(|text| text == typed), "{texts:?}");
     h.type_in("x");
     let (texts, _) = h.painted();
     assert!(texts.iter().any(|text| text == typed), "{texts:?}");
@@ -15749,7 +15895,7 @@ fn the_ask_bar_names_only_the_keys_that_answer(cx: &mut TestAppContext) {
     assert!(
         texts
             .iter()
-            .any(|text| text == "y allow · n reject · 1–2 · Esc back"),
+            .any(|text| text == "y allow · n reject · 1–2 · ↑↓ then Enter · Esc back"),
         "{texts:?}"
     );
     keyboard(&mut h, "a", false);
@@ -33238,7 +33384,9 @@ fn elapsed_work_and_reply_age_are_readable_without_announcing_ticks(cx: &mut Tes
     ]);
     assert_eq!(h.clock_handles(), (1, 0));
     advance(h.cx, ASK_GUARD);
-    keys(h.cx, "down down");
+    tab_to_answers(&mut h);
+    pick_answer(&mut h, "down", 1);
+    pick_answer(&mut h, "down", 2);
     advance(h.cx, Duration::from_secs(1) - ASK_GUARD);
     h.check_times(&[
         ("1m 11s", "Turn elapsed 1m 11s"),

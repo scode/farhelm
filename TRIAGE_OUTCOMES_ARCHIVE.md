@@ -84702,3 +84702,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   report that it fell outside the approved scope.
 - Execution: change `txyrprwrzrswnwlqklkqrutzrmwvswwl`, bookmark `plan/sandbox-reconnect/01-outcome`,
   [#6987](https://github.com/scode/farhelm/pull/6987/changes).
+
+## second-enter-approves-permission-request.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed by code inspection. Sending text resets the pause while keeping a highlighted answer. An
+  existing test expects Enter to answer after the pause. The message can still be waiting. No live reproduction.
+- Decision: On 2026-12-26, “Should typing in chat ever count as approving an agent’s request?” settled three items. The
+  maintainer chose “Tab to answer — Keep typing in chat. Tab moves to the answers and enables their shortcuts. Keep
+  Option or Alt plus a number from chat. Medium change.” Enter in chat must never answer a permission request. Update
+  R-N40W8, R-P8XKC.
+- Completion criteria: Enter sends a draft. A second Enter after sending cannot approve, even after the pause. Tab moves
+  to the choices with none selected. Require deliberate arrow selection before Enter answers. Keep direct keyboard
+  shortcuts for answering.
+- Execution: Change `mqpxuvpnrzqtvyxwtyxlvylwpqtorrox`, bookmark `plan/enter-in-chat/01-outcome`,
+  [#7023](https://github.com/scode/farhelm/pull/7023/changes).

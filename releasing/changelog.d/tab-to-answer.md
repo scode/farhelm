@@ -1,6 +1,7 @@
 ---
 kind: fixed
 ---
-In Antigravity (Farhelm), starting a message with a letter or number no longer answers a permission request. Tab moves
-to the answers, where the shortcuts work, and Escape returns to your draft. Option or Alt plus a number still answers
-from chat.
+In Antigravity (Farhelm) and experimental Codex (Farhelm), typing in chat or pressing Enter again after sending a
+message no longer answers a permission request. Press Tab to reach the answers, then use Up or Down to choose one
+and Enter to confirm. The answer shortcuts work there. Escape returns to your draft. Option or Alt plus a number
+still answers from chat.
