@@ -215,9 +215,7 @@ fn row_of(fixture: Fixture) -> SessionRow {
 
 // ---- The terminal or the card --------------------------------------------------------------------------------------
 
-/// R-WHJ9X: "A session opened while unreachable has no terminal or tab strip", and R-08DR0: it "shows one calm accent
-/// card naming the cause, with the helm's remedy and smaller diagnostics beneath it", its last-known status and age "in
-/// exactly one band". An attach there would only meet a host that does not answer. Specified: with a stale a open at
+/// R-WHJ9X and R-08DR0. An attach would only meet a host that does not answer. With a stale a open at
 /// startup, the pane opens no stream and draws no terminal and no strip; the card, named "Session unavailable", sits
 /// between the top row and the details bar with the heading, the explanation and the host's evidence line; the band
 /// names a's last-known Running and its age, whose stamp is the viewer's local time (the app's zone pinned five hours
@@ -624,7 +622,64 @@ fn a_stale_row_that_goes_away_leaves_no_inert_terminal_under_nothing(cx: &mut Te
     assert_eq!(inert(&mut main, &pane), Some((false, vec![false])));
 }
 
-/// The card's heading carries the old card's spinner, which turns while the card shows, as the pane's other spinners
+/// A provider answer can change without any change in connection progress or the
+/// session listing. The card must stop its animation immediately, keep the diagnostic
+/// and last-known status, and resume ordinary advice when the answer is withdrawn.
+#[gpui::test]
+fn the_card_follows_missing_evidence_within_a_connection_phase(cx: &mut TestAppContext) {
+    use crate::session_list::environment_tests::{push_host, registry};
+    for (provider, owned, noun) in [
+        (Provider::Sandbox, false, "sandbox"),
+        (Provider::Sandbox, true, "sandbox"),
+        (Provider::Container, true, "container"),
+    ] {
+        let mut app = cx.new_app();
+        let mut host =
+            environment_host(provider, crate::hosts::tests::connecting(2, Some(REFUSED)));
+        host.is_session_owned = owned;
+        let mut initial = snapshot(&[(a(true), 0)], false);
+        initial.push(registry(&host));
+        let (mut main, pane) = open(&mut app, initial);
+        assert_eq!(label_of(main.cx, HEADING_ID).as_deref(), Some(WAITING));
+        assert!(main.cx.update(|_, cx| pane.read(cx).spinner.is_some()));
+
+        let environment = host.environment.as_mut().unwrap();
+        environment.running_state = farhelm_proto::EnvironmentRunningState::NotRunning;
+        environment.confirmed_missing = true;
+        for state in [host.state.clone(), unreachable()] {
+            host.state = state;
+            push_host(&mut main.helm, &host, main.cx);
+            assert_eq!(
+                label_of(main.cx, HEADING_ID),
+                Some(format!("Session unavailable — {noun} no longer exists"))
+            );
+            assert_eq!(
+                label_of(main.cx, EXPLANATION_ID),
+                Some(format!(
+                    "In Hosts, open this host’s menu and choose Delete {noun}."
+                ))
+            );
+            assert!(label_of(main.cx, DETAIL_ID).unwrap().contains(REFUSED));
+            assert!(drawn(main.cx, BAND_STATUS_ID));
+            assert!(!main.cx.update(|_, cx| pane.read(cx).spinner.is_some()));
+        }
+
+        let environment = host.environment.as_mut().unwrap();
+        environment.running_state = farhelm_proto::EnvironmentRunningState::Uncertain;
+        environment.confirmed_missing = false;
+        push_host(&mut main.helm, &host, main.cx);
+        assert_eq!(label_of(main.cx, HEADING_ID).as_deref(), Some(WAITING));
+        assert!(
+            label_of(main.cx, EXPLANATION_ID)
+                .unwrap()
+                .contains("keeps trying")
+        );
+        assert!(main.cx.update(|_, cx| pane.read(cx).spinner.is_some()));
+        assert!(streams(&main).is_empty());
+    }
+}
+
+/// The ordinary card's heading carries a spinner, which turns while the card shows, as the pane's other spinners
 /// do: through the pane's one spinner, which redraws the pane at the ticker's steps. Nothing else here moves: the list
 /// is not drawn, a stale row's mark holds still, the bar leaves the stale session's status out, and the clocks' 30
 /// seconds are far away. Specified: in an active window drawing the pane alone, with a stale idle session open on its

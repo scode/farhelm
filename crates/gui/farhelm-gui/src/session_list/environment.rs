@@ -936,11 +936,15 @@ pub(super) fn suspend_settled(collections: &Collections, host: i64) -> bool {
 }
 
 /// Host evidence shared by the slow Delete notice and the band's remaining-session count.
-/// A failed registry read proves nothing about the host.
+/// The session and host can both stay listed after the provider confirms
+/// the environment is gone. A failed registry read proves nothing.
 pub(super) fn deleting_or_gone(collections: &Collections, host: i64) -> bool {
     match HostLookup::of(collections, host) {
         HostLookup::Absent => true,
-        HostLookup::Known(host) => matches!(host.state, HostStateView::Deleting { .. }),
+        HostLookup::Known(host) => {
+            matches!(host.state, HostStateView::Deleting { .. })
+                || crate::hosts::identity::phase::missing_environment(host).is_some()
+        }
         HostLookup::Pending | HostLookup::Failed => false,
     }
 }

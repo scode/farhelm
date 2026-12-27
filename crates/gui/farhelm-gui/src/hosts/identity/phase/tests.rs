@@ -782,6 +782,7 @@ fn sandbox(tunnels: Option<TunnelView>) -> farhelm_proto::ui_channel::HostView {
             place: farhelm_proto::Place::TensorlakeAccount,
         },
         setup_unfinished: false,
+        confirmed_missing: false,
         running_state: farhelm_proto::EnvironmentRunningState::Running,
         size: Some(RecipeSize {
             cpus: 2,
@@ -791,6 +792,43 @@ fn sandbox(tunnels: Option<TunnelView>) -> farhelm_proto::ui_channel::HostView {
         tunnels,
     });
     view
+}
+
+/// Billing status alone can't distinguish a missing machine from one that never
+/// started. Even a positive answer must leave sign-in, ownership and lifecycle
+/// remedies alone until the host is back on the ordinary connection ladder.
+#[test]
+fn absence_only_changes_the_ordinary_connection_ladder() {
+    use crate::session_list::environment_tests::{deleting, suspended_at};
+
+    let mut view = sandbox(None);
+    view.state = connecting(1, Some("sandbox no longer exists"));
+    view.environment.as_mut().unwrap().running_state =
+        farhelm_proto::EnvironmentRunningState::NotRunning;
+    assert!(super::missing_environment(&view).is_none());
+    view.environment.as_mut().unwrap().confirmed_missing = true;
+    assert!(super::missing_environment(&view).is_some());
+    for state in [
+        HostStateView::Connecting {
+            stage: ConnectionStage::WaitingForSignIn,
+            attempt: 1,
+            last_error: None,
+        },
+        HostStateView::SignInNeeded,
+        owned_elsewhere(None),
+        HostStateView::Stopped { start_failed: None },
+        suspended_at(0),
+        deleting(None),
+        deleting(Some("permission denied")),
+        connected(),
+    ] {
+        view.state = state;
+        assert!(
+            super::missing_environment(&view).is_none(),
+            "{:?}",
+            view.state
+        );
+    }
 }
 
 /// Forwards of one port in `state`.
@@ -906,6 +944,7 @@ fn a_machines_details_name_it_and_its_forwards() {
         },
         tunnels: None,
         setup_unfinished: false,
+        confirmed_missing: false,
         running_state: farhelm_proto::EnvironmentRunningState::Running,
         size: None,
     });

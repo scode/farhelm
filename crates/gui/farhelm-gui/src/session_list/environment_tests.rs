@@ -132,6 +132,7 @@ pub(crate) fn environment_host(provider: Provider, state: HostStateView) -> Host
         },
         tunnels: None,
         setup_unfinished: false,
+        confirmed_missing: false,
         running_state: crate::hosts::tests::running_state(&host.state),
         size: None,
     });
@@ -2726,7 +2727,8 @@ fn stop_rechecks_the_session_before_redraw(cx: &mut TestAppContext) {
 /// A stale row used to leave Stop enabled in the menu. Exercise both stop policies while the
 /// registry still says connected, so only the session listing can tell the controls to wait.
 /// Even with confirmations skipped neither click may send a Stop or start an activity read.
-/// The provider can still suspend the sandbox, and Delete keeps its own path.
+/// The provider can still suspend the sandbox, and Delete keeps its own path. If the provider confirms absence,
+/// both Stops should explain why waiting cannot help until that evidence changes.
 #[gpui::test]
 fn offline_stop_parity(cx: &mut TestAppContext) {
     let ordinary = crate::hosts::tests::host(2, "ssh", connected());
@@ -2770,6 +2772,55 @@ fn offline_stop_parity(cx: &mut TestAppContext) {
         }
         assert!(drawn(cx, "session-menu"));
         test_support::keys(cx, "escape");
+    }
+
+    // The registry can withdraw its evidence without advancing the retry
+    // ladder or refreshing the session listing. Both surfaces must redraw.
+    for (provider, owned, stop, missing) in [
+        (
+            Provider::Sandbox,
+            false,
+            "session-menu-stop",
+            "This sandbox no longer exists",
+        ),
+        (
+            Provider::Sandbox,
+            true,
+            "session-menu-stop-and-suspend",
+            "This sandbox no longer exists",
+        ),
+        (
+            Provider::Container,
+            true,
+            "session-menu-stop",
+            "This container no longer exists",
+        ),
+    ] {
+        let mut host = environment_host(provider, crate::hosts::tests::connecting(2, None));
+        host.is_session_owned = owned;
+        for confirmed in [true, false] {
+            host.environment.as_mut().unwrap().confirmed_missing = confirmed;
+            push_host(&mut fake, &host, cx);
+            let reason = if confirmed {
+                missing
+            } else {
+                "Wait for this session to reconnect to its host"
+            };
+            for control in ["session-header-stop", stop] {
+                if control == stop {
+                    test_support::click(cx, "session-menu-a");
+                }
+                assert_clicks(cx, false, &[control]);
+                assert_eq!(
+                    hover_help(cx, control).as_deref(),
+                    Some(reason),
+                    "{provider:?}, {owned}, {control}"
+                );
+                test_support::click(cx, control);
+                assert!(pending(&mut fake).is_empty(), "{control}");
+            }
+            test_support::keys(cx, "escape");
+        }
     }
 }
 

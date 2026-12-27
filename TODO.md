@@ -57,18 +57,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Distinguish permanent session refusals and missing hosts from temporary disconnects.** Carry the cause to the app
-  explicitly so the reconnect card can give the right remedy (R-48MNQ, R-08DR0).
-  - For terminal and chat refusals that waiting won't cure, drop the spinner and automatic reconnect promise. Explain
-    why and when to update Farhelm on the host or delete the session, in the user's terms. Keep manual retry and
-    automatic recovery if the problem is fixed.
-  - When the provider confirms a sandbox or container is gone, lead with deleting the missing host on both the card and
-    the Hosts row, without a spinner or reconnect promise. Keep confirmation. Stay with unreachable and retrying for an
-    outage, uncertain account access or creation still in progress.
-
-  From plans `hosts-reconnect-with-reasons`, `host-settings-keep-edits`. Plan:
-  `plans/queue/permanent-refusals-and-missing-hosts.md`.
-
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to

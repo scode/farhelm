@@ -475,6 +475,7 @@ pub(super) fn hosts_panel_credentials_not_delivered_setup(
             place: farhelm_proto::Place::TensorlakeAccount,
         },
         setup_unfinished: false,
+        confirmed_missing: false,
         running_state: farhelm_proto::EnvironmentRunningState::Running,
         size: Some(farhelm_proto::recipes::RecipeSize {
             cpus: 2,

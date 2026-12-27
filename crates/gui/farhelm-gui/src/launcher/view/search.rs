@@ -1571,7 +1571,7 @@ pub(super) fn orphaned_agent_names<'a>(
 fn recent_lines(
     id: &str,
     entry: &LaunchHistoryEntry,
-    placement: &HostText,
+    placement: &super::HostLabel,
     selected: bool,
     query: &str,
     palette: &theme::Palette,
@@ -1603,7 +1603,7 @@ fn recent_lines(
     } else {
         first.host(&destination)
     };
-    let first = first.text(" · ").host(placement);
+    let first = placement.append_to(first.text(" · "));
     let shell = selection.harness.is_shell();
     let first = if experimental {
         let agent = recent_agent_words(

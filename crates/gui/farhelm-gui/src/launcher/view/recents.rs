@@ -9,7 +9,7 @@ use gpui::{App, Context, IntoElement, ParentElement as _, Styled as _, Window, d
 
 use super::{Launcher, host_name_with_phase, search::SetupSource};
 use crate::components::HoverHelp;
-use crate::host_text::{HostSentence, HostText};
+use crate::host_text::HostSentence;
 use crate::launcher::draft::{DestinationKind, Field};
 use crate::launcher::recents::{DraftDestination, RecentFilter, placement, strip};
 
@@ -50,7 +50,7 @@ impl Launcher {
 
     /// Up to three setups matching the draft, each named by the place where it ran. The command pane can still
     /// show those choices in Restart with, where it draws them disabled.
-    pub(super) fn recent_rows(&self, cx: &App) -> Vec<(LaunchHistoryEntry, HostText)> {
+    pub(super) fn recent_rows(&self, cx: &App) -> Vec<(LaunchHistoryEntry, super::HostLabel)> {
         let Some(history) = self.command_pane_history(cx) else {
             return Vec::new();
         };

@@ -52,7 +52,7 @@ use gpui::{ElementId, SharedString};
 use super::draft::{Tab, harness_label, repo_identifier};
 use super::model::OLDER_MODELS;
 use super::recents::{RecentFilter, destination_label, placement, ranked, selection_summary};
-use super::view::host_name_with_phase;
+use super::view::{HostLabel, host_name_with_phase};
 use super::words::{
     EXPERIMENTAL_BADGE, EXPERIMENTAL_HINT, HARNESS_SEARCH_ORDER, guarded_permission_help,
 };
@@ -238,7 +238,7 @@ pub enum Row {
     Host {
         id: i64,
         name: String,
-        label: HostText,
+        label: HostLabel,
     },
     Harness(LaunchHarness),
     /// A registration's ID selects it even after the display name changes.
@@ -272,7 +272,7 @@ pub enum Row {
     /// the row names it (`super::recents::placement`).
     Recent {
         entry: Box<LaunchHistoryEntry>,
-        placement: HostText,
+        placement: HostLabel,
     },
     /// Start in a managed checkout of this repository (only under `gh:`).
     Github(GithubRepo),
@@ -364,7 +364,7 @@ impl Row {
             Row::Name(name) => sentence
                 .text("Set session name: ")
                 .host(&HostText::from_host(name.as_str())),
-            Row::Host { label, .. } => sentence.text("Host: ").host(label),
+            Row::Host { label, .. } => label.append_to(sentence.text("Host: ")),
             Row::Harness(harness) => {
                 let label = if harness.is_shell() { "Shell" } else { "Agent" };
                 sentence.text(format!("{label}: {}", harness_label(*harness)))
@@ -401,11 +401,13 @@ impl Row {
             // The whole setup, as the old row's accessible name said it; the view draws it on two lines. Each
             // choice the user or host supplied (a custom model id, say) is a host part of its own (R-V21EK).
             Row::Recent { entry, placement } => selection_summary(
-                sentence
-                    .text("Recent setup: ")
-                    .host(&HostText::from_host(destination_label(entry)))
-                    .text(" · ")
-                    .host(placement)
+                placement
+                    .append_to(
+                        sentence
+                            .text("Recent setup: ")
+                            .host(&HostText::from_host(destination_label(entry)))
+                            .text(" · "),
+                    )
                     .text(" · "),
                 &entry.selection,
                 collections,
@@ -498,10 +500,12 @@ impl Row {
             // The setup without its "Recent setup:" lead, as the old row's tooltip said it.
             Row::Recent { entry, placement } => {
                 return selection_summary(
-                    sentence
-                        .host(&HostText::from_host(destination_label(entry)))
-                        .text(" · ")
-                        .host(placement)
+                    placement
+                        .append_to(
+                            sentence
+                                .host(&HostText::from_host(destination_label(entry)))
+                                .text(" · "),
+                        )
                         .text(" · "),
                     &entry.selection,
                     collections,
@@ -594,7 +598,7 @@ pub struct Inputs<'a> {
     pub environment_history: HistoryState,
     /// The chosen host as the rows of its own history name it; a new environment's setup names its own placement
     /// instead (`super::recents::placement`).
-    pub host: Option<&'a HostText>,
+    pub host: Option<&'a HostLabel>,
     /// A `gh:` query's repository choices, filtered from the launcher's helm-wide history.
     pub repositories: &'a [GithubRepo],
     /// The history read's state gives a `gh:` query the right explanation when there are no choices.
@@ -735,8 +739,7 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
             let offered = if value.eq_ignore_ascii_case("local") {
                 host.is_local()
             } else {
-                matches(&host.name.to_ascii_lowercase())
-                    || matches(&label.raw().to_ascii_lowercase())
+                matches(&host.name.to_ascii_lowercase()) || label.matches_query(&lower)
             };
             if offered {
                 rows.push(Row::Host {

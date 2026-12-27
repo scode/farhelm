@@ -434,7 +434,7 @@ pub(crate) fn ask_forget(
 /// then the build it reports ("Connected · Farhelm 0.16.0"), the build in the monospace face as host text, under the
 /// sentence id `id`. The removal and uninstall confirmations both show it, frozen as they opened.
 pub(super) fn phase_summary(id: &'static str, view: &HostView) -> HostSentence {
-    let summary = HostSentence::new(id).text(phase::words(&view.state));
+    let summary = HostSentence::new(id).text(phase::host_words(view));
     match phase::reported_build(&view.state) {
         Some(build) => summary
             .text(" · Farhelm ")

@@ -5,7 +5,7 @@
 //! there is known idle), which a launch elsewhere does not hold. One test puts an agent's approval card over Delete
 //! sandbox's question.
 //!
-//! Every other test starts from the Hosts panel's harness (`hosts/tests.rs`) over the reference hosts plus a Tensorlake
+//! Most tests start from the Hosts panel's harness (`hosts/tests.rs`) over the reference hosts plus a Tensorlake
 //! sandbox `gpubox` (4) and a container `crate-1` (5), in a column of the sidebar's width and a window as large as the
 //! reference screens'. No test reaches a real provider: the fake helm answers every request.
 
@@ -51,6 +51,7 @@ pub(super) fn sandbox(state: HostStateView) -> HostView {
             place: farhelm_proto::Place::TensorlakeAccount,
         },
         setup_unfinished: false,
+        confirmed_missing: false,
         running_state: crate::hosts::tests::running_state(&view.state),
         size: Some(RecipeSize {
             cpus: 2,
@@ -350,6 +351,50 @@ fn a_clicked_approval_card_leaves_a_machines_deletion_on_cancel(cx: &mut TestApp
 }
 
 // ---- Delete sandbox and Delete container ---------------------------------------------------------------------------
+
+/// Absence changes the advice even on a folded row. Following it must still
+/// open the ordinary whole-machine question with Cancel focused, including
+/// when setup never finished and the user skips ordinary Remove questions.
+#[gpui::test]
+fn a_missing_machine_points_to_confirmed_deletion_with_details_closed(cx: &mut TestAppContext) {
+    use crate::session_list::environment_tests::{Provider, environment_host};
+    for (provider, owned, noun) in [
+        (Provider::Sandbox, false, "sandbox"),
+        (Provider::Sandbox, true, "sandbox"),
+        (Provider::Container, true, "container"),
+    ] {
+        let mut app = cx.new_app();
+        let mut view = environment_host(provider, connecting(1, None));
+        view.is_session_owned = owned;
+        let environment = view.environment.as_mut().unwrap();
+        environment.setup_unfinished = !owned;
+        environment.running_state = farhelm_proto::EnvironmentRunningState::NotRunning;
+        environment.confirmed_missing = true;
+        let (mut helm, _, cx) =
+            open_panel_in_column(&mut app, vec![hosts(&[view]), skip_everything(true)]);
+        let nodes = frame(cx);
+        assert!(!crate::hosts::tests::details_switch(&nodes));
+        assert!(crate::hosts::tests::details(&nodes, 2).is_empty());
+        assert_eq!(label(cx, "host-status-2").as_deref(), Some("Connecting"));
+        let message = label(cx, "host-missing-2").unwrap();
+        assert!(
+            message
+                .to_lowercase()
+                .contains(&format!("{noun} no longer exists"))
+        );
+        assert!(message.contains(&format!("Open this host’s menu and choose Delete {noun}.")));
+        click(cx, "host-menu-toggle-2");
+        assert_eq!(
+            label(cx, "host-menu-delete"),
+            Some(format!("Delete {noun}"))
+        );
+        click(cx, "host-menu-delete");
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        keys(cx, "enter");
+        assert!(!any_open(cx));
+        assert!(helm.commands().is_empty());
+    }
+}
 
 /// Hosts must warn about both irreversible deletion and a possible leftover. The GUI can't tell from the
 /// sandbox name alone whether the helm has a record that lets it delete the sandbox.

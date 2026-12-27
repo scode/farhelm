@@ -2133,6 +2133,46 @@ fn blank_delete_failures_omit_the_reason_line(cx: &mut TestAppContext) {
     }
 }
 
+/// Connecting alone stays quiet, but an existing problem row must explain why
+/// waiting won't help. Follow Details to the same advice on the folded Hosts row.
+#[gpui::test]
+fn missing_evidence_changes_problem_words_without_adding_rows(cx: &mut TestAppContext) {
+    let mut listed = [
+        host(1, "local", connected()),
+        environment(
+            2,
+            "builder",
+            Provider::Container,
+            crate::hosts::tests::connecting(2, None),
+        ),
+    ];
+    let machine = listed[1].environment.as_mut().unwrap();
+    machine.running_state = farhelm_proto::EnvironmentRunningState::NotRunning;
+    machine.confirmed_missing = true;
+    let (mut fake, cx) = open(cx, &listed, &[], &[], true);
+    assert!(!drawn(cx, "host-attention-list"));
+    listed[1].credential_warning = Some("delivery failed".into());
+    push_hosts(&mut fake, &listed, &[], cx);
+    assert_eq!(row_ids(cx), [2]);
+    let words = label(&frame(cx), "host-attention-open-2");
+    assert!(words.contains("Container no longer exists"));
+    assert!(words.contains("Delete container"));
+    assert!(words.contains("Credentials not delivered"));
+    assert_eq!(hover_help(cx, "host-attention-open-2"), Some(words));
+
+    listed[1].credential_warning = None;
+    listed[1].state = unreachable();
+    push_hosts(&mut fake, &listed, &[], cx);
+    let words = label(&frame(cx), "host-attention-open-2");
+    assert!(words.contains("Delete container"));
+    assert!(!words.contains("retrying"));
+    test_support::click(cx, "host-attention-details-2");
+    test_support::settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("host-menu-toggle-2"));
+    assert!(label(&frame(cx), "host-missing-2").contains("Delete container"));
+    assert!(sent(&mut fake).is_empty());
+}
+
 /// The list must stop pointing at trouble once the machine recovers or goes away.
 /// A stopped container comes before a sandbox being deleted. Both rows use
 /// their aliases alone, including in hover help. Only the container offers

@@ -150,7 +150,8 @@ itself in the session-list part.
 - R-JPHQX: Problem rows offer Details for a fixed set of conditions, including failed outbound tunnels on connected SSH
   and environment hosts, setup and Update warnings, and failed or unknown-outcome uninstalls (list in detail). A
   protocol skew with a required Update stays an Update row even alongside a credential, setup, Update or uninstall
-  warning, and an environment being destroyed is a working Deleting row.
+  warning, and an environment being destroyed is a working Deleting row. When the provider confirms absence (R-08DR0),
+  an existing problem row names the missing sandbox or container and points to Delete in Hosts even while Connecting.
 - R-9Z36J: Connecting, connected current, usable newer-build and ordinarily suspended environment hosts need no row
   absent other warnings; a host leaves when it clears.
 - R-QSNZS: Details, or a press on a row outside its button, shows Hosts with that host's row in view and its menu toggle
@@ -763,15 +764,20 @@ test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::rows_group_prob
 
 ### R-JPHQX: Problem rows
 
-Problem rows offer **Details**. Besides the SSH sign-in rows (R-9ZQ3Y), the problem conditions are: Unreachable (worded
-**Unreachable, retrying**), Identity mismatch, a host that another Farhelm owns (worded **Managed by another Farhelm**),
-Identity unverified, Duplicate, Retired (worded **Disconnected**), a protocol skew without an available Update or with
-the host's higher protocol, **Credentials not delivered** on any host Farhelm delivers credentials to (an ordinary SSH
-host or an environment host), **Tunnels failed** on a connected ordinary SSH or environment host, an environment host's
-own trouble (**Resume failed**, **Stopped**, **Delete failed**), an unacknowledged failed or unknown-outcome uninstall
-(**Uninstall failed** or **Uninstall status unknown**), an unacknowledged setup or Update failure or uncertain outcome
-(**Setup or update needs attention**), and an undismissed setup or Update warning (**Set up with a warning** or
-**Updated with a warning**).
+Problem rows offer **Details**. Besides the SSH sign-in rows (R-9ZQ3Y), the problem conditions are Unreachable, Identity
+mismatch, a host that another Farhelm owns (worded **Managed by another Farhelm**), Identity unverified, Duplicate,
+Retired (worded **Disconnected**), a protocol skew without an available Update or with the host's higher protocol,
+**Credentials not delivered** on any host Farhelm delivers credentials to (an ordinary SSH host or an environment host),
+**Tunnels failed** on a connected ordinary SSH or environment host, an environment host's own trouble (**Resume
+failed**, **Stopped**, **Delete failed**), an unacknowledged failed or unknown-outcome uninstall (**Uninstall failed**
+or **Uninstall status unknown**), an unacknowledged setup or Update failure or uncertain outcome (**Setup or update
+needs attention**), and an undismissed setup or Update warning (**Set up with a warning** or **Updated with a
+warning**).
+
+Unreachable reads **Unreachable, retrying** except when the provider confirms absence (R-08DR0). Then name the missing
+sandbox or container and point to deleting the host in **Hosts**. While Connecting, include the same cause and advice on
+an otherwise applicable problem row. Keep the other warning, **Details** and the priority of live progress. Connecting
+alone still gets no row (R-9Z36J).
 
 A protocol skew whose required Update is on offer is an Update row (R-X9NQB) even if **Credentials not delivered** or
 any of these setup, Update or uninstall conditions is also present. Those stay visible in Hosts details, and each setup,
@@ -783,6 +789,7 @@ own trouble shows. An ordinary SSH host can also stay connected while its sessio
 need.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::missing_evidence_changes_problem_words_without_adding_rows,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::each_problem_has_its_words_and_healthy_hosts_have_none,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::environment_phases_have_their_rows_and_routine_ones_none,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::an_ssh_hosts_undelivered_credentials_are_a_problem_row,

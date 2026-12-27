@@ -528,7 +528,7 @@ impl<'a> HostLookup<'a> {
     }
 }
 
-/// Why a session's status is only last-known, as its row names it: the old `session_unavailable_cause`, word for word.
+/// Why a session's status is only last-known. The row, its compact clock and the card take the same cause.
 ///
 /// A connected host still has stale rows for a moment while the helm's listing catches up (`Refreshing session`), and a
 /// host refused at the handshake for running a newer protocol needs a newer helm, not an update, so it reads
@@ -542,6 +542,9 @@ pub(crate) fn cause(lookup: HostLookup<'_>) -> &'static str {
         HostLookup::Absent => return "Host removed",
         HostLookup::Known(host) => host,
     };
+    if let Some(ui) = crate::hosts::identity::phase::missing_environment(host) {
+        return ui.missing_cause();
+    }
     match &host.state {
         HostStateView::Connecting {
             stage: ConnectionStage::WaitingForSignIn,

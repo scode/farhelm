@@ -1079,6 +1079,59 @@ fn a_slow_delete_yields_to_host_deletion_in_either_order(cx: &mut TestAppContext
     }
 }
 
+/// A provider can confirm a container is gone before its retained sessions
+/// disappear. Neither the slow Delete line nor a count of sessions that
+/// stayed there should survive that push, even if the reply arrives later.
+/// The separate warning about a checkout still needs attention.
+#[gpui::test]
+fn confirmed_absence_retires_delete_progress_in_either_order(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Container, connected());
+    let mut retry = environment_host(
+        Provider::Container,
+        crate::hosts::tests::connecting(2, None),
+    );
+    let notice = "Farhelm left this session's checkout in place.";
+    for before in [false, true] {
+        for slow in [false, true] {
+            let (mut fake, cx) = open(cx, &[(session("a"), 0), (session("b"), 0)], false, &host);
+            let id = start_delete(&mut fake, cx);
+            retry.environment.as_mut().unwrap().confirmed_missing = before;
+            push_host(&mut fake, &retry, cx);
+            if slow {
+                fake.reply(id, 504, Some(json!(SLOW_DELETE)));
+            } else {
+                fake.reply(
+                    id,
+                    200,
+                    Some(json!({"environment_remaining": 1, "notice": notice, "notice_id": 89})),
+                );
+            }
+            test_support::settle(cx);
+            if !before {
+                if slow {
+                    assert_eq!(
+                        label_of(cx, "session-outcome-a").as_deref(),
+                        Some(SLOW_DELETE)
+                    );
+                } else {
+                    assert!(label_of(cx, KEPT_ID).is_some());
+                }
+                retry.environment.as_mut().unwrap().confirmed_missing = true;
+                push_host(&mut fake, &retry, cx);
+            }
+            assert_eq!(
+                cx.update(|_, cx| super::outcome::current_line("a", cx)),
+                None
+            );
+            assert_eq!(label_of(cx, KEPT_ID), None);
+            if !slow {
+                assert_eq!(band_notices(cx), [notice]);
+                dismiss_saved_notice(&mut fake, cx, 89);
+            }
+        }
+    }
+}
+
 /// Reconnecting can bring back the same session. The old window's deadline notice must stay gone.
 #[gpui::test]
 fn a_reset_forgets_a_slow_delete(cx: &mut TestAppContext) {

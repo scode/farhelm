@@ -192,6 +192,9 @@ pub(super) fn publish_environment(
     notice_id: Option<i64>,
     cx: &mut App,
 ) {
+    // A push may have retired the environment before the reply arrived.
+    // Discard only the count. The checkout notice is independent of it.
+    let kept = kept.filter(|_| !environment_gone(host, cx));
     cx.update_default_global::<Band, _>(|band, cx| {
         band.0
             .current(cx)
@@ -199,7 +202,14 @@ pub(super) fn publish_environment(
     });
 }
 
-/// Retire a "stays" count whose host a successful hosts read no longer lists, or lists being deleted, keeping every
+/// Use the same host evidence whether the push or the Delete reply comes first.
+fn environment_gone(host: i64, cx: &App) -> bool {
+    session::current_store(cx).is_some_and(|store| {
+        super::environment::deleting_or_gone(store.read(cx).collections(), host)
+    })
+}
+
+/// Retire a "stays" count once the environment is gone or being deleted, keeping every
 /// notice; a pending or failed read proves nothing. The old `kept_band_after_hosts_read`. The session list calls it
 /// whenever its store changes; it changes the band only when there is a count to retire, so the band's observers hear
 /// nothing otherwise.
@@ -207,10 +217,7 @@ pub(super) fn follow_hosts(cx: &mut App) {
     let Some(host) = shown(cx).kept.map(|kept| kept.host) else {
         return;
     };
-    let gone = session::current_store(cx).is_some_and(|store| {
-        super::environment::deleting_or_gone(store.read(cx).collections(), host)
-    });
-    if gone {
+    if environment_gone(host, cx) {
         cx.update_default_global::<Band, _>(|band, cx| band.0.current(cx).kept = None);
     }
 }

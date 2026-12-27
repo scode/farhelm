@@ -984,6 +984,7 @@ fn the_checkout_mark_explains_an_environments_checkout(cx: &mut TestAppContext) 
         },
         tunnels: None,
         setup_unfinished: false,
+        confirmed_missing: false,
         running_state: farhelm_proto::EnvironmentRunningState::Running,
         size: None,
     });

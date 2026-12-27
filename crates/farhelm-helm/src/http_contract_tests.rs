@@ -398,6 +398,7 @@ fn environment_view(
         place_name: None,
         tunnels: None,
         setup_unfinished: false,
+        confirmed_missing: false,
         running_state,
         target: farhelm_proto::LaunchTarget::Environment {
             recipe: "rust-dev".into(),

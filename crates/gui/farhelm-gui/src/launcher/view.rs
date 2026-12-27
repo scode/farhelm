@@ -2664,7 +2664,7 @@ struct TargetWords {
     harness: Option<&'static str>,
     custom_agent: Option<HostText>,
     /// The host's name (see [`Launcher::target`]).
-    host: HostText,
+    host: HostLabel,
     folder: HostText,
 }
 
@@ -2680,7 +2680,7 @@ impl TargetWords {
         } else if let Some(harness) = self.harness {
             sentence = sentence.text(format!("{harness} · "));
         }
-        sentence.host(&self.host).text(" · ").host(&self.folder)
+        self.host.append_to(sentence).text(" · ").host(&self.folder)
     }
 }
 
@@ -2742,8 +2742,8 @@ impl Launcher {
                     let name = row_host_name(row, Some(collections))
                         .unwrap_or_else(|| HostText::from_host(""));
                     match chosen {
-                        Some(host) => with_phase(name, host),
-                        None => name,
+                        Some(host) => HostLabel::with_phase(name, host),
+                        None => name.into(),
                     }
                 })
             }
@@ -2758,12 +2758,12 @@ impl Launcher {
                 .cloned()
                 .collect();
             let label = crate::environment_ui::launch_target_label(target, &hosts);
-            HostText::from_host(format!("new {}", label.raw()))
+            HostLabel::from(HostText::from_host(format!("new {}", label.raw())))
         });
         let host = environment
             .or(source)
             .or(registered)
-            .unwrap_or_else(|| HostText::from_host("Unavailable host"));
+            .unwrap_or_else(|| HostText::from_host("Unavailable host").into());
         TargetWords {
             command: self.draft.tab == Tab::Command,
             harness: harness.map(harness_label),
@@ -4176,22 +4176,61 @@ fn refusal_alert(
         .into_any_element()
 }
 
-/// A registered host's name in the launcher (the footer, the host picker's button and list): its display name
-/// [`with_phase`] (old `HostOption::label`).
-pub(super) fn host_name_with_phase(host: &HostView) -> HostText {
-    with_phase(display_name(host), host)
+/// Keep the phase outside the name's direction isolate everywhere the launcher repeats the label.
+/// A recent setup can also name a new environment, which has no connection phase yet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HostLabel {
+    name: HostText,
+    phase: Option<&'static str>,
 }
 
-/// `name`, with `host`'s phase in parentheses while it is not connected. Apart from [`host_name_with_phase`] because
-/// Restart with takes the name from its session. The phase is the app's own words; carried in host text, escaping them
-/// changes nothing.
-fn with_phase(name: HostText, host: &HostView) -> HostText {
-    if matches!(host.state, HostStateView::Connected { .. }) {
-        name
-    } else {
-        HostText::from_host(format!("{} ({})", name.raw(), phase::words(&host.state)))
+impl From<HostText> for HostLabel {
+    fn from(name: HostText) -> Self {
+        Self { name, phase: None }
     }
 }
+
+impl HostLabel {
+    /// Restart with gets the name from its session even when the registry supplies the phase.
+    fn with_phase(name: HostText, host: &HostView) -> Self {
+        Self {
+            name,
+            phase: (!matches!(host.state, HostStateView::Connected { .. }))
+                .then(|| phase::host_words(host)),
+        }
+    }
+
+    /// Search the unescaped spelling, including matches that span the name and the phase.
+    /// The combined key never reaches a display or accessible name.
+    pub(super) fn matches_query(&self, lower: &str) -> bool {
+        let name = self.name.raw();
+        match self.phase {
+            Some(phase) => format!("{name} ({phase})")
+                .to_ascii_lowercase()
+                .contains(lower),
+            None => name.to_ascii_lowercase().contains(lower),
+        }
+    }
+
+    /// Only the name is host text. The app supplies the parentheses and their contents.
+    pub(super) fn append_to(&self, sentence: HostSentence) -> HostSentence {
+        self.append_phase(sentence.host(&self.name))
+    }
+
+    /// The compact recent row uses the terminal face for the name but shares the same suffix.
+    fn append_phase(&self, sentence: HostSentence) -> HostSentence {
+        match self.phase {
+            Some(phase) => sentence.text(format!(" ({phase})")),
+            None => sentence,
+        }
+    }
+}
+
+/// The registered host's display name, with its phase while disconnected.
+pub(super) fn host_name_with_phase(host: &HostView) -> HostLabel {
+    HostLabel::with_phase(display_name(host), host)
+}
+
 impl Launcher {
     /// A visible press or ready quick-launch shortcut authorizes waking its existing destination. The draft's other
     /// refusal checks still run first so a missing argument or invalid destination cannot start the host.

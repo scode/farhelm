@@ -166,12 +166,16 @@ pub(crate) fn not_found(sandbox: &str) -> EnvironmentStatus {
     EnvironmentStatus::NotFound(removal_remedy(sandbox))
 }
 
-/// What to do with a host whose sandbox is gone, however that was learned.
+/// The last failed attempt can outlive the evidence while a new dial
+/// is pending. Tie its advice to the current status in Hosts (R-08DR0).
 fn removal_remedy(sandbox: &str) -> String {
-    format!("{}. {DELETE_HOST}.", gone(sandbox))
+    format!(
+        "Tensorlake reported that sandbox {sandbox} no longer exists (terminated or deleted outside Farhelm). \
+         Delete this host only if Hosts still says the sandbox no longer exists."
+    )
 }
 
-/// The two halves of [`removal_remedy`], shared with a setup that fails on it.
+/// Setup reports a missing sandbox separately from the next step.
 fn gone(sandbox: &str) -> String {
     format!(
         "Tensorlake no longer has sandbox {sandbox} (it was terminated or deleted outside Farhelm)"

@@ -2575,6 +2575,12 @@ retired: R-976QA
   unknown local tailnet identifiable. **Forget this host** drops Farhelm's records of the host, containers and recipe
   images without cleaning up the machine. Source: plan `tailscale-short-name-scoping`.
 
+- 2026-12-26 (R-08DR0, R-JPHQX, R-ER9V6) The maintainer adopted recommendation 3 in
+  `product-council/decisions/2026-12-26-host-settings-keep-edits-review.md`. Reconnecting cannot recover work stored
+  only in a deleted sandbox or container. Once the provider confirms it's gone, the session card and Hosts lead with
+  deleting the host. Delete still asks for confirmation. A failed check, uncertain account access or a pending create
+  leaves the ordinary retry advice in place.
+
 ## Host setup and provisioning
 
 - 2026-12-26 (R-DS5H8, R-Q8HQG): The maintainer adopted Q4 of

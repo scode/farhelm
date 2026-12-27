@@ -60,7 +60,7 @@ const RING_INSET: f32 = 1.;
 const ICON_BOX: f32 = 40.;
 
 /// `sentence`, the host's identity as [`super::identity`] starts it, with ": " and the avatar's state added, in the old
-/// rail's order: the phase's words, and after them the sign-in the host waits for ([`phase_and_sign_in`]); then the
+/// rail's order: the phase, any sign-in ([`phase_and_sign_in`]) and the cause for a missing machine, then the
 /// work going on, or else "update available" when the badge shows; "credentials not delivered" for any host whose
 /// Farhelm-managed credentials were not delivered, an ordinary SSH host's own or an environment's
 /// ([`HostView::credential_warning`]), and "tunnels failed" (with "retrying" during backoff) for a connected host's
@@ -77,6 +77,10 @@ pub(super) fn state_words(
     last_read: bool,
 ) -> HostSentence {
     let mut words = format!(": {}", phase_and_sign_in(host, status));
+    if let Some(ui) = phase::missing_environment(host) {
+        words.push_str("; ");
+        words.push_str(&ui.missing_cause().to_lowercase());
+    }
     match (&status.live, status.update) {
         // One sentence: the verb is capitalized where it stands alone (the attention list's working rows), not here.
         (Some(live), _) => {
@@ -116,7 +120,7 @@ pub(super) fn state_words(
 /// connection state (R-CF9KE), so the sign-in words replace the phase's only where the connection itself is what waits
 /// for the sign-in and the phase's own words already say so.
 fn phase_and_sign_in(host: &HostView, status: &HostStatus) -> String {
-    let phase = phase::words(&host.state);
+    let phase = phase::host_words(host);
     match status.sign_in {
         None => phase.to_owned(),
         Some(sign_in)

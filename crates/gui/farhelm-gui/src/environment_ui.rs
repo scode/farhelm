@@ -950,6 +950,39 @@ impl ProviderUi {
         }
     }
 
+    /// The stale row and the card heading name what the provider confirmed missing (R-08DR0).
+    pub(crate) fn missing_cause(self) -> &'static str {
+        match self.0 {
+            ProviderKind::Tensorlake => "Sandbox no longer exists",
+            ProviderKind::Podman => "Container no longer exists",
+        }
+    }
+
+    /// Stop and Stop and suspend have the same obstacle, including on a standalone host.
+    pub(crate) fn missing_stop_help(self) -> &'static str {
+        match self.0 {
+            ProviderKind::Tensorlake => "This sandbox no longer exists",
+            ProviderKind::Podman => "This container no longer exists",
+        }
+    }
+
+    /// Point to the host's own confirmed Delete. A session's Delete can have a different scope.
+    pub(crate) fn missing_advice(self) -> String {
+        format!(
+            "In Hosts, open this host’s menu and choose {}.",
+            self.host_delete_label()
+        )
+    }
+
+    /// The Hosts row already names the destination. Only the session card needs directions to Hosts.
+    pub(crate) fn missing_message(self) -> String {
+        format!(
+            "{}. Open this host’s menu and choose {}.",
+            self.missing_cause(),
+            self.host_delete_label()
+        )
+    }
+
     /// The bell names what Delete targeted. Only the detail can say
     /// whether a sandbox might actually be gone despite the error.
     pub(crate) fn delete_failure_title(self) -> &'static str {

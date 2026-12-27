@@ -310,7 +310,8 @@ pub(super) fn classify<'a>(
 /// forwards failed, and last the unacknowledged run warnings, every part that applies
 /// joined by "; ". Connecting, a connected host (also one on a newer build, which is usable), a skew whose required
 /// Update is on offer (an update row says it), and an environment suspended, changing or being deleted without a
-/// failure are not problems in themselves.
+/// failure are not problems in themselves. Confirmed absence replaces retry advice on
+/// an existing problem row without changing its priority or dismissal behavior.
 fn problem(host: &HostView, status: &HostStatus) -> Option<(String, Option<CueReason>)> {
     let (phase, reason) = phase_problem(host, status);
     // Delivery and forwarding fail independently of the phase, so they are added to its words rather than replacing
@@ -320,13 +321,34 @@ fn problem(host: &HostView, status: &HostStatus) -> Option<(String, Option<CueRe
         .as_deref()
         .map(|_| "Credentials not delivered");
     let tunnels = phase::tunnel_warning(host).map(|_| "Tunnels failed");
-    let words: Vec<&str> = phase
+    let mut warnings = credentials
         .into_iter()
-        .chain(credentials)
         .chain(tunnels)
         .chain(status.warnings.words())
-        .collect();
-    (!words.is_empty()).then(|| (words.join("; "), reason))
+        .peekable();
+    // Decide membership first. While Connecting, only an independent warning gives
+    // us a row to explain the missing machine on (R-JPHQX, R-9Z36J).
+    if phase.is_none() && warnings.peek().is_none() {
+        return None;
+    }
+    // The row joins warnings into one line. Keep the remedy in the same phrase as its cause.
+    let missing = phase::missing_environment(host).map(|ui| {
+        format!(
+            "{} — choose {} from this host’s menu in Hosts",
+            ui.missing_cause(),
+            ui.host_delete_label()
+        )
+    });
+    let mut words = Vec::new();
+    if let Some(first) = missing.as_deref().or(phase) {
+        words.push(first);
+    }
+    // Borrow each static warning for the same short lifetime as the
+    // provider advice. Extending by the iterator requires a static item.
+    for warning in warnings {
+        words.push(warning);
+    }
+    Some((words.join("; "), reason))
 }
 
 /// Keep the underlying reason available when another state temporarily covers its usual row.
@@ -1090,6 +1112,13 @@ fn identity_line(row: &Row, current: Option<&HostText>, palette: &Palette) -> An
         Some(step) => state
             .child(div().flex_none().child(format!("{} · ", row.words)))
             .child(host_text::element(step).min_w_0().truncate()),
+        // The remedy has to fit alongside Details, including in the narrow sidebar.
+        None if row.kind == Kind::Problem && phase::missing_environment(&row.host).is_some() => {
+            div()
+                .min_w_0()
+                .text_color(theme::color(state_ink))
+                .child(words.to_owned())
+        }
         None => state.child(div().min_w_0().truncate().child(words.to_owned())),
     };
     let delete_failure = row.delete_failure.as_ref().map(|reason| {

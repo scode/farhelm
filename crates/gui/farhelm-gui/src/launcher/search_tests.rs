@@ -869,6 +869,34 @@ fn name_and_host_labels_offer_only_their_own_rows() {
     assert_eq!(draft.search("host:build").default, 1);
 }
 
+/// A right-to-left name must not reorder the missing sandbox's phase. Search still matches the raw name
+/// across the phase boundary, while the accessible name spells out hidden characters.
+#[test]
+fn a_missing_sandbox_keeps_its_phase_outside_the_host_name() {
+    let mut draft = Draft::agent(None);
+    let mut sandbox = crate::hosts::tests::made_from(4, "שרת\u{200F}", "web", false);
+    sandbox.state = farhelm_proto::ui_channel::HostStateView::Unreachable {
+        cause: "transport-failure".into(),
+        last_error: "missing sandbox".into(),
+    };
+    let environment = sandbox.environment.as_mut().unwrap();
+    environment.running_state = farhelm_proto::EnvironmentRunningState::NotRunning;
+    environment.confirmed_missing = true;
+    draft.hosts = vec![sandbox];
+
+    let rows = draft.rows("host:שרת\u{200F} (unreachable)");
+    assert_eq!(rows.len(), 1);
+    let words = rows[0].words("host", &Default::default());
+    assert_eq!(
+        words.accessible_name().as_ref(),
+        "Host: שרת<U+200F> (Unreachable)"
+    );
+    assert!(crate::host_text::tests::paints_isolated(
+        &words.drawn_text(),
+        "שרת<U+200F>"
+    ));
+}
+
 /// Session-owned hosts (a container or sandbox made for one session) are never offered. Why: a new session cannot be
 /// placed on another session's own environment (the host list shows one only while it is already the chosen host).
 #[test]
@@ -1266,8 +1294,8 @@ fn a_path_offers_use_this_path() {
 // ---- The launch history: saved folders, recent setups and past models ----------------------------------------------
 
 /// The chosen host as the history rows name it.
-fn placement() -> HostText {
-    HostText::from_host("Local (this machine)")
+fn placement() -> super::view::HostLabel {
+    HostText::from_host("Local (this machine)").into()
 }
 
 /// A launch of `harness` with `model` (else its default) in the folder `cwd`, every other choice left to its default.
@@ -1635,7 +1663,7 @@ fn an_environment_setup_names_its_own_placement() {
         vec![
             Row::Recent {
                 entry: Box::new(sandbox),
-                placement: HostText::from_host("web sandbox"),
+                placement: HostText::from_host("web sandbox").into(),
             },
             recent(plain),
         ]

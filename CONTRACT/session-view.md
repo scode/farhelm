@@ -36,8 +36,10 @@ filters in the session-list part, and the terminal's own behavior in the termina
 - R-S63QS: When a session's host is unreachable, the top bar and row menu disable single-session **Stop** and **Stop and
   suspend** wherever offered. They explain that the host is offline unless a more specific environment state or an
   unresolved host lookup explains why. Other lifecycle actions and plain bulk Stop keep R-5Z5D9's rules.
-- R-08DR0: A session on an unreachable host shows one calm card with cause, remedy and diagnostics; its title, directory
-  and last-known status stay available.
+- R-08DR0: A session on an unreachable host shows one calm card with cause, remedy and diagnostics. Its title, directory
+  and last-known status stay available. When the provider confirms a sandbox or container is gone during ordinary
+  connection attempts or probes, the card and even the folded Hosts row lead with deleting that host, without a spinner
+  or reconnect promise. Keep confirmation and the existing priority of other remedies (detail).
 - R-WHJ9X: An already-open terminal keeps its last screen and tabs dimmed and inert under the unreachable card; a
   session opened while unreachable has no terminal.
 - R-58N4A: When the host returns, the open session's retained terminals retry promptly and automatically, and a session
@@ -239,11 +241,22 @@ enforced_by: test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::
 
 ### R-08DR0: The unreachable-host card
 
-A session on an unreachable host shows one calm accent card naming the cause, with the helm's remedy and smaller
+A session on an unreachable host shows one calm accent card naming the cause, with the applicable remedy and smaller
 diagnostics beneath it. Its metadata (title, directory, last-known status) remains available, with the last-known status
 and age in exactly one band.
 
+As soon as the provider confirms the sandbox or container is gone on the ordinary connection ladder, name what's missing
+and lead with how to delete that host in **Hosts**. Show this on the session card and on the Hosts row even when folded.
+This applies during Connecting too. Show no spinner, make no promise of reconnection and never say the session still
+runs. Delete still asks for confirmation.
+
+Clear that advice when the evidence changes. An outage, uncertain account access or a pending create cannot establish
+absence. Keep the ordinary retries and, in those uncertain cases, the ordinary retry wording and any applicable setup or
+access remedy. Identity, ownership, sign-in, setup work and lifecycle states keep their existing precedence.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::the_card_follows_missing_evidence_within_a_connection_phase,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_missing_machine_points_to_confirmed_deletion_with_details_closed,
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::the_cards_words_name_the_cause_the_remedy_and_the_evidence,
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::the_card_words_the_remaining_host_states,
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::the_band_keeps_the_last_known_status_and_age_of_a_stale_session_only,
