@@ -58,7 +58,8 @@ keyboard-focus part; the session list's own rows and filters are in the session-
   With Open-Source Notices active, Escape on Mac and Linux and Cmd+W on Mac close only that window. The main window's
   tabs and sessions stay open.
 - R-6SWP4: On Linux, which has no menu bar, the in-window `?` menu offers Open-Source Notices, opening the same window;
-  `farhelm-desktop --licenses` prints the same text.
+  `farhelm-desktop --licenses` prints the same text. If the reader closes the pipe, `farhelm-desktop --licenses` exits
+  successfully without a diagnostic. Other output errors are reported and fail the command.
 
 **Appearance**
 
@@ -395,12 +396,16 @@ test:crates/farhelm-desktop/src/lib.rs::licenses_carry_the_agent_marks_notices
 ### R-6SWP4: Open-Source Notices on Linux
 
 The `?` menu's Open-Source Notices item dispatches the same action as the Mac app menu's item, so it opens R-NHE74's
-window. `farhelm-desktop --licenses` stays a second way to read the notices: it prints the text that window shows.
+window. `farhelm-desktop --licenses` stays a second way to read the notices: it prints the text that window shows. If
+the reader closes the pipe, `farhelm-desktop --licenses` exits successfully without a diagnostic. Other output errors
+are reported and fail the command.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/help_menu/tests.rs::open_source_notices_dispatches_the_app_menus_action_on_linux,
 test:crates/gui/farhelm-gui/src/help_menu/tests.rs::the_items_keep_specs_order_with_the_update_check_and_the_linux_notices_last,
-review
+test:crates/farhelm-desktop/src/main.rs::prints_the_complete_notices,
+test:crates/farhelm-desktop/src/main.rs::a_closed_pipe_ends_output_successfully,
+test:crates/farhelm-desktop/src/main.rs::other_output_errors_keep_the_cause, review
 
 ### R-0TGP5: The appearance choice
 
