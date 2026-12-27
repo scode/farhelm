@@ -180,10 +180,14 @@
 //!   session list as an authoritative unknown. An older later launch, or the
 //!   row's own, is not adopted in its place: a start that could read the newer
 //!   one would end it as superseded with whatever the user did in it since.
-//!   A row whose move cannot be stored is treated the same, and so is every
-//!   row when the launch directory cannot be listed in full (R-6EKEX).
+//!   A row whose move cannot be stored is treated the same.
 //!
-//! A re-adoption retry never does this. It looks only at the socket its handle
+//! An incomplete launch listing leaves that same uncertainty, except
+//! where the old agent still runs (R-6EKEX). Directory recovery retries
+//! those undecided rows in one scan and finds missed tabs, without
+//! repeating startup cleanup.
+//!
+//! A single-host retry never moves a row. It looks only at the socket its handle
 //! names, and a host there that is tagged for a later launch stays unavailable
 //! until the next start (R-S1W5K).
 //!
@@ -778,7 +782,7 @@ pub(super) async fn attribute_host_rows(
                     .is_some_and(|state| state.unreadable())
                 {
                     stand_for_later_launch(row);
-                    recovery.insert(row.id.clone(), super::LaunchRecovery::Unreadable);
+                    recovery.insert(row.id.clone(), previous[&row.id]);
                 }
             }
             Some(_) | None => pending.push(row),
@@ -838,6 +842,24 @@ pub(super) async fn attribute_host_rows(
         Err(why) => Scan::Failed(why),
     };
     for row in &mut pending {
+        if later.recorded.of(&row.id).is_none() {
+            let host = match live_without_records(&mut scan, &options, row).await {
+                Some(host) => RowHost::Adopted(host),
+                None => {
+                    stand_for_later_launch(row);
+                    recovery.insert(row.id.clone(), super::LaunchRecovery::FolderUnreadable);
+                    RowHost::Unavailable(HostTerminal::unavailable(
+                        &hosts_dir,
+                        Unavailability::Unidentified(
+                            "the launch records could not be listed".into(),
+                        ),
+                        None,
+                    ))
+                }
+            };
+            found.insert(row.id.clone(), host);
+            continue;
+        }
         let host = bring_up_to_date(
             state_dir, &hosts_dir, &mut scan, &gone, &options, later, row,
         )
@@ -990,6 +1012,11 @@ pub(super) async fn attribute_host_rows(
 pub(super) struct RecordedLaunches(Option<HashMap<String, Vec<i64>>>);
 
 impl RecordedLaunches {
+    /// A partial listing cannot exclude a newer launch.
+    pub(super) fn complete(&self) -> bool {
+        self.0.is_some()
+    }
+
     /// Read `state_dir`'s launch directory. A missing directory records no
     /// launch, which is an answer and not a failure.
     pub(super) async fn read(state_dir: &Path) -> Self {
@@ -1074,6 +1101,48 @@ enum Scan<'a> {
     Done(&'a mut HostRegistry),
     /// Why it could not run.
     Failed(&'a str),
+}
+
+/// Without the launch directory an exit may belong to a stale backup.
+/// Accept only positive evidence of life, both in the scan and after
+/// adoption. Even that does not suffice if a newer host answered.
+async fn live_without_records(
+    scan: &mut Scan<'_>,
+    options: &HostTerminalOptions,
+    row: &StoredSession,
+) -> Option<HostTerminal> {
+    let Scan::Done(registry) = scan else {
+        return None;
+    };
+    if matches!(row.outcome, LastOutcome::Error { .. })
+        || registry.live().iter().any(|h| {
+            h.tag.session_id == row.id
+                && matches!(h.tag.role, HostRole::Agent{generation} if generation>row.generation)
+        })
+    {
+        return None;
+    }
+    let name = registry
+        .agent(&row.id, row.generation)
+        .ok()?
+        .map(|h| h.name.clone())
+        .or_else(|| earlier_at_address(registry, row))?;
+    let host = registry.take(&name)?;
+    if host.info.child_exit.is_some() {
+        return None;
+    }
+    let host = HostTerminal::adopt_found(host, Adoption::Recovered, options.clone())
+        .await
+        .ok()?;
+    if matches!(
+        host.probe(),
+        Ok(crate::terminal_process::TerminalProbe::Running(_))
+    ) {
+        Some(host)
+    } else {
+        host.abort();
+        None
+    }
 }
 
 /// Look past `row`, a terminal agent's, for a later launch of its session
@@ -1725,11 +1794,13 @@ const READOPT_FIRST: Duration = Duration::from_secs(1);
 /// The longest wait between two retries of one unavailable host.
 const READOPT_MAX: Duration = Duration::from_secs(60);
 
-/// The terminal whose retries share one backoff, even across healthy runs.
+/// A single backoff covers the entire launch directory. Each terminal
+/// has a separate retry history, even across healthy runs.
 /// An agent's new generation starts its own count; a tab belongs to the
 /// session across those generations, and keeps its count until it closes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum ReadoptKey {
+    LaunchDir,
     Agent { id: String, generation: i64 },
     Tab { id: String, tab_id: String },
 }
@@ -1751,6 +1822,16 @@ struct Retry {
 }
 
 impl ReadoptSchedule {
+    /// Advance only the directory deadline, so tests can exercise retries
+    /// without sleeping or changing the clocks used by real host processes.
+    #[cfg(test)]
+    pub(super) fn make_directory_due(&mut self) {
+        self.due
+            .get_mut(&ReadoptKey::LaunchDir)
+            .expect("scheduled directory retry")
+            .due = tokio::time::Instant::now();
+    }
+
     /// How many retries of `id`'s host for `generation` were made,
     /// or attempted while the session was busy: for tests of the backoff.
     #[cfg(test)]
@@ -1885,7 +1966,7 @@ impl Supervisor {
             if let Some(host) = &entry.terminal
                 && host.liveness().may_readopt()
             {
-                unavailable.push((agent, host.clone()));
+                unavailable.push((agent, Some(host.clone())));
             }
             for tab in super::host_tabs::host_tabs_of(&entry.session.host_tabs) {
                 let key = ReadoptKey::Tab {
@@ -1894,9 +1975,17 @@ impl Supervisor {
                 };
                 current.insert(key.clone());
                 if !tab.awaiting_cleanup() && tab.host.liveness().may_readopt() {
-                    unavailable.push((key, tab.host));
+                    unavailable.push((key, Some(tab.host)));
                 }
             }
+        }
+        if self.owns_state_dir()
+            && sessions
+                .values()
+                .any(|entry| entry.needs_launch_directory())
+        {
+            current.insert(ReadoptKey::LaunchDir);
+            unavailable.push((ReadoptKey::LaunchDir, None));
         }
         // A Restart temporarily takes its entry off the map, but its tab
         // cell remains the session's. Keep those retry counts while it is
@@ -1934,11 +2023,11 @@ impl Supervisor {
             });
             if !retry.active {
                 let delay = if matches!(
-                    old.liveness(),
-                    Liveness::Unavailable {
+                    old.as_ref().map(|host| host.liveness()),
+                    Some(Liveness::Unavailable {
                         reason: Unavailability::Unstable,
                         ..
-                    }
+                    })
                 ) {
                     readopt_delay(retry.attempts).max(RECONNECT_WINDOW)
                 } else {
@@ -1956,10 +2045,15 @@ impl Supervisor {
             // runtime fails before the next pass sees it healthy. In
             // particular, each new unstable runtime must wait its window.
             let recovered = match key {
+                ReadoptKey::LaunchDir => self.recover_launch_directory().await,
                 ReadoptKey::Agent { id, generation } => {
-                    self.readopt_one(&id, generation, &old).await
+                    self.readopt_one(&id, generation, &old.expect("agent handle"))
+                        .await
                 }
-                ReadoptKey::Tab { id, tab_id } => self.readopt_tab_one(&id, &tab_id, &old).await,
+                ReadoptKey::Tab { id, tab_id } => {
+                    self.readopt_tab_one(&id, &tab_id, &old.expect("tab handle"))
+                        .await
+                }
             };
             if recovered {
                 retry.active = false;

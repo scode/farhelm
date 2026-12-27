@@ -377,7 +377,8 @@ identifies the sessions without quoting the user's input. Cancelling keeps the a
 With nothing at risk, or once the user confirms, quit promptly. Interrupting in-flight work is intentional. Never add a
 grace period for uploads or requests.
 
-enforced_by: test:crates/gui/farhelm-gui/src/desktop/tests.rs::unfinished_input_guards_each_user_exit
+enforced_by: test:crates/gui/farhelm-gui/src/desktop/tests.rs::unfinished_input_guards_each_user_exit,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/undelivered.rs::recovery_protects_messages_while_the_last_status_is_unreliable
 
 ### R-W5BYY: Quit interrupts transfers
 

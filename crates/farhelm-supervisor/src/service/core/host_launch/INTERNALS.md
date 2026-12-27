@@ -375,9 +375,8 @@ only then, the host of the newest earlier generation that has an agent launch re
 when the scan read it at the record's socket. A record whose host the scan found gone is passed over for the next older
 one (a dead host has nothing to keep or supersede). Any other record whose host was not read there leaves the row with
 no terminal, and the next start tries again, so an older host with older history is never taken while the newer one is
-merely unreadable. A launch directory that cannot be listed in full leaves every session's later launches unknown, which
-R-6EKEX covers. The taken host's socket is recorded in `terminal_address` (the row lists the previous run's exit), so
-the next Restart seeds from it and ends it.
+merely unreadable. R-6EKEX covers a launch directory that cannot be listed in full. The taken host's socket is recorded
+in `terminal_address` (the row lists the previous run's exit), so the next Restart seeds from it and ends it.
 
 Only a restored older database leaves a row with later launches (a terminal agent's: R-PJ6RK). For an `agent_host` row,
 reload reads their records newest first. A gone host is passed over; a host whose tag names its launch moves the row to
@@ -440,6 +439,7 @@ itself, and one a crash left running is ended by the session's next Restart, whi
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/host_handover.rs::an_earlier_agent_host_is_superseded_only_by_a_confirmed_later_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_superseded_host_ends_even_when_launch_records_cannot_be_listed,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_interrupted_before_the_old_host_ended_converges_at_the_next_start,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::the_superseded_rule_leaves_an_earlier_host_it_cannot_read_alone
 

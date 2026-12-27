@@ -4931,8 +4931,8 @@ pub enum ControlMsg {
     /// Acknowledges `StopSession`: sent only once the kill sweep has
     /// actually run to completion (or been confirmed unnecessary — an
     /// ended program or no terminal, the restart-gap case), never merely
-    /// because the request was accepted. A notice reports tab cleanup that
-    /// failed after the agent stopped, without hiding the successful Stop.
+    /// because the request was accepted. A notice reports tabs that could not
+    /// be closed or checked after the agent stopped.
     SessionStopped {
         req_id: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]

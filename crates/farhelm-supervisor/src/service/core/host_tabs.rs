@@ -1867,6 +1867,8 @@ impl Supervisor {
 /// What [`adopt_tab_hosts`] works with: `HostDiscovery`'s settings, and the
 /// tab runtimes this supervisor already holds.
 pub(super) struct TabDiscovery {
+    /// Sockets driven outside the set of sessions whose tabs we are loading.
+    pub(super) skip: HashSet<OsString>,
     /// Whether this supervisor holds the state directory's lock; without it
     /// nothing is scanned or settled, as for agent hosts.
     pub(super) owns_state_dir: bool,
@@ -1926,14 +1928,17 @@ struct Pending {
 ///   placeholder. Close and Delete settle its record afresh, so a repaired
 ///   record works at once. Both refuse while it can't be read (R-M9NRD).
 ///
-/// Never fails. Every record whose socket the scan found nothing at is
+/// A false second result means the listing was incomplete. Keep held tabs
+/// and retry the listing before treating any other tab as absent.
+/// Every record whose socket the scan found nothing at is
 /// settled, all at once ([`settle_tab`] says what that costs).
 pub(super) async fn adopt_tab_hosts(
     state_dir: &Path,
     discovery: TabDiscovery,
     sessions: &HashSet<String>,
-) -> HashMap<String, Vec<HostTab>> {
+) -> (HashMap<String, Vec<HostTab>>, bool) {
     let TabDiscovery {
+        skip,
         owns_state_dir,
         options,
         held,
@@ -1942,7 +1947,7 @@ pub(super) async fn adopt_tab_hosts(
         faults,
     } = discovery;
     let mut found: HashMap<String, Vec<HostTab>> = HashMap::new();
-    let mut held_names: HashSet<OsString> = HashSet::new();
+    let mut held_names = skip;
     let mut held_ids: HashSet<(String, String)> = HashSet::new();
     for (session_id, tabs) in held {
         for tab in tabs {
@@ -1959,12 +1964,15 @@ pub(super) async fn adopt_tab_hosts(
     }
     let hosts_dir = absolute_hosts_dir(state_dir);
     let mut pending = Vec::new();
+    let Some(records) = tab_records(state_dir, sessions).await else {
+        return (found, false);
+    };
     for TabRecord {
         session_id,
         tab_id,
         read,
         path,
-    } in tab_records(state_dir, sessions).await
+    } in records
     {
         if held_ids.contains(&(session_id.clone(), tab_id.clone())) {
             continue;
@@ -2009,7 +2017,7 @@ pub(super) async fn adopt_tab_hosts(
         found.entry(session_id).or_default().push(tab);
     }
     if pending.is_empty() {
-        return found;
+        return (found, true);
     }
     let earlier_gone = gone.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let scan = ScanOptions {
@@ -2036,7 +2044,7 @@ pub(super) async fn adopt_tab_hosts(
                 );
                 found.entry(record.session_id).or_default().push(tab);
             }
-            return found;
+            return (found, true);
         }
     };
     {
@@ -2118,7 +2126,7 @@ pub(super) async fn adopt_tab_hosts(
                 "a terminal tab's host ended while no supervisor was running"),
         }
     }
-    found
+    (found, true)
 }
 
 /// Startup, re-adoption and Close all require the same exact match.
@@ -2263,17 +2271,17 @@ async fn settle_tab(
 }
 
 /// Every tab record in `state_dir`'s launch directory whose session is in
-/// `sessions`, read. A launch directory that cannot be listed gives none,
-/// logged: the tabs then come back at the next start.
-async fn tab_records(state_dir: &Path, sessions: &HashSet<String>) -> Vec<TabRecord> {
+/// `sessions`, read. Return None even on a partial listing. A missed
+/// record might hide a shell that Stop needs permission to close.
+async fn tab_records(state_dir: &Path, sessions: &HashSet<String>) -> Option<Vec<TabRecord>> {
     let launch_dir = state_dir.join("launch");
     let mut entries = match tokio::fs::read_dir(&launch_dir).await {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
         Err(error) => {
             warn!(dir = %launch_dir.display(), %error,
                 "could not list the launch directory for terminal tab hosts");
-            return Vec::new();
+            return None;
         }
     };
     let mut records = Vec::new();
@@ -2284,7 +2292,7 @@ async fn tab_records(state_dir: &Path, sessions: &HashSet<String>) -> Vec<TabRec
             Err(error) => {
                 warn!(dir = %launch_dir.display(), %error,
                     "listing the launch directory for terminal tab hosts stopped early");
-                break;
+                return None;
             }
         };
         let name = entry.file_name();
@@ -2311,7 +2319,7 @@ async fn tab_records(state_dir: &Path, sessions: &HashSet<String>) -> Vec<TabRec
         });
     }
     records.sort_by(|a, b| (&a.session_id, &a.tab_id).cmp(&(&b.session_id, &b.tab_id)));
-    records
+    Some(records)
 }
 
 /// Every host tab runtime in `sessions`' cells, placeholders included: what

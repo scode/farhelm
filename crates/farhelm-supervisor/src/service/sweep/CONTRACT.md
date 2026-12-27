@@ -142,7 +142,7 @@ behind these promises are in this module's INTERNALS.
 - R-EY962: Stop guards require compatible peers. Protocol 70 gates the tab and ended-agent flags and protocol 104 gates
   `failed_run`.
 - R-R9KTJ: Stop includes dead-but-unreaped tabs, tries the remaining tabs after a close failure, and returns unresolved
-  cleanup in `SessionStopped.notice`, shown by the GUI.
+  cleanup, or that open tabs could not be checked (R-06A3M), in `SessionStopped.notice`, shown by the GUI.
 - R-EJ80N: After a timed-out scope probe, Stop and tab close on a recorded scope, tab close of a startup placeholder
   whose tag was never read, and Delete, refuse until a minute after the latest such probe or until another action's
   check gets an answer; Restart checks again at once; periodic dead-tab reaping warns on each failed attempt.
@@ -663,10 +663,13 @@ enforced_by: review
 
 Beyond R-PHXYW (a tab that cannot be closed does not stop the others, and the reply names it): Stop includes
 dead-but-unreaped tabs, attempts the other tabs after one tab's close fails, and returns the unresolved cleanup in
-`SessionStopped.notice`. The GUI shows that notice through its ordinary per-session action result, or, for a plain Stop
-in the app whose reply had already timed out, in the notices bell (R-PHXYW).
+`SessionStopped.notice`. When a session's tab records could not be listed at startup (R-06A3M), Stop without the no-tabs
+guard closes the tabs it knows and says in the same notice that others could not be checked. The GUI shows that notice
+through its ordinary per-session action result, or, for a plain Stop in the app whose reply had already timed out, in
+the notices bell (R-PHXYW).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::unread_tabs_keep_a_stopped_agent_unknown_until_checked,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::stopping_the_agent_closes_a_host_tab_and_its_daemonized_child, review
 
 ### R-EJ80N: Teardown waits out a timed-out probe

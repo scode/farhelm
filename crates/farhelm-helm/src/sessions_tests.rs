@@ -2448,7 +2448,7 @@ async fn stop_session_forwards_tab_guard_and_cleanup_notice() {
 /// turns out not to close, nobody is waiting for the reply that says so. Without
 /// a notice the tab's program would go on running unseen (R-PHXYW).
 ///
-/// Specified: when Stop's answer names a tab after the 504, the feed gains an
+/// Specified: when Stop reports unchecked tabs after the 504, the feed gains an
 /// unread notice under the session's host that says that Stop finished without
 /// doing all of it, with the session's title and the supervisor's words. It has
 /// a key of its own, so it can't replace a Delete's notice for the session.
@@ -2456,7 +2456,7 @@ async fn stop_session_forwards_tab_guard_and_cleanup_notice() {
 async fn a_late_stop_keeps_its_tab_notice_in_the_feed() {
     use farhelm_proto::notices::{LateAction, LateOutcome, LateProblem, NoticeContent};
 
-    const DETAIL: &str = "The agent stopped, but some terminal tabs could not be closed: t1";
+    const DETAIL: &str = "The session stopped, but Farhelm couldn't read this host's folder of past launches to check for other open terminal tabs. Any unchecked tabs may still be running.";
     let mut late = LateOperation::begin_held(Held::Stop).await;
     let notice = late
         .notice_once_ended(|late| {

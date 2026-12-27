@@ -21,11 +21,11 @@ bulk bar and marks in the session-list part.
   R-A4QZ1, R-M5PQW, verified unreachable leftover agent runs on Delete or Replace, R-9BG71, and accepted same-text
   failed-run re-arming in R-G7ACS and R-2PHC8). Ask separately before each Codex (Farhelm) resume with an active or
   unknown goal (R-D5TWK).
-- R-9BG71: Destructive requests carry the shown state as a precondition (verified no-tabs on Delete/Replace showing no
-  tabs; same failed run on Stop/Delete/Replace for non-ended direct Errors), enforced in bulk and with confirmations
+- R-9BG71: Destructive requests carry the shown state as a precondition (verified no-tabs on Stop/Delete/Replace showing
+  no tabs; same failed run on Stop/Delete/Replace for non-ended direct Errors), enforced in bulk and with confirmations
   skipped, except on a single session's Delete the user confirms again after an override warning (detail).
   Delete/Replace ended-agent and failed-run preconditions cover the displayed run (and unconfirmed launches) without
-  refusing verified unreachable leftover agent runs (warnings, an unanswering main terminal or covered tab, and the the
+  refusing verified unreachable leftover agent runs (warnings, an unanswering main terminal or covered tab, and the
   Restart exception, in detail). Restart protects confirmed work even while Waiting. Recheck the thread, launch and goal
   on every Codex (Farhelm) resume, including bulk Restart (R-D5TWK).
 - R-T55JR: A destructive prompt names the processes that are still running and says which ones the action would stop; a
@@ -144,7 +144,8 @@ the session has more alive than that:
 - a Delete or Replace whose prompt said nothing was alive (or that asked nothing, because the session showed nothing
   alive) is refused if the agent or any terminal tab is running;
 - a Delete or Replace whose prompt warned only about open terminal tabs is refused if the agent is running again;
-- a Stop whose click showed no tabs is refused if any tab is open;
+- a Stop whose click showed no tabs is refused if any tab is open or the supervisor cannot tell whether one is
+  (R-JGQCF);
 - a Stop whose click showed an ended agent is refused, before stopping anything, if the agent is alive again or cannot
   be confirmed ended;
 - a Restart whose prompt did not say it stops a running agent is refused if the agent is working.

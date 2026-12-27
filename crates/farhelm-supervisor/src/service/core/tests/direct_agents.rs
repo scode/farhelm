@@ -9437,6 +9437,19 @@ async fn a_failed_run_guard_sent_before_its_agent_ended_still_matches_that_run()
     other[0] ^= 0xff;
     let other = FailedRun::Id(other);
     let run = shown.failed_run().unwrap();
+    // Recovery hides the exit until the tab scan completes. A request
+    // already in flight must still match just this run. Hold adoption
+    // across the simulated outage so the retry cannot race the assertions.
+    {
+        let _adoption = stored.sup.host_adoption.lock().await;
+        let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+        let unread = &entry.session.unread_tabs;
+        unread.store(true, std::sync::atomic::Ordering::Release);
+        assert!(crate::service::status::entry_info(&entry).unknown_authoritative);
+        assert!(crate::service::core::check_failed_run(&entry, run).is_ok());
+        assert!(crate::service::core::check_failed_run(&entry, other).is_err());
+        unread.store(false, std::sync::atomic::Ordering::Release);
+    }
     let stop = |failed_run| ControlMsg::StopSession {
         req_id: 2,
         session_id: stored.id.clone(),
@@ -15909,4 +15922,81 @@ async fn unknown_goal_consent_still_requires_a_verified_captured_thread() {
     assert!(other.approved_goal().is_ok());
     assert!(sup.claim_resume(&other).await.is_err());
     assert_eq!(std::fs::read_to_string(&attempts).unwrap(), twice);
+}
+
+/// A confirmed live chat can be used without a launch listing. A row
+/// pointing at a missing socket cannot exclude a newer launch and must
+/// wait for repair. Neither operation should take over the other's host.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn launch_directory_recovery_keeps_a_live_chat_and_finds_a_later_one() {
+    use super::host_terminals::hide_launch_folder;
+    use crate::direct_agent::runtime::tests::agent_host_in;
+    let state = StateDir::new();
+    let kept = uuid::Uuid::new_v4().to_string();
+    let lost = uuid::Uuid::new_v4().to_string();
+    let own = agent_host_in(state.path(), &kept, 0, SH_AGENT, launch(None)).await;
+    let later = agent_host_in(state.path(), &lost, 1, SH_AGENT, launch(None)).await;
+    let sup = restarted_supervisor(&state).await;
+    sup.store
+        .insert_session(confirmed_direct_row(&kept, &own), None)
+        .await
+        .unwrap();
+    sup.store
+        .insert_session(
+            confirmed_direct_row(&lost, &unserved_agent_socket(&state)),
+            None,
+        )
+        .await
+        .unwrap();
+    write_agent_launch_record(&state, &kept, 0, &own);
+    write_agent_launch_record(&state, &lost, 1, &later);
+    let repair = hide_launch_folder(&state, &sup).await;
+    let a = sup.sessions.lock().await[&kept].clone();
+    let handle = a.direct.as_ref().expect("the running chat");
+    until_caught_up(handle, "live during outage").await;
+    let b = sup.sessions.lock().await[&lost].clone();
+    assert!(b.direct.is_none() && crate::service::status::entry_info(&b).unknown_authoritative);
+    repair();
+    assert!(sup.recover_launch_directory().await);
+    assert!(Arc::ptr_eq(&a, &sup.sessions.lock().await[&kept]));
+    let b = sup.sessions.lock().await[&lost].clone();
+    assert_eq!(b.generation, 1);
+    let found = b.direct.as_ref().unwrap();
+    until_caught_up(found, "recovered after repair").await;
+    assert_confirmed_at(&sup, &lost, &later).await;
+    handle.close();
+    found.close();
+    sup.end_agent_host(&own, &kept).await.unwrap();
+    sup.end_agent_host(&later, &lost).await.unwrap();
+}
+
+/// A failed chat launch from a restored backup is not evidence of an
+/// ended agent while later records are hidden. Once readable, the absence
+/// of any launch host must count just as it does at startup.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn unlisted_launch_records_hide_a_hostless_chat_error_until_repair() {
+    let state = StateDir::new();
+    let sup = restarted_supervisor(&state).await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut row = direct_row(&id, 0);
+    row.outcome = LastOutcome::Error {
+        detail: "launch failed".into(),
+    };
+    assert!(!row.failed_before_host && row.terminal_address.is_empty());
+    sup.store.insert_session(row, None).await.unwrap();
+    let repair = super::host_terminals::hide_launch_folder(&state, &sup).await;
+    let before = sup.sessions.lock().await[&id].clone();
+    assert!(crate::service::status::entry_info(&before).unknown_authoritative);
+    repair();
+    assert!(sup.recover_launch_directory().await);
+    let entry = sup.sessions.lock().await[&id].clone();
+    assert!(matches!(
+        crate::service::status::entry_info(&entry).status,
+        SessionStatus::Error {
+            agent_ended: true,
+            ..
+        }
+    ));
 }

@@ -269,7 +269,12 @@ If the later agent's host is gone, the session is judged from the backup's recor
 stays so (R-CZ0W6), and one recorded as running shows as exited or, after a reboot, as interrupted (R-RATX7). Sessions
 the backup does not list stay unlisted (R-QGMNC).
 
-enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::an_agent_restarted_after_the_restored_backup_is_found,
+While the launch folder cannot be read, agents that Farhelm reaches and that still run keep working. Other sessions are
+unknown until it can be read again.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::launch_directory_recovery_moves_only_the_unknown_terminal,
+test:crates/farhelm/tests/e2e/host_relaunches.rs::an_agent_restarted_after_the_restored_backup_is_found,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_direct_host_needs_only_one_probe_before_its_first_status,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload_finds_a_direct_agent_restarted_after_the_backup,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_later_terminal_launch_is_unknown_whatever_the_backup_says,
@@ -293,10 +298,11 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::an_interrupted_session_res
 Sessions already known exited (including user-stopped ones) keep their status, with these exceptions. After an older
 supervisor database is restored, R-6BT3F says what a session shows. When the supervisor refuses a directly integrated
 agent's host for good, the session shows no status even if it was known to have exited (R-N0Z5E, R-A2A3P), because its
-agent may still be running. The same holds for any agent when the supervisor cannot read a later launch's host, or
-cannot list its launch records in full (R-6EKEX). An exit during supervisor downtime with no reboot involved shows as
-exited, with the true exit code when the surviving terminal still holds it, and an unknown code otherwise. Reporting a
-code the terminal genuinely retains is not guessing; inventing one where nothing retains it would be.
+agent may still be running. The same holds for any agent when the supervisor cannot read a later launch's host, or, for
+a session whose agent it does not find running, while it cannot list its launch records in full (R-6EKEX). An exit
+during supervisor downtime with no reboot involved shows as exited, with the true exit code when the surviving terminal
+still holds it, and an unknown code otherwise. Reporting a code the terminal genuinely retains is not guessing;
+inventing one where nothing retains it would be.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/boot_id_durable_outcome.rs::a_reboot_interrupts_live_sessions_and_preserves_ended_ones,

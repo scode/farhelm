@@ -58,8 +58,9 @@ contract; how Restart replaces a host is `crates/farhelm-supervisor/src/service/
 
 - R-V5YFE: The ticker forwards a passing unavailability notice to the re-adoption task at once, and a Restart's
   republication wakes retries parked while the session was off the map.
-- R-S1W5K: A re-adoption try takes the lifecycle claim without waiting, re-checks the handle and generation, looks only
-  at the handle's socket, and never installs after an orderly stop began.
+- R-S1W5K: One host's re-adoption try takes the lifecycle claim without waiting, re-checks the handle and generation,
+  looks only at the handle's socket, and never installs after an orderly stop began. Directory recovery keeps the same
+  fences over many sessions (detail).
 - R-HVSQB: A handle whose reason will not pass on its own is not retried, and a failed try's new reason can stop the
   retries.
 - R-3EY1R: A Delete that aborts an unavailable runtime without finishing may leave it eligible for re-adoption. Delete's
@@ -192,9 +193,9 @@ A row moved to a later launch is left as a Restart leaves it before its confirma
 unconfirmed launch. Its terminal host is adopted before the row is moved, because a moved row hides from later starts
 that the launch was a later one. If the newest later launch that is not gone cannot be read or adopted, the row is not
 moved, and no older host is taken for it, even when an older later launch or the row's own launch is live (R-6EKEX). The
-same goes for a move that cannot be stored. Re-adoption does not move a row, so such a host is adopted only by the next
-supervisor start, even if it becomes readable earlier (accepted, R-XJFA6). A later launch that ran the other kind of
-agent leaves the row as it is.
+same goes for a move that cannot be stored. Re-adoption of one host does not move a row, so such a host is adopted only
+by the next supervisor start, even if it becomes readable earlier (accepted, R-XJFA6). Recovery of an unreadable launch
+directory does move rows (R-WQRM7). A later launch that ran the other kind of agent leaves the row as it is.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_restarts.rs::an_unconfirmed_host_launch_is_found_by_its_tag,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::an_agent_restarted_after_the_restored_backup_is_found,
@@ -235,10 +236,11 @@ enforced_by: test:crates/farhelm/tests/e2e/host_restarts.rs::a_killed_host_is_ab
 
 ### R-T4JF9: `serve`'s second reload
 
-The second reload also keeps why a session's status is unknown. Socket names are never reused. The superseded agent
-terminal hosts of restarts are R-SC37A's.
+The second reload also keeps why a session's status is unknown and which sessions' tab records could not be listed.
+Socket names are never reused. The superseded agent terminal hosts of restarts are R-SC37A's.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::launch_directory_recovery_moves_only_the_unknown_terminal,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_direct_host_needs_only_one_probe_before_its_first_status,
 test:crates/farhelm/tests/e2e/host_tabs.rs::serve_keeps_held_tab_runtimes_without_contacting_their_hosts, review
 
@@ -293,7 +295,17 @@ cells. A launch or stop request is then confirmed as reload would for a child th
 made but does not install is stopped, leaving the host as it was. An orderly stop sets a flag under the session map as
 it gathers the host terminals it closes, after which no try installs a runtime.
 
+Launch-directory recovery (R-WQRM7) claims each session without waiting, even for tabs alone. A busy session waits for
+the next try. It takes `host_adoption`, then exclusive `host_scan` before reading which sockets the supervisor holds, so
+it cannot take over a host started meanwhile. While a Restart has an entry off the map, its old host may be missing from
+that set, so recovery scans nothing and tries later. Under the session map it checks again before installing each
+session or tab that no stop has begun and nothing replaced or adopted it meanwhile. It stops any runtime it does not
+install, leaving the host alone. It settles no reservation, ends no superseded host and sweeps nothing (R-7NVTN).
+
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::launch_directory_recovery_leaves_a_repaired_host_after_stop,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::unread_tabs_preserve_opens_and_closes_across_busy_retries,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::launch_directory_recovery_moves_only_the_unknown_terminal,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_readoption_that_loses_its_fence_installs_nothing,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_of_a_midlife_runtime_cannot_install_after_a_stop,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_keeps_a_new_runtime_that_became_unavailable_before_install

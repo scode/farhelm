@@ -681,9 +681,42 @@ async fn later_direct_launch(
 /// probe could fail after the row moved, stranding the session without a runtime to
 /// retry the connection.
 pub(super) enum LaterDirect {
+    FolderUnreadable,
     Unchanged,
     Adopted(RecordedHost),
     Unreadable,
+}
+
+/// With no launch index, only a live child at the recorded address can
+/// vouch for this run. Leave its connection to the normal reload runtime.
+async fn live_at_address(
+    state_dir: &Path,
+    held: &std::collections::HashSet<HostName>,
+    row: &crate::store::StoredSession,
+) -> bool {
+    let Some(name) = HostName::parse(&row.terminal_address) else {
+        return false;
+    };
+    if held.contains(&name) || matches!(row.outcome, LastOutcome::Error { .. }) {
+        return false;
+    }
+    let Ok(socket) = checked_agent_socket(state_dir, &name) else {
+        return false;
+    };
+    let Ok((_connection, info)) =
+        AgentConnection::connect_with(&socket, ClientDeadlines::default()).await
+    else {
+        return false;
+    };
+    let wanted = HostTag {
+        session_id: row.id.clone(),
+        created_ns: 0,
+        role: HostRole::Agent {
+            generation: row.generation,
+        },
+    };
+    info.child_exit.is_none()
+        && crate::direct_agent::runtime::adoption_refusal(&info, &wanted).is_none()
 }
 
 /// Move the row only on proof of a later launch. An unresolved later launch rules
@@ -695,6 +728,13 @@ pub(super) async fn bring_up_to_date(
     held: &std::collections::HashSet<HostName>,
     row: &mut crate::store::StoredSession,
 ) -> LaterDirect {
+    if later.recorded.of(&row.id).is_none() {
+        if live_at_address(state_dir, held, row).await {
+            return LaterDirect::Unchanged;
+        }
+        stand_for_later_launch(row);
+        return LaterDirect::FolderUnreadable;
+    }
     let why = match later_direct_launch(state_dir, later, faults, held, row).await {
         LaterLaunch::None => return LaterDirect::Unchanged,
         LaterLaunch::Found((generation, host)) => {
@@ -762,7 +802,7 @@ pub(super) async fn reloaded_error_has_no_host(
 /// The agent host name a socket path ends in, by which hosts are compared:
 /// a runtime's socket is spelled from the absolute state directory, and two
 /// spellings of one socket must never pass for two sockets.
-fn socket_name(socket: &Path) -> Option<HostName> {
+pub(super) fn socket_name(socket: &Path) -> Option<HostName> {
     HostName::parse(socket.file_name()?.to_str()?)
 }
 
@@ -799,7 +839,7 @@ pub(crate) fn runs_direct(kind: AgentKind) -> bool {
     }
 }
 
-/// Check the actual listing under the lifecycle claim. A cached Error
+/// Check the current run under the lifecycle claim. A cached Error
 /// can outlast the run, and two consecutive failures can look identical.
 /// Checked against the raw failed run ([`farhelm_proto::SessionInfo::failed_run`]),
 /// so a request drawn while the run might still have been running still
@@ -809,7 +849,8 @@ pub(crate) fn check_failed_run(
     entry: &SessionEntry,
     expected: FailedRun,
 ) -> Result<(), &'static str> {
-    expected.check(crate::service::status::entry_info(entry).failed_run())
+    let (_, failed_run) = crate::service::status::entry_info_and_failed_run(entry);
+    expected.check(failed_run)
 }
 
 /// What the user asked for when [`stopped_direct_refusal`] refuses it.

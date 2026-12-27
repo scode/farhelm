@@ -148,7 +148,11 @@ enforced_by: review
 
 Tabs are not durable metadata: after a host reboot they are gone and the user re-adds them.
 
+If the host's launch folder cannot be read when the supervisor starts, a session's earlier tabs keep running but are not
+listed until it can be read again. They then come back without another supervisor restart (R-06A3M).
+
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::launch_directory_recovery_moves_only_the_unknown_terminal,
 test:crates/farhelm/tests/e2e/tab_lifecycle_edges.rs::a_supervisor_restart_leaves_a_tabs_shell_and_scrollback_untouched,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_restarted_supervisor_keeps_a_host_tab_attachable_with_its_screen,
 test:crates/farhelm/tests/e2e/tab_lifecycle_edges.rs::a_stalled_tab_takes_the_stall_detach_alone_and_reattaches, review

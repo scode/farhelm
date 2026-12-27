@@ -760,6 +760,14 @@ pub(crate) fn prompt_text<'a>(session: &str, cx: &'a App) -> Option<&'a str> {
 pub(crate) const DRAFT_LOSS_WARNING: &str =
     "You'll lose any unsent draft or copies of failed or unconfirmed messages.";
 
+/// Recovery can hide a failed launch or an interruption until the supervisor
+/// can read its records. An ordinary first status still pending says nothing
+/// new about the delivery of messages already saved on the host.
+fn delivery_uncertain(row: &SessionRow) -> bool {
+    row.info.status == SessionStatus::Interrupted
+        || (row.info.status == SessionStatus::Unknown && !row.info.has_provisional_unknown_status())
+}
+
 /// Use the same evidence for the first-message Copy button and the loss warning.
 /// Capturing a terminal agent's conversation shows that it started. Keep the copy
 /// in case a later listing reports failure, but don't offer it on an ordinary exit.
@@ -771,9 +779,10 @@ pub(crate) fn offers_first_message(row: &SessionRow) -> bool {
         return false;
     }
     row.info.terminal_missing
+        || delivery_uncertain(row)
         || matches!(
             row.info.status,
-            SessionStatus::Error { .. } | SessionStatus::Interrupted | SessionStatus::Exited { .. }
+            SessionStatus::Error { .. } | SessionStatus::Exited { .. }
         )
 }
 
@@ -798,7 +807,7 @@ impl PromptDrafts {
             .as_ref()
             .and_then(|store| store.read(cx).collections().get::<SessionRow>(key));
         (queue.initial().is_some() && row.is_none_or(offers_first_message))
-            || (row.is_none_or(|row| row.info.status == SessionStatus::Interrupted)
+            || (row.is_none_or(delivery_uncertain)
                 && queue
                     .messages
                     .iter()

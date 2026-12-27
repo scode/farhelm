@@ -4376,8 +4376,8 @@ fn assert_no_suspend_asked(api: &FakeApi) {
 /// Spec: with the supervisor never answering the Stop (observed arriving),
 /// on a paused clock, the route answers 504 at `HOST_REPLY_BOUND` with
 /// [`STOP_AND_SUSPEND_TIMEOUT_NOTICE`], with Tensorlake never asked to suspend
-/// and the host still connected. With the supervisor's Stop leaving a tab
-/// open, the route answers within the bound with the 409 that says so and
+/// and the host still connected. When Stop cannot check for open
+/// terminal tabs, the route answers within the bound with the 409 that says so and
 /// that the environment was not suspended, again with no suspend asked.
 #[farhelm_testtrace::test]
 async fn stop_and_suspend_never_suspends_before_its_stop_finishes() {
@@ -4410,7 +4410,7 @@ async fn stop_and_suspend_never_suspends_before_its_stop_finishes() {
         SandboxStatus::Running,
     );
     let (peer, stopped) = stop_peer(StopAnswer::LeavesBehind(
-        "terminal tab t1 could not be closed",
+        "The session stopped, but Farhelm couldn't read this host's folder of past launches to check for other open terminal tabs. Any unchecked tabs may still be running.",
     ));
     let (harness, host) = session_sandbox_helm(&api, peer).await;
     let call = spawn_stop_and_suspend(&harness, host);
@@ -4431,7 +4431,7 @@ async fn stop_and_suspend_never_suspends_before_its_stop_finishes() {
         (
             axum::http::StatusCode::CONFLICT,
             "The session stopped. Cleanup was incomplete, so Farhelm skipped suspension: \
-             terminal tab t1 could not be closed"
+             The session stopped, but Farhelm couldn't read this host's folder of past launches to check for other open terminal tabs. Any unchecked tabs may still be running."
         )
     );
     assert_no_suspend_asked(&api);

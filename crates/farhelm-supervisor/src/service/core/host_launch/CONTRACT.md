@@ -340,7 +340,7 @@ shared from just before the first stage starts until the host's entry is publish
 up. It is held exclusively by the removal of an ended host's socket file (by any path that ends a host, such as a
 create, Restart, closing a tab or a failed tab open, ending a direct agent, Delete, reload's ending of a superseded host
 (R-SC37A), and the startup reclaim), and by any scan of the socket directory inside a running supervisor (today
-`serve`'s reload and the startup reclaim, R-ZBTJ4).
+`serve`'s reload, the startup reclaim, R-ZBTJ4, and launch-directory recovery, R-WQRM7).
 
 Why: the re-verifying socket removal requires that nothing binds sockets in the directory meanwhile, and a scan would
 take a host over from the create that is starting it.

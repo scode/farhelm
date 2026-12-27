@@ -57,37 +57,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Reword the OMP post-restore notification when the conversation reporter cannot be verified.** Whenever Farhelm has
-  no verification record for the conversation reporter an OMP session started with (such as after restoring an older
-  backup or an unrecorded launch), state plainly that Farhelm cannot verify the session's conversation reporter and can
-  no longer follow conversation switches instead of blaming an older version — keeping the existing Restart and
-  **Replace with…** guidance and reserving the older-version wording for when Farhelm actually sees an older reporter.
-  From plan `restored-backup-keeps-newer-work`. Plan: `plans/queue/post-restore-recovery-follow-ups.md`.
-
-- **Narrow unreadable past-launches folder failures, recover automatically, ask before Restart stops a working recovered
-  chat agent, and tighten the two weak safety tests.** When a host's past-launches folder is unreadable at startup, keep
-  reachable running agents working normally instead of turning every session on the host unknown, keep ended or
-  unanswered sessions unknown only while the folder stays unreadable, and recheck the folder automatically after startup
-  so unknown sessions recover without a manual service restart. Always check live working status inside direct-agent
-  Restart before stopping a recovered, previously unknown chat agent and ask first if it is actively working. In the
-  same follow-up, tighten the two weak safety tests added in `#6182` (`assert_shows_unread_launch` in
-  `crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs` and its refusal sibling) so they verify Stop and
-  Restart refusals too (not just Delete) and confirm the intended refusal step actually ran. From plan
-  `restored-backup-keeps-newer-work`. Plan: `plans/queue/post-restore-recovery-follow-ups.md`.
-
-- **Reuse verified post-restore chat agents at startup instead of probing twice and keeping stale status.** When startup
-  discovers a newer directly integrated chat agent after a restored backup, pass that already-verified host straight
-  through instead of discarding it and probing the same socket a second time, drop the backup's old status immediately,
-  show the session as unknown until the newer agent reports its status, and retry the connection automatically without
-  requiring a service restart. From plan `restored-backup-keeps-newer-work`. Plan:
-  `plans/queue/post-restore-recovery-follow-ups.md`.
-
-- **Advance each Restart's launch number past any surviving launch files on disk.** When Restart starts a new run of a
-  session, choose a launch number higher than the highest number used by any surviving launch file left on disk for that
-  session (not only `.host` files), without modifying the session's current run or status beforehand. Keep sequential
-  launch numbers rather than switching to random identifiers so upgrade-compatible recovery ordering stays intact. From
-  plan `restored-backup-keeps-newer-work`. Plan: `plans/queue/post-restore-recovery-follow-ups.md`.
-
 - **Distinguish permanent session refusals and missing hosts from temporary disconnects.** Carry the cause to the app
   explicitly so the reconnect card can give the right remedy (R-48MNQ, R-08DR0).
   - For terminal and chat refusals that waiting won't cure, drop the spinner and automatic reconnect promise. Explain

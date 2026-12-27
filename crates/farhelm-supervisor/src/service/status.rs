@@ -658,8 +658,18 @@ pub(super) fn agent_terminal_missing(terminal: Option<&HostTerminal>) -> bool {
 /// launch evidence. A completed stop cannot be overwritten by an observer's
 /// now-uncommittable fallback. Replies never touch launch artifacts themselves.
 pub(crate) fn entry_info(entry: &SessionEntry) -> SessionInfo {
+    entry_info_and_failed_run(entry).0
+}
+
+/// An in-flight request names the run the user saw. Its identity survives
+/// an exit even when missing tab records force the public row to Unknown.
+/// Take both from the same reading so a later failure cannot satisfy an
+/// earlier request. The identity says nothing about permission to close tabs.
+pub(super) fn entry_info_and_failed_run(
+    entry: &SessionEntry,
+) -> (SessionInfo, Option<farhelm_proto::FailedRun>) {
     let direct = entry.direct.as_ref().map(DirectAgentHandle::reading);
-    entry_info_with_direct(entry, direct.as_ref())
+    project_entry(entry, direct.as_ref())
 }
 
 /// The last observation from a gone host, if no newer report supersedes
@@ -721,6 +731,15 @@ pub(super) fn entry_info_with_direct(
     entry: &SessionEntry,
     reading: Option<&DirectReading>,
 ) -> SessionInfo {
+    project_entry(entry, reading).0
+}
+
+/// Resolve failure precedence once for the listing and the run guard.
+/// Only the listing must conceal an exit while tabs are unaccounted for.
+fn project_entry(
+    entry: &SessionEntry,
+    reading: Option<&DirectReading>,
+) -> (SessionInfo, Option<farhelm_proto::FailedRun>) {
     let continues_none = reading.is_some_and(|direct| direct.continues_none);
     let direct = reading.map(|direct| &direct.status);
     let mut info = entry.info.clone();
@@ -777,6 +796,14 @@ pub(super) fn entry_info_with_direct(
             .lock()
             .expect("notification cell poisoned"),
     );
+    // Recovery publishes the tabs before clearing this flag. Read it first
+    // so a listing racing recovery either hides the exit or sees the recovered
+    // shells. Pairing an old empty list with a newly cleared flag could let
+    // Uninstall treat a session with a running shell as finished.
+    let unread_tabs = entry
+        .session
+        .unread_tabs
+        .load(std::sync::atomic::Ordering::Acquire);
     // Tabs are not stored anywhere at all (`SessionInfo::tabs`): the list is
     // the session's own cell, in the order they were opened. An exited one
     // is hidden: R-X6VMT reaps a tab whose process exited, and the ticker's
@@ -821,12 +848,26 @@ pub(super) fn entry_info_with_direct(
         info.status = status;
         info.annotation = annotation;
     }
+    // The agent's exit is still durable. It cannot vouch for shells whose
+    // records we could not list, so keep the session out of ended actions.
+    // A kept agent's initial screen sample or chat reconnect is still
+    // provisional. Only replacing an ended status invalidates the cache.
+    // A chat can report a protocol failure while its agent still runs.
+    // Keep that error and its run identity so a Stop cannot target a
+    // different run just because we couldn't list the tabs.
+    let failed_run = info.failed_run();
+    let hidden_end = unread_tabs && info.agent_known_ended();
+    if hidden_end {
+        info.status = SessionStatus::Unknown;
+        info.annotation = None;
+    }
     // Decided from the final status: an Error above replaces the Unknown of a
     // refused host, and must not carry the mark.
     info.unknown_authoritative = info.status == SessionStatus::Unknown
         && (direct.is_some_and(|status| {
             status.refused_for_good() || entry.run.recovery.awaiting_first_state(status)
-        }) || entry.run.recovery.unreadable());
+        }) || entry.run.recovery.unreadable()
+            || hidden_end);
     // A dead terminal can retain its last rendered question. It is no longer a
     // live opportunity to answer, so do not advertise the checkout setting.
     info.claude_trust_prompt &= info.status.is_live();
@@ -839,7 +880,7 @@ pub(super) fn entry_info_with_direct(
         !info.status.has_ended() && direct.is_some_and(DirectStatus::has_background_work);
     info.background_work_unknown =
         !info.status.has_ended() && direct.is_some_and(DirectStatus::background_work_unknown);
-    info
+    (info, failed_run)
 }
 
 /// What this observation should offer the durable record, or `None` when
@@ -1915,6 +1956,13 @@ mod tests {
             false,
         );
         assert!(!ended(&running, "a failed agent still running"));
+        // A missing tab listing cannot settle a failed chat's lifetime.
+        // Keep the failure visible until an exit is actually witnessed.
+        running
+            .session
+            .unread_tabs
+            .store(true, std::sync::atomic::Ordering::Release);
+        assert!(!ended(&running, "a failed live agent with unchecked tabs"));
         let exited = entry(
             direct,
             LastOutcome::Running,
@@ -1922,6 +1970,11 @@ mod tests {
             false,
         );
         assert!(ended(&exited, "a failed agent whose exit the runtime saw"));
+        exited
+            .session
+            .unread_tabs
+            .store(true, std::sync::atomic::Ordering::Release);
+        assert!(entry_info(&exited).unknown_authoritative);
         let exited_then_refused = entry(
             direct,
             LastOutcome::Running,
@@ -2201,6 +2254,18 @@ mod tests {
             assert_eq!(shown.status, expected);
             assert_eq!(shown.unknown_authoritative, authoritative);
         }
+        // Missing tabs alone say nothing about a running chat's state.
+        let mut kept = entry_with(None, LastOutcome::Running);
+        kept.info.agent_kind = AgentKind::AntigravityAcp;
+        kept.session
+            .unread_tabs
+            .store(true, std::sync::atomic::Ordering::Release);
+        kept.direct = Some(DirectAgentHandle::reporting(DirectStatus {
+            link: retrying.clone(),
+            core: None,
+            refused_before: false,
+        }));
+        assert!(entry_info(&kept).has_provisional_unknown_status());
         let closed = Link::Closed { refused: false };
         let exited = SessionStatus::Exited { exit_code: Some(0) };
         for (link, core, expected, running) in [

@@ -857,6 +857,18 @@ async fn handle_stop_session(
         // A no-tabs click authorizes stopping the agent only. Check before
         // recording intent or signalling anything, under the same claim
         // that every tab open takes; no new tab can slip past this boundary.
+        if guard.refuse_if_tabs_open
+            && entry
+                .session
+                .unread_tabs
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            let message = "Farhelm couldn't read this host's folder of past launches, so it can't \
+                tell yet whether this session has open terminal tabs. Nothing was stopped. Try \
+                again once the folder can be read.";
+            reply_error(&tx, req_id, ErrorKind::Conflict, message).await;
+            return;
+        }
         if guard.refuse_if_tabs_open && sup.has_open_tabs_for_stop(&entry) {
             let message = "this session has terminal tabs open; Stop was requested from a \
                 display with no tabs, so nothing was stopped. Check the session or reload this \
@@ -10852,6 +10864,7 @@ mod tests {
                     activity: crate::service::ticker::ActivitySample::unsampled(),
                 },
                 session: SessionCells {
+                    unread_tabs: Default::default(),
                     last_activity_at: crate::service::core::activity_stamp(1_700_000_000),
                     last_work_started_at: crate::service::core::activity_stamp(1_700_000_000_000),
                     notifications: crate::service::core::notification_cell(),
@@ -11056,6 +11069,7 @@ mod tests {
                 activity: crate::service::ticker::ActivitySample::unsampled(),
             },
             session: SessionCells {
+                unread_tabs: Default::default(),
                 last_activity_at: crate::service::core::activity_stamp(created_at),
                 last_work_started_at: crate::service::core::activity_stamp(
                     created_at.saturating_mul(1_000),
