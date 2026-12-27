@@ -49,12 +49,13 @@
 //! - **Choosing.** The first match is selected after every edit; Up and Down move the selection, stopping at both
 //!   ends, and scroll it into view. Focus stays in the search field the whole time: the rows are not focusable
 //!   ([`OptionRow`]), and the field hands Up and Down over rather than moving its caret ([`TextInput::on_vertical`]).
+//!   If a session disappears, keep its place for the arrows but leave Enter with no target (R-4F4BY).
 //!   Hover only paints. Enter picks the selected row and a click picks the clicked one.
 //! - **New session named X.** While the trimmed query is not empty, a row pinned below the scrolling matches offers
 //!   `New session named "X"` for the trimmed query (R-S1SXV; the old row's words, escaped as host text, and its hover
 //!   help). A query that starts with `tl:`, in any case, offers no New row: R-3MAZA replaces sessions and the New row
 //!   with templates there (below), so that a template search never names a session `tl:…`. It comes after the last
-//!   match in arrow-key order, so it is selected when nothing matches, a failed read included, but the arrows cannot
+//!   match in arrow-key order. A fresh search with no matches selects it, even after a failed read. The arrows cannot
 //!   reach it and Enter picks nothing while the read is loading (the old switcher had no selection at all until the
 //!   reply). A click picks it even then, as the old row's did. Picking it closes the switcher first, since New refuses
 //!   while any dialog is open, which returns focus to the switcher's opener; New then opens with that name
@@ -99,7 +100,7 @@
 //!   name, or "Mark a template" ([`template_rows::quick_launch_row_target`]), with the ⚡ chord beside it. The name is
 //!   read once per frame and handed to the pick, so the row starts the template it names even if ⚡ has just moved. It
 //!   is placed and reached as the New row is (the two never show together): after the last match in arrow-key order, so
-//!   the first recent session stays selected, unreachable while the read is loading, and selected after a failed one. A
+//!   the first recent session starts selected. Quick launch is unreachable while loading and selected after a failed read. A
 //!   pick closes the switcher, then runs [`template_rows::quick_launch_from_switcher`], the ⚡ chord's own path unless
 //!   the mark has changed since the frame: it launches unseen, opens New for a template that needs more choices, or
 //!   opens Templates to mark one. A launch it started or a New it opened returns the list from the Hosts panel, as the
@@ -120,8 +121,8 @@
 //!   "Template launcher". It sends no session read and shows no session, New or Quick launch row: the whole query, with
 //!   no prefix, filters templates as `tl:` does. Rows add the template's ⚡ mark and number-key chip when assigned, and
 //!   an "opens New" tag when the launch kind still needs a choice. A template named exactly the trimmed query
-//!   (case-sensitively) is selected over an earlier match until the arrows choose another row, so typing a whole name
-//!   and pressing Enter starts that template even when another name contains it. The `tl:` section has no such
+//!   (case-sensitively) wins the first choice after opening or editing. A later exact match cannot take
+//!   Enter from the chosen template (R-PZRJ5). The `tl:` section has no such
 //!   preference. The selection is kept as a template's name, as there; it matters more here, where a pick launches
 //!   unseen. What is drawn selected is latched on every frame that lists templates, so a push that adds or
 //!   removes a row never moves the choice to another template, a chosen template that goes stays chosen, drawn on no
@@ -481,8 +482,7 @@ pub(crate) fn open(
             view: switcher.clone().into(),
             container: cx.focus_handle(),
             start,
-            // Nothing it shows can go away under it: it searches a snapshot of its own, or the templates the store holds
-            // as it draws.
+            // The dialog has no single subject. It stays open when an individual result disappears.
             subject: None,
             // None, because the card itself never takes focus (below), so Enter on it could never be pressed.
             main_action: None,
@@ -602,24 +602,19 @@ pub(crate) struct QuickSwitcher {
     /// The search field. Its text is the query; the switcher keeps no copy of it.
     input: TextInputState,
     read: Read,
-    /// The selected row's position among the rows (the matches, then the New row), kept within them wherever it is
-    /// used ([`Rows::selected`]), since the rows change with every edit and when the read arrives. Used only while
-    /// [`Self::held`] names no listed row, and never while templates are listed, whose rows change on their own: they
-    /// keep a name instead ([`QuickSwitcher::chosen`]).
-    selected: usize,
+    /// Which sessions preceded the highlight in the last matching order. The listing
+    /// is a snapshot, so its indices are stable except when drop_gone removes a row.
+    /// A position alone would skip a neighbor when one host takes several matches away.
+    before: Vec<bool>,
     /// The session, New or Quick launch row the arrows moved to or a frame last drew selected, cleared by an edit. A
     /// pushed host registry can change which sessions match, and a pick of a session that is gone takes its row out;
     /// both shift positions. Holding the row itself keeps the highlight on it, so Enter never opens a session that slid
     /// into its place ([`QuickSwitcher::position`]).
     held: Option<Held>,
-    /// The choice among templates, by name, in the template list and for a `tl:` query alike: the template an edit left
-    /// selected (in the template list the one named exactly the query, or else the first listed), the one the arrows
-    /// moved to, or the one last drawn selected (latched on each frame that lists templates). `None` while nothing has
-    /// been listed since the last edit.
+    /// Both template lists hold a name through pushes and failed reads. An edit or arrow
+    /// chooses it directly. If the results arrive later, the first frame or Enter
+    /// takes the choice, whichever comes first.
     choice: Option<String>,
-    /// Whether the arrows have moved the choice among templates since the last edit, which ends the template list's
-    /// preference for an exact name.
-    arrowed: bool,
     /// The template the Quick launch row last drew, by name, or `None` when it offered to mark one: what a pick of the
     /// row starts, by click or Enter. Latched on each frame, as [`QuickSwitcher::choice`] is.
     quick_name: Option<String>,
@@ -673,10 +668,9 @@ impl QuickSwitcher {
             mode,
             input,
             read: Read::Loading,
-            selected: 0,
+            before: Vec::new(),
             held: None,
             choice,
-            arrowed: false,
             quick_name: None,
             refused: None,
             scroll: ScrollHandle::new(),
@@ -742,49 +736,41 @@ impl QuickSwitcher {
         }
     }
 
-    /// The chosen template, by name, for `rows` that list templates, in the template list or for a `tl:` query: until
-    /// the arrows move after an edit, and only in the template list ([`Rows::exact`]), a listed template named exactly
-    /// the query (R-PZRJ5: it "is highlighted over an earlier substring match, and Enter starts it; arrowing to
-    /// another row changes that choice"), which also picks up an exact name a push brings after the user typed, as the
-    /// old list did; otherwise the name the last edit or arrow chose, listed or not, so a push never hands the choice
-    /// to another template; and with none, the first template listed now. `None` when nothing is chosen and nothing is
-    /// listed, or the templates cannot be listed.
+    /// Only consult the exact match when choosing afresh. Even a missing name must
+    /// survive a push so Enter can explain its disappearance (R-WN9TW).
     fn chosen(&self, rows: &Rows) -> Option<String> {
-        let Some(Ok(listed)) = &rows.templates else {
-            return None;
-        };
-        match rows.exact {
-            Some(exact) if !self.arrowed => Some(listed[exact].name.clone()),
-            _ => self
-                .choice
-                .clone()
-                .or_else(|| listed.first().map(|row| row.name.clone())),
-        }
+        let listed = rows.templates.as_ref()?.as_ref().ok()?;
+        self.choice.clone().or_else(|| {
+            listed
+                .get(rows.exact.unwrap_or(0))
+                .map(|row| row.name.clone())
+        })
     }
 
-    /// Where the selected row is among `rows` now, which list no templates: where the row it holds is listed, or the
-    /// last position when nothing is held. A held session that is no longer listed (it stopped matching, or a pick
-    /// found it gone) passes the selection to the match that took its place, or to the match above when it was the
-    /// last. The New row comes next only when no match is left, since a user about to press Enter on a session never
-    /// chose to start one.
-    fn position(&self, rows: &Rows) -> usize {
+    /// Resolve the identity against the current matches even for keys before repaint.
+    /// A missing row leaves a gap, unlike the first search with no matches (R-GKGJR).
+    fn position(&self, rows: &Rows) -> Option<usize> {
         match (&self.held, &self.read) {
             (Some(Held::Session(key)), Read::Loaded(listing)) => rows
                 .matches
                 .iter()
-                .position(|&index| listing.sessions[index].info.id == *key)
-                .unwrap_or_else(|| self.selected.min(rows.matches.len().saturating_sub(1))),
-            (Some(Held::New), _) if rows.new => rows.matches.len(),
-            (Some(Held::QuickLaunch), _) if rows.quick => rows.matches.len(),
-            _ => self.selected,
+                .position(|&index| listing.sessions[index].info.id == *key),
+            (Some(Held::Lost), _) => None,
+            (Some(Held::New), _) if rows.new => Some(rows.matches.len()),
+            (Some(Held::QuickLaunch), _) if rows.quick => Some(rows.matches.len()),
+            _ => Some(0),
         }
     }
 
     /// Select the row at `position` of `rows`, which list no templates, and hold it ([`Self::held`]).
     fn hold(&mut self, position: usize, rows: &Rows) {
-        self.selected = position;
+        self.before.clear();
         self.held = match (rows.selected(position), &self.read) {
             (Some(Selected::Session(index)), Read::Loaded(listing)) => {
+                self.before.resize(listing.sessions.len(), false);
+                for &earlier in &rows.matches[..position] {
+                    self.before[earlier] = true;
+                }
                 Some(Held::Session(listing.sessions[index].info.id.clone()))
             }
             (Some(Selected::New), _) => Some(Held::New),
@@ -793,11 +779,22 @@ impl QuickSwitcher {
         };
     }
 
+    /// Enter can arrive between the listing reply and its first frame. Hold the same
+    /// target in both paths so even a refusal before that frame leaves no default.
+    fn latch(&mut self, rows: &Rows) -> Option<Selected> {
+        let Some(position) = self.position(rows) else {
+            self.held = Some(Held::Lost);
+            return None;
+        };
+        self.hold(position, rows);
+        rows.selected(position)
+    }
+
     /// The row drawn selected, if any: among sessions the one [`Self::position`] finds; among templates the row of the
     /// chosen one, so none while that template is gone.
     fn selection(&self, rows: &Rows) -> Option<Selected> {
         match &rows.templates {
-            None => rows.selected(self.position(rows)),
+            None => rows.selected(self.position(rows)?),
             Some(Err(_)) => None,
             Some(Ok(listed)) => {
                 let name = self.chosen(rows)?;
@@ -817,14 +814,13 @@ impl QuickSwitcher {
         self.held = None;
         let rows = self.rows(cx);
         if rows.templates.is_some() {
-            self.arrowed = false;
             self.choice = None;
             self.choice = self.chosen(&rows);
             if let Some(Selected::Template(position)) = self.selection(&rows) {
                 self.scroll.scroll_to_item(position);
             }
         } else {
-            self.selected = 0;
+            self.hold(0, &rows);
             self.scroll.scroll_to_item(0);
         }
         cx.notify();
@@ -857,20 +853,32 @@ impl QuickSwitcher {
                     }
                     _ => 0,
                 };
-                self.arrowed = true;
                 self.choice = Some(listed[next].name.clone());
                 self.scroll.scroll_to_item(next);
             }
             None => {
-                let current = self.position(&rows).min(count - 1);
-                let next = match direction {
-                    Vertical::Up => current.saturating_sub(1),
-                    Vertical::Down => (current + 1).min(count - 1),
-                };
+                // The following row slides into the gap. Clamp after moving so Up from
+                // a missing last row still reaches its predecessor.
+                let next = match (self.position(&rows), direction) {
+                    (Some(current), Vertical::Down) => current + 1,
+                    (Some(current), Vertical::Up) => current.saturating_sub(1),
+                    (None, direction) => {
+                        let gap = rows
+                            .matches
+                            .iter()
+                            .rposition(|&index| self.before[index])
+                            .map_or(0, |prior| prior + 1);
+                        match direction {
+                            Vertical::Down => gap,
+                            Vertical::Up => gap.saturating_sub(1),
+                        }
+                    }
+                }
+                .min(count - 1);
                 self.hold(next, &rows);
                 // The matches scroll; the New and Quick launch rows are pinned below them.
-                if self.selected < rows.matches.len() {
-                    self.scroll.scroll_to_item(self.selected);
+                if next < rows.matches.len() {
+                    self.scroll.scroll_to_item(next);
                 }
             }
         }
@@ -884,11 +892,14 @@ impl QuickSwitcher {
         let rows = self.rows(cx);
         if rows.templates.is_some() {
             if let Some(name) = self.chosen(&rows) {
+                // A busy launcher can refuse this pick before the first results have
+                // painted. Keep its name through any further pushes (R-PZRJ5).
+                self.choice = Some(name.clone());
                 self.pick_template(&name, window, cx);
             }
             return;
         }
-        match self.selection(&rows) {
+        match self.latch(&rows) {
             Some(Selected::Session(index)) => {
                 let Read::Loaded(listing) = &self.read else {
                     return;
@@ -971,11 +982,13 @@ impl QuickSwitcher {
     /// Take the session at `index` of the listing out of it, because a pick found it gone, and say so.
     ///
     /// The highlight stays on the row the user had chosen: a click on a gone row above it must not hand the next Enter
-    /// to the row below. When the gone session was itself highlighted, [`QuickSwitcher::position`] says which row takes
-    /// over.
+    /// to the row below. Losing the highlighted row disarms even a second press before repaint.
     fn drop_gone(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Read::Loaded(listing) = &mut self.read {
             listing.sessions.remove(index);
+            if !self.before.is_empty() {
+                self.before.remove(index);
+            }
             listing.total = listing.total.saturating_sub(1);
         }
         self.refused = Some(Refused::SessionGone);
@@ -1059,17 +1072,16 @@ impl Render for QuickSwitcher {
         let width = width.min(area.width - metrics::DIALOG_SIDE_MARGIN * 2.);
         let query = self.input.text(cx);
         let listed = self.rows(cx);
-        // Both template lists latch what they are about to draw selected, so a choice worked out this frame (an exact
-        // name a push brought, or the first row after an edit that listed nothing) stays chosen when a later push takes
-        // it away or puts a row ahead of it, rather than passing to whatever is then exact or first. While the
-        // templates cannot be listed nothing is chosen, and storing that would hand Enter to the first template once
-        // they return. The other rows latch theirs for the same reason: the user acts on the row they saw highlighted.
-        match listed.templates {
-            Some(Ok(_)) => self.choice = self.chosen(&listed),
-            Some(Err(_)) => {}
-            None => self.hold(self.position(&listed), &listed),
-        }
-        let selected = self.selection(&listed);
+        // Latch the first choice after loading. Keep a template through an unreadable
+        // catalog, and remember a lost session even if a later push brings it back.
+        let selected = match listed.templates {
+            Some(Ok(_)) => {
+                self.choice = self.chosen(&listed);
+                self.selection(&listed)
+            }
+            Some(Err(_)) => None,
+            None => self.latch(&listed),
+        };
         let matches = &listed.matches;
         // Read once, so that no two launch rows, nor the refusal, can disagree in one frame. When the wait is over its
         // refusal goes for good: a later wait must not bring back the words for a press made before it.
@@ -1348,6 +1360,8 @@ fn shows_new_row(query: &str) -> bool {
 /// A row that the switcher keeps selected while the rows around it change ([`QuickSwitcher::held`]). A session goes by
 /// its served id and not by its index in the listing, which moves when a session found gone is taken out.
 enum Held {
+    /// No default until the user chooses again. The gap follows the surviving rows in `QuickSwitcher::before`.
+    Lost,
     Session(String),
     New,
     QuickLaunch,

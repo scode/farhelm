@@ -1326,7 +1326,7 @@ fn a_pick_the_filters_hide_resets_both_and_a_shown_pick_keeps_them(cx: &mut Test
 /// Specified, with a open and the switcher listing a, b and c: after b's deletion is pushed, the rows stay as they are
 /// until b is picked, by Enter and by a click alike. The pick keeps the switcher with its text, says "That session is
 /// no longer available", drops b's row and counts one session less; a stays open and no session query is sent. An edit
-/// clears the words. The next Enter opens the row that is highlighted then, c.
+/// clears the words. A second Enter waits for Down to select c.
 #[gpui::test]
 fn a_pick_of_a_deleted_session_stays_open_and_drops_its_row(cx: &mut TestAppContext) {
     let mut main = open_main(cx, fleet());
@@ -1393,7 +1393,7 @@ fn a_pick_of_a_deleted_session_stays_open_and_drops_its_row(cx: &mut TestAppCont
         assert!(!switcher_drawn(main.cx), "{case}: closed");
     }
 
-    // The next pick after a refused one: the highlight is on the row that moved up, and Enter opens that one.
+    // A distinct second press after repaint must wait for an explicit choice.
     main.helm.push(change(
         listing(
             &["a", "b", "c"],
@@ -1412,6 +1412,11 @@ fn a_pick_of_a_deleted_session_stays_open_and_drops_its_row(cx: &mut TestAppCont
     ));
     settle(main.cx);
     keys(main.cx, "down enter");
+    assert_eq!(listed(main.cx).1, None);
+    keys(main.cx, "enter");
+    assert!(switcher_drawn(main.cx));
+    assert_eq!(refusal(main.cx).as_deref(), Some(super::SESSION_GONE));
+    keys(main.cx, "down");
     assert_eq!(listed(main.cx).1.as_deref(), Some("c"));
     keys(main.cx, "enter");
     assert!(!switcher_drawn(main.cx));
@@ -1422,7 +1427,7 @@ fn a_pick_of_a_deleted_session_stays_open_and_drops_its_row(cx: &mut TestAppCont
 /// open another session than the highlighted one, or start a template through the Quick launch row. Specified, with b
 /// deleted since the switcher read its listing:
 ///
-/// - listed last and highlighted, b is picked by Enter: the row above it, c, is highlighted, not Quick launch;
+/// - listed last and highlighted, b is picked by Enter: neither c nor Quick launch is highlighted;
 /// - listed between a and c, with c highlighted, b is clicked: c stays highlighted and Enter opens it.
 ///
 /// The refused pick also leaves the Hosts panel shown, which an accepted one closes (R-84SW3).
@@ -1445,10 +1450,11 @@ fn dropping_a_gone_session_keeps_the_highlight_off_other_rows(cx: &mut TestAppCo
         "the premise: the last match is highlighted"
     );
     keys(main.cx, "enter");
-    assert_eq!(
-        listed(main.cx),
-        (vec!["a".into(), "c".into()], Some("c".into()))
-    );
+    assert_eq!(listed(main.cx), (vec!["a".into(), "c".into()], None));
+    keys(main.cx, "enter");
+    assert_eq!(listed(main.cx).1, None);
+    keys(main.cx, "up");
+    assert_eq!(listed(main.cx).1.as_deref(), Some("c"));
     assert!(
         node(&frame(main.cx), "hosts-panel").is_some(),
         "the refused pick left the Hosts panel"
@@ -1471,6 +1477,104 @@ fn dropping_a_gone_session_keeps_the_highlight_off_other_rows(cx: &mut TestAppCo
     keys(main.cx, "enter");
     assert!(!switcher_drawn(main.cx));
     assert_eq!(selected(main.cx).as_deref(), Some("c"));
+}
+
+/// A vanished last match must not turn a second Enter into New or Quick launch.
+/// An edit can choose afresh and a click can still open a different row.
+#[gpui::test]
+fn losing_the_only_match_never_starts_a_launch(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, fleet());
+    main.helm.push(change(
+        listing(&["a", "c"], &[session("a"), session("c")]).meta,
+        &[],
+        &["b"],
+    ));
+    settle(main.cx);
+    let read = main.open_switcher();
+    main.answer(read, &[session("b")], false);
+    assert_eq!(listed(main.cx).1.as_deref(), Some("b"));
+    keys(main.cx, "enter");
+    keys(main.cx, "enter");
+    assert_eq!(listed(main.cx).1, None);
+    assert_eq!(refusal(main.cx).as_deref(), Some(super::SESSION_GONE));
+    keys(main.cx, "escape");
+
+    let read = main.open_switcher();
+    main.answer(read, &[session("b").title("unique"), session("c")], false);
+    type_query(main.cx, "unique");
+    assert_eq!(listed(main.cx), (vec!["b".into()], Some("b".into())));
+    keys(main.cx, "enter");
+    keys(main.cx, "enter");
+    assert_eq!(listed(main.cx).1, None);
+    assert_eq!(refusal(main.cx).as_deref(), Some(super::SESSION_GONE));
+    assert!(new_row_label(main.cx).unwrap().contains("unique"));
+    keys(main.cx, "backspace");
+    assert_eq!(listed(main.cx).1.as_deref(), Some(NEW_ROW_ID));
+    assert_eq!(refusal(main.cx), None);
+    keys(main.cx, "escape");
+
+    let read = main.open_switcher();
+    main.answer(read, &[session("b"), session("c")], false);
+    keys(main.cx, "enter");
+    assert_eq!(listed(main.cx).1, None);
+    click(main.cx, "quick-switcher-row-c");
+    assert_eq!(selected(main.cx).as_deref(), Some("c"));
+}
+
+/// Simulate the read reply and two separate submissions inside one window update.
+/// Waiting for a frame here would let rendering hide a missing Enter latch. Once b is
+/// refused, the second press must leave a in the list and the highlight empty.
+#[gpui::test]
+fn a_refusal_before_the_first_loaded_frame_disarms_enter(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, fleet());
+    main.helm.push(change(
+        listing(&["c"], &[session("c")]).meta,
+        &[],
+        &["a", "b"],
+    ));
+    settle(main.cx);
+    main.open_switcher();
+    assert!(field_focused(main.cx));
+    let dialog = switcher(main.cx);
+    let rows = [session("b"), session("a"), session("c")].map(|row| row.entry().value);
+    let list =
+        serde_json::from_value(json!({"sessions": rows, "total":3, "truncated":false})).unwrap();
+    main.cx.update(|window, cx| {
+        dialog.update(cx, |view, cx| {
+            assert!(matches!(view.read, Read::Loading));
+            view.answered(Read::Loaded(list), cx);
+            assert_eq!(view.selection(&view.rows(cx)), Some(Selected::Session(0)));
+            view.pick_selected(window, cx);
+            assert_eq!(view.refused, Some(super::Refused::SessionGone));
+            view.pick_selected(window, cx);
+            assert!(view.layer.is_some());
+            assert_eq!(view.selection(&view.rows(cx)), None);
+        });
+    });
+    assert_eq!(listed(main.cx), (vec!["a".into(), "c".into()], None));
+    keys(main.cx, "down down enter");
+    assert_eq!(selected(main.cx).as_deref(), Some("c"));
+}
+
+/// The gap follows surviving neighbors. A second refused click above it must
+/// not shift Down onto Quick launch when a real session follows the gap.
+#[gpui::test]
+fn another_gone_row_above_the_gap_does_not_skip_a_session(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, fleet());
+    main.helm.push(change(
+        listing(&["c"], &[session("c")]).meta,
+        &[],
+        &["a", "b"],
+    ));
+    settle(main.cx);
+    let read = main.open_switcher();
+    main.answer(read, &[session("a"), session("b"), session("c")], false);
+    keys(main.cx, "down enter");
+    assert_eq!(listed(main.cx), (vec!["a".into(), "c".into()], None));
+    click(main.cx, "quick-switcher-row-a");
+    assert_eq!(listed(main.cx), (vec!["c".into()], None));
+    keys(main.cx, "down");
+    assert_eq!(listed(main.cx).1.as_deref(), Some("c"));
 }
 
 /// R-WEFH2's accepted gap. A filtered listing leaves out sessions that exist, so a row's absence from it is no proof,
@@ -1686,8 +1790,7 @@ fn new_row_label(cx: &mut VisualTestContext) -> Option<String> {
     node(&frame(cx), NEW_ROW_ID).and_then(|row| row.label.as_deref().map(str::to_owned))
 }
 
-/// R-S1SXV: "With text typed, a pinned "New session named X" row follows the matches", in arrow-key order, and "it
-/// is selected when nothing matches". The row is how a user who typed a name nothing has gets to New without leaving
+/// A fresh query with no matches starts on New (R-S1SXV). The row is how a user who typed a name nothing has gets to New without leaving
 /// the keyboard, so it must be reachable after the matches and never in the way of the first match. Specified, over a,
 /// b and c: with nothing typed there is no New row; with `c` typed (matching c's title and a's and b's folders) the New
 /// row is drawn below the scrolling matches, named `New session named "c"` and helped "Open New with this name; nothing
@@ -1793,7 +1896,7 @@ fn a_template_query_offers_no_new_row(cx: &mut TestAppContext) {
     }
 }
 
-/// R-S1SXV: the New row is selected when no session matches, except while the session list is still loading, when
+/// R-S1SXV: a fresh search starts on New when no session matches, except while the session list is still loading, when
 /// "arrow keys cannot reach it", and R-08XQZ: "After a failed session read, the switcher's New row and template search
 /// remain usable". Enter on a list that has not arrived must not act on a guess, but a failed read must not strand a
 /// user who only wanted New. Specified: with the read unanswered and a name typed, the New row is drawn but not
@@ -2263,8 +2366,7 @@ fn a_click_on_a_template_opens_new_and_returns_from_the_hosts_panel(cx: &mut Tes
     );
 }
 
-/// R-DMFYA: "With no query, a final "Quick launch: <template>" row uses the direct quick-launch path ...; the first
-/// recent session stays selected." Its label is what tells the user which template the row starts.
+/// The first recent session starts selected if present (R-DMFYA). Its label is what tells the user which template the row starts.
 /// Specified: while the read is loading the row is drawn, labelled "Quick launch: Mark a template" with the ⚡ chord
 /// and helped "Quick launch: start the marked template directly, or open Templates to mark one", but not selected;
 /// once a, b and c arrive, a is selected and the row is drawn below the matches, with the empty field named "Search
@@ -2890,9 +2992,9 @@ fn an_environment_session_is_found_by_its_label_and_by_the_name_it_replaces(
 /// without holding the selected row (R-4F4BY) a sandbox deleted elsewhere would move the highlight to the next session
 /// between the user's look and their Enter, and open the wrong one. Specified, for `dev sandbox` over sessions a, b
 /// and c, each in a sandbox of its own: with b chosen by Down, b stays selected when a's host leaves the registry and a
-/// no longer matches, and when that host returns above it; with b's own host gone, c, which takes its place, is
-/// selected; and with c's gone too while it is selected and last, the match above it is, not New, which Enter would
-/// start. The New row stays selected through the same kind of change, and Enter on b opens b.
+/// no longer matches, and when that host returns above it. Losing b leaves a gap even when it
+/// returns. Up and Down resume around that gap. No registry change invents a refusal.
+/// New also stays selected through a push, and Enter on b opens b.
 #[gpui::test]
 fn a_pushed_registry_never_moves_the_selection_to_another_session(cx: &mut TestAppContext) {
     use crate::session_list::environment_tests::Provider;
@@ -2943,9 +3045,21 @@ fn a_pushed_registry_never_moves_the_selection_to_another_session(cx: &mut TestA
     push(&mut main, None);
     expect(&mut main, &["a", "b", "c"], "b");
     push(&mut main, Some(3));
+    assert_eq!(listed(main.cx), (vec!["a".into(), "c".into()], None));
+    push(&mut main, None);
+    keys(main.cx, "enter");
+    assert_eq!(listed(main.cx).1, None);
+    assert_eq!(refusal(main.cx), None);
+    keys(main.cx, "up");
+    expect(&mut main, &["a", "b", "c"], "a");
+    keys(main.cx, "down");
+    push(&mut main, Some(3));
+    keys(main.cx, "down");
     expect(&mut main, &["a", "c"], "c");
     push(&mut main, None);
     push(&mut main, Some(4));
+    assert_eq!(listed(main.cx).1, None);
+    keys(main.cx, "up");
     expect(&mut main, &["a", "b"], "b");
     push(&mut main, None);
 
@@ -2959,6 +3073,69 @@ fn a_pushed_registry_never_moves_the_selection_to_another_session(cx: &mut TestA
     push(&mut main, None);
     keys(main.cx, "enter");
     assert_eq!(selected(main.cx).as_deref(), Some("b"));
+}
+
+/// Two matches disappear with one sandbox label. Apply the registry change
+/// and Enter before the same repaint, then restore it. A transient loss must
+/// still disarm Enter, and Down must follow the remaining match order.
+#[gpui::test]
+fn losing_two_host_matches_keeps_enter_off_new(cx: &mut TestAppContext) {
+    use crate::session_list::environment_tests::Provider;
+    let hosts = environments([(Provider::Sandbox, None), (Provider::Sandbox, None)]);
+    let mut state = fleet();
+    state.push(hosts.clone());
+    let mut main = open_main(cx, state);
+    let read = main.open_switcher();
+    main.answer(
+        read,
+        &[
+            session("a").host(2),
+            session("b").host(2),
+            session("c").host(3),
+        ],
+        false,
+    );
+    keys(main.cx, "d e v space s a n d b o x down");
+    assert_eq!(listed(main.cx).1.as_deref(), Some("b"));
+    let dialog = switcher(main.cx);
+    let gone = farhelm_proto::ui_channel::HostView::key(2);
+    let registry = |remove: bool| {
+        let mut state = hosts.clone();
+        if remove {
+            state.meta.order.retain(|key| *key != gone);
+            state.entries.retain(|entry| entry.key != gone);
+        }
+        farhelm_helm_client::collections::decode_changes(CollectionChanges {
+            collection: state.collection,
+            meta: state.meta,
+            upsert: state.entries,
+            remove: remove.then(|| gone.clone()).into_iter().collect(),
+        })
+        .unwrap()
+    };
+    main.cx.update(|window, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        store.update(cx, |store, cx| store.apply(&registry(true), cx));
+        dialog.update(cx, |view, cx| {
+            assert_eq!(view.rows(cx).matches, [2]);
+            view.pick_selected(window, cx);
+            assert!(view.layer.is_some());
+        });
+        store.update(cx, |store, cx| store.apply(&registry(false), cx));
+    });
+    settle(main.cx);
+    assert_eq!(
+        listed(main.cx),
+        (vec!["a".into(), "b".into(), "c".into()], None)
+    );
+    main.cx.update(|_, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        store.update(cx, |store, cx| store.apply(&registry(true), cx));
+    });
+    settle(main.cx);
+    assert_eq!(listed(main.cx), (vec!["c".into()], None));
+    keys(main.cx, "down");
+    assert_eq!(listed(main.cx).1.as_deref(), Some("c"));
 }
 
 /// The unplaced case drawn: the row keeps the host's name without a mark, as the sidebar keeps its, so a session is

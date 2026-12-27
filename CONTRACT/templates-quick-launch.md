@@ -140,8 +140,9 @@ terminal-core part.
 - R-2DQ0C: A template without the "opens New" tag can still need New when current launch inputs cannot be resolved.
 - R-2ECM7: Enter starts the highlighted template, and a click starts the clicked row's template, through the fresh
   quick-launch path from intrinsic defaults (R-JAC03).
-- R-PZRJ5: A template name exactly equal to the trimmed query (case-sensitive) is highlighted over an earlier substring
-  match, and Enter starts it.
+- R-PZRJ5: When the template list first chooses after opening or a query edit, a case-sensitive exact match for the
+  trimmed query beats an earlier substring match. A later exact match cannot take the highlight or Enter from the chosen
+  template.
 - R-MVFNJ: With no match and no template chosen, Enter does nothing; a chosen template deleted while the list is open
   gives the missing-name error.
 - R-EYW5X: A partial template picked from the list opens New with its choices applied.
@@ -637,9 +638,12 @@ review
 
 ### R-PZRJ5: Exact names win the highlight
 
-Arrowing to another row changes that choice.
+Arrowing to another row changes that choice. The first results after a wait count as a fresh choice if no template has
+yet been chosen for this query.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::a_pushed_exact_name_waits_for_an_edit,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::editing_after_a_push_selects_the_exact_name,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::an_exact_name_is_started_over_an_earlier_match_until_the_arrows_move
 
 ### R-MVFNJ: Enter with nothing to start

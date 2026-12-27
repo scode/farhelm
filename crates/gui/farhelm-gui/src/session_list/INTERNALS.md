@@ -58,8 +58,9 @@ Rules for the list, session pane and checkout trash (`../trash.rs` and `../trash
 
 **Quick switcher and naming dialogs**
 
-- R-GKGJR: The quick switcher takes host marks and names from the registry the store holds, while keeping its own
-  session listing; a registry change never moves the selection off a row that is still listed.
+- R-GKGJR: The switcher uses registry host marks and names with its own listing. Keep the selection by identity. If it
+  disappears, keep the query and any refusal. Select nothing until an edit, row click or arrow (R-4F4BY). Up and Down
+  select the rows before and after the lost slot respectively, clamped at the ends.
 - R-VWVKA: Quick switcher rows reuse the sidebar's harness mark, status mark and activity-age formatter.
 - R-W1Z0F: The quick switcher holds the ticker's wall clock only while an activity age is visible.
 - R-XDDVD: The quick switcher and the template list share the dialog frame's control header and footer; the frame's
@@ -272,9 +273,8 @@ test:groups_tests.rs::row_menu_can_move_to_a_group_with_no_displayed_members, re
 Beyond R-KBCWJ and R-SXMET: The quick switcher (`quick_switcher.rs`) draws each session's host mark from the host
 registry the GUI store holds as pushed, while keeping its own session listing (its one read per opening). It also gives
 a host's display name (R-TNNA4) and the label of a session's own sandbox or container (R-9V9W1, R-G5AX6); the name that
-label replaces comes from the listing (R-6HPXC). The selected row stays selected when a pushed registry changes which
-sessions match, and when a pick drops a gone session (R-WEFH2). If the selected session itself leaves the list, the
-match that takes its place is selected, or the one above if it was last.
+label replaces comes from the listing (R-6HPXC). Keep a matching row selected when others disappear (R-WEFH2). After
+loss, Enter does nothing even if the row returns.
 
 enforced_by: test:quick_switcher/tests.rs::a_row_draws_its_hosts_chosen_mark_to_the_right_of_the_destination,
 test:quick_switcher/tests.rs::the_local_host_is_found_by_the_name_its_rows_draw,

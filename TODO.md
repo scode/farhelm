@@ -63,11 +63,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Keep Enter from switching targets when a list changes.** If the highlighted session disappears, leave nothing
-  selected until an arrow, search edit or row click. Keep the query and any refusal visible. Keep the selected template
-  in Cmd+J when a new exact match arrives in the background. From plan `launcher-lists-stay-steady`. Plan:
-  `plans/queue/switcher-highlight-stability.md`.
-
 - **Say which folders Checkout Trash can permanently delete.** In per-host and all-host Delete all confirmations, make
   the button help and both explanations agree on singular and plural counts, separate checked and unchecked entries and
   explain what can remain on disk. From plan `tests-gui-hosts-and-settings`. Plan:
