@@ -2,9 +2,7 @@
 
 The index for cutting releases, publishing release advisories, curating the changelog and changing the release workflow:
 the rules every release follows, then one reading list per role. The procedures themselves are in `releasing/.agents/`.
-`dist-workspace.toml`'s header explains the release machinery itself and why it is shaped the way it is; these files are
-the procedure that drives it. The rule every PR follows (leave a changelog fragment) is in `AGENTS.md`, "Changelog
-fragments", not here.
+`releasing/.agents/workflow.md` explains how builds, validation and recovery fit together.
 
 After a compaction or resume, re-read every file in your role's reading list before your next action.
 
@@ -65,7 +63,7 @@ The workflow builds the release, validates it, and publishes its archives on a G
 never sees a signing key. A release reaches users only once the maintainer has signed its `SHA256SUMS` and published it
 on get.farhelm.io, from a trusted host with tooling that deliberately lives outside this repository; agents do not
 author, run, or replace that step. Until then nothing installs it: the installer and the helm read get.farhelm.io only.
-`dist-workspace.toml`'s header and `SHARED/release-site.md` (R-H8H0A, R-KP123) say why.
+`releasing/.agents/workflow.md` and `SHARED/release-site.md` (R-H8H0A, R-KP123) say why.
 
 The signed `SHA256SUMS` lists exactly five files, sorted by name: the four archives
 `farhelm-aarch64-apple-darwin.tar.gz`, `farhelm-aarch64-unknown-linux-musl.tar.gz`,
@@ -88,22 +86,17 @@ same purpose and keys apply to the standing `announcements-test.json` and `annou
 Keep the test entry out of the production feed. Its title is **Farhelm brick test announcement** and it must target the
 candidate Mac without expiring before the test.
 
-Main's version is always `0.0.0-unreleased`, in both the root `Cargo.toml` and `packaging/farhelm-desktop/dist.toml`.
-Every kind of release sets its real version in a release commit that lives only under its tag: a stable one on its
-`release-X.Y.Z` branch, an RC or dev one in a bump PR that is closed without merging. Never merge a release commit into
-main, and never let a bump ride into main inside another PR (a squash merge of a PR stacked on a bump commit does
-exactly that). Anything built from main then says plainly that it is not a release; the root `Cargo.toml` explains what
-a release number on main would break.
+Main uses `0.0.0-unreleased` in the root `Cargo.toml`. Both packages inherit it. Every kind of release sets its real
+version in a release commit that lives only under its tag: a stable one on its `release-X.Y.Z` branch, an RC or dev one
+in a bump PR that is closed without merging. Never merge a release commit into main, and never let a bump ride into main
+inside another PR (a squash merge of a PR stacked on a bump commit does exactly that). Anything built from main then
+says plainly that it is not a release; the root `Cargo.toml` explains what a release number on main would break.
 
 When making a PR whose title type is `feat`, `fix`, `perf`, `style` or `revert`, or carries `!`, or whose change has a
 user-facing effect, read `AGENTS.md`, "Changelog fragments", before committing the change. Fence: the fragment is added
 in the same commit as the change.
 
-Before changing release plumbing (`.github/workflows/release.yml`, `dist-workspace.toml`,
-`.github/dist-build-setup.yml`), read `releasing/.agents/workflow.md` in full, and the rest of `releasing/AGENTS.md`,
-"Release workflow edits", before the first edit. Fence: `release.yml` is generated: never hand-edit it; change the
-config and regenerate. Changing the release workflow means updating the validation inventory in `.agents/validation.md`
-in the same change.
+Before changing a release workflow, read `releasing/AGENTS.md`, "Release workflow edits".
 
 ## Notifying the maintainer
 
@@ -129,8 +122,8 @@ the kinds the procedures have, each only when its procedure actually makes it:
   the in-app announcements when the request does not answer them, an upgrade-floor raise (an unchanged floor is
   reported, not asked about), an earlier-base release path, a fix forward that is the maintainer's call, an inferred
   editorial rule, a brick test that could not run.
-- A line or task only the maintainer can do, once the procedure waits on it: the RC or dev signing-and-install line, the
-  stable publish line, the brick test, deploying the website for stable upgrade highlights, the line that moves
+- A line or task only the maintainer can do, once the procedure waits on it: the RC or dev signing and installation, the
+  stable publication, the brick test, deploying the website for stable upgrade highlights, the line that moves
   `/latest`.
 - An approval or verdict the procedure waits for: the notes approval once it is all that is left, the brick test
   verdict, the confirmation that the release is good and going out. Handing over the release-note review page is not a
@@ -291,7 +284,7 @@ Before settling the base and version, read these in full:
 Phase files: on reproducing a failed pre-tag check or gate failure, read `.agents/narrow-tests.md`.
 
 Fence: every rule in `releasing/AGENTS.md`, "Rules for every release". The bump PR is closed without merging, and agents
-never run the signing and install line they hand the maintainer.
+never run the maintainer-owned signing, publication or installation steps.
 
 ### Dev release ("cut a dev release", "cut a dev release with this stack")
 
@@ -339,17 +332,14 @@ publish either file.
 
 ### Release workflow edits
 
-Before editing `.github/workflows/release.yml`, `dist-workspace.toml` or `.github/dist-build-setup.yml`, read these in
-full:
+Before editing the release workflows, read these in full:
 
 - `releasing/.agents/workflow.md`
-- `dist-workspace.toml`'s header
 - `AGENTS.md`, "Tests and validation" (root), and `.agents/validation.md`
 - `.agents/run-all-tests.md` (it pushes the gate rehearsal, and its lists change with the workflow)
 
-Fence: `release.yml` is generated: never hand-edit it; change the config and regenerate. The generated rehearsal
-workflow is never merged. A change to the release workflow updates the check inventory in `.agents/validation.md`, and
-`.agents/run-all-tests.md`'s lists where they name the gate, in the same change.
+Keep the tag workflow the sole publisher. Update the inventories in `.agents/validation.md` and
+`.agents/run-all-tests.md` in the same change. Never push a tag to test the workflow.
 
 ### Changelog curation
 
@@ -401,7 +391,7 @@ the working tree, the index or refs; other revisions are read only through `git 
 ### Release tooling edits
 
 Before editing `releasing/check-changelog.py`, `releasing/finalize-release-notes.py`, `releasing/notes-review-page.py`,
-`releasing/rehearse-release-gate.py` or `releasing/EDITORIAL_GUIDANCE.md`, read these in full:
+`releasing/candidate.py` or `releasing/EDITORIAL_GUIDANCE.md`, read these in full:
 
 - `releasing/.agents/changelog.md` (the checker must stay compatible with older sections)
 - `releasing/.agents/stable.md` (the steps these scripts serve)

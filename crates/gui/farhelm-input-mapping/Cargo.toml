@@ -6,9 +6,6 @@ license.workspace = true
 repository.workspace = true
 description = "Native key, text and pointer events mapped to the supervisor's grid input messages"
 
-[package.metadata.dist]
-dist = false
-
 # Framework-free on purpose (R-Q6PFX): the GUI copies its native event fields into this
 # crate's types, so the mapping is tested against the real encoder without a window.
 [dependencies]

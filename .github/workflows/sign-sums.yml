@@ -1,61 +1,24 @@
-# The release's last check before the maintainer signs it: validates every
-# payload Farhelm itself consumes, as PUBLISHED, and signs nothing (D3).
-#
-# cargo-dist calls this as a custom PUBLISH job — after `host` has created the
-# GitHub Release and uploaded the archives, before `announce`. So it works on
-# the assets as published (downloading them back from the release) rather
-# than on build outputs: what gets checked is exactly what a user will fetch.
-#
-# The file keeps its old name, `sign-sums`, because dist's generated
-# `release.yml` calls it by that name; it no longer signs. CI never sees a
-# signing key. The maintainer signs each release's `SHA256SUMS` on a trusted
-# host, with tooling that lives outside this repository on purpose so that
-# agents with write access here cannot author it, and publishes the release
-# on get.farhelm.io (R-RKPP6, R-KP123; the published layout is R-H8H0A). A
-# `SHA256SUMS` or `SHA256SUMS.minisig` on the GitHub release is therefore
-# unexpected, and this job refuses one.
-#
-# ## What the checksums do and do not cover
-#
-# `SUMS_MEMBERS` is the four archives the helm and `install.sh` download:
-# `farhelm` for x86_64 Linux, arm64 Linux and Apple-silicon macOS, and the
-# macOS desktop shell. The signed `SHA256SUMS` on get.farhelm.io covers
-# those and the release's `install.sh`, and nothing else. cargo-dist also
-# publishes metadata beside them — `dist-manifest.json`, a `.sha256` per
-# archive, and its own lowercase `sha256.sum` — none of which Farhelm reads.
-# This job is where the COMPLETE release inventory is known: it requires
-# every name Farhelm's release contract promises and rejects any name outside
-# the allowlist, so a fifth product artifact fails the release rather than
-# sitting on it outside what gets signed.
-#
-# The published-payload list is duplicated from `assets.rs`'s `sums_members()`,
-# which is Rust and cannot be imported here. `assets.rs`'s test module parses
-# the block between the SUMS MEMBERS markers below and asserts the two lists
-# are identical, so the duplication is checked rather than trusted.
-#
-# ## If this workflow fails after the release exists
-#
-# `host` creates the GitHub Release before this runs, so a failure here leaves
-# a public GitHub release that nothing reads until the maintainer publishes it
-# on get.farhelm.io, which they must not do for a release this job refused.
-# The recovery procedure is in `dist-workspace.toml`'s header: delete the
-# RELEASE (never the tag) and re-run.
-name: sign-sums
-
+# SHA256SUMS and its signature belong on get.farhelm.io. This job only prints the five digests.
+name: Verify public release
 on:
   workflow_call:
     inputs:
-      plan:
-        description: dist's plan manifest, as JSON. Carries the tag being released.
+      artifact:
         required: true
         type: string
+      digest:
+        required: true
+        type: string
+    outputs:
+      complete:
+        value: ${{ jobs.validate.outputs.complete }}
 
-# Literals only. `TAG` is deliberately NOT here: it needs the `inputs` context,
-# and keeping context-bearing values at job scope keeps this block trivially
-# correct.
+permissions:
+  contents: read
+  actions: read
+
 env:
-  # The four payload names `SHA256SUMS` covers, sorted. Keep them sorted and
-  # keep the markers: `assets.rs`'s parity test reads this block verbatim.
+  # The Rust provisioning tests compare this block with RELEASE_ARCHIVES.
   # BEGIN SUMS MEMBERS
   SUMS_MEMBERS: |
     farhelm-aarch64-apple-darwin.tar.gz
@@ -63,263 +26,23 @@ env:
     farhelm-desktop-aarch64-apple-darwin.tar.gz
     farhelm-x86_64-unknown-linux-musl.tar.gz
   # END SUMS MEMBERS
-  # cargo-dist metadata the release contract PROMISES. Unsigned — Farhelm reads
-  # none of it — but required as stable, machine-readable release metadata for
-  # downstream tooling. The per-archive `.sha256` names are derived from
-  # SUMS_MEMBERS at use, so only the fixed name is here.
-  REQUIRED_METADATA: |
-    dist-manifest.json
-  # Metadata that may or may not appear, depending on what dist emits. Allowed,
-  # never required, never signed. `sha256.sum` is dist's own lowercase unified
-  # checksum file — easy to mistake for Farhelm's uppercase `SHA256SUMS`, and
-  # unrelated to it.
-  OPTIONAL_METADATA: |
-    sha256.sum
 
 jobs:
-  # ------------------------------------------------------------------------
-  # Everything that inspects, unpacks, or RUNS the release candidate.
-  # Read-only token, no secrets: `secrets: inherit` reaches this job, but
-  # nothing here reads one.
-  # ------------------------------------------------------------------------
   validate:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    env:
-      # dist passes the release tag inside the plan manifest; there is no
-      # separate tag input. The tag is `vX.Y.Z` — already carrying the `v`.
-      TAG: ${{ fromJson(inputs.plan).announcement_tag }}
+    timeout-minutes: 25
+    outputs:
+      complete: ${{ steps.verify.outputs.complete }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # For the archive validator and the ELF checker; this job never
-          # pushes.
+          ref: ${{ github.sha }}
           persist-credentials: false
-
-      # cargo-dist accepts `0.0.3` and `farhelm-v0.0.3` for the same version,
-      # but `release_payloads.rs` verifies a trusted comment of exactly
-      # `farhelm v{CARGO_PKG_VERSION}` — so any other spelling produces a
-      # release no shipped helm can install. `.github/dist-build-setup.yml`
-      # refuses it before the build, and this refuses it before the checks.
-      - name: Assert the tag names this workspace's exact version
-        run: |
-          set -euo pipefail
-          matches=$(grep -c '^version = "' Cargo.toml)
-          test "$matches" = 1 || {
-            echo "expected exactly one top-level version in Cargo.toml, found $matches" >&2
-            exit 1
-          }
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
-          if [ "$TAG" != "v$version" ]; then
-            echo "tag $TAG does not name this workspace's version" >&2
-            echo "  expected exactly: v$version" >&2
-            exit 1
-          fi
-          echo "ok: $TAG matches [workspace.package].version"
-
-      # Two questions at once, because both are about the release's asset
-      # list as a whole:
-      #
-      # - is every promised asset there? The four payloads plus the cargo-dist
-      #   metadata the release contract names. A silently missing manifest
-      #   would leave a nominally complete release without its promised
-      #   machine-readable inventory.
-      # - is anything published that is not on those lists? A new dist
-      #   output, or a stray upload, would otherwise sit on the release
-      #   outside what the maintainer signs, indistinguishable to a user from
-      #   the assets that are covered. That includes a `SHA256SUMS` or its
-      #   signature: those are published only on get.farhelm.io now, so one
-      #   here came from somewhere it should not have.
-      - name: Take inventory of the release
-        timeout-minutes: 2
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          printf '%s\n' "$SUMS_MEMBERS" | grep -v '^$' | sort >payloads
-          {
-            cat payloads
-            grep '\.tar\.gz$' payloads | sed 's/$/.sha256/'
-            printf '%s\n' "$REQUIRED_METADATA" | grep -v '^$'
-          } | sort -u >required
-          {
-            cat required
-            printf '%s\n' "$OPTIONAL_METADATA" | grep -v '^$'
-          } | sort -u >allowed
-
-          # GitHub can briefly return a stale or missing release immediately
-          # after creation. Use one complete snapshot for the downloads below.
-          for delay in 0 2 4 8 16; do
-            sleep "$delay"
-            if ! gh release view "$TAG" --json assets >release-assets.json; then
-              : >published
-              continue
-            fi
-            jq -r '.assets[] | select(.state == "uploaded" and .size > 0) | .name' release-assets.json | sort >published
-            if [ -z "$(comm -23 required published)" ]; then
-              break
-            fi
-          done
-          missing=$(comm -23 required published)
-          if [ -n "$missing" ]; then
-            echo "$TAG is missing assets the release contract promises:" >&2
-            printf '%s\n' "$missing" | sed 's/^/  /' >&2
-            exit 1
-          fi
-          unexpected=$(jq -r '.assets[].name' release-assets.json | sort | comm -23 - allowed)
-          if [ -n "$unexpected" ]; then
-            echo "$TAG carries assets the release contract does not name:" >&2
-            printf '%s\n' "$unexpected" | sed 's/^/  /' >&2
-            echo "add them to SUMS_MEMBERS if they are payloads, or to the metadata lists if they are not;" >&2
-            echo "SHA256SUMS and its signature belong on get.farhelm.io, never on the GitHub release" >&2
-            exit 1
-          fi
-          echo "ok: $(wc -l <published) assets, all accounted for"
-
-      - name: Download the published payloads
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          mkdir -p assets
-          while read -r name; do
-            [ -n "$name" ] || continue
-            # A fresh listing per payload can reintroduce a stale view.
-            url=$(jq -er --arg name "$name" '.assets[] | select(.name == $name) | .apiUrl' release-assets.json)
-            gh api "$url" -H 'Accept: application/octet-stream' >"assets/$name"
-            test -s "assets/$name"
-          done <<<"$SUMS_MEMBERS"
-
-      # Structure before contents. `scripts/check-release-archive.py` reads tar
-      # HEADERS rather than a `tar tzf` listing, so a symlink or hard link
-      # wearing the binary's name cannot pass as one and then redirect the
-      # architecture checks below; see that script's docstring. It also
-      # extracts the binary itself, which is why the checks that follow read
-      # `binaries/` rather than anything `tar x` produced.
-      - name: Validate each archive's structure and architecture
-        run: |
-          set -euo pipefail
-          mkdir -p binaries
-          for archive in assets/*.tar.gz; do
-            name=$(basename "$archive")
-            prefix=${name%.tar.gz}
-            # The desktop archive alone carries a declared data file beside
-            # its binary: the app icon `install.sh` builds `Farhelm.app`
-            # from. `--extra-file` REQUIRES it, so a build that stopped
-            # staging the icon fails here instead of shipping an archive the
-            # installer can no longer assemble a bundle from.
-            case "$name" in
-              farhelm-desktop-*)
-                binary=farhelm-desktop
-                extra=(--extra-file Farhelm.icns)
-                ;;
-              farhelm-*)
-                binary=farhelm
-                extra=()
-                ;;
-              *)
-                echo "no expected binary known for $name" >&2
-                exit 1
-                ;;
-            esac
-            # `file`'s wording differs between GNU and BSD, so these are
-            # substrings, not an exact match. The `x86_64` rejection is what
-            # actually catches an Apple archive built for the wrong machine:
-            # a universal or Intel binary would still say "Mach-O".
-            case "$prefix" in
-              *-x86_64-unknown-linux-musl) expect=(--expect-file 'ELF 64-bit' --expect-file 'x86-64') ;;
-              *-aarch64-unknown-linux-musl) expect=(--expect-file 'ELF 64-bit' --expect-file 'ARM aarch64') ;;
-              *-aarch64-apple-darwin)
-                expect=(--expect-file 'Mach-O 64-bit' --expect-file 'arm64' --reject-file 'x86_64')
-                ;;
-              *)
-                echo "no expected architecture known for $prefix" >&2
-                exit 1
-                ;;
-            esac
-            # `${a[@]+...}` because expanding an empty array under `set -u`
-            # is an error before bash 4.4, and this must not depend on the
-            # runner's bash.
-            python3 scripts/check-release-archive.py \
-              --archive "$archive" --prefix "$prefix" --binary "$binary" \
-              --extract-to "binaries/$prefix" "${expect[@]}" ${extra[@]+"${extra[@]}"}
-          done
-
-      # The Linux payloads are pushed to hosts we do not control and run
-      # against whatever libc is there — which is why they are static musl
-      # (D4). A dynamically linked one would install fine and fail at first
-      # exec on the host, far from anything that could explain it.
-      #
-      # `check-static-elf.sh` is the same script the CentOS provisioning test
-      # and the Podman test payloads run on what they built; here it runs on
-      # what was published. It fails when an inspection FAILS, not only when
-      # an inspection reports something bad.
-      - name: Assert the Linux payloads are static
-        run: |
-          set -euo pipefail
-          for binary in binaries/*-unknown-linux-musl; do
-            case "$binary" in
-              *x86_64-unknown-linux-musl) target=x86_64-unknown-linux-musl ;;
-              *aarch64-unknown-linux-musl) target=aarch64-unknown-linux-musl ;;
-              *)
-                echo "no target triple derivable from $binary" >&2
-                exit 1
-                ;;
-            esac
-            scripts/check-static-elf.sh "$binary" "$target"
-          done
-
-      # The one check that RUNS the shipped artifact instead of inspecting it.
-      #
-      # A build job that lost the release mark (`crates/farhelm-helm/build.rs`,
-      # D13) still produces a perfectly valid static executable, but its helm
-      # has no host payloads by default. Nothing else in this pipeline can
-      # tell those two binaries apart, so this asks the artifact directly,
-      # through `farhelm internal build-info` (its doc comment in
-      # `crates/farhelm/src/main.rs` is the output contract).
+          submodules: recursive
       - name: Prove the published farhelm is release-shaped
-        # Bounded: a binary that hangs must fail the job, not hold it until
-        # GitHub's six-hour limit.
-        timeout-minutes: 5
-        run: |
-          set -euo pipefail
-          binary=$PWD/binaries/farhelm-x86_64-unknown-linux-musl
-          version=${TAG#v}
-
-          reported=$("$binary" --version)
-          if [ "$reported" != "farhelm $version" ]; then
-            echo "the published binary reports '$reported', expected 'farhelm $version'" >&2
-            exit 1
-          fi
-
-          if ! "$binary" internal build-info >build-info.out; then
-            echo "the published binary could not report its build info" >&2
-            exit 1
-          fi
-          # cmp rather than a string comparison: `$(...)` would strip trailing
-          # newlines, and the contract is the exact bytes.
-          if ! printf 'version=%s\nrelease-build=yes\n' "$version" | cmp -s - build-info.out; then
-            echo "the published binary is not a release build of $version; it reports:" >&2
-            sed 's/^/  /' build-info.out >&2
-            echo "expected exactly 'version=$version' and 'release-build=yes', each on its own line" >&2
-            echo "release-build=no is what a build that lost the release mark looks like" >&2
-            exit 1
-          fi
-          echo "ok: the published farhelm $version is a release build"
-
-      # The digests of the bytes every check above just passed, plus the
-      # tag's `install.sh`, in the sorted `sha256sum` form of the signed
-      # `SHA256SUMS`, so the log can be compared with that file line for line.
-      # Informational: nothing reads this log automatically.
-      - name: Print the validated digests
-        run: |
-          set -euo pipefail
-          # The installer is the tag's own copy (this job checked out the
-          # tag), named as the signed file names it.
-          cp scripts/install.sh assets/install.sh
-          cd assets
-          # Sorted, so the output is a function of the release and not of
-          # download order. `assets.rs` pins the same order for the payloads.
-          { printf '%s\n' "$SUMS_MEMBERS" | grep -v '^$'; echo install.sh; } | sort | xargs sha256sum
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ inputs.artifact }}
+          DIGEST: ${{ inputs.digest }}
+        run: python3 releasing/github_release.py verify

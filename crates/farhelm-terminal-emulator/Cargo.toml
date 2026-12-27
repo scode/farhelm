@@ -6,12 +6,6 @@ license.workspace = true
 repository.workspace = true
 description = "The supervisor's terminal emulator: interprets one terminal's output, answers its queries and tracks its modes"
 
-# A library linked into the supervisor, never an artifact of its own; see
-# `farhelm-helm/Cargo.toml` for why every non-shipping member says so
-# explicitly.
-[package.metadata.dist]
-dist = false
-
 # A crate of its own rather than a supervisor module: the supervisor's
 # test binary is slow to build, and this crate's property and hostile-output
 # tests need quick iteration. It depends on no other Farhelm crate.

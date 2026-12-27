@@ -28,7 +28,7 @@ accepted = [
 ignore-dev-dependencies = true
 ignore-build-dependencies = false
 
-# Every target a Farhelm release builds (`targets` in `dist-workspace.toml`), so a dependency compiled for only one
+# Every target a Farhelm release builds (`TARGETS` in `releasing/payloads.py`), so a dependency compiled for only one
 # platform still has its notice in the shared file.
 targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl"]
 

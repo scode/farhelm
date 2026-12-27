@@ -6,11 +6,6 @@ license.workspace = true
 repository.workspace = true
 description = "One terminal attachment's grid screen, history, selection and links, from the supervisor's grid stream"
 
-# A library; see `farhelm-helm/Cargo.toml` for why every non-shipping member
-# says so explicitly instead of relying on having no binary target.
-[package.metadata.dist]
-dist = false
-
 # Framework-free on purpose (R-Q6PFX): no gpui here, so the model is tested without a window.
 [dependencies]
 farhelm-proto.workspace = true

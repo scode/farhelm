@@ -14,7 +14,7 @@ changelog curation reading lists include it. Step numbers in this file refer to 
 > asking also runs without a notification.
 
 A stable release uses current `origin/main` by default. The changelog section and any selected announcement changes land
-on main first, in the changelog PR. The release branch is cut after it merges, so the bump commit keeps its three-file
+on main first, in the changelog PR. The release branch is cut after it merges, so the bump commit keeps its two-file
 shape and main is the only place the notes ever live. The section lands as a draft, and the procedure does not wait for
 the maintainer to approve its wording: the tag builds, and the release can be signed and brick tested, while they review
 it. The approved text then replaces the draft on main and on the GitHub release (step 3). The tag keeps its original
@@ -167,19 +167,19 @@ changelog PR. Stable re-cuts carry over the settled list without asking again.
    not wait for it.
    - Make a finalization PR on the latest main, titled as `docs:` (it is not a `fix`, and needs no fragment), that
      replaces the `## vX.Y.Z` section of `CHANGELOG.md` with the section file, copied verbatim as step 2 describes, so
-     the draft notice goes away. The heading must stay exactly as step 4 landed it, date included, because dist named
-     the GitHub release after it; step 4 keeps the section file's heading in step with it. Add any guidance recorded
-     earlier in this step and run `python3 releasing/check-changelog.py format`. When the tag's GitHub release already
-     exists, also run `python3 releasing/finalize-release-notes.py --tag vX.Y.Z --ref <the PR's head commit> --dry-run`
-     before merging, so a heading or notice slip shows up while it is still one PR to fix rather than two. Then merge it
-     as part of this procedure. It goes to main only, never to the release branch, which keeps the draft the tag was
-     built from.
+     the draft notice goes away. The heading must stay exactly as step 4 landed it, date included, because the workflow
+     named the GitHub release after it; step 4 keeps the section file's heading in step with it. Add any guidance
+     recorded earlier in this step and run `python3 releasing/check-changelog.py format`. When the tag's GitHub release
+     already exists, also run
+     `python3 releasing/finalize-release-notes.py --tag vX.Y.Z --ref <the PR's head commit> --dry-run` before merging,
+     so a heading or notice slip shows up while it is still one PR to fix rather than two. Then merge it as part of this
+     procedure. It goes to main only, never to the release branch, which keeps the draft the tag was built from.
    - Once that has merged and the tag's GitHub release exists (step 7), fetch and run
      `python3 releasing/finalize-release-notes.py --tag vX.Y.Z`. It replaces the draft notes in the release body with
      the section now on main, leaves the download tables and the release name alone, and refuses when the body is not
-     what dist wrote. Run it again when in doubt; once finalized, it reports so and changes nothing. A GitHub release
-     that is deleted and recreated (the recovery procedure in `dist-workspace.toml`) comes back with the tag's draft, so
-     run it again after that.
+     the tagged draft. Run it again when in doubt; once finalized, it reports so and changes nothing. A GitHub release
+     that is deleted and recreated (the recovery procedure in `releasing/.agents/workflow.md`) comes back with the tag's
+     draft, so run it again after that.
    - If the approval changed which entries exist, which PRs they cite, or which entries are highlights (a promotion, a
      removal or a merge), bring the screenshot work from step 4 up to date the way `releasing/.agents/stable.md`,
      "Re-cutting a stable release", describes.
@@ -227,34 +227,24 @@ changelog PR. Stable re-cuts carry over the settled list without asking again.
 5. Start a `release-X.Y.Z` branch at the changelog PR's merge commit EXACTLY, not at whatever main has become since:
    anything merged after it would ship in X.Y.Z without notes and leave its fragment behind as `STALE`. Confirm
    `releasing/changelog.d/` holds only `README.md` at that commit. Then bump the version to `X.Y.Z` in the root
-   `Cargo.toml`'s `[workspace.package]` and `packaging/farhelm-desktop/dist.toml`, refresh `Cargo.lock`
-   (`cargo metadata` suffices), and commit exactly those three files as `chore: release X.Y.Z`.
+   `Cargo.toml`'s `[workspace.package]`, refresh `Cargo.lock` (`cargo metadata` suffices), and commit exactly those two
+   files as `chore: release X.Y.Z`.
 6. Before tagging: `cargo clean` (see `releasing/.agents/build-outputs.md`, "Build outputs"), then the version-parity
-   tests (`cargo nextest run -p farhelm-helm --lib -E 'test(provisioning::assets)'` through the recorder),
-   `dist plan --tag vX.Y.Z` naming BOTH packages under the version (a mismatch makes the desktop archive silently
-   vanish), and `python3 releasing/check-changelog.py announce --tag vX.Y.Z`, which must print that dist's announcement
-   matches.
+   tests (`cargo nextest run -p farhelm-helm --lib -E 'test(provisioning::assets)'` through the recorder), then
+   `python3 releasing/candidate.py preflight vX.Y.Z`. Inspect the title, body and archive names.
 7. Push the tag `vX.Y.Z` at the bump commit and watch the workflow to completion. Then verify the GitHub release: every
    asset the release contract names present and NO `SHA256SUMS` or `SHA256SUMS.minisig` (those belong on get.farhelm.io;
    the workflow refuses them), the release NOT marked prerelease, and the release page showing the changelog section
    above the download tables with the heading text as its name. Tell the maintainer it is ready to sign and publish at
    its version path, that its signed `SHA256SUMS` lists exactly the five files `releasing/AGENTS.md`, "Rules for every
-   release", names (four archives and `install.sh`, no tmux builds), and hand them exactly this line, with the version
-   filled in, to run from their release management location (outside this repository; agents never run it):
-
-   ```
-   ./bin/publish-release.sh vX.Y.Z && ./bin/deploy.sh
-   ```
-
-   It publishes the release at its version path without moving `/latest`. The maintainer asked for this one line on
-   2026-10-10, for convenience. Once they have run it, check get.farhelm.io (read-only):
-   `https://get.farhelm.io/vX.Y.Z/SHA256SUMS`, its `.minisig` and `install.sh` answer, and
-   `https://get.farhelm.io/latest` still names the previous stable release.
+   release", names. Hand over the validated digest log. Ask the maintainer to sign and publish in the separate release
+   environment without moving `/latest`. After publication check that `https://get.farhelm.io/vX.Y.Z/SHA256SUMS`, its
+   `.minisig` and `install.sh` answer, and `https://get.farhelm.io/latest` still names the previous stable release.
 
    If the screenshot subagent from step 4 has reported by now, include its PR link (or its finding that the release
    needs no screenshots) when telling the maintainer the release is ready to sign. Also say whether the notes are
    finalized (step 3). If they are not, the maintainer decides whether to sign now or after; the agent does not hold the
-   signing line back.
+   signing handoff back.
 8. Stop for the brick test. The release is now staged: anyone can install it by naming its version, and nothing installs
    it by default. Tell the maintainer it is ready to brick test, and give them the line to hand the agent on the Mac
    test host: `brick test release vX.Y.Z` (`releasing/mac-vm-test/BRICK-TEST.md`). That test runs on the maintainer's

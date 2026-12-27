@@ -6,13 +6,6 @@ license.workspace = true
 repository.workspace = true
 description = "Per-host session management: terminal hosts, agent integrations, state"
 
-# A library; see `farhelm-helm/Cargo.toml` for why every non-shipping member
-# says so explicitly instead of relying on having no binary target. The
-# supervisor reaches a host as the `farhelm` multi-call binary, not as an
-# artifact of its own.
-[package.metadata.dist]
-dist = false
-
 [features]
 # Compiles the fault and gate hooks in `service::FaultHooks`, which tests use
 # to hold a boundary still or fail a step on purpose. Off in every product

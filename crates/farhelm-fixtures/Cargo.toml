@@ -6,11 +6,6 @@ license.workspace = true
 repository.workspace = true
 description = "Stand-in agent, terminal host starter and state sweep for Farhelm's test suites; never shipped"
 
-# Test-harness support, never shipped; see `farhelm-helm/Cargo.toml` for why
-# every non-shipping member says so explicitly.
-[package.metadata.dist]
-dist = false
-
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true

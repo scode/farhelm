@@ -6,9 +6,6 @@ license.workspace = true
 repository.workspace = true
 description = "Attribute expansion for Farhelm's test-owned tracing support"
 
-[package.metadata.dist]
-dist = false
-
 [lib]
 proc-macro = true
 

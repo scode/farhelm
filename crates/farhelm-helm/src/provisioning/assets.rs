@@ -18,18 +18,9 @@
 
 use super::plan::PayloadTarget;
 
-/// One `.tar.gz` release archive: a cargo-dist package built for one target
-/// triple, holding one bare binary (`member`) nested under
-/// `<package>-<target>/`. That layout is dist's own, confirmed against dist
-/// 0.32.0's output, and is why callers locate `member` by basename rather
-/// than by an exact in-archive path.
-///
-/// `member` is the only EXECUTABLE in the archive but not the only file: a
-/// copy of `LICENSE` sits beside it (`include` in `dist-workspace.toml`).
-/// Anything that unpacks one of these must therefore select the member it
-/// wants rather than assume a single entry — and the `sign-sums` job asserts
-/// the file list is exactly those two, so a third file cannot appear
-/// unnoticed.
+/// The installer and provisioning code find the executable by basename
+/// under the package-target directory. LICENSE and the desktop icon must
+/// stay data files, even when the builder owns executable source files.
 pub struct ReleaseArchive {
     pub package: &'static str,
     pub target: &'static str,
@@ -63,9 +54,7 @@ pub const RELEASE_ARCHIVES: [ReleaseArchive; 4] = [
     },
 ];
 
-/// The published archive filename for one [`ReleaseArchive`] — dist's
-/// `unix-archive = ".tar.gz"` (D14) made concrete, not a coincidental
-/// convention this module invented on its own.
+/// The release packager, installer and provisioning cache all use this name.
 pub fn archive_name(archive: &ReleaseArchive) -> String {
     format!("{}-{}.tar.gz", archive.package, archive.target)
 }
@@ -398,42 +387,6 @@ mod tests {
             rows.len(),
             2,
             "the parser must preserve multiplicity, not deduplicate"
-        );
-    }
-
-    /// Spec: the generic dist package that builds `farhelm-desktop` declares
-    /// the same version as this workspace.
-    ///
-    /// cargo-dist announces a tag by matching package versions, and that
-    /// package's version is a hand-written literal rather than something
-    /// inherited from Cargo. Let the two diverge and a `vX.Y.Z` tag announces
-    /// only `farhelm`: the desktop archive disappears from the release with
-    /// no error anywhere — dist reports it as an informational note about
-    /// "multiple version numbers" — and the first sign of trouble is a Mac
-    /// user's `install.sh` failing to find its asset. A version bump is
-    /// exactly when this is easiest to forget, so the check lives in the
-    /// suite that runs on every change.
-    #[farhelm_testtrace::test]
-    fn desktop_dist_package_version_matches_the_workspace() {
-        const MANIFEST: &str = include_str!("../../../../packaging/farhelm-desktop/dist.toml");
-
-        let versions: Vec<&str> = MANIFEST
-            .lines()
-            .map(str::trim)
-            .filter_map(|line| line.strip_prefix("version = \""))
-            .filter_map(|rest| rest.strip_suffix('"'))
-            .collect();
-
-        assert_eq!(
-            versions.len(),
-            1,
-            "expected exactly one version key in packaging/farhelm-desktop/dist.toml, found {versions:?}"
-        );
-        assert_eq!(
-            versions[0],
-            env!("CARGO_PKG_VERSION"),
-            "packaging/farhelm-desktop/dist.toml's version must track [workspace.package].version, \
-             or a tagged release silently drops the desktop archive"
         );
     }
 }

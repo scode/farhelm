@@ -1,5 +1,5 @@
 # CI baseline: formatting, lint, desktop compilation, installer validation,
-# the dependency license and source policy, and generated-workflow checks run
+# the dependency license and source policy, and release workflow checks run
 # as separate jobs so failures report in parallel and triage is one glance. The Rust jobs that need it carry explicit
 # cargo caching with job-scoped keys; the toolchain action's
 # built-in cache is disabled everywhere so exactly one caching layer exists,
@@ -17,8 +17,7 @@ name: CI
 
 # Manual runs only. This workflow no longer fires on pushes to main or on
 # pull requests (disabled 2026-09-12): the validation that decides whether a
-# build ships is the gate inside every release build job
-# (`.github/dist-build-setup.yml`, run from the tag), and the per-change
+# build ships is the release candidate workflow run from the tag. The per-change
 # checks here were being paid on every ready PR and every merge without
 # anyone waiting on the verdict. The jobs are kept intact so that
 # `gh workflow run ci.yml --ref <branch>` still runs the whole baseline on
@@ -51,7 +50,7 @@ concurrency:
 jobs:
   uninstall-macos:
     if: inputs.suite == 'uninstall-macos'
-    # The same image the release's macOS build job uses (dist-workspace.toml).
+    # The same image the release's macOS build job uses.
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -526,23 +525,20 @@ jobs:
           about_dir=$(python3 scripts/install-pinned-cargo-about.py --output-root "$RUNNER_TEMP/cargo-about-tools") || exit 1
           python3 -B scripts/dependency-notices.py --check --cargo-about "$about_dir/cargo-about"
 
-  # The release plan checks the generated workflow at tag time. Run the
-  # same check on demand with the pinned dist so changes can be checked
-  # before a tag spends a release version.
-  # Unconditional because the inputs are workflow files, which the
-  # `changes` filter does not classify as code, and the check is seconds.
-  dist-check:
+  # Check the release gate without running native builds or touching public assets.
+  release-check:
     runs-on: ubicloud
     # Draft PRs run nothing (see the trigger comment at the top).
     if: inputs.suite != 'uninstall-macos' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     steps:
       - uses: actions/checkout@v7
-      - name: Install the pinned dist
-        # The same installer line release.yml itself uses; `bash` for
-        # pipefail so a failed download is a failure, not an empty script.
-        shell: bash
-        run: "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.32.0/cargo-dist-installer.sh | sh"
-      - name: Check the generated release workflow and artifact handoffs
+      - name: Test release packaging and publication offline
         run: |
-          python3 releasing/generate-workflow.py --check --dist ~/.cargo/bin/dist
-          python3 releasing/generate-workflow.py --self-test
+          python3 -B releasing/test-payloads.py
+          python3 -B releasing/test-candidate.py
+          python3 -B releasing/test-publication.py
+          python3 scripts/check-release-archive.py --self-test
+          scripts/check-static-elf.sh --self-test
+          scripts/build-desktop-binary.sh --self-test
+          python3 releasing/check-changelog.py --self-test
+          python3 releasing/finalize-release-notes.py --self-test

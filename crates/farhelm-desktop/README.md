@@ -30,11 +30,8 @@ On a Mac, `scripts/devbuild-mac.sh` does the same thing in release mode, stages 
 Linux `farhelm` payloads built from the same working copy (so Update works on remote hosts), and runs the app on a state
 directory of its own instead of the installed app's. Its header has the details.
 
-Only the Mac app is released. A release builds it with cargo, through `scripts/build-desktop-binary.sh`, which is the
-build command of the generic dist package `packaging/farhelm-desktop/dist.toml`: the script refuses a binary that must
-not ship and stages the one it accepts with the app icon, which the archive needs and the cargo package alone would not
-ship. The cargo package here is marked `dist = false` so the two descriptions cannot both produce an asset (R-G02WQ has
-why). On Linux the app is run from a build like the ones above (R-8QWNH).
+Only the Mac app ships. `scripts/build-desktop-binary.sh` checks it and stages the executable and icon together. On
+Linux run the app from a build as above (R-8QWNH).
 
 ## Environment overrides
 
