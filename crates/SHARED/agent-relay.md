@@ -521,10 +521,12 @@ The doorway (`validate_agent_verb`) refuses a create that names `--host` on a sp
 own host. It holds a create to at most 64 template names, each at most 128 bytes and without control characters, and a
 `--conversation` value to a non-empty literal of at most 4096 printable ASCII characters, with no space, quote or
 backslash, that no harness could read as an option (a leading dash) and Farhelm could not read as one of its
-placeholders or captured-restart locators (`pi:`, `omp:`, `codex:`, `grok:`, `claude:`). The helm applies the 128-byte
-limit to values that are not session files (R-Q5V18). Neither checks that such a conversation exists. The host name is
-bounded on its own (R-N51DP), as is the intent key, which must be non-empty and at most 512 bytes. The launch flags'
-JSON must fit the 64 KiB create cap.
+placeholders or captured-restart locators (`pi:`, `omp:`, `codex:`, `grok:`, `claude:`). When the launch flags name the
+agent, the doorway uses that agent's field name and applies the built-in agent's own limit (R-Q5V18). For a catalog ID
+the helm applies the narrower limit after checking the ID, so a typo still gets the list of choices (R-Z7720). With no
+agent named the helm applies the limit once it has resolved the agent. Neither checks that such a conversation exists.
+The host name is bounded on its own (R-N51DP), as is the intent key, which must be non-empty and at most 512 bytes. The
+launch flags' JSON must fit the 64 KiB create cap.
 
 The supervisor checks inheritance separately. With `--inherit-agent`, it refuses a spawn from a legacy session
 (R-EY4Z6). Without `--inherit-agent`, it refuses a spawn if the CLI filled in `SpawnPlacement::inherited_launch`.

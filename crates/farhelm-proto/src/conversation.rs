@@ -99,8 +99,8 @@ fn check_selector(noun: &str, value: &str, limit: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// Validate a conversation ID that is not a session file: what a custom agent reports for its session, and what a named
-/// start of an agent without session files takes.
+/// Validate a bare conversation ID, including what a custom agent reports for its session.
+/// Use [`validate_launch_conversation`] for a named start so refusals match the agent's field.
 ///
 /// Its grammar and its 128-byte limit are part of the public custom-agent contract, so they do not follow the longer
 /// limit of session files.
@@ -135,12 +135,16 @@ pub fn validate_selector_for_any_agent(value: &str) -> Result<(), String> {
 /// to the session folder, so a leading tilde cannot designate the user's home. Encoded locators belong to Farhelm's
 /// captured restart flow and are refused for both.
 pub fn validate_launch_conversation(harness: LaunchHarness, value: &str) -> Result<(), String> {
+    let name = harness.conversation_field_name();
     if !harness.named_conversation_is_file() {
-        return validate_named_conversation(value);
+        return check_selector(name, value, MAX_CONVERSATION_ID_LEN);
     }
-    check_selector("session file path", value, MAX_SESSION_PATH_BYTES)?;
+    let path = format!("{name} path");
+    check_selector(&path, value, MAX_SESSION_PATH_BYTES)?;
     if value.starts_with('~') {
-        return Err("session file paths do not expand ~; use an absolute or relative path".into());
+        return Err(format!(
+            "{path}s do not expand ~; use an absolute or relative path"
+        ));
     }
     Ok(())
 }
@@ -216,6 +220,32 @@ mod tests {
         }
         assert_eq!(validate_selector_for_any_agent(&path(4096)), Ok(()));
         assert!(validate_selector_for_any_agent(&path(4097)).is_err());
+    }
+
+    /// A refusal must point to the field the launcher shows (R-Q5V18). The public reporter and the relay
+    /// before agent selection have no such field, so neither should pick up a particular agent's wording.
+    #[farhelm_testtrace::test]
+    fn a_refused_selector_names_the_agents_field() {
+        for &harness in LaunchHarness::ALL {
+            let name = harness.conversation_field_name();
+            let reason = validate_launch_conversation(harness, "-x").unwrap_err();
+            assert!(reason.starts_with(name), "{harness:?}: {reason}");
+        }
+        for harness in [LaunchHarness::Pi, LaunchHarness::Omp] {
+            let reason = validate_launch_conversation(harness, "~/file").unwrap_err();
+            assert!(
+                reason.starts_with("session file paths"),
+                "{harness:?}: {reason}"
+            );
+        }
+        assert_eq!(
+            validate_named_conversation("-x").unwrap_err(),
+            "conversation ID must not start with a dash"
+        );
+        assert_eq!(
+            validate_selector_for_any_agent("-x").unwrap_err(),
+            "conversation ID or session file path must not start with a dash"
+        );
     }
 
     /// Specified (R-Q5V18): a refusal names the rule the value broke, for an ID, a session file and a value of an unknown

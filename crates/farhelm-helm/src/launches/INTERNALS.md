@@ -103,8 +103,8 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
 - R-DV4XK: Muse named starts use its ordinary `resume <uuid>` template; a Muse fallback suffix remains only for older
   stored launches with no resume command.
 - R-96WEK: OpenCode gets a one-time `--session` named-start suffix in the helm only. Its ordinary resume stays absent.
-- R-XZ82Q: Exhaustive per-harness facts say whether a named start is offered, takes a session file and can report
-  afterwards; labels stay in the UI composer.
+- R-XZ82Q: Exhaustive per-harness facts say whether a named start is offered, takes a session file, can report
+  afterwards, and what its identifier field is called; surrounding UI copy stays in the UI composer.
 - R-VFZYM: A custom agent's named start takes the one-time `AgentVerb::Create.conversation` selector and the same resume
   flag as its stored resume argv.
 
@@ -498,7 +498,8 @@ enforced_by: test:crates/farhelm-helm/src/launches.rs::named_start_uses_resume_a
 These facts are answered per harness, in the places the per-harness map in
 `crates/farhelm-supervisor/src/agent_kind/mod.rs` names.
 
-enforced_by: review
+enforced_by: test:crates/farhelm-proto/src/conversation.rs::a_refused_selector_names_the_agents_field,
+test:crates/farhelm-helm/src/launches.rs::named_start_holds_ids_and_session_files_to_their_own_limits, review
 
 ### R-VFZYM: A custom agent's named start
 

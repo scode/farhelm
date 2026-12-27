@@ -4213,9 +4213,20 @@ fn validate_agent_verb(verb: &AgentVerb) -> Result<(), String> {
             }
             validate_templates(templates)?;
             if let Some(value) = conversation {
-                // The agent may come from a template, so its exact limit is
-                // the helm's to apply.
-                farhelm_proto::conversation::validate_selector_for_any_agent(value)?;
+                // A misspelled built-in looks like a custom agent here.
+                // Let the helm resolve that ID before rejecting a possible
+                // session path on length alone (R-Z7720). A malformed
+                // selector still gets the field name the caller supplied.
+                if let Some(harness) = edits.agent {
+                    if !harness.uses_custom_catalog()
+                        || farhelm_proto::conversation::validate_selector_for_any_agent(value)
+                            .is_err()
+                    {
+                        farhelm_proto::conversation::validate_launch_conversation(harness, value)?;
+                    }
+                } else {
+                    farhelm_proto::conversation::validate_selector_for_any_agent(value)?;
+                }
             }
             // The flags carry the folder, title, command and resume command:
             // the create payload `validate_create_fields` bounds, counted as
@@ -7792,34 +7803,60 @@ mod tests {
         );
     }
 
-    /// Specified (R-MT5QX): this doorway lets a create's `--conversation` be as long as a session file's path, 4096 bytes,
-    /// and refuses a longer one, a character outside ASCII and a leading dash, each with its own reason.
-    ///
-    /// Why: the agent can come from a template, which only the helm resolves, so refusing by the 128-byte ID limit here would
-    /// refuse a session file the helm accepts. An ID that is too long passes here and is refused by the helm
-    /// (`named_start_holds_ids_and_session_files_to_their_own_limits`).
+    /// The relay's refusal must name the same field and limit the launcher would (R-MT5QX).
+    /// Without `--agent`, the helm may resolve a template to Pi, so even a value too long for an ID
+    /// must pass here if it could be a session file path.
     #[farhelm_testtrace::test]
     fn validate_agent_verb_bounds_a_named_conversation() {
-        let create = |conversation: String| {
+        let create = |agent, conversation: String| {
             validate_agent_verb(&AgentVerb::Create {
                 conversation: Some(conversation),
                 host: None,
                 templates: Vec::new(),
-                edits: Default::default(),
+                edits: farhelm_proto::launcher::TemplateFields {
+                    agent,
+                    ..Default::default()
+                },
                 intent_key: None,
                 confirm_yolo: false,
                 spawn: None,
             })
         };
-        assert_eq!(create("p".repeat(129)), Ok(()));
-        assert_eq!(create("p".repeat(4096)), Ok(()));
+        assert_eq!(create(None, "p".repeat(129)), Ok(()));
+        assert_eq!(create(None, "p".repeat(4096)), Ok(()));
+        // Only the helm can tell a registered custom agent from a typo of Pi.
+        assert_eq!(create(Some(LaunchHarness::Custom), "p".repeat(129)), Ok(()));
+        assert_eq!(
+            create(Some(LaunchHarness::Custom), "-x".into()).unwrap_err(),
+            "conversation ID must not start with a dash"
+        );
         for (refused, reason) in [
             ("p".repeat(4097), "the limit is 4096"),
             ("/home/é".to_string(), "printable ASCII"),
             ("--resume".to_string(), "start with a dash"),
         ] {
-            let message = create(refused).unwrap_err();
+            let message = create(None, refused).unwrap_err();
+            assert!(
+                message.starts_with("conversation ID or session file path "),
+                "{message}"
+            );
             assert!(message.contains(reason), "{reason}: {message}");
+        }
+        for (harness, field, limit) in [
+            (LaunchHarness::Goose, "session ID", 128),
+            (LaunchHarness::OpenCode, "session ID", 128),
+            (LaunchHarness::Pi, "session file path", 4096),
+            (LaunchHarness::Claude, "conversation ID", 128),
+        ] {
+            assert_eq!(create(Some(harness), "p".repeat(limit)), Ok(()));
+            assert_eq!(
+                create(Some(harness), "p".repeat(limit + 1)).unwrap_err(),
+                format!(
+                    "{field} is {} characters long, and the limit is {limit}",
+                    limit + 1
+                ),
+                "{harness:?}"
+            );
         }
     }
 
