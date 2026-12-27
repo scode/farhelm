@@ -60,9 +60,11 @@ bulk bar and marks in the session-list part.
 **Bulk actions**
 
 - R-BTHWQ: Unless confirmations are skipped, bulk Stop and Delete ask once if any target needs it and Restart/Replace
-  asks once before any replacement. Environment Delete and bulk Delete or Replace of any target with open terminal tabs
-  or whose status is lost for good (R-CR7XB) always ask. So does replacing a session with an unsent draft. Resume never
-  asks. Suspend and Stop and suspend ask once for skips, activity, uncertainty or unskipped tab warnings.
+  asks once before any replacement. Unless skipped, Delete asks about interrupted targets even without Resume. Name them
+  and explain the loss of any chance to resume them in Farhelm (R-PAD9D). Environment Delete and bulk Delete or Replace
+  of any target with open terminal tabs or whose status is lost for good (R-CR7XB) always ask. So does replacing a
+  session with an unsent draft. Resume never asks. Suspend and Stop and suspend ask once for skips, activity,
+  uncertainty or unskipped tab warnings.
 - R-MVW5B: The bulk question lists one row per target with status, name, full host and what the action will do,
   including Delete's conditional managed-checkout consequence and loss of the old session and output on Replace. Bulk
   Delete and Stop keep sidebar order and pin warnings above the scrolling list (whole-frame fallback per R-GN61V). Warn
@@ -358,16 +360,18 @@ review
 ### R-BTHWQ: When bulk actions ask
 
 With **Skip session confirmations** off, bulk Stop and Delete ask once if any target normally asks and Restart/Replace
-asks once before any replacement. Even with Skip on, any environment Delete (R-KZ5JW) or any non-excluded bulk Delete
-target with an open terminal tab (R-PAD9D) forces a question. So does Restart/Replace when it would replace a session
-with an open terminal tab or whose status is lost for good, or strand a retained draft even after exit (R-4B1FS,
-R-CR7XB). A non-excluded bulk Delete target whose status is lost for good (R-CR7XB) forces one too.
+asks once before any replacement. For Delete, interrupted targets count with or without Resume. Name them in the
+question and explain the loss of any opportunity to resume them in Farhelm (R-PAD9D). Even with Skip on, any environment
+Delete (R-KZ5JW) or any non-excluded bulk Delete target with an open terminal tab (R-PAD9D) forces a question. So does
+Restart/Replace when it would replace a session with an open terminal tab or whose status is lost for good, or strand a
+retained draft even after exit (R-4B1FS, R-CR7XB). A non-excluded bulk Delete target whose status is lost for good
+(R-CR7XB) forces one too.
 
 Resume immediately, explaining skips per row. For Suspend and Stop and suspend check eligible hosts in parallel
 (R-0QQ0X). Ask once only for skipped marks, active or uncertain hosts, or tabs Stop would close with the switch off. If
 the user moved on, explain on the rows instead of asking or sending anything requiring consent (R-V4P1S).
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::interrupted_targets_share_one_delete_question,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_draft_on_a_replace_makes_the_whole_press_ask,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::mixed_resume_skips_without_asking,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_late_question_respects_moved_focus,

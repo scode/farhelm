@@ -57,19 +57,6 @@
   throughout.
 - Execution: planned in `plans/queue/preserve-answer.md`
 
-## interrupted-sessions-deleted-without-question.md
-
-- Outcome: `fix spec+code`
-- Assessment: Code inspection confirms the reported behavior. The row and bulk actions can permanently remove
-  interrupted sessions and their resume links without asking. The header asks. No live reproduction during triage.
-- Decision: On 2026-12-26, “When should Farhelm ask before stopping, deleting or starting over?” settled 5 items. The
-  maintainer chose “Ask about work at risk — Explain conversation loss in Replace with. Ask once for any batch
-  replacements, interrupted deletions, or stopping busy agents and live shells, including Stop and suspend. Medium
-  change.” Confirm deletion of interrupted sessions consistently. Update R-5JTFV, R-08Z5Q, R-5939G, R-BTHWQ, R-PAD9D.
-- Completion criteria: Cover row, header and batch actions, including interrupted sessions without Resume. Identify
-  affected sessions and explain lost opportunities to resume. Ask once per batch. Respect Skip session confirmations.
-- Execution: planned in `plans/queue/confirm-interrupted.md`
-
 ## stop-ends-working-agent-without-question.md
 
 - Outcome: `fix spec+code`

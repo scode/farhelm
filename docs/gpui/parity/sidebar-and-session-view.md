@@ -1230,7 +1230,9 @@ otherwise; the row's Delete question is a prompt beside its row, where the old r
 - `an interrupted session shows its badge and deletes without confirming` and
   `an error session shows its badge with detail and deletes without confirming`: the marks by
   session_list/compact_tests.rs `each_ended_status_draws_its_own_mark_named_and_helped_by_its_full_wording`; the unasked
-  Delete of either by session_list/menu_tests.rs `each_delete_carries_the_precondition_of_what_its_row_showed`.
+  Delete after a failed launch by session_list/menu_tests.rs
+  `each_delete_carries_the_precondition_of_what_its_row_showed`. R-PAD9D supersedes the old behavior for interruptions.
+  The same test checks that Delete asks.
 - `a long error detail wraps completely and compact ended rows stay one line`: session_list/row_tests.rs
   `a_long_title_directory_and_error_stay_inside_the_row_at_the_narrowest_sidebar` and
   `compact_hides_the_last_line_and_the_ended_line_and_shortens_the_row`.

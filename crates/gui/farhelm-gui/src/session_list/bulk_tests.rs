@@ -1317,14 +1317,18 @@ fn a_bulk_delete_question_lists_each_target_and_cancel_keeps_the_marks(cx: &mut 
 /// question". Open tabs are where the two part ways: bulk Stop still closes them unasked, while a bulk Delete of a
 /// session that has one asks (R-PAD9D, the tests below), so the Delete here is of sessions without any. Specified: with
 /// Skip on, Stop of a (one tab) and b asks nothing and sends a's Stop with no precondition. Delete of b (running) and c
-/// (ended), neither with a tab, asks nothing; b's request refuses a tab opened since, and c's, though it waited for b,
+/// (interrupted), both tabless, asks nothing. The request for b refuses a tab opened since. The queued Delete
 /// carries c's own guard.
 #[gpui::test]
 fn skip_session_confirmations_runs_bulk_stop_and_delete_unasked(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(
         cx,
         snapshot(
-            &[(session("a"), 1), (session("b"), 0), (ended("c"), 0)],
+            &[
+                (session("a"), 1),
+                (session("b"), 0),
+                (session("c").status(json!({"state":"interrupted"})), 0),
+            ],
             true,
         ),
     );
@@ -2966,16 +2970,24 @@ fn a_connected_environments_marked_sessions_each_get_their_own_delete(cx: &mut T
 /// The old `sandbox_delete_question_coalesces_resources_without_shrinking_stop_consent` and `DialogCopy` tests: the helm
 /// cannot ask a suspended sandbox's Farhelm, so its marked sessions can only go with the whole sandbox, and the first
 /// whole Delete destroys the rest; a second request would only fail. The destructive scope must be in the question's
-/// title and answer, not only in a row. With a running and b ended on one suspended sandbox, the question and
+/// title and answer, not only in a row. With a running and b interrupted on one suspended sandbox, the question and
 /// its answer must name two sessions but just one sandbox. Both have a row, so that the answer covers
 /// no session the question left out: a's states the sandbox's whole-environment warning, and b's its own name and
-/// status and that it goes with the sandbox. Focus starts on Cancel because even unmarked sessions would be destroyed.
+/// status, deletion and loss of Resume. Focus starts on Cancel because even unmarked sessions would be destroyed.
 /// Confirming sends a's `?delete_sandbox=true` and holds nothing for b. Once it is answered, nothing more is sent, b's
 /// row has no line, and both marks are gone.
 #[gpui::test]
 fn an_unconnected_environments_marked_sessions_share_one_whole_delete(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, suspended_at(0));
-    let (mut fake, cx) = open_environment(cx, &[(session("a"), 0), (ended("b"), 0)], false, &host);
+    let (mut fake, cx) = open_environment(
+        cx,
+        &[
+            (session("a"), 0),
+            (session("b").status(json!({"state":"interrupted"})), 0),
+        ],
+        false,
+        &host,
+    );
     toggle(cx, &["session-row-a", "session-row-b"]);
     test_support::click(cx, DELETE_ID);
     test_support::settle(cx);
@@ -3004,11 +3016,11 @@ fn an_unconnected_environments_marked_sessions_share_one_whole_delete(cx: &mut T
     assert_eq!(
         label_of(cx, "bulk-target-consequence-b").as_deref(),
         Some(
-            "This session will be permanently deleted along with the entire sandbox and everything in it."
+            "This session will be permanently deleted along with the entire sandbox and everything in it. You can't resume this interrupted session in Farhelm once it's deleted."
         )
     );
     assert_eq!(status_words(cx, "a"), ["Running"]);
-    assert_eq!(status_words(cx, "b"), ["Exited (code 0)"]);
+    assert_eq!(status_words(cx, "b"), ["Interrupted"]);
     assert_eq!(
         label_of(cx, "bulk-target-title-b").as_deref(),
         Some("b"),
@@ -4120,6 +4132,7 @@ fn long_question<'a>(
     (fake, cx)
 }
 
+/// The warning above the list must count an offscreen interruption until the next snapshot clears it.
 /// Delete has to warn about a shell and both kinds of Unknown even when the row says Waiting. A direct
 /// agent can outlive its protocol error. Only a listing that counts it as ended clears that warning.
 #[gpui::test]
@@ -4128,13 +4141,20 @@ fn bulk_delete_tracks_hidden_programs_and_tabs(cx: &mut TestAppContext) {
         cx,
         DELETE_ID,
         [
-            (ended("x"), 2),
+            (session("x").status(json!({"state":"interrupted"})), 2),
             (super::environment_tests::bash_session("y"), 0),
         ],
         None,
     );
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
-    assert_warnings(cx, &[MAY_RUN, CLOSE_TABS]);
+    assert_warnings(
+        cx,
+        &[
+            "Deleting removes any way to resume 1 interrupted session in Farhelm.",
+            MAY_RUN,
+            CLOSE_TABS,
+        ],
+    );
     push(&mut fake, &ORDER, &[(ended("x"), 0), (ended("y"), 0)], cx);
     assert_warnings(cx, &[]);
 
@@ -4475,4 +4495,38 @@ fn whole_delete_keeps_the_mixed_title_and_answer_in_view() {
             );
         }
     });
+}
+
+/// An interruption alone must hold the entire batch, including a normally completed neighbor.
+/// Only interrupted targets carry the warning, even when one has no Resume action.
+#[gpui::test]
+fn interrupted_targets_share_one_delete_question(cx: &mut TestAppContext) {
+    let rows = [
+        (session("a").status(json!({"state":"interrupted"})), 0),
+        (
+            session("b")
+                .status(json!({"state":"interrupted"}))
+                .restart_offer("not_captured"),
+            0,
+        ),
+        (ended("c"), 0),
+    ];
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&rows, false));
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b", "session-row-c"]);
+    test_support::click(cx, DELETE_ID);
+    test_support::settle(cx);
+    assert_eq!(question_rows(cx), ["a", "b", "c"]);
+    for key in ["a", "b", "c"] {
+        let words = label_of(cx, &format!("bulk-target-consequence-{key}")).unwrap();
+        assert_eq!(
+            words.contains("resume this interrupted session in Farhelm"),
+            key != "c"
+        );
+    }
+    assert!(sent_deletes(&mut fake).is_empty());
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"));
+    assert_eq!(sent_deletes(&mut fake).len(), 1);
 }

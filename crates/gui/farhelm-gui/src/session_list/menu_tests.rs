@@ -1517,7 +1517,7 @@ fn an_ended_sessions_delete_warns_about_background_jobs_before_the_click(cx: &mu
 }
 
 /// Both shortcuts act on the open session. Its Rename needs only a chip, and its Delete can show one when the
-/// menu and the shortcut both ask. An ended session with nothing alive has no Delete chip unless the preference
+/// menu and the shortcut both ask. An ordinarily exited session without tabs has no Delete chip unless the preference
 /// makes both commands proceed without asking.
 #[gpui::test]
 fn the_open_rows_menu_names_only_shortcuts_that_do_the_same_thing(cx: &mut TestAppContext) {
@@ -1750,10 +1750,10 @@ fn a_huge_title_leaves_the_delete_questions_words_and_answers_whole(cx: &mut Tes
 /// The precondition is what makes a stale row safe: R-9BG71 has the supervisor refuse a Delete when the session has
 /// more alive than the click showed. The old app's `delete-precondition.spec.ts` pinned three cases, and its
 /// `terminal.spec.ts` three more (reference commit `24bc0580`): an unknown status confirms first with words that admit
-/// the uncertainty, since the agent may be running after all, while an interrupted session and one whose agent never
-/// started have nothing alive and go at once. A running or unknown agent without tabs asks about the agent alone
+/// the uncertainty. A running or unknown agent without tabs asks about the agent alone
 /// and sends `refuse_if_tabs_open`. An ended agent with tabs asks about them and sends `only_if_agent_ended`.
-/// Exited, interrupted and failed-to-start agents without tabs send `only_if_nothing_alive` without asking.
+/// Exited, interrupted and failed-to-start agents without tabs send `only_if_nothing_alive`. Of those three only
+/// interruption asks, since the user could lose the chance to resume.
 #[gpui::test]
 fn each_delete_carries_the_precondition_of_what_its_row_showed(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(
@@ -1809,13 +1809,14 @@ fn each_delete_carries_the_precondition_of_what_its_row_showed(cx: &mut TestAppC
     );
     assert_eq!(deletes(&mut fake), [], "d's Delete waits for Confirm");
     test_support::click(cx, "prompt-confirm");
-    for (button, what) in [
-        ("session-menu-e", "an interrupted session"),
-        ("session-menu-f", "a session whose agent never started"),
-    ] {
-        choose_delete(cx, button);
-        assert!(!any_layer(cx), "{what} asks nothing");
-    }
+    choose_delete(cx, "session-menu-e");
+    assert!(drawn(cx, "prompt"), "an interruption asks");
+    test_support::click(cx, "prompt-confirm");
+    choose_delete(cx, "session-menu-f");
+    assert!(
+        !any_layer(cx),
+        "a session whose agent never started asks nothing"
+    );
     assert_eq!(
         paths(&deletes(&mut fake)),
         [
@@ -2601,4 +2602,48 @@ fn the_shortcut_does_nothing_with_no_session_open_or_a_menu_open(cx: &mut TestAp
     assert!(drawn(cx, "session-menu"));
     assert!(!drawn(cx, "prompt"));
     assert_eq!(deletes(&mut fake), []);
+}
+
+/// A reboot leaves no process to stop but can leave a conversation to resume. Neither offer
+/// permits the row menu to discard the session before the user answers.
+#[gpui::test]
+fn interrupted_rows_ask_with_or_without_resume(cx: &mut TestAppContext) {
+    let rows = [
+        (
+            session("a")
+                .status(json!({"state":"interrupted"}))
+                .restart_offer("resume"),
+            0,
+        ),
+        (
+            session("b")
+                .status(json!({"state":"interrupted"}))
+                .restart_offer("not_captured"),
+            0,
+        ),
+    ];
+    let (mut fake, cx) = open_main(cx, snapshot(&rows, false));
+    deletes(&mut fake);
+    for menu in ["session-menu-a", "session-menu-b"] {
+        choose_delete(cx, menu);
+        assert!(texts_within(&frame(cx), "prompt").iter().any(|line| {
+            line.text
+                .contains("resume this interrupted session in Farhelm")
+        }));
+        test_support::click(cx, "prompt-cancel");
+        assert!(deletes(&mut fake).is_empty());
+    }
+}
+
+/// Skip still covers interruptions alone. Even then a newly live session must defeat the stale Delete.
+#[gpui::test]
+fn skipped_interrupted_delete_keeps_the_ended_guard(cx: &mut TestAppContext) {
+    let rows = [(session("a").status(json!({"state":"interrupted"})), 0)];
+    let (mut fake, cx) = open_main(cx, snapshot(&rows, true));
+    deletes(&mut fake);
+    choose_delete(cx, "session-menu-a");
+    assert_eq!(
+        paths(&deletes(&mut fake)),
+        ["/api/sessions/a?only_if_nothing_alive=true"]
+    );
 }

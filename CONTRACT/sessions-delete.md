@@ -16,9 +16,10 @@ parts, and the notices bell in the notifications-notices part.
 
 - R-K3WPG: Delete removes the session and its stored state in any state, terminating the agent or shell and its terminal
   tabs if they are running.
-- R-PAD9D: Delete's confirmation names the live program or open tabs; deleting a session with an open terminal tab
-  always asks (row menu, header, Delete shortcut, or bulk Delete of marked sessions), even with session confirmations
-  skipped.
+- R-PAD9D: Delete's confirmation names the live program or open tabs. Unless skipped, it asks about interrupted sessions
+  with or without Resume, names them and explains the loss of any chance to resume them in Farhelm. Deleting a session
+  with an open terminal tab always asks (row menu, header, Delete shortcut, or bulk Delete of marked sessions), even
+  with session confirmations skipped.
 - R-W1MDY: Delete gives a live agent or shell its own chance to exit first, and the row stays until the supervisor
   confirms the whole process tree is gone.
 - R-GDF5Z: The client that started a Delete shows it as an expected wait on the row, the header and a scrim over the
@@ -78,16 +79,22 @@ test:crates/farhelm/tests/e2e/terminal_tabs.rs::deleting_a_session_takes_its_tab
 ### R-PAD9D: Delete's confirmation and open tabs
 
 Delete's confirmation names the main program or open tabs when present, unless session confirmations are skipped
-(R-CR7XB lists what still asks). A session with an open terminal tab is always asked about, whether its Delete comes
-from the row menu, the header, the Delete shortcut, or a bulk Delete of marked sessions (whether one session or several
-are marked, from the marked bar or the combined marked context menu), even with Skip session confirmations on; this is
-judged from the row as drawn, like any consent. An excluded marked session (such as an environment session already being
-deleted, R-RY01J) does not force confirmation for remaining tabless targets.
+(R-CR7XB lists what still asks). From every entry point, ask before deleting an interrupted session even without Resume,
+unless R-CR7XB permits skipping. Name each affected session and explain that deletion removes any chance to resume it in
+Farhelm. A session with an open terminal tab is always asked about, whether its Delete comes from the row menu, the
+header, the Delete shortcut, or a bulk Delete of marked sessions (whether one session or several are marked, from the
+marked bar or the combined marked context menu), even with Skip session confirmations on; this is judged from the row as
+drawn, like any consent. An excluded marked session (such as an environment session already being deleted, R-RY01J) does
+not force confirmation for remaining tabless targets.
 
 Why: so that a keystroke meant for a tab cannot end the session and every tab, and so Delete's confirmation policy does
 not differ by entry point (R-KJ5VF).
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_list/delete.rs::a_shell_sessions_delete_question_names_the_shell,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::interrupted_rows_ask_with_or_without_resume,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::skipped_interrupted_delete_keeps_the_ended_guard,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::header_delete_warns_about_losing_resume,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::interrupted_targets_share_one_delete_question,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::skipped_confirmations_still_ask_before_deleting_a_session_with_open_tabs,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::open_tabs_keep_the_header_delete_asking_with_questions_skipped,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::the_delete_shortcut_asks_with_questions_skipped_while_tabs_are_open,
