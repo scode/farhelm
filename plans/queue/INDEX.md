@@ -16,5 +16,5 @@ Priority: direct-agent-codex expedited f9e85cb0b703d79c
 - [complete] `chat-and-file-guidance.md` — Clarify chat status, credential settings and file errors.
 - [complete] `host-install-guidance.md` — Clarify host controls, installation and uninstall messages.
 - [complete] `launcher-labels.md` — Match launcher, template and accessibility labels to the controls.
-- [in-flight 834228] `session-action-wording.md` — Explain notifications, prompt limits, approvals and session actions.
+- [complete] `session-action-wording.md` — Explain notifications, prompt limits, approvals and session actions.
 - [in-flight 73627e] `settings-terminal-guidance.md` — Clarify custom agent and file settings, terminal stalls and tunnel limits.
