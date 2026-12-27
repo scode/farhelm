@@ -148,6 +148,29 @@ fn modifier_overlap_disarms_until_all_released() {
     );
 }
 
+/// A logical Option flag on return can be followed by a report naming
+/// either side. Neither report nor a partial release is a fresh press.
+#[test]
+fn modifier_activation_waits_for_all_up() {
+    let mut tracker = ModifierTracker::at_activation(option(61, true).modifiers);
+    for event in [
+        option(61, true),
+        option(58, true),
+        option(61, true),
+        option(58, false),
+    ] {
+        assert_eq!(tracker.changed(&event), ModifierEdge::None);
+    }
+    assert_eq!(
+        tracker.changed(&option(61, true)),
+        ModifierEdge::Pressed("right-option")
+    );
+    assert_eq!(
+        tracker.changed(&option(61, false)),
+        ModifierEdge::Released("right-option")
+    );
+}
+
 /// The saved copy of recordings: its files, their order and what a start makes of them.
 mod saved {
     use std::os::unix::fs::PermissionsExt as _;

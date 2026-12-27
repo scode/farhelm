@@ -3989,6 +3989,166 @@ mod voice {
         assert_eq!(kept(&mut fleet).unwrap().length, recordings::length(2));
     }
 
+    /// Attach the main view after the harness activates its window. There
+    /// won't be another activation to tell the new pane Command is down.
+    #[gpui::test]
+    fn voice_already_active_at_attachment(cx: &mut TestAppContext) {
+        let cx = test_support::open(cx, |_, _| div().size_full().into_any_element());
+        cx.update(|window, cx| {
+            assert!(window.is_window_active());
+            assert!(!crate::actions::voice_modifier_held(cx));
+            cx.set_global(crate::actions::MacActivationModifiers(gpui::Modifiers {
+                platform: true,
+                ..Default::default()
+            }));
+            window.replace_root(cx, |window, cx| {
+                let main = cx.new(|cx| MainView::new(window, cx));
+                gpui_component::Root::new(main, window, cx)
+            });
+        });
+        settle(cx);
+        assert!(cx.update(|_, cx| crate::actions::voice_modifier_held(cx)));
+    }
+
+    /// Drive the window observer with the flags GPUI would read from macOS.
+    /// A stop asks the recorder for its last buffer before any upload, so
+    /// check the microphone itself as well as what reached the host.
+    fn return_with_command(cx: &mut TestAppContext, held: bool, hands_free: bool) {
+        use crate::actions::MacActivationModifiers;
+        let (mut fleet, mic, mut transfers) = live(cx);
+        let prefs = preferences_state(farhelm_proto::ui_channel::Preferences {
+            visit_history: vec!["a".into()],
+            welcome_seen: Some(true),
+            voice_shortcut: Some("left-command".into()),
+            ..Default::default()
+        });
+        fleet.helm.push(CollectionChanges {
+            collection: Collection::Preferences,
+            meta: prefs.meta,
+            upsert: prefs.entries,
+            remove: Vec::new(),
+        });
+        settle(fleet.cx);
+        assert_eq!(
+            fleet.cx.update(|_, cx| controller::shortcut(cx)),
+            "left-command"
+        );
+        if hands_free {
+            hands_free_opening(&mut fleet);
+            ready(&mut fleet, &mic, 0);
+            say(&mut fleet, &mic, 0, vec![1, 2]);
+        }
+        fleet.cx.deactivate_window();
+        settle(fleet.cx);
+        assert!(!fleet.cx.update(|window, _| window.is_window_active()));
+        let command = gpui::Modifiers {
+            platform: true,
+            ..Default::default()
+        };
+        let up = gpui::Modifiers::none();
+        // Make the old state wrong in both directions. Either the press
+        // happened elsewhere or we saw the press and missed the release.
+        if !held {
+            fleet.cx.simulate_event(modifier(55, command));
+            assert!(
+                fleet
+                    .cx
+                    .update(|_, cx| crate::actions::voice_modifier_held(cx))
+            );
+        }
+        fleet.cx.update(|window, cx| {
+            cx.set_global(MacActivationModifiers(if held { command } else { up }));
+            window.activate_window();
+        });
+        settle(fleet.cx);
+        assert!(fleet.cx.update(|window, _| window.is_window_active()));
+        assert!(terminal_focused(fleet.cx));
+        let unchanged = |mic: &Mic| {
+            let starts = mic.starts.borrow();
+            assert_eq!(starts.len(), usize::from(hands_free));
+            if hands_free {
+                assert!(!starts[0].stopped.get() && !starts[0].events.is_closed());
+            }
+        };
+        unchanged(&mic);
+        if held {
+            // A reset while Command is down must not rearm it.
+            if !hands_free {
+                fleet
+                    .cx
+                    .update(|_, cx| crate::actions::reset_key_capture(cx));
+            }
+            fleet.cx.simulate_event(modifier(55, command));
+            unchanged(&mic);
+            fleet.cx.simulate_event(modifier(55, up));
+            // On the next return macOS reports only the release.
+            fleet.cx.deactivate_window();
+            settle(fleet.cx);
+            fleet.cx.update(|window, _| window.activate_window());
+            settle(fleet.cx);
+            assert!(terminal_focused(fleet.cx));
+            fleet.cx.simulate_event(modifier(55, up));
+            fleet.cx.simulate_event(modifier(54, command));
+            fleet.cx.simulate_event(modifier(54, up));
+            settle(fleet.cx);
+            unchanged(&mic);
+        }
+        assert!(transfers.take().is_empty());
+        fleet.cx.simulate_event(modifier(55, command));
+        settle(fleet.cx);
+        assert_eq!(mic.starts.borrow().len(), 1);
+        assert!(!mic.starts.borrow()[0].stopped.get());
+        fleet.cx.simulate_event(modifier(55, up));
+        settle(fleet.cx);
+        if hands_free {
+            assert_draining(&mut fleet, &mic, 0, &mut transfers);
+            mic.starts.borrow()[0]
+                .events
+                .try_send(VoiceEvent::Finished {
+                    samples: vec![3],
+                    capped: false,
+                })
+                .unwrap();
+            settle(fleet.cx);
+            assert_eq!(
+                one_upload(&mut transfers),
+                ("a".into(), voice::wav(&[1, 2, 3]))
+            );
+        } else {
+            assert!(
+                fleet
+                    .cx
+                    .update(|_, cx| controller::status(cx).unwrap().toggle)
+            );
+            assert!(transfers.take().is_empty());
+            keys(fleet.cx, "escape");
+        }
+    }
+
+    /// A duplicate Left Command after a switch must not open the microphone.
+    #[gpui::test]
+    fn voice_held_command_on_return_cannot_start(cx: &mut TestAppContext) {
+        return_with_command(cx, true, false);
+    }
+
+    /// Releasing the switcher's Command must leave unfinished speech alone.
+    #[gpui::test]
+    fn voice_held_command_on_return_cannot_send(cx: &mut TestAppContext) {
+        return_with_command(cx, true, true);
+    }
+
+    /// A missed release elsewhere must not cost the first deliberate press.
+    #[gpui::test]
+    fn voice_command_released_away_allows_start(cx: &mut TestAppContext) {
+        return_with_command(cx, false, false);
+    }
+
+    /// The first deliberate tap after a release elsewhere sends the original audio once.
+    #[gpui::test]
+    fn voice_command_released_away_allows_send(cx: &mut TestAppContext) {
+        return_with_command(cx, false, true);
+    }
+
     /// With session b open, finish the upload that was under way for a, and come
     /// back: one Send has to insert the prompt without a second upload.
     #[track_caller]

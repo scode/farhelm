@@ -249,12 +249,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
   From plan `host-commands-do-not-wait`. Plan: `plans/queue/slow-host-remove-and-forget.md`.
 
-- **Require a fresh modifier press for dictation when returning to Farhelm on a Mac.** Switching windows with Command
-  down must neither open the microphone nor send an unfinished hands-free recording (R-6VHWT, R-QSGV2). Read the live
-  macOS modifiers on activation. Require release and a new press for any already held, and accept the first deliberate
-  press when none were held. Cover both returns with and without hands-free recording in automated tests. From plan
-  `keyboards-type-their-letters`. Plan: `plans/queue/mac-dictation-activation-modifiers.md`.
-
 - **Allow Delete on a failed Tensorlake entry without a saved API key when nothing is recorded at Tensorlake.** When a
   failed Tensorlake row has neither a saved sandbox ID nor an outstanding creation request, Delete makes no Tensorlake
   request when a key is saved, yet currently refuses without a saved key and can block recipe deletion. Relax `R-SQ526`

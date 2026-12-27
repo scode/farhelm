@@ -763,6 +763,36 @@ struct VoiceKeys {
 
 impl Global for VoiceKeys {}
 
+/// Did the window's voice handler see a modifier that's still down?
+/// The pane tests can't tell from the microphone while the window is inactive.
+#[cfg(test)]
+pub(crate) fn voice_modifier_held(cx: &App) -> bool {
+    cx.try_global::<VoiceKeys>()
+        .is_some_and(|keys| keys.modifiers.held())
+}
+
+/// GPUI's test window always reports empty modifiers on activation.
+/// Let the in-process harness supply the flags a Mac would have reported.
+pub(crate) struct MacActivationModifiers(pub(crate) gpui::Modifiers);
+impl Global for MacActivationModifiers {}
+
+/// GPUI refreshes the logical modifiers from macOS before notifying
+/// activation observers. A later event can add the physical side of a
+/// key already down, or we may have missed its release while away.
+pub(crate) fn voice_activated(window: &Window, cx: &mut App) {
+    if !window.is_window_active() || !controller::owns(window, cx) {
+        return;
+    }
+    let flags = match cx.try_global::<MacActivationModifiers>() {
+        Some(flags) => flags.0,
+        None if THIS_PLATFORM == Platform::Mac => window.modifiers(),
+        None => return,
+    };
+    let keys = cx.default_global::<VoiceKeys>();
+    keys.modifiers = ModifierTracker::at_activation(flags);
+    keys.lone = None;
+}
+
 impl VoiceKeys {
     /// Starting another gesture supersedes any previous trigger whose
     /// release we missed. Its repeats still belong to the earlier press.
@@ -1139,7 +1169,12 @@ pub fn key_capture_armed(cx: &App) -> bool {
 /// and menus, unsaved edits and half-typed launcher drafts are lost", and a half-typed sequence is
 /// one of those; a capture that outlived the reset would also go on eating keys after its holder's mode had ended.
 pub(crate) fn reset_key_capture(cx: &mut App) {
-    *cx.default_global::<VoiceKeys>() = VoiceKeys::default();
+    // The window stays active across a reset. Forget the gesture but
+    // keep waiting for any held modifiers to come up.
+    let keys = cx.default_global::<VoiceKeys>();
+    keys.modifiers.key_down();
+    keys.lone = None;
+    keys.held.clear();
     let slot = cx.default_global::<KeyCapture>();
     let on_reset = match std::mem::take(slot) {
         KeyCapture::Idle => None,

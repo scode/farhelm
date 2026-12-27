@@ -17,7 +17,9 @@ connection for dictation.
   Farhelm. This takes precedence over ordinary Farhelm shortcuts and editing, after armed capture and Escape’s existing
   priorities (R-2P4J5). Mouse presses pass through. See detail for system and input method limits. Leave a prompt
   already being sent alone. Keep typing live in hands-free mode. Refuse shell tabs. At the audio limit, keep the
-  recording locally even if the shortcut is still held.
+  recording locally even if the shortcut is still held. On Mac activation, a modifier macOS reports already down cannot
+  start or finish dictation as a lone shortcut. Release all modifiers and press anew. With none held the first
+  deliberate press works immediately.
 - R-AM5N4: Rebind in Settings to a side-specific modifier, modifier chord or F5–F12, excluding fixed shortcuts. Escape
   cancels rebinding without closing Settings. Keyboard shortcuts shows the current binding on macOS.
 - R-PPJJJ: Choose the system default or pin a microphone from the recording pill, session bar or Settings. Switching
@@ -80,9 +82,14 @@ there could run a shell command. On Linux Farhelm cannot recognize a lone modifi
 Only a configured key or chord shows the message that dictation requires macOS (R-VZAZZ).
 
 Start opening the microphone on the press. Hold for about 300 ms or longer and release to stop and send. Release sooner
-to keep recording hands-free until the next stop-and-send gesture or Send. At the audio limit stop and keep the
-recording locally (R-MC1DX). A later release of the original hold cannot send it. Ignore held repeats. The default
-distinguishes Right Option from Left Option.
+to keep recording hands-free until the next stop-and-send gesture or Send. For a lone modifier, wait for its release
+before sending, so a chord leaves the recording running. At the audio limit stop and keep the recording locally
+(R-MC1DX). A later release of the original hold cannot send it. Ignore held repeats. The default distinguishes Right
+Option from Left Option.
+
+When the Mac window becomes active, including when it first opens, wait for all modifiers to come up before accepting a
+lone modifier press. This relies on macOS reporting current flags at activation. If the user released the key in another
+app and no modifier is down, the first press works immediately.
 
 If another key or a press on the terminal grid joins a lone modifier before release, immediately discard any recording
 started by that press. When that key cancels an active hold, consume the cancelling press and its repeats in Farhelm,
@@ -101,6 +108,11 @@ in hands-free mode. A chord there cancels only the pending stop. A lone modifier
 once it is clear that it wasn't a chord.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hold_waits_for_pcm_then_hands_off_one_wav,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_already_active_at_attachment,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_held_command_on_return_cannot_start,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_held_command_on_return_cannot_send,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_command_released_away_allows_start,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_command_released_away_allows_send,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_option_chords_cancel_only_a_live_hold,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_repeats_cannot_affect_the_next_hold,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_precedes_command_shortcuts,
