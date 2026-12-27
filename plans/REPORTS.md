@@ -95,3 +95,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`confirm-stop-work`](reports/confirm-stop-work.report.md) landed 2026-12-27 in #7030: Ask before stopping busy agents or live shells.
 - [`permanent-refusals-and-missing-hosts`](reports/permanent-refusals-and-missing-hosts.report.md) landed 2026-12-27 in #7029, #7031: Explain lasting terminal and chat refusals and point to Delete when a sandbox or container is gone.
 - [`clear-imported-update-failures`](reports/clear-imported-update-failures.report.md) landed 2026-12-27 in #7036: Clear stale Always update errors after an import that may have replaced settings.
+- [`close-notices-window`](reports/close-notices-window.report.md) landed 2026-12-27 in #7038: Close Open-Source Notices with Escape or, on Mac, Cmd+W.

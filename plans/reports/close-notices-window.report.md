@@ -34,3 +34,33 @@ and list the Notices shortcuts. Website docs are maintained separately and this 
 Opus high found two test gaps and two wording issues. The PR now checks Linux title buttons and terminal input, updates
 stale shortcut comments and describes the shortcut as an addition. No in-app wording changed, so the user-facing text
 review did not apply. The whole-plan spec review was clean at `1edd433219d5` and flagged the docs follow-up above.
+
+### Landing
+
+Escape closes the active Open-Source Notices window on Mac and Linux. Cmd+W also closes it on Mac. In the main window,
+the same keys keep their existing behavior.
+
+This was the only plan in the round. Main gained the fix for an old Always update error after import and a change to the
+Linux release runner. The import fix and this shortcut change removed neighboring TODO entries. I kept both removals and
+both decision history entries. Neither change affected keyboard handling.
+
+The independent interaction and full spec reviews found no issues. The executor left the shortcut guide update for the
+next website refresh because this plan excludes website edits.
+
+I reused the 85 passing Linux tests at `1edd433219d5` (run `d1d4fdf9-bc14-4329-9a85-7bd024114895`, command above). The
+rebase preserved the window code, key bindings and tests. I checked the Mac Cmd+W route in source. The available worker
+runs Linux, so the native Mac shortcut remains untested. I skipped screenshots and the full suite because the change
+affects only keyboard handling.
+
+Formatting, instructions, whitespace, changelog and test delay checks passed. The spec check reported 374 warnings and
+no errors.
+
+```sh
+python3 -B scripts/spec-for check
+python3 scripts/check-agents-md.py
+python3 releasing/check-changelog.py format
+python -B scripts/check-test-sleeps.py
+git diff --check <base> <tip>
+dprint check <changed-Markdown>
+rustfmt --edition 2024 --config skip_children=true --check <changed-Rust>
+```
