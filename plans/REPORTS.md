@@ -123,3 +123,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`hooks-quiet-after-uninstall`](reports/hooks-quiet-after-uninstall.report.md) landed 2026-12-27 in #6929: Keep Grok and Antigravity hooks quiet when Farhelm is gone.
 - [`startup-duplicate-and-version-recovery`](reports/startup-duplicate-and-version-recovery.report.md) landed 2026-12-27 in #6939: Open the app for a duplicate local host and explain how to recover from incompatible versions without rebooting.
 - [`mac-moved-app-and-retry-schedule`](reports/mac-moved-app-and-retry-schedule.report.md) landed 2026-12-27 in #6932, #6938: Warn when a moved Mac app cannot update and keep retrying busy installs every minute through clock changes.
+- [`mac-release-test-evidence`](reports/mac-release-test-evidence.report.md) landed 2026-12-27 in #6934, #6935, #6941: Check Mac update and relaunch evidence, judge zoom consistently and show which component timed out.
