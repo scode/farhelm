@@ -5,14 +5,13 @@ use super::super::*;
 
 impl Supervisor {
     /// Tell the user, on the session, that this OMP launch's reports cannot
-    /// be accepted because its reporter does not match this build (R-KX083).
+    /// be accepted because its reporter is unrecorded or differs from this
+    /// build's (R-KX083).
     ///
-    /// Only the two definitive refusals call this: the launch's recorded
-    /// reporter is not the current one, or the installed file is there with
-    /// contents that differ from this build's. A reporter file that could not
-    /// be read, or is missing, may be a passing state and does not notify; a
-    /// provenance write that failed at launch does not either, since the
-    /// store that refused it would refuse the notification too.
+    /// With a record of the current reporter, only a difference in the
+    /// installed file's contents warrants a notice. A missing or unreadable
+    /// file may be temporary. If the write at launch failed, a later report
+    /// can still record an unverified notice once the store accepts writes.
     async fn notify_omp_reporter_mismatch(
         &self,
         row: &StoredSession,
@@ -142,12 +141,18 @@ impl Supervisor {
         // runnable with no capture — and the file must re-read
         // byte-identical to this binary's asset, so a supervisor reload is
         // proven against the current asset rather than trusted.
-        if row.omp_reporter_asset.as_deref() != Some(crate::pi_extension::OMP_ASSET.file_name) {
-            self.notify_omp_reporter_mismatch(
-                &row,
-                crate::service::notifications::ReporterMismatch::OlderReporter,
-            )
-            .await;
+        use crate::service::notifications::ReporterMismatch;
+        let Some(reporter) = row.omp_reporter_asset.as_deref() else {
+            self.notify_omp_reporter_mismatch(&row, ReporterMismatch::UnverifiedReporter)
+                .await;
+            return Err(RequestError::new(
+                ErrorKind::Conflict,
+                "the OMP reporter for this launch could not be verified; the report was not recorded",
+            ));
+        };
+        if reporter != crate::pi_extension::OMP_ASSET.file_name {
+            self.notify_omp_reporter_mismatch(&row, ReporterMismatch::OlderReporter)
+                .await;
             return Err(RequestError::new(
                 ErrorKind::Conflict,
                 "this session's launch did not install the current OMP reporter; \
@@ -166,11 +171,8 @@ impl Supervisor {
                 // mismatch worth telling the user about; a missing one may be
                 // between Farhelm removing and reinstalling it.
                 if found.is_some() {
-                    self.notify_omp_reporter_mismatch(
-                        &row,
-                        crate::service::notifications::ReporterMismatch::FileDiffers,
-                    )
-                    .await;
+                    self.notify_omp_reporter_mismatch(&row, ReporterMismatch::FileDiffers)
+                        .await;
                 }
                 return Err(RequestError::new(
                     ErrorKind::Conflict,

@@ -40,8 +40,8 @@ the activity throttle and its fleet-wide flush, the work-start write, and the st
   including `--settings` for Claude.
 - R-Q5QBJ: Spawn records hook-not-added subject to R-QCJ51 unless `FARHELM_AGENT_HOOKS` disabled hooks or the kind adds
   none.
-- R-KK4K6: Record OMP reporter notices when recorded reporter is older or differs; missing/unreadable files record
-  nothing.
+- R-KK4K6: Record OMP reporter notices when the launch record omits the reporter, names an older one, or the installed
+  file differs. A missing or unreadable file alone records nothing.
 - R-JZAHN: Resolve statements match the exact captured conversation and generation on the session row.
 - R-2Q321: Unresolved non-resolving and earlier-launch warnings stay as history; helm clearing deletes nothing in
   supervisor (exception: a dropped-conversation notification withdrawn before any client sees it, in detail).
@@ -228,12 +228,16 @@ enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::hook_skips_noti
 
 ### R-KK4K6: The OMP reporter kind
 
-Beyond R-KX083 (an OMP reporter that does not match is told to the user): the kind is recorded for an OMP launch whose
-recorded reporter is older than this build's, or whose installed reporter file is there with different contents. A
-missing or unreadable reporter file records nothing.
+Beyond R-KX083, record this kind for an OMP launch with no recorded reporter, one whose recorded reporter is older than
+this build's, or one whose installed reporter file has different contents. Without a record, the notice says that
+Farhelm cannot verify the reporter and names no version. For a launch recorded with this build's reporter, a missing or
+unreadable reporter file records nothing.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::omp_report_for_a_launch_without_provenance_fails_closed,
+test:crates/farhelm-supervisor/src/service/core.rs::omp_recorded_older_reporter_warns_once_per_launch,
+test:crates/farhelm-supervisor/src/service/core.rs::omp_reports_from_a_launch_found_after_a_restore_are_refused_and_notify,
+test:crates/farhelm-supervisor/src/service/notifications.rs::unverified_omp_reporter_advice_depends_on_the_saved_conversation,
 test:crates/farhelm-supervisor/src/service/core.rs::omp_report_with_an_unverifiable_asset_file_fails_closed, review
 
 ### R-JZAHN: The resolve is fenced by the exact conversation

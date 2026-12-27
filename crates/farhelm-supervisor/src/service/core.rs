@@ -27698,8 +27698,8 @@ await new Promise(() => {});
         );
     }
 
-    /// A session launched under the old gateless asset fails closed: its
-    /// row names no reporter asset, so the report is refused with a
+    /// A session with no recorded asset fails closed without attributing
+    /// the missing evidence to an upgrade. The report is refused with a
     /// launch-provenance diagnostic and the session stays runnable with
     /// no capture — version 0, no token, a `NotCaptured` offer.
     ///
@@ -27742,7 +27742,7 @@ await new Promise(() => {});
             "unexpected refusal: {error:#}"
         );
         assert!(
-            format!("{error:#}").contains("did not install the current OMP reporter"),
+            format!("{error:#}").contains("reporter for this launch could not be verified"),
             "the refusal names launch provenance: {error:#}"
         );
         assert_eq!(fixture.binding(&id).await, (None, 0));
@@ -27751,7 +27751,7 @@ await new Promise(() => {});
             fixture.notification_texts(&id).await,
             vec![
                 crate::service::notifications::reporter_mismatch_text(
-                    crate::service::notifications::ReporterMismatch::OlderReporter,
+                    crate::service::notifications::ReporterMismatch::UnverifiedReporter,
                     false,
                 )
                 .to_string()
@@ -27761,6 +27761,45 @@ await new Promise(() => {});
             fixture.offer(&id).await,
             farhelm_proto::RestartOffer::NotCaptured
         );
+    }
+
+    /// Only an actual record of another asset supports the upgrade warning.
+    /// Check repeated reports too, since a session may keep trying to report
+    /// every conversation change until its next launch.
+    #[farhelm_testtrace::test]
+    async fn omp_recorded_older_reporter_warns_once_per_launch() {
+        let fixture = OmpAdmission::launch().await;
+        let id = uuid::Uuid::new_v4().to_string();
+        fixture
+            .seed_omp_session(
+                &id,
+                Some("previous-omp-reporter.ts"),
+                Some("omp"),
+                "%0",
+                vec![
+                    "omp".into(),
+                    "--resume".into(),
+                    crate::agent_kind::CONVERSATION_PLACEHOLDER.into(),
+                ],
+            )
+            .await;
+        for _ in 0..2 {
+            let peer = crate::procs::ProcessIdentity::read(std::process::id())
+                .expect("the test process has a kernel identity");
+            let error = fixture
+                .admit_unanchored(
+                    &id,
+                    fixture.locator_token("omp-previous", None),
+                    "session_start",
+                    peer,
+                )
+                .await
+                .expect_err("an older reporter cannot establish capture");
+            assert!(format!("{error:#}").contains("did not install the current OMP reporter"));
+        }
+        let notices = fixture.notification_texts(&id).await;
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].contains("older conversation reporter"));
     }
 
     /// A launch the reload found through an older database accepts no OMP
@@ -27774,9 +27813,9 @@ await new Promise(() => {});
     /// that quietly stops following the agent (R-KX083).
     ///
     /// Specified: a row whose launch 0 recorded the current reporter and
-    /// launcher, moved to launch 1. A report is refused as from a launch
-    /// without the current reporter, nothing is captured, and the session gets
-    /// the notification that says so.
+    /// launcher, moved to launch 1. The report is refused and nothing is
+    /// captured. The notice says the reporter cannot be verified without
+    /// blaming an older version.
     #[farhelm_testtrace::test]
     async fn omp_reports_from_a_launch_found_after_a_restore_are_refused_and_notify() {
         let fixture = OmpAdmission::launch().await;
@@ -27816,7 +27855,7 @@ await new Promise(() => {});
             .await
             .expect_err("a launch without its own proof must fail closed");
         assert!(
-            format!("{error:#}").contains("did not install the current OMP reporter"),
+            format!("{error:#}").contains("reporter for this launch could not be verified"),
             "{error:#}"
         );
         assert_eq!(fixture.binding(&id).await, (None, 0));
@@ -27824,7 +27863,7 @@ await new Promise(() => {});
             fixture.notification_texts(&id).await,
             vec![
                 crate::service::notifications::reporter_mismatch_text(
-                    crate::service::notifications::ReporterMismatch::OlderReporter,
+                    crate::service::notifications::ReporterMismatch::UnverifiedReporter,
                     false,
                 )
                 .to_string()
@@ -27942,6 +27981,20 @@ await new Promise(() => {});
             fixture.notification_texts(&fresh).await.is_empty(),
             "a missing reporter tells the user nothing"
         );
+        // A directory forces a read error even under a privileged test
+        // runner. Like absence, an error says nothing about the contents.
+        std::fs::create_dir(&asset_path).expect("put a directory in the reporter's place");
+        let error = fixture
+            .admit_unanchored(
+                &fresh,
+                fixture.locator_token("omp-unreadable", None),
+                "session_start",
+                peer,
+            )
+            .await
+            .expect_err("an unreadable reporter must fail closed");
+        assert!(format!("{error:#}").contains("installed OMP reporter could not be verified"));
+        assert!(fixture.notification_texts(&fresh).await.is_empty());
     }
 
     /// A legitimate parent's persistent report admits under the proof:
