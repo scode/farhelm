@@ -62,3 +62,42 @@ Opus High identified the smoke test's timing assumption, missing screenshots, sh
 addressed those and kept the host refusal when work starts after the click. A suspension warning cannot authorize
 stopping new work. I applied Gemini 4 Neon High's wording feedback and shortened the Settings explanation after the
 layout failure. Spec review deferred to landing (#6855).
+
+### Landing
+
+Stop now asks before ending work even without extra tabs. Protocol 128 lets the supervisor refuse a Stop if an idle
+agent began working after the click and the user hadn't authorized stopping that work.
+
+This was the only plan in the round. Main gained only plan records since delivery. The independent interaction review
+found no conflicts. Five reviewers covered the full spec review deferred at delivery. I closed the corrections locally
+because they changed no behavior or test expectations. I clarified how confirmation applies to each selected row,
+removed a misleading test failure message, linked existing tests and corrected the spec summary's size allowance
+explanation.
+
+One follow-up emerged at landing. The Settings and Stop, restart and resume guides still describe Skip session
+confirmations on Stop as covering only tabs. The next docs refresh should explain that it also covers working agents and
+live shells. Warnings about possible activity during suspension and skipped sessions still apply. Code PRs leave those
+pages to the docs workflow.
+
+All 516 selected tests passed on the rebased code at `080a692b` (run `c23c39c7-8252-4632-be60-41ec64e6eb99`). All ten
+smoke inventory tests passed. Formatting, whitespace, instructions, changelog and test delay checks passed. The final
+spec check at `e55e7c9f` reported 374 warnings and no errors.
+
+```sh
+python3 scripts/record-test-run.py --kind development --runner nextest <selection-and-concurrency> -- \
+  cargo nextest run --locked -p farhelm-supervisor -p farhelm-helm -p farhelm-proto -p farhelm-gui --lib \
+  -E <Stop-filter>
+python3 -B scripts/test-gui-e2e-smoke.py
+python3 -B scripts/spec-for check
+python3 scripts/check-agents-md.py
+python3 releasing/check-changelog.py format
+python -B scripts/check-test-sleeps.py
+git diff --check HEAD^ HEAD
+dprint check <changed-Markdown-except-archive>
+rustfmt --edition 2024 --config skip_children=true --check <changed-Rust-files>
+```
+
+I reused the 48-step smoke run and screenshot comparison reported above for the delivered UI at `06c7d29a`. The rebase
+and landing corrections left that UI unchanged. Clipboard paste remains unverified on headless Linux. I skipped live
+agents and the full suite because the selected tests cover the work transitions, confirmations and protocol checks
+directly.
