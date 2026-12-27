@@ -3,7 +3,7 @@ summary = "Session routes and per-session byte paths: owner routing with uniform
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-helm/src/ui_channel","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/ntfy"]
 wire_depends = ["crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep"]
 implements = ["session-creation","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","checkouts","terminal-core","attachments","file-links","open-url-and-tunnels","session-identity","host-operation-waits","session-list","notifications-notices","session-view","environments-sandbox-sessions","session-status-row","helm-connection","direct-agents","notifications-alerts","harness-cursor","harness-grok","agent-integration","launcher-flow","launch-agent-options","environments-containers","agent-cli-core","agent-cli-launch","agent-cli-environments","agent-cli-approvals","durability-and-upgrades","security"]
-implements_rules = ["R-H3RQE","R-XTWEW","R-655AB","R-S3KCS","R-SD8RV","R-9AFPY","R-JWFRY","R-NEN0F","R-1TMAS","R-W9PAV","R-PEVNX","R-H4WEE","R-9BKQW","R-Z6GFB"]
+implements_rules = ["R-H3RQE","R-XTWEW","R-655AB","R-S3KCS","R-SD8RV","R-9AFPY","R-JWFRY","R-NEN0F","R-1TMAS","R-W9PAV","R-PEVNX","R-H4WEE","R-9BKQW","R-Z6GFB","R-A2RY0"]
 mixed = ["crates/farhelm-helm/src/sessions"]
 
 [[owns]]
@@ -44,7 +44,7 @@ reason = "the helm's session HTTP surface (lifecycle, Replace, files, terminal r
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "55 rule summaries come to 10.6 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "56 rule summaries come to 11.4 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # The helm's session routes
@@ -102,6 +102,9 @@ The merged list and the viewer marks are the session list module's.
   Stop routes default to protecting tabs and allowing agent stop, and reject ended-agent plus failed-run together.
   Grouped Stop and suspend checks every request before the first Stop. Desktop sends both guards explicitly and pins
   failed runs on non-ended direct Errors.
+- R-HHW48: The ordinary Delete of one session rejects `force_damaged_records=true` beside any liveness flag,
+  `failed_run` or environment-Delete flag with 400 before routing or denying approvals. Only this route turns a timely
+  `DeleteNeedsUnconditional` or `DeleteNeedsForce` reply into an override marker, and only for stronger consent.
 - R-CJASV: The session Delete reply includes `archived: true` only when its last-reference teardown moved a checkout.
   The app gets `notice_id` exactly when the cleanup notice was saved. An agent never gets the ID. Other replies keep
   their JSON shapes.
@@ -391,6 +394,23 @@ test:crates/farhelm-helm/src/sessions_tests.rs::plain_stop_requires_a_known_prov
 test:crates/farhelm-helm/src/sessions_tests.rs::stop_session_forwards_tab_guard_and_cleanup_notice,
 test:crates/farhelm-helm/src/sessions_tests.rs::stop_forwards_the_failed_run_and_the_tab_guard_together,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::grouped_stop_checks_every_target_before_stopping_any
+
+### R-HHW48: When Delete can ask for stronger consent
+
+The 400 comes before routing and before pending approvals are denied. A forced Delete takes the same teardown path as
+any other (R-D3VHJ). The unconditional marker is left out when the request was already unconditional, forced included,
+and the force marker when it was already forced. Only a refusal answered within the reply bound (R-JEEEJ) carries a
+marker. A later one reaches the notices bell without it (R-068V0), and the next Delete can ask again. Replace, an
+agent's Delete and environment Delete never force and never carry a marker. They answer 409, or a plain conflict for an
+agent. An environment session's refusal points at deleting the whole environment.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::mixed_force_delete_leaves_approvals_alone_before_routing,
+test:crates/farhelm-helm/src/sessions_tests.rs::standalone_delete_only_offers_stronger_consent,
+test:crates/farhelm-helm/src/sessions_tests.rs::environment_delete_points_to_hosts_instead_of_offering_force,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_reports_override_refusals_as_conflicts,
+test:crates/farhelm-helm/src/agent_requests.rs::a_guarded_environment_delete_is_refused_before_anything_is_asked,
+test:crates/farhelm-helm/src/sessions_tests.rs::replace_and_stop_never_offer_a_delete_override,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_or_replace_failure_reaches_the_feed
 
 ### R-CJASV: Additive facts on the Delete reply
 

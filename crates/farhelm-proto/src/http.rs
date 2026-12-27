@@ -120,6 +120,12 @@ pub const HOST_BUSY_OPERATION: &str = "operation-in-progress";
 pub const ENVIRONMENT_UNASKED_HEADER: &str = "x-farhelm-environment-unasked";
 /// The one value of [`ENVIRONMENT_UNASKED_HEADER`].
 pub const ENVIRONMENT_UNASKED: &str = "nothing-decided";
+/// A guarded Delete could not verify what still runs (R-R013M).
+pub const DELETE_CONFIRM_UNCONDITIONAL_HEADER: &str = "x-farhelm-delete-confirm-unconditional";
+/// Delete found an unreadable launch record (R-R013M).
+pub const DELETE_CONFIRM_FORCE_HEADER: &str = "x-farhelm-delete-confirm-force";
+/// The shared value of the two confirmation headers (R-R013M).
+pub const DELETE_CONFIRMATION_REQUIRED: &str = "confirmation-required";
 /// A recipe Delete found an absent image tag from an unanswered capture.
 pub const RECIPE_CAPTURE_CONFIRMATION_HEADER: &str = "x-farhelm-recipe-capture-confirmation";
 /// The recipe Delete may forget that capture only with explicit consent.

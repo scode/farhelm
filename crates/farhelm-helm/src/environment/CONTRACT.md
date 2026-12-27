@@ -935,9 +935,9 @@ test:crates/farhelm-helm/src/agent_requests.rs::an_environment_delete_answers_at
 
 ### R-ZAA63: Immediate Delete refusals
 
-Both environment Delete routes refuse ordinary agent and tab liveness flags and a request naming both routes. Only
-connected session Delete accepts a failed-run check. It sends that check to the supervisor for verification before
-counting and sealing. Whole-environment Delete cannot verify the run and refuses that condition.
+Both environment Delete routes refuse ordinary agent and tab liveness flags, `force_damaged_records`, and a request
+naming both routes. Only connected session Delete accepts a failed-run check. It sends that check to the supervisor for
+verification before counting and sealing. Whole-environment Delete cannot verify the run and refuses that condition.
 
 The other immediate refusals are a target outside an environment, a busy provisioning lock once the Delete has its turn
 and a Retry for a host whose deletion has not failed. The "nothing decided" answer in time is chiefly the one for a host

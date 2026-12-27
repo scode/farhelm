@@ -2893,23 +2893,30 @@ async fn assert_late_checkout_notice(method: &'static str) {
 /// gains an unread notice under the session's host that says the action failed,
 /// carries the session's title from when the request began (the helm lists the
 /// session no longer), and gives the supervisor's reason. Replace's detail also
-/// names both sessions, and says that both still exist.
+/// names both sessions, and says that both still exist. Even a refusal that
+/// could have offered force-delete in time reaches only the bell this late.
 #[farhelm_testtrace::test]
 async fn a_late_delete_or_replace_failure_reaches_the_feed() {
     use farhelm_proto::ErrorKind;
     use farhelm_proto::notices::{LateAction, LateOutcome, NoticeContent};
 
     const REASON: &str = "the host would not let go of the session";
-    for (method, action) in [
-        ("DELETE", LateAction::Delete),
-        ("POST", LateAction::Replace),
+    for (method, action, kind) in [
+        ("DELETE", LateAction::Delete, ErrorKind::Conflict),
+        ("DELETE", LateAction::Delete, ErrorKind::DeleteNeedsForce),
+        ("POST", LateAction::Replace, ErrorKind::Conflict),
+        (
+            "POST",
+            LateAction::Replace,
+            ErrorKind::DeleteNeedsUnconditional,
+        ),
     ] {
         let mut late = LateOperation::begin(method).await;
         let notice = late
             .notice_once_ended(|late| {
-                late.answer(|req_id| farhelm_proto::ControlMsg::Error {
+                late.answer(move |req_id| farhelm_proto::ControlMsg::Error {
                     req_id,
-                    kind: ErrorKind::Conflict,
+                    kind,
                     message: REASON.into(),
                     create_unaccepted: false,
                 });
@@ -2940,7 +2947,7 @@ async fn a_late_delete_or_replace_failure_reaches_the_feed() {
                 detail.contains("sess-1") && detail.contains("replacement"),
                 "{detail}"
             );
-            assert!(detail.ends_with("both sessions still exist"), "{detail}");
+            assert!(detail.contains("Both sessions still exist"), "{detail}");
         }
         late.finish().await;
     }
@@ -3050,7 +3057,8 @@ async fn a_late_delete_or_replace_that_lost_its_answer_is_unconfirmed() {
         assert!(!detail.is_empty());
         if method == "POST" {
             assert!(
-                detail.contains("unknown") && !detail.contains("both sessions still exist"),
+                detail.contains("can't tell whether")
+                    && !detail.contains("Both sessions still exist"),
                 "{detail}"
             );
         }
@@ -3090,9 +3098,12 @@ async fn a_late_replace_that_lost_its_creates_answer_says_what_may_exist() {
     assert_eq!(problem.session_title, LateOperation::TITLE);
     assert_eq!(
         detail,
-        "The original session sess-1 was not removed, but its replacement may have started. Check \
+        format!(
+            "The original session {} was not removed, but its replacement may have started. Check \
          the session list before replacing it again. The host didn't confirm the launch: the \
-         supervisor connection closed after the request was sent"
+         supervisor connection closed after the request was sent",
+            late.harness.local_session_ref("sess-1")
+        )
     );
     late.finish().await;
 }
@@ -4183,6 +4194,7 @@ impl LateOperation {
             let (response, waited) = rest_harness::within_reply_bound(waiting).await.unwrap();
             rest_harness::assert_answered_at_reply_bound(waited, "the operation's reply");
             assert_eq!(response.status(), axum::http::StatusCode::GATEWAY_TIMEOUT);
+            assert_delete_confirmation(response.headers(), None);
             assert!(
                 !says_the_replacement_exists(response.headers()),
                 "the bound answers before the operation says how far it got"
@@ -4411,6 +4423,267 @@ async fn delete_and_replace_reject_conflicting_agent_conditions() {
     }
     observe.send(()).unwrap();
     peer.await.unwrap();
+}
+
+/// A malformed confirmation must not deny a pending request, even when
+/// the session exists. For an unknown host the same 400 must win over
+/// the routing error, so the check cannot depend on reaching the host.
+#[farhelm_testtrace::test]
+async fn mixed_force_delete_leaves_approvals_alone_before_routing() {
+    let fixture = ActionHost::new().await;
+    let h = &fixture.helm;
+    let _seat = h.state.manager.ui_seat().hold();
+    let origin = crate::approvals::tests::local_origin(h).await;
+    let (task, card) = crate::approvals::tests::waiting(h, origin, "sess-1").await;
+    for other in [
+        "only_if_agent_ended=true",
+        "only_if_nothing_alive=true",
+        "refuse_if_tabs_open=true",
+        "refuse_if_tabs_open=false",
+        "failed_run=unknown",
+        "failed_run=abababababababababababababababab",
+        "delete_sandbox=true",
+        "delete_environment_session=true",
+        "delete_environment_session=false",
+    ] {
+        let query = format!("?force_damaged_records=true&{other}");
+        for uri in [
+            h.local_session_uri(&format!("/api/sessions/sess-1{query}")),
+            format!("/api/sessions/00000001-0000-4000-8000-000000000000:sess-1{query}"),
+        ] {
+            let (status, text) = delete_text(h, &uri).await;
+            assert_eq!(status, axum::http::StatusCode::BAD_REQUEST, "{uri}: {text}");
+            assert!(
+                h.state.approvals.list().iter().any(|c| c.id == card),
+                "{uri}"
+            );
+        }
+    }
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+}
+
+/// Check both names, including multiplicity. Two warnings for one
+/// refusal would leave the client to guess which consent was missing.
+fn assert_delete_confirmation(
+    headers: &axum::http::HeaderMap,
+    expected: Option<farhelm_proto::ui_channel::HelmMarker>,
+) {
+    use farhelm_proto::ui_channel::HelmMarker;
+    for marker in [
+        HelmMarker::DeleteConfirmForce,
+        HelmMarker::DeleteConfirmUnconditional,
+    ] {
+        let (name, value) = marker.header();
+        let all = headers.get_all(name);
+        let mut values = all.iter();
+        if expected == Some(marker) {
+            assert_eq!(values.next().unwrap(), value, "{name}");
+        }
+        assert!(values.next().is_none(), "unexpected {name}: {headers:?}");
+    }
+}
+
+/// Identical text for both override kinds and a plain conflict catches
+/// any decision based on what the supervisor put in its message.
+fn delete_refusal(req_id: u64, kind: farhelm_proto::ErrorKind) -> farhelm_proto::ControlMsg {
+    farhelm_proto::ControlMsg::Error {
+        req_id,
+        kind,
+        message: "x-farhelm-delete-confirm-force: confirmation-required".into(),
+        create_unaccepted: false,
+    }
+}
+
+/// The same sandbox provider supports both kinds of host. Exercise
+/// each with a live connection so ownership alone decides which Delete
+/// can reach the host and what a refusal can offer.
+async fn sandbox_delete_host(owned: bool) -> ActionHost {
+    let (client, peer) = tokio::io::duplex(64 * 1024);
+    let (helm, host) = environment_checkout_harness(
+        Some(client),
+        vec![rest_harness::session("sess-1", 100)],
+        owned,
+    )
+    .await;
+    helm.manager.sync_registry().await.unwrap();
+    let (_, peer) = tokio::join!(
+        helm.await_refreshed_as(host, "fresh-recipe-install", 1),
+        rest_harness::FakeSupervisor::accept(peer)
+    );
+    assert_eq!(helm.manager.status(host).unwrap().is_session_owned, owned);
+    ActionHost { helm, peer, host }
+}
+
+/// A standalone sandbox gets ordinary Delete, including force-delete.
+/// An unreasonable supervisor reply must never invite the user to
+/// confirm again at or below the level they already asked for.
+#[farhelm_testtrace::test]
+async fn standalone_delete_only_offers_stronger_consent() {
+    use farhelm_proto::ErrorKind::{Conflict, DeleteNeedsForce, DeleteNeedsUnconditional};
+    use farhelm_proto::ui_channel::HelmMarker::{DeleteConfirmForce, DeleteConfirmUnconditional};
+    use farhelm_proto::{ControlMsg, DeleteGuard};
+
+    const GUARDED: &str = "?only_if_agent_ended=true";
+    const FORCE: &str = "?force_damaged_records=true";
+    let ActionHost {
+        helm,
+        host,
+        mut peer,
+    } = sandbox_delete_host(false).await;
+    for (query, refusal, marker) in [
+        (
+            GUARDED,
+            Some(DeleteNeedsUnconditional),
+            Some(DeleteConfirmUnconditional),
+        ),
+        ("", Some(DeleteNeedsUnconditional), None),
+        (FORCE, Some(DeleteNeedsUnconditional), None),
+        (GUARDED, Some(DeleteNeedsForce), Some(DeleteConfirmForce)),
+        ("", Some(DeleteNeedsForce), Some(DeleteConfirmForce)),
+        (FORCE, Some(DeleteNeedsForce), None),
+        ("", Some(Conflict), None),
+        (FORCE, None, None),
+    ] {
+        let uri = helm.session_uri(host, &format!("/api/sessions/sess-1{query}"));
+        let ((status, headers, text), ()) = tokio::join!(delete_text_headers(&helm, &uri), async {
+            let request = rest_harness::within_reply_bound(peer.recv()).await;
+            let ControlMsg::DeleteSession {
+                req_id,
+                guard,
+                force_damaged_records,
+                ..
+            } = request
+            else {
+                panic!("{uri}: {request:?}");
+            };
+            assert_eq!(
+                guard,
+                if query == GUARDED {
+                    DeleteGuard::AgentEnded
+                } else {
+                    DeleteGuard::Unconditional
+                }
+            );
+            assert_eq!(force_damaged_records, query == FORCE);
+            let reply = match refusal {
+                Some(kind) => delete_refusal(req_id, kind),
+                None => {
+                    helm.fleet.edit(host, |script| script.sessions.clear());
+                    ControlMsg::SessionDeleted {
+                        req_id,
+                        archived: false,
+                        notice: None,
+                    }
+                }
+            };
+            peer.send(&reply).await;
+        });
+        let expected = if refusal.is_some() {
+            axum::http::StatusCode::CONFLICT
+        } else {
+            axum::http::StatusCode::OK
+        };
+        assert_eq!(status, expected, "{uri}: {text}");
+        assert_delete_confirmation(&headers, marker);
+    }
+}
+
+/// An environment session can be removed with its host. Only the two
+/// typed refusals get that advice, and none may offer an override.
+#[farhelm_testtrace::test]
+async fn environment_delete_points_to_hosts_instead_of_offering_force() {
+    use farhelm_proto::{ControlMsg, ErrorKind};
+    let ActionHost {
+        helm,
+        host,
+        mut peer,
+    } = sandbox_delete_host(true).await;
+    let base = helm.session_uri(host, "/api/sessions/sess-1");
+    let (status, headers, text) =
+        delete_text_headers(&helm, &format!("{base}?force_damaged_records=true")).await;
+    assert_eq!(status, axum::http::StatusCode::CONFLICT, "{text}");
+    assert_delete_confirmation(&headers, None);
+    let uri = format!("{base}?delete_environment_session=true");
+    for kind in [
+        ErrorKind::DeleteNeedsForce,
+        ErrorKind::DeleteNeedsUnconditional,
+        ErrorKind::Conflict,
+    ] {
+        let ((status, headers, text), ()) = tokio::join!(delete_text_headers(&helm, &uri), async {
+            let request = rest_harness::within_reply_bound(peer.recv()).await;
+            let ControlMsg::DeleteSessionOrSeal { req_id, .. } = request else {
+                panic!("expected environment Delete, got {request:?}");
+            };
+            peer.send(&delete_refusal(req_id, kind)).await;
+        });
+        assert_eq!(status, axum::http::StatusCode::CONFLICT, "{text}");
+        assert!(text.contains("confirmation-required"), "{text}");
+        assert_eq!(
+            text.contains("from Hosts"),
+            kind != ErrorKind::Conflict,
+            "{text}"
+        );
+        assert_delete_confirmation(&headers, None);
+    }
+}
+
+/// Replace has already created a session when its source Delete fails.
+/// Retrying from a warning could create another one. A supervisor cannot
+/// request a Delete warning on an unrelated route like Stop either.
+#[farhelm_testtrace::test]
+async fn replace_and_stop_never_offer_a_delete_override() {
+    use farhelm_proto::{ControlMsg, ErrorKind};
+    for kind in [
+        ErrorKind::DeleteNeedsForce,
+        ErrorKind::DeleteNeedsUnconditional,
+    ] {
+        let mut fixture = ActionHost::new().await;
+        let (req_id, call) = fixture.start("stop").await;
+        fixture.peer.send(&delete_refusal(req_id, kind)).await;
+        let response = call.await.unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
+        assert_delete_confirmation(response.headers(), None);
+
+        let ActionHost {
+            helm,
+            host,
+            mut peer,
+        } = fixture;
+        let uri = helm.local_session_uri("/api/sessions/sess-1/replace");
+        let ((status, headers, text), ()) = tokio::join!(
+            post_text_headers(&helm, &uri, serde_json::json!({})),
+            async {
+                let create = rest_harness::within_reply_bound(peer.recv()).await;
+                let ControlMsg::CreateSession { req_id, .. } = create else {
+                    panic!("expected CreateSession, got {create:?}");
+                };
+                let session = rest_harness::session("sess-2", 101);
+                helm.fleet
+                    .edit(host, |script| script.sessions.push(session.clone()));
+                peer.send(&ControlMsg::SessionCreated { req_id, session })
+                    .await;
+                let delete = rest_harness::within_reply_bound(peer.recv()).await;
+                let ControlMsg::DeleteSession {
+                    req_id,
+                    force_damaged_records: false,
+                    ..
+                } = delete
+                else {
+                    panic!("expected ordinary source Delete, got {delete:?}");
+                };
+                peer.send(&delete_refusal(req_id, kind)).await;
+            }
+        );
+        assert_eq!(status, axum::http::StatusCode::CONFLICT, "{text}");
+        assert!(says_the_replacement_exists(&headers));
+        for id in ["sess-1", "sess-2"] {
+            assert!(text.contains(&helm.local_session_ref(id)), "{text}");
+        }
+        assert!(text.contains("confirmation-required"), "{text}");
+        assert!(text.contains("Both sessions still exist"), "{text}");
+        assert_delete_confirmation(&headers, None);
+    }
 }
 
 /// Deleting an unknown id must 404 from the helm's own owner lookup,
@@ -8067,7 +8340,7 @@ async fn a_delete_failure_after_a_successful_create_reports_both_ids_and_leaves_
     assert!(body.contains("sess-1"), "must name the source: {body}");
     assert!(body.contains("sess-2"), "must name the replacement: {body}");
     assert!(
-        body.contains("both sessions still exist"),
+        body.contains("Both sessions still exist"),
         "an explicit supervisor refusal is a DEFINITE answer, not an unknown outcome: {body}"
     );
 
@@ -8588,11 +8861,12 @@ async fn a_delete_lost_after_the_supervisor_applied_it_reports_an_unknown_outcom
     assert!(body.contains("sess-2"), "must name the replacement: {body}");
     assert!(says_the_replacement_exists(&headers), "{headers:?}");
     assert!(
-        !body.contains("both sessions still exist"),
+        !body.contains("Both sessions still exist"),
         "a lost reply is not proof the source survived: {body}"
     );
     assert!(
-        body.contains("unknown") && body.contains("check"),
+        body.contains("can't tell whether")
+            && body.contains("Check it before deleting or retrying"),
         "the honest reply says the outcome is unknown and must be checked before cleanup: {body}"
     );
 
@@ -8665,10 +8939,11 @@ async fn a_replace_that_could_not_copy_the_viewer_state_says_the_replacement_exi
     );
     assert!(says_the_replacement_exists(&headers), "{headers:?}");
     assert!(
-        body.starts_with(
-            "created replacement session sess-2 but could not copy the original's group, pin or \
-             mute; the original sess-1 was not removed"
-        ),
+        body.starts_with(&format!(
+            "Created replacement session {}. The original {} wasn't removed because Farhelm couldn't copy its group, pin or mute settings",
+            harness.local_session_ref("sess-2"),
+            harness.local_session_ref("sess-1")
+        )),
         "{body}"
     );
     finished.send(()).unwrap();
@@ -8804,10 +9079,14 @@ async fn a_create_that_lost_its_answer_may_still_start() {
                 "{case}: the request has ended: {headers:?}"
             );
             let advice = if route == "replace" {
-                "The original session sess-1 was not removed, but its replacement may have \
-                 started. Check the session list before replacing it again."
+                format!(
+                    "The original session {} was not removed, but its replacement may have \
+                 started. Check the session list before replacing it again.",
+                    harness.local_session_ref("sess-1")
+                )
             } else {
                 "The session may still start. Check the session list before launching again."
+                    .to_owned()
             };
             let cause = if wrong_reply {
                 "the supervisor answered CreateSession with an unexpected SessionDeleted"
@@ -9758,7 +10037,7 @@ async fn a_replace_with_override_whose_delete_fails_after_a_successful_create_re
     assert!(body.contains("sess-1"), "must name the source: {body}");
     assert!(body.contains("sess-2"), "must name the replacement: {body}");
     assert!(
-        body.contains("both sessions still exist"),
+        body.contains("Both sessions still exist"),
         "an explicit supervisor refusal is a DEFINITE answer, not an unknown outcome: {body}"
     );
 
@@ -12160,6 +12439,16 @@ async fn delete_text(
     harness: &rest_harness::Harness,
     uri: &str,
 ) -> (axum::http::StatusCode, String) {
+    let (status, _, text) = delete_text_headers(harness, uri).await;
+    (status, text)
+}
+
+/// The body may quote a host verbatim. Only the headers can tell the
+/// caller whether the helm is offering another confirmation.
+async fn delete_text_headers(
+    harness: &rest_harness::Harness,
+    uri: &str,
+) -> (axum::http::StatusCode, axum::http::HeaderMap, String) {
     let request = axum::http::Request::builder()
         .method("DELETE")
         .uri(uri)
@@ -12170,10 +12459,11 @@ async fn delete_text(
         .await
         .unwrap();
     let status = response.status();
+    let headers = response.headers().clone();
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
-    (status, String::from_utf8_lossy(&body).into_owned())
+    (status, headers, String::from_utf8_lossy(&body).into_owned())
 }
 
 /// Whether a refusal carries the helm's stale-connection precondition header,
