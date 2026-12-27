@@ -39,3 +39,31 @@ import results.
 
 Opus High caught an outdated comment about what happens after Settings closes. I corrected it. No in-app wording
 changed, so I skipped the text review. Both parts of the full spec review were clean at `a171112d`.
+
+### Landing
+
+The old Always update error clears even if Settings closes before the import finishes. A refusal before the import could
+make changes still leaves Try again available.
+
+This was the only plan in the round. The independent interaction review found no conflict with the queue and report
+updates on main. A later change moved the Linux x86-64 release build to a different runner. It left the desktop and its
+tests untouched. The rebase preserved the patch, and both independent reviewers passed the full spec review on the new
+base. No landing fixes or follow-ups were needed.
+
+I reused the 127 passing transfer, host status and attention tests at `97c4b8c7` (run
+`5c735cc8-9d9e-4516-ac3a-f7ff57e6637a`, command above). Only a comment changed before delivery. The rebase left the
+tested code intact. I skipped live updates and the full suite because the change only clears a desktop error and the
+focused tests cover the import outcomes and retry button.
+
+Formatting, whitespace, instructions, changelog and test delay checks passed. The spec check reported 374 warnings and
+no errors.
+
+```sh
+python3 -B scripts/spec-for check
+python3 scripts/check-agents-md.py
+python3 releasing/check-changelog.py format
+python -B scripts/check-test-sleeps.py
+git diff --check <base> <tip>
+dprint check <changed-Markdown>
+rustfmt --edition 2024 --config skip_children=true --check <changed-Rust>
+```
