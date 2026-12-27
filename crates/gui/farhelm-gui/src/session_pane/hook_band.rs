@@ -150,7 +150,8 @@ pub(super) fn draw(
     let settings = Button::new(
         "hook-setup-band-settings",
         "Settings",
-        HoverHelp::tooltip("Open Settings to enable conversation tracking for this agent").below(),
+        HoverHelp::tooltip("Open Settings to set up tracking for the next time this agent starts")
+            .below(),
         Role::Button,
     )
     .tier(Tier::Primary)
@@ -176,14 +177,15 @@ pub(super) fn draw(
     });
     let hiding = band.downgrade();
     let hidden_key = key.to_owned();
+    let hide_help = "Hide this hint for this session until you reopen Farhelm or it reconnects";
     let hide = Button::new(
         "hook-setup-band-hide",
         "×",
-        HoverHelp::tooltip("Hide this hint for this session").below(),
+        HoverHelp::tooltip(hide_help).below(),
         Role::Button,
     )
     .tier(Tier::Neutral)
-    .accessible_name("Hide this hook setup hint for this session")
+    .accessible_name(hide_help)
     .on_click(move |_, _, cx| {
         let _ = hiding.update(cx, |band, cx| {
             band.known
@@ -210,7 +212,8 @@ pub(super) fn draw(
             .child(trust_band::copy(
                 "hook-setup-band-copy",
                 "Conversation tracking isn't turned on for this session. ",
-                "Restart won't be available until Farhelm knows which conversation to resume.",
+                "Restart won't be available until Farhelm knows which conversation to resume. \
+                 Tracking setup takes effect the next time this agent starts.",
                 palette,
             ))
             .child(
@@ -260,8 +263,8 @@ mod tests {
     /// The hint is bound to a run's missing setup while it waits for a capture. A pushed capture closes the
     /// occurrence, even after a local dismissal. A failed install leaves the session usable and has no hint.
     /// The visible explanation is also the value provided to screen readers for announcements. It says that tracking is
-    /// off, since nothing failed, and "Don't show again" says that it also ends the prompt at launch (R-DWXAQ): both
-    /// follow one saved preference, so a user must not lose the prompt without being told.
+    /// off for this run even if setup has since been enabled. "Don't show again" also ends the prompt at launch
+    /// (R-DWXAQ). Both follow one saved preference, so a user must not lose the prompt without being told.
     #[gpui::test]
     fn hook_setup_hint_follows_the_reported_run_without_a_settings_read(cx: &mut TestAppContext) {
         let grok = session("a").grok_agent("grok-build");
@@ -282,8 +285,13 @@ mod tests {
             copy.value.as_deref(),
             Some(
                 "Conversation tracking isn't turned on for this session. \
-                  Restart won't be available until Farhelm knows which conversation to resume."
+                 Restart won't be available until Farhelm knows which conversation to resume. \
+                 Tracking setup takes effect the next time this agent starts."
             )
+        );
+        assert_eq!(
+            hover_help(main.cx, "hook-setup-band-hide").as_deref(),
+            Some("Hide this hint for this session until you reopen Farhelm or it reconnects")
         );
         assert_eq!(
             hover_help(main.cx, "hook-setup-band-dismiss").as_deref(),

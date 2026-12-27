@@ -535,7 +535,7 @@ fn not_captured_reason(info: &SessionInfo) -> HostSentence {
     // Even with automatic setup off, a previously installed hook can report. Restart with needs the same
     // verification as plain Restart before it can use that report for a command launch.
     let finish = |sentence: HostSentence| {
-        let verification = restart::verification_note(info);
+        let verification = restart::verification_note(info, ended);
         let feedback = restart::feedback_note(info, ended);
         if verification.is_empty() && feedback.is_empty() {
             sentence

@@ -339,7 +339,7 @@ fn text(row: &SessionRow) -> HostSentence {
         .text(format!("{lead}. Choose {restart}{replace} to continue — "));
     restart::offer_clause(sentence, row, true, false)
         .text(".")
-        .text(restart::verification_note(&row.info))
+        .text(restart::verification_note(&row.info, true))
         .text(restart::feedback_note(&row.info, true))
 }
 

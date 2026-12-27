@@ -956,7 +956,7 @@ mod tests {
                 assert!(
                     text.contains("at startup")
                         && text.contains("first reply")
-                        && text.contains("on load"),
+                        && text.contains("when an existing conversation opens"),
                     "{text}"
                 );
             }

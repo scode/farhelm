@@ -2118,8 +2118,8 @@ impl RestartReadiness {
                 "after the agent's first reply, once the conversation is saved"
             }
             (RestartReadiness::GrokBuild, _) => {
-                let timing = "once the saved records are verified, usually after the first reply for a new conversation \
-                              or on load for a saved one. Grok Build 2.x normally reports its ID at startup";
+                let timing = "once Farhelm verifies the saved conversation, usually after the first reply or when an existing conversation opens. \
+                              Grok Build 2.x normally reports its ID at startup";
                 if wording == ReadinessWording::Neutral {
                     return Cow::Owned(format!(
                         "{timing} with Farhelm's hooks set up (Settings → Agents → {})",
@@ -7614,9 +7614,9 @@ mod tests {
             let clause = timing.clause(wording);
             for fact in [
                 "ID at startup",
-                "saved records",
+                "Farhelm verifies the saved conversation",
                 "after the first reply",
-                "on load",
+                "when an existing conversation opens",
             ] {
                 assert!(clause.contains(fact), "{clause}");
             }

@@ -148,7 +148,7 @@ fn offer_continuation(sentence: HostSentence, row: &SessionRow, menu: bool) -> H
         lead
     };
     let clause = offer_clause(sentence.text(lead), row, ended, capitalize_clause);
-    let verification = verification_note(&row.info);
+    let verification = verification_note(&row.info, ended);
     let note = feedback_note(&row.info, ended);
     if menu && note.is_empty() && verification.is_empty() {
         clause
@@ -157,14 +157,21 @@ fn offer_continuation(sentence: HostSentence, row: &SessionRow, menu: bool) -> H
     }
 }
 
-/// Explain why a reported ID can still leave Restart unavailable. The readiness wording names the specific
-/// records and checks for the agent. Old launches can share the integration without using those checks.
+/// Explain why a reported ID can still leave Restart unavailable. The ordinary timing already explains
+/// verification. Keep the full note for setup problems and the recovery card, which omits timing even
+/// when the last known status still says the agent runs.
 #[warn(clippy::wildcard_enum_match_arm)]
-pub(crate) fn verification_note(info: &SessionInfo) -> &'static str {
+pub(crate) fn verification_note(info: &SessionInfo, ended: bool) -> &'static str {
     if info.restart_offer != RestartOffer::NotCaptured || !info.launch.reports_before_records() {
         return "";
     }
     match info.agent_kind.restart_readiness() {
+        Some(RestartReadiness::GrokBuild)
+            if !ended
+                && info.persistent_hook_setup == farhelm_proto::PersistentHookSetup::Installed =>
+        {
+            " A Grok update can prevent Restart until Farhelm is updated too."
+        }
         Some(RestartReadiness::GrokBuild) => {
             " Restart stays unavailable until Farhelm can confirm Grok's saved conversation. Updates to Grok can \
              occasionally break this until Farhelm is updated."
@@ -1130,8 +1137,9 @@ mod tests {
         for words in [
             "ID at startup",
             "after the first reply",
-            "on load",
-            "confirm Grok's saved conversation",
+            "when an existing conversation opens",
+            "Farhelm verifies the saved conversation",
+            "A Grok update",
         ] {
             assert!(installed.contains(words), "{installed}");
         }
@@ -1177,7 +1185,7 @@ mod tests {
         let running = hover_help(&grok(json!({"state": "running"})));
         assert!(
             running.contains(
-                "for Grok Build 2.x sessions, Restart becomes available once the saved records"
+                "for Grok Build 2.x sessions, Restart becomes available once Farhelm verifies"
             ) && !running.contains("couldn't find"),
             "{running}"
         );

@@ -2706,12 +2706,18 @@ pub(crate) async fn check_launch_endpoint(
 /// dispatching an edit. A missing command takes precedence over compatibility,
 /// including for a legacy row with no declaration for the retirement check.
 /// The supervisor enforces the same restriction under the lifecycle claim.
+/// Supply compatibility advice only for the agent. The app handles its own remedy (R-FYFY9).
 pub(crate) fn require_restartable_launch(
     launch: &SessionLaunch,
     remedy: &str,
+    compatibility_advice: Option<&str>,
 ) -> anyhow::Result<()> {
     if let Some(reason) = launch.restart_compatibility_refusal() {
-        return Err(SupervisorError::helm(ErrorKind::Conflict, reason.into()).into());
+        let message = match compatibility_advice {
+            Some(advice) => format!("{reason} {advice}"),
+            None => reason.to_owned(),
+        };
+        return Err(SupervisorError::helm(ErrorKind::Conflict, message).into());
     }
     require_reusable_launch(launch, remedy)
 }
@@ -3887,6 +3893,7 @@ async fn resolve_resume_goal(
                 require_restartable_launch(
                     source,
                     "use Replace with to choose another agent or command",
+                    None,
                 )?;
                 check_launch_endpoint(state, claim.host, source).await?;
             }
@@ -4209,6 +4216,7 @@ async fn resolve_and_restart_session(
         require_restartable_launch(
             source,
             "use Replace with to choose another agent or command",
+            None,
         )?;
     }
     let (with, named_start) = resolve_resume_target(state, &claim, with, conversation).await?;
