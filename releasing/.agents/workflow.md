@@ -29,8 +29,30 @@ keep their runner choices.
 Assembly checks all four archives and runs the x86 CLI. Mac and ARM runners check their own CLI. The verdict requires
 all test and producer jobs, archive hashes and the candidate inventory. Only the publisher has write access. After
 upload the public validator downloads the exact GitHub assets, checks them again and prints the four hashes plus the
-tagged installer hash. Compare any notes warning against approved text before handoff. GitHub carries only the four
-archives. No signing keys belong in CI. The maintainer separately signs and publishes on get.farhelm.io.
+tagged installer hash. Compare any notes warning against approved text before handoff. The GitHub Release carries only
+the four archives. No signing keys belong in CI. The maintainer separately signs and publishes on get.farhelm.io.
+
+## Signing handoff
+
+Check the workflow in the tagged commit. Older workflows without the checksum upload use their own checks and digest
+log. For tags with the upload, require the latest attempt of the tag push's `Release` run to succeed for the exact tag
+and commit, including successful public validation and `ready`. A release can be visible while verification is still
+running. Hand over the tag, full commit SHA, GitHub Release ID, attempt URL and artifact link from that attempt's
+`ready` log or summary.
+
+The Actions artifact `validated-checksums-<run_id>-<attempt>` uses the validator's attempt number. A retry of `ready`
+alone can reference an earlier upload. Match the linked ID to the run and commit. Never select by newest name. Discard
+earlier evidence after release recreation, even if the run ID and commit are unchanged.
+
+Download the ZIP with authenticated Actions read access. It must contain only `SHA256SUMS`. The separate signing
+environment should verify the tag and run binding, fetch `scripts/install.sh` by commit SHA and hash it as `install.sh`
+alongside the four public downloads. Sort by basename in byte order. Each line has 64 lowercase hex digits, two spaces,
+the basename and LF, including the last line. Compare all five lines byte for byte. Stop on any discrepancy.
+
+After comparing the bytes, immediately before signing, look up the current release by tag. Compare its top-level numeric
+`id` with `release_id=<decimal>` from the successful `ready` line. Stop on a missing or different ID even if all five
+hashes match. Require fresh validation of a recreated release. Only the independently generated file is eligible for
+signing.
 
 ## Recovery
 
@@ -44,5 +66,9 @@ or anything already published on the site requires a new version. For transient 
   tag). Once absent, retry the failed publisher with intact inputs.
 - Release intact: retry a transient validator failure alone with its dependents. Resolve unexpected prose edits against
   approved text. Never delete a release to repair prose.
+- Missing checksum upload or ID: stop the handoff. With an intact candidate, rerun validation and its dependents. If the
+  candidate also expired, validation cannot recover it. Fix forward with a new version unless the maintainer chooses
+  recreation of the unsigned release while the run is still retryable. Never rerun the publisher against an existing
+  release.
 - Release needs recreation: only the maintainer may delete the release. Rerun all jobs. Retrying a failed validator
   alone cannot recreate it. Reapply approved stable notes after the recreated release passes.

@@ -137,8 +137,8 @@ second clippy run on floating stable is needed.
 - `python3 releasing/finalize-release-notes.py --self-test`
 - `python3 releasing/notes-review-page.py --self-test` (legacy standalone page; includes link attribute escaping and
   HTTP(S)/relative-only targets)
-- `python3 -B releasing/test-publication.py` checks the GitHub writer, listing retries and public download hashes
-  offline.
+- `python3 -B releasing/test-publication.py` checks the GitHub writer, listing retries, public hashes, checksum artifact
+  and release ID in the readiness script offline.
 - `scripts/publish-docs-shots.sh --self-test`
 - `scripts/publish-readme-hero.sh --self-test` and `shellcheck scripts/publish-readme-hero.sh`, and
   `python3 -I scripts/test-scenario-json5.py` (the scenario loader the hero publisher reads its size through)

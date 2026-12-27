@@ -235,11 +235,12 @@ changelog PR. Stable re-cuts carry over the settled list without asking again.
 7. Push the tag `vX.Y.Z` at the bump commit and watch the workflow to completion. Then verify the GitHub release: every
    asset the release contract names present and NO `SHA256SUMS` or `SHA256SUMS.minisig` (those belong on get.farhelm.io;
    the workflow refuses them), the release NOT marked prerelease, and the release page showing the changelog section
-   above the download tables with the heading text as its name. Tell the maintainer it is ready to sign and publish at
-   its version path, that its signed `SHA256SUMS` lists exactly the five files `releasing/AGENTS.md`, "Rules for every
-   release", names. Hand over the validated digest log. Ask the maintainer to sign and publish in the separate release
-   environment without moving `/latest`. After publication check that `https://get.farhelm.io/vX.Y.Z/SHA256SUMS`, its
-   `.minisig` and `install.sh` answer, and `https://get.farhelm.io/latest` still names the previous stable release.
+   above the download tables with the heading text as its name. Follow `releasing/.agents/workflow.md`, "Signing
+   handoff". Tell the maintainer it is ready to sign and publish at its version path, that its signed `SHA256SUMS` lists
+   exactly the five files `releasing/AGENTS.md`, "Rules for every release", names. Ask the maintainer to sign and
+   publish in the separate release environment without moving `/latest`. After publication check that
+   `https://get.farhelm.io/vX.Y.Z/SHA256SUMS`, its `.minisig` and `install.sh` answer, and
+   `https://get.farhelm.io/latest` still names the previous stable release.
 
    If the screenshot subagent from step 4 has reported by now, include its PR link (or its finding that the release
    needs no screenshots) when telling the maintainer the release is ready to sign. Also say whether the notes are

@@ -52,6 +52,8 @@ def download_table(body):
 
 def check_listing(release, tag, data):
     """Reject unexpected assets even if they are empty or still uploading."""
+    release_id = release.get("id")
+    require(type(release_id) is int and release_id > 0, "invalid GitHub release ID")
     require(release["tag_name"] == tag and not release["draft"] and release["name"] == data["title"]
             and release["prerelease"] == data["prerelease"], "wrong release metadata")
     assets = release["assets"]
@@ -74,7 +76,8 @@ def verify(tag, data, members, directory=Path("published")):
     for delay in (0, 2, 4, 8, 16):
         time.sleep(delay)
         try:
-            assets = check_listing(request(f"releases/tags/{tag}"), tag, data)
+            listing = request(f"releases/tags/{tag}")
+            assets = check_listing(listing, tag, data)
             break
         except (subprocess.SubprocessError, ValueError):
             if delay == 16:
@@ -84,10 +87,20 @@ def verify(tag, data, members, directory=Path("published")):
         with (directory / item["name"]).open("xb") as stream:
             subprocess.run(api(f"releases/assets/{int(item['id'])}") + ["-H", "Accept: application/octet-stream"],
                            stdout=stream, check=True, timeout=180)
+    # Capture the event checkout's installer before running a downloaded CLI.
+    installer = digest(Path("scripts/install.sh"))
     validate(directory, data["hashes"])
-    for name in sorted(ARCHIVES):
-        print(f"{digest(directory / name)}  {name}")
-    print(f"{digest(Path('scripts/install.sh'))}  install.sh")
+    # validate checked the exact public bytes against these hashes. The fifth
+    # input comes from the event checkout, independent of subsequent tag moves.
+    # Keep the log and unsigned comparison file identical down to the final LF.
+    hashes = {**data["hashes"], "install.sh": installer}
+    sums = "".join(f"{hashes[name]}  {name}\n" for name in sorted(hashes))
+    with (directory / "SHA256SUMS").open("xb") as stream:
+        stream.write(sums.encode("ascii"))
+    print(sums, end="")
+    # A recreated release can have the same tag, commit and bytes. Use the
+    # snapshot that supplied the downloaded asset IDs, never a fresh lookup.
+    output("release_id", str(listing["id"]))
 
 
 def main(mode):

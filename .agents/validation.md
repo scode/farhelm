@@ -1196,7 +1196,8 @@ systemd or SSH substrate ran.
   detection. Push the plain commit to `rehearsal/candidate/<unique id>` to exercise the parallel read-only gate
   separately.
 - `python3 -B releasing/test-publication.py` checks exact release inventory, metadata, tag binding and publication
-  arguments, listing retries and public download hashes. Only the tag workflow publishes.
+  arguments, listing retries, public download hashes, checksum artifact and validated release ID in the readiness
+  script.
 - `python3 scripts/install-pinned-cargo-deny.py`, then `<printed directory>/cargo-deny --locked check licenses sources`
   from the checkout root — the dependency policy in `deny.toml`: every crate in the graph (every workspace feature and
   dev-dependencies included) has a license expression its allowlist satisfies, so no GPL, AGPL or LGPL-only crate gets

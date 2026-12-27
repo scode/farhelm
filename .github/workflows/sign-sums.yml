@@ -1,4 +1,4 @@
-# SHA256SUMS and its signature belong on get.farhelm.io. This job only prints the five digests.
+# SHA256SUMS and its signature belong on get.farhelm.io. The Actions copy is unsigned comparison evidence.
 name: Verify public release
 on:
   workflow_call:
@@ -12,6 +12,10 @@ on:
     outputs:
       complete:
         value: ${{ jobs.validate.outputs.complete }}
+      checksums:
+        value: ${{ jobs.validate.outputs.checksums }}
+      release_id:
+        value: ${{ jobs.validate.outputs.release_id }}
 
 permissions:
   contents: read
@@ -33,6 +37,8 @@ jobs:
     timeout-minutes: 25
     outputs:
       complete: ${{ steps.verify.outputs.complete }}
+      checksums: ${{ steps.upload.outputs.artifact-id }}
+      release_id: ${{ steps.verify.outputs.release_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,3 +52,12 @@ jobs:
           ARTIFACT: ${{ inputs.artifact }}
           DIGEST: ${{ inputs.digest }}
         run: python3 releasing/github_release.py verify
+      # Pin the handoff to this validation attempt. A retry of ready alone
+      # must still point at the original successful validator's artifact.
+      - name: Upload validated checksums
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: validated-checksums-${{ github.run_id }}-${{ github.run_attempt }}
+          path: published/SHA256SUMS
+          if-no-files-found: error
