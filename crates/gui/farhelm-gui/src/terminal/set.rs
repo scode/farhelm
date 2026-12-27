@@ -52,13 +52,14 @@
 //!   tab's own key, so siblings close side by side. A close holds no lifecycle actions. It asks first under the ×,
 //!   naming the tab and that its shell and everything it started die, unless **Skip session confirmations** is on
 //!   (R-CR7XB: the switch skips "terminal-tab Close"). A refused close shows under the strip, on a line of that tab's
-//!   own ("Close tab: " and the helm's words), until its next close. The line goes with its tab, and the usual refusal
-//!   comes just before the push that drops the tab: the host confirmed the shell ended, and hides the tab, but not what
+//!   own ("Problem closing Terminal 2: " and the helm's words), until its next close. The line goes with its tab.
+//!   A refusal often comes just before the push that drops it. The host confirmed the shell ended, but not what
 //!   it left running. So a refusal whose tab leaves the strip first or within a few seconds, or whose set does, becomes
 //!   a window notice that stays until dismissed ([`TerminalSet::remember_refused_close`], R-W9PAV).
-//!   At the helm's deadline both operations instead leave a neutral line until the pushed result. A late open
-//!   has no reply naming the new tab, so it never selects or focuses it (R-Z6GFB). The opening tab stays selected and
-//!   inert until the user leaves it, so what they type while waiting can't land in the agent.
+//!   At the helm's deadline both operations instead leave a neutral line until the pushed result. A close names
+//!   the tab on that line too. A late open has no reply naming the new tab, so it never selects or focuses it
+//!   (R-Z6GFB). The opening tab stays selected and inert until the user leaves it, so what they type while waiting
+//!   can't land in the agent.
 //!
 //! - **The close chord closes only the tab on screen.** The shown tab can change with no press of the user's (its
 //!   shell exits or another window closes it and the strip falls back to the tab on its left, or a remembered tab is
@@ -744,7 +745,7 @@ fn ask_to_close(
     cx: &mut App,
 ) {
     if skips {
-        set.update(cx, |set, cx| set.close_tab(id, cx));
+        set.update(cx, |set, cx| set.close_tab(id, label, cx));
         return;
     }
     let open = set
@@ -778,8 +779,9 @@ fn ask_to_close(
         Tier::Neutral,
     ));
     let confirmed = set.downgrade();
+    let confirmed_label = label.to_owned();
     let on_confirm = move |id: String, _: &mut Window, cx: &mut App| {
-        let _ = confirmed.update(cx, |set, cx| set.close_tab(&id, cx));
+        let _ = confirmed.update(cx, |set, cx| set.close_tab(&id, &confirmed_label, cx));
     };
     // The anchor can outlive the tab and a tab can outlive its name. Check both id and name
     // even for a question opened without an anchor ([`AllTabsMenu::close_tab`]).
@@ -815,8 +817,9 @@ fn ask_to_close(
 /// agent is an experimental integration, whose tab carries the `exp` chip ([`agent_tab_face`], R-X7A0R). A shell
 /// session's main terminal runs the shell itself, and its row already says "No agent", so its tab names the shell rather
 /// than an agent that is not there. A row not listed yet keeps the agent wording. The help names no particular agent,
-/// since what it says holds for every experimental integration (R-48XTJ).
-fn main_tab_words(key: &str, cx: &App) -> (&'static str, &'static str, bool) {
+/// since what it says holds for every experimental integration (R-48XTJ). The recovery card takes the main
+/// tab's place even while a shell tab is shown, so the help then describes the card (R-S4T8H).
+fn main_tab_words(key: &str, card: bool, cx: &App) -> (&'static str, &'static str, bool) {
     let shell = session::current_store(cx).is_some_and(|store| {
         store
             .read(cx)
@@ -824,16 +827,36 @@ fn main_tab_words(key: &str, cx: &App) -> (&'static str, &'static str, bool) {
             .get::<SessionRow>(key)
             .is_some_and(|row| row.info.launch.is_shell())
     });
-    if shell {
-        ("Shell", "Show the session's shell", false)
-    } else if crate::direct_agent::is_experimental(key, cx) {
-        (
-            "Agent",
-            "Show the session's agent view (experimental)",
-            true,
-        )
+    let experimental = !shell && crate::direct_agent::is_experimental(key, cx);
+    let label = if shell { "Shell" } else { "Agent" };
+    let help = match (card, experimental) {
+        (true, true) => "Show recovery options for this agent (experimental)",
+        (true, false) => "Show recovery options for this session",
+        (false, true) => "Show the session's agent view (experimental)",
+        (false, false) if shell => "Show the session's shell",
+        (false, false) => "Show the session's agent terminal",
+    };
+    (label, help, experimental)
+}
+
+/// Explain why New terminal is disabled on the recovery card using the session's restart
+/// offers (R-S4T8H). A named conversation can make
+/// Restart with… available even when plain Restart is not. A missing row settles neither question.
+fn new_terminal_card_help(key: &str, cx: &App) -> &'static str {
+    let cannot_restart = session::current_store(cx).is_some_and(|store| {
+        store
+            .read(cx)
+            .collections()
+            .get::<SessionRow>(key)
+            .is_some_and(|row| {
+                !crate::session_list::restart::offered(row)
+                    && crate::launcher::entry::restart_with_unavailable(key, cx).is_some()
+            })
+    });
+    if cannot_restart {
+        "Can't open a new shell tab. This session isn't running and can't be restarted."
     } else {
-        ("Agent", "Show the session's agent terminal", false)
+        "Can't open a new shell tab until this session is running again"
     }
 }
 
@@ -2380,7 +2403,7 @@ impl TerminalSet {
         let palette = theme::palette(cx);
         // `revealed` is `None` for the Agent tab, which has no leading slot, and otherwise whether a shell tab's ×
         // shows over its slot now.
-        let (main_label, main_help, main_experimental) = main_tab_words(&key, cx);
+        let (main_label, main_help, main_experimental) = main_tab_words(&key, card, cx);
         let tab = |id: String,
                    label: String,
                    help: String,
@@ -2625,12 +2648,8 @@ impl TerminalSet {
                 ADD_ID,
                 Icon::Add,
                 "New terminal",
-                // Farhelm's host opens a tab only beside a running main terminal (R-HHQBD), and the recovery card
-                // beside the strip already says how to get that back.
                 if card {
-                    HoverHelp::tooltip(
-                        "Can't open a new shell tab until this session is running again",
-                    )
+                    HoverHelp::tooltip(new_terminal_card_help(&key, cx))
                 } else {
                     // Shell exit closes the tab silently. Show the consequence before the user starts a job,
                     // in unclamped help so the warning survives wrapping in a narrow window.
@@ -3446,7 +3465,7 @@ impl TerminalSet {
     /// immediately so that terminal receives carried notices and another close can use the surviving strip.
     /// Only a timely refusal goes from the strip to a window notice ([`Self::remember_refused_close`]).
     /// Past the deadline the helm reports any problem in Notifications, even across a reset (R-W9PAV).
-    fn close_tab(&mut self, id: &str, cx: &mut Context<Self>) {
+    fn close_tab(&mut self, id: &str, label: &str, cx: &mut Context<Self>) {
         let (Some(operations), Ok(path)) = (
             session::current_operations(cx),
             ApiPath::api(&["sessions", &self.key, "tabs", id]),
@@ -3462,7 +3481,9 @@ impl TerminalSet {
         );
         let set = cx.weak_entity();
         let closed = id.to_owned();
-        // Taken now, since the row can be gone once the host answers.
+        // The strip may already have reassigned the number in a frame the user
+        // hasn't seen. A later notice needs the name they acted on.
+        let label = Some(label.to_owned());
         let title = session::title(&self.key, cx);
         let started = operations.update(cx, |operations, cx| {
             operations.start(
@@ -3492,6 +3513,7 @@ impl TerminalSet {
                     Outcome::Refused(refusal) if refusal.waiting_for_host() => {}
                     Outcome::Refused(refusal) => {
                         let notice = Notice::TabCloseRefused(Rc::new(RefusedTabClose::new(
+                            label,
                             title,
                             refusal.words.clone(),
                         )));
@@ -3574,14 +3596,14 @@ impl TerminalSet {
                     .failure(&OpKey::tab(&self.key, &tab.id))?
                     .clone();
                 let id = close_refusal_id(&tab.id);
-                // One sentence in a plain block, as the session's own failure line is: it wraps in the pane, since the
-                // host's words put the cause last, and a screen reader reads it.
+                // Use the tab's current label while it is visible. A timeout is still waiting for
+                // an answer, so distinguish tabs without calling it a failure (R-0AM7N).
                 let line = HostSentence::new(SharedString::from(id.clone()));
                 let ink = crate::session_list::outcome::outcome_ink(failure.tone, false, palette);
                 let line = if matches!(failure.tone, Tone::ReplyBound(_)) {
-                    line
+                    line.text(format!("{}: ", tab.label))
                 } else {
-                    line.text("Close tab: ")
+                    line.text(format!("Problem closing {}: ", tab.label))
                 };
                 Some(
                     div()
@@ -3916,7 +3938,7 @@ impl Render for AllTabsMenu {
             return focus::scroll_region(panel, &self.scroll).into_any_element();
         };
         let menu = cx.weak_entity();
-        let (key, chosen, opening, inert, tabs) = {
+        let (key, chosen, opening, inert, card, tabs) = {
             let set = set.read(cx);
             let tabs: Vec<_> = set
                 .tabs
@@ -3928,12 +3950,13 @@ impl Render for AllTabsMenu {
                 set.chosen.clone(),
                 set.opening.as_ref().map(Opening::words),
                 set.inert,
+                set.card,
                 tabs,
             )
         };
         // Read once per draw, as the strip does: a row's × acts on the value this list was drawn with.
         let skips = skips_questions(cx);
-        let (main_label, main_help, _) = main_tab_words(&key, cx);
+        let (main_label, main_help, _) = main_tab_words(&key, card, cx);
         let agent = {
             let menu = menu.clone();
             MenuItem::choice(

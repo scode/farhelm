@@ -838,58 +838,78 @@ impl Supervisor {
                     path.display(),
                 )
             })?;
-        let host = classify(wanted, path, socket.to_owned(), settled)?;
-        // A socket lookup can find a candidate by basename alone. Reject
-        // a mismatch before sealing or sweeping. The signal checks again,
-        // including when this peer went away.
-        if let RecordedHost::Unreadable {
-            tab_id: Some(_),
-            peer,
-            ..
-        } = &host
-        {
-            crate::hosts::process::verify_off_worker(peer, socket).await?;
-        }
-        Ok(host)
+        classify(wanted, path, socket.to_owned(), settled).await
     }
 }
 
+/// Close needs to distinguish a foreign terminal from an unreadable
+/// record without copying the socket path into the tab strip. Delete
+/// keeps the path in its diagnostic.
+#[derive(Debug, thiserror::Error)]
+#[error("the saved record points to {}, which now belongs to another terminal", .0.display())]
+pub(super) struct OtherTerminal(PathBuf);
+
 /// A readable tag must match the operation even if the launch record
 /// would have let it end an unreadable host by its verified process.
-fn classify(
+async fn classify(
     wanted: RecordFor<'_>,
     path: &std::path::Path,
     socket: PathBuf,
     settled: AtRecordedSocket,
 ) -> anyhow::Result<RecordedHost> {
-    let unreadable = |socket: PathBuf, peer: Option<HostProcess>, why: String| match peer {
-        Some(peer) => {
-            // Only a tab record can authorize ending an unreadable host
-            // under the tab warning (R-JTD92). A readable tag below speaks
-            // for itself, including when the record names a foreign host.
-            let tab_id = match wanted {
-                RecordFor::Tab(_, id) => Some(id.to_owned()),
-                RecordFor::Session(_) => match path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .and_then(crate::launch::parse_launch_file_name)
-                {
-                    Some((_, crate::launch::LaunchFileOf::Tab(id))) => Some(id.to_owned()),
-                    Some((_, crate::launch::LaunchFileOf::Launch(_))) | None => None,
-                },
-            };
-            Ok(RecordedHost::Unreadable {
-                socket,
-                peer,
-                why,
-                tab_id,
-            })
-        }
-        None => Err(anyhow::anyhow!(
-            "the terminal at {} cannot be read ({why}) and its process is not known, \
+    use crate::hosts::Unavailability;
+
+    // Keep the fresh diagnosis through both ways verification can fail.
+    // A tab may have been merely busy when we last tried to adopt it.
+    let unreadable = async |socket: PathBuf,
+                            peer: Option<HostProcess>,
+                            why: String,
+                            cause: Option<Unavailability>| {
+        let refusal = |error: anyhow::Error| match &cause {
+            Some(reason)
+                if matches!(wanted, RecordFor::Tab(..)) && reason.is_from_newer_version() =>
+            {
+                error.context(reason.clone())
+            }
+            _ => error,
+        };
+        match peer {
+            Some(peer) => {
+                // Only a tab record can authorize ending an unreadable host
+                // under the tab warning (R-JTD92). A readable tag below speaks
+                // for itself, including when the record names a foreign host.
+                let tab_id = match wanted {
+                    RecordFor::Tab(_, id) => Some(id.to_owned()),
+                    RecordFor::Session(_) => match path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .and_then(crate::launch::parse_launch_file_name)
+                    {
+                        Some((_, crate::launch::LaunchFileOf::Tab(id))) => Some(id.to_owned()),
+                        Some((_, crate::launch::LaunchFileOf::Launch(_))) | None => None,
+                    },
+                };
+                // A socket lookup can find a candidate by basename alone. Reject
+                // a mismatch before sealing or sweeping. The signal checks again,
+                // including when this peer went away.
+                if tab_id.is_some() {
+                    crate::hosts::process::verify_off_worker(&peer, &socket)
+                        .await
+                        .map_err(|e| refusal(e.into()))?;
+                }
+                Ok(RecordedHost::Unreadable {
+                    socket,
+                    peer,
+                    why,
+                    tab_id,
+                })
+            }
+            None => Err(refusal(anyhow::anyhow!(
+                "the terminal at {} cannot be read ({why}) and its process is not known, \
              so Farhelm can't tell whether it ended",
-            socket.display()
-        )),
+                socket.display()
+            ))),
+        }
     };
     match settled {
         AtRecordedSocket::Gone => Ok(RecordedHost::Gone { socket }),
@@ -900,23 +920,32 @@ fn classify(
                 tag,
                 info,
             }),
-            Ok(_) => Err(anyhow::anyhow!(
-                "the saved record points to {}, which now belongs to another terminal",
-                socket.display()
-            )),
+            Ok(_) => Err(OtherTerminal(socket).into()),
             Err(unreadable_tag) => {
                 let peer = connection.peer();
-                unreadable(socket, peer, unreadable_tag.to_string())
+                unreadable(
+                    socket,
+                    peer,
+                    unreadable_tag.to_string(),
+                    Some(Unavailability::UnreadableTag(unreadable_tag)),
+                )
+                .await
             }
         },
         AtRecordedSocket::NoAnswer(error) => {
-            let peer = match &error {
-                ConnectError::Busy { peer } | ConnectError::Unavailable { peer, .. } => *peer,
-                ConnectError::Gone(_) => None,
+            let why = error.to_string();
+            let (peer, cause) = match error {
+                ConnectError::Unavailable { reason, peer } => {
+                    (peer, Some(Unavailability::Connect(reason)))
+                }
+                ConnectError::Busy { peer } => (peer, None),
+                ConnectError::Gone(_) => (None, None),
             };
-            unreadable(socket, peer, error.to_string())
+            unreadable(socket, peer, why, cause).await
         }
-        AtRecordedSocket::NoInfo { error, peer } => unreadable(socket, peer, error.to_string()),
+        AtRecordedSocket::NoInfo { error, peer } => {
+            unreadable(socket, peer, error.to_string(), None).await
+        }
     }
 }
 
@@ -981,6 +1010,28 @@ async fn settle_unrecorded_placeholder(
 }
 
 impl SessionHosts {
+    /// Name the tab as the strip does (R-PEVNX). Delete split the list
+    /// between held runtimes and placeholders, so put the two back in
+    /// creation order before resolving duplicate numbers. A hidden tab
+    /// or one with only a positional name has no stable name to quote.
+    fn refusal_tab_name(&self, id: &str) -> String {
+        let mut listed: Vec<_> = self
+            .tabs
+            .iter()
+            .chain(&self.placeholder_tabs)
+            .filter(|tab| !tab.finished())
+            .collect();
+        listed.sort_unstable_by_key(|tab| (tab.created_ns, tab.tab_id.as_str()));
+        let Some(index) = listed
+            .iter()
+            .position(|tab| tab.tab_id == id && tab.number.is_some())
+        else {
+            return "a terminal tab".into();
+        };
+        let tabs: Vec<_> = listed.into_iter().map(HostTab::tab_info).collect();
+        format!("Terminal {}", farhelm_proto::tab_numbers(&tabs)[index])
+    }
+
     /// The sweep's roots: the program of every answering host of the
     /// session that still runs it, pinned to its start identity over the
     /// connection (two `Info`s around reading the process,
@@ -1031,19 +1082,23 @@ impl SessionHosts {
                 && !tab.host.is_startup_placeholder()
                 && let Liveness::Unavailable { reason, .. } = &status.liveness
             {
+                debug!(tab = %tab.tab_id, %reason, "tab unreadable before Delete's sweep");
                 anyhow::bail!(
-                    "terminal tab {}'s host cannot be read ({reason})",
-                    tab.tab_id
+                    "{} cannot be read ({})",
+                    self.refusal_tab_name(&tab.tab_id),
+                    reason.tab_problem()
                 );
             }
             match status.pinned_child_root() {
                 Ok(Some(root)) => roots.tabs.push(root),
                 Ok(None) => {}
-                Err(why) => anyhow::bail!(
-                    "could not read the child of terminal tab {}'s host before deleting ({why}); \
-                     refusing to report its process tree cleaned up",
-                    tab.tab_id
-                ),
+                Err(why) => {
+                    debug!(tab = %tab.tab_id, %why, "could not identify shell before Delete's sweep");
+                    anyhow::bail!(
+                        "Farhelm couldn't identify the shell in {} before deleting ({why})",
+                        self.refusal_tab_name(&tab.tab_id)
+                    );
+                }
             }
         }
         for host in &mut self.hosts {
@@ -1237,7 +1292,7 @@ impl SessionHosts {
                 // never saw that tab in the warning (R-9BG71).
                 (Some(id), _) if hidden_placeholder(id) => retryable = Some(hidden()),
                 (Some(_), UnreadTabs::EndKnown | UnreadTabs::End) => {}
-                (Some(_), UnreadTabs::Refuse) => {
+                (Some(id), UnreadTabs::Refuse) => {
                     // A failed open can leave only a record (R-QM9QE).
                     // Even then, any listed tab brings up the warning
                     // covering all tabs when the user asks again.
@@ -1251,19 +1306,21 @@ impl SessionHosts {
                             "a terminal tab that never finished opening still has a running shell",
                         )));
                     }
-                    retryable = Some(Untold::Retryable(reason(
-                        "a terminal tab still has a running shell",
-                    )));
+                    retryable = Some(Untold::Retryable(reason(&format!(
+                        "{} still has a running shell",
+                        self.refusal_tab_name(id)
+                    ))));
                 }
             }
         }
         for tab in self.tabs.iter().filter(|tab| !tab.host_ended) {
             match tab.host.liveness() {
                 Liveness::Unavailable { reason, .. } if unread.refuse(tab) => {
+                    debug!(tab = %tab.tab_id, %reason, "tab unreadable at Delete's consent check");
                     let why = format!(
-                        "terminal tab {} cannot be read ({reason}) and Farhelm can't tell \
-                         whether its shell is still running",
-                        tab.tab_id
+                        "Farhelm can't tell whether the shell is still running because {} cannot be read ({})",
+                        self.refusal_tab_name(&tab.tab_id),
+                        reason.tab_problem()
                     );
                     if unread == UnreadTabs::EndKnown {
                         return Some(Untold::Standing(why));
@@ -1740,11 +1797,9 @@ mod tests {
     /// refuse, naming a tab the strip no longer shows, until the reap's
     /// retry succeeded up to a minute later (R-FECXS). The check before the
     /// sweep once lacked the exemption, so a Delete the guard had let
-    /// through still refused there. Spec: with one tab on a host that reads
-    /// unavailable, `untold` names it without `host_ended` and is `None`
-    /// with it; a guarded `sweep_roots` refuses naming it without
-    /// `host_ended`, and takes its shell as a root with it, since a shell
-    /// that ignored the hangup may still run.
+    /// through still refused there. Both checks report an unnumbered tab
+    /// until `host_ended`. Afterwards the guard allows Delete and the sweep
+    /// still takes the shell as a root, since it may have ignored the hangup.
     #[farhelm_testtrace::test]
     async fn a_tab_whose_close_confirmed_its_host_ended_is_not_untold_for_delete() {
         // A tab that was adopted, so that it is no startup placeholder,
@@ -1773,7 +1828,7 @@ mod tests {
         };
         let untold = hosts(false).untold(UnreadTabs::Refuse);
         assert!(
-            matches!(&untold, Some(Untold::Retryable(why)) if why.contains("terminal tab t1")),
+            matches!(&untold, Some(Untold::Retryable(why)) if why.contains("a terminal tab cannot be read")),
             "premise: an unreadable tab is untold: {untold:?}"
         );
         assert_eq!(hosts(true).untold(UnreadTabs::Refuse), None);
@@ -1782,7 +1837,7 @@ mod tests {
         assert!(
             refused
                 .as_ref()
-                .is_err_and(|why| why.to_string().contains("terminal tab t1")),
+                .is_err_and(|why| why.to_string().contains("a terminal tab cannot be read")),
             "premise: an unreadable tab refuses a guarded sweep: {refused:?}"
         );
         let roots = hosts(true)
@@ -1852,9 +1907,10 @@ mod tests {
     /// by now (R-9BG71, R-FECXS). Spec: one unavailable tab, whose handle
     /// holds this process or holds none. With tabs covered and a process
     /// held, neither check refuses; with none held, or with tabs not
-    /// covered, both checks refuse and name the tab. (The handle with no
-    /// process is a runtime's on a platform that names no peer. A startup
-    /// placeholder is never among these tabs. Its record is settled instead.)
+    /// covered, both checks refuse without exposing an unnumbered tab's
+    /// internal id. The handle with no process is a runtime's on a
+    /// platform that names no peer. A startup placeholder is never among
+    /// these tabs. Its record is settled instead.
     /// A fresh question can cover a tab omitted from the first one. It
     /// cannot help a handle that lacks the process it needs to end.
     #[farhelm_testtrace::test]
@@ -1901,15 +1957,79 @@ mod tests {
                 | (UnreadTabs::EndKnown, Some(Untold::Standing(why))) => why,
                 (_, other) => panic!("held={held}, {unread:?}: {other:?}"),
             };
-            assert!(why.contains("terminal tab t1"), "{why}");
+            assert!(why.contains("a terminal tab cannot be read"), "{why}");
             let refused = hosts(held).sweep_roots(unread).await.map(drop);
             assert!(
                 refused
                     .as_ref()
-                    .is_err_and(|why| why.to_string().contains("terminal tab t1")),
+                    .is_err_and(|why| why.to_string().contains("a terminal tab cannot be read")),
                 "held={held}, {unread:?}: the sweep refuses too: {refused:?}"
             );
         }
+    }
+
+    /// A placeholder can regain its number after another tab has taken
+    /// it. Delete must name the newer tab by its displayed number even
+    /// though it keeps the placeholder in a separate list. A tab hidden
+    /// during cleanup doesn't get a place in the strip.
+    #[farhelm_testtrace::test]
+    async fn a_delete_refusal_names_the_duplicate_as_the_strip_does() {
+        use crate::hosts::Unavailability;
+        let newer = HostTab {
+            number: std::num::NonZeroU32::new(7),
+            tab_id: "newer".into(),
+            created_ns: 3,
+            scoped: false,
+            host: HostTerminal::unnamed_for_test(Unavailability::Busy),
+            shell_reaped: false,
+            end_failed: false,
+            host_ended: false,
+            failed_ends: 0,
+            retry_at: None,
+        };
+        let older = HostTab {
+            tab_id: "older".into(),
+            created_ns: 2,
+            host: HostTerminal::unavailable(
+                std::path::Path::new("older.sock"),
+                Unavailability::Busy,
+                None,
+            ),
+            ..newer.clone()
+        };
+        let hidden = HostTab {
+            tab_id: "hidden".into(),
+            created_ns: 1,
+            number: std::num::NonZeroU32::new(2),
+            host_ended: true,
+            ..newer.clone()
+        };
+        let mut hosts = SessionHosts {
+            session_id: "session".into(),
+            hosts: Vec::new(),
+            agent_hosts: Vec::new(),
+            tabs: vec![hidden, newer],
+            placeholder_tabs: vec![older],
+            budget: Duration::from_secs(1),
+        };
+        assert!(hosts.tabs[0].finished());
+        assert!(!hosts.tabs[1].finished());
+        assert!(!hosts.placeholder_tabs[0].finished());
+        let Some(Untold::Retryable(why)) = hosts.untold(UnreadTabs::Refuse) else {
+            panic!("an unconfirmed Delete must refuse the unreadable tab");
+        };
+        assert!(why.contains("Terminal 2 cannot be read"), "{why}");
+        assert!(!why.contains("newer"), "{why}");
+        assert!(why.contains("(the terminal is busy)"), "{why}");
+        let refusal = hosts
+            .sweep_roots(UnreadTabs::Refuse)
+            .await
+            .map(drop)
+            .expect_err("the sweep also refuses");
+        assert!(
+            refusal.to_string() == "Terminal 2 cannot be read (the terminal is busy)",
+            "{refusal}"
+        );
     }
 
     /// Knowing the process at a socket says nothing about consent to end
@@ -1997,17 +2117,43 @@ mod tests {
     /// Consent to close tabs cannot make up for a missing peer identity.
     /// Reject the record before it reaches either Delete policy.
     #[farhelm_testtrace::test]
-    fn an_unanswered_tab_record_requires_a_process() {
+    async fn an_unanswered_tab_record_requires_a_process() {
         let error = classify(
             RecordFor::Session("session"),
             std::path::Path::new("session.tab-t1.host"),
             PathBuf::from("recorded.sock"),
             AtRecordedSocket::NoAnswer(ConnectError::Busy { peer: None }),
         )
+        .await
         .expect_err("no candidate to verify");
         assert!(
             error.to_string().contains("process is not known"),
             "{error}"
+        );
+    }
+
+    /// Close has only the old adoption failure to go on unless a fresh
+    /// version mismatch survives the refusal for lack of a known process.
+    #[farhelm_testtrace::test]
+    async fn a_newer_protocol_survives_a_missing_peer() {
+        use crate::hosts::{Unavailability, Unavailable};
+        let version = terminal_host::protocol::PROTOCOL_VERSION + 1;
+        let error = classify(
+            RecordFor::Tab("session", "t1"),
+            std::path::Path::new("session.tab-t1.host"),
+            PathBuf::from("recorded.sock"),
+            AtRecordedSocket::NoAnswer(ConnectError::Unavailable {
+                reason: Unavailable::UnsupportedVersion(version),
+                peer: None,
+            }),
+        )
+        .await
+        .expect_err("no candidate to verify");
+        assert!(format!("{error:#}").contains("process is not known"));
+        assert!(
+            error
+                .downcast_ref::<Unavailability>()
+                .is_some_and(Unavailability::is_from_newer_version)
         );
     }
 

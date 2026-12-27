@@ -433,7 +433,8 @@ async fn check_tab_becoming_unreadable(guard: farhelm_proto::DeleteGuard) {
 ///
 /// Specified: a session with an ended agent and one tab whose shell has
 /// exited passes a guard that allows neither. The tab's host then becomes
-/// unreadable, and teardown refuses, naming the tab.
+/// unreadable, and teardown refuses. No stable number identifies the
+/// tab, so the refusal must say which kind of terminal it lost.
 #[farhelm_testtrace::test]
 async fn guarded_delete_refuses_a_tab_lost_before_taking_its_root() {
     let state = StateDir::new();
@@ -464,7 +465,7 @@ async fn guarded_delete_refuses_a_tab_lost_before_taking_its_root() {
     assert!(matches!(
         sup.prepare_teardown(&entry, "s1", hosts).await,
         Err(crate::service::teardown::TeardownError::HostDiscovery(error))
-            if error.to_string().contains("terminal tab t1's host cannot be read")
+            if error.to_string().contains("a terminal tab cannot be read")
     ));
 }
 
@@ -4409,9 +4410,15 @@ async fn readoption_of_a_gone_tab_leaves_its_record_for_the_reaps_close() {
         "re-adoption leaves record removal to close"
     );
     let lifecycle = sup.lifecycle_locks.claim("s1").await;
-    sup.close_host_tab_under_claim(&lifecycle, &entry, "t1", gone.host, true)
-        .await
-        .expect("reap closes the gone tab");
+    sup.close_host_tab_under_claim(
+        &lifecycle,
+        &entry,
+        "t1",
+        gone.host,
+        super::super::host_tabs::CloseSource::Ticker,
+    )
+    .await
+    .expect("reap closes the gone tab");
     assert!(entry.session.host_tabs.lock().unwrap().is_empty());
     assert!(!record.exists(), "close removed the record");
 }
@@ -6314,7 +6321,10 @@ async fn closing_a_tab_whose_runtime_reads_gone_confirms_its_process_first() {
         .await
         .expect_err("a host whose process may run is not taken for ended");
     assert!(
-        refused.message.contains("could not be confirmed ended"),
+        refused
+            .message
+            .contains("couldn't confirm that the terminal ended")
+            && refused.message.contains("Farhelm will keep trying"),
         "{}",
         refused.message
     );
@@ -8038,7 +8048,12 @@ impl ClosingTab {
             }
         }
         self.sup
-            .close_tab_claimed(claim, &self.id, &self.tab_id, true)
+            .close_tab_claimed(
+                claim,
+                &self.id,
+                &self.tab_id,
+                super::super::host_tabs::CloseSource::Ticker,
+            )
             .await
     }
 
@@ -8124,6 +8139,11 @@ async fn closing_a_placeholder_checks_the_directory_before_contact() {
 async fn closing_a_placeholder_requires_a_pinned_child() {
     use crate::service::{grid_stream::HostAttach, terminals::AttachInput};
     let f = ClosingTab::scopeless().await;
+    // Keep the tab eligible for re-adoption. A failed attempt to
+    // verify its shell should explain how to retry while it reconnects.
+    f.entry.session.host_tabs.lock().unwrap()[0].host =
+        HostTerminal::unavailable(&f.socket, crate::hosts::Unavailability::Busy, None);
+    assert!(f.tab().host.liveness().may_readopt());
     let mut tag = f.tag(false);
     let crate::hosts::HostRole::Tab { number, .. } = &mut tag.role else {
         unreachable!()
@@ -8154,9 +8174,17 @@ async fn closing_a_placeholder_requires_a_pinned_child() {
     let refusal = f.close().await.unwrap_err();
     assert_eq!(f.tab().tab_info().number, Some(9));
     assert!(
+        refusal.message.contains("keep trying to reconnect"),
+        "{refusal:?}"
+    );
+    assert!(
+        refusal.message.contains("close the tab again"),
+        "{refusal:?}"
+    );
+    assert!(
         refusal
             .message
-            .contains("shell process could not be verified"),
+            .contains("couldn't verify its shell process"),
         "{refusal:?}"
     );
     assert!(f.sup.attachments.lock().await.contains_key(&key));
@@ -8295,7 +8323,14 @@ async fn closing_a_placeholder_rechecks_an_exit_after_a_failed_sweep() {
             f.reap().await
         }
         .unwrap_err();
-        assert!(error.message.contains("first sweep failed"), "{error:?}");
+        assert!(
+            error
+                .message
+                .contains("couldn't clean up the shell's processes")
+                && error.message.contains("Farhelm will keep trying")
+                && !error.message.contains("closing the tab again"),
+            "{error:?}"
+        );
         let tab = f.tab();
         assert!(!tab.host_ended && !tab.end_failed && !peer.shutdown_seen());
         assert!(tab.shell_reaped && f.sup.session_tabs(&f.entry).is_empty());
@@ -8385,7 +8420,8 @@ async fn closing_a_placeholder_retries_only_an_unconfirmed_end() {
     assert!(runs(peer.child_pid()));
     let refused = f.close().await.unwrap_err();
     assert!(
-        refused.message.contains("first sweep failed"),
+        refused.message.contains("Try closing the tab again")
+            && !refused.message.contains("keep trying"),
         "{refused:?}"
     );
     f.assert_unmarked();
@@ -8393,7 +8429,13 @@ async fn closing_a_placeholder_retries_only_an_unconfirmed_end() {
 
     let before = Instant::now();
     let failed = f.close().await.unwrap_err();
-    assert!(failed.message.contains("end failed"), "{failed:?}");
+    assert!(
+        failed
+            .message
+            .contains("couldn't confirm that the terminal ended")
+            && failed.message.contains("Farhelm will keep trying"),
+        "{failed:?}"
+    );
     f.assert_retry(before, 1, false);
     assert!(
         !runs(peer.child_pid()),
@@ -8459,7 +8501,13 @@ async fn closing_an_unreadable_tab_requires_an_adopted_process() {
     assert!(runs(peer.child_pid()));
     let refused = f.close().await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Conflict);
-    assert!(refused.message.contains("can't be read"), "{refused:?}");
+    assert!(
+        refused.message.contains("can't be read")
+            && refused.message.contains("keep trying to reconnect")
+            && refused.message.contains("close the tab again")
+            && !refused.message.contains("deleting"),
+        "{refused:?}"
+    );
     f.assert_unmarked();
     assert_eq!(peer.connections(), 0);
     assert!(runs(peer.child_pid()));
@@ -8560,7 +8608,8 @@ async fn closing_an_unreadable_tab_sweeps_the_pinned_child_and_spares_a_replacem
         .expect_err("the reap must skip an unavailable tab");
     let refused = f.close().await.unwrap_err();
     assert!(
-        refused.message.contains("injected sweep failure"),
+        refused.message.contains("Try closing the tab again")
+            && !refused.message.contains("keep trying"),
         "{refused:?}"
     );
     f.assert_unmarked();

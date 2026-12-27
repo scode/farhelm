@@ -3383,6 +3383,26 @@ impl ActionHost {
         Self { helm, peer, host }
     }
 
+    /// Change the listing independently of a pending Close. Another
+    /// window can have closed the same tab by the time the reply arrives.
+    async fn set_tabs(&self, tabs: Vec<farhelm_proto::TabInfo>) {
+        let key = store::SessionKey::new(self.host, "sess-1");
+        let (claim, _) = super::route_active_session(&self.helm.state, &key)
+            .await
+            .unwrap();
+        self.helm
+            .manager
+            .edit_session(&claim, &key.session_id, |row| {
+                row.tabs.clone_from(&tabs);
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            listed_session(&self.helm, LateOperation::TITLE).await.tabs,
+            tabs
+        );
+    }
+
     /// Return only once the supervisor has the mutation. Otherwise closing
     /// the connection could test a refusal before dispatch instead.
     async fn start(
@@ -3493,7 +3513,10 @@ impl ActionHost {
 /// from a request that may have succeeded. Neither can advance the row's
 /// success number. Two identical creates must leave two distinct entries,
 /// including the one whose window disconnected before the deadline. Both
-/// tab routes must also retain a refusal after losing their caller.
+/// tab routes must also retain a refusal after losing their caller. A
+/// Close notice needs the name shown at dispatch, even when the tab
+/// has since disappeared. Keep its ID for matching the waiting line
+/// without printing it in the notice.
 #[farhelm_testtrace::test]
 async fn late_session_problems_distinguish_a_refusal_from_a_lost_answer() {
     use farhelm_proto::notices::{LateAction, LateOutcome, NoticeContent};
@@ -3510,6 +3533,22 @@ async fn late_session_problems_distinguish_a_refusal_from_a_lost_answer() {
         let mut fixture = ActionHost::new().await;
         let create = action == LateAction::Create;
         let close = action == LateAction::CloseTab;
+        if close {
+            // The older tab owns 7. The target shows 3 because another
+            // tab already owns 2, so neither its stored number nor its
+            // position alone would identify it in the strip.
+            fixture
+                .set_tabs(
+                    [("older", 7), ("tab-1", 7), ("last", 2)]
+                        .into_iter()
+                        .map(|(id, n)| farhelm_proto::TabInfo {
+                            id: id.into(),
+                            number: Some(n),
+                        })
+                        .collect(),
+                )
+                .await;
+        }
         // A missing tab already satisfies a close. Use a refusal that
         // leaves the shell running to exercise the failure path instead.
         let (kind, reason) = if close {
@@ -3523,6 +3562,9 @@ async fn late_session_problems_distinguish_a_refusal_from_a_lost_answer() {
             let disconnect = (create && attempt == 1)
                 || (!lost && matches!(action, LateAction::OpenTab | LateAction::CloseTab));
             let req_id = fixture.late(verb, disconnect).await;
+            if close && !lost {
+                fixture.set_tabs(Vec::new()).await;
+            }
             let h = &fixture.helm;
             let mut events = h.manager.events().subscribe();
             let previous = h.store.notices().await.unwrap().notices;
@@ -3567,6 +3609,15 @@ async fn late_session_problems_distinguish_a_refusal_from_a_lost_answer() {
             };
             assert_eq!(problem.action, action);
             assert_eq!(problem.tab_id.as_deref(), close.then_some("tab-1"));
+            if close {
+                let expected = if lost {
+                    "Problem closing a terminal tab: "
+                } else {
+                    "Problem closing Terminal 3: "
+                };
+                assert!(detail.starts_with(expected), "{detail}");
+                assert!(!detail.contains("tab-1"), "{detail}");
+            }
             assert_eq!(
                 problem.session_id,
                 (!create).then(|| h.local_session_ref("sess-1"))

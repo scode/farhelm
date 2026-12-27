@@ -52,10 +52,10 @@ orphaned hosts may and may not end.
 - R-6EKEX: A host that may run but cannot be used is never treated as gone. Its unavailable handle records nothing
   durable, lists an unsettled session (or any session, when the host is of a later launch than the row's) as unknown and
   makes verbs refuse. A no-tabs Delete checks a main startup placeholder's socket afresh (Delete rules in R-NNGTQ).
-- R-06A3M: Reload finds each stored session's tab hosts by tab record; a usable live host tagged for that session and
-  tab is adopted; a host that may run but cannot be used, a tag naming anything else or an unreadable record leaves a
-  placeholder that lists the tab and refuses its close when it cannot be verified from its record or its cleanup cannot
-  be confirmed (R-KW9AD, R-7KBNE; an empty socket in detail).
+- R-06A3M: Reload adopts usable live hosts tagged for the recorded session and tab. An unreadable record, wrong tag or
+  unusable host that may run leaves a listed placeholder. Close refuses if it cannot verify the host from the record or
+  confirm cleanup, with advice by cause (R-KW9AD, R-7KBNE, R-W9PAV; empty sockets and limits on Delete and Restart in
+  detail).
 - R-WQRM7: A running supervisor retries hosts it could not adopt, for passing reasons, after 1 s doubling to 1 min,
   waiting the full reconnect minute after repeated connection loss (details in detail).
 
@@ -141,9 +141,17 @@ the session's cell. A host there that may run and cannot be used, a tag naming a
 read leaves the placeholder. A user's Close, Stop's tab close and the session's Delete each settle it afresh from its
 record. They end a verified tab host (R-KW9AD for a close, R-JTD92 for Delete) and refuse a damaged record (R-M9NRD),
 another terminal's host (R-EEMBV, R-W9XEF), an unknown process, a refused socket directory (R-9K9QQ) or a start that
-cannot be settled. A refused close names a Delete only where, going by that tab alone, it would end the tab. It cannot
-promise success because another record of the session may be unreadable. For an unreadable record it names the record
-and says that Delete is refused as well.
+cannot be settled.
+
+A refused close names the remedy that fits the cause. For an unreadable record, damaged or in a newer release's format,
+it names the record and says that Delete is refused as well (R-M9NRD). For a tag, protocol or snapshot version newer
+than this build's it advises a newer version of Farhelm. Where the cause may pass (R-WQRM7) it advises waiting and
+closing again. Otherwise it names a Delete only where, going by that tab alone, it would end the tab. It says that
+Delete ends a running agent or main shell too. It advises Restart first only where the session offers it and a guarded
+Delete would refuse the runtime without its adopted process (R-FECXS). It never promises that Delete will succeed, since
+another record of the session may be unreadable (R-M9NRD). With neither to advise, it says at most that closing cannot
+end the terminal. Restart with may still be available (R-0B625), and deleting a session in a sandbox or container may
+still end it (R-1P2ZG).
 
 A socket the scan found nothing at leaves no tab, but only once its record is settled; a host that comes up then is
 adopted, and a start that cannot be settled leaves a placeholder (R-NCAFY).
@@ -155,6 +163,7 @@ test:crates/farhelm/tests/e2e/host_tabs.rs::closing_a_frozen_tab_spares_the_agen
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_frozen_tab_at_restart_is_listed_and_deleted_only_when_covered,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_with_a_damaged_record_names_it_and_sends_nobody_to_delete,
 test:crates/farhelm/tests/e2e/host_tabs.rs::close_and_confirmed_delete_end_a_tab_with_an_unreadable_tag,
+test:crates/farhelm-supervisor/src/service/session_hosts.rs::a_newer_protocol_survives_a_missing_peer,
 test:crates/farhelm-supervisor/src/service/core/host_tabs.rs::a_refused_close_advises_only_a_delete_that_would_end_the_tab
 
 ### R-WQRM7: Re-adoption retries

@@ -8672,7 +8672,7 @@ mod tests {
     async fn agent_stop_reports_tab_cleanup_notice_and_uses_no_tab_guard() {
         use farhelm_proto::ControlMsg;
         use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
-        const NOTICE: &str = "The agent stopped, but terminal tab t1 could not be closed";
+        const NOTICE: &str = "The session stopped, but some terminal tabs could not be closed. Terminal 2: Farhelm couldn't confirm that the terminal ended. Farhelm will keep trying.";
         let (client_side, peer) = tokio::io::duplex(64 * 1024);
         let responder = tokio::spawn(async move {
             let (r, w) = tokio::io::split(peer);

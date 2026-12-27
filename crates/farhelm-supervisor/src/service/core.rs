@@ -15560,22 +15560,24 @@ impl Supervisor {
         entry: &SessionEntry,
     ) -> Option<String> {
         let mut failures = Vec::new();
-        for tab in host_tabs::listed_host_tabs(&entry.session.host_tabs, true) {
+        // Take every name before closing the first shell. A successful
+        // close can renumber all the legacy tabs that follow it.
+        let tabs = host_tabs_of(&entry.session.host_tabs)
+            .into_iter()
+            .map(|tab| (tab.tab_info(), tab.finished()));
+        for (id, name) in stop_tab_names(tabs) {
             if let Err(error) = self
-                .close_tab_under_claim(lifecycle, &entry.info.id, &tab.id, false)
+                .close_tab_under_claim(lifecycle, &entry.info.id, &id, host_tabs::CloseSource::Stop)
                 .await
             {
-                failures.push(format!(
-                    "terminal tab {}: {}",
-                    truncate_for_error(&tab.id),
-                    error.message
-                ));
+                warn!(session = %entry.info.id, tab = %id, error = %error.message, "Stop could not close a tab");
+                failures.push(format!("{name}: {}", error.message));
             }
         }
         (!failures.is_empty()).then(|| {
             format!(
-                "The agent stopped, but some terminal tabs could not be closed: {}",
-                failures.join("; ")
+                "The session stopped. Farhelm couldn't close every terminal tab. {}",
+                failures.join(" ")
             )
         })
     }
@@ -16121,7 +16123,7 @@ impl Supervisor {
         // teardowns racing over the same window. It is also what makes
         // `Attach`'s own tab revalidation meaningful (see that handler).
         let lifecycle = self.lifecycle_locks.claim(session_id).await;
-        self.close_tab_claimed(lifecycle, session_id, tab_id, false)
+        self.close_tab_claimed(lifecycle, session_id, tab_id, host_tabs::CloseSource::User)
             .await
     }
 
@@ -16153,7 +16155,12 @@ impl Supervisor {
         tokio::spawn(async move {
             let _permit = permit;
             match sup
-                .close_tab_claimed(lifecycle, &session_id, &tab_id, true)
+                .close_tab_claimed(
+                    lifecycle,
+                    &session_id,
+                    &tab_id,
+                    host_tabs::CloseSource::Ticker,
+                )
                 .await
             {
                 Ok(()) => info!(session = %session_id, tab = %tab_id,
@@ -16174,7 +16181,7 @@ impl Supervisor {
 
     /// The close itself, run under a lifecycle claim the caller already
     /// holds; the guard moves onto the close task and is released when the
-    /// close finishes. `only_if_dead` marks ticker authority, which must be
+    /// close finishes. A ticker close has limited authority, which must be
     /// renewed at the destructive boundary; an explicit close supplies the
     /// user's authority to end a live shell instead.
     async fn close_tab_claimed(
@@ -16182,7 +16189,7 @@ impl Supervisor {
         lifecycle: KeyedGuard,
         session_id: &str,
         tab_id: &str,
-        only_if_dead: bool,
+        source: host_tabs::CloseSource,
     ) -> Result<(), RequestError> {
         // Explicit and automatic closes own their mutation independently of
         // the connection/ticker waiting for it. Stop already has such an
@@ -16192,7 +16199,7 @@ impl Supervisor {
         let session_id = session_id.to_string();
         let tab_id = tab_id.to_string();
         let task = tokio::spawn(async move {
-            sup.close_tab_under_claim(&lifecycle, &session_id, &tab_id, only_if_dead)
+            sup.close_tab_under_claim(&lifecycle, &session_id, &tab_id, source)
                 .await
         });
         match task.await {
@@ -16207,12 +16214,12 @@ impl Supervisor {
     /// Close one tab without releasing the caller's session lifecycle claim.
     /// The caller must keep this future on a supervisor-owned mutation, so
     /// disconnecting a requester cannot cancel a half-finished process sweep.
-    pub(crate) async fn close_tab_under_claim(
+    async fn close_tab_under_claim(
         self: &Arc<Self>,
         lifecycle: &KeyedGuard,
         session_id: &str,
         tab_id: &str,
-        only_if_dead: bool,
+        source: host_tabs::CloseSource,
     ) -> Result<(), RequestError> {
         let entry = self.sessions.lock().await.get(session_id).cloned();
         let Some(entry) = entry else {
@@ -16227,9 +16234,18 @@ impl Supervisor {
         // it) must still be able to find and destroy, while attach and
         // resize already treat it as gone. A tab is closed by ending its
         // host (`host_tabs`).
-        let host =
-            resolve_terminal_for_close(self, &entry, &TerminalId::Tab(tab_id.to_string())).await?;
-        self.close_host_tab_under_claim(lifecycle, &entry, tab_id, host, only_if_dead)
+        let host = resolve_terminal_for_close(self, &entry, &TerminalId::Tab(tab_id.to_string()))
+            .await
+            .map_err(|error| {
+                // Attach diagnostics include the opaque id. A close already
+                // has the name from the strip, even after the tab goes.
+                if error.kind == ErrorKind::NotFound {
+                    RequestError::new(error.kind, "This terminal tab is already gone.".to_string())
+                } else {
+                    error
+                }
+            })?;
+        self.close_host_tab_under_claim(lifecycle, &entry, tab_id, host, source)
             .await
     }
 
@@ -18386,19 +18402,35 @@ impl Supervisor {
     }
 }
 
-/// A tab close's error once its host has ended but survivors of its shell
-/// could not be confirmed reaped: the close fails, since dropping the error
-/// would discard the only account of what may still be alive. The caller
-/// keeps the tab marked for a retry (`host_tabs::close_host_tab`).
-fn tab_close_cleanup_error(tab_id: &str, survivors: anyhow::Error) -> RequestError {
-    RequestError::new(
-        ErrorKind::Internal,
-        format!(
-            "terminal tab {}'s terminal has ended but survivors of its shell could not be \
-             confirmed reaped: {survivors:#}",
-            truncate_for_error(tab_id)
-        ),
-    )
+/// Stop also cleans up finished shells. Only the tabs still on the strip
+/// take part in assigning display numbers (R-PHXYW). Sample visibility
+/// once so a shell exiting during Stop cannot shift a name to its neighbor.
+fn stop_tab_names(tabs: impl Iterator<Item = (TabInfo, bool)>) -> Vec<(String, String)> {
+    let tabs: Vec<_> = tabs.collect();
+    let listed: Vec<_> = tabs
+        .iter()
+        .filter(|(_, finished)| !finished)
+        .map(|(tab, _)| tab.clone())
+        .collect();
+    let shown = farhelm_proto::tab_numbers(&listed);
+    // An unreadable tab can be using a finished shell's number as its fallback.
+    // Naming that shell by number would blame the tab still on the strip.
+    let visible: HashSet<_> = shown.iter().copied().collect();
+    let mut shown = shown.into_iter();
+    tabs.into_iter()
+        .map(|(tab, finished)| {
+            let number = if finished {
+                tab.number.filter(|&n| n != 0 && !visible.contains(&n))
+            } else {
+                shown.next()
+            };
+            let name = number.map_or_else(
+                || "A closing terminal tab".to_string(),
+                |n| format!("Terminal {n}"),
+            );
+            (tab.id, name)
+        })
+        .collect()
 }
 
 /// How long a stopping supervisor spends closing its terminal-output
@@ -18776,6 +18808,43 @@ fn sighup_is_ignored() -> bool {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    /// Stop can fail on a shell that is already gone from the strip.
+    /// Its missing number must neither shift a visible name nor leak a
+    /// private id. A finished shell keeps its number only if no visible
+    /// tab has taken it as a fallback.
+    #[farhelm_testtrace::test]
+    fn stop_names_only_visible_tabs_by_their_position() {
+        let tabs = [
+            ("gone", None, true),
+            ("old", None, false),
+            ("new", Some(1), false),
+            ("hidden", Some(8), true),
+            ("hidden-with-reused-number", Some(2), true),
+        ];
+        let names = super::stop_tab_names(tabs.into_iter().map(|(id, number, finished)| {
+            (
+                super::TabInfo {
+                    id: id.into(),
+                    number,
+                },
+                finished,
+            )
+        }));
+        assert_eq!(
+            names,
+            [
+                ("gone".into(), "A closing terminal tab".into()),
+                ("old".into(), "Terminal 2".into()),
+                ("new".into(), "Terminal 1".into()),
+                ("hidden".into(), "Terminal 8".into()),
+                (
+                    "hidden-with-reused-number".into(),
+                    "A closing terminal tab".into()
+                ),
+            ]
+        );
+    }
+
     mod claude_pin;
     mod claude_restart;
     mod direct_agents;

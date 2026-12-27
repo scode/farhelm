@@ -915,7 +915,11 @@ async fn closing_a_placeholder_with_an_unread_tag_requires_both_sweeps() {
         let refused = f.close().await.unwrap_err();
         assert_eq!(refused.kind, ErrorKind::Conflict);
         assert!(
-            refused.message.contains("didn't answer in time"),
+            refused.message.contains("didn't answer in time")
+                && refused
+                    .message
+                    .contains("Try closing the tab again in a minute")
+                && !refused.message.contains("keep trying"),
             "{refused:?}"
         );
         f.assert_unmarked();
@@ -924,7 +928,12 @@ async fn closing_a_placeholder_with_an_unread_tag_requires_both_sweeps() {
     manager.start_over(vec![FakeProbe::Absent, FakeProbe::Usable]);
     let refused = f.close().await.unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Conflict);
-    assert!(refused.message.contains("isn't working"), "{refused:?}");
+    assert!(
+        refused.message.contains("isn't working")
+            && refused.message.contains("systemctl --user status")
+            && refused.message.contains("try closing the tab again"),
+        "{refused:?}"
+    );
     f.assert_unmarked();
     assert!(!any_kill(&ops));
     assert_eq!(host.is_running(), Ok(true));
@@ -1026,9 +1035,12 @@ async fn closing_a_gone_placeholder_hides_it_and_retries_only_the_sweep() {
         let why = if timeout {
             "didn't answer in time"
         } else {
-            "final sweep failed"
+            "couldn't confirm that all the shell's processes ended"
         };
-        assert!(failed.message.contains(why), "{failed:?}");
+        assert!(
+            failed.message.contains(why) && failed.message.contains("Farhelm will keep trying"),
+            "{failed:?}"
+        );
         f.assert_retry(before, 1, true);
         hint.expect_hint("hiding a tab whose host is gone").await;
         let peer = start_test_host_at(&f.socket, f.tag(false).encode().unwrap(), false);
@@ -1073,7 +1085,12 @@ async fn closing_a_placeholder_remembers_its_scope_on_retry() {
     assert_eq!((f.tab().created_ns, f.tab().scoped), (u64::MAX, false));
     let before = Instant::now();
     let failed = f.close().await.unwrap_err();
-    assert!(failed.message.contains("after the end"), "{failed:?}");
+    assert!(
+        failed
+            .message
+            .contains("couldn't confirm that all the shell's processes ended"),
+        "{failed:?}"
+    );
     assert_eq!(host.is_running(), Ok(false));
     f.assert_retry(before, 1, true);
     assert_eq!((f.tab().created_ns, f.tab().scoped), (42, true));
@@ -1084,8 +1101,14 @@ async fn closing_a_placeholder_remembers_its_scope_on_retry() {
     manager.start_over(vec![FakeProbe::Absent, FakeProbe::Usable]);
     let before = Instant::now();
     let refused = f.reap().await.unwrap_err();
-    let unit = crate::scope::tab_unit_name(&f.id, &f.tab_id).unwrap();
-    assert!(refused.message.contains(&unit), "{refused:?}");
+    assert!(
+        refused
+            .message
+            .contains("couldn't confirm that all the shell's processes ended")
+            && refused.message.contains("Farhelm will keep trying")
+            && !refused.message.contains(&f.tab_id),
+        "{refused:?}"
+    );
     f.assert_retry(before, 2, true);
     f.reap().await.unwrap();
     assert_eq!(peer.connections(), 0);
@@ -1138,7 +1161,13 @@ async fn closing_a_placeholder_uses_the_child_and_scope_it_kept() {
     std::fs::remove_file(&f.socket).unwrap();
     let before = Instant::now();
     let failed = f.close().await.unwrap_err();
-    assert!(failed.message.contains("sweep failed"), "{failed:?}");
+    assert!(
+        failed
+            .message
+            .contains("couldn't confirm that all the shell's processes ended")
+            && failed.message.contains("Farhelm will keep trying"),
+        "{failed:?}"
+    );
     f.assert_retry(before, 1, true);
     assert_eq!(child.is_running(), Ok(true));
     f.reap().await.unwrap();

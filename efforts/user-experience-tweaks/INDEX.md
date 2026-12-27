@@ -2013,9 +2013,8 @@
   session is pending, its help still says it opens a tab, and a tab that takes up to 20 seconds to open shows no
   progress.
 
-- [`failed-tab-close-names-internal-id.md`](failed-tab-close-names-internal-id.md) — When a terminal tab cannot be
-  closed, by its button or by Stop, the message names it by an internal ID instead of Terminal 2, gives no next step,
-  and stays with no way to dismiss it.
+- [`failed-tab-close-names-internal-id.md`](failed-tab-close-names-internal-id.md) — The error line after a failed
+  terminal tab close has no Dismiss button.
 
 - [`failed-new-terminal-message-unclear.md`](failed-new-terminal-message-unclear.md) — A failed New terminal quotes the
   session's internal ID, repeats itself, speaks of an "agent terminal host" and often gives no next step.

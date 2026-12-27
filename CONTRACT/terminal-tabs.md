@@ -44,12 +44,13 @@ terminal-core part; process cleanup in general is the process-cleanup part.
 
 **Closing a tab that cannot confirm its cleanup**
 
-- R-W9PAV: A tab close that cannot confirm its host ended or its leftovers reaped (cases in detail) says what it could
-  not confirm (in the Notifications bell once past the 20-second reply bound), keeps the tab (hidden once its host is
-  confirmed ended, R-YDVED) and retries on its own, backing off to about a minute apart. A user's close that fails while
-  the shell still runs is reported and retried only by the user. At the reply bound show a neutral line under the strip
-  and no window notice. Report late problems in Notifications even after a reset, except when the tab, session or host
-  was already gone.
+- R-W9PAV: A failed close names the tab as the user sees it and says in plain language what went wrong and, when known,
+  whether Farhelm keeps trying, the user should close the tab again or something else is needed. A window notice carries
+  the refusal if the tab or session has left view (exceptions in detail). An unconfirmed end or cleanup keeps the tab
+  (hidden once its host is confirmed ended, R-YDVED) and retries automatically, backing off to about a minute apart.
+  Only the user retries a failed first cleanup while the shell still runs. At the 20-second reply bound show a neutral
+  line under the strip and no window notice. Report late problems in Notifications even after a reset, except when the
+  tab, session or host was already gone.
 - R-BV9CM: A tab close's retry lives only while the supervisor runs. After a supervisor restart, what remains is left to
   a new Close or Stop while the tab is still listed, and otherwise to the session's Delete (accepted).
 - R-SQN98: Beyond R-MP3CE and R-YQ043, tab close follows the cleanup policy: systemd scopes on Linux; for tabs without a
@@ -250,6 +251,16 @@ This covers a close that cannot confirm that the tab's terminal host ended, that
 reaped, or, for a tab whose shell had exited, that its processes were reaped. The close reports what it could not
 confirm, never that a sweep succeeded when it did not.
 
+When a tab cannot be read, the advice depends on why. If contact may return, wait a moment and close the tab again while
+Farhelm keeps trying to reconnect. If the tag, protocol or saved screen needs a newer Farhelm, use that version. If the
+saved record cannot be read, the message says Delete is refused too (R-M9NRD). Otherwise suggest Delete only where it
+would end the tab, warning that it ends a running agent or the main shell of a Bash or Zsh session too. Advise Restart
+first only where needed and offered. If none of that would help, say at most that closing cannot end the terminal.
+
+When the host is disconnected (R-85V5V), loses its connection or does not answer in time, the helm gives that reason and
+makes no promise about retrying. At the reply bound it says Farhelm is still waiting for the close. An older host's own
+words may still include the internal tab ID (accepted).
+
 Within the 20-second host reply bound, if the tab leaves the strip, the user leaves the session or the window resets
 before the refusal arrives or shortly after, the report is a window notice that stays until dismissed and names the
 session when its title is known. A refusal within the bound that a reset kept from reaching the window is covered by the
@@ -280,8 +291,10 @@ test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_close_whose_end_and_last_sweep
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_close_whose_last_sweep_fails_keeps_the_tab_for_the_reap,
 test:crates/farhelm/tests/e2e/host_tabs.rs::an_exited_tabs_failed_first_sweep_backs_off,
 test:crates/farhelm-supervisor/src/service/core/host_tabs.rs::a_failed_ends_retry_backs_off_to_a_minute,
+test:crates/farhelm-supervisor/src/service/core/host_tabs.rs::a_refused_close_advises_only_a_delete_that_would_end_the_tab,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_signal_ended_tab_whose_last_sweep_fails_is_hidden_and_does_not_hold_stop,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refused_close_leaves_one_notice_in_either_order,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refusal_names_the_tab_as_drawn_before_the_rename,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_close_refused_because_the_tab_was_gone_posts_nothing,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refusal_is_forgotten_once_its_tab_goes_for_another_reason,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refused_close_follows_the_user_to_another_session_once,

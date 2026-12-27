@@ -27,8 +27,9 @@ filters in the session-list part, and the terminal's own behavior in the termina
   For a legacy launch or a session that selected or declared Cursor or old Grok it offers Replace with in place of
   Replace.
 - R-S4T8H: While the recovery card applies, the pane never attaches the agent's terminal or direct-agent surface. The
-  card takes only the main tab's place: listed shell tabs stay usable in the tab strip, where New terminal is
-  unavailable. With none listed the card shows alone, without the strip.
+  card takes only the main tab's place. Listed shell tabs stay usable. The main tab's hover help describes the recovery
+  view without promising Restart. New terminal is unavailable and its tooltip says whether the session can run again.
+  With no shell tabs listed the card shows alone, without the strip.
 - R-2ASCV: An Interrupted session keeps its explanation about the reboot or update.
 - R-5Z5D9: Lifecycle operations on an unreachable host are refused with a clear error and never queued (environment
   Suspend/Resume and Delete excepted).
@@ -186,7 +187,13 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_shell_tab_works_beside_
 
 ### R-S4T8H: What the recovery card replaces
 
+The main tab's help is the same in the strip and the all-tabs list for an agent, an experimental agent (without naming
+it, R-48XTJ) and a plain shell. Its label stays (R-G7VND). The session can run again when Restart or Restart with… is
+available.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_main_tab_describes_the_recovery_card_in_both_lists,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_help_checks_both_ways_to_restart,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::missing_terminal_opens_on_recovery_until_the_host_reports_one,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::a_tab_listed_beside_a_lone_card_brings_the_strip,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::a_card_beside_a_tab_mounts_no_agent_terminal_as_its_host_drops_away,

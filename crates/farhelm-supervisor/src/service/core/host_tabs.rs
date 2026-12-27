@@ -1004,30 +1004,96 @@ async fn remove_tab_record(record: &Path) {
 
 // ---- Closing ---------------------------------------------------------------------
 
-/// This advice is for an adopted runtime with no pinned host process
-/// (R-KW9AD). Offer a way out only when the later peer could help
-/// Delete (R-FECXS, R-JTD92, R-FYA95). Mention restarting because Stop
-/// can show this advice after ending the agent.
-fn unreadable_tab_way_out(reason: &Unavailability, peer_known: bool) -> &'static str {
-    if !peer_known {
+/// Stop has already ended the main program, even if its exit hasn't
+/// reached the listing yet. The ticker can act only on evidence of an
+/// exit or a previous attempt to end the terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CloseSource {
+    User,
+    Stop,
+    Ticker,
+}
+
+/// Which Delete the app can offer for a tab with no adopted process.
+/// A failed run still needs a guard even while the agent may be alive.
+#[derive(Clone, Copy)]
+enum MainProgram {
+    Running,
+    FailedRun,
+    Ended(farhelm_proto::RestartOffer),
+}
+
+/// A tab that hasn't reconnected since a restart can need the same
+/// next step as one that lost its connection while we were running.
+/// Neither path should suggest deleting a session to fix a version
+/// mismatch or a failure that may pass.
+fn recovery_advice(reason: &Unavailability) -> Option<&'static str> {
+    if reason.is_from_newer_version() {
+        Some(" Use a newer version of Farhelm.")
+    } else if reason.may_pass() {
+        Some(" Farhelm will keep trying to reconnect. Wait a moment, then close the tab again.")
+    } else {
+        None
+    }
+}
+
+/// The record check handles damaged records first (R-M9NRD). For a
+/// runtime with no adopted process, prefer upgrading or waiting over
+/// losing a session (R-06A3M). Only then ask whether a later peer could
+/// help Delete (R-9BG71, R-JTD92, R-FECXS, R-1P2ZG, R-EEMBV).
+fn unreadable_tab_way_out(
+    reason: &Unavailability,
+    peer_known: bool,
+    main: MainProgram,
+    launch: &farhelm_proto::SessionLaunch,
+) -> &'static str {
+    if let Some(advice) = recovery_advice(reason) {
+        return advice;
+    }
+    if !peer_known
+        || matches!(
+            reason,
+            Unavailability::Unidentified(_)
+                | Unavailability::UnreadableTabRecord(_)
+                | Unavailability::UnreadableTag(_)
+                | Unavailability::Replaced
+        )
+    {
         return "";
     }
-    match reason {
-        Unavailability::Unidentified(_)
-        | Unavailability::UnreadableTabRecord(_)
-        | Unavailability::NotScanned(_)
-        | Unavailability::ChildUnpinned { .. }
-        | Unavailability::Replaced => "",
-        Unavailability::Snapshot(_)
-        | Unavailability::Connect(_)
-        | Unavailability::Busy
-        | Unavailability::Request(_)
-        | Unavailability::Unstable
-        | Unavailability::ShutdownUnconfirmed
-        | Unavailability::EmulatorLost
-        | Unavailability::UnreadableTag(_) => {
-            ". You can try deleting the session while it's running (restart it first if it has ended)"
+    match main {
+        MainProgram::Running if launch.is_shell() => {
+            " You can try deleting the session. This also ends the main shell."
         }
+        MainProgram::Running => " You can try deleting the session. This also ends the agent.",
+        MainProgram::Ended(offer)
+            if offer.can_restart() && launch.restart_compatibility_refusal().is_none() =>
+        {
+            " You can try restarting the session, then deleting it while the agent is running."
+        }
+        MainProgram::Ended(_) | MainProgram::FailedRun => {
+            " Closing the tab can't end this terminal."
+        }
+    }
+}
+
+/// The sweep error can name a scope containing the internal tab id.
+/// Keep it in the log. The systemd diagnosis is safe to show and tells
+/// the user whether the host needs attention (R-EJ80N).
+fn cleanup_failure(error: &anyhow::Error, stage: &str, retry: bool) -> String {
+    use crate::scope::NoManager;
+    let manager = error.downcast_ref::<NoManager>();
+    let next = match (retry, manager) {
+        (true, _) => "Farhelm will keep trying.",
+        (false, Some(NoManager::TimedOut)) => "Try closing the tab again in a minute.",
+        (false, Some(NoManager::Unusable | NoManager::NoScopes)) => {
+            "Once `systemctl --user status` works on the host, try closing the tab again."
+        }
+        (false, None) => "Try closing the tab again.",
+    };
+    match manager {
+        Some(why) => format!("{stage} {why}. {next}"),
+        None => format!("{stage} {next}"),
     }
 }
 
@@ -1037,17 +1103,17 @@ impl Supervisor {
     /// adopted process or a fresh check of its launch record. Neither
     /// can take over another terminal (R-KW9AD, R-W9XEF).
     ///
-    /// The ticker (`only_if_dead`) needs an exit or a failed close to
-    /// finish. Recheck under the claim, since the tab could have been
-    /// adopted again since the ticker picked it (R-7FHN1).
+    /// Recheck the ticker's evidence under the claim, since the tab
+    /// could have been adopted again since the ticker picked it (R-7FHN1).
     pub(super) async fn close_host_tab_under_claim(
         self: &Arc<Self>,
         _lifecycle: &KeyedGuard,
         entry: &Arc<SessionEntry>,
         tab_id: &str,
         host: HostTerminal,
-        only_if_dead: bool,
+        source: CloseSource,
     ) -> Result<(), RequestError> {
+        let only_if_dead = source == CloseSource::Ticker;
         let not_found = |why: &str| RequestError::new(ErrorKind::NotFound, why.to_string());
         let Some(tab) =
             find_host_tab(&entry.session.host_tabs, tab_id).filter(|tab| tab.host == host)
@@ -1056,10 +1122,7 @@ impl Supervisor {
         };
         match &entry.terminal {
             Some(agent) if *agent == tab.host => {
-                return Err(not_found(&format!(
-                    "terminal tab {} is the session's agent terminal",
-                    truncate_for_error(tab_id)
-                )));
+                return Err(not_found("This is the session's main terminal."));
             }
             Some(_) | None => {}
         }
@@ -1069,12 +1132,21 @@ impl Supervisor {
             && !tab.host.is_startup_placeholder()
             && tab.host.adopted_process().is_none()
         {
+            warn!(session = %entry.info.id, tab = %tab_id, %reason, "cannot close an unreadable terminal");
+            let info = crate::service::status::entry_info(entry);
+            let main = if source == CloseSource::Stop || info.agent_known_ended() {
+                MainProgram::Ended(info.restart_offer)
+            } else if info.failed_run_guard().is_some() {
+                MainProgram::FailedRun
+            } else {
+                MainProgram::Running
+            };
+            let next = unreadable_tab_way_out(&reason, peer.is_some(), main, &info.launch);
             return Err(RequestError::new(
                 ErrorKind::Conflict,
                 format!(
-                    "terminal tab {} can't be read ({reason}), so Farhelm left it alone{}",
-                    truncate_for_error(tab_id),
-                    unreadable_tab_way_out(&reason, peer.is_some())
+                    "This terminal can't be read ({}), so Farhelm left it alone.{next}",
+                    reason.tab_problem()
                 ),
             ));
         }
@@ -1121,29 +1193,64 @@ impl Supervisor {
         only_if_dead: bool,
     ) -> Result<(RecordedHost, Option<(u32, u64)>), RequestError> {
         let id = entry.info.id.as_str();
-        let shown = truncate_for_error(&tab.tab_id);
-        let refused = |why: String| {
-            RequestError::new(ErrorKind::Conflict, format!("terminal tab {shown}{why}"))
+        let retrying = tab.end_failed || only_if_dead || tab.shell_reaped;
+        let refused = |why: &str| {
+            let retry = if retrying {
+                " Farhelm will keep trying."
+            } else {
+                ""
+            };
+            RequestError::new(ErrorKind::Conflict, format!("This terminal{why}.{retry}"))
         };
         if !self.owns_state_dir() {
             return Err(refused(
-                " can't be closed because the supervisor doesn't have exclusive access to Farhelm's state folder".into(),
+                " can't be closed because the supervisor doesn't have exclusive access to Farhelm's state folder",
             ));
         }
         let path = crate::launch::tab_host_record_path(&self.state_dir, id, &tab.tab_id);
         let record = read_launch_record(&path)
             .await
             .map_err(|error| {
-                refused(format!(
-                    "'s saved record is damaged or unreadable ({error:#}). Deleting the \
-                     session won't work either while that record can't be read"
-                ))
+                warn!(session = %id, tab = %tab.tab_id, path = %path.display(), error = %format!("{error:#}"), "unreadable tab record");
+                refused("'s saved record is damaged or unreadable. Deleting the session won't work either while that record can't be read")
             })?
-            .ok_or_else(|| refused(format!("'s saved record is missing ({})", path.display())))?;
-        let check_failed =
-            |error: anyhow::Error| refused(format!(" couldn't be verified ({error:#})"));
+            .ok_or_else(|| refused("'s saved record is missing"))?;
+        // A fresh refusal about a foreign socket or damaged record
+        // outweighs any earlier connection problem. Only a failed
+        // verification can still benefit from the reconnect in progress.
+        let unverified = |why: &str| {
+            let mut error = refused(why);
+            if !retrying
+                && let Liveness::Unavailable { reason, .. } = tab.host.liveness()
+                && let Some(advice) = recovery_advice(&reason)
+            {
+                error.message.push_str(advice);
+            }
+            error
+        };
+        let check_failed = |error: anyhow::Error| {
+            warn!(session = %id, tab = %tab.tab_id, error = %format!("{error:#}"), "failed to verify the recorded terminal");
+            if error.is::<crate::service::session_hosts::OtherTerminal>() {
+                refused("'s saved record points to another terminal")
+            } else if !retrying
+                && let Some(advice) = error
+                    .downcast_ref::<Unavailability>()
+                    .and_then(recovery_advice)
+            {
+                // This probe reached a newer host. Waiting for the cached
+                // connection problem to clear won't make it readable.
+                let mut error = refused(" couldn't be verified from its saved record");
+                error.message.push_str(advice);
+                error
+            } else {
+                unverified(" couldn't be verified from its saved record")
+            }
+        };
         let state = std::path::absolute(&self.state_dir).map_err(|e| check_failed(e.into()))?;
-        crate::hosts::existing_hosts_dir(&state).map_err(|e| check_failed(e.into()))?;
+        crate::hosts::existing_hosts_dir(&state).map_err(|error| {
+            warn!(session = %id, tab = %tab.tab_id, %error, "couldn't verify the terminal directory");
+            refused(" can't be closed until Farhelm can verify that its terminals folder is private (0700)")
+        })?;
         let socket = self.recorded_socket(&record).map_err(check_failed)?;
         // A damaged record left its own path in the handle. Only then
         // can a repaired record supply a socket we didn't have at startup.
@@ -1156,12 +1263,12 @@ impl Supervisor {
         ) && socket != tab.host.socket()
         {
             return Err(refused(
-                "'s saved record now points to a different terminal address".into(),
+                "'s saved record now points to a different terminal address",
             ));
         }
         if self.tab_socket_in_use(entry, tab, &socket).await {
             return Err(refused(
-                "'s saved record points to another terminal already in use".into(),
+                "'s saved record points to another terminal already in use",
             ));
         }
         let mut host = self
@@ -1213,7 +1320,7 @@ impl Supervisor {
                 // handle in place for the next check (R-7FHN1).
                 RecordedHost::Unreadable { .. } if tab.shell_reaped => {
                     return Err(refused(
-                        " couldn't be read again to confirm its shell exited".into(),
+                        " couldn't be read again to confirm its shell exited",
                     ));
                 }
                 RecordedHost::Unreadable { peer, why, .. } => {
@@ -1248,7 +1355,10 @@ impl Supervisor {
                         self.readoption_wake.notify_one();
                     }
                 }
-                return Err(refused("'s shell may still be running".into()));
+                return Err(RequestError::new(
+                    ErrorKind::Conflict,
+                    "The shell may still be running. Try closing the tab again.".to_string(),
+                ));
             }
         }
         if let RecordedHost::Ours {
@@ -1257,16 +1367,14 @@ impl Supervisor {
         {
             // A host runs only one shell. Once Info reports its exit,
             // another round trip can only lose that evidence.
-            let child =
-                if info.child_exit.is_some() {
-                    Child::Reaped
-                } else {
-                    pin_child(&mut **connection).await.map_err(|e| {
-                refused(format!(
-                    "'s shell process could not be verified ({e}), so Farhelm left it alone"
-                ))
+            let child = if info.child_exit.is_some() {
+                Child::Reaped
+            } else {
+                pin_child(&mut **connection).await.map_err(|e| {
+                    warn!(session = %id, tab = %tab.tab_id, error = %e, "couldn't verify the shell process");
+                    unverified(" was left alone because Farhelm couldn't verify its shell process")
                 })?.0
-                };
+            };
             root = match child {
                 Child::Running(root) => Some((root.pid, root.start)),
                 Child::Reaped => {
@@ -1288,8 +1396,8 @@ impl Supervisor {
                     None
                 }
                 Child::Unpinned => {
-                    return Err(refused(
-                        "'s shell process could not be verified, so Farhelm left it alone".into(),
+                    return Err(unverified(
+                        " was left alone because Farhelm couldn't verify its shell process",
                     ));
                 }
             };
@@ -1383,29 +1491,21 @@ impl Supervisor {
                 } else if tab.end_failed || only_if_dead {
                     mark_end_failed(&entry.session.host_tabs, &tab.host, false);
                 }
-                use crate::scope::NoManager;
-                if let Some(why) = error.downcast_ref::<NoManager>() {
-                    // A timeout can clear by itself. Otherwise the host
-                    // needs attention before a retry can help (R-EJ80N).
-                    let next = match why {
-                        NoManager::TimedOut => "Try again in a minute.",
-                        NoManager::Unusable | NoManager::NoScopes => {
-                            "Once `systemctl --user status` works on the host, try again."
-                        }
-                    };
-                    return Err(RequestError::new(
-                        ErrorKind::Conflict,
-                        format!(
-                            "{why}, so Farhelm can't check for processes left by terminal tab {}. {next}",
-                            truncate_for_error(tab_id)
-                        ),
-                    ));
-                }
+                warn!(session = %session_id, tab = %tab_id, error = %format!("{error:#}"), "tab sweep before shutdown failed");
+                let kind = if error.is::<crate::scope::NoManager>() {
+                    ErrorKind::Conflict
+                } else {
+                    ErrorKind::Internal
+                };
+                // A live tab stays unmarked however many times this
+                // step fails. Only a previous end attempt or evidence
+                // of exit puts it on the ticker's list (R-W9PAV).
                 return Err(RequestError::new(
-                    ErrorKind::Internal,
-                    format!(
-                        "closing terminal tab {}: {error:#}",
-                        truncate_for_error(tab_id)
+                    kind,
+                    cleanup_failure(
+                        &error,
+                        "Farhelm couldn't clean up the shell's processes.",
+                        tab.end_failed || tab.finished() || only_if_dead,
                     ),
                 ));
             }
@@ -1446,24 +1546,39 @@ impl Supervisor {
                 if mark_end_failed(&entry.session.host_tabs, &tab.host, true) {
                     self.hint_sessions_changed();
                 }
-                Err(super::tab_close_cleanup_error(tab_id, survivors))
+                warn!(session = %session_id, tab = %tab_id, error = %format!("{survivors:#}"), "tab sweep after shutdown failed");
+                Err(RequestError::new(
+                    ErrorKind::Internal,
+                    cleanup_failure(
+                        &survivors,
+                        "The terminal ended, but Farhelm couldn't confirm that all the shell's processes ended.",
+                        true,
+                    ),
+                ))
             }
             (Err(why), survivors) => {
                 // No runtime can be counted on to report this end.
                 mark_end_failed(&entry.session.host_tabs, &tab.host, false);
                 // A successful first sweep can't speak for processes
                 // left after the hangup. Report both failures.
+                warn!(session = %session_id, tab = %tab_id, %why, "tab shutdown failed");
+                let cause = if !placeholder && tab.host.adopted_process().is_none() {
+                    "Farhelm couldn't confirm that the terminal ended because its process is unknown."
+                } else {
+                    "Farhelm couldn't confirm that the terminal ended."
+                };
                 let message = match survivors {
-                    Ok(_) => format!(
-                        "terminal tab {}'s processes were reaped but its terminal host could not \
-                         be confirmed ended: {why}",
-                        truncate_for_error(tab_id)
-                    ),
-                    Err(survivors) => format!(
-                        "terminal tab {}'s terminal host could not be confirmed ended ({why}), and \
-                         survivors of its shell could not be confirmed reaped: {survivors:#}",
-                        truncate_for_error(tab_id)
-                    ),
+                    Ok(_) => format!("{cause} Farhelm will keep trying."),
+                    Err(survivors) => {
+                        warn!(session = %session_id, tab = %tab_id, error = %format!("{survivors:#}"), "tab sweep after failed shutdown failed");
+                        cleanup_failure(
+                            &survivors,
+                            &format!(
+                                "{cause} It also couldn't confirm that all the shell's processes ended."
+                            ),
+                            true,
+                        )
+                    }
                 };
                 Err(RequestError::new(ErrorKind::Internal, message))
             }
@@ -2049,10 +2164,9 @@ async fn settle_tab(
                 )),
                 connection.peer(),
             ),
-            Err(unreadable) => placeholder(
-                Unavailability::UnreadableTag(unreadable.to_string()),
-                connection.peer(),
-            ),
+            Err(unreadable) => {
+                placeholder(Unavailability::UnreadableTag(unreadable), connection.peer())
+            }
         },
         Ok(AtRecordedSocket::NoAnswer(error)) => {
             let peer = match &error {
@@ -2180,24 +2294,113 @@ mod tests {
         }
     }
 
-    /// A runtime with no adopted process can only suggest a Delete
-    /// while the session runs. Don't send the user there for a missing
-    /// peer, an unpinnable child or a record that Delete also refuses.
+    /// A lost connection can recover even after adoption, and a newer
+    /// format needs a newer reader. Neither warrants losing the session.
+    /// For lasting failures check what Delete could do with a later peer,
+    /// including an ended session that only offers Restart with.
     #[farhelm_testtrace::test]
     fn a_refused_close_advises_only_a_delete_that_would_end_the_tab() {
+        use crate::hosts::{Unavailable, UnreadableTag};
+        use MainProgram::{Ended, FailedRun, Running};
+        use farhelm_proto::{LaunchHarness, LaunchSelection, RestartOffer, SessionLaunch};
+        use farhelm_terminal_emulator::SnapshotError;
+
+        // Only the launch kind and restart compatibility matter here.
+        // Keep the offer separate to exercise a stale Resume after an upgrade.
+        let launch = |harness| SessionLaunch::Agent {
+            selection: LaunchSelection {
+                harness,
+                custom_agent: None,
+                model: None,
+                effort: None,
+                permissions: None,
+                permission_flags: None,
+                wrapper_prefix: None,
+                container: None,
+                workspace_trust: None,
+            },
+            start: vec!["agent".into()],
+            resume: Some(vec![
+                "agent".into(),
+                "{conversation}".into(),
+                "{farhelm_args}".into(),
+            ]),
+            custom_reporting: None,
+        };
+        let agent = launch(LaunchHarness::Claude);
+        let advice =
+            |reason: &Unavailability, peer| unreadable_tab_way_out(reason, peer, Running, &agent);
+        for reason in [
+            Unavailability::Busy,
+            Unavailability::Connect(Unavailable::Closed),
+            Unavailability::ChildUnpinned { pid: 2 },
+            Unavailability::NotScanned("no scan".into()),
+        ] {
+            for peer in [true, false] {
+                assert_eq!(
+                    advice(&reason, peer),
+                    " Farhelm will keep trying to reconnect. Wait a moment, then close the tab again.",
+                    "{reason:?}"
+                );
+            }
+        }
+
+        for reason in [
+            Unavailability::UnreadableTag(UnreadableTag::UnknownVersion(
+                crate::hosts::tag::TAG_VERSION + 1,
+            )),
+            Unavailability::Connect(Unavailable::UnsupportedVersion(
+                terminal_host::protocol::PROTOCOL_VERSION + 1,
+            )),
+            Unavailability::Snapshot(SnapshotError::UnknownVersion(
+                farhelm_terminal_emulator::FORMAT_VERSION + 1,
+            )),
+        ] {
+            assert_eq!(advice(&reason, true), " Use a newer version of Farhelm.");
+            assert_eq!(advice(&reason, false), " Use a newer version of Farhelm.");
+        }
+        for reason in [
+            Unavailability::UnreadableTag(UnreadableTag::UnknownVersion(0)),
+            Unavailability::Connect(Unavailable::UnsupportedVersion(0)),
+            Unavailability::Snapshot(SnapshotError::UnknownVersion(0)),
+        ] {
+            assert!(!reason.is_from_newer_version(), "{reason:?}");
+        }
+
+        let lasting = Unavailability::Connect(Unavailable::Malformed("bad reply".into()));
+        assert_eq!(advice(&lasting, false), "");
         assert_eq!(
-            unreadable_tab_way_out(&Unavailability::Busy, true),
-            ". You can try deleting the session while it's running (restart it first if it has ended)"
+            advice(&lasting, true),
+            " You can try deleting the session. This also ends the agent."
         );
-        assert_eq!(unreadable_tab_way_out(&Unavailability::Busy, false), "");
+        let shell = launch(LaunchHarness::Bash);
+        assert_eq!(
+            unreadable_tab_way_out(&lasting, true, Running, &shell),
+            " You can try deleting the session. This also ends the main shell."
+        );
+        let resume = Ended(RestartOffer::Resume);
+        assert_eq!(
+            unreadable_tab_way_out(&lasting, true, resume, &agent),
+            " You can try restarting the session, then deleting it while the agent is running."
+        );
+        for (main, session) in [
+            (Ended(RestartOffer::NotCaptured), &agent),
+            (Ended(RestartOffer::NoConversationReporting), &shell),
+            (resume, &launch(LaunchHarness::Grok)),
+            (FailedRun, &agent),
+        ] {
+            assert_eq!(
+                unreadable_tab_way_out(&lasting, true, main, session),
+                " Closing the tab can't end this terminal."
+            );
+        }
         for reason in [
             Unavailability::Unidentified("tagged for another terminal".into()),
+            Unavailability::UnreadableTag(UnreadableTag::NotFarhelm),
             Unavailability::UnreadableTabRecord("damaged".into()),
-            Unavailability::NotScanned("no scan".into()),
-            Unavailability::ChildUnpinned { pid: 2 },
             Unavailability::Replaced,
         ] {
-            assert_eq!(unreadable_tab_way_out(&reason, true), "", "{reason:?}");
+            assert_eq!(advice(&reason, true), "", "{reason:?}");
         }
         // Only the explicit close and Delete read the record again. A
         // re-adoption would look for a host at the record path (R-NN9S9).

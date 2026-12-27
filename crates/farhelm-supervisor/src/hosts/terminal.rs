@@ -620,12 +620,12 @@ pub enum Unavailability {
     #[error("the terminal host could not be identified: {0}")]
     Unidentified(String),
     /// The host at the recorded socket answered, and its tag is one this
-    /// build cannot read (a newer release's). The text says what is wrong
-    /// with the tag. No runtime runs, as with [`Self::Unidentified`]. A
-    /// reason of its own because Delete can still end such a host
-    /// (R-JTD92), which it never does for one tagged for another terminal.
+    /// build cannot read. Keep the version so Close can distinguish a
+    /// newer release from damaged data. As with [`Self::Unidentified`],
+    /// no runtime runs. Keep this distinct from a tag naming a different
+    /// terminal for Delete (R-JTD92).
     #[error("couldn't identify this terminal — {0}")]
-    UnreadableTag(String),
+    UnreadableTag(super::UnreadableTag),
     /// Startup found a tab's launch record and could not read or decode it
     /// (it is damaged, or a newer release's). The text is the read error,
     /// which names the record's path. As with [`Self::Unidentified`] no
@@ -645,6 +645,53 @@ pub enum Unavailability {
 }
 
 impl Unavailability {
+    /// Only a version above ours warrants advising an upgrade. An
+    /// unknown version can also be zero, as in a damaged header.
+    pub(crate) fn is_from_newer_version(&self) -> bool {
+        match self {
+            Self::UnreadableTag(super::UnreadableTag::UnknownVersion(v)) => {
+                *v > super::tag::TAG_VERSION
+            }
+            Self::Connect(Unavailable::UnsupportedVersion(v)) => {
+                *v > terminal_host::protocol::PROTOCOL_VERSION
+            }
+            Self::Snapshot(SnapshotError::UnknownVersion(v)) => {
+                *v > farhelm_terminal_emulator::FORMAT_VERSION
+            }
+            _ => false,
+        }
+    }
+
+    /// A cause the app can show beside the tab's name. The full
+    /// diagnostic can contain socket paths, internal ids or even a
+    /// message supplied by the other end of a connection.
+    pub(crate) fn tab_problem(&self) -> &'static str {
+        match self {
+            Self::Connect(Unavailable::UnsupportedVersion(_)) => {
+                "the connection uses an unsupported version"
+            }
+            Self::Connect(Unavailable::Refused { .. }) => "the connection was refused",
+            Self::Connect(Unavailable::Malformed(_)) => "the reply was invalid",
+            Self::Connect(Unavailable::Timeout) => "the connection timed out",
+            Self::Connect(Unavailable::Closed) => "the connection closed before a reply arrived",
+            Self::Connect(Unavailable::NotAccepting | Unavailable::Io(_)) => {
+                "Farhelm couldn't connect"
+            }
+            Self::Busy => "the terminal is busy",
+            Self::Request(_) => "the terminal didn't answer a request",
+            Self::Snapshot(_) => "Farhelm couldn't restore the saved screen",
+            Self::ChildUnpinned { .. } => "Farhelm couldn't verify the shell process",
+            Self::Unstable => "the connection kept dropping",
+            Self::Replaced => "another process took over the connection",
+            Self::ShutdownUnconfirmed => "Farhelm couldn't confirm that the terminal ended",
+            Self::EmulatorLost => "Farhelm lost the screen while saving it",
+            Self::Unidentified(_) => "Farhelm couldn't identify the terminal",
+            Self::UnreadableTag(_) => "Farhelm couldn't read the terminal's identification",
+            Self::UnreadableTabRecord(_) => "the saved record is damaged or unreadable",
+            Self::NotScanned(_) => "Farhelm couldn't check for terminals",
+        }
+    }
+
     /// Whether this can pass on its own, so that adopting the host again is
     /// worth trying (a supervisor retries an agent's or tab's host for such a reason,
     /// at startup or after its runtime ran; `service::core::host_handover`,
