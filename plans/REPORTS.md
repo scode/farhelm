@@ -3,7 +3,6 @@
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
 - [`stop-first-then-clear`](reports/stop-first-then-clear.report.md) landed 2026-12-26 in #6721, #6722, #6723: Let Escape always stop an agent in the Farhelm interface, and make `/clear` refuse on a busy one instead of discarding messages.
-- [`form-multiline-defaults`](reports/form-multiline-defaults.report.md) landed 2026-12-26 in #6745: Allow ordinary line breaks in multi-line suggested defaults for Antigravity question forms while keeping unsafe characters and formatted-field line breaks rejected.
 - [`provisioning-tests-need-binary`](reports/provisioning-tests-need-binary.report.md) landed 2026-12-26 in #6750: Move the three real host install, update and uninstall tests to the `farhelm` crate so Cargo always builds a fresh binary and they never silently skip.
 - [`dim-blocked-question-actions`](reports/dim-blocked-question-actions.report.md) landed 2026-12-26 in #6748: Dim blocked Antigravity question-form action buttons, brighten them after the safety pause, explain open approval dialogs, and share the guard with permission requests.
 - [`file-link-refusal-advice`](reports/file-link-refusal-advice.report.md) landed 2026-12-26 in #6747: Give closed-preview file-link click refusals accurate hover-again advice and preserve repeat-click explanations in terminals and conversations.
