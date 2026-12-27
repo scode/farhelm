@@ -63,11 +63,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Say which folders Checkout Trash can permanently delete.** In per-host and all-host Delete all confirmations, make
-  the button help and both explanations agree on singular and plural counts, separate checked and unchecked entries and
-  explain what can remain on disk. From plan `tests-gui-hosts-and-settings`. Plan:
-  `plans/queue/trash-delete-confirmation-wording.md`.
-
 - **Explain the wait after an unanswered container creation request.** Document the 15 minutes from the original request
   before repeating it or deleting the entry when no container is found. Tell users when to try Delete again. From plan
   `tests-helm-store`. Plan: `plans/queue/container-delete-wait-wording.md`.

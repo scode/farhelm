@@ -388,11 +388,11 @@ fn targets_are_gone_only_on_proof() {
 }
 
 /// Why this matters: the question is the user's last look before work is lost for good, so it must name what goes,
-/// where, and how much, and warn about unchecked entries as the old band did (R-ADFJ2: "The question names the
+/// where, and how much, and warn about unchecked entries (R-ADFJ2: "The question names the
 /// confirmed hosts, the checkout count and size, and warns that uncommitted or unpushed work is permanently lost").
-/// Specified: the checkouts of two hosts are counted together with their partial size and both hosts named, escaped,
-/// then the warning; the unchecked entries name only the host that listed them; a batch of unchecked entries alone has
-/// no checkout lines, so its sentence does not begin "Also".
+/// The checkouts of two hosts are counted together with their partial size and both hosts named, escaped, while
+/// the unchecked entries name only the host that listed them. Both groups share one warning about lost work.
+/// An unchecked-only batch still needs that warning even though no checkout has been verified yet.
 #[test]
 fn the_confirmation_names_counts_size_and_hosts_and_warns() {
     let host = |id: i64, name: &str, checkouts: Vec<ArchivedCheckout>, issues| Batch {
@@ -422,20 +422,31 @@ fn the_confirmation_names_counts_size_and_hosts_and_warns() {
             Vec::new(),
         ),
     ];
-    let words = |batches: &[Batch]| -> Vec<String> {
-        confirmation_text(batches)
+    let words = |sentences: &[HostSentence]| -> Vec<String> {
+        sentences
             .iter()
             .map(|line| line.accessible_name().to_string())
             .collect()
     };
+    let mixed = confirmation_text(&both);
+    let verify = "Farhelm deletes only folders it can verify. An unchecked entry may disappear from Trash \
+                  while its folder stays on disk.";
+    let loss = "Uncommitted or unpushed work in deleted folders is permanently lost.";
     assert_eq!(
-        words(&both),
+        words(&mixed.lines),
         [
             "Delete 2 trashed checkouts (2.0 KiB measured · partial) on this machine, build<U+202E>box?",
-            "Work in them that was never committed or pushed is lost permanently.",
             "Also try to delete 1 unchecked entry on this machine?",
-            "Farhelm will delete any of these it can verify, permanently losing any uncommitted or unpushed work in \
-             them. Anything it can't verify stays on disk and may disappear from Trash.",
+            verify,
+            loss,
+        ]
+    );
+    assert_eq!(
+        words(&mixed.help),
+        [
+            "Delete 2 checkouts.",
+            &format!("Try to delete 1 unchecked entry. {verify}"),
+            loss
         ]
     );
     let only_unchecked = [host(
@@ -444,11 +455,22 @@ fn the_confirmation_names_counts_size_and_hosts_and_warns() {
         Vec::new(),
         vec![unchecked("u"), unchecked("v")],
     )];
+    let unchecked_only = confirmation_text(&only_unchecked);
     assert_eq!(
-        words(&only_unchecked)[0],
-        "Try to delete 2 unchecked entries on this machine?"
+        words(&unchecked_only.lines),
+        [
+            "Try to delete 2 unchecked entries on this machine?",
+            verify,
+            loss,
+        ]
     );
-    assert_eq!(words(&only_unchecked).len(), 2);
+    assert_eq!(
+        words(&unchecked_only.help),
+        [
+            format!("Try to delete 2 unchecked entries. {verify}"),
+            loss.to_owned()
+        ]
+    );
 }
 
 /// Why this matters: a cleanup receipt is not proof the space is free (R-548ED: "the row stays marked removing until a
