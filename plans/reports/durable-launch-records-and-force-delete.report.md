@@ -79,3 +79,42 @@ An independent Opus High reviewer checked each PR. I resolved the findings befor
 caught missing warnings, ambiguous session IDs and gaps in the rules. Independent delta reviews checked the fixes and
 the screenshot update. I corrected two comments locally after the last pass. The Gemini 4 Neon High wording review led
 to eight corrections, including removing contradictory recovery advice for sandbox sessions.
+
+### Landing
+
+This was the only plan in the round. Since it was based, main added another confirmation after a reconnect and a warning
+about losing the ability to resume an interrupted session. Both still apply. A reconnect can narrow which sessions you
+delete again. A refusal on an individual session offers at most one override. I moved the deletion change to protocol
+version 127 because main already used 126 for reporting failed input.
+
+Independent reviewers checked the changes against main and the full stack against the specs. Two further reviews covered
+the fixes. I shortened the warning so the session title stays visible even with both the resume and checkout warnings. A
+separate wording review led to one more edit to explain which processes Farhelm can stop.
+
+The host now checks for open tabs and a recent timeout talking to the system service manager before offering another
+confirmation for an unconfirmed start. If a tab's saved record becomes unreadable after startup, Farhelm still checks
+the terminal it knows about. It leaves another session's terminal alone and refuses the deletion. After a database
+restore, a stale Delete that assumed the agent had exited can no longer stop a newer agent whose launch Farhelm couldn't
+save. I verified the final clarification to the cleanup rule and comments locally against that case.
+
+I ran the launch, deletion and recovery selection on Linux with four slots and no retries. All 4,885 tests passed at
+`b719d51d`, with no runtime skips. The first run had two failures. Both reproduced in isolation. One caught the restored
+agent problem above. The other expected the restart advice never to mention Farhelm, even when directing people to the
+app. The corrected test checks that it gives the recovery steps without suggesting an update.
+
+- `cargo nextest run --locked -p farhelm-common … --lib --test e2e -E …` covered the common library, supervisor, helm,
+  protocol, GUI and CLI packages for launch, protocol, prompts, restart, reconnect and deletion. Initial run
+  `dfd84a04-31f8-4d1b-ac76-c8ba54cdeb99`, final run `28b9ffa0-61e5-4367-9832-94c6b4a80160`.
+- `cargo nextest run --locked -p farhelm-supervisor --lib -E …` reproduced both failures in
+  `8d57eb27-8941-4bf2-98c6-792f3af5429f`. Adding the helm and GUI for the fixes gave 17 passes in
+  `5a39dc8e-6459-4093-9ce4-4f70aea58948`.
+- `python3 scripts/check-gui-goldens.py` passed before and after the wording changes, runs
+  `6d755e1c-755b-42c6-802a-909569a7e021` and `09cbc5f7-a40a-4907-a942-4344e28952ba`. The second run at `b81bc786` still
+  applies because only the cleanup rule and comments changed afterwards.
+
+Rust and Markdown formatting, whitespace and test-delay checks passed. I reused the instruction and changelog checks
+from `6d9d9e23` because their inputs didn't change. I skipped unrelated workspace tests and a physical power cut. The
+selected tests simulate failed writes and recovery without putting live sessions at risk.
+
+After the final rebase onto main, `python3 -B scripts/spec-for check` reported 0 errors and 376 warnings. Only
+documentation and review records had moved on main, so the runtime results still apply.
