@@ -1039,8 +1039,8 @@ fn undo_brings_a_stored_carriage_return_back(cx: &mut TestAppContext) {
     );
 }
 
-/// Why this matters: with several cursors, a paste of as many lines puts one at each, which only Kit's own paste can
-/// do. The box recognizes that case by the same count as Kit, which Kit keeps private, so an update could make the two
+/// Why this matters: with several cursors, a paste of as many lines puts one at each. The ordinary growing
+/// box recognizes that case by the same count as Kit, which Kit keeps private, so an update could make the two
 /// disagree: the text would then go in whole at every cursor, or keep its carriage return.
 ///
 /// Specified, for a growing box holding "ab" with a cursor at each end: pasting "x\r\ny" leaves "xaby".
@@ -1055,6 +1055,203 @@ fn a_paste_with_a_line_for_each_cursor_puts_one_at_each(cx: &mut TestAppContext)
     set_clipboard(cx, "x\r\ny");
     keys(cx, PASTE);
     assert_eq!(take(cx, field).0, "xaby");
+}
+
+/// The loaded text contains no hidden character. In particular any codes in it start out literal.
+fn load_literal(
+    cx: &mut VisualTestContext,
+    field: &gpui::Entity<Field>,
+    text: &str,
+    multiline: bool,
+) -> TextInputState {
+    let state = cx.update(|window, cx| {
+        let state = field.read(cx).state.clone();
+        state.set_spelled_text(text.into(), text.into(), false, multiline, window, cx);
+        state
+    });
+    redraw(cx);
+    assert_eq!(take(cx, field), (text.into(), vec![]));
+    state
+}
+
+/// The owner must get exactly one event per paste or replay, including a replacement with
+/// indistinguishable spelling. Read the raw value the owner would mirror into its draft.
+fn check_spelling(
+    cx: &mut VisualTestContext,
+    field: &gpui::Entity<Field>,
+    shown: &str,
+    raw: &str,
+    edited: bool,
+) {
+    assert_eq!(
+        take(cx, field),
+        (shown.into(), vec![TextInputEvent::Changed])
+    );
+    cx.update(|window, cx| {
+        let state = field.read(cx).state.clone();
+        assert_eq!(state.spelled_edit(window, cx), (raw.into(), edited));
+        assert!(state.spelling_matches(shown, raw, edited, cx));
+    });
+}
+
+/// A literal code replaced by the character it spells changes what will be sent even though Kit
+/// sees the same bytes. Undo restores the literal and selection. Redo restores the decoded value.
+/// Repeating the paste after typing back to that same spelling must leave the earlier edits intact.
+#[gpui::test]
+fn undo_distinguishes_a_literal_code_from_an_identically_spelled_edit(cx: &mut TestAppContext) {
+    let (cx, fields) = open_fields(cx, &[("line", TextInputState::new), ("box", growing_box)]);
+    for (selector, field) in [("line", &fields[0]), ("box", &fields[1])] {
+        let literal = "<U+200B>";
+        let hidden = "\u{200b}";
+        let state = load_literal(cx, field, literal, selector == "box");
+        focus_field(cx, selector, field);
+        from_menu(cx, EditCommand::SelectAll);
+        assert_eq!(
+            cx.update(|_, cx| state.selected_range(cx)),
+            0..literal.len()
+        );
+        set_clipboard(cx, hidden);
+        keys(cx, PASTE);
+        check_spelling(cx, field, literal, hidden, true);
+        keys(cx, UNDO);
+        check_spelling(cx, field, literal, literal, false);
+        assert_eq!(
+            cx.update(|_, cx| state.selected_range(cx)),
+            0..literal.len()
+        );
+        keys(cx, REDO);
+        check_spelling(cx, field, literal, hidden, true);
+        assert_eq!(
+            cx.update(|_, cx| state.selected_range(cx)),
+            literal.len()..literal.len()
+        );
+        keys(cx, "x");
+        check_spelling(cx, field, "<U+200B>x", "\u{200b}x", true);
+        keys(cx, "backspace");
+        check_spelling(cx, field, literal, hidden, true);
+        from_menu(cx, EditCommand::SelectAll);
+        keys(cx, PASTE);
+        check_spelling(cx, field, literal, hidden, true);
+        keys(cx, UNDO);
+        check_spelling(cx, field, literal, hidden, true);
+        keys(cx, UNDO);
+        check_spelling(cx, field, "<U+200B>x", "\u{200b}x", true);
+        keys(cx, UNDO);
+        check_spelling(cx, field, literal, hidden, true);
+        keys(cx, UNDO);
+        check_spelling(cx, field, literal, literal, false);
+        keys(cx, REDO);
+        check_spelling(cx, field, literal, hidden, true);
+    }
+}
+
+/// Linux cancels a composition by deleting the marked text. A cancellation that leaves the
+/// value alone must leave its literal codes and the empty undo history alone too.
+#[gpui::test]
+fn cancelling_a_composition_keeps_loaded_codes_literal(cx: &mut TestAppContext) {
+    let (cx, fields) = open_fields(cx, &[("line", TextInputState::new), ("box", growing_box)]);
+    for (selector, field) in [("line", &fields[0]), ("box", &fields[1])] {
+        let literal = "<U+200B>";
+        let state = load_literal(cx, field, literal, selector == "box");
+        focus_field(cx, selector, field);
+        cx.update(|window, cx| state.compose_for_test(Some("x"), window, cx));
+        redraw(cx);
+        assert!(cx.update(|window, cx| state.is_composing(window, cx)));
+        assert!(take(cx, field).0.contains('x'));
+        cx.update(|window, cx| state.cancel_composition_for_test(window, cx));
+        redraw(cx);
+        assert!(!cx.update(|window, cx| state.is_composing(window, cx)));
+        assert_eq!(take(cx, field), (literal.into(), vec![]));
+        assert!(cx.update(|_, cx| state.spelling_matches(literal, literal, false, cx)));
+        assert!(!state.has_spelling_history());
+        keys(cx, UNDO);
+        assert_eq!(take(cx, field), (literal.into(), vec![]));
+    }
+}
+
+/// A user typing through the original spelling must be able to undo back to it, then undo the
+/// edit that produced it. The coalescing boundary must never notify the owner of an extra edit.
+#[gpui::test]
+fn typing_through_the_loaded_spelling_preserves_the_undo_boundary(cx: &mut TestAppContext) {
+    let (cx, fields) = open_fields(cx, &[("line", TextInputState::new)]);
+    let field = &fields[0];
+    load_literal(cx, field, "a", false);
+    focus_field(cx, "line", field);
+    from_menu(cx, EditCommand::SelectAll);
+    keys(cx, "backspace");
+    check_spelling(cx, field, "", "", true);
+    keys(cx, "a");
+    check_spelling(cx, field, "a", "a", true);
+    keys(cx, "b");
+    check_spelling(cx, field, "ab", "ab", true);
+    keys(cx, UNDO);
+    check_spelling(cx, field, "a", "a", true);
+    keys(cx, UNDO);
+    check_spelling(cx, field, "", "", true);
+    keys(cx, UNDO);
+    check_spelling(cx, field, "a", "a", false);
+}
+
+/// A long paste must reveal its caret even if spelling the paste changes the width. Pasting
+/// before a suffix exercises caret placement in the middle of the new line too.
+#[test]
+fn long_pastes_reveal_the_caret_in_a_spelled_line() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (cx, fields) = open_fields(cx, &[("line", TextInputState::new)]);
+        let field = &fields[0];
+        for (tail, hidden) in [("", ""), ("", "\u{200b}"), ("tail", "\u{200b}")] {
+            let state = load_literal(cx, field, tail, false);
+            focus_field(cx, "line", field);
+            from_menu(cx, EditCommand::SelectAll);
+            keys(cx, "left");
+            assert_eq!(cx.update(|_, cx| state.selected_range(cx)), 0..0);
+            let pasted = format!("{}{hidden}", "long-path/".repeat(32));
+            set_clipboard(cx, &pasted);
+            keys(cx, PASTE);
+            redraw(cx);
+            let shown = crate::components::spelled(&pasted, false);
+            check_spelling(
+                cx,
+                field,
+                &format!("{shown}{tail}"),
+                &format!("{pasted}{tail}"),
+                true,
+            );
+            cx.update(|_, cx| {
+                assert_eq!(state.selected_range(cx), shown.len()..shown.len());
+                state.check_scrolled_caret_for_test(cx);
+            });
+        }
+    });
+}
+
+/// Kit distributes clipboard lines by document order even when the last selection is active.
+/// The first selector joins the preceding heart. The second and the adjacent control need codes.
+/// One Undo also restores the literal outside both selections, and Redo puts both carets back.
+#[gpui::test]
+fn a_spelled_paste_distributes_lines_and_restores_all_selections(cx: &mut TestAppContext) {
+    let (cx, fields) = open_fields(cx, &[("box", growing_box)]);
+    let field = &fields[0];
+    let loaded = "\u{2764}x\nyz<U+200B>";
+    let state = load_literal(cx, field, loaded, true);
+    focus_field(cx, "box", field);
+    cx.update(|_, cx| state.select_ranges_for_test(&[6..7, 3..4], cx));
+    redraw(cx);
+    let selections = cx.update(|_, cx| state.selections(cx));
+    assert_eq!(selections, [(6..7, false), (3..4, false)]);
+    set_clipboard(cx, "\u{fe0f}\r\n\u{fe0f}\u{202e}\r\n");
+    keys(cx, PASTE);
+    let shown = "\u{2764}\u{fe0f}\ny<U+FE0F><U+202E><U+200B>";
+    let raw = "\u{2764}\u{fe0f}\ny\u{fe0f}\u{202e}\u{200b}";
+    check_spelling(cx, field, shown, raw, true);
+    let carets = cx.update(|_, cx| state.selections(cx));
+    assert_eq!(carets, [(24..24, false), (6..6, false)]);
+    keys(cx, UNDO);
+    check_spelling(cx, field, loaded, loaded, false);
+    assert_eq!(cx.update(|_, cx| state.selections(cx)), selections);
+    keys(cx, REDO);
+    check_spelling(cx, field, shown, raw, true);
+    assert_eq!(cx.update(|_, cx| state.selections(cx)), carets);
 }
 
 /// Why this matters: the supervisor judges a typed session title as it was given (R-EGXWB), so the Rename field must

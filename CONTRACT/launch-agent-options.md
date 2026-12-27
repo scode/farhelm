@@ -700,6 +700,7 @@ session nor has it open, no message says that the setting was saved (R-WCVME).
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::stop_asking_checks_the_folder_before_saving,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::stop_asking_rechecks_the_folder_after_saving,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::stop_asking_says_what_it_saved_when_the_preview_after_its_wake_fails,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::taking_the_typed_name_again_keeps_the_pending_approval,
 test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::stop_asking_says_what_it_saved_when_the_launch_after_its_wake_is_refused,
 test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::a_stale_permanent_answer_does_not_write_after_reconnect,
 test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::a_failed_stop_asking_after_an_edit_says_so_in_the_launcher,

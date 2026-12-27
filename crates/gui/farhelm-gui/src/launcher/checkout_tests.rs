@@ -28,6 +28,48 @@ fn choosing_yolo_again_keeps_the_pending_approval(cx: &mut TestAppContext) {
     assert_eq!(create.body.as_ref().unwrap()["cwd"], "/work/bar-1");
 }
 
+/// Taking the typed name again changes only who put it there, so the answer still covers the launch (R-Y0FQK).
+/// Specified: "Start, and don't ask again on this host" waits for the folder, `name:` takes the same name, and the
+/// same folder comes back. The setting is saved once and one session starts, rather than a claim that the settings
+/// changed.
+#[gpui::test]
+fn taking_the_typed_name_again_keeps_the_pending_approval(cx: &mut TestAppContext) {
+    let (mut helm, cx, host) = checkout_yolo_question_with(cx, "review", |draft| {
+        draft.origins.name = super::draft::TextOrigin::Edited;
+    });
+    let preview = hold_new_checkout_preview(&mut helm, cx);
+    test_support::click(cx, STOP_ASKING);
+    assert!(sent(&mut helm, cx).is_empty());
+    let typed = draft(cx);
+    test_support::click(cx, "launcher-search-row");
+    cx.simulate_input("name:review");
+    settle(cx);
+    test_support::keys(cx, "enter");
+    settle(cx);
+    let taken = draft(cx);
+    assert_ne!(
+        taken.origins, typed.origins,
+        "the premise: taking the name reloaded the field"
+    );
+    assert!(
+        taken.same_choices(&typed),
+        "the premise: nothing else changed"
+    );
+    let mut same = woken_checkout_reply(&host, "bar-review");
+    same["config_revision"] = json!(5);
+    helm.reply(preview, 200, Some(same));
+    settle(cx);
+    let write = take_only_setting_write(&mut helm, cx);
+    helm.reply(write, 200, Some(json!({})));
+    settle(cx);
+    let commands = sent(&mut helm, cx);
+    let [create] = &commands[..] else {
+        panic!("expected one create, got {commands:?}")
+    };
+    assert_eq!(create.path, "/api/sessions");
+    assert_eq!(create.body.as_ref().unwrap()["cwd"], "/work/bar-review");
+}
+
 /// A repeated choice cannot dismiss the saved preference. A failed preview
 /// must leave both outcomes visible until an actual edit or launch.
 #[gpui::test]
@@ -3967,6 +4009,17 @@ fn checkout_yolo_question_named<'a>(
     cx: &'a mut TestAppContext,
     title: &str,
 ) -> (FakeHelm, &'a mut VisualTestContext, HostView) {
+    checkout_yolo_question_with(cx, title, |draft| {
+        draft.set_template_name_kind(TemplateNameKind::Base);
+    })
+}
+
+/// `named` finishes a non-empty name, whose kind and origin decide what a later edit of it counts as.
+fn checkout_yolo_question_with<'a>(
+    cx: &'a mut TestAppContext,
+    title: &str,
+    named: fn(&mut LaunchDraft),
+) -> (FakeHelm, &'a mut VisualTestContext, HostView) {
     let (mut helm, cx, mut host) = suspended_checkout(cx, None);
     edit(cx, |draft| {
         draft.choose_tab(Tab::Agent);
@@ -3974,7 +4027,7 @@ fn checkout_yolo_question_named<'a>(
         draft.choose_permissions(Some(farhelm_proto::LaunchPermission::Yolo));
         if !title.is_empty() {
             draft.edit_name(title.into());
-            draft.set_template_name_kind(TemplateNameKind::Base);
+            named(draft);
         }
     });
     let resume = press_checkout_wake(&mut helm, cx);

@@ -371,9 +371,13 @@ impl Launcher {
         if request.as_ref().and_then(Request::checkout_path).is_some()
             || self.waits_only_for_preview(cx)
         {
+            // Who put the text in a field is no part of the launch. Choosing the typed name again must not make the
+            // answer look stale ([`crate::launcher::draft::LaunchDraft::same_choices`]).
+            let mut draft = self.draft.clone();
+            draft.origins = Default::default();
             return Some(ShownYoloLaunch::Checkout(
                 self.chosen_host(cx)?.incarnation,
-                Rc::new(self.draft.clone()),
+                Rc::new(draft),
             ));
         }
         if let Some(request) = request {

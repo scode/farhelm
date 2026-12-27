@@ -35,6 +35,15 @@ where a later entry describes one of those decisions at more length, it repeats 
   Enter or Escape. A name and Enter meant for a new session could answer the current agent's permission request. See
   `refused-sequence-typing-reaches-agent.md` in the triage archive.
 
+- 2026-12-26 (R-YQCPT, R-C4JRZ, R-FFS9P, R-VBXRE, R-DSP39) The maintainer adopted Q1 and Q7 of
+  `product-council/decisions/2026-12-26-direct-composer-keys-review.md`. Pasting a hidden character into a wrapper
+  prefix used to lock the whole field. Clear then cost the user everything already typed. The launcher now treats the
+  prefix like the initial prompt. A template loads a fresh value even when its text matches an earlier edit, so a loaded
+  value with hidden characters gets the same protection with or without an intervening Clear. In the launcher and
+  template editor, spelling out a paste belongs to the paste itself. Otherwise Undo can lose the selection the paste
+  replaced and every earlier edit. The accepted exceptions are delayed pastes from another program on Wayland and rare
+  edits other than pastes that expose a hidden character.
+
 - 2026-12-26 (R-697Z8): The maintainer chose to warn that the Mac uninstall process list can include programs keeping
   sessions alive. Quitting a listed program can end a session without freeing the lock. Source: triage outcome
   `uninstall-lsof-lists-harmless-sessions.md`.

@@ -15,6 +15,14 @@
 //! says whether it was a held key's repeat (the section "A held Enter" below). A state takes one subscriber at a time,
 //! which debug builds check ([`TextInputState::subscribe`] says why).
 //!
+//! ## Editable spellings
+//!
+//! The launcher and template editor opt their fields in with [`TextInputState::set_spelled_text`] (R-YQCPT).
+//! Their ordinary pastes go through [`paste_spelled`] in the same clipboard hooks that handle line endings.
+//! Spell the combined value before committing it so Kit never has a separate raw paste to undo. The owners
+//! read [`TextInputState::spelled_edit`] on each change. It can give them the original raw value on Undo
+//! even when a literal code and its character have exactly the same spelling on screen.
+//!
 //! ## Keeping the typing line in view
 //!
 //! A user edit in a focused field asks each enclosing [`crate::focus::scroll_region`] to show the typing line
@@ -224,8 +232,9 @@ struct MoveTextCaretRight;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextInputEvent {
     /// The user changed the text: typed, deleted, pasted, undid. Raised only when the text differs from what it was at
-    /// the last `Changed` or [`TextInputState::set_text`]: not by `set_text` itself, so a pushed value an editor puts
-    /// in the field never counts as the user's edit, and not by an edit call that left the text as it was. Kit reports
+    /// the last `Changed` or [`TextInputState::set_text`], except that fields using [`TextInputState::set_spelled_text`]
+    /// report replacements even when their spelling stays the same (R-YQCPT). Never raised by `set_text` itself, so
+    /// a pushed value an editor puts in the field never counts as the user's edit. Kit reports
     /// a change on every edit call, including ones that change nothing (a typed line feed, which the single-line
     /// field drops), and an editor mirroring that into its draft would mark an untouched draft touched.
     ///
@@ -491,9 +500,9 @@ pub(crate) const GROWING_MAX_ROWS: usize = 12;
 /// submission reads or clears it. They also share how many of the state's subscriptions are kept, since a state takes
 /// only one at a time ([`TextInputState::subscribe`]), the field's paste revision ([`PasteTarget`]) and the one
 /// handed-back Paste the field's interceptor lets through to Kit, named by the revision it was handed back at
-/// ([`PasteTarget::paste_via_kit`]). The last two fields hold the pending reveal shared by all edits before the
-/// next draw (`request_edit_reveal`) and whether Kit is reporting a programmatic completion
-/// ([`TextInputState::subscribe_composer_edits`]).
+/// ([`PasteTarget::paste_via_kit`]). The last three fields hold the pending reveal shared by all edits before the
+/// next draw (`request_edit_reveal`), whether Kit is reporting a programmatic completion
+/// ([`TextInputState::subscribe_composer_edits`]) and the loaded value for editable spellings.
 #[derive(Clone)]
 pub struct TextInputState(
     Field,
@@ -505,7 +514,43 @@ pub struct TextInputState(
     Rc<Cell<Option<u64>>>,
     Rc<Cell<bool>>,
     Rc<Cell<bool>>,
+    Rc<RefCell<Option<Spelling>>>,
 );
+
+/// Kit owns the history of the visible text. Only its starting point can mean something other
+/// than decoding that text (R-YQCPT). A user can type back to the original spelling any number
+/// of times, so count departures from it along the current undo branch. Undo arriving there
+/// cancels one departure. Only the last such Undo restores the literal codes in `loaded`.
+struct Spelling {
+    shown: SharedString,
+    loaded: String,
+    initially_edited: bool,
+    multiline: bool,
+    departures: usize,
+    has_history: bool,
+    action: Option<SpellingAction>,
+    report: bool,
+}
+
+/// Kit names neither Undo nor Redo in its change events. Capture the action before Kit takes it.
+#[derive(Clone, Copy, PartialEq)]
+enum SpellingAction {
+    Undo,
+    /// Paste and Redo already have a Kit transaction, even for an unchanged spelling.
+    Forward,
+    Silent,
+}
+
+impl Spelling {
+    /// The text behind the spelling, including whether this value still counts as a hand edit.
+    fn value(&self, text: &str) -> (String, bool) {
+        if self.departures == 0 {
+            (self.loaded.clone(), self.initially_edited)
+        } else {
+            (super::unspell(text), true)
+        }
+    }
+}
 
 /// Where a paste the field handed to its owner ([`TextInput::on_paste`]) lands, taken as the user pasted, so that
 /// text the owner reads from the clipboard later goes in only if the user has not moved on since (R-5W6NH).
@@ -664,6 +709,7 @@ impl TextInputState {
             Rc::new(Cell::new(None)),
             reveal,
             Rc::new(Cell::new(false)),
+            Rc::new(RefCell::new(None)),
         )
     }
 
@@ -936,6 +982,64 @@ impl TextInputState {
         self.5.set(self.5.get().wrapping_add(1));
     }
 
+    /// Start a fresh history for a field covered by R-YQCPT, even on an identical reload.
+    /// A restored draft can start with an already edited value (the permission banner's Undo).
+    pub(crate) fn set_spelled_text(
+        &self,
+        shown: String,
+        raw: String,
+        edited: bool,
+        multiline: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.set_text(shown, window, cx);
+        self.9.replace(Some(Spelling {
+            shown: self.text(cx),
+            loaded: raw,
+            initially_edited: edited,
+            multiline,
+            departures: 0,
+            has_history: false,
+            action: None,
+            report: false,
+        }));
+    }
+
+    /// A redraw can keep this field's selection and history only if the raw value agrees too.
+    pub(crate) fn spelling_matches(&self, shown: &str, raw: &str, edited: bool, cx: &App) -> bool {
+        self.9.borrow().as_ref().is_some_and(|spelling| {
+            self.text(cx).as_ref() == shown && {
+                let (value, was_edited) = spelling.value(shown);
+                value == raw && was_edited == edited
+            }
+        })
+    }
+
+    /// A fresh load also discards Redo, even if Undo has just restored the value being loaded.
+    pub(crate) fn has_spelling_history(&self) -> bool {
+        self.9
+            .borrow()
+            .as_ref()
+            .is_some_and(|spelling| spelling.has_history)
+    }
+
+    /// Read a change in a field loaded by [`Self::set_spelled_text`]. Only an edit can turn
+    /// literal codes into characters, so Undo to the loaded value skips respelling it.
+    pub(crate) fn spelled_edit(&self, window: &mut Window, cx: &mut App) -> (String, bool) {
+        let history = self.9.borrow();
+        let Some(spelling) = history.as_ref() else {
+            return (self.text(cx).to_string(), true);
+        };
+        let value = spelling.value(&self.text(cx));
+        let multiline = spelling.multiline;
+        if spelling.departures != 0 {
+            drop(history);
+            self.respell_text(|text| super::respelled(text, multiline), window, cx);
+        }
+        value
+    }
+
     /// Replace the text as one undoable step and put the caret after it, without counting as the user's edit: for text
     /// the user goes on typing after, as a completion is (the direct agent's slash-command menu).
     ///
@@ -1011,8 +1115,9 @@ impl TextInputState {
     /// codes (`super::spelling`), with the caret after the text it was behind. Not an edit, as for [`Self::set_text`]:
     /// the owner has just mirrored the text it respells. Text that is already spelled that way is left alone.
     ///
-    /// Undo starts afresh when the text changes. If the history stayed, Undo would bring back the raw character, which
-    /// the owner would respell at once, so Undo could never get past it.
+    /// Ordinary pastes already have their spelling in Kit's history. Undo starts afresh only if this changes
+    /// the text, e.g. a delayed Wayland paste or a deletion that leaves a hidden selector. If the history stayed,
+    /// Undo would bring back the raw character, which the owner would respell at once.
     ///
     /// `respell` also gets the text before the caret alone, and the caret goes to the end of what it returns for it.
     pub(crate) fn respell_text(
@@ -1074,6 +1179,48 @@ impl TextInputState {
                 area.update(cx, |state, cx| state.unmark_text(window, cx))
             }
         }
+    }
+
+    /// Linux cancels a composition by replacing the marked range with an empty string.
+    /// Kit reports the resulting edit even if the text is back where it started.
+    #[cfg(test)]
+    pub(super) fn cancel_composition_for_test(&self, window: &mut Window, cx: &mut App) {
+        match &self.0 {
+            Field::Line(input) => input.update(cx, |state, cx| {
+                state.replace_text_in_range(None, "", window, cx)
+            }),
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => area
+                .update(cx, |state, cx| {
+                    state.replace_text_in_range(None, "", window, cx)
+                }),
+        }
+    }
+
+    /// A long paste must scroll the caret into view during layout. Check both that the laid-out
+    /// text overflows and that the caret, with Kit's actual horizontal scroll, is in the viewport.
+    #[cfg(test)]
+    pub(super) fn check_scrolled_caret_for_test(&self, cx: &App) {
+        let Field::Line(input) = &self.0 else {
+            panic!("expected a one-line field")
+        };
+        let state = input.read(cx);
+        let bounds = state.input_bounds();
+        let line = state
+            .range_to_bounds(&(0..state.text().len()))
+            .expect("laid-out text");
+        assert!(
+            line.size.width > bounds.size.width,
+            "must overflow: {line:?} in {bounds:?}"
+        );
+        // range_to_bounds uses the scrolled text origin. input_bounds stays at the viewport.
+        let caret = state
+            .range_to_bounds(&state.selected_range())
+            .expect("laid-out caret")
+            .left();
+        assert!(
+            bounds.left() <= caret && caret <= bounds.right(),
+            "{caret:?} outside {bounds:?}"
+        );
     }
 
     /// Add a second cursor at byte offset `at`, keeping the ones the field has, as an Alt+click does (Kit's
@@ -1222,6 +1369,7 @@ impl TextInputState {
         #[cfg(debug_assertions)]
         let caller = std::panic::Location::caller();
         let last = self.1.clone();
+        let history = self.9.clone();
         let held = self.3.clone();
         // Kit emits its Enter event in a growing box too, after typing the line break; there it is an edit, not a
         // submission, as is the composer's Shift+Enter. Exhaustive, so a new kind decides whether Enter submits it.
@@ -1240,7 +1388,11 @@ impl TextInputState {
                            cx: &mut Context<V>| {
             let event = match event {
                 InputEvent::Change => {
-                    if *last.borrow() == text {
+                    let report = history
+                        .borrow_mut()
+                        .as_mut()
+                        .map(|spelling| std::mem::take(&mut spelling.report));
+                    if !report.unwrap_or_else(|| *last.borrow() != text) {
                         return;
                     }
                     last.replace(text);
@@ -1296,6 +1448,14 @@ impl TextInputState {
                 },
             ),
         };
+        // InputEditsEvent precedes Change. Its snapshot lets the subscriber ignore intermediate
+        // states of one group, and distinguish replacing the selection from inserting nothing.
+        let edits = match &self.0 {
+            Field::Line(input) => self.watch_spelling(input, window, cx),
+            Field::Area(area) => self.watch_spelling(area, window, cx),
+            Field::Row(_) | Field::Composer(_) => Subscription::new(|| {}),
+        };
+        let events = Subscription::join(events, edits);
         // Checked when GPUI activates the new subscription rather than now: activation is a deferred effect queued
         // just above (`App::new_subscription`), and effects run in order, so this runs right after it. Checked any
         // earlier, a replacement by assignment would still count the subscription it replaces, which is dropped only
@@ -1316,6 +1476,80 @@ impl TextInputState {
         // Counted down when the caller drops the subscription handed back, which also drops the callback. A detached
         // subscription is never counted down, although GPUI drops its callback once its view is released.
         Subscription::join(events, Subscription::new(move || kept.set(kept.get() - 1)))
+    }
+
+    /// Keep the loaded value in step with Kit's history without mirroring its typing groups.
+    /// Each visit to the loaded spelling must end a group. Otherwise, typing through that
+    /// spelling and undoing the whole run would skip a visit we counted.
+    fn watch_spelling<V: 'static, M: input::InputModeKind>(
+        &self,
+        field: &Entity<gpui_base::input::InputBaseState<M>>,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> Subscription {
+        let history = self.9.clone();
+        let last = self.1.clone();
+        let reveal = self.7.clone();
+        // Kit reports a whole-document replacement when a composition ends. On Linux
+        // cancellation takes that path too. Remember the mark until the edit arrives,
+        // since Kit has already removed it by then.
+        let composing = Rc::new(Cell::new(false));
+        let marked = composing.clone();
+        let observe = cx.observe(field, move |_, field, cx| {
+            marked.set(field.read(cx).is_composing())
+        });
+        let edits = cx.subscribe_in(
+            field,
+            window,
+            move |_, field, event: &input::InputEditsEvent, window, cx| {
+                let mut data = history.borrow_mut();
+                let Some(spelling) = data.as_mut() else {
+                    return;
+                };
+                let Some((_, after)) = event.edits().last() else {
+                    return;
+                };
+                if spelling.action == Some(SpellingAction::Silent)
+                    || after != field.read(cx).text()
+                    || !event.edits().iter().any(|(edit, _)| {
+                        edit.start_byte != edit.old_end_byte || edit.start_byte != edit.new_end_byte
+                    })
+                {
+                    return;
+                }
+                let previous = last.borrow();
+                if composing.get() && spelling.action.is_none() && after == previous.as_ref() {
+                    return;
+                }
+                let undo = spelling.action == Some(SpellingAction::Undo);
+                if undo && after == spelling.shown.as_ref() {
+                    spelling.departures = spelling.departures.saturating_sub(1);
+                } else if !undo && *previous == spelling.shown {
+                    spelling.departures += 1;
+                }
+                if spelling.action.is_none() && after == previous.as_ref() {
+                    // A typed replacement can leave the display unchanged too. Kit already moved
+                    // its caret. Keep that position and report only the original edit.
+                    spelling.action = Some(SpellingAction::Silent);
+                    let selections = field.read(cx).selections();
+                    commit_spelling(field, previous.clone(), selections, window, cx);
+                    let reset = history.clone();
+                    cx.defer(move |_| {
+                        if let Some(spelling) = reset.borrow_mut().as_mut() {
+                            spelling.action = None;
+                        }
+                    });
+                } else if spelling.action.is_none() && after == spelling.shown.as_ref() {
+                    field.update(cx, |state, cx| {
+                        restore_carets(state, state.selections(), window, cx)
+                    });
+                }
+                spelling.has_history = true;
+                spelling.report = true;
+                reveal.set(true);
+            },
+        );
+        Subscription::join(observe, edits)
     }
 }
 
@@ -1687,7 +1921,136 @@ fn hand_to_field(
     cx.stop_propagation();
 }
 
-/// Paste `copied` into a one-line field without the line end it was copied with, and answer whether that was done; a
+/// The capture handler runs before Kit has queued the edit. Queue the mark first and clear it
+/// one round later, after Kit's effects, including when an empty undo stack emits nothing.
+fn capture_spelling_action(
+    history: &Rc<RefCell<Option<Spelling>>>,
+    action: SpellingAction,
+    cx: &mut App,
+) {
+    let history = history.clone();
+    cx.defer(move |cx| {
+        if let Some(spelling) = history.borrow_mut().as_mut() {
+            spelling.action = Some(action);
+        }
+        cx.defer(move |_| {
+            if let Some(spelling) = history.borrow_mut().as_mut() {
+                spelling.action = None;
+            }
+        });
+    });
+}
+
+/// Place the carets and break typing coalescing. On a single line, Kit's selection setter
+/// schedules a horizontal scroll based on the old layout, overriding the next paint's caret
+/// reveal. An empty replacement places that caret without scrolling or adding an undo entry.
+/// The empty range also lets the edit subscriber ignore the resulting notification.
+fn restore_carets<M: input::InputModeKind>(
+    state: &mut gpui_base::input::InputBaseState<M>,
+    selections: Vec<(std::ops::Range<usize>, bool)>,
+    window: &mut Window,
+    cx: &mut Context<gpui_base::input::InputBaseState<M>>,
+) {
+    if M::MULTI_LINE {
+        state.set_selections(selections, cx);
+    } else {
+        use input::RopeExt as _;
+        let at = state.text().offset_to_offset_utf16(selections[0].0.end);
+        state.replace_text_in_range(Some(at..at), "", window, cx);
+    }
+}
+
+/// A paste owns one Kit transaction including all cursor positions. Kit drops a replacement
+/// whose bytes didn't change. In that case insert one extra copy of the first character, then
+/// replace the whole field. Rewriting the same span twice would let Kit discard the group
+/// as a no-op too. Both edits stay inside the group. Neither the owner nor the next
+/// frame sees the extra copy, including during Undo and Redo.
+fn commit_spelling<M: input::InputModeKind>(
+    field: &Entity<gpui_base::input::InputBaseState<M>>,
+    text: SharedString,
+    selections: Vec<(std::ops::Range<usize>, bool)>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    field.update(cx, |state, cx| {
+        state.begin_undo_group();
+        if state.text() == text.as_ref()
+            && let Some(first) = text.chars().next()
+        {
+            state.insert(first.to_string(), window, cx);
+        }
+        // replace_all resets both scroll axes. Replace the explicit UTF-16 range instead,
+        // even if an input method has a marked range of its own.
+        state.replace_text_in_range(Some(0..state.text().len_utf16()), &text, window, cx);
+        if state.selections() != selections {
+            restore_carets(state, selections, window, cx);
+        }
+        state.end_undo_group();
+    });
+}
+
+/// Match Kit's distribution in document order, with the active selection first again on return.
+/// Spelling only what came from the clipboard would miss a selector beside the replacement.
+fn paste_spelled<M: input::InputModeKind>(
+    field: &Entity<gpui_base::input::InputBaseState<M>>,
+    history: &Rc<RefCell<Option<Spelling>>>,
+    text: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Some(multiline) = history.borrow().as_ref().map(|s| s.multiline) else {
+        return false;
+    };
+    if text.is_empty() {
+        return true;
+    }
+    let before = field.read(cx).value();
+    let mut selections = field.read(cx).selections();
+    let active = selections[0].0.start;
+    selections.sort_by_key(|(range, _)| range.start);
+    let lines = if multiline {
+        plain_line_breaks(text)
+    } else {
+        plain_line_breaks(text).replace('\n', " ").replace('\t', "")
+    };
+    let mut pieces = lines.split_terminator('\n');
+    let distribute = selections.len() > 1 && pieces.clone().count() == selections.len();
+    let mut combined = String::new();
+    let mut carets = Vec::with_capacity(selections.len());
+    let mut offset = 0;
+    let mut primary = 0;
+    for (i, (range, _)) in selections.iter().enumerate() {
+        if range.start == active {
+            primary = i;
+        }
+        combined.push_str(&before[offset..range.start]);
+        combined.push_str(if distribute {
+            pieces.next().unwrap_or_default()
+        } else {
+            &lines
+        });
+        carets.push(combined.len());
+        offset = range.end;
+    }
+    combined.push_str(&before[offset..]);
+    if combined == *before && selections.iter().all(|(range, _)| range.is_empty()) {
+        return true;
+    }
+    let shown = super::spelling::spell_paste(&combined, multiline, &mut carets);
+    // Leave a normal paste to Kit and the line-ending hooks whenever its edit would
+    // produce exactly this spelling. The count after converting lone CRs can differ
+    // from the count Kit uses for distributing lines.
+    if shown == combined && combined != *before && !(selections.len() > 1 && text.contains('\r')) {
+        return false;
+    }
+    carets[..=primary].rotate_right(1);
+    let selections = carets.into_iter().map(|at| (at..at, false)).collect();
+    capture_spelling_action(history, SpellingAction::Forward, cx);
+    commit_spelling(field, shown.into(), selections, window, cx);
+    true
+}
+
+/// Paste `copied` into a one-line field without the line end it was copied with. Outside [`paste_spelled`], a
 /// clipboard that does not end in a line break is left to Kit, as is one that holds nothing else.
 ///
 /// Kit would turn that line end into a trailing space (the module docs, "Line breaks"). Only the end is touched: Kit
@@ -1698,6 +2061,7 @@ fn hand_to_field(
 /// writes into a read-only field, so a paste in that gap is dropped here.
 fn paste_without_line_end(
     input: &Entity<InputState>,
+    history: &Rc<RefCell<Option<Spelling>>>,
     read_only: bool,
     copied: &gpui::ClipboardItem,
     window: &mut Window,
@@ -1709,8 +2073,12 @@ fn paste_without_line_end(
     let Some(text) = copied.text() else {
         return false;
     };
-    let value = text.trim_end_matches(['\r', '\n']);
-    if value.is_empty() || value.len() == text.len() {
+    let trimmed = text.trim_end_matches(['\r', '\n']);
+    let value = if trimmed.is_empty() { &text } else { trimmed };
+    if paste_spelled(input, history, value, window, cx) {
+        return true;
+    }
+    if value.len() == text.len() {
         return false;
     }
     let value = value.replace("\r\n", " ").replace(['\r', '\n'], " ");
@@ -1723,13 +2091,12 @@ fn plain_line_breaks(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-/// Paste `copied` into a growing box with plain line breaks (R-5W6NH), and answer whether that was done. A clipboard
-/// without a carriage return is left to Kit.
-///
-/// So is one with a line for each of several cursors, which only Kit's own paste can put one at each, and which it
-/// strips of their carriage returns itself. `read_only` is as for [`paste_without_line_end`].
+/// Paste `copied` into a growing box with plain line breaks (R-5W6NH). Outside [`paste_spelled`], a clipboard
+/// without a carriage return is left to Kit. So is one with a line for each of several cursors since Kit strips
+/// their carriage returns itself. `read_only` is as for [`paste_without_line_end`].
 fn paste_with_plain_line_breaks(
     area: &Entity<TextareaState>,
+    history: &Rc<RefCell<Option<Spelling>>>,
     read_only: bool,
     copied: &gpui::ClipboardItem,
     window: &mut Window,
@@ -1738,9 +2105,15 @@ fn paste_with_plain_line_breaks(
     if read_only {
         return true;
     }
-    let Some(text) = copied.text().filter(|text| text.contains('\r')) else {
+    let Some(text) = copied.text() else {
         return false;
     };
+    if paste_spelled(area, history, &text, window, cx) {
+        return true;
+    }
+    if !text.contains('\r') {
+        return false;
+    }
     let cursors = area.read(cx).selections().len();
     if cursors > 1 && text.split_terminator('\n').count() == cursors {
         return false;
@@ -1984,6 +2357,20 @@ impl RenderOnce for TextInput {
             Some(ink) => wrapper.child(ink_caret(self.state.0.clone(), ink, self.block_caret)),
             None => wrapper,
         };
+        let wrapper = wrapper.when(
+            self.state.9.borrow().is_some() && !self.state.2.get(),
+            |wrapper| {
+                let undo = self.state.9.clone();
+                let redo = self.state.9.clone();
+                wrapper
+                    .capture_action(move |_: &input::Undo, _, cx| {
+                        capture_spelling_action(&undo, SpellingAction::Undo, cx)
+                    })
+                    .capture_action(move |_: &input::Redo, _, cx| {
+                        capture_spelling_action(&redo, SpellingAction::Forward, cx)
+                    })
+            },
+        );
         // Kit fills a dark-mode input with its border color at 30%, not the old stylesheet's recessed `--well`, and
         // rounds it at its general radius; these override that with the old input's fill, corner and type size. Kit's
         // padding and height stay (a few pixels taller than the old 4-by-8 padding). Kit sizes its text area from its
@@ -1994,8 +2381,16 @@ impl RenderOnce for TextInput {
                 Input::new(&input)
                     .on_paste({
                         let (input, read_only) = (input.clone(), self.state.2.clone());
+                        let history = self.state.9.clone();
                         move |copied, window, cx| {
-                            paste_without_line_end(&input, read_only.get(), copied, window, cx)
+                            paste_without_line_end(
+                                &input,
+                                &history,
+                                read_only.get(),
+                                copied,
+                                window,
+                                cx,
+                            )
                         }
                     })
                     .readonly(self.state.2.get())
@@ -2158,8 +2553,16 @@ impl RenderOnce for TextInput {
                 Textarea::new(&area)
                     .on_paste({
                         let (area, read_only) = (area.clone(), self.state.2.clone());
+                        let history = self.state.9.clone();
                         move |copied, window, cx| {
-                            paste_with_plain_line_breaks(&area, read_only.get(), copied, window, cx)
+                            paste_with_plain_line_breaks(
+                                &area,
+                                &history,
+                                read_only.get(),
+                                copied,
+                                window,
+                                cx,
+                            )
                         }
                     })
                     .readonly(self.state.2.get())

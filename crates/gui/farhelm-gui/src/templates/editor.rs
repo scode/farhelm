@@ -29,8 +29,8 @@
 //!   words drawn under it come from the stored words, never from the escapes it shows.
 //! - **Text the user has edited** stays editable (R-FFS9P). Such an input shows each hidden character as a code as soon
 //!   as it arrives, and the draft gets the characters that the codes stand for (R-YQCPT; `components::spelling`). An
-//!   input counts as edited ([`Input::edited`]) from the first edit that reaches the draft until something other than
-//!   typing replaces its value or its field goes. A custom agent's effort is left out: its box shows no codes.
+//!   input follows the edit history back to its loaded value on Undo. A picked suggestion starts that history over,
+//!   even when the text matches. A custom agent's effort is left out because its box shows no codes.
 //! - **Saving.** Save sends the whole draft as one write on the template's key in the operation store. Creating or
 //!   replacing a template uses `PUT` at [`template_path`]. Before sending, Save checks a new or changed name against
 //!   the new-name rule (R-G1759), then applies the draft's own checks ([`Draft::refusal`]), the helm's shape check
@@ -75,8 +75,8 @@ use super::dialog::TemplatesDialog;
 use super::fields::{Draft, Field, duplicate_name, name_refusal};
 use super::shortcuts::{self, Bindings};
 use crate::components::{
-    Button, HoverHelp, TextInputEvent, TextInputState, Tier, capitalize_validation, respelled,
-    spelled, unspell,
+    Button, HoverHelp, TextInputEvent, TextInputState, Tier, capitalize_validation, spelled,
+    unspell,
 };
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
@@ -140,10 +140,43 @@ impl Text {
 /// One text input and the subscription that mirrors its edits into the draft; dropping it drops both.
 struct Input {
     state: TextInputState,
-    /// The user has edited the value here, so it stays editable with its hidden characters shown as codes, which
-    /// [`Editor::typed_text`] reads back. Never set for an input without codes ([`Text::shows_codes`]).
+    /// None until the next sync loads a fresh value, even for an empty field or an identical suggestion.
+    loaded: Option<LoadedAs>,
+    /// Follows the input history back to false on Undo. Always false for custom effort.
     edited: bool,
     _events: Subscription,
+}
+
+/// What the text alone can't tell us when Undo returns to a loaded value (R-YQCPT). A stored
+/// empty string differs from a reset, and joining old wrapper words can lose word boundaries.
+enum LoadedAs {
+    Text,
+    EmptyString,
+    Wrapper(Vec<String>),
+}
+
+impl LoadedAs {
+    /// The input can start from a different value than the save baseline, for instance when
+    /// duplicating a template or adding a field back after removing it.
+    fn capture(which: Text, fields: &TemplateFields) -> Self {
+        let field = match which {
+            Text::Field(Field::Model) => &fields.model,
+            Text::Field(Field::Resume) => &fields.resume_command,
+            Text::Field(Field::Wrapper) => {
+                return fields
+                    .wrapper_prefix
+                    .clone()
+                    .flatten()
+                    .map_or(Self::Text, Self::Wrapper);
+            }
+            _ => return Self::Text,
+        };
+        if matches!(field, Some(Some(text)) if text.is_empty()) {
+            Self::EmptyString
+        } else {
+            Self::Text
+        }
+    }
 }
 
 /// The id of the sentence in the editor's status line that the editor's own refusals are said in (the line around it
@@ -410,7 +443,7 @@ impl Editor {
     }
 
     /// The text the input `which` stands for: what it shows, with the codes of an edited one read back (R-YQCPT).
-    /// Whatever goes into the draft from an input comes from here.
+    /// Used when comparing the box with the draft and when parsing Custom flags between edits.
     fn typed_text(&self, which: Text, cx: &App) -> String {
         let text = self.box_text(which, cx);
         if self.edited(which) {
@@ -420,7 +453,7 @@ impl Editor {
         }
     }
 
-    /// Whether the user has edited the value of the input `which` ([`Input::edited`]).
+    /// Whether the input owns the editable spelling of its current value.
     fn edited(&self, which: Text) -> bool {
         self.inputs.get(&which).is_some_and(|input| input.edited)
     }
@@ -510,8 +543,8 @@ impl Editor {
     /// write is in flight none does; then the input is put back to what the draft holds (an edit queued before the
     /// input became read-only, as the drafts foundation guards against too).
     ///
-    /// Hidden characters the edit brought are spelled out in the box at once. That is done on the box's text and not
-    /// from the draft's value, because words with a quote still open have no value in the draft.
+    /// Read the raw edit and its status together. Undo can restore literal codes without changing a single
+    /// visible character, and words with a quote still open have no parsed value to recover from the draft.
     fn typed(&mut self, which: Text, window: &mut Window, cx: &mut Context<TemplatesDialog>) {
         if self.writing.is_some() || self.read_only(which) {
             self.sync_inputs(window, cx);
@@ -520,14 +553,26 @@ impl Editor {
         let Some(input) = self.inputs.get_mut(&which) else {
             return;
         };
-        if which.shows_codes() {
-            input.edited = true;
-            input
-                .state
-                .respell_text(|text| respelled(text, which.multiline()), window, cx);
+        let text = if which.shows_codes() {
+            let (raw, edited) = input.state.spelled_edit(window, cx);
+            input.edited = edited;
+            raw
+        } else {
+            input.state.text(cx).to_string()
+        };
+        match (&input.loaded, input.edited, which) {
+            (Some(LoadedAs::Wrapper(words)), false, _) => {
+                self.draft.fields.wrapper_prefix = Some(Some(words.clone()));
+                self.draft.wrapper_input = None;
+            }
+            (Some(LoadedAs::EmptyString), false, Text::Field(Field::Model)) => {
+                self.draft.fields.model = Some(Some(text));
+            }
+            (Some(LoadedAs::EmptyString), false, Text::Field(Field::Resume)) => {
+                self.draft.fields.resume_command = Some(Some(text));
+            }
+            _ => apply_text(&mut self.draft, which, text),
         }
-        let text = self.typed_text(which, cx);
-        apply_text(&mut self.draft, which, text);
         cx.notify();
     }
 
@@ -600,7 +645,7 @@ impl Editor {
             let typed = if self.inputs.contains_key(&Text::Flags) {
                 self.typed_text(Text::Flags, cx)
             } else {
-                self.shown(Text::Flags)
+                self.stored_flags_text()
             };
             farhelm_proto::split_permission_flags(&typed).ok()
         };
@@ -689,9 +734,8 @@ impl Editor {
         })
     }
 
-    /// The draft's stored Custom words joined the way the flags box spells them, before any escaping. Both the box
-    /// ([`Self::shown`]) and the parsed words drawn under it while it is read-only start from this one spelling, so the
-    /// two cannot drift apart.
+    /// Join the stored words once for both the flags box and the parsed words below a locked box.
+    /// Parsing the escapes on screen would show a different set of words.
     fn stored_flags_text(&self) -> String {
         self.draft
             .fields
@@ -701,11 +745,11 @@ impl Editor {
             .unwrap_or_default()
     }
 
-    /// What the input `which` shows for the draft: the value as it is, escaped when it is read-only, or with codes for
-    /// its hidden characters when the user has edited it.
-    fn shown(&self, which: Text) -> String {
+    /// The text to load into an input before escaping. The draft keeps words parsed, so loading them
+    /// again can lose the user's spacing. Only do that on replacement.
+    fn draft_text(&self, which: Text) -> String {
         let fields = &self.draft.fields;
-        let value = match which {
+        match which {
             Text::TemplateName => self.draft.name.clone(),
             Text::Flags => self.stored_flags_text(),
             Text::Field(Field::Command) => fields.command.clone().unwrap_or_default(),
@@ -741,14 +785,21 @@ impl Editor {
             Text::Field(
                 Field::Yolo | Field::Agent | Field::Permissions | Field::Container | Field::Host,
             ) => String::new(),
-        };
-        if self.edited(which) {
-            spelled(&value, which.multiline())
-        } else if self.read_only(which) {
-            farhelm_proto::text::escaped(&value)
-        } else {
-            value
         }
+    }
+
+    /// What the box shows and what it means. Locked fields use the full host spelling, which also
+    /// marks literal codes. Editable spellings have to round-trip through the shared decoder.
+    fn spelling(&self, which: Text) -> (String, String) {
+        let raw = self.draft_text(which);
+        let shown = if self.edited(which) {
+            spelled(&raw, which.multiline())
+        } else if self.read_only(which) {
+            farhelm_proto::text::escaped(&raw)
+        } else {
+            raw.clone()
+        };
+        (shown, raw)
     }
 
     /// Bring the inputs in step with the draft: make the input of each text field the draft sets (and of the Custom
@@ -756,9 +807,8 @@ impl Editor {
     /// own text would not give the draft that value, so the caret and spacing of what the user is typing stay put.
     /// Every input is read-only while it shows an escaped value or while a write is in flight.
     ///
-    /// An input that has to take the draft's value stops counting as edited, because something other than typing gave
-    /// the draft that value (a picked model suggestion): it is judged afresh, as a loaded one is (R-FFS9P). A keystroke
-    /// that a write in flight refused is the exception. There the draft still holds what the user typed before.
+    /// A replacement starts a fresh history (R-FFS9P). A keystroke that a write in flight refused is the
+    /// exception. There the draft still holds what the user typed before.
     fn sync_inputs(&mut self, window: &mut Window, cx: &mut Context<TemplatesDialog>) {
         let wanted: Vec<Text> = std::iter::once(Text::TemplateName)
             .chain(
@@ -782,11 +832,16 @@ impl Editor {
             .collect();
         self.inputs.retain(|which, _| wanted.contains(which));
         for which in wanted {
-            if let std::collections::hash_map::Entry::Vacant(slot) = self.inputs.entry(which) {
-                slot.insert(make_input(which, &self.draft.fields, window, cx));
-            }
-            let in_step = if self.read_only(which) {
-                self.box_text(which, cx) == self.shown(which)
+            let input = self
+                .inputs
+                .entry(which)
+                .or_insert_with(|| make_input(which, &self.draft.fields, window, cx));
+            let in_step = if input.loaded.is_none() {
+                false
+            } else if !input.edited && which.shows_codes() {
+                // Re-parsing the loaded spelling could discard a distinction kept by LoadedAs.
+                let (shown, _) = self.spelling(which);
+                self.box_text(which, cx) == shown
             } else {
                 let mut probe = self.draft.clone();
                 apply_text(&mut probe, which, self.typed_text(which, cx));
@@ -796,15 +851,27 @@ impl Editor {
                 && self.writing.is_none()
                 && let Some(input) = self.inputs.get_mut(&which)
             {
+                input.loaded = Some(LoadedAs::capture(which, &self.draft.fields));
                 input.edited = false;
             }
             let read_only = self.read_only(which);
-            let shown = self.shown(which);
             let Some(input) = self.inputs.get(&which) else {
                 continue;
             };
             if !in_step {
-                input.state.set_text(shown, window, cx);
+                if which.shows_codes() {
+                    let (shown, raw) = self.spelling(which);
+                    input.state.set_spelled_text(
+                        shown,
+                        raw,
+                        input.edited,
+                        which.multiline(),
+                        window,
+                        cx,
+                    );
+                } else {
+                    input.state.set_text(self.draft_text(which), window, cx);
+                }
             }
             input
                 .state
@@ -1593,6 +1660,7 @@ fn make_input(
     );
     Input {
         state,
+        loaded: None,
         edited: false,
         _events: events,
     }

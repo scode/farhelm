@@ -94,10 +94,16 @@ The spec also calls an agent type a harness, after the vendor program behind it.
   source (accepted).
 - R-9811D: Accepted command text reaches Bash unchanged except for placeholders, so tilde, variables, globs, pipes and
   the rest keep their Bash meaning.
-- R-YQCPT: On a user edit, in the launcher's editable command fields, its Custom permission flags, its folder, its
-  session name, its conversation selector and an initial prompt the user has edited, and in a template editor text field
-  the user has edited (R-FFS9P; not a custom agent's effort), a spelled-out invisible character such as `<U+200B>`
-  stands for that character. An untouched value keeps literal codes as text.
+- R-YQCPT: An edit reads each complete spelling of an invisible character such as `<U+200B>` as that character in the
+  launcher's editable command fields, Custom permission flags, folder, session name, conversation selector, initial
+  prompt and wrapper prefix, and in the template editor's text fields except a custom agent's effort (R-FFS9P).
+  Untouched values keep literal codes as text. A loaded wrapper prefix with characters R-07RYQ spells out is escaped and
+  read-only until cleared. Typing or pasting into an editable prefix keeps it editable. Clear forgets a prompt or prefix
+  edit. A newly loaded value counts as untouched even when identical. In each editable field listed here, a paste and
+  its visible spelling are one edit. Undo restores the field's entire pre-paste raw value and its edited or untouched
+  state, even when the displayed spelling never changed, and keeps earlier edits undoable. Undoing the first edit
+  restores the loaded value as untouched. Redo reapplies the edit. Delayed external Wayland pastes and rare non-paste
+  edits that expose hidden characters can still reset Undo.
 - R-14MQV: Each placeholder must be its own unquoted Bash word and a whole word of the literal split; violations are
   refused at save and again at spawn.
 - R-9J7NV: Farhelm inserts each filled placeholder value as a single-quoted word, one word per argument for
@@ -400,6 +406,8 @@ so they never lock the prompt. How an edit reads a spelled-out character back is
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/spelling.rs::hidden_selectors_round_trip_and_an_emoji_keeps_its_own,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_spelled_paste_is_one_edit_in_each_launcher_field,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::permission_undo_restores_the_prompt_and_wrapper_locks,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_message_the_user_pasted_into_stays_editable_and_launches_raw,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_templates_message_with_a_hidden_character_is_locked_also_over_an_edited_one,
 review
@@ -447,9 +455,23 @@ This includes a spelling the user typed or pasted as text, and one that stood as
 the user edits that field: a message that mentions `<U+200B>` then goes to the agent, or into the saved template, with
 the character itself. A value nobody edited keeps such text as it is.
 
+A prefix from a template, a remembered or recent setup or a previous session is a loaded value. For both the prefix and
+the initial prompt (R-C4JRZ), replacing the value starts fresh even without Clear. Redrawing the same value leaves its
+edit status alone.
+
+A paste that spells out hidden characters takes one Undo even when the surrounding text affects the spelling. Undoing
+the first edit restores any literal codes that stood in the loaded value, including those outside the replaced
+selection. A delayed paste from another program on Wayland can still reset Undo. So can a rare edit that exposes a
+hidden character without a paste, such as entering one through an input method or deleting part of an emoji.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/spelling.rs::hidden_selectors_round_trip_and_an_emoji_keeps_its_own,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::undo_distinguishes_a_literal_code_from_an_identically_spelled_edit,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::a_spelled_paste_distributes_lines_and_restores_all_selections,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::undo_restores_literal_codes_even_when_the_prompt_looks_identical,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_code_in_an_edited_message_is_read_as_its_character,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::an_agent_switch_shows_an_unsafe_remembered_prefix_escaped,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::restart_with_shows_an_unsafe_stored_wrapper_prefix_escaped,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_code_stored_as_text_becomes_its_character_only_when_its_field_is_edited,
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::clone_shows_its_copied_folder_and_name_escaped_and_editable,
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_spells_out_the_hidden_characters_of_its_folder,

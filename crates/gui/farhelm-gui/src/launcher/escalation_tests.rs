@@ -158,6 +158,56 @@ fn a_template_reset_warns_and_undo_restores_the_original_tab(cx: &mut TestAppCon
     }
 }
 
+/// The danger banner owns the pre-batch draft, including the two locks (R-VBMRS). Undo must unlock text
+/// the user had pasted before a template replaced it with identical bytes. In the other direction, editing
+/// the replacements before Undo must not unlock the loaded originals.
+#[gpui::test]
+fn permission_undo_restores_the_prompt_and_wrapper_locks(cx: &mut TestAppContext) {
+    use super::view_tests::{assert_hidden_pair, paste_hidden_pair};
+
+    for locked in [false, true] {
+        let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+        start.choose_harness(LaunchHarness::Codex, None, None);
+        start.choose_permissions(Some(LaunchPermission::Guarded));
+        if locked {
+            start.edit_wrapper("go\u{200b}".into());
+            start.edit_prompt("go\u{200b}".into());
+        }
+        let templates = CollectionState {
+            collection: Collection::Templates,
+            meta: test_support::meta(&["switch"]),
+            entries: vec![KeyedEntry {
+                key: "switch".into(),
+                value: json!({"name":"switch", "fields":{
+                    "agent": LaunchHarness::OpenCode,
+                    "prompt":"go\u{200b}",
+                    "wrapper_prefix":["go\u{200b}"]
+                }}),
+            }],
+        };
+        let (mut helm, cx) =
+            super::search_view_tests::launcher_with_these_templates(cx, templates, start);
+        super::view_tests::answer_catalog(&mut helm, cx, Some(json!([])));
+        click_in_body(cx, "launcher-more-options");
+        if !locked {
+            paste_hidden_pair(cx);
+        }
+        assert_hidden_pair(cx, locked, locked);
+        test_support::click(cx, "launcher-template-switch");
+        settle(cx);
+        assert_eq!(banner(cx).as_deref(), Some(OPENCODE_FROM_GUARDED));
+        assert_hidden_pair(cx, true, true);
+        if locked {
+            click_in_body(cx, "launcher-clear-wrapper");
+            click_in_body(cx, "launcher-clear-prompt");
+            paste_hidden_pair(cx);
+        }
+        test_support::click(cx, "launcher-escalation-undo");
+        assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Codex));
+        assert_hidden_pair(cx, locked, locked);
+    }
+}
+
 /// Between a second reset and the next paint, both buttons still belong to the
 /// first reset. Neither may take down the new warning or use its Undo snapshot.
 #[gpui::test]

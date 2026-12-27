@@ -3195,13 +3195,58 @@ fn choose_custom(cx: &mut VisualTestContext) {
     settle(cx);
 }
 
+/// Drive a field through the same Edit menu actions as the desktop. Each action needs to reach the
+/// field in question, including after an Undo that restores the loaded value.
+fn edit_command(cx: &mut VisualTestContext, which: super::editor::Text, command: EditCommand) {
+    assert!(input_focused(cx, which), "{which:?} lost focus");
+    cx.update(|window, cx| window.dispatch_action(command.action(), cx));
+    settle(cx);
+}
+
+/// A paste over a selection must take one Undo and leave the earlier edit undoable. Compare the
+/// drafts too, since two different raw values can look identical. Leave the paste redone for Save.
+fn paste_over_edit(
+    cx: &mut VisualTestContext,
+    id: &'static str,
+    which: super::editor::Text,
+    pasted: &str,
+    shown: &str,
+) {
+    focus_input(cx, id, which);
+    let initial = (input_text(cx, which), draft(cx));
+    // Kit groups typing after a selection replacement separately. A single key makes
+    // the prior edit one step whether the box started empty or already held text.
+    retype(cx, "p");
+    assert_eq!(input_text(cx, which), "p", "{id}");
+    let prior = draft(cx);
+    assert_ne!(prior, initial.1, "{id}: the prior edit reached the draft");
+    test_support::select_all_text(cx);
+    paste(cx, pasted);
+    assert_eq!(input_text(cx, which), shown, "{id}: immediate spelling");
+    let after = draft(cx);
+    edit_command(cx, which, EditCommand::Undo);
+    assert_eq!(input_text(cx, which), "p", "{id}");
+    assert_eq!(draft(cx), prior, "{id}: undo the paste");
+    edit_command(cx, which, EditCommand::Undo);
+    assert_eq!(
+        (input_text(cx, which), draft(cx)),
+        initial,
+        "{id}: undo the prior edit"
+    );
+    edit_command(cx, which, EditCommand::Redo);
+    assert_eq!(draft(cx), prior, "{id}: redo the prior edit");
+    edit_command(cx, which, EditCommand::Redo);
+    assert_eq!(input_text(cx, which), shown, "{id}");
+    assert_eq!(draft(cx), after, "{id}: redo the paste");
+}
+
 /// Why this matters: a hidden character pasted into a template field used to stay invisible until the template was
 /// opened again, so the user saved something the screen did not show (R-FFS9P, R-07RYQ).
 ///
 /// Specified, for the name, the message, the wrapper prefix and the Custom flags of a new template: a pasted text with
 /// a zero-width space shows it as `<U+200B>` at once, the field has no read-only hint, and "x" typed next lands behind
 /// the paste. Save sends every value with the raw character. The fields show their codes while the save is out and take
-/// typing again after it.
+/// typing again after it. Reopening the same template locks its saved prompt.
 #[gpui::test]
 fn a_hidden_character_pasted_into_a_field_shows_at_once_and_saves_raw(cx: &mut TestAppContext) {
     use super::editor::Text;
@@ -3209,7 +3254,7 @@ fn a_hidden_character_pasted_into_a_field_shows_at_once_and_saves_raw(cx: &mut T
     let (mut helm, cx) = open_header(cx, &templates(), None);
     open_new_with(
         &mut helm,
-        "na\u{200B}me",
+        "draft",
         &[
             "templates-add-prompt",
             "templates-add-wrapper",
@@ -3219,7 +3264,12 @@ fn a_hidden_character_pasted_into_a_field_shows_at_once_and_saves_raw(cx: &mut T
     );
     choose_custom(cx);
     let fields = [
-        ("templates-name", Text::TemplateName, "", "na<U+200B>mex"),
+        (
+            "templates-name",
+            Text::TemplateName,
+            "na\u{200B}me",
+            "na<U+200B>mex",
+        ),
         (
             "templates-prompt",
             Text::Field(Field::Prompt),
@@ -3240,16 +3290,7 @@ fn a_hidden_character_pasted_into_a_field_shows_at_once_and_saves_raw(cx: &mut T
         ),
     ];
     for (id, which, pasted, shown) in fields {
-        focus_input(cx, id, which);
-        keys(cx, "end");
-        if !pasted.is_empty() {
-            paste(cx, pasted);
-        }
-        assert_eq!(
-            Some(input_text(cx, which).as_str()),
-            shown.strip_suffix('x'),
-            "{id}: the code shows at once"
-        );
+        paste_over_edit(cx, id, which, pasted, shown.strip_suffix('x').unwrap());
         cx.simulate_input("x");
         settle(cx);
         assert_eq!(input_text(cx, which), shown, "{id}: it stays editable");
@@ -3302,6 +3343,174 @@ fn a_hidden_character_pasted_into_a_field_shows_at_once_and_saves_raw(cx: &mut T
         draft(cx).fields.prompt.as_deref(),
         Some("do\n\u{200B}itxy"),
         "the saved message still takes typing"
+    );
+    click(cx, "template-open-kindless");
+    click(cx, "prompt-alternative-0"); // Discard the extra "y".
+    assert_eq!(draft(cx).name, "kindless");
+    click(cx, "template-open-na\u{200B}mex");
+    assert_eq!(draft(cx).name, "na\u{200B}mex");
+    assert!(
+        drawn(cx, "templates-prompt-escaped"),
+        "reopening loads the same prompt afresh"
+    );
+    focus_input(cx, "templates-prompt", Text::Field(Field::Prompt));
+    cx.simulate_input("z");
+    settle(cx);
+    assert_eq!(draft(cx).fields.prompt.as_deref(), Some("do\n\u{200B}itx"));
+}
+
+/// Legacy templates can hold an empty model and a single wrapper word with a space in it.
+/// Re-parsing those boxes on Undo would silently change both choices. Even an unrelated sync
+/// must leave Redo intact when the boxes once again show what was loaded.
+#[gpui::test]
+fn undo_keeps_a_stored_empty_model_and_wrapper_word_boundaries(cx: &mut TestAppContext) {
+    use super::editor::Text;
+    use super::fields::Field;
+    let fields = TemplateFields {
+        kind: Some(LauncherKind::Agent),
+        model: Some(Some(String::new())),
+        wrapper_prefix: Some(Some(vec!["env".into(), "a b".into()])),
+        ..TemplateFields::default()
+    };
+    let (mut helm, cx) = open_header(cx, &[template("old", fields.clone())], None);
+    open_editor(&mut helm, "template-open-old", cx);
+    for (id, field, initial) in [
+        ("templates-model", Field::Model, ""),
+        ("templates-wrapper", Field::Wrapper, "env a b"),
+    ] {
+        let which = Text::Field(field);
+        focus_input(cx, id, which);
+        assert_eq!(input_text(cx, which), initial);
+        test_support::select_all_text(cx);
+        paste(cx, "new\u{200B}");
+        assert_eq!(input_text(cx, which), "new<U+200B>");
+        edit_command(cx, which, EditCommand::Undo);
+        assert_eq!(draft(cx).fields, fields);
+        click(cx, "templates-add");
+        click(cx, "templates-add-effort");
+        assert_eq!(draft(cx).fields.effort, Some(None));
+        click(cx, "templates-remove-effort");
+        focus_input(cx, id, which);
+        edit_command(cx, which, EditCommand::Redo);
+        assert_eq!(input_text(cx, which), "new<U+200B>");
+        edit_command(cx, which, EditCommand::Undo);
+        assert_eq!(draft(cx).fields, fields);
+    }
+}
+
+/// The narrower save checks let a stray selector through in a session name. Spelling it in the
+/// editor must preserve both the raw write and Undo, just as in the model and folder.
+#[gpui::test]
+fn model_folder_and_session_name_save_the_redone_paste(cx: &mut TestAppContext) {
+    use super::editor::Text;
+    use super::fields::Field;
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_new_with(
+        &mut helm,
+        "fields",
+        &[
+            "templates-add-model",
+            "templates-add-destination",
+            "templates-add-name",
+        ],
+        cx,
+    );
+    paste_over_edit(
+        cx,
+        "templates-model",
+        Text::Field(Field::Model),
+        "g\u{200B}pt",
+        "g<U+200B>pt",
+    );
+    paste_over_edit(
+        cx,
+        "templates-destination",
+        Text::Field(Field::Destination),
+        "/dir\u{200B}",
+        "/dir<U+200B>",
+    );
+    paste_over_edit(
+        cx,
+        "templates-session-name",
+        Text::Field(Field::Name),
+        "a\u{FE0F}",
+        "a<U+FE0F>",
+    );
+    click(cx, "templates-save");
+    let (_, body) = one(&mut helm, Method::Put, "/api/templates/fields");
+    assert_eq!(body["model"], json!("g\u{200B}pt"));
+    assert_eq!(body["destination"], json!({"folder": "/dir\u{200B}"}));
+    assert_eq!(body["name"], json!("a\u{FE0F}"));
+}
+
+/// Both commands must keep the raw selector after a round trip through Undo and Redo.
+/// A literal code here would reach Bash as a redirection. The resume command also has to
+/// return to a stored empty string on the second Undo, distinct from an explicit reset.
+#[gpui::test]
+fn both_commands_save_the_redone_paste(cx: &mut TestAppContext) {
+    use super::editor::Text;
+    use super::fields::Field;
+    let list = [template(
+        "webbuilder",
+        TemplateFields {
+            kind: Some(LauncherKind::Command),
+            command: Some("make dev".into()),
+            resume_command: Some(Some(String::new())),
+            ..TemplateFields::default()
+        },
+    )];
+    let (mut helm, cx) = open_header(cx, &list, None);
+    open_editor(&mut helm, "template-open-webbuilder", cx);
+    paste_over_edit(
+        cx,
+        "templates-command",
+        Text::Field(Field::Command),
+        "run\u{FE0F}",
+        "run<U+FE0F>",
+    );
+    paste_over_edit(
+        cx,
+        "templates-resume",
+        Text::Field(Field::Resume),
+        "again\u{FE0F}",
+        "again<U+FE0F>",
+    );
+    click(cx, "templates-save");
+    let (_, body) = one(&mut helm, Method::Put, "/api/templates/webbuilder");
+    assert_eq!(body["command"], json!("run\u{FE0F}"));
+    assert_eq!(body["resume_command"], json!("again\u{FE0F}"));
+}
+
+/// The repository input shares a box with Folder but has its own grammar. Undo must leave it in
+/// repository mode, and Redo must reach the repository refusal with the actual hidden character.
+#[gpui::test]
+fn repository_still_refuses_a_redone_hidden_character(cx: &mut TestAppContext) {
+    use super::editor::Text;
+    use super::fields::Field;
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_new_with(&mut helm, "repo", &["templates-add-destination"], cx);
+    click(cx, "templates-destination-type-Managed checkout");
+    assert_eq!(
+        draft(cx).fields.destination,
+        Some(TemplateDestination::Github(String::new()))
+    );
+    paste_over_edit(
+        cx,
+        "templates-destination",
+        Text::Field(Field::Destination),
+        "acme/pro\u{3164}ject",
+        "acme/pro<U+3164>ject",
+    );
+    assert_eq!(
+        draft(cx).fields.destination,
+        Some(TemplateDestination::Github("acme/pro\u{3164}ject".into()))
+    );
+    click(cx, "templates-save");
+    assert!(saves(&mut helm).is_empty());
+    assert!(
+        painted(cx).contains("Destination: \"acme/pro\\u{3164}ject\" is not a GitHub repository"),
+        "{}",
+        painted(cx)
     );
 }
 
@@ -3441,11 +3650,58 @@ fn a_code_stored_as_text_becomes_its_character_only_when_its_field_is_edited(
     assert_eq!(body["prompt"], json!("see \u{200B} herex"));
 }
 
+/// A paste can change the meaning of both the selected code and the one outside the selection
+/// without changing the display. Undo must restore the whole literal prompt and its clean baseline.
+#[gpui::test]
+fn undo_restores_literal_codes_even_when_the_prompt_looks_identical(cx: &mut TestAppContext) {
+    use super::editor::Text;
+    use super::fields::Field;
+    let literal = "<U+200D> and <U+200B>";
+    let list = [template(
+        "literal",
+        TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            prompt: Some(literal.into()),
+            ..TemplateFields::default()
+        },
+    )];
+    let (mut helm, cx) = open_header(cx, &list, None);
+    open_editor(&mut helm, "template-open-literal", cx);
+    let prompt = Text::Field(Field::Prompt);
+    focus_input(cx, "templates-prompt", prompt);
+    assert_eq!(draft(cx).fields.prompt.as_deref(), Some(literal));
+    keys(cx, "end");
+    for _ in "<U+200B>".chars() {
+        keys(cx, "shift-left");
+    }
+    edit_command(cx, prompt, EditCommand::Copy);
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+            .as_deref(),
+        Some("<U+200B>")
+    );
+    paste(cx, "\u{200B}");
+    assert_eq!(input_text(cx, prompt), literal);
+    assert_eq!(
+        draft(cx).fields.prompt.as_deref(),
+        Some("\u{200D} and \u{200B}")
+    );
+    edit_command(cx, prompt, EditCommand::Undo);
+    assert_eq!(input_text(cx, prompt), literal);
+    assert_eq!(draft(cx).fields.prompt.as_deref(), Some(literal));
+    assert!(!painted(cx).contains("Unsaved changes"));
+    edit_command(cx, prompt, EditCommand::Redo);
+    assert_eq!(input_text(cx, prompt), literal);
+    click(cx, "templates-save");
+    let (_, body) = one(&mut helm, Method::Put, "/api/templates/literal");
+    assert_eq!(body["prompt"], json!("\u{200D} and \u{200B}"));
+}
+
 /// Why this matters: a picked model suggestion is not text the user typed, so one with a hidden character is locked
 /// like a loaded value, even though the user was typing in that box a moment before (R-FFS9P).
 ///
-/// Specified: with "gp" typed as the model, picking the suggestion `gpt` + zero-width space + `x` shows
-/// `gpt<U+200B>x` with the read-only hint, and typing changes nothing.
+/// An unrelated edit leaves the pasted model editable. Picking that exact model locks it even
+/// though neither the displayed spelling nor the raw value changes. Typing then changes nothing.
 #[gpui::test]
 fn a_picked_suggestion_with_a_hidden_character_is_locked_after_typing(cx: &mut TestAppContext) {
     use super::editor::Text;
@@ -3476,11 +3732,18 @@ fn a_picked_suggestion_with_a_hidden_character_is_locked_after_typing(cx: &mut T
     focus_input(cx, "templates-model", model);
     cx.simulate_input("gp");
     settle(cx);
-    assert_eq!(draft(cx).fields.model, Some(Some("gp".into())), "premise");
+    assert_eq!(draft(cx).fields.model, Some(Some("gp".into())));
+    paste(cx, "t\u{200B}x");
+    let picked = Some(Some("gpt\u{200B}x".to_owned()));
+    click(cx, "templates-add");
+    click(cx, "templates-add-effort");
+    assert_eq!(draft(cx).fields.effort, Some(None));
+    assert_eq!(draft(cx).fields.model, picked);
+    assert_eq!(input_text(cx, model), "gpt<U+200B>x");
+    assert!(!drawn(cx, "templates-model-escaped"));
 
     click(cx, "templates-suggestion-gpt\u{200B}x");
     settle(cx);
-    let picked = Some(Some("gpt\u{200B}x".to_owned()));
     assert_eq!(draft(cx).fields.model, picked, "the premise: it was picked");
     assert_eq!(input_text(cx, model), "gpt<U+200B>x");
     assert!(drawn(cx, "templates-model-escaped"), "the hint says so");

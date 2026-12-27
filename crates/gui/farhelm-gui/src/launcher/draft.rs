@@ -403,12 +403,39 @@ impl Escalation {
     }
 }
 
+/// Whether an input still owns the draft text (R-YQCPT). Undo back to the loaded value restores its literal
+/// codes, but Redo still belongs to this input. Loading the same bytes again discards that history.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum TextOrigin {
+    #[default]
+    Loaded,
+    Edited,
+    Undone,
+}
+
+/// Kept on the draft so permission Undo restores the locks along with the text (R-VBMRS). These marks say
+/// nothing about Save as template. A template can make an explicit choice while loading untouched text.
+/// Draft setters assume a replacement, even on matching bytes. The input event handler then marks the one
+/// field whose edit history it owns. An unrelated edit must leave the other marks alone.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct TextOrigins {
+    pub folder: TextOrigin,
+    pub name: TextOrigin,
+    pub conversation: TextOrigin,
+    pub wrapper: TextOrigin,
+    pub prompt: TextOrigin,
+    pub flags: TextOrigin,
+    pub command: TextOrigin,
+    pub resume: TextOrigin,
+}
+
 /// Everything the launcher holds. See the module docs.
 ///
 /// The fields are public for the view to read; every change goes through the edit methods, which carry each edit's
 /// side effects.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LaunchDraft {
+    pub(crate) origins: TextOrigins,
     pub mode: Mode,
     /// Replace with and Restart with can outlive their source's row. Keep its opening title for that case
     /// (R-H800G), separate from the editable replacement name and from the mode used to match waiting forms.
@@ -557,6 +584,14 @@ pub enum FolderDefault {
 // ---------------------------------------------------------------------------------------------------------------------
 
 impl LaunchDraft {
+    /// Whether both drafts hold the same choices, whoever put the text there. Choosing a typed folder or name again
+    /// marks its text as loaded, which is no edit to a waiting template or launch (R-4VP47, R-QHP63, R-P8CTX).
+    pub(super) fn same_choices(&self, other: &Self) -> bool {
+        let mut other = other.clone();
+        other.origins = self.origins.clone();
+        *self == other
+    }
+
     /// The selected tab's saved registration. A bare Custom command has no ID and needs no catalog entry.
     pub(super) fn selected_custom_registration(&self) -> Option<&CustomRegistration> {
         match self.tab {
@@ -582,6 +617,7 @@ impl LaunchDraft {
         remembered: Option<LaunchPermission>,
     ) -> LaunchDraft {
         LaunchDraft {
+            origins: TextOrigins::default(),
             mode: Mode::New,
             source_title: None,
             tab: Tab::Agent,
@@ -694,6 +730,7 @@ impl LaunchDraft {
     /// seeded `invocation` there too). A command launch's own fields replace it.
     fn seeded(mode: Mode, session: &SessionInfo, host: Option<i64>) -> LaunchDraft {
         LaunchDraft {
+            origins: TextOrigins::default(),
             source_title: (matches!(mode, Mode::ReplaceWith { .. } | Mode::RestartWith(_))
                 && !session.title.is_empty())
             .then(|| HostText::from_host(session.title.as_str())),
@@ -745,9 +782,11 @@ impl LaunchDraft {
         if self.agent.harness != Some(selection.harness)
             || self.agent.custom_agent != selection.custom_agent
         {
-            self.conversation.clear();
+            self.edit_conversation(String::new());
         }
         self.tab = Tab::Agent;
+        self.origins.wrapper = TextOrigin::Loaded;
+        self.origins.flags = TextOrigin::Loaded;
         self.agent = AgentChoices {
             harness: Some(selection.harness),
             custom_agent: selection.custom_agent.clone(),
@@ -907,7 +946,7 @@ impl LaunchDraft {
             self.agent.model = None;
             self.agent.model_owner = None;
             self.agent.custom_effort.clear();
-            self.conversation.clear();
+            self.edit_conversation(String::new());
             self.load_remembered_wrapper(remembered_wrapper);
             edit.switched_agent = true;
         }
@@ -972,8 +1011,9 @@ impl LaunchDraft {
         let notice = self.reconcile(selection, model_owner, harness, catalog);
         let switched_agent = before.agent.harness != Some(harness);
         if switched_agent {
-            self.conversation.clear();
+            self.edit_conversation(String::new());
             self.load_remembered_wrapper(remembered_wrapper);
+            self.origins.flags = TextOrigin::Loaded;
             self.agent.permission_flags = String::new();
             self.agent.custom_agent = None;
             self.agent.custom_registration = CustomRegistration::Loading;
@@ -991,6 +1031,7 @@ impl LaunchDraft {
     /// Put the newly chosen agent's remembered wrapper prefix in the wrapper field, replacing the previous agent's,
     /// and mark it as not chosen by hand: a prefix typed for one agent says nothing about another.
     pub fn load_remembered_wrapper(&mut self, remembered_wrapper: Option<&[String]>) {
+        self.origins.wrapper = TextOrigin::Loaded;
         self.agent.wrapper = joined(remembered_wrapper);
         self.agent.wrapper_explicit = false;
     }
@@ -1053,6 +1094,7 @@ impl LaunchDraft {
     /// never does"), and leaving Custom drops its flags, which belong to that choice alone.
     pub fn choose_permissions(&mut self, permissions: Option<LaunchPermission>) {
         if permissions != Some(LaunchPermission::Custom) {
+            self.origins.flags = TextOrigin::Loaded;
             self.agent.permission_flags.clear();
         }
         self.agent.permissions = permissions;
@@ -1062,6 +1104,7 @@ impl LaunchDraft {
 
     /// The Custom flags editor's text, kept as typed even while it does not parse.
     pub fn edit_permission_flags(&mut self, text: String) {
+        self.origins.flags = TextOrigin::Loaded;
         self.agent.permission_flags = text;
         self.agent.permissions_explicit = true;
         self.agent.permissions_chosen = true;
@@ -1070,15 +1113,20 @@ impl LaunchDraft {
     /// The wrapper prefix's text, typed or cleared by hand (or set by a launch template): the user's own choice from
     /// then on ([`AgentChoices::wrapper_explicit`]).
     pub fn edit_wrapper(&mut self, text: String) {
+        self.origins.wrapper = TextOrigin::Loaded;
         self.agent.wrapper = text;
         self.agent.wrapper_explicit = true;
     }
 
+    /// An agent switch replaces the old selector even if the user had already erased it by hand.
     pub fn edit_conversation(&mut self, text: String) {
+        self.origins.conversation = TextOrigin::Loaded;
         self.conversation = text;
     }
 
+    /// Replacing the prompt, even with identical bytes, ends the previous hand edit (R-C4JRZ).
     pub fn edit_prompt(&mut self, text: String) {
+        self.origins.prompt = TextOrigin::Loaded;
         self.prompt = text;
     }
 
@@ -1092,9 +1140,11 @@ impl LaunchDraft {
         {
             let (selection, opened) = (selection.clone(), restart.opened.clone());
             self.restore_baseline(&selection, &opened);
-            self.conversation.clear();
+            self.edit_conversation(String::new());
             return;
         }
+        self.origins.wrapper = TextOrigin::Loaded;
+        self.origins.flags = TextOrigin::Loaded;
         self.agent = AgentChoices {
             permissions: remembered,
             ..AgentChoices::default()
@@ -1211,6 +1261,7 @@ impl LaunchDraft {
 
 impl LaunchDraft {
     pub fn edit_command(&mut self, text: String) {
+        self.origins.command = TextOrigin::Loaded;
         self.command.command = text;
     }
 
@@ -1232,6 +1283,7 @@ impl LaunchDraft {
     }
 
     pub fn edit_command_resume(&mut self, text: String) {
+        self.origins.resume = TextOrigin::Loaded;
         self.command.resume = text;
     }
 
@@ -1419,6 +1471,7 @@ impl LaunchDraft {
         // `Draft::edit` refuses only while a save of the draft is in flight; the launcher never saves its drafts (a
         // launch is not a save), so every edit lands.
         let _ = self.folder.edit(text);
+        self.origins.folder = TextOrigin::Loaded;
         self.checkout = None;
         // Typed, or chosen without the history: the user's own, bound to nothing.
         self.folder_install = None;
@@ -1569,6 +1622,7 @@ impl LaunchDraft {
         if !self.name.edit(text) {
             return;
         }
+        self.origins.name = TextOrigin::Loaded;
         self.name_kind = kind;
 
         // Clone's untouched default has its own sequence even if a template literally names `<title>-clone`.

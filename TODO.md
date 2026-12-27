@@ -218,17 +218,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
   From plan `launch-answers-tell-the-truth`. Plan: `plans/queue/uncertain-launch-and-restart-notices.md`.
 
-- **Keep edits and Undo intact when showing invisible characters in the launcher and template editor.** Distinguish text
-  the user edited from a loaded value even when the two spellings happen to match (R-YQCPT, R-C4JRZ).
-  - Keep a wrapper prefix editable as the user types or pastes, showing hidden characters as codes. Keep an untouched
-    prefix with hidden characters from a template, remembered setup or previous session locked until cleared.
-  - Make the paste and its visible spelling one undoable edit in every editable field that does this. Undo must restore
-    the replaced text and leave earlier edits undoable.
-  - Clear must forget the previous hand edit to an initial prompt or wrapper prefix. Loading the same text from a
-    template afterwards must restore the usual protection for untouched values.
-
-  From plan `direct-composer-keys`. Plan: `plans/queue/invisible-chars-and-undo.md`.
-
 - **Give the host service its full 30 seconds after SSH finishes signing in.** Closing the sign-in question can leave
   SSH still authenticating. Start the final setup connection wait only once sign-in finishes, including when it was
   already underway on reaching that step (R-SWJ9D). Keep SSH's own deadlines and the ordinary connection retry limits.

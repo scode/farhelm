@@ -257,12 +257,14 @@ pub fn apply(
             };
         }
     }
-    // Keep the fold's final prompt in the draft. The active launch decides whether it can send it.
-    if let Some(last) = cleaned.last() {
-        let prompt = last.applied.prompt.clone().unwrap_or_default();
-        if draft.prompt != prompt {
-            draft.edit_prompt(prompt);
-        }
+    // Even an identical replacement is a loaded prompt (R-C4JRZ). Omission leaves the editor and its Undo
+    // history alone, including when the final launch can't send the prompt.
+    if let Some(last) = cleaned.last()
+        && cleaned
+            .iter()
+            .any(|entry| entry.template.fields.prompt.is_some())
+    {
+        draft.edit_prompt(last.applied.prompt.clone().unwrap_or_default());
     }
     let escalation = automatic.and_then(|(snapshot, reset)| {
         let mut escalation = snapshot.escalation_since(&before)?;
@@ -600,7 +602,7 @@ fn replay(
         match kind {
             LauncherKind::Agent => {
                 if draft.agent.custom_agent != applied.custom_agent {
-                    draft.conversation.clear();
+                    draft.edit_conversation(String::new());
                     draft.agent.model.clone_from(&applied.model);
                     draft.agent.model_owner = applied.model_owner;
                     draft.agent.custom_effort.clear();

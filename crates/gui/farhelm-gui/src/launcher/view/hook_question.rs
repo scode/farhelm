@@ -410,7 +410,7 @@ impl Launcher {
             .hook_question
             .as_ref()
             .and_then(|state| state.press.as_ref())
-            .is_some_and(|press| *press.draft != self.draft)
+            .is_some_and(|press| !press.draft.same_choices(&self.draft))
         {
             self.cancel_press_during_read();
         }
