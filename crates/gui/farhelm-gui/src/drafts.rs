@@ -502,10 +502,116 @@ pub(crate) fn outbox(session: &str, cx: &mut App) -> crate::direct_agent::view::
 /// can only touch the old copy. A new run replaces the queue even when it starts empty.
 pub(crate) type Waiting = std::rc::Rc<std::cell::RefCell<LastQueue>>;
 
+/// A queue snapshot and the launch message have the same lifetime across views. Replacing the queue
+/// leaves the launch copy alone because that message need never appear in the ordinary queue.
 #[derive(Default)]
 pub(crate) struct LastQueue {
+    /// Unlike queued sends the launch message has no editor. The listing can open its stream before the
+    /// launcher gets the reply, so keep evidence even while we don't have the submitted text yet.
+    initial: Option<String>,
+    delivery: InitialDelivery,
     /// Original messages in queue order, including the IDs used to exclude returned prompts.
     pub(crate) messages: Vec<farhelm_proto::direct_agent::QueuedPrompt>,
+}
+
+/// The host can prove a read or a loss. A launch reply, a saved queue or an echo proves neither.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum InitialDelivery {
+    #[default]
+    Unknown,
+    /// The complete record at the start of this attachment still had the launch message in flight.
+    Open,
+    NotSent,
+    Read,
+}
+
+/// Only an accepted create contributes text. Nothing here feeds the editor, history or dispatch.
+pub(crate) fn keep_initial(session: &str, text: String, cx: &mut App) {
+    if text.is_empty() {
+        return;
+    }
+    let mut queue = current(cx)
+        .waiting
+        .entry(session.to_owned())
+        .or_default()
+        .borrow_mut();
+    if queue.delivery != InitialDelivery::Read {
+        queue.initial = Some(text);
+        drop(queue);
+        // The row can already be selected and showing a failure when the create reply arrives.
+        cx.refresh_windows();
+    }
+}
+
+impl LastQueue {
+    /// A live loss can fall out of recall even in the batch that brings it. Look for the supervisor's
+    /// launch ID (PromptRecord::initial_id) before trimming, then apply the answer only if validation passes.
+    pub(crate) fn initial_loss(
+        ledger: &str,
+        losses: &[farhelm_proto::direct_agent::Undelivered],
+    ) -> Option<bool> {
+        let id = format!("initial-{ledger}");
+        losses
+            .iter()
+            .find(|loss| loss.prompt_id == id)
+            .map(|loss| loss.uncertain)
+    }
+
+    /// Only a full record establishes which message this attachment can account for at exit. An absent
+    /// entry on reattach cancels that inference. A later identical send always has a different ID.
+    pub(crate) fn observe_initial(
+        &mut self,
+        ledger: &str,
+        record: Option<&[farhelm_proto::direct_agent::PromptEntry]>,
+        loss: Option<bool>,
+        cx: &mut App,
+    ) {
+        use farhelm_proto::direct_agent::PromptState;
+        if matches!(
+            self.delivery,
+            InitialDelivery::Read | InitialDelivery::NotSent
+        ) {
+            return;
+        }
+        let id = format!("initial-{ledger}");
+        let entry = record.and_then(|entries| entries.iter().find(|entry| entry.prompt_id == id));
+        self.delivery = match (loss, entry.map(|entry| (entry.state, entry.read))) {
+            (Some(false), _) | (_, Some((PromptState::Undelivered, _))) => InitialDelivery::NotSent,
+            (Some(true), _) => InitialDelivery::Unknown,
+            (_, Some((PromptState::Sent, true))) => InitialDelivery::Read,
+            (_, Some((PromptState::Waiting | PromptState::Sent, _))) => InitialDelivery::Open,
+            _ if record.is_some() => InitialDelivery::Unknown,
+            _ => return,
+        };
+        self.refresh_initial(cx);
+    }
+
+    /// R-ACCKR lists every lost or uncertain prompt before a live exit. Only an ID we saw open on
+    /// this attachment and followed through that last batch can be retired by its absence.
+    pub(crate) fn initial_at_exit(&mut self, cx: &mut App) {
+        if self.delivery == InitialDelivery::Open {
+            self.delivery = InitialDelivery::Read;
+            self.refresh_initial(cx);
+        }
+    }
+
+    /// The session pane owns Copy even when the direct view is parked.
+    fn refresh_initial(&mut self, cx: &mut App) {
+        if self.initial.is_some() {
+            if self.delivery == InitialDelivery::Read {
+                self.initial = None;
+            }
+            cx.refresh_windows();
+        }
+    }
+
+    /// The raw message for Copy and whether the host ruled out delivery.
+    pub(crate) fn initial(&self) -> Option<(&str, bool)> {
+        Some((
+            self.initial.as_deref()?,
+            self.delivery == InitialDelivery::NotSent,
+        ))
+    }
 }
 
 /// The attachment writes here while live. Reading the recovery card must never create an attachment.

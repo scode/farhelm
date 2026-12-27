@@ -1328,10 +1328,10 @@ impl Render for SessionPane {
         let shows_card = row
             .as_ref()
             .is_some_and(|row| card::shows_row(&key, row, cx));
-        let draws_card = shows_card
-            && terminals
-                .as_ref()
-                .is_none_or(|set| set.read(cx).shows_main());
+        let main_shown = terminals
+            .as_ref()
+            .is_none_or(|set| set.read(cx).shows_main());
+        let draws_card = shows_card && main_shown;
         // Read once for the header's lines and the card, which are one place for the YOLO question between them.
         let row_listed = session_list::draws_row(&key, window, cx);
         let lines = self.header_lines(&key, step, draws_card, row_listed, window, cx);
@@ -1445,6 +1445,11 @@ impl Render for SessionPane {
             }))
             .child(header)
             .children(lines)
+            .children(
+                row.as_ref()
+                    .filter(|row| main_shown && !retired::shows_row(row))
+                    .and_then(|row| first_message(&key, row, cx)),
+            )
             .children(trust)
             .children(hooks)
             .children(band)
@@ -1464,6 +1469,77 @@ impl Render for SessionPane {
             .child(Self::interaction_watch(cx))
             .into_any_element()
     }
+}
+
+/// A failed launch can have a terminal, a closed chat, or just a recovery card. Keep Copy above all three.
+/// The status tells us when to offer help, never whether the agent read its arguments. Even Error can
+/// describe a process that ran. Only a host prompt record can settle the message itself.
+fn first_message(key: &str, row: &SessionRow, cx: &App) -> Option<AnyElement> {
+    use farhelm_proto::SessionStatus;
+    let slot = crate::drafts::last_queue(key, cx)?;
+    let queue = slot.borrow();
+    let (text, not_sent) = queue.initial()?;
+    if !row.info.terminal_missing
+        && !matches!(
+            row.info.status,
+            SessionStatus::Error { .. } | SessionStatus::Interrupted | SessionStatus::Exited { .. }
+        )
+    {
+        return None;
+    }
+    // Capturing a conversation shows the terminal agent started. It says nothing about delivery,
+    // so keep the copy if a later listing reports a failure instead of an ordinary exit.
+    if row.info.agent_kind.stream_kind() == StreamKind::Grid
+        && row.info.restart_offer == farhelm_proto::RestartOffer::Resume
+        && matches!(row.info.status, SessionStatus::Exited { .. })
+    {
+        return None;
+    }
+    let (lead, help) = if not_sent {
+        (
+            "Your first message wasn't delivered. ",
+            "Copy it now if you want to send it again.",
+        )
+    } else {
+        (
+            "Your first message may have been delivered. ",
+            "Check before sending it again.",
+        )
+    };
+    let palette = theme::palette(cx);
+    let copy = copy_first_message("copy-first-message", "Copy first message", text);
+    Some(
+        trust_band::strip("first-message", palette)
+            .child(trust_band::copy(
+                "first-message-status",
+                lead,
+                help,
+                palette,
+            ))
+            .child(trust_band::action_row().child(copy))
+            .into_any_element(),
+    )
+}
+
+/// The returned launcher and the session both copy the original, even when the editor spells out
+/// hidden characters. Give the same warning in both places.
+pub(crate) fn copy_first_message(
+    id: impl Into<gpui::SharedString>,
+    label: impl Into<gpui::SharedString>,
+    text: &str,
+) -> crate::components::Button {
+    crate::components::copy_button(
+        id,
+        label,
+        crate::components::HoverHelp::tooltip(
+            if crate::direct_agent::view::needs_disclosure(text) {
+                "Copy the full first message, including hidden characters"
+            } else {
+                "Copy the full first message"
+            },
+        ),
+        text.to_owned(),
+    )
 }
 
 impl SessionPane {

@@ -1,7 +1,7 @@
 +++
 summary = "Launcher submission, wake, YOLO/sandbox/hook questions, escalation notice, and Replace with / Restart with dispatch."
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher/model","crates/gui/farhelm-gui/src/launcher/recents","crates/gui/farhelm-gui/src/launcher/search","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates"]
-wire_depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/tensorlake","crates/farhelm-helm/src/ui_channel"]
+wire_depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/tensorlake","crates/farhelm-helm/src/ui_channel"]
 implements = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","environments-sandbox-sessions","environments-containers","sessions-restart","sessions-lifecycle","destructive-consent","keyboard-focus","desktop-chrome-and-ui","harness-custom","harness-grok","tensorlake-hosts","templates-quick-launch","agent-integration","direct-agents","session-view","helm-connection","session-identity"]
 implements_rules = ["R-07RYQ","R-R541Y","R-3PHWN","R-1Q83D","R-9BKQW","R-ZAXXN","R-9VCZC","R-HPYP7","R-WQSFF","R-4VP47","R-7H7DZ","R-TNNA4","R-SD8RV"]
 
@@ -120,7 +120,7 @@ launch: YOLO answer binding and what every create carries.
   current saved size at admission without pinning a pre-press preview (detail).
 - R-VKBN0: The full raw initial prompt is sent by one body builder for every kind of create.
 - R-EY9J7: The initial prompt never enters `LaunchSelection`, `SessionLaunch` or recent history, and Restart controls
-  have no prompt.
+  have no prompt. The desktop keeps a recovery copy in memory only (R-P62NG).
 - R-GJ2XP: The desktop app and the helm share one literal conversation-selector check.
 - R-RH01T: Quick launch uses New's submission path. Every direct template launch outside New builds its snapshot from
   intrinsic defaults and the ordered templates. In New the sequence edits the visible draft.
@@ -224,10 +224,12 @@ enforced_by: review
 
 ### R-EY9J7: The prompt stays out of the stored launch
 
-Beyond R-EA1D2 (an initial prompt is sent once at creation and never stored), this names the GUI and protocol places it
-never enters, and Restart controls omit the prompt callback.
+Beyond R-EA1D2, keep the submitted first message in desktop memory while delivery is unresolved or after a failed start.
+Bind the copy to the session the host accepted when identified. Otherwise offer Copy through the launcher (R-1ZYR9).
+Restart controls omit the prompt callback.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::an_accepted_launch_keeps_the_first_message_on_the_failure_card
 
 ### R-GJ2XP: One conversation-selector check
 

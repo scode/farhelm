@@ -1351,6 +1351,32 @@ fn replaced_but_kept(
     KEPT
 }
 
+/// A partial Replace reports the new session in prose only. Keep Copy with the form rather than
+/// attaching the message to the old session or trying to extract an ID from that prose.
+#[gpui::test]
+fn a_partial_replacement_keeps_the_submitted_first_message(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    edit_draft(cx, |draft| draft.edit_prompt("new work".into()));
+    let replace = pressed(&mut helm, cx);
+    assert_eq!(replace.body.as_ref().unwrap()["with"]["prompt"], "new work");
+    helm.reply_marked(
+        replace.id,
+        500,
+        vec![crate::operations::HelmMarker::ReplacementExists],
+        Some(json!("The old session is still here.")),
+    );
+    settle(cx);
+    test_support::click(cx, "copy-unidentified-0");
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("new work")
+    );
+    assert!(replaces(&mut helm, cx).is_empty());
+}
+
 /// A Replace with whose new session started must not say "Not launched.", which invites a second agent on the same
 /// prompt in the same folder (R-Q8HQG). Specified: a 500 with the helm's marker brings the launcher back with the
 /// helm's words alone and posts no notice, and the source's row keeps those words as its Replace outcome (R-FZD2N).

@@ -221,6 +221,8 @@ pub(crate) enum LaunchNotice {
     /// The helm was still waiting for the host at the bound, so a late failure will reach Notifications. This and
     /// [`Self::MayStillStart`] can each have drafts waiting behind them (R-G2CDR).
     StillWaiting,
+    /// The host accepted the session but the desktop has no session ID for its first message.
+    SessionUnreadable,
     ReplacementStarted,
     EnvironmentUnknown,
 }
@@ -232,6 +234,7 @@ impl LaunchNotice {
             Self::NotStarted => "LaunchNotStarted",
             Self::MayStillStart => "LaunchMayStillStart",
             Self::StillWaiting => "LaunchStillWaiting",
+            Self::SessionUnreadable => "LaunchSessionUnreadable",
             Self::ReplacementStarted => "ReplacementStarted",
             Self::EnvironmentUnknown => "EnvironmentLaunchUnknown",
         }
@@ -376,6 +379,12 @@ impl WaitingLaunch {
                      confirmed, Notifications will say why."
                 ))
             }
+            LaunchNotice::SessionUnreadable if self.action == LaunchAction::Replace => self
+                .subject(words.text("Farhelm replaced "), "the session")
+                .text(" but couldn't find the new session. Open the session launcher to copy your first message. Check the session list before trying again."),
+            LaunchNotice::SessionUnreadable => self
+                .subject(words.text("Farhelm created "), "the session")
+                .text(" but couldn't find it. Open the session launcher to copy your first message. Check the session list before trying again."),
             LaunchNotice::ReplacementStarted => {
                 let words = self.subject(words.text("The new session started, but "), "the old one")
                     .text(" may still be there.");
@@ -412,6 +421,9 @@ impl WaitingLaunch {
             }
             (LaunchNotice::NotStarted, WaitingReason::Refused, LaunchAction::Replace) => {
                 "Reopen the session launcher to see why the session couldn't be replaced"
+            }
+            (LaunchNotice::SessionUnreadable, _, _) => {
+                "Reopen the session launcher to copy your first message"
             }
             _ => "Reopen the session launcher to see what happened",
         }

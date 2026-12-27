@@ -3803,7 +3803,41 @@ impl Render for Launcher {
         } else {
             px(0.)
         };
+        // A confirmed create can lack a usable session key. Keep these buttons in the scrollable
+        // footer, outside the draft and its refusal (which disappears on the first edit).
+        let messages = launch::unidentified(cx)
+            .iter()
+            .filter(|message| self.draft.mode == Mode::New || message.owner == cx.entity_id())
+            .collect::<Vec<_>>();
+        let multiple = messages.len() > 1;
+        let copies = messages
+            .into_iter()
+            .enumerate()
+            .rev()
+            .map(|(index, message)| {
+                crate::session_pane::copy_first_message(
+                    format!("copy-unidentified-{}", message.id),
+                    if multiple {
+                        format!("Copy first message #{}", index + 1)
+                    } else {
+                        "Copy first message".to_owned()
+                    },
+                    &message.text,
+                )
+            })
+            .collect::<Vec<_>>();
+        let recovery = (!copies.is_empty()).then(|| {
+            let help = if multiple {
+                "Farhelm couldn't find the sessions from these launches. Your first messages may have been delivered. Check the session list before sending them again."
+            } else {
+                "Farhelm couldn't find the session from an earlier launch. Your first message may have been delivered. Check the session list before sending it again."
+            };
+            div().flex().flex_wrap().gap(px(6.))
+                .child(help_line(help, palette))
+                .children(copies)
+        });
         let notices = (held_height > px(0.)
+            || recovery.is_some()
             || warning.is_some()
             || note.is_some()
             || hook_saved.is_some()
@@ -3833,6 +3867,7 @@ impl Render for Launcher {
                 .children(save_refusal)
                 .children(registration_status)
                 .children(alert.filter(|_| show_alert))
+                .children(recovery)
                 .children(question)
         });
         if notices.is_none() {

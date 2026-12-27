@@ -67,7 +67,7 @@ than a grid is R-HJEGZ.
 - R-QEZRK: Each prompt has a unique ID made by the sending app or, for a launch's first prompt or another agent's, the
   supervisor. The queue, echo, refusal, stop, save notice, record and undelivered list use that ID (older prompts and
   replay in detail). The supervisor refuses an ID still in its record or undelivered list and never gives the ID to the
-  agent.
+  agent. On a fresh create the first prompt's ID is `initial-` followed by the prompt record's ledger ID.
 
 **Decoding and bounds**
 
@@ -386,6 +386,9 @@ test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::cutting_a_prompt_
 test:crates/farhelm/tests/e2e/direct_agents.rs::queued_prompts_outlive_their_viewer_and_a_supervisor_restart, review
 
 ### R-QEZRK: A prompt's ID
+
+On a fresh create the supervisor uses `initial-` followed by the prompt record's ledger ID. The desktop needs that
+identity to recognize the first message even when the stream opens before the create reply.
 
 The ID is required on the send input and on every held prompt, unique across apps and sends and bounded like every
 identifier (R-77XBE). It is absent on `session/load` history and on transcript rows saved without one. For a waiting

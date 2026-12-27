@@ -2,9 +2,8 @@
 //! Launch sends, the launcher hiding while it is out, and what its reply opens or brings back, with and without the user
 //! having moved on.
 //!
-//! Every test launches a Command tab draft (`true`, not YOLO, on host1 in `~`), the smallest complete draft: what is
-//! under test is the submit path, which every complete draft shares. The fake answers commands only when told, so each
-//! test holds the create's reply until it has set up the moment the reply arrives in.
+//! Most tests use a Command tab draft (`true`, not YOLO, on host1 in `~`). Every complete draft shares this submit
+//! path. The fake answers only when told, so tests can arrange the state the reply finds.
 
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
 use farhelm_proto::ui_channel::{CollectionChanges, CollectionState, HostView, SessionRow};
@@ -206,6 +205,78 @@ pub(super) fn created_as(
     settle(cx);
 }
 
+/// A host can accept the create and report a missing agent before the reply comes back. Even without a
+/// terminal or a conversation to resume, Copy recovers the exact submitted text and never starts another create.
+#[gpui::test]
+fn an_accepted_launch_keeps_the_first_message_on_the_failure_card(cx: &mut gpui::TestAppContext) {
+    use farhelm_proto::{LaunchHarness, LaunchPermission};
+    let text = "inspect\n\tthis folder";
+    let mut draft = LaunchDraft::new(Some(1), "~".into(), Some(LaunchPermission::Guarded));
+    let _ = draft.choose_harness(LaunchHarness::Codex, None, None);
+    draft.choose_permissions(Some(LaunchPermission::Guarded));
+    draft.edit_prompt(text.into());
+    let (mut helm, cx, create) = launched_with(cx, draft);
+    assert_eq!(create.body.as_ref().unwrap()["prompt"], text);
+    let failed = session("b")
+        .status(json!({"state":"error", "detail":"launch failed"}))
+        .restart_offer("not_captured")
+        .terminal_missing();
+    created_as(&mut helm, cx, create.id, &["a", "b"], failed);
+    assert_eq!(selected(cx).as_deref(), Some("b"));
+    assert!(
+        name_of(cx, "first-message-status")
+            .unwrap()
+            .contains("may have been delivered")
+    );
+    test_support::click(cx, "copy-first-message");
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(text)
+    );
+    assert!(creates(&mut helm, cx).is_empty());
+
+    // The copy is local even if the host disappears. A captured conversation is evidence of
+    // startup on ordinary exit, while the same exit code without that evidence proves nothing.
+    let mut update = |row| {
+        helm.push(crate::session_list::tests::change(
+            crate::session_list::tests::listing_meta(&["a", "b"], 2, false),
+            &[row],
+            &[],
+        ));
+        settle(cx);
+        name_of(cx, "first-message-status")
+    };
+    assert!(
+        update(
+            session("b")
+                .status(json!({"state":"error", "detail":"launch failed"}))
+                .stale()
+        )
+        .is_some()
+    );
+    let ended = || session("b").status(json!({"state":"exited", "exit_code":0}));
+    assert!(update(ended().restart_offer("resume")).is_none());
+    assert!(update(ended().restart_offer("not_captured")).is_some());
+    cx.update(|_, cx| {
+        let slot = crate::drafts::last_queue("b", cx).unwrap();
+        slot.borrow_mut()
+            .observe_initial("ledger", None, Some(false), cx);
+    });
+    helm.push(crate::session_list::tests::change(
+        crate::session_list::tests::listing_meta(&["a", "b"], 2, false),
+        &[session("b")],
+        &[],
+    ));
+    settle(cx);
+    assert!(name_of(cx, "first-message-status").is_none());
+    helm.break_channel();
+    helm.connect(vec![listing(&["b"], &[session("b")])]);
+    settle(cx);
+    assert!(cx.update(|_, cx| crate::drafts::last_queue("b", cx).is_none()));
+}
+
 /// The session the window has selected.
 pub(super) fn selected(cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|_, cx| local_state::selected(cx))
@@ -319,7 +390,7 @@ fn a_launch_leaves_someone_typing_through_an_input_method_alone(cx: &mut gpui::T
     assert!(!any_open(cx), "nothing opened");
 }
 
-/// R-1ZYR9: "A failed launch or follow-up question restores the same launcher and draft if the user has not moved on",
+/// R-1ZYR9: "A refused launch or follow-up question restores the same launcher and draft if the user has not moved on",
 /// and every refused launch shows an alert with a warning icon beside Launch, starting "Not launched." before the
 /// refusal's own words (R-Q8HQG). The draft must survive, or a refusal costs the user everything they typed. Specified:
 /// the helm refuses the create; the same launcher returns with its command and the helm's words after "Not launched.";

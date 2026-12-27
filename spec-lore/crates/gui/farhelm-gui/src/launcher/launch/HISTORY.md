@@ -2,6 +2,10 @@
 
 ## Decisions
 
+- 2026-12-26 (R-EY9J7) The maintainer chose to let users copy the first message after a failed start. Acceptance can
+  close the launcher before the agent ever sees the text. Keep it in desktop memory and warn when delivery is uncertain.
+  See the triage decision for `undelivered-initial-prompt-lost.md` in #6855.
+
 - 2026-12-26 (R-JKVMN): The maintainer confirmed that the permanent YOLO answer keeps the same checkout as either
   one-time answer. The same repository and name can yield a different folder, so the launcher checks the path before
   saving and again before dispatch. Only a wake started by the answer can allocate a new folder, and only if the form

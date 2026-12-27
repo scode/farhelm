@@ -14,21 +14,6 @@
   automatic resend.
 - Execution: planned in `plans/queue/quit-drafts.md`
 
-## undelivered-initial-prompt-lost.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed by code inspection. Once a host accepts the session the launcher releases its text. A failed
-  start may leave no editor for recovery. Some failures report non-delivery and others leave delivery uncertain. No live
-  reproduction.
-- Decision: On 2026-12-26, “Should unfinished messages survive closing Farhelm or rebooting the host?” settled 4 items.
-  The maintainer chose “Keep it until you quit — Let you copy drafts and failed messages, mark uncertain delivery, and
-  warn before replacing a session or quitting with unfinished work. A crash can still lose text. Medium to large
-  change.” Keep the first message recoverable if the agent fails to start after the host accepts the session. Update
-  R-1ZYR9, R-P62NG, R-VR614, R-EA1D2, R-EY9J7.
-- Completion criteria: Provide copyable text even without an editor or Resume. Distinguish known non-delivery from
-  uncertain delivery. Keep this in memory only. No new persistent storage or automatic resend.
-- Execution: planned in `plans/queue/failed-first-message.md`
-
 ## first-letter-answers-permission-request.md
 
 - Outcome: `fix spec+code`

@@ -105,9 +105,11 @@ launcher-composer part, launch templates and quick launch in the templates-quick
   host (a plain Replace or Restart included, an agent's not); same-host launches follow availability and the lifecycle
   lock.
 - R-04C7G: Required confirmations remain modal until the launch is submitted.
-- R-1ZYR9: A failed launch or follow-up question restores the same launcher and draft if the user has not moved on;
+- R-1ZYR9: A refused launch or follow-up question restores the same launcher and draft if the user has not moved on;
   otherwise a notice offers it, distinguishing a failure from a pending question or incomplete quick launch. It names
-  the source for Replace with and Restart with, or the name shown for New and Clone, when known.
+  the source for Replace with and Restart with, or the name shown for New and Clone, when known. After acceptance, offer
+  Copy on the failed session even without an editor or Resume. If creation is confirmed but the session is unidentified,
+  return the launcher or offer it by notice for Copy. New keeps the copy available too (R-P62NG).
 - R-G2CDR: A failed or questioned launch waiting for the user comes back, with its draft and error, through its notice
   or, whenever that action is available, through the same action on the same session (New, Clone, Replace with, Restart
   with); any other of these four opens a fresh form and keeps the waiting one. A quick launch, template pick, sequence
@@ -140,11 +142,11 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 - R-W38DZ: A quick-launch naming dialog waiting behind another dialog checks the moved-on rule again before opening.
 - R-9DXX9: A launch that opens its session uses ordinary sidebar selection (closing Hosts) and terminal reveal decides
   focus.
-- R-PZA4M: A launch that does not navigate only adds the session to the sidebar; selection, focus, panels, menus and
-  dialogs stay as they were, except an open session, group, marked-session or host menu whose items it changes
-  (R-2805S).
-- R-KYPFG: When nothing navigates, a display-only "Started “name”" pill shows for about four seconds and keeps nothing
-  busy.
+- R-PZA4M: When New (including quick launch) or Clone identifies the session without opening it, the session only
+  appears in the sidebar. Selection, focus, panels, menus and dialogs stay as they were, except an open session, group,
+  marked-session or host menu whose items it changes (R-2805S).
+- R-KYPFG: When New (including quick launch) or Clone identifies the session without opening it, a display-only "Started
+  “name”" pill shows for about four seconds and keeps nothing busy.
 - R-T99SW: Replace and Replace with open the replacement only while their source remains selected; Restart with never
   navigates.
 
@@ -540,12 +542,20 @@ enforced_by: review
 
 ### R-1ZYR9: A failure brings the launcher back
 
-A failure or follow-up question restores the same launcher with its draft if the user has not moved on since submitting
+A refusal or follow-up question restores the same launcher with its draft if the user has not moved on since submitting
 it. Otherwise a notice offers it. It names the original session for Replace with and Restart with, or a set session name
 for New and Clone, escaped (R-07RYQ), and tells failed starts, replaces and restarts from pending questions and
 incomplete quick launches. The launcher returns when the user opens that notice (R-JEQ5E).
 
+If the host accepts the session but the agent fails to start, keep the first message only in desktop memory. Say whether
+it was undelivered or might have reached the agent. Never resend it automatically.
+
+If a completed environment launch or a partial Replace with confirms creation without identifying the new session,
+return the form for Copy when there was a first message. Offer it by notice instead if the user moved on. New also
+offers Copy after the form closes. Treat delivery as uncertain.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::an_accepted_launch_keeps_the_first_message_on_the_failure_card,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::waiting_forms_follow_the_source_title_until_it_disappears,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_refused_checkout_clone_names_only_the_shown_title,
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_refused_launch_brings_the_launcher_back_with_the_helms_words,
@@ -689,6 +699,9 @@ review
 
 ### R-PZA4M: A launch that does not navigate
 
+This applies to New (including quick launch) and Clone when the launch identifies the session. If it can't,
+first-message recovery can reopen the launcher (R-1ZYR9).
+
 The session appears in the sidebar; the selected session and its remembered selection stay as they were, and focus,
 panels, menus and dialogs stay as the user left them. Any quick-launch naming dialog is skipped.
 
@@ -707,8 +720,9 @@ review
 
 ### R-KYPFG: The Started pill
 
-The pill says **Started “name”** whenever nothing navigates, including when a filter or Hosts hides the new row. It does
-not keep the launcher or its draft busy; New and shortcuts can start a fresh launch immediately.
+The pill says **Started “name”** when New (including quick launch) or Clone identifies the session without opening it,
+including when a filter or Hosts hides the new row. It does not keep the launcher or its draft busy; New and shortcuts
+can start a fresh launch immediately.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_that_does_not_open_reports_started,
 test:crates/gui/farhelm-gui/src/launcher/pending_tests.rs::started_in_hosts_leaves_the_source_remembered_and_offers_no_action

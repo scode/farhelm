@@ -1247,7 +1247,7 @@ pub(crate) fn too_many_files_text() -> String {
 
 /// A prompt or form answer can include text supplied by the agent. Check the same lines as the
 /// copy draws so a line break or tab used for layout doesn't count as a hidden character.
-fn needs_disclosure(text: &str) -> bool {
+pub(crate) fn needs_disclosure(text: &str) -> bool {
     layout_lines(text)
         .iter()
         .any(|line| farhelm_proto::text::needs_spelling_out(line))
@@ -3301,6 +3301,9 @@ impl DirectAgentView {
             self.fail("unexpected protocol data from the agent stream", cx);
             return;
         }
+        if self.live && matches!(output, DirectAgentOutput::Exited { .. }) {
+            self.waiting.borrow_mut().initial_at_exit(cx);
+        }
         // Allow the next turn to start in the same step before treating a
         // missing wait as an answer (R-ZE9PQ).
         let between_turns = matches!(
@@ -3578,12 +3581,16 @@ impl DirectAgentView {
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(mut parts) = self.catch_up.take() else {
+            let loss = crate::drafts::LastQueue::initial_loss(&ledger, &undelivered);
             if !last || !record.is_empty() || !self.transcript.remember(undelivered) {
                 return false;
             }
             self.outbox
                 .borrow_mut()
                 .listed(self.transcript.undelivered(), accepted);
+            self.waiting
+                .borrow_mut()
+                .observe_initial(&ledger, None, loss, cx);
             self.forget_returned(&mut self.waiting.borrow_mut());
             return true;
         };
@@ -3604,6 +3611,7 @@ impl DirectAgentView {
             self.catch_up = Some(parts);
             return true;
         }
+        let loss = crate::drafts::LastQueue::initial_loss(&ledger, &parts.undelivered);
         let mut ids = std::collections::HashSet::new();
         if parts
             .record
@@ -3614,6 +3622,9 @@ impl DirectAgentView {
             return false;
         }
         let Some(run) = self.run else { return false };
+        self.waiting
+            .borrow_mut()
+            .observe_initial(&ledger, Some(&parts.record), loss, cx);
         // An interrupted catch-up must not overwrite the last complete observation.
         self.remember_queue(self.transcript.held());
         let clearing = opening(self.unanswered.as_ref().map(|u| &u.change));

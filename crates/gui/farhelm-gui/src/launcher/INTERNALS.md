@@ -293,7 +293,7 @@ enforced_by: review
 
 ### R-2KSKJ: The initial prompt field
 
-Beyond R-EA1D2 (an initial prompt is sent once at creation and never stored), the prompt is its own draft field.
+The initial prompt has its own draft field, separate from the submitted copy (R-EA1D2, R-P62NG).
 
 enforced_by: test:view_tests.rs::prompt_and_conversation_rows_follow_the_agents_capabilities,
 test:request_tests.rs::a_prompt_the_agent_cannot_take_stays_out_of_the_body
