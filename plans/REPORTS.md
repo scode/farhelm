@@ -89,3 +89,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`session-action-wording`](reports/session-action-wording.report.md) landed 2026-12-27 in #7011: Explain notifications, prompt limits, approvals and session actions.
 - [`settings-terminal-guidance`](reports/settings-terminal-guidance.report.md) landed 2026-12-27 in #7019: Clarify custom agent and file settings, terminal stalls and tunnel limits.
 - [`enter-in-chat`](reports/enter-in-chat.report.md) landed 2026-12-27 in #7023: Keep Enter in chat from granting permission.
+- [`preserve-answer`](reports/preserve-answer.report.md) landed 2026-12-27 in #7026: Keep focus on the answer being typed.
