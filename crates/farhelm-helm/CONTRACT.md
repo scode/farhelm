@@ -90,7 +90,7 @@ reason = "24 rule summaries come to 3.9 KB, over the 2.5 KB summary cap for a mo
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "the list of signals in R-YFS7C, the embedding app's quit duty in R-TV26A and the tests covering the router's ownership and deadlines"
+reason = "18.5 KB including the Delete confirmations and their tests in R-YFS7C, the embedding app's quit duty in R-TV26A and the tests covering the router's ownership and deadlines"
 +++
 
 # The helm
@@ -324,12 +324,19 @@ enforced_by: test:crates/farhelm-helm/src/lib.rs::http_error_never_maps_a_superv
   supervisor's `UploadAborted` for that upload (R-69QAJ).
 - The reply-bound markers (`HostReplyBound`, `StopAndSuspendReplyBound`, `RemovalContinues`) come only from the helm's
   own reply deadline expiring, never from a supervisor's timeout or message body.
+- The two Delete-override markers come only from a supervisor's `DeleteNeedsUnconditional` or `DeleteNeedsForce` reply
+  to the user's ordinary Delete of one session, and only when that request was not already at that level. On any other
+  route those kinds carry no marker.
 
 None of them ever comes from anything a supervisor wrote in a message body.
 
 enforced_by: test:crates/farhelm-helm/src/lib.rs::http_error_never_maps_a_supervisor_unauthorized_to_401,
 test:crates/farhelm-helm/src/sessions_tests.rs::only_a_dispatched_restart_without_a_usable_reply_is_unconfirmed,
 test:crates/farhelm-proto/src/ui_channel.rs::each_marker_is_one_helm_header_and_value_with_its_own_wire_word,
+test:crates/farhelm-helm/src/lib.rs::bare_delete_override_kinds_are_unmarked_conflicts,
+test:crates/farhelm-helm/src/sessions_tests.rs::standalone_delete_only_offers_stronger_consent,
+test:crates/farhelm-helm/src/sessions_tests.rs::replace_and_stop_never_offer_a_delete_override,
+test:crates/farhelm-helm/src/sessions_tests.rs::environment_delete_points_to_hosts_instead_of_offering_force,
 test:crates/farhelm-helm/src/lib.rs::a_supervisor_conflict_never_carries_the_stale_create_header,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::lifecycle_routes_answer_504_when_the_host_never_answers,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::launcher_routes_answer_within_the_bound_when_the_host_never_answers,

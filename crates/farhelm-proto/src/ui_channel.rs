@@ -297,6 +297,10 @@ pub enum HelmMarker {
     /// Delete on which nothing was decided, because the environment's own
     /// Farhelm could not be asked.
     EnvironmentUnasked,
+    /// [`crate::http::DELETE_CONFIRM_UNCONDITIONAL_HEADER`] (R-R013M).
+    DeleteConfirmUnconditional,
+    /// [`crate::http::DELETE_CONFIRM_FORCE_HEADER`] (R-R013M).
+    DeleteConfirmForce,
     /// [`crate::http::RECIPE_CAPTURE_CONFIRMATION_HEADER`]: recipe Delete
     /// can continue if the user accepts forgetting an unanswered capture.
     RecipeCaptureConfirmation,
@@ -330,7 +334,7 @@ pub enum HelmMarker {
 impl HelmMarker {
     /// Every marker, in the order a [`Reply`] lists them: what the helm
     /// checks a response's headers against.
-    pub const ALL: [HelmMarker; 18] = [
+    pub const ALL: [HelmMarker; 20] = [
         HelmMarker::Precondition,
         HelmMarker::CreateUnaccepted,
         HelmMarker::YoloConfirmation,
@@ -339,6 +343,8 @@ impl HelmMarker {
         HelmMarker::RemovalContinues,
         HelmMarker::HostBusy,
         HelmMarker::EnvironmentUnasked,
+        HelmMarker::DeleteConfirmUnconditional,
+        HelmMarker::DeleteConfirmForce,
         HelmMarker::RecipeCaptureConfirmation,
         HelmMarker::RecipeInUse,
         HelmMarker::TensorlakeForget,
@@ -378,6 +384,14 @@ impl HelmMarker {
             HelmMarker::EnvironmentUnasked => {
                 (http::ENVIRONMENT_UNASKED_HEADER, http::ENVIRONMENT_UNASKED)
             }
+            HelmMarker::DeleteConfirmUnconditional => (
+                http::DELETE_CONFIRM_UNCONDITIONAL_HEADER,
+                http::DELETE_CONFIRMATION_REQUIRED,
+            ),
+            HelmMarker::DeleteConfirmForce => (
+                http::DELETE_CONFIRM_FORCE_HEADER,
+                http::DELETE_CONFIRMATION_REQUIRED,
+            ),
             HelmMarker::RecipeCaptureConfirmation => (
                 http::RECIPE_CAPTURE_CONFIRMATION_HEADER,
                 http::RECIPE_CAPTURE_CONFIRMATION_REQUIRED,
@@ -2138,6 +2152,18 @@ mod tests {
                 "x-farhelm-environment-unasked",
                 "nothing-decided",
                 "environment_unasked",
+            ),
+            (
+                HelmMarker::DeleteConfirmUnconditional,
+                "x-farhelm-delete-confirm-unconditional",
+                "confirmation-required",
+                "delete_confirm_unconditional",
+            ),
+            (
+                HelmMarker::DeleteConfirmForce,
+                "x-farhelm-delete-confirm-force",
+                "confirmation-required",
+                "delete_confirm_force",
             ),
             (
                 HelmMarker::RecipeCaptureConfirmation,

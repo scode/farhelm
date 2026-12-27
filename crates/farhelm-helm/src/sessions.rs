@@ -4462,20 +4462,21 @@ pub(crate) async fn within_host_read_bound_until<T>(
 /// one of the explicit confirmations below.
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct DeleteQuery {
+    // Keep presence distinct from false. A confirmed force-delete has its
+    // own query and must never silently discard another field of consent.
+    only_if_nothing_alive: Option<bool>,
+    only_if_agent_ended: Option<bool>,
+    refuse_if_tabs_open: Option<bool>,
+    /// Only the warning about a damaged record covers a surviving shell.
     #[serde(default)]
-    only_if_nothing_alive: bool,
-    #[serde(default)]
-    only_if_agent_ended: bool,
-    #[serde(default)]
-    refuse_if_tabs_open: bool,
+    force_damaged_records: bool,
     /// Required for a direct Error even on a connected environment's
     /// session Delete, where the warning covers every tab.
     failed_run: Option<farhelm_proto::FailedRun>,
     /// The caller showed the warned whole-environment confirmation (offered
     /// when the environment's own Farhelm cannot be asked). Omission must not
     /// let an ordinary session Delete destroy a machine.
-    #[serde(default)]
-    delete_sandbox: bool,
+    delete_sandbox: Option<bool>,
     /// The caller showed the environment Delete's confirmation, which states
     /// both outcomes (only this session, or this session and the whole
     /// environment if it is the last): ask the environment's own supervisor
@@ -4483,11 +4484,60 @@ pub(crate) struct DeleteQuery {
     /// confirmation send it; a plain DELETE of an environment session is
     /// still refused, so a client cannot reach a Delete it never warned
     /// about.
-    #[serde(default)]
-    delete_environment_session: bool,
+    delete_environment_session: Option<bool>,
 }
 
-/// Delete and Replace use the same consent. A displayed direct Error
+impl DeleteQuery {
+    /// Reject mixed consent before resolving the session or denying any
+    /// of its pending approvals. Replace shares only the ordinary guards.
+    fn guard(&self) -> anyhow::Result<farhelm_proto::DeleteGuard> {
+        if self.force_damaged_records
+            && (self.only_if_nothing_alive.is_some()
+                || self.only_if_agent_ended.is_some()
+                || self.refuse_if_tabs_open.is_some()
+                || self.failed_run.is_some()
+                || self.delete_sandbox.is_some()
+                || self.delete_environment_session.is_some())
+        {
+            return Err(invalid_request(
+                "Force-delete can't be combined with a running-state check or a sandbox or container delete.".into(),
+            ));
+        }
+        delete_guard(
+            self.only_if_nothing_alive.unwrap_or_default(),
+            self.only_if_agent_ended.unwrap_or_default(),
+            self.refuse_if_tabs_open.unwrap_or_default(),
+            self.failed_run,
+        )
+    }
+
+    /// Only the ordinary Delete handler may turn a supervisor refusal into
+    /// an offer. Even there, a peer cannot ask again for consent the request
+    /// already carries. The reason in the body is for display only (R-YFS7C).
+    fn confirmation(
+        &self,
+        guard: farhelm_proto::DeleteGuard,
+        error: &anyhow::Error,
+    ) -> Option<HelmMarker> {
+        if self.delete_environment_session == Some(true)
+            || self.force_damaged_records
+            || !crate::error_kind_is_a_supervisor_reply(error)
+        {
+            return None;
+        }
+        match crate::error_kind(error) {
+            ErrorKind::DeleteNeedsUnconditional
+                if guard != farhelm_proto::DeleteGuard::Unconditional =>
+            {
+                Some(HelmMarker::DeleteConfirmUnconditional)
+            }
+            ErrorKind::DeleteNeedsForce => Some(HelmMarker::DeleteConfirmForce),
+            _ => None,
+        }
+    }
+}
+
+/// Delete and Replace share the ordinary guards. A displayed direct Error
 /// authorizes stopping that run even if live. Reject a request also
 /// claiming the agent must have ended instead of dropping either check.
 fn delete_guard(
@@ -4520,6 +4570,8 @@ fn delete_guard(
 /// The client asks for confirmation under R-PAD9D. The supervisor checks
 /// the resulting precondition ([`DeleteQuery`]) at deletion so a stale
 /// listing cannot authorize more than the client asked to stop.
+/// Only this handler can offer stronger consent on a timely refusal.
+/// The markers distinguish the two warnings (R-HHW48).
 /// A bare success is an empty object. A Delete that left a checkout behind
 /// or could not confirm a container stop answers with `notice` and, when
 /// saved in the bell, `notice_id` for Dismiss (R-CJASV). An unknown `id` maps to 404.
@@ -4547,21 +4599,17 @@ pub(crate) async fn delete_session(
 ) -> axum::response::Response {
     // The router retains this action through the local cleanup after deletion:
     // a dropped reply must not leave the session's seen state or cached row.
+    let guard = match query.guard() {
+        Ok(guard) => guard,
+        Err(error) => return http_error(error),
+    };
     let key = match resolve_session_ref(&state, &id).await {
         Ok(key) => key,
         Err(error) => return http_error(error),
     };
-    let guard = match delete_guard(
-        query.only_if_nothing_alive,
-        query.only_if_agent_ended,
-        query.refuse_if_tabs_open,
-        query.failed_run,
-    ) {
-        Ok(guard) => guard,
-        Err(error) => return http_error(error),
-    };
-    if query.delete_environment_session {
-        if query.delete_sandbox {
+    let environment = query.delete_environment_session == Some(true);
+    if environment {
+        if query.delete_sandbox == Some(true) {
             return http_error(invalid_request(
                 "ask either for the environment Delete or for the whole-environment Delete, not both"
                     .into(),
@@ -4570,11 +4618,14 @@ pub(crate) async fn delete_session(
         // The environment warning covers the program and every tab.
         // Only the displayed failed run can qualify that consent. Refuse
         // ordinary liveness flags before denying a card or asking the host.
-        if query.only_if_nothing_alive || query.only_if_agent_ended || query.refuse_if_tabs_open {
+        if query.only_if_nothing_alive == Some(true)
+            || query.only_if_agent_ended == Some(true)
+            || query.refuse_if_tabs_open == Some(true)
+        {
             return http_error(sandbox::user_only_delete());
         }
     }
-    if query.delete_sandbox {
+    if query.delete_sandbox == Some(true) {
         return crate::hosts::bounded_removal(
             Arc::clone(&state),
             key.host,
@@ -4591,7 +4642,6 @@ pub(crate) async fn delete_session(
     // The host reply bound keeps a slow Delete from holding up the UI channel.
     // A timely environment reply still carries its count or "unasked" marker.
     // A retained environment can also leave its removed session's checkout on disk.
-    let environment = query.delete_environment_session;
     await_session_action(
         Arc::clone(&state),
         LateAction::Delete,
@@ -4601,7 +4651,15 @@ pub(crate) async fn delete_session(
             let result = if environment {
                 sandbox::delete_environment_session(&state, &key, query.failed_run).await
             } else {
-                do_delete_session(&state, &key, guard, None).await
+                do_delete_session(
+                    &state,
+                    &key,
+                    guard,
+                    DeleteCaller::User {
+                        force_damaged_records: query.force_damaged_records,
+                    },
+                )
+                .await
             };
             match result {
                 Ok(mut outcome) => {
@@ -4612,7 +4670,19 @@ pub(crate) async fn delete_session(
                     (axum::Json(outcome).into_response(), None, None)
                 }
                 Err(error) => {
-                    action_failure(key, Some(id), session_title, LateAction::Delete, error)
+                    let confirmation = query.confirmation(guard, &error);
+                    let mut failure =
+                        action_failure(key, Some(id), session_title, LateAction::Delete, error);
+                    // Only the response can carry a marker. If the reply
+                    // deadline won, the bell gets just the report.
+                    if let Some(marker) = confirmation {
+                        let (name, value) = marker.header();
+                        failure
+                            .0
+                            .headers_mut()
+                            .insert(name, HeaderValue::from_static(value));
+                    }
+                    failure
                 }
             }
         },
@@ -4840,6 +4910,13 @@ async fn retain_late_report(
     }
 }
 
+/// A user can confirm a force-delete. An agent can only use the guard
+/// shown on its approval card, on the connection that card described.
+pub(crate) enum DeleteCaller {
+    User { force_damaged_records: bool },
+    Agent(u64),
+}
+
 /// Delete through the same approval denial, teardown and local cleanup for
 /// client and agent requests. Only agent requests refuse a busy target fence:
 /// their own retained request fence makes waiting vulnerable to crossing deletes.
@@ -4849,7 +4926,7 @@ pub(crate) async fn do_delete_session(
     state: &AppState,
     key: &store::SessionKey,
     guard: farhelm_proto::DeleteGuard,
-    agent_connection: Option<u64>,
+    caller: DeleteCaller,
 ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
     // This helper also serves agents. Resource deletion has its own explicit
     // user consent above; Replace removes its source directly on the supervisor.
@@ -4859,7 +4936,7 @@ pub(crate) async fn do_delete_session(
     {
         return Err(sandbox::user_only_delete());
     }
-    delete_session_teardown(state, key, guard, agent_connection).await
+    delete_session_teardown(state, key, guard, caller).await
 }
 
 /// Session-only deletion inside a disposable environment, for an agent that
@@ -4876,9 +4953,9 @@ pub(crate) async fn delete_session_within_environment(
     state: &AppState,
     key: &store::SessionKey,
     guard: farhelm_proto::DeleteGuard,
-    agent_connection: Option<u64>,
+    agent_connection: u64,
 ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
-    delete_session_teardown(state, key, guard, agent_connection).await
+    delete_session_teardown(state, key, guard, DeleteCaller::Agent(agent_connection)).await
 }
 
 /// The teardown both deletion entry points share once they have decided the
@@ -4887,11 +4964,17 @@ async fn delete_session_teardown(
     state: &AppState,
     key: &store::SessionKey,
     guard: farhelm_proto::DeleteGuard,
-    agent_connection: Option<u64>,
+    caller: DeleteCaller,
 ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
     let _mutation = state.manager.activity().mutation(key.host);
     let id = key.session_id.as_str();
     let (claim, client) = route_session(state, key).await?;
+    let (agent_connection, force_damaged_records) = match caller {
+        DeleteCaller::User {
+            force_damaged_records,
+        } => (None, force_damaged_records),
+        DeleteCaller::Agent(connection) => (Some(connection), false),
+    };
     if agent_connection.is_some_and(|expected| expected != client.connection_id()) {
         return Err(anyhow::Error::new(SupervisorError::helm(
             ErrorKind::Conflict,
@@ -4908,7 +4991,13 @@ async fn delete_session_teardown(
     };
     let _deleting = state.approvals.deny_session(key, launch_waits);
     let outcome = client
-        .delete_session_fenced(id, guard, agent_connection.is_some(), false, false)
+        .delete_session_fenced(
+            id,
+            guard,
+            agent_connection.is_some(),
+            false,
+            force_damaged_records,
+        )
         .await?;
     // An archived checkout is new Trash content. Windows whose listing cannot
     // prove the session vanished (a filter, a truncated fleet) learn of it only
@@ -5902,8 +5991,9 @@ async fn replace_session_inner(
         advise_unanswered(
             error,
             format!(
-                "The original session {id} was not removed, but its replacement may have started. \
-                 Check the session list before replacing it again"
+                "The original session {}:{id} was not removed, but its replacement may have started. \
+                 Check the session list before replacing it again",
+                claim.entry_uuid
             ),
         )
     })?;
@@ -5982,6 +6072,9 @@ async fn finish_replacement(
     }: Original<'_>,
     created: farhelm_proto::SessionInfo,
 ) -> anyhow::Result<Replaced> {
+    // Both sessions belong to the captured entry. Recovery messages need
+    // the full references even if that entry has since disconnected.
+    let entry = &claim.entry_uuid;
     // As for the user's ordinary delete: requests the source has waiting for
     // the user, on their way to a card, or waiting for an environment launch,
     // would otherwise hold the delete behind their request fence. Held until
@@ -6009,7 +6102,7 @@ async fn finish_replacement(
             &store::SessionKey::new(claim.host, &created.id),
             before,
         ).await.with_context(|| ReplacementExists {
-            message: format!("created replacement session {} but could not copy the original's group, pin or mute; the original {id} was not removed", created.id),
+            message: format!("Created replacement session {entry}:{}. The original {entry}:{id} wasn't removed because Farhelm couldn't copy its group, pin or mute settings", created.id),
             original_unknown: false,
         })? {
             state.manager.events().bump();
@@ -6051,6 +6144,21 @@ async fn finish_replacement(
             None
         }
         Err(delete_error) => {
+            // Preserve the typed conflict for the 409. Only the ordinary
+            // Delete handler can offer another confirmation. Replace must
+            // say that the new session exists even for these two refusals.
+            if matches!(
+                crate::error_kind(&delete_error),
+                ErrorKind::DeleteNeedsForce | ErrorKind::DeleteNeedsUnconditional
+            ) {
+                return Err(delete_error.context(ReplacementExists {
+                    message: format!(
+                        "Created replacement session {entry}:{}. Both sessions still exist because Farhelm could not remove the original {entry}:{id}",
+                        created.id
+                    ),
+                    original_unknown: false,
+                }));
+            }
             // Two shapes of failure here, and they earn different words because
             // they answer a different question: did the delete happen?
             //
@@ -6078,15 +6186,12 @@ async fn finish_replacement(
                 );
             let message = if refusal_is_definite {
                 format!(
-                    "created replacement session {} but could not remove the original {id}: \
-                     {delete_error:#}; both sessions still exist",
+                    "Created replacement session {entry}:{}. Both sessions still exist because Farhelm couldn't remove the original {entry}:{id}: {delete_error:#}",
                     created.id
                 )
             } else {
                 format!(
-                    "created replacement session {} but whether the original {id} was removed is \
-                     unknown after {delete_error:#}; the replacement exists — check {id} before \
-                     deleting it or retrying",
+                    "Created replacement session {entry}:{}. Farhelm can't tell whether the original {entry}:{id} was removed ({delete_error:#}). Check it before deleting or retrying.",
                     created.id
                 )
             };

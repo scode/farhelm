@@ -3133,10 +3133,16 @@ async fn agent_delete(
         managed_checkout: Some(shown.working_copy.is_some()),
     };
     approved(state, origin, asking, target.host == origin.host, action).await?;
-    let connection = Some(client.connection_id());
+    let connection = client.connection_id();
     let outcome = match scope {
         AgentScope::Fleet => {
-            crate::sessions::do_delete_session(state, target, guard, connection).await
+            crate::sessions::do_delete_session(
+                state,
+                target,
+                guard,
+                crate::sessions::DeleteCaller::Agent(connection),
+            )
+            .await
         }
         AgentScope::Environment(_) => {
             crate::sessions::delete_session_within_environment(state, target, guard, connection)
@@ -22878,7 +22884,8 @@ mod tests {
         /// or tabs. One can seal the environment and the other destroys
         /// it outright. Any liveness flag alongside either confirmation must give
         /// a definite 409 before asking a supervisor, leaving the
-        /// environment intact and registered.
+        /// environment intact and registered. Force-delete belongs only to
+        /// ordinary Delete. Mixing it with either confirmation is a 400.
         #[farhelm_testtrace::test]
         async fn a_guarded_environment_delete_is_refused_before_anything_is_asked() {
             let (h, _, _, containers) = container_fleet().await;
@@ -22895,6 +22902,14 @@ mod tests {
             .await;
 
             for intent in [ENVIRONMENT_DELETE, "?delete_sandbox=true"] {
+                let query = format!("{intent}&force_damaged_records=true");
+                let (status, unasked, text) = delete(&h, owned, "last", &query).await;
+                assert_eq!(
+                    status,
+                    axum::http::StatusCode::BAD_REQUEST,
+                    "{query}: {text}"
+                );
+                assert!(!unasked);
                 for flag in [
                     "only_if_nothing_alive",
                     "only_if_agent_ended",

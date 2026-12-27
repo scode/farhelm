@@ -1667,7 +1667,9 @@ mod tests {
                     &state,
                     &key,
                     farhelm_proto::DeleteGuard::Unconditional,
-                    None,
+                    crate::sessions::DeleteCaller::User {
+                        force_damaged_records: false,
+                    },
                 )
                 .await
             });
@@ -1923,7 +1925,9 @@ mod tests {
                 &state,
                 &key,
                 farhelm_proto::DeleteGuard::Unconditional,
-                None,
+                crate::sessions::DeleteCaller::User {
+                    force_damaged_records: false,
+                },
             )
             .await
         });

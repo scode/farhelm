@@ -566,7 +566,8 @@ test:crates/farhelm-proto/src/lib.rs::tab_numbers_reserve_stored_numbers_before_
 The helm sends the guard from the displayed action (R-9BG71), including on the source Delete of a Replace. In the Delete
 query and Replace body, `only_if_agent_ended` requests `agent_ended` and `refuse_if_tabs_open` requests `no_tabs`. Both
 together, or `only_if_nothing_alive` alone or with other liveness flags, request `nothing_alive`. With no checks
-requested the helm sends `unconditional`.
+requested the helm sends `unconditional`. `force_damaged_records=true` in the ordinary Delete query is refused beside
+any liveness flag, `failed_run` or environment-Delete flag, and is sent with an `unconditional` guard.
 
 A direct Error carries the supervisor's opaque `failed_run` (32 lowercase hexadecimal digits). It also carries
 `agent_ended`, set when the supervisor knows that run's agent has ended; it defaults to false and is omitted from the
@@ -591,6 +592,8 @@ test:crates/farhelm-proto/src/lib.rs::a_direct_error_requires_positive_evidence_
 test:crates/farhelm-proto/src/lib.rs::an_ended_direct_error_takes_ended_agent_guards_and_still_matches_its_run,
 test:crates/farhelm-helm/src/sessions_tests.rs::delete_and_replace_reject_conflicting_agent_conditions,
 test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_forwards_its_precondition,
+test:crates/farhelm-helm/src/sessions_tests.rs::mixed_force_delete_leaves_approvals_alone_before_routing,
+test:crates/farhelm-helm/src/sessions_tests.rs::standalone_delete_only_offers_stronger_consent,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_forwards_its_source_delete_precondition,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_preserves_the_card_guard_and_checkout_notice,
 test:crates/farhelm-proto/src/io.rs::handshake_refuses_protocol_mismatch, review

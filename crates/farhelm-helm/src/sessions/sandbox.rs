@@ -236,8 +236,9 @@ pub(crate) const ENVIRONMENT_DELETE_REPLY_DEADLINE: std::time::Duration =
 /// (`hosts::finish_sealed_environment`); a `NotFound` from the supervisor
 /// means an earlier attempt deleted only this session and is forgotten as a
 /// success. Not connected, not sent, unanswered or past the deadline is
-/// [`EnvironmentUnasked`]. Any other refusal from the supervisor (its own
-/// "busy, nothing was deleted") is passed on as it is.
+/// [`EnvironmentUnasked`]. A refusal that would offer a stronger Delete
+/// on a standalone host points to removing the environment from Hosts
+/// instead. Other supervisor refusals pass through unchanged.
 ///
 /// Unbounded itself: the route runs it on a task of its own under the host
 /// reply bound, so it finishes, seal and destruction included, whether or not
@@ -321,6 +322,18 @@ pub(super) async fn delete_environment_session(
         Ok(Err(error)) => {
             if !crate::error_kind_is_a_supervisor_reply(&error) {
                 return Err(anyhow::Error::new(EnvironmentUnasked::after(&error)));
+            }
+            // Only this route knows the environment belongs to the session.
+            // The same supervisor kinds on an ordinary Delete can earn a
+            // confirmation. Here only removing the whole environment helps.
+            if matches!(
+                crate::error_kind(&error),
+                ErrorKind::DeleteNeedsForce | ErrorKind::DeleteNeedsUnconditional
+            ) {
+                return Err(error.context(
+                    "To remove this session, delete the whole sandbox or container from Hosts. \
+                     Farhelm couldn't delete just this session",
+                ));
             }
             if crate::error_kind(&error) == ErrorKind::NotFound {
                 // An unsealed supervisor without the session: an earlier

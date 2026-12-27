@@ -13,7 +13,7 @@ reason = "R-1Z8ZE keeps the host tunnel save precondition and bundle defaults vi
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "the session query's own order (R-RQCY2) took the file 0.6 KB past 15.0 KB; the file covers the channel and the REST bodies, and splitting them needs a submodule, left for spec maintenance"
+reason = "16.2 KB including the session query's own order (R-RQCY2) and Delete confirmations (R-R013M). The file covers the channel and the REST bodies, and splitting them needs a submodule, left for spec maintenance"
 
 [[owns]]
 path = "crates/farhelm-proto/src/announcements.rs"
@@ -133,6 +133,9 @@ See `crates/farhelm-proto/src/ui_channel.rs` and its `path` module for the chann
 
 **Other shared shapes**
 
+- R-R013M: Two helm-only response headers (R-K9Q1A), `x-farhelm-delete-confirm-unconditional` and
+  `x-farhelm-delete-confirm-force`, each its own `HelmMarker`, mark a refused single-session Delete that the user can
+  override.
 - R-RTG00: Grouped Stop and suspend sends one unordered command per host. Strict shared bodies carry each session's full
   ID and Stop guards, then each Stop result and one Suspend outcome for the host.
 - R-2VD3M: Only an initial shell-tab attach refused as Unavailable earns `tab_unavailable: true` (code `other`) on the
@@ -221,6 +224,14 @@ correct GUI never meets this, because its builder cannot produce such a path.
 enforced_by: test:crates/farhelm-proto/src/ui_channel/path.rs::non_canonical_paths_are_refused_and_canonical_ones_pass,
 test:crates/farhelm-proto/src/ui_channel/path.rs::paths_serialize_as_strings_and_decode_only_when_canonical,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::a_command_whose_path_is_not_canonical_ends_the_channel_unrouted
+
+### R-R013M: Delete confirmations
+
+Each has the value `confirmation-required`. When the helm sends them is the helm's sessions contract (R-HHW48).
+
+enforced_by:
+test:crates/farhelm-proto/src/ui_channel.rs::each_marker_is_one_helm_header_and_value_with_its_own_wire_word,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::each_helm_marker_header_reaches_the_reply_and_nothing_else_does
 
 ### R-RTG00: Grouped Stop and suspend on the UI channel
 
