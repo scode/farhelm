@@ -29,8 +29,11 @@
 //! (`crate::direct_agent::runtime::DirectEventBatch`). The sender writes a
 //! whole batch before it looks at anything else, so a refusal (see
 //! "Input") never lands inside one step's events: a prompt's `UserPrompt`
-//! stays directly followed by its `TurnStarted` (R-6A50T). Each event is
-//! still its own data frame; batches exist only inside the supervisor.
+//! stays directly followed by its `TurnStarted` when both arrive in
+//! that order (R-6A50T). A driver can also report acceptance later,
+//! after the turn started. The sender flushes earlier queue updates
+//! before a private refusal of that prompt. Each event is still its
+//! own data frame. Batches exist only inside the supervisor.
 //!
 //! # Ends
 //!
@@ -93,7 +96,7 @@ const REFUSAL_BACKLOG: usize = 16;
 /// One refused input, on its way from [`DirectInput`] to the
 /// [`DirectSender`] of the same attachment.
 #[derive(Debug)]
-pub(crate) struct Refusal {
+struct Refusal {
     /// Why the runtime refused it, for the user.
     reason: String,
     of: Refused,
@@ -190,7 +193,7 @@ pub(crate) struct DirectSender {
     /// steps.
     pub(crate) events: broadcast::Receiver<DirectEventBatch>,
     /// Refusals of this viewer's own input ([`DirectInput`]).
-    pub(crate) refusals: mpsc::Receiver<Refusal>,
+    pub(crate) refusals: mpsc::Receiver<DirectAgentOutput>,
     /// The attachment's pause (`ActiveAttach::pause`).
     pub(crate) pause_rx: watch::Receiver<Option<tokio::time::Instant>>,
     pub(crate) stall_timeout: Duration,
@@ -245,34 +248,45 @@ impl DirectSender {
             return end;
         }
         loop {
-            let next = tokio::select! {
-                event = self.events.recv() => Next::Event(event),
-                Some(refusal) = self.refusals.recv() => Next::Refusal(refusal),
-            };
-            let sent = match next {
-                // The whole batch goes out before the loop polls the
-                // refusals again (module docs, "Attach"). A shutdown still
-                // interrupts it mid-batch: `run` races this whole future
-                // against it, and each send parks or waits on the channel
-                // at an await that the race cancels.
-                Next::Event(Ok(batch)) => self.send_batch(&batch).await,
-                Next::Event(Err(broadcast::error::RecvError::Lagged(missed))) => {
-                    return ForwarderEnd::StreamFailed(format!(
-                        "this viewer fell {missed} updates behind the agent; attach again"
-                    ));
+            let sent = tokio::select! {
+                event = self.events.recv() => self.send_step(event).await,
+                Some(refusal) = self.refusals.recv() => {
+                    // A private refusal can follow a public queue
+                    // update about the same prompt. Flush the steps
+                    // already published so the app sees them in order.
+                    // Sampling once bounds the wait even under a
+                    // continuous stream of new output.
+                    for _ in 0..self.events.len() {
+                        let event = self.events.recv().await;
+                        if let Err(end) = self.send_step(event).await {
+                            return end;
+                        }
+                    }
+                    self.send(&refusal).await
                 }
-                Next::Event(Err(broadcast::error::RecvError::Closed)) => {
-                    return ForwarderEnd::StreamFailed(
-                        "Farhelm reconnected to the agent process, replaced the transcript \
-                         or closed the session's connection. Attach again."
-                            .to_string(),
-                    );
-                }
-                Next::Refusal(refusal) => self.send(&refusal.into_output()).await,
             };
             if let Err(end) = sent {
                 return end;
             }
+        }
+    }
+
+    /// Only a whole step can precede a refusal. A gap or a replaced
+    /// stream requires another snapshot to settle outstanding sends.
+    async fn send_step(
+        &mut self,
+        event: Result<DirectEventBatch, broadcast::error::RecvError>,
+    ) -> Result<(), ForwarderEnd> {
+        match event {
+            Ok(batch) => self.send_batch(&batch).await,
+            Err(broadcast::error::RecvError::Lagged(missed)) => Err(ForwarderEnd::StreamFailed(
+                format!("this viewer fell {missed} updates behind the agent; attach again"),
+            )),
+            Err(broadcast::error::RecvError::Closed) => Err(ForwarderEnd::StreamFailed(
+                "Farhelm reconnected to the agent process, replaced the transcript \
+                 or closed the session's connection. Attach again."
+                    .to_string(),
+            )),
         }
     }
 
@@ -320,13 +334,6 @@ impl DirectSender {
     }
 }
 
-/// What woke the sender's loop: a batch of the runtime's events, or a
-/// refusal of this viewer's own input.
-enum Next {
-    Event(Result<DirectEventBatch, broadcast::error::RecvError>),
-    Refusal(Refusal),
-}
-
 // ---- Input -----------------------------------------------------------------------
 
 /// A direct-agent attachment's input side (module docs, "Input"): the
@@ -337,7 +344,10 @@ pub(crate) struct DirectInput {
     /// The core this attachment's snapshot came from. Every input carries
     /// it, so the runtime can refuse one made before it rebuilt its state.
     core: CoreInstall,
-    refusals: mpsc::Sender<Refusal>,
+    // The runtime keeps a weak sender for a prompt the agent may
+    // refuse later. Dropping this input ends the return path, even
+    // if the output task is still winding down.
+    refusals: mpsc::Sender<DirectAgentOutput>,
 }
 
 impl DirectInput {
@@ -347,7 +357,7 @@ impl DirectInput {
     pub(crate) fn new(
         handle: DirectAgentHandle,
         core: CoreInstall,
-    ) -> (DirectInput, mpsc::Receiver<Refusal>) {
+    ) -> (DirectInput, mpsc::Receiver<DirectAgentOutput>) {
         let (refusals, receiver) = mpsc::channel(REFUSAL_BACKLOG);
         (
             DirectInput {
@@ -378,12 +388,15 @@ impl DirectInput {
         // Taken before the runtime consumes the input: a refusal has only
         // the reason to give.
         let of = Refused::naming(&input);
-        if let Err(reason) = self.handle.viewer_input(self.core, input) {
+        if let Err(reason) =
+            self.handle
+                .viewer_input_with_refusals(self.core, input, self.refusals.downgrade())
+        {
             // A closed receiver is already detaching. On overflow use
             // the same teardown as malformed input, including Other so
             // the app can reattach without waiting for the user.
             if let Err(mpsc::error::TrySendError::Full(_)) =
-                self.refusals.try_send(Refusal { reason, of })
+                self.refusals.try_send(Refusal { reason, of }.into_output())
             {
                 return Err("too many rejected requests are waiting to be shown".to_string());
             }
@@ -409,7 +422,7 @@ pub(crate) async fn route_input(
     // winner's permission request in the gap between them. Owning the
     // attachment is not enough on its own: the runtime may have rebuilt its
     // state since the attachment was made, which it checks under its own
-    // lock (`DirectAgentHandle::viewer_input`).
+    // lock (`DirectAgentHandle::viewer_input_with_refusals`).
     let mut attachments = sup.attachments.lock().await;
     let sent = match attachments.get(&route.key) {
         Some(a) if a.channel == channel && a.notify.same_channel(tx) => match &a.input {
@@ -545,10 +558,13 @@ mod tests {
         fn refuse(&self, reason: &str) {
             self.input
                 .refusals
-                .try_send(Refusal {
-                    reason: reason.to_string(),
-                    of: Refused::Other,
-                })
+                .try_send(
+                    Refusal {
+                        reason: reason.to_string(),
+                        of: Refused::Other,
+                    }
+                    .into_output(),
+                )
                 .expect("room for a refusal");
         }
 
@@ -687,7 +703,7 @@ mod tests {
     ///   there by backpressure, is written only after the whole batch;
     /// - a refusal and a batch that are both waiting when the sender looks
     ///   again (both queued while it was held inside an earlier batch) are
-    ///   written in either order, but the refusal never inside the batch;
+    ///   written batch first, so a queue listing cannot revive a refusal;
     /// - each event is still its own data frame, in the step's order.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_refusal_never_splits_a_step_on_the_viewer_stream() {
@@ -707,11 +723,11 @@ mod tests {
                 );
 
                 harness.publish_and_hold(&filler).await;
-                harness.refuse("alongside");
                 harness
                     .batches
                     .send(DirectEventBatch::from(shape.as_slice()))
                     .expect("the sender is subscribed");
+                harness.refuse("alongside");
                 assert_eq!(
                     harness.read_events(filler.len()).await,
                     filler,
@@ -728,10 +744,7 @@ mod tests {
                     batch, shape,
                     "trial {trial}: the batch arrives in order: {events:?}"
                 );
-                assert!(
-                    refusal == 0 || refusal == shape.len(),
-                    "trial {trial}: a refusal sent with a batch lands outside it: {events:?}"
-                );
+                assert_eq!(refusal, shape.len(), "trial {trial}: {events:?}");
             }
         }
     }
@@ -762,6 +775,8 @@ mod tests {
             send(
                 &harness,
                 DirectAgentInput::SendPrompt {
+                    intent: Default::default(),
+                    steer_turn: None,
                     text: "the same words".to_string(),
                     attachments: Vec::new(),
                     recordings: Vec::new(),
@@ -816,6 +831,8 @@ mod tests {
         for input in [
             crate::direct_agent::take_back("first"),
             DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "go on".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),

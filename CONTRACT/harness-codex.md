@@ -1,6 +1,6 @@
 +++
 kind = "harness"
-scope = "Codex: flags, per-session profile, report pinning and ancestor correction, /clear confirmation, no shared background server, trust switch"
+scope = "Codex: flags, per-session profile, report pinning and ancestor correction, /clear confirmation, no shared background server, trust switch, direct-agent permissions, steering and next-turn settings"
 +++
 
 # Codex
@@ -117,6 +117,9 @@ Only the terminal agent uses the profile, home probe, screen recognition and hoo
   before sending input and on root settings updates. On uncertainty or mismatch fail visibly and withhold prompts and
   grants. During a run also request interruption of any active turn and warn about containment. Latch YOLO on a switch
   to unrestricted access (R-X3YRS).
+- R-H7VBZ: In Codex (Farhelm), Enter steers the running turn. Queue or Ctrl+Enter waits for a new turn. Never redirect a
+  steer to another turn. Show pending model and effort separately and keep only confirmed choices across Restart. Native
+  media requires a completed upload in this session and confirmed model support.
 
 ## Rules
 
@@ -173,6 +176,39 @@ test:crates/farhelm-supervisor/src/direct_agent/codex/policy.rs::guarded_checks_
 test:crates/farhelm-supervisor/src/direct_agent/codex/policy.rs::effective_settings_must_still_match_the_launch,
 test:crates/farhelm-supervisor/src/direct_agent/codex/tests.rs::widening_interrupts_only_the_running_root_and_latches_the_warning,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::widening_permissions_loses_the_session_and_interrupts_the_active_turn,
+review
+
+### R-H7VBZ: Steering and the next Codex (Farhelm) turn
+
+Enter on a message starts a turn when idle. During a turn it addresses the turn shown. Show both shortcuts beside the
+editor and make them available to screen readers even when the settings or queued count fill the prompt strip. Offer
+Queue only while a turn runs. Keep the command menu and permission answers' uses of Enter (R-QHC43, R-N40W8).
+
+Send steers in order, waiting for the preceding submission's answer. Use the host's one queue (R-ATSYP). A steer joins
+the same turn, whose elapsed time continues. Give it back if its turn ends before dispatch, is stopping or can't take
+it. After dispatch it can't be retracted. A confirmed refusal gives it back even then. Show the message in the turn once
+Codex accepts it. A stop naming that message interrupts only the turn it joined. A turn Codex starts on its own also has
+a clock and can be stopped. It consumes no queued message. If it ends while Codex is still identifying the turn you
+started, keep the clock and controls on your turn without showing a separate turn for that intervening work. At 1,024
+messages in a turn, including those waiting to join it, refuse further steers and suggest Queue instead.
+
+Offer the models Codex lists for this provider and the efforts available for the selected model. A change with `/model`
+or `/effort` waits for the next message that starts a turn. Neither steering nor taking back a queued message uses it. A
+rejected start or a successful `/clear` discards the unconfirmed selection. A later choice survives an earlier start's
+rejection. Warn if Codex doesn't confirm the requested settings. Only an accepted start and matching conversation
+settings establish a new pair for plain Restart. A model switch by Codex for one turn affects only that turn.
+
+Check that each attachment is a completed upload to this session before giving its path to Codex. Send images as native
+input only to a model known to support them. Other files can be named by path. Without confirmed audio support refuse a
+WAV with its whole message, even if the model changed while the message waited. Keep a recording that finishes uploading
+after the intended turn ends for manual submission (R-P8XKC).
+
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::queue_is_a_busy_turn_action,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_saved_steer_can_come_back_beside_a_newer_draft,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_recording_cannot_steer_a_turn_that_has_ended,
+test:crates/farhelm-supervisor/src/direct_agent/codex/input.rs::unsupported_recording_never_sends_the_preamble_alone,
+test:crates/farhelm-supervisor/src/direct_agent/codex/settings.rs::either_order_needs_both_reports,
+test:crates/farhelm-supervisor/src/direct_agent/codex/settings.rs::steer_uses_this_turns_model_even_with_a_choice_waiting,
 review
 
 ### R-RA9ED: No shared background server

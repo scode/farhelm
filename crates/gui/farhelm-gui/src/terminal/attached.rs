@@ -2835,6 +2835,7 @@ impl Render for AttachedTerminal {
             (None, Some(kept)) => Some(crate::voice::overlay::kept_bar(
                 kept,
                 self.voice_accepts_kept(cx),
+                Ok(()),
                 &crate::voice::overlay::Placement::Terminal,
                 cx,
             )),

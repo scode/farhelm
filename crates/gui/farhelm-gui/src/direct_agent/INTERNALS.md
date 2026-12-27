@@ -18,7 +18,7 @@ links are found and followed.
   press is a no-op). Ctrl+C clears draft text first and otherwise stops the turn, except while a form waits. A stop
   names its target at once, even before the turn's start (detail). After a reconnect use those targets only for the note
   (R-A70GF). See detail for matching reused numbers, requests and pending changes. Match a prompt to the open turn by
-  the newest sent entry in the complete record, even if the row was cut.
+  membership in the complete record for steerable turns, otherwise by the newest sent entry, even if the row was cut.
 
 **The transcript**
 
@@ -73,7 +73,8 @@ links are found and followed.
   while busy. Only fully visible, presented options can answer. A reply table's controls come before the transcript in
   forward Tab order and hand focus back to it when they disappear, and a table's stop splits its axes (R-2ZY9Q). An open
   form (R-YC4WY) is one more named stop that scrolls, with its steps, text field and buttons as ordinary stops. Page Up,
-  Page Down, Home and End scroll the upload strip from Copy and Dismiss (R-4QMTF).
+  Page Down, Home and End scroll the upload strip from Copy and Dismiss (R-4QMTF). Queue adds one stop after the editor
+  and answers during a steerable turn.
 
 **The slash-command menu**
 
@@ -83,7 +84,8 @@ links are found and followed.
   agent commands. Keep origin marks, headers, pills and accessible prefixes. Highlight the pick, nothing if absent. With
   no pick, prefer exact match, current choice or first row. One check covers Enter, Tab and clicks (visibility, 400 ms
   and early keys in detail). Refuse withdrawn rows. The menu delays forms (R-YC4WY). Escape cancels dictation first.
-  Built-ins never queue. Clicks and `/clear` require the conversation shown uncovered. `/clear` keeps chips.
+  Built-ins never queue. Show pending model and effort separately from active settings. Clicks and `/clear` require the
+  conversation shown uncovered. `/clear` keeps chips.
 
 **Keys, attachments, drafts and copy**
 
@@ -192,8 +194,9 @@ send.
 Across a reconnect, what a stop or a take-back named is used only to decide whether to leave a note (R-A70GF), never to
 send anything. Since numbers can start again, a turn is then matched by its number and its start time, a permission
 request by its whole content except the time, and a pending change by its kind under the same or a higher ID (R-ZE9PQ).
-A prompt's turn is open if a turn is open and the prompt is the newest sent prompt in acceptance order. Use the complete
-record, since the snapshot may have dropped the transcript row.
+An accepted steer joins the open turn without another start. On reconnect match a sent prompt to a steerable turn by its
+recorded turn number. Other agents use the newest sent prompt in acceptance order. Use the complete record, since the
+snapshot may have dropped the transcript row. Ctrl+C leaves explicit Queue submissions alone.
 
 A turn can be running before the viewer hears of its start. A prompt on its way to the agent, the user's own or one the
 supervisor echoed even during startup, is therefore stopped by the prompt's ID at once. Input on one attachment stays in
@@ -212,6 +215,7 @@ draft's text and sends or arms no stop. A stop would withdraw the question, whic
 draft. Escape gets there one visible step at a time. The Stop turn button beside the form's line stops the turn at once.
 
 enforced_by: test:tests/stopping.rs::escape_reaches_idle_with_nothing_typed,
+test:tests/action_notes.rs::a_stop_follows_a_steer_past_a_later_send,
 test:tests.rs::tab_to_answers_enables_shortcuts_and_escape_returns_to_chat,
 test:tests/action_notes.rs::stops_follow_the_target_across_both_kinds_of_break,
 test:tests/action_notes.rs::a_take_back_reports_delivery_without_stopping_again,
@@ -688,8 +692,9 @@ indicator's controls while it shows, and the upload strip's buttons and stop whi
 row (R-Y35VV, R-51AQN). With the menu closed and no composition in progress, plain Tab from the editor visibly focuses
 the first answer on an uncovered permission bar, even on macOS and during the answer guard. This is local to the chat.
 Further presses walk the answers, then continue past the editor so Tab cannot trap the user in the bar. With no answers,
-or after the last one, go to the named scroll stop for the escaped copy of the draft (R-67S0N) when shown, otherwise to
-whatever the window draws next.
+or after the last one, go to Queue when shown, then to the named scroll stop for the escaped copy of the draft (R-67S0N)
+when shown, otherwise to whatever the window draws next. Return focus to the editor on Queue or when a focused Queue
+disappears at turn end.
 
 On a closed surface the read-only draft is a named stop whenever it is drawn, short text included. It comes after the
 attachment chips and before Copy draft. An inert surface draws neither.
@@ -710,7 +715,7 @@ uses itself (R-4QMTF). It never takes more than 84 percent of what the prompt st
 and what is wrong stay below the part that scrolls. The transcript is still reached with Shift+Tab.
 
 enforced_by: test:tests/draft_kind.rs::an_ended_draft_scrolls_and_copies_the_original_text,
-test:tests.rs::a_closed_surfaces_chips_are_hidden_while_it_is_inert,
+test:tests.rs::queue_is_a_busy_turn_action, test:tests.rs::a_closed_surfaces_chips_are_hidden_while_it_is_inert,
 test:tests/questions.rs::the_buttons_stay_in_view_whatever_the_form_holds,
 test:tests/questions.rs::a_text_box_that_takes_focus_is_in_view,
 test:tests/questions.rs::a_held_space_leaves_the_options_where_they_are,
@@ -787,6 +792,10 @@ Enter, Tab and clicks share one check (R-G9KB0, R-TS3VJ, R-YT23K).
 - If the agent no longer offers the command or choice, say so. Keep draft, pick and chips. A click picks before refusal.
   A default isn't a pick. Never substitute or send the fragment.
 
+Queue follows the same draft and pick checks but accepts only messages. Show pending model and effort as next-turn
+choices, leaving the current marks on confirmed settings. A pending choice counts as displayed for a setting change
+across a reconnect.
+
 Built-ins never queue. Require a live connection and ready agent. Otherwise explain and keep the draft. Turns allow
 setting changes. Clicks and Farhelm's `/clear` require this connection's conversation shown without reconnect card or
 inert veil. Apply R-QHC43. For `/clear`, ignore messages Escape targeted unless shown queued. On host refusal return
@@ -798,6 +807,7 @@ Forms arriving over the menu wait on the activity line (R-YC4WY). Typing `/` put
 one waits refuse `/clear` and list choices, which the host refuses.
 
 enforced_by: test:tests.rs::a_clear_with_something_in_the_way_keeps_the_draft,
+test:tests.rs::a_saved_steer_can_come_back_beside_a_newer_draft,
 test:tests/slash_menu.rs::the_open_menu_keeps_its_choices_and_current_mark,
 test:tests/slash_menu.rs::late_commands_fill_the_section_once,
 test:tests/slash_menu.rs::the_whole_command_wins_over_a_longer_name,

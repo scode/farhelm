@@ -1719,6 +1719,13 @@ impl Transcript {
 
     /// A stop between drawing a live echo and drawing TurnStarted still needs the prompt ID (R-6A50T).
     pub(super) fn starting(&self) -> Option<&str> {
+        // A steering agent echoes inside its turn. Waiting for a second start would
+        // leave the prompt id as a stop target after that turn finished.
+        if self.turn().is_some()
+            && self.meta().mid_turn_behavior == farhelm_proto::direct_agent::MidTurnBehavior::Steer
+        {
+            return None;
+        }
         let Item::Prompt {
             live: true,
             prompt_id,

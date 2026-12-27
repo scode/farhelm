@@ -216,6 +216,7 @@ fn meta() -> SessionMeta {
                 name: "Model".into(),
                 category: ConfigCategory::Model,
                 current: "gemini-4-neon".into(),
+                pending: None,
                 choices: vec![ConfigChoice {
                     id: "gemini-4-neon".into(),
                     name: "Gemini 4 Neon".into(),
@@ -226,6 +227,7 @@ fn meta() -> SessionMeta {
                 name: "Effort".into(),
                 category: ConfigCategory::Effort,
                 current: "high".into(),
+                pending: None,
                 choices: vec![ConfigChoice {
                     id: "high".into(),
                     name: "High".into(),
@@ -236,7 +238,8 @@ fn meta() -> SessionMeta {
             name: "compact".into(),
             description: None,
         }],
-        mid_turn_prompts: true,
+        mid_turn_behavior: MidTurnBehavior::Split,
+        audio_supported: false,
         context: ContextUsage::new(42, 100),
     }
 }
@@ -350,6 +353,7 @@ fn live_only_events() -> Vec<DirectAgentOutput> {
             record: vec![PromptEntry {
                 prompt_id: "prompt-2".into(),
                 state: PromptState::Waiting,
+                turn: None,
                 read: false,
                 saved: false,
             }],
@@ -506,6 +510,8 @@ fn every_input_variant_round_trips() {
 fn every_input() -> Vec<DirectAgentInput> {
     let all = vec![
         DirectAgentInput::SendPrompt {
+            intent: PromptIntent::Default,
+            steer_turn: None,
             text: "hello".into(),
             attachments: vec!["/tmp/upload/a.txt".into()],
             recordings: vec![],
@@ -646,6 +652,8 @@ fn every_output_variant_is_covered() {
 #[test]
 fn json_shape_is_pinned() {
     let prompt = DirectAgentInput::SendPrompt {
+        intent: PromptIntent::Default,
+        steer_turn: None,
         text: "hi".into(),
         attachments: vec![],
         recordings: vec![],
@@ -987,30 +995,113 @@ fn ask_content_excludes_only_the_observation() {
     assert!(!original.same_ask_content(&changed));
 }
 
-/// Why: whether an agent takes a prompt mid-turn joined the session metadata after its protocol version shipped, as an
-/// additive field (R-GHG95). That holds only while a false flag stays off the wire, so the metadata every older build
-/// sends and expects is byte for byte what it was, and while metadata without the flag decodes as false, which is the
-/// queueing every older peer does.
-///
-/// Specified: metadata with the flag set encodes it as `mid_turn_prompts: true`; with it clear, the field is absent;
-/// metadata without the field decodes with it clear.
+/// A split ends a turn and a steer keeps it open. The viewer must be able to tell
+/// them apart before sending, and assume neither with no policy or audio evidence.
 #[test]
-fn the_mid_turn_flag_is_pinned_and_absent_when_clear() {
-    let set = DirectAgentOutput::SessionMetaUpdated(SessionMeta {
-        mid_turn_prompts: true,
-        ..SessionMeta::default()
-    });
+fn mid_turn_policy_and_audio_are_explicit() {
+    for (mid_turn_behavior, audio_supported, wire) in [
+        (
+            MidTurnBehavior::Wait,
+            false,
+            r#"{"t":"session_meta_updated"}"#,
+        ),
+        (
+            MidTurnBehavior::Split,
+            false,
+            r#"{"t":"session_meta_updated","mid_turn_behavior":"split"}"#,
+        ),
+        (
+            MidTurnBehavior::Steer,
+            true,
+            r#"{"t":"session_meta_updated","mid_turn_behavior":"steer","audio_supported":true}"#,
+        ),
+    ] {
+        let message = DirectAgentOutput::SessionMetaUpdated(SessionMeta {
+            mid_turn_behavior,
+            audio_supported,
+            ..SessionMeta::default()
+        });
+        assert_eq!(message.encode().unwrap(), wire.as_bytes());
+        assert_eq!(DirectAgentOutput::decode(wire.as_bytes()).unwrap(), message);
+    }
+}
+
+/// A next-turn choice must survive reattachment independently of the active choice.
+/// Either metadata path could otherwise hand the viewer an invalid ID.
+#[test]
+fn pending_choices_have_the_same_bounds_as_current_choices() {
+    for (message, path) in [
+        (snapshot(), "/meta/config_options/0"),
+        (
+            DirectAgentOutput::SessionMetaUpdated(meta()),
+            "/config_options/0",
+        ),
+    ] {
+        let mut wire = serde_json::to_value(message).unwrap();
+        let too_long = "m".repeat(DIRECT_AGENT_MAX_ID_BYTES + 1);
+        for pending in ["next", "", "line\nbreak", &too_long] {
+            wire.pointer_mut(path).unwrap()["pending"] = pending.into();
+            let decoded = DirectAgentOutput::decode(&serde_json::to_vec(&wire).unwrap());
+            if pending == "next" {
+                assert_eq!(serde_json::to_value(decoded.unwrap()).unwrap(), wire);
+            } else {
+                assert!(decoded.is_err(), "{path} accepted {pending:?}");
+            }
+        }
+    }
+}
+
+/// A queued message can outlive a turn. A steer is valid only for the named turn,
+/// so accepting both instructions would force the receiver to guess which to honor.
+#[test]
+fn queue_and_steer_are_mutually_exclusive() {
+    for (intent, steer_turn, wire) in [
+        (
+            PromptIntent::Default,
+            Some(7),
+            r#"{"t":"send_prompt","text":"hi","prompt_id":"p","steer_turn":7}"#,
+        ),
+        (
+            PromptIntent::Queue,
+            None,
+            r#"{"t":"send_prompt","text":"hi","prompt_id":"p","intent":"queue"}"#,
+        ),
+    ] {
+        let input = DirectAgentInput::SendPrompt {
+            text: "hi".into(),
+            prompt_id: "p".into(),
+            recordings: vec![],
+            attachments: vec![],
+            intent,
+            steer_turn,
+        };
+        assert_eq!(input.encode().unwrap(), wire.as_bytes());
+        assert_eq!(DirectAgentInput::decode(wire.as_bytes()).unwrap(), input);
+    }
+    let both =
+        br#"{"t":"send_prompt","text":"hi","prompt_id":"p","intent":"queue","steer_turn":7}"#;
+    assert!(DirectAgentInput::decode(both).is_err());
+}
+
+/// A reconnect may have missed the refusal or lost a steer's row to trimming. The
+/// prompt record still distinguishes a steer to return from one in the running turn.
+#[test]
+fn the_record_names_an_accepted_steers_turn_and_keeps_refusals() {
+    let wire = br#"{"t":"prompts","ledger":"run","accepted":2,"record":[
+        {"prompt_id":"p","state":"sent","turn":4,"read":true,"saved":true},
+        {"prompt_id":"q","state":"refused","read":false,"saved":true}
+    ],"undelivered":[],"last":true}"#;
+    let event = DirectAgentOutput::decode(wire).unwrap();
+    let DirectAgentOutput::Prompts { record, .. } = &event else {
+        unreachable!()
+    };
+    assert_eq!(record[0].turn, Some(4));
+    assert_eq!(record[1].state, PromptState::Refused);
+    assert_eq!(record[1].turn, None);
     assert_eq!(
-        String::from_utf8(set.encode().unwrap()).unwrap(),
-        r#"{"t":"session_meta_updated","mid_turn_prompts":true}"#
+        DirectAgentOutput::decode(&event.encode().unwrap()).unwrap(),
+        event
     );
-    let clear = DirectAgentOutput::SessionMetaUpdated(SessionMeta::default());
-    assert_eq!(
-        String::from_utf8(clear.encode().unwrap()).unwrap(),
-        r#"{"t":"session_meta_updated"}"#
-    );
-    let older: SessionMeta = serde_json::from_str(r#"{"current_mode":"auto"}"#).unwrap();
-    assert!(!older.mid_turn_prompts);
 }
 
 /// Builds sharing a protocol version may disagree about whether context exists. A viewer that predates
@@ -1222,6 +1313,7 @@ fn prompt_catch_up_fits_whole_entries_in_bounded_frames() {
         .map(|i| PromptEntry {
             prompt_id: format!("{i:0>4}{}", "\"".repeat(DIRECT_AGENT_MAX_ID_BYTES - 4)),
             state: PromptState::Sent,
+            turn: Some(u64::MAX),
             read: i < DIRECT_AGENT_SETTLED_PROMPTS,
             saved: true,
         })
@@ -1377,6 +1469,7 @@ fn prompt_updates_obey_the_same_bounds_as_catch_up() {
     let entry = PromptEntry {
         prompt_id: "x".into(),
         state: PromptState::Sent,
+        turn: None,
         read: false,
         saved: false,
     };
@@ -1589,6 +1682,8 @@ fn a_prompt_id_is_required_on_a_send_and_bounded_everywhere() {
             check(output, ok);
         }
         let input = DirectAgentInput::SendPrompt {
+            intent: PromptIntent::Default,
+            steer_turn: None,
             text: "hi".into(),
             attachments: vec![],
             recordings: vec![],
@@ -2005,6 +2100,8 @@ fn prompt_bound_is_below_the_frame_ceiling() {
     const { assert!(DIRECT_AGENT_MAX_PROMPT_MESSAGE < DIRECT_AGENT_MAX_INPUT_MESSAGE) };
 
     let overhead = DirectAgentInput::SendPrompt {
+        intent: PromptIntent::Default,
+        steer_turn: None,
         text: String::new(),
         attachments: vec![],
         recordings: vec![],
@@ -2014,6 +2111,8 @@ fn prompt_bound_is_below_the_frame_ceiling() {
     .unwrap()
     .len();
     let fits = DirectAgentInput::SendPrompt {
+        intent: PromptIntent::Default,
+        steer_turn: None,
         text: "x".repeat(DIRECT_AGENT_MAX_PROMPT_MESSAGE - overhead),
         attachments: vec![],
         recordings: vec![],
@@ -2024,6 +2123,8 @@ fn prompt_bound_is_below_the_frame_ceiling() {
     assert_eq!(DirectAgentInput::decode(&bytes).unwrap(), fits);
 
     let over = DirectAgentInput::SendPrompt {
+        intent: PromptIntent::Default,
+        steer_turn: None,
         text: "x".repeat(DIRECT_AGENT_MAX_PROMPT_MESSAGE - overhead + 1),
         attachments: vec![],
         recordings: vec![],
@@ -2036,6 +2137,8 @@ fn prompt_bound_is_below_the_frame_ceiling() {
 
     // A text short in characters but long once escaped: each control character encodes as six bytes.
     let escaped = DirectAgentInput::SendPrompt {
+        intent: PromptIntent::Default,
+        steer_turn: None,
         text: "\u{1}".repeat(DIRECT_AGENT_MAX_PROMPT_MESSAGE / 6 + 1),
         attachments: vec![],
         recordings: vec![],
@@ -2079,6 +2182,8 @@ fn decode_holds_prompts_to_their_bound() {
 fn attachments_are_host_paths() {
     let send = |attachments: Vec<String>| {
         DirectAgentInput::SendPrompt {
+            intent: PromptIntent::Default,
+            steer_turn: None,
             text: "see attached".into(),
             attachments,
             recordings: vec![],
@@ -2328,6 +2433,8 @@ fn recorded_prompts(
         checkpoint_bytes: 182,
     };
     let input = DirectAgentInput::SendPrompt {
+        intent: PromptIntent::Default,
+        steer_turn: None,
         text: prompt.text.clone(),
         attachments: prompt.attachments.clone(),
         recordings: prompt.recordings.clone(),
@@ -2506,6 +2613,22 @@ fn a_held_prompt_is_measured_as_the_checkpoint_encodes_it() {
     assert_eq!(
         queued_prompt_bytes("a", &[], &[], Some("p-1")),
         r#"{"text":"a","attachments":[],"prompt_id":"p-1"}"#.len()
+    );
+    // The held target and Queue choice are mutually exclusive. Count the field each actually writes.
+    assert_eq!(
+        queued_prompt_bytes_with_intent("a", &[], &[], Some("p-1"), PromptIntent::Queue, None),
+        r#"{"text":"a","attachments":[],"prompt_id":"p-1","intent":"queue"}"#.len()
+    );
+    assert_eq!(
+        queued_prompt_bytes_with_intent(
+            "a",
+            &[],
+            &[],
+            Some("p-1"),
+            PromptIntent::Default,
+            Some(17)
+        ),
+        r#"{"text":"a","attachments":[],"prompt_id":"p-1","steer_turn":17}"#.len()
     );
     // The decoder checks the reported bound independently of the ID's length (R-7KWMV).
     let mut held = QueuedPrompt {

@@ -24,8 +24,8 @@ reclaim do with agent hosts.
 **Viewers**
 
 - R-05KGH: Take a viewer's snapshot, prompt record, undelivered list and receiver in one lock, only while connected and
-  while no conversation switch, root confirmation change or queue removal awaits publication. Replace the channel on
-  re-adoption, transcript replay, checkpointed fresh conversation or a host refused for good or gone.
+  while no conversation switch, root confirmation change, prompt return or queue removal awaits publication. Replace the
+  channel on re-adoption, transcript replay, checkpointed fresh conversation or a host refused for good or gone.
 
 **The checkpoint body**
 
@@ -52,9 +52,9 @@ reclaim do with agent hosts.
 - R-K32D7: Ticker and Restart commit protocol-reported conversations and settled mid-session model/effort overrides
   under the capture claim. Withdraw the old capture durably before showing a fresh Codex root. Writes check the
   generation and never come from a restored core still catching up (detail) or an uncheckpointed clear. Each reported
-  conversation is tried once per runtime, except after a store failure. Settings writes also check the accepting reply's
-  position, even for the same choices (detail). Restart refuses on a failed settings write. Hook reports are refused.
-  Uncontinuable runs capture no new conversation and withdraw Restart of that launch (detail).
+  conversation is tried once per runtime, except after a store failure. Settings writes also check the confirming
+  report's position, even for the same choices (detail). Restart refuses on a failed settings write. Hook reports are
+  refused. Uncontinuable runs capture no new conversation and withdraw Restart of that launch (detail).
 
 **Supervisor stop and start**
 
@@ -175,7 +175,13 @@ viewers keep their receivers until that answer and on a refusal.
 Hold events and refuse attachment during a change of root confirmation too (R-K32D7). A change in confirmation alone
 keeps existing viewers on the same channel.
 
-enforced_by:
+Returning a rejected prompt to its sender waits for a checkpoint like a retraction, even when it already left the queue.
+Remember the sending attachment only while the prompt is open. Forget it on takeover. A viewer settling its outbox from
+a snapshot gets the open turn number for each record entry that belongs to that turn, even when the transcript has lost
+the row (R-ACCKR).
+
+enforced_by: test:runtime/tests.rs::one_prompt_has_one_fate_with_steering,
+test:runtime/tests.rs::a_refusal_survives_a_full_or_closed_private_channel,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::interrupted_catchup_keeps_a_lost_clear_without_publishing_it,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_checkpoint_proves_a_clear_even_if_the_displaced_core_missed_the_ack,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_lost_clear_hides_the_old_id_but_still_blocks_bulk_replace,
@@ -617,7 +623,8 @@ If the runtime reports none, the stored value stays put. The pair stays out of t
 Even a caught-up core can hold an older pair. The ticker can save a switch before the next checkpoint and the host can
 then trim the reply. Replay retires the request (R-2G0T3), and even the next checkpoint can still hold the earlier pair.
 Each pair keeps its acceptance position through checkpoint and adoption. That's the host output offset at the end of the
-reply that accepted the switch or finished a fallback. A carried pair starts at zero on a new host. Refuse a position
+report that confirmed the switch or finished a fallback. For Codex use the root settings update's position even when
+acceptance of the associated start came later (R-A6JEC). A carried pair starts at zero on a new host. Refuse a position
 beyond the checkpoint's offset (R-HADPJ). A write can replace a saved pair only at a strictly later position (R-ZRWZT).
 
 Remember the last pair and position handled by this runtime, including a stale write the store ignored. Skip a report

@@ -24,6 +24,7 @@ fn messages(entries: Vec<Listed>, initial: bool) -> DirectAgentOutput {
         entries
             .iter()
             .map(|entry| PromptEntry {
+                turn: None,
                 prompt_id: entry.prompt_id.clone(),
                 state: if entry.uncertain {
                     PromptState::Uncertain

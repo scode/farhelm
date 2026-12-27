@@ -1,14 +1,16 @@
 //! The prompts this UI session still has a responsibility for, across views and runs.
 //!
 //! A row in the transcript or queue can disappear on a host rollback. Only an accepted checkpoint
-//! lets us forget the text. Conversely, missing text in the transcript proves nothing. Use the
+//! lets us forget the text. A steering agent can refuse both starts and steers after
+//! a saved write. Wait for acceptance too. Missing text in the transcript proves nothing. Use the
 //! host's bounded record of IDs, including when the user asked to take one of those prompts back.
 //!
 //! The payload belongs to the caller. This keeps the rules here usable without a window or GPUI.
 
 use farhelm_proto::FailedRun;
 use farhelm_proto::direct_agent::{
-    DIRECT_AGENT_SETTLED_PROMPTS, PromptEntry, PromptState, Undelivered,
+    DIRECT_AGENT_SETTLED_PROMPTS, MidTurnBehavior, PromptEntry, PromptIntent, PromptState,
+    Undelivered,
 };
 
 /// Why the app kept a prompt for the user. Only a known non-delivery may go back into an empty editor.
@@ -40,6 +42,12 @@ enum State {
 pub(crate) struct Entry<T> {
     pub(crate) id: String,
     pub(crate) payload: T,
+    pub(super) intent: PromptIntent,
+    /// Keep the original destination for queue accounting and the refusal note.
+    pub(super) steer_turn: Option<u64>,
+    /// A start, including one requested through Queue, can still be refused
+    /// after the write. The echo or the record's read bit settles that risk.
+    awaiting_acceptance: bool,
     state: State,
     ledger: String,
     /// A take-back reconstructed from a queue listing lacks the original send count.
@@ -112,6 +120,15 @@ impl<T> Entry<T> {
     fn keep_after_save(&mut self, snapshot: bool) -> bool {
         self.saved = true;
         match self.state {
+            State::Seen(PromptState::Refused) => {
+                self.state = State::Returned(HandedBack::Refused);
+                true
+            }
+            State::Seen(PromptState::Waiting | PromptState::Sent) | State::Sending
+                if self.awaiting_acceptance =>
+            {
+                true
+            }
             State::Seen(PromptState::TakenBack) if self.take_back.is_some() => {
                 self.state = State::Returned(HandedBack::Retracted);
                 true
@@ -158,10 +175,20 @@ impl<T> Default for Outbox<T> {
 impl<T> Outbox<T> {
     /// Register before writing to the link. A false return means no write until a later snapshot
     /// proves the new conversation opened.
-    pub(crate) fn send(&mut self, id: String, payload: T) -> bool {
+    pub(crate) fn send(
+        &mut self,
+        id: String,
+        payload: T,
+        intent: PromptIntent,
+        steer_turn: Option<u64>,
+        behavior: MidTurnBehavior,
+    ) -> bool {
         self.entries.push(Entry {
             id,
             payload,
+            intent,
+            steer_turn,
+            awaiting_acceptance: behavior == MidTurnBehavior::Steer,
             ledger: self.ledger.clone(),
             accepted: Some(self.accepted),
             state: if self.opening {
@@ -196,6 +223,9 @@ impl<T> Outbox<T> {
             self.entries.push(Entry {
                 id: id.to_owned(),
                 payload: fallback(),
+                intent: PromptIntent::Default,
+                steer_turn: None,
+                awaiting_acceptance: false,
                 ledger: self.ledger.clone(),
                 accepted: None,
                 state: State::Seen(PromptState::Waiting),
@@ -265,9 +295,12 @@ impl<T> Outbox<T> {
         });
     }
 
-    /// The sending row gives way to the queue. Keep the local copy until the checkpoint.
+    /// A listing can retire the sending row but never a refusal. The
+    /// queue and private replies can reach the viewer on separate paths.
     pub(crate) fn queued(&mut self, id: &str) {
-        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id)
+            && entry.state == State::Sending
+        {
             entry.state = State::Seen(PromptState::Waiting);
         }
     }
@@ -279,6 +312,7 @@ impl<T> Outbox<T> {
                 return true;
             }
             entry.state = State::Seen(PromptState::Sent);
+            entry.awaiting_acceptance = false;
             entry.take_back = None;
             !entry.saved
         });
@@ -301,7 +335,9 @@ impl<T> Outbox<T> {
                 return entry.text_missing;
             }
             entry.state = State::Listed;
-            true
+            // A submission can still have its local copy after a save. The list now
+            // accounts for it, except when the host left the text out.
+            !entry.awaiting_acceptance || !entry.saved || entry.keep_after_save(false)
         });
     }
 
@@ -363,6 +399,7 @@ impl<T> Outbox<T> {
                     State::Seen(found.state)
                 };
                 entry.saved = found.saved;
+                entry.awaiting_acceptance &= !found.read;
                 let keep = !found.saved || entry.keep_after_save(true);
                 // A take-back that already happened but isn't saved yet still matters on rollback.
                 if found.state != PromptState::TakenBack {
@@ -424,13 +461,93 @@ mod tests {
     fn pair() -> Outbox<(&'static str, &'static str)> {
         let mut outbox = Outbox::default();
         outbox.snapshot(RUN, 0, false, "host", 100, &[], &[]);
-        assert!(outbox.send("a".into(), ("same", "left.txt")));
-        assert!(outbox.send("b".into(), ("same", "right.txt")));
+        assert!(outbox.send(
+            "a".into(),
+            ("same", "left.txt"),
+            PromptIntent::Default,
+            None,
+            MidTurnBehavior::Wait
+        ));
+        assert!(outbox.send(
+            "b".into(),
+            ("same", "right.txt"),
+            PromptIntent::Default,
+            None,
+            MidTurnBehavior::Wait
+        ));
         outbox
+    }
+
+    /// Reattach can lose the refusal or the echo. Only the agent's read
+    /// evidence lets a saved message go, even after it left the queue.
+    #[test]
+    fn a_saved_start_or_steer_survives_until_its_answer() {
+        for (intent, turn) in [
+            (PromptIntent::Default, Some(1)),
+            (PromptIntent::Default, None),
+            (PromptIntent::Queue, None),
+        ] {
+            for accepted in [true, false] {
+                let mut outbox = Outbox::default();
+                outbox.snapshot(RUN, 0, false, "host", 0, &[], &[]);
+                assert!(outbox.send(
+                    "a".into(),
+                    ("guide", "file"),
+                    intent,
+                    turn,
+                    MidTurnBehavior::Steer
+                ));
+                for state in [PromptState::Waiting, PromptState::Sent] {
+                    outbox.snapshot(RUN, 0, false, "host", 1, &[entry(state, true)], &[]);
+                    assert_eq!(outbox.entries.len(), 1);
+                    assert!(outbox.entries[0].unsettled());
+                }
+                let mut answer = entry(
+                    if accepted {
+                        PromptState::Sent
+                    } else {
+                        PromptState::Refused
+                    },
+                    true,
+                );
+                answer.read = accepted;
+                outbox.snapshot(RUN, 0, false, "host", 1, &[answer], &[]);
+                if accepted {
+                    assert!(outbox.entries.is_empty());
+                } else {
+                    assert_eq!(outbox.entries[0].returned(), Some(HandedBack::Refused));
+                    assert_eq!(outbox.entries[0].payload, ("guide", "file"));
+                }
+            }
+        }
+    }
+
+    /// The save can beat the reply. If the prompt is refused, even a
+    /// delayed queue listing must leave its text and files recoverable.
+    #[test]
+    fn a_refused_queued_start_outlives_an_older_listing() {
+        let mut outbox = Outbox::default();
+        outbox.snapshot(RUN, 0, false, "host", 0, &[], &[]);
+        assert!(outbox.send(
+            "a".into(),
+            ("start", "file"),
+            PromptIntent::Queue,
+            None,
+            MidTurnBehavior::Steer
+        ));
+        outbox.queued("a");
+        outbox.saved(&["a".into()], 1);
+        assert!(outbox.entries[0].unsettled());
+        outbox.refused("a");
+        outbox.queued("a");
+        outbox.saved(&["a".into()], 1);
+        assert_eq!(outbox.entries[0].returned(), Some(HandedBack::Refused));
+        assert_eq!(outbox.entries[0].payload, ("start", "file"));
     }
 
     fn entry(state: PromptState, saved: bool) -> PromptEntry {
         PromptEntry {
+            turn: None,
             prompt_id: "a".into(),
             state,
             saved,
@@ -444,7 +561,13 @@ mod tests {
     fn release_uses_the_record_at_the_first_write() {
         let mut outbox = Outbox::default();
         outbox.snapshot(RUN, 1, true, "host", 1, &[], &[]);
-        assert!(!outbox.send("mine".into(), "message"));
+        assert!(!outbox.send(
+            "mine".into(),
+            "message",
+            PromptIntent::Default,
+            None,
+            MidTurnBehavior::Wait
+        ));
         outbox.snapshot(RUN, 2, false, "host", 2, &[], &[]);
         assert!(outbox.entries[0].held());
         outbox.saved(&["other".into()], 100);
@@ -462,7 +585,13 @@ mod tests {
         for close in [true, false] {
             let mut outbox = Outbox::default();
             outbox.snapshot(RUN, 1, true, "host", 1, &[], &[]);
-            assert!(!outbox.send("mine".into(), "message"));
+            assert!(!outbox.send(
+                "mine".into(),
+                "message",
+                PromptIntent::Default,
+                None,
+                MidTurnBehavior::Wait
+            ));
             outbox.snapshot(RUN, 2, false, "host", 2, &[], &[]);
             assert!(outbox.entries[0].held());
             if close {
@@ -484,7 +613,7 @@ mod tests {
     fn a_snapshot_accounts_for_each_id_even_after_close() {
         use PromptState::*;
         for closed in [false, true] {
-            for state in [Waiting, Sent, TakenBack, Undelivered, Uncertain] {
+            for state in [Waiting, Sent, TakenBack, Undelivered, Uncertain, Refused] {
                 for saved in [false, true] {
                     for requested in [false, true] {
                         let mut outbox = pair();
@@ -506,6 +635,8 @@ mod tests {
                             let left = left.unwrap();
                             assert_eq!(left.payload, ("same", "left.txt"));
                             assert_eq!(left.returned(), None);
+                        } else if state == Refused {
+                            assert_eq!(left.unwrap().returned(), Some(HandedBack::Refused));
                         } else if requested && state == TakenBack {
                             assert_eq!(left.unwrap().returned(), Some(HandedBack::Retracted));
                         } else {

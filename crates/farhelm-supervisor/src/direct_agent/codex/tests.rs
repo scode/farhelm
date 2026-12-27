@@ -3,6 +3,9 @@
 
 use super::*;
 use crate::direct_agent::checkpoint::tests::fixture_plan;
+use farhelm_proto::direct_agent::{
+    DirectAgentOutput as Event, IfWaiting, PromptIntent, StopTarget,
+};
 
 /// Start a new thread with instructions but no launch prompt. Nothing
 /// beyond the opening handshake should be needed to reach Ready.
@@ -72,8 +75,13 @@ fn opening() -> CodexDriver {
     let mut driver = waiting_for_gateway();
     let gateway = json!({"providerId":"openai","required":false,"status":null,"error":null});
     let out = step(&mut driver, json!({"id":2,"result":gateway}));
+    assert_eq!(sent(&out, 0)["method"], "model/list");
+    let out = step(
+        &mut driver,
+        json!({"id":3,"result":{"data":[],"nextCursor":null}}),
+    );
     assert_eq!(sent(&out, 0)["method"], "configRequirements/read");
-    let out = step(&mut driver, json!({"id":3,"result":{"requirements":null}}));
+    let out = step(&mut driver, json!({"id":4,"result":{"requirements":null}}));
     let read = sent(&out, 0);
     assert_eq!(read["method"], "config/read");
     assert_eq!(
@@ -81,7 +89,7 @@ fn opening() -> CodexDriver {
         json!({"cwd":plan().cwd,"includeLayers":true})
     );
     let settings = json!({"config":{"model_provider":"openai","developer_instructions":"existing","private":"do not copy"},"layers":[]});
-    let out = step(&mut driver, json!({"id":4,"result":settings}));
+    let out = step(&mut driver, json!({"id":5,"result":settings}));
     let start = sent(&out, 0);
     assert_eq!(start["method"], "thread/start");
     assert_eq!(
@@ -150,7 +158,7 @@ fn only_the_outstanding_gateway_reply_can_unlock_setup() {
 #[test]
 fn widening_interrupts_only_the_running_root_and_latches_the_warning() {
     let mut driver = opening();
-    step(&mut driver, json!({"id":5,"result":opened()}));
+    step(&mut driver, json!({"id":6,"result":opened()}));
     assert_eq!(driver.phase(), DriverPhase::Ready);
     assert_eq!(driver.unconfirmed_conversation(), Some("root"));
     assert_eq!(driver.view().conversation, None);
@@ -182,6 +190,146 @@ fn widening_interrupts_only_the_running_root_and_latches_the_warning() {
             && reason.contains("Stop or Replace")));
 }
 
+/// The widening can arrive before either source of the turn ID. Across
+/// adoption the pending start gives authority only to interrupt once,
+/// never to echo the message, publish the root or reopen the session.
+#[test]
+fn widening_before_the_turn_id_interrupts_once_in_either_order() {
+    for notification_first in [false, true] {
+        let (mut driver, start) = starting_turn();
+        let widening = json!({"method":"thread/settings/updated","params":{
+            "threadId":"root","threadSettings":{"sandboxPolicy":{"type":"dangerFullAccess"}}
+        }});
+        let failure = step(&mut driver, widening);
+        assert!(failure.withdraw_unsent && failure.outbound.is_empty());
+        assert!(driver.lost_session());
+        assert_eq!(driver.next_deadline_ms(), None);
+
+        for unrelated in [
+            json!({"method":"turn/started","params":{"threadId":"child","turn":{"id":"child-turn"}}}),
+            json!({"id":start["id"].as_u64().unwrap() - 1,"result":{"turn":{"id":"stale"}}}),
+            json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":""}}}),
+        ] {
+            assert!(step(&mut driver, unrelated).outbound.is_empty());
+        }
+        let notification = json!({"method":"turn/started","params":{
+            "threadId":"root","turn":{"id":"active"}
+        }});
+        let reply = json!({"id":start["id"],"result":{"turn":{"id":"active"}}});
+        let (first, second) = if notification_first {
+            (notification, reply)
+        } else {
+            (reply, notification)
+        };
+        let out = step(&mut driver, first);
+        assert_eq!(out.outbound.len(), 1);
+        assert_eq!(out.outbound[0].kind, OutboundKind::Cancel);
+        let interrupt = sent(&out, 0);
+        assert_eq!(interrupt["method"], "turn/interrupt");
+        assert_eq!(
+            interrupt["params"],
+            json!({"threadId":"root","turnId":"active"})
+        );
+        assert!(echoes(&out).is_empty());
+        assert!(step(&mut driver, second).is_empty());
+        assert!(driver.lost_session() && driver.view().yolo_latched);
+        assert_eq!(driver.view().conversation, None);
+        assert_eq!(driver.next_deadline_ms(), None);
+    }
+}
+
+/// A goal can start independently of the outstanding prompt. Contain
+/// each live turn once, including when the reply names a different
+/// turn. Neither a duplicate nor a finished turn needs an interrupt.
+#[test]
+fn a_goal_does_not_settle_the_failed_start() {
+    let begin =
+        |id: &str| json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":id}}});
+    let finish = |id: &str| json!({"method":"turn/completed","params":{"threadId":"root","turn":{"id":id,"status":"completed"}}});
+    for (finished, successor) in [(false, false), (true, false), (true, true)] {
+        let (mut driver, start) = starting_turn();
+        step(&mut driver, begin("goal"));
+        if finished {
+            step(&mut driver, finish("goal"));
+        }
+        if successor {
+            step(&mut driver, begin("next"));
+        }
+        let failure = step(
+            &mut driver,
+            json!({"method":"thread/settings/updated","params":{
+                "threadId":"root","threadSettings":{"sandboxPolicy":{"type":"dangerFullAccess"}}
+            }}),
+        );
+        assert!(driver.lost_session());
+        if finished && !successor {
+            assert!(failure.outbound.is_empty());
+        } else {
+            assert_eq!(
+                sent(&failure, 0)["params"]["turnId"],
+                if successor { "next" } else { "goal" }
+            );
+        }
+        let reply = |id: &str| json!({"id":start["id"],"result":{"turn":{"id":id}}});
+        let mut duplicate = CodexDriver::restore(driver.save()).unwrap();
+        assert!(step(&mut duplicate, reply("goal")).is_empty());
+        assert!(step(&mut driver, begin("goal")).is_empty());
+        if successor {
+            assert!(step(&mut driver, reply("next")).is_empty());
+        } else {
+            let out = step(&mut driver, reply("mine"));
+            assert_eq!(sent(&out, 0)["params"]["turnId"], "mine");
+            assert!(step(&mut driver, begin("mine")).is_empty());
+        }
+    }
+}
+
+/// A missed deadline and an internal error both leave delivery
+/// uncertain. Removing the pending RPC must not lose its turn ID
+/// when that ID finally arrives, even after a goal notification.
+#[test]
+fn an_inconclusive_start_still_interrupts_late_work() {
+    for timeout in [false, true] {
+        let (mut driver, start) = starting_turn();
+        let error = json!({"id":start["id"],"error":{"code":-32603,"message":"internal"}});
+        if timeout {
+            let deadline = driver.next_deadline_ms().unwrap();
+            driver.on_deadline(deadline, &mut Effects::default());
+            assert!(driver.lost_session());
+        }
+        step(&mut driver, error);
+        assert!(driver.lost_session());
+        assert_eq!(driver.next_deadline_ms(), None);
+        let goal =
+            json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":"goal"}}});
+        let out = step(&mut driver, goal);
+        assert_eq!(sent(&out, 0)["params"]["turnId"], "goal");
+        let reply = json!({"id":start["id"],"result":{"turn":{"id":"mine"}}});
+        let out = step(&mut driver, reply.clone());
+        assert_eq!(sent(&out, 0)["params"]["turnId"], "mine");
+        assert!(step(&mut driver, reply).is_empty());
+        assert!(driver.lost_session());
+    }
+}
+
+/// Rejection ends the outstanding start. The next root notification
+/// cannot identify that request and must not trigger a stale interrupt.
+#[test]
+fn a_rejected_start_retires_the_late_interrupt() {
+    let (mut driver, start) = starting_turn();
+    step(
+        &mut driver,
+        json!({"method":"thread/settings/updated","params":{
+            "threadId":"root","threadSettings":{"sandboxPolicy":{"type":"dangerFullAccess"}}
+        }}),
+    );
+    let rejection = json!({"id":start["id"],"error":{"code":-32602,"message":"invalid"}});
+    assert!(step(&mut driver, rejection).is_empty());
+    let next = json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":"later"}}});
+    assert!(step(&mut driver, next).is_empty());
+    assert!(driver.lost_session());
+}
+
 /// A plausible thread ID alone proves neither root identity nor the
 /// promised permissions. A bad result must leave no capture to publish.
 #[test]
@@ -198,7 +346,7 @@ fn unsafe_opening_never_publishes_a_root() {
         let mut bad = opened();
         *bad.pointer_mut(pointer).unwrap() = value;
         let mut driver = CodexDriver::restore(waiting.save()).unwrap();
-        let out = step(&mut driver, json!({"id":5,"result":bad}));
+        let out = step(&mut driver, json!({"id":6,"result":bad}));
         assert!(
             matches!(driver.phase(), DriverPhase::Failed(_)),
             "{pointer}"
@@ -251,6 +399,814 @@ fn escaping_cannot_overflow_the_host_input_budget() {
     assert!(driver.request(Call::Start, params, 100, &mut out).is_err());
     assert!(out.outbound.is_empty());
     assert!(driver.pending.is_empty());
+}
+
+/// Use identical text throughout. Correlation by contents would put
+/// the wrong prompt in the transcript as soon as a steer passed Queue.
+fn send(
+    driver: &mut CodexDriver,
+    id: &str,
+    intent: PromptIntent,
+    steer_turn: Option<u64>,
+) -> Effects {
+    let mut out = Effects::observed(100);
+    driver
+        .on_input(
+            DirectAgentInput::SendPrompt {
+                prompt_id: id.into(),
+                intent,
+                steer_turn,
+                text: "same".into(),
+                attachments: vec![],
+                recordings: vec![],
+            },
+            &plan(),
+            100,
+            &mut out,
+        )
+        .unwrap();
+    out
+}
+
+/// Stop through the same input boundary as a viewer. Preserve any
+/// deferred stop across adoption before the next RPC answer.
+fn stop(driver: &mut CodexDriver, target: StopTarget) -> Effects {
+    let mut out = Effects::observed(100);
+    driver
+        .on_input(DirectAgentInput::Stop { target }, &plan(), 100, &mut out)
+        .unwrap();
+    out
+}
+
+/// Leave the first prompt's acceptance unsettled. A turn number
+/// already exists for controls, but Restart must still be unavailable
+/// and no row may release the sending app's outbox entry.
+fn starting_turn() -> (CodexDriver, Value) {
+    let mut driver = opening();
+    step(&mut driver, json!({"id":6,"result":opened()}));
+    assert_eq!(driver.phase(), DriverPhase::Ready);
+    let out = send(&mut driver, "viewer-first", PromptIntent::Default, None);
+    let start = sent(&out, 0);
+    assert_eq!(start["method"], "turn/start");
+    assert!(!start.to_string().contains("viewer-first"));
+    assert_eq!(
+        out.outbound[0].client_user_message_id.as_deref(),
+        start["params"]["clientUserMessageId"].as_str()
+    );
+    assert!(start["params"]["clientUserMessageId"].is_string());
+    assert!(
+        out.events
+            .iter()
+            .any(|e| matches!(e, Event::TurnStarted { turn: 1, .. }))
+    );
+    assert!(echoes(&out).is_empty());
+    assert_eq!(driver.prompt_turn("viewer-first"), Some(1));
+    assert_eq!(driver.view().conversation, None);
+    (driver, start)
+}
+
+/// A Codex user row is evidence of delivery. Count every occurrence
+/// so a duplicated echo cannot hide behind a successful read.
+fn echoes(out: &Effects) -> Vec<&str> {
+    out.events
+        .iter()
+        .filter_map(|event| match event {
+            Event::UserPrompt { prompt_id, .. } => {
+                Some(prompt_id.as_deref().expect("submitted row"))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Generate both orders of the reply/completion race for successful
+/// and refused steers, with or without taking back the held steer.
+/// The queued start must run exactly once, after both have settled.
+#[test]
+fn one_prompt_has_one_fate() {
+    for bits in 0..8 {
+        let early_end = bits & 1 != 0;
+        let reject = bits & 2 != 0;
+        let retract = bits & 4 != 0;
+        let (mut driver, start) = starting_turn();
+        let out = step(
+            &mut driver,
+            json!({"id":start["id"],"result":{"turn":{"id":"t"}}}),
+        );
+        assert_eq!(out.read_prompts, ["viewer-first"]);
+        assert_eq!(echoes(&out), ["viewer-first"]);
+        assert_eq!(driver.view().conversation.as_deref(), Some("root"));
+        let original = driver.view().turn.unwrap();
+        assert!(
+            send(&mut driver, "later", PromptIntent::Queue, None)
+                .outbound
+                .is_empty()
+        );
+        let out = send(&mut driver, "viewer-steer", PromptIntent::Default, Some(1));
+        let steer = sent(&out, 0);
+        assert_eq!(steer["method"], "turn/steer");
+        assert_eq!(steer["params"]["expectedTurnId"], "t");
+        assert_ne!(
+            start["params"]["clientUserMessageId"],
+            steer["params"]["clientUserMessageId"]
+        );
+        assert!(!steer.to_string().contains("viewer-steer"));
+        assert!(out.events.is_empty());
+        assert!(
+            send(&mut driver, "held", PromptIntent::Default, Some(1))
+                .outbound
+                .is_empty()
+        );
+        assert_eq!(
+            driver
+                .queued_prompts()
+                .iter()
+                .map(|q| q.prompt_id.as_str())
+                .collect::<Vec<_>>(),
+            ["later", "held"]
+        );
+        let mut effects = Vec::new();
+        if retract {
+            effects.push(stop(
+                &mut driver,
+                StopTarget::Queued {
+                    prompt_id: "held".into(),
+                },
+            ));
+        }
+        let end = json!({"method":"turn/completed","params":{"threadId":"root","turn":{"id":"t","status":"completed"}}});
+        if early_end {
+            effects.push(step(&mut driver, end.clone()));
+            assert!(driver.queued("later") && !driver.queued("held"));
+        }
+        let reply = if reject {
+            json!({"id":steer["id"],"error":{"code":-32600,"message":"refused"}})
+        } else {
+            json!({"id":steer["id"],"result":{"turnId":"t"}})
+        };
+        effects.push(step(&mut driver, reply.clone()));
+        assert!(step(&mut driver, reply).is_empty());
+        if !early_end {
+            assert_eq!(driver.view().turn, Some(original));
+            assert_eq!(driver.prompt_turn("viewer-steer"), (!reject).then_some(1));
+            if !retract {
+                let next = sent(effects.last().unwrap(), 0);
+                assert_eq!(next["method"], "turn/steer");
+                assert_eq!(next["params"]["expectedTurnId"], "t");
+                effects.push(step(
+                    &mut driver,
+                    json!({"id":next["id"],"result":{"turnId":"t"}}),
+                ));
+            }
+            effects.push(step(&mut driver, end));
+        }
+        let mut rows = vec![];
+        let mut starts = vec![];
+        let mut finished = vec![];
+        for event in effects.iter().flat_map(|o| &o.events) {
+            match event {
+                Event::UserPrompt {
+                    prompt_id: Some(id),
+                    ..
+                } => rows.push(id.as_str()),
+                Event::TurnStarted { turn, .. } => starts.push(*turn),
+                Event::TurnFinished { turn, .. } => finished.push(*turn),
+                _ => {}
+            }
+        }
+        assert_eq!(starts, [2]);
+        assert_eq!(finished, [1]);
+        assert!(!rows.contains(&"later"));
+        for (id, read, refused, taken) in [
+            ("viewer-steer", !reject, reject, false),
+            (
+                "held",
+                !retract && !early_end,
+                !retract && early_end,
+                retract,
+            ),
+        ] {
+            assert_eq!(
+                rows.iter().filter(|&&row| row == id).count(),
+                usize::from(read)
+            );
+            assert_eq!(
+                effects
+                    .iter()
+                    .flat_map(|o| &o.read_prompts)
+                    .filter(|p| p.as_str() == id)
+                    .count(),
+                usize::from(read)
+            );
+            assert_eq!(
+                effects
+                    .iter()
+                    .flat_map(|o| &o.refused_prompts)
+                    .filter(|p| p.prompt_id == id)
+                    .count(),
+                usize::from(refused)
+            );
+            assert_eq!(
+                effects
+                    .iter()
+                    .filter(|o| o.taken_back.as_deref() == Some(id))
+                    .count(),
+                usize::from(taken)
+            );
+        }
+        let writes: Vec<_> = effects
+            .iter()
+            .flat_map(|o| &o.outbound)
+            .map(|m| m.prompt_id.as_deref())
+            .collect();
+        assert_eq!(writes.last(), Some(&Some("later")));
+        assert_eq!(writes.len(), 1 + usize::from(!early_end && !retract));
+        assert_eq!(driver.prompt_turn("later"), Some(2));
+        assert!(driver.queued_prompts().is_empty());
+        assert!(stop(&mut driver, StopTarget::Turn { turn: 1 }).is_empty());
+        let start = sent(effects.last().unwrap(), 0);
+        let out = step(
+            &mut driver,
+            json!({"id":start["id"],"result":{"turn":{"id":"second"}}}),
+        );
+        assert_eq!(echoes(&out), ["later"]);
+        assert_eq!(out.read_prompts, ["later"]);
+    }
+}
+
+/// A goal turn and a submitted start may race. A matching echo proves
+/// ownership even without the reply. A child echo and turn/started
+/// alone must never send an interrupt to a guessed target.
+#[test]
+fn stop_waits_for_start_ownership() {
+    let (mut driver, start) = starting_turn();
+    assert!(
+        stop(&mut driver, StopTarget::Turn { turn: 1 })
+            .outbound
+            .is_empty()
+    );
+    let out = step(
+        &mut driver,
+        json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":"peer"}}}),
+    );
+    assert!(out.outbound.is_empty());
+    let echo = |thread: &str| json!({"method":"item/started","params":{"threadId":thread,"turnId":"peer","item":{"type":"userMessage","clientId":start["params"]["clientUserMessageId"]}}});
+    assert!(step(&mut driver, echo("child")).is_empty());
+    let out = step(&mut driver, echo("root"));
+    assert_eq!(out.read_prompts, ["viewer-first"]);
+    assert_eq!(echoes(&out), ["viewer-first"]);
+    assert_eq!(sent(&out, 0)["method"], "turn/interrupt");
+    assert_eq!(sent(&out, 0)["params"]["turnId"], "peer");
+    assert!(
+        step(
+            &mut driver,
+            json!({"id":start["id"],"result":{"turn":{"id":"peer"}}})
+        )
+        .is_empty()
+    );
+    assert!(stop(&mut driver, StopTarget::Turn { turn: 1 }).is_empty());
+}
+
+/// Stop by the steer's prompt ID must never cancel work that didn't
+/// take that message, even if the click beat the rejection.
+#[test]
+fn stop_by_steer_waits_for_its_answer() {
+    for accept in [false, true] {
+        let (mut driver, start) = starting_turn();
+        step(
+            &mut driver,
+            json!({"id":start["id"],"result":{"turn":{"id":"peer"}}}),
+        );
+        let steer = sent(
+            &send(&mut driver, "steer", PromptIntent::Default, Some(1)),
+            0,
+        );
+        let target = StopTarget::Prompt {
+            prompt_id: "steer".into(),
+            if_waiting: None,
+        };
+        assert!(stop(&mut driver, target.clone()).outbound.is_empty());
+        let reply = if accept {
+            json!({"id":steer["id"],"result":{"turnId":"peer"}})
+        } else {
+            json!({"id":steer["id"],"error":{"code":-32600,"message":"refused"}})
+        };
+        let out = step(&mut driver, reply);
+        if accept {
+            assert_eq!(sent(&out, 0)["method"], "turn/interrupt");
+            assert_eq!(sent(&out, 0)["params"]["turnId"], "peer");
+        } else {
+            assert_eq!(out.refused_prompts[0].prompt_id, "steer");
+            assert!(out.outbound.is_empty());
+        }
+        assert!(stop(&mut driver, target).is_empty());
+    }
+}
+
+/// Ctrl+C names both the steer and the turn on screen. Even if
+/// Codex refuses the steer, that turn must get exactly one interrupt.
+#[test]
+fn ctrl_c_stops_the_turn_before_the_steer_answer() {
+    for accept in [false, true] {
+        let (mut driver, start) = starting_turn();
+        step(
+            &mut driver,
+            json!({"id":start["id"],"result":{"turn":{"id":"peer"}}}),
+        );
+        let steer = sent(
+            &send(&mut driver, "steer", PromptIntent::Default, Some(1)),
+            0,
+        );
+        assert_eq!(steer["method"], "turn/steer");
+        let target = StopTarget::Prompt {
+            prompt_id: "steer".into(),
+            if_waiting: Some(IfWaiting::Turn(1)),
+        };
+        let out = stop(&mut driver, target);
+        assert_eq!(out.outbound.len(), 1);
+        assert_eq!(sent(&out, 0)["method"], "turn/interrupt");
+        assert_eq!(sent(&out, 0)["params"]["turnId"], "peer");
+        let reply = if accept {
+            json!({"id":steer["id"],"result":{"turnId":"peer"}})
+        } else {
+            json!({"id":steer["id"],"error":{"code":-32600,"message":"refused"}})
+        };
+        let out = step(&mut driver, reply);
+        assert!(out.outbound.is_empty());
+        if accept {
+            assert_eq!(echoes(&out), ["steer"]);
+        } else {
+            assert_eq!(out.refused_prompts[0].prompt_id, "steer");
+        }
+    }
+}
+
+/// Escape names the steer, so it can retry a failed turn stop only
+/// if the press followed the failure and Codex accepts that steer.
+/// Presses before or during the first interrupt are already spent.
+#[test]
+fn only_a_fresh_stop_by_steer_retries_a_failed_interrupt() {
+    enum Press {
+        Before,
+        Pending,
+        After,
+    }
+    for press in [Press::Before, Press::Pending, Press::After] {
+        for accepted in [false, true] {
+            let (mut driver, start) = starting_turn();
+            step(
+                &mut driver,
+                json!({"id":start["id"],"result":{"turn":{"id":"peer"}}}),
+            );
+            let steer = sent(
+                &send(&mut driver, "steer", PromptIntent::Default, Some(1)),
+                0,
+            );
+            assert_eq!(steer["method"], "turn/steer");
+            let prompt = StopTarget::Prompt {
+                prompt_id: "steer".into(),
+                if_waiting: None,
+            };
+            if matches!(press, Press::Before) {
+                assert!(stop(&mut driver, prompt.clone()).outbound.is_empty());
+            }
+            let first = sent(&stop(&mut driver, StopTarget::Turn { turn: 1 }), 0);
+            assert_eq!(first["method"], "turn/interrupt");
+            if matches!(press, Press::Pending) {
+                assert!(stop(&mut driver, prompt.clone()).outbound.is_empty());
+            }
+            let failure = step(
+                &mut driver,
+                json!({"id":first["id"],"error":{"code":-32600,"message":"refused"}}),
+            );
+            assert!(failure.outbound.is_empty());
+            if matches!(press, Press::After) {
+                assert!(stop(&mut driver, prompt).outbound.is_empty());
+            }
+            let reply = if accepted {
+                json!({"id":steer["id"],"result":{"turnId":"peer"}})
+            } else {
+                json!({"id":steer["id"],"error":{"code":-32600,"message":"refused"}})
+            };
+            let out = step(&mut driver, reply);
+            if accepted {
+                assert_eq!(echoes(&out), ["steer"]);
+            } else {
+                assert_eq!(out.refused_prompts[0].prompt_id, "steer");
+            }
+            if matches!(press, Press::After) && accepted {
+                assert_eq!(out.outbound.len(), 1);
+                assert_eq!(sent(&out, 0)["method"], "turn/interrupt");
+                assert_eq!(sent(&out, 0)["params"], first["params"]);
+                assert_ne!(sent(&out, 0)["id"], first["id"]);
+            } else {
+                assert!(out.outbound.is_empty());
+            }
+        }
+    }
+}
+
+/// A timeout can also mean the answer got lost. Only an explicit
+/// stop can retry, even after adoption. Neither a second press while
+/// pending nor a stale rejection can cause an extra interrupt.
+#[test]
+fn a_failed_interrupt_allows_one_explicit_retry() {
+    for timeout in [false, true] {
+        let (mut driver, start) = starting_turn();
+        step(
+            &mut driver,
+            json!({"id":start["id"],"result":{"turn":{"id":"peer"}}}),
+        );
+        let target = StopTarget::Turn { turn: 1 };
+        let first = sent(&stop(&mut driver, target.clone()), 0);
+        assert_eq!(first["method"], "turn/interrupt");
+        assert!(stop(&mut driver, target.clone()).is_empty());
+        let reject = json!({"id":first["id"],"error":{"code":-32600,"message":"refused"}});
+        let out = if timeout {
+            let deadline = driver.next_deadline_ms().unwrap();
+            let mut out = Effects::observed(deadline);
+            driver.on_deadline(deadline, &mut out);
+            out
+        } else {
+            step(&mut driver, reject.clone())
+        };
+        assert!(out.outbound.is_empty());
+        assert!(driver.next_deadline_ms().is_none());
+        let mut adopted = CodexDriver::restore(driver.save()).unwrap();
+        // The turn may be stopping despite the timeout. A new message
+        // cannot join it just because another stop is now allowed.
+        let mut blocked = Effects::default();
+        let steer = DirectAgentInput::SendPrompt {
+            prompt_id: "late".into(),
+            intent: PromptIntent::Default,
+            steer_turn: Some(1),
+            text: "more work".into(),
+            attachments: vec![],
+            recordings: vec![],
+        };
+        assert!(adopted.on_input(steer, &plan(), 100, &mut blocked).is_err());
+        assert!(blocked.is_empty());
+        let again = sent(&stop(&mut adopted, target.clone()), 0);
+        assert_ne!(again["id"], first["id"]);
+        assert_eq!(again["method"], "turn/interrupt");
+        assert_eq!(again["params"], first["params"]);
+        assert!(step(&mut adopted, reject).is_empty());
+        assert!(stop(&mut adopted, target.clone()).is_empty());
+        step(&mut adopted, json!({"id":again["id"],"result":{}}));
+        assert!(stop(&mut adopted, target).is_empty());
+    }
+}
+
+/// A turn can end before the failed interrupt reaches us. An error
+/// for it must not allow a duplicate stop of the next turn.
+#[test]
+fn a_late_interrupt_error_cannot_rearm_a_new_turn() {
+    let (mut driver, start) = starting_turn();
+    step(
+        &mut driver,
+        json!({"id":start["id"],"result":{"turn":{"id":"first"}}}),
+    );
+    let first = sent(&stop(&mut driver, StopTarget::Turn { turn: 1 }), 0);
+    step(
+        &mut driver,
+        json!({"method":"turn/completed","params":{"threadId":"root","turn":{"id":"first","status":"completed"}}}),
+    );
+    step(
+        &mut driver,
+        json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":"next"}}}),
+    );
+    let target = StopTarget::Turn { turn: 2 };
+    let second = sent(&stop(&mut driver, target.clone()), 0);
+    assert_eq!(second["params"]["turnId"], "next");
+    assert!(
+        step(
+            &mut driver,
+            json!({"id":first["id"],"error":{"code":-32600,"message":"refused"}})
+        )
+        .is_empty()
+    );
+    assert!(stop(&mut driver, target).is_empty());
+}
+
+/// A rejected start cannot lend its pending controls to a goal turn.
+/// Return both the start and its held steer through the runtime's
+/// attachment-aware refusal path. Neither earned a transcript row.
+#[test]
+fn a_rejected_start_never_steers_or_stops_a_goal_turn() {
+    let (mut driver, start) = starting_turn();
+    assert!(
+        send(&mut driver, "held", PromptIntent::Default, Some(1))
+            .outbound
+            .is_empty()
+    );
+    assert!(
+        stop(&mut driver, StopTarget::Turn { turn: 1 })
+            .outbound
+            .is_empty()
+    );
+    step(
+        &mut driver,
+        json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":"goal"}}}),
+    );
+    let out = step(
+        &mut driver,
+        json!({"id":start["id"],"error":{"code":-32600,"message":"refused"}}),
+    );
+    assert!(out.dropped_prompts.is_empty());
+    assert_eq!(
+        out.refused_prompts
+            .iter()
+            .map(|p| p.prompt_id.as_str())
+            .collect::<Vec<_>>(),
+        ["viewer-first", "held"]
+    );
+    assert!(out.read_prompts.is_empty());
+    assert!(echoes(&out).is_empty());
+    assert!(out.outbound.is_empty());
+    assert_eq!(driver.prompt_turn("viewer-first"), None);
+    let goal = driver.view().turn.unwrap();
+    assert_eq!((goal.turn, goal.started_at_ms), (2, 100));
+    assert!(out.events.iter().any(|e| matches!(
+        e,
+        Event::TurnFinished {
+            turn: 1,
+            stop_reason: farhelm_proto::direct_agent::StopReason::Error,
+            ..
+        }
+    )));
+    let out = stop(&mut driver, StopTarget::Turn { turn: 2 });
+    assert_eq!(sent(&out, 0)["params"]["turnId"], "goal");
+}
+
+/// The first peer turn to appear can belong to a goal. Neither its
+/// completion nor its model change applies to the user's pending start.
+/// An echo and a reply are equally conclusive, even when the matching
+/// turn announcement trails the proof of delivery.
+#[test]
+fn an_accepted_start_keeps_its_controls_after_a_goal_finished() {
+    for bits in 0..8 {
+        let announce = bits & 1 != 0;
+        let echo = bits & 2 != 0;
+        let stopping = bits & 4 != 0;
+        let (mut driver, start) = starting_turn();
+        let begin = |id: &str| json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":id}}});
+        let switch = |id: &str, model: &str| json!({"method":"model/rerouted","params":{"threadId":"root","turnId":id,"toModel":model}});
+        step(&mut driver, begin("goal"));
+        step(&mut driver, switch("goal", "other"));
+        assert_eq!(driver.view().meta.config_options[0].current, "other");
+        send(&mut driver, "before", PromptIntent::Default, Some(1));
+        let end = step(
+            &mut driver,
+            json!({"method":"turn/completed","params":{"threadId":"root","turn":{"id":"goal","status":"completed"}}}),
+        );
+        assert!(end.refused_prompts.is_empty());
+        assert!(driver.queued("before"));
+        if stopping {
+            assert!(
+                stop(&mut driver, StopTarget::Turn { turn: 1 })
+                    .outbound
+                    .is_empty()
+            );
+        } else {
+            send(&mut driver, "after", PromptIntent::Default, Some(1));
+            assert!(driver.queued("after"));
+        }
+        if announce {
+            step(&mut driver, begin("mine"));
+            step(&mut driver, switch("mine", "routed"));
+        }
+        let proof = if echo {
+            json!({"method":"item/started","params":{"threadId":"root","turnId":"mine","item":{"type":"userMessage","clientId":start["params"]["clientUserMessageId"]}}})
+        } else {
+            json!({"id":start["id"],"result":{"turn":{"id":"mine"}}})
+        };
+        let out = step(&mut driver, proof);
+        assert_eq!(driver.phase(), DriverPhase::Ready);
+        assert_eq!(driver.view().turn.unwrap().turn, 1);
+        assert_eq!(
+            driver.view().meta.config_options[0].current,
+            if announce { "routed" } else { "example" }
+        );
+        assert_eq!(echoes(&out), ["viewer-first"]);
+        assert_eq!(out.outbound.len(), 1);
+        let request = sent(&out, 0);
+        if stopping {
+            assert_eq!(request["method"], "turn/interrupt");
+            assert_eq!(request["params"]["turnId"], "mine");
+        } else {
+            assert_eq!(request["method"], "turn/steer");
+            assert_eq!(request["params"]["expectedTurnId"], "mine");
+            assert_eq!(out.outbound[0].prompt_id.as_deref(), Some("before"));
+        }
+        if !announce {
+            assert!(step(&mut driver, begin("mine")).outbound.is_empty());
+            assert_eq!(driver.view().turn.unwrap().turn, 1);
+        }
+    }
+}
+
+/// A different turn ID proves ownership only if the earlier candidate
+/// ended and no other successor is known. Never send a held steer on
+/// the strength of conflicting evidence.
+#[test]
+fn a_start_cannot_displace_a_live_or_conflicting_peer_turn() {
+    let begin =
+        |id: &str| json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":id}}});
+    for successor in [false, true] {
+        let (mut driver, start) = starting_turn();
+        step(&mut driver, begin("goal"));
+        if successor {
+            step(
+                &mut driver,
+                json!({"method":"turn/completed","params":{"threadId":"root","turn":{"id":"goal","status":"completed"}}}),
+            );
+            step(&mut driver, begin("other"));
+        }
+        let out = step(
+            &mut driver,
+            json!({"id":start["id"],"result":{"turn":{"id":"mine"}}}),
+        );
+        assert!(driver.lost_session());
+        assert!(echoes(&out).is_empty());
+    }
+}
+
+/// Codex can continue a goal after completion while the previous
+/// prompt's reply is still in flight. Keep the row inside the old
+/// turn and let the goal take precedence over the queued start,
+/// including when the goal itself already finished before adoption.
+#[test]
+fn a_goal_can_follow_completion_before_the_prompt_reply() {
+    for (steer, short) in [(false, false), (true, false), (true, true)] {
+        let (mut driver, start) = starting_turn();
+        let begin = |id: &str| json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":id}}});
+        let finish = |id: &str| json!({"method":"turn/completed","params":{"threadId":"root","turn":{"id":id,"status":"completed"}}});
+        step(&mut driver, begin("first"));
+        let accept = json!({"id":start["id"],"result":{"turn":{"id":"first"}}});
+        let (reply, expected) = if steer {
+            step(&mut driver, accept);
+            let request = sent(
+                &send(&mut driver, "steer", PromptIntent::Default, Some(1)),
+                0,
+            );
+            (
+                json!({"id":request["id"],"result":{"turnId":"first"}}),
+                "steer",
+            )
+        } else {
+            (accept, "viewer-first")
+        };
+        send(&mut driver, "later", PromptIntent::Queue, None);
+        assert!(driver.queued("later"));
+        step(&mut driver, finish("first"));
+        step(&mut driver, begin("goal"));
+        step(
+            &mut driver,
+            json!({"method":"model/rerouted","params":{"threadId":"root","turnId":"goal","toModel":"routed"}}),
+        );
+        assert_eq!(driver.view().meta.config_options[0].current, "example");
+        assert_eq!(driver.view().turn.unwrap().turn, 1);
+        assert_eq!(
+            driver.input.containment_turn(driver.active_turn.as_deref()),
+            Some("goal")
+        );
+        if short {
+            step(&mut driver, finish("goal"));
+            assert_eq!(
+                driver.input.containment_turn(driver.active_turn.as_deref()),
+                None
+            );
+        }
+        let out = step(&mut driver, reply);
+        assert_eq!(driver.phase(), DriverPhase::Ready);
+        assert_eq!(echoes(&out), [expected]);
+        let boundaries = out
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                Event::UserPrompt { .. } => Some(0),
+                Event::TurnFinished { turn: 1, .. } => Some(1),
+                Event::TurnStarted {
+                    turn: 2,
+                    started_at_ms: 100,
+                } => Some(2),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(boundaries, [0, 1, 2]);
+        let released = if short {
+            out
+        } else {
+            assert!(out.outbound.is_empty());
+            assert_eq!(driver.active_turn.as_deref(), Some("goal"));
+            assert_eq!(driver.view().meta.config_options[0].current, "routed");
+            step(&mut driver, finish("goal"))
+        };
+        assert_eq!(released.outbound.len(), 1);
+        assert_eq!(released.outbound[0].prompt_id.as_deref(), Some("later"));
+        assert_eq!(driver.view().turn.unwrap().turn, 3);
+    }
+}
+
+/// The app may have saved a queued start long before the RPC goes
+/// out. Return its files by ID if Codex rejects it after handoff.
+#[test]
+fn rejected_queued_start_keeps_its_files_until_refusal() {
+    let (mut driver, start) = starting_turn();
+    let mut out = Effects::observed(100);
+    let files = vec![String::from("/document.txt")];
+    driver
+        .on_input(
+            DirectAgentInput::SendPrompt {
+                prompt_id: "later".into(),
+                intent: PromptIntent::Queue,
+                text: "same".into(),
+                attachments: files.clone(),
+                steer_turn: None,
+                recordings: vec![],
+            },
+            &plan(),
+            100,
+            &mut out,
+        )
+        .unwrap();
+    assert!(driver.queued("later"));
+    assert!(out.outbound.is_empty());
+    step(
+        &mut driver,
+        json!({"id":start["id"],"result":{"turn":{"id":"first"}}}),
+    );
+    let out = step(
+        &mut driver,
+        json!({"method":"turn/completed","params":{"threadId":"root","turn":{"id":"first","status":"completed"}}}),
+    );
+    let next = sent(&out, 0);
+    assert_eq!(next["method"], "turn/start");
+    assert_eq!(out.outbound[0].prompt_id.as_deref(), Some("later"));
+    assert!(echoes(&out).is_empty());
+    let refusal = json!({"id":next["id"],"error":{"code":-32602,"message":"rejected"}});
+    let out = step(&mut driver, refusal.clone());
+    assert!(echoes(&out).is_empty());
+    assert!(out.dropped_prompts.is_empty());
+    assert_eq!(out.refused_prompts.len(), 1);
+    assert_eq!(out.refused_prompts[0].prompt_id, "later");
+    assert_eq!(out.refused_prompts[0].attachments, files);
+    assert!(driver.view().turn.is_none());
+    assert!(step(&mut driver, refusal).is_empty());
+}
+
+/// When an upload disappears before handoff there's no peer reply to
+/// await. The next write needs a fresh step reservation after adoption.
+#[test]
+fn local_refusal_defers_the_next_write() {
+    let (mut driver, _) = starting_turn();
+    assert!(
+        send(&mut driver, "later", PromptIntent::Queue, None)
+            .outbound
+            .is_empty()
+    );
+    let mut out = Effects::default();
+    driver.on_prompt_lost("viewer-first", 200, &mut out);
+    assert!(out.outbound.is_empty());
+    assert!(driver.pending_prompt("viewer-first").is_none());
+    let mut driver = CodexDriver::restore(driver.save()).unwrap();
+    assert_eq!(driver.next_deadline_ms(), Some(200));
+    let mut out = Effects::observed(200);
+    driver.on_deadline(200, &mut out);
+    assert_eq!(out.outbound.len(), 1);
+    assert_eq!(out.outbound[0].prompt_id.as_deref(), Some("later"));
+    assert_eq!(sent(&out, 0)["method"], "turn/start");
+}
+
+/// If an upload disappears after a goal started, rejecting the local
+/// start must preserve the goal's clock and keep Queue behind it.
+#[test]
+fn local_refusal_preserves_an_unsolicited_turn() {
+    let (mut driver, _) = starting_turn();
+    send(&mut driver, "later", PromptIntent::Queue, None);
+    step(
+        &mut driver,
+        json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":"goal"}}}),
+    );
+    assert!(driver.pending_prompt("viewer-first").is_some());
+    let mut out = Effects::observed(200);
+    driver.on_prompt_lost("viewer-first", 200, &mut out);
+    assert!(out.events.iter().any(|e| matches!(
+        e,
+        Event::TurnFinished {
+            turn: 1,
+            stop_reason: farhelm_proto::direct_agent::StopReason::Error,
+            ..
+        }
+    )));
+    let mut adopted = CodexDriver::restore(driver.save()).unwrap();
+    adopted.on_deadline(200, &mut out);
+    assert!(out.outbound.is_empty());
+    assert!(adopted.queued("later"));
+    let goal = adopted.view().turn.unwrap();
+    assert_eq!((goal.turn, goal.started_at_ms), (2, 100));
+    let interrupt = stop(&mut adopted, StopTarget::Turn { turn: 2 });
+    assert_eq!(sent(&interrupt, 0)["params"]["turnId"], "goal");
 }
 
 /// A safer opening reply cannot undo an earlier loss of authority.

@@ -2341,6 +2341,8 @@ mod tests {
         use farhelm_proto::{ControlMsg, StreamKind};
 
         let prompt = DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: "go on".into(),
             attachments: vec![],
             recordings: Vec::new(),

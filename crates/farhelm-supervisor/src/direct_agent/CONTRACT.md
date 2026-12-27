@@ -676,15 +676,16 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 
 **The protocol**
 
-- R-A6JEC: Codex checks the gateway, provider, instructions and effective permissions before accepting a root. On ACP
-  apply mode, model and effort before the first turn and after `/clear` (a model or effort the agent does not offer is a
-  warning: R-ZE9PQ). Save the active pair on an accepted `/model` or `/effort`. When plain Restart carries it, its exact
-  IDs replace both launch selectors (an absent ID leaves that setting to the agent), and a fallback at Restart or
-  `/clear` updates it only when setup finishes normally. Warn when any setting answer, the user's own included, reports
-  another value or omits the requested choice, or, for the user's own mode change, does not say which mode is active. A
-  named start continues by resume or load or fails (uncontinuable runs capture nothing new and withdraw Restart of that
-  launch; unusable or >128 B opening IDs, a resume or load answered with another conversation, and a protocol version
-  other than 1 fail; load replay, superseded changes and answer order in detail).
+- R-A6JEC: Codex checks the gateway, provider, instructions and effective permissions before accepting a root. Model and
+  effort picks apply to the next user turn. Save them only on confirmation (detail). On ACP apply mode, model and effort
+  before the first turn and after `/clear` (a model or effort the agent does not offer is a warning: R-ZE9PQ). Save the
+  active pair on an accepted `/model` or `/effort`. When plain Restart carries it, its exact IDs replace both launch
+  selectors (an absent ID leaves that setting to the agent), and a fallback at Restart or `/clear` updates it only when
+  setup finishes normally. Warn when any setting answer, the user's own included, reports another value or omits the
+  requested choice, or, for the user's own mode change, does not say which mode is active. A named start continues by
+  resume or load or fails (uncontinuable runs capture nothing new and withdraw Restart of that launch; unusable or >128
+  B opening IDs, a resume or load answered with another conversation, and a protocol version other than 1 fail; load
+  replay, superseded changes and answer order in detail).
 - R-GB1W8: Codex keeps client and server IDs separate and fails on ambiguous messages or unanswered setup requests. On
   ACP unhandled agent updates show once as a dim notice, unhandled agent requests are refused (except under a waiting
   request's ID, R-FW5K0), and non-protocol output is noticed a few times then skipped, though a broken JSON line can
@@ -715,14 +716,14 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-ZE9PQ: Take the snapshot, prompt record and undelivered list under the attachments lock that replaces the old
   viewer. Attach serves one snapshot, the record and list in `Prompts` messages, `ReplayComplete`, then live events,
   only while connected to the host (refused before takeover otherwise, with the link's reason, or as not found with the
-  way out once the host is gone, and refused to retry while a cleared conversation, a change of root confirmation or a
-  queue removal awaits publication). Detach viewers on re-adoption, a host refused for good or gone, Restart, transcript
-  replacement or a refusal that won't fit the backlog. `PromptsSaved` is live only. Phase, queue, pending-change and
-  turn uncertainty changes are live only. The snapshot supplies all four, including lost continuity even without a
-  retained gap. Keep the uncertain turn's start for identity and omit elapsed time through its end. Pass over stdout and
-  gaps after the exit, or once the protocol stream closed or was given up on with an Error (ordering in detail). In
-  snapshots and live metadata, drop context before it costs any other data. Omit it from both and skip usage-only
-  updates unless the full metadata fits a live update with the largest pair (detail).
+  way out once the host is gone, and refused to retry while a cleared conversation, a change of root confirmation, a
+  queue removal or prompt return awaits publication). Detach viewers on re-adoption, a host refused for good or gone,
+  Restart, transcript replacement or a refusal that won't fit the backlog. `PromptsSaved` is live only. Phase, queue,
+  pending-change and turn uncertainty changes are live only. The snapshot supplies all four, including lost continuity
+  even without a retained gap. Keep the uncertain turn's start for identity and omit elapsed time through its end. Pass
+  over stdout and gaps after the exit, or once the protocol stream closed or was given up on with an Error (ordering in
+  detail). In snapshots and live metadata, drop context before it costs any other data. Omit it from both and skip
+  usage-only updates unless the full metadata fits a live update with the largest pair (detail).
 - R-HCKBW: Hold the attachments lock from ownership check through delivery, and refuse input from an attachment made
   before the runtime last rebuilt its state from a checkpoint or a clear last opened a conversation (a stop aimed at a
   queued prompt from one does nothing, silently). Runtime refusals go to that viewer alone, naming the prompt, the
@@ -733,18 +734,20 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   question takes one response and refuses any other, and while a form waits mode and setting changes are refused. One
   attachment's inputs are handled, and the events they cause reach viewers, in the order they arrive (refusals excepted,
   detail).
-- R-D4659: (Dormant: R-JWP00) Delivered prompts go immediately to mid-turn-capable open sessions unless held (R-S4ME6,
+- R-D4659: (Dormant: R-JWP00) Delivered prompts go immediately to sessions that split turns unless held (R-S4ME6,
   R-BWGME), else wait in the runtime's prompt queue (R-ACCKR) unless retracted, and refuse past its bounds or while
   waiting, ended, backpressured, or unreadable (detail).
-- R-S4ME6: To mid-turn-capable agents, a prompt during a turn ends the open turn as superseded (with no
+- R-S4ME6: A steer joins the turn the viewer saw, keeping its clock, or comes back without starting a turn. Explicit
+  Queue waits for a new turn. For agents that split, a prompt during a turn ends the open turn as superseded (with no
   `finished_at_ms`) in the same step and starts the new one (carrying over running tool calls), except while a
   permission request or a form is pending or after a cancel (detail).
-- R-ACCKR: Prompts the agent cannot take yet wait in one first-in, first-out queue in the runtime (up to 16 prompts and
-  128 KiB, refusing past either). Each keeps one ID across queue updates, release and adoption. Every change reaches
-  live viewers as one whole-queue update. Record every open prompt and the 64 most recently accepted settled ones by
-  prompt ID in acceptance order, tracking which an accepted checkpoint holds. Refuse repeated IDs still in the record or
-  undelivered list and new prompts while 64 or more sent prompts lack evidence of a read (evidence and settlement in
-  detail). Keep prompts the agent did not get or may not have got, with their text and file paths, in a separate list
+- R-ACCKR: Prompts the agent cannot take yet wait in one queue in arrival order (steers go first during their turn, up
+  to 16 prompts and 128 KiB, refusing past either). Each keeps one ID across queue updates, release and adoption. Every
+  change reaches live viewers as one whole-queue update. Record every open prompt and the 64 most recently accepted
+  settled ones by prompt ID in acceptance order, tracking which an accepted checkpoint holds. Refuse repeated IDs still
+  in the record or undelivered list and new prompts while 64 or more sent prompts lack evidence of a read (evidence and
+  settlement in detail). Return protocol refusals and expired steers by ID to the sending attachment if still present.
+  Keep other prompts the agent did not get or may not have got, with their text and file paths, in a separate list
   across Restart. Warn for each and give the counts together (bounds and accepted gaps in detail).
 
 ## Rules
@@ -872,10 +875,15 @@ even partway through an opening reply. Never initialize an established connectio
 
 Format 11 adds the optional Guarded reviewer to the launch plan (only automatic review on Guarded Codex), and a distinct
 `client_user_message_id` to every Codex prompt in the write-ahead record and nowhere else (R-650Q4). Reject either field
-under an older header even when null. Reserve the queue's intent (default or explicit queue) and target turn for a held
-steer. An ACP queue holds neither field. A Codex turn must keep every prompt ID it takes, including steers. The prompt
-record reserves `Refused` for a conclusive refusal. A supervisor unable to display that outcome refuses adoption
-(R-HADPJ).
+under an older header even when null. Save explicit queue intent and a held steer's target turn. An ACP queue holds
+neither field. Read the old ACP `mid_turn_prompts` flag as `Split` when true and `Wait` when false or absent. Never
+change that choice on adoption.
+
+Keep the Codex turn number and every prompt ID it takes, including steers, even after their rows or record entries fall
+out. Save the outstanding submission with its text, files, client ID, target and any deferred stop or completion
+(R-S4ME6). Restore model discovery, active and pending settings, a switch awaiting confirmation, a turn's reroute and
+the settled pair with its position (R-A6JEC). A refusal returned to the sender stays in the prompt record as `Refused`
+(R-ACCKR). No viewer's return channel survives adoption.
 
 Format 10 adds the prompt record and undelivered list, the number of conversations opened by `/clear` in this run, the
 prompt ID on each unwritten prompt and on the turn it started, and the driver's evidence about outstanding prompt
@@ -1012,6 +1020,11 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_nine
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_nine_golden_checkpoints_are_adopted,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_ten_blobs_match_the_golden_fixtures,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_ten_golden_checkpoints_are_adopted,
+test:acp/tests.rs::a_session_restored_from_before_the_flag_keeps_queueing,
+test:codex/tests.rs::stop_by_steer_waits_for_its_answer,
+test:codex/tests.rs::ctrl_c_stops_the_turn_before_the_steer_answer,
+test:codex/tests.rs::a_failed_interrupt_allows_one_explicit_retry,
+test:codex/tests.rs::a_late_interrupt_error_cannot_rearm_a_new_turn,
 test:checkpoint/tests.rs::format_eleven_blobs_match_the_golden_fixtures,
 test:checkpoint/tests.rs::older_headers_refuse_codex_state,
 test:checkpoint/tests.rs::adoption_refuses_an_unsupported_reviewer,
@@ -1109,7 +1122,7 @@ the 8 permission requests and a cancellation of each of the 8 questions it may h
 can let go (a permission answer, cancelling such requests, a form's answer or withdrawal, a stop, one that gives up a
 clear included, a turn's end, an output gap, the session opening or a finished conversation clear or one given up
 releases them), whose size the queue's 128 KiB bounds; the conversation ID they carry is held to 128 bytes (R-A6JEC). So
-no checkpoint records more than a later runtime can read (R-HADPJ). An agent that takes a prompt mid-turn gets each
+no checkpoint records more than a later runtime can read (R-HADPJ). An ACP agent that takes a prompt mid-turn gets each
 prompt at once, outside R-D4659's queue, so this bound and R-ACCKR's on unread prompts limit a flood of them.
 
 Reserve two messages and 1 MiB in total for a Codex setup step. The two sent together are `initialized` and the gateway
@@ -1536,6 +1549,23 @@ thread can enable a disabled project layer (R-ZED3J). Omit the override then unl
 untrusted choice. Never copy disabled instructions or replace base instructions or project files. A failed read that
 also leaves the provider or permissions unknown fails setup. See R-ANJE2 for what Codex itself persists.
 
+After the gateway check, page through `model/list` for this provider. Use the model's wire name. Skip hidden models.
+Limit discovery to 16 pages and 128 KiB of retained choices. Warn and discard a partial or unusable list. It supplies
+this session's choices and media capabilities only. Never replace the helm's launch catalog with it.
+
+Offer `/model` and `/effort` for the next `turn/start`. Validate effort against the next model. Keep the previous effort
+if still offered when changing model, else take the new model's advertised default. Show pending choices separately from
+the thread settings. A retraction, a steer or an unsolicited turn leaves them pending. A successful clear drops them. A
+rejected start drops the choice it carried, preserving any newer pick. Choosing the active pair again cancels an unsent
+change when no switch is awaiting confirmation. Recheck a newer pick against the active pair when the switch settles.
+Codex need not report a change to the same settings.
+
+Save a switch for plain Restart only once the start was accepted (R-ACCKR) and a validated root settings update confirms
+the requested values, in either order. Use the whole reported pair and the update's position (R-ZRWZT). A mismatch or a
+turn ending without confirmation warns and leaves the last settled pair intact. An unsolicited settings report updates
+the display alone. A `model/rerouted` changes only this turn's model and media support. When opening with a settled
+pair, warn on a fallback and save the pair the opening actually confirmed.
+
 **ACP.**
 
 The initial prompt is the protocol's first turn, never an argument. Antigravity (Farhelm) gets the Farhelm instructions
@@ -1649,7 +1679,11 @@ request or a pending change (R-HCKBW) and a conversation clear, which do not nam
 is the way on within the run, and Replace starts over. Such a run saved while starting fails at its next setup step. A
 run an earlier build saved with an empty or control-character ID is handled the same way.
 
-enforced_by: test:codex/tests.rs::only_the_outstanding_gateway_reply_can_unlock_setup,
+enforced_by: test:codex/settings.rs::repeated_cursor_discards_partial_choices,
+test:codex/settings.rs::only_a_confirmed_switch_replaces_the_saved_pair,
+test:codex/settings.rs::either_order_needs_both_reports,
+test:codex/settings.rs::restart_fallback_and_clear_use_confirmed_settings,
+test:codex/tests.rs::only_the_outstanding_gateway_reply_can_unlock_setup,
 test:codex/policy.rs::gateway_requires_a_consistent_answer_without_repeating_errors,
 test:codex/policy.rs::append_only_to_an_established_effective_value,
 test:runtime/tests/codex.rs::codex_refuses_a_failed_gateway_or_an_unguarded_opening,
@@ -1883,6 +1917,11 @@ restore the session. Before the opening reply names the root, retain failed sett
 Reject an unidentified update or an overflow of this bounded record. Only the root's failures count once identified. An
 unrestricted opening reply itself also latches YOLO.
 
+Keep an unresolved start's request ID across adoption, even after timeout or an ambiguous error. An observed root turn
+might belong to a goal. Interrupt newly identified work on the root's start notification or the matching reply, skipping
+the candidate and successor IDs already finished or targeted. Only a definitive rejection or matching success settles
+the start. The failed session accepts no further work.
+
 **ACP.**
 
 For Antigravity (Farhelm), read permission modes only from the `configOptions` entry with ID `mode`, regardless of its
@@ -1957,6 +1996,8 @@ test:codex/policy.rs::guarded_checks_the_entire_sandbox_at_open_and_on_updates,
 test:codex/policy.rs::effective_settings_must_still_match_the_launch,
 test:codex/tests.rs::settings_before_the_opening_reply_are_checked_against_the_eventual_root,
 test:codex/tests.rs::unrestricted_opening_latches_even_when_refused,
+test:codex/tests.rs::widening_before_the_turn_id_interrupts_once_in_either_order,
+test:codex/tests.rs::a_rejected_start_retires_the_late_interrupt,
 test:codex/tests.rs::widening_interrupts_only_the_running_root_and_latches_the_warning,
 test:runtime/tests.rs::widening_permissions_loses_the_session_and_interrupts_the_active_turn,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::giving_up_on_a_switch_that_does_not_ask_counts_it_as_made,
@@ -2123,10 +2164,10 @@ still serve. A Restart detaches the viewers before it closes the runtime they wa
 its snapshot named (R-6A50T). An attach to a session whose agent host has ended, or that no runtime here drives, is
 refused as not found, with the way out, like an attach to a missing terminal; one whose host is disconnected,
 reconnecting, still being caught up with or unusable is refused as unavailable, with the link's reason. So is one while
-the runtime withholds events until a checkpoint holds a cleared conversation (R-BWGME), a change of root confirmation or
-a removal from the queue (R-650Q4). The snapshot would already show what a reconnect could still undo. For an
-unconfirmed Codex root, publication also waits for capture withdrawal (R-K32D7). The agent exiting ends no attachment.
-Takeover, pause and stall work as for a terminal's attachment (R-CQ5K5).
+the runtime withholds events until a checkpoint holds a cleared conversation (R-BWGME), a change of root confirmation, a
+retraction (R-650Q4) or a prompt's return to its sender (R-ACCKR). The snapshot would already show what a reconnect
+could still undo. For an unconfirmed Codex root, publication also waits for capture withdrawal (R-K32D7). The agent
+exiting ends no attachment. Takeover, pause and stall work as for a terminal's attachment (R-CQ5K5).
 
 When lost output makes the open turn uncertain (R-2G0T3), send `TurnUncertain` live and set `ActiveTurn.uncertain` on
 attach (R-6A50T). Mark the warning as `OutputLost` so a snapshot preserves where continuity broke, even for a dropped
@@ -2238,12 +2279,22 @@ earlier state showed. A clear that opens a conversation makes an attachment old 
 the agent's answer, even before the checkpoint that allows viewers to see the new conversation (R-BWGME). A stop aimed
 at a queued prompt from such an attachment does nothing, silently. Any other stop from one is refused.
 
-A viewer's inputs on one attachment are handled one at a time in the order they arrive, and the events an input the
-runtime takes causes reach viewers in that order: a prompt's `UserPrompt` or the queue update listing it comes ahead of
-anything a later input on that attachment causes, events held back until a checkpoint holds them (R-650Q4) included. A
-refused input causes no event; its refusal, which names the prompt when it was one, the question and the submission when
-it was a response to one (`QuestionResponseRefused`), the clear when it was one (`ClearRefused`), and is an
-`InputRefused` notice otherwise, goes to that viewer alone on its own path
+For Codex, check every file against the completed uploads of this session (R-MQ6EB). Refuse the whole prompt on a
+missing or foreign file. Check the original paths again before handing over a write, even after adoption. Use the
+session and state directory the supervisor connected to. Require the upload's exact published path and a regular file
+with one link, outside staging. The directory is the record of publication. This assumes other processes of the same
+user leave it alone (R-0T985).
+
+At dispatch check the destination model's media capabilities (R-A6JEC). Use `localImage` for supported images and
+`localAudio` for WAV only with positive audio support. Without it refuse the message, including any text. For other
+files send quoted paths as text and warn that the sandbox can prevent access. A steer uses the current turn's model,
+including a reroute. Never infer media support from a pending change to a different model.
+
+A viewer's inputs on one attachment are handled one at a time in arrival order. Events produced at intake reach viewers
+in that order, including events held back for a checkpoint (R-650Q4). A steer's `UserPrompt` comes from the later
+acceptance step (R-S4ME6). A refusal at intake causes no event. The refusal, which names the prompt when it was one, the
+question and the submission when it was a response to one (`QuestionResponseRefused`), the clear when it was one
+(`ClearRefused`), and is an `InputRefused` notice otherwise, goes to that viewer alone on its own path
 (`crates/farhelm-supervisor/src/service/direct_stream.rs`), never inside one step's events, but in any order relative to
 the events of other inputs on that attachment, earlier ones included. When a refusal finds the backlog full, the viewer
 is detached with `other`, to attach again and settle from the snapshot and prompt record (R-1RGP7, R-A70GF).
@@ -2255,30 +2306,44 @@ other turn, prompt, change or request between turns. Stopping a turn still answe
 cancelled (below).
 
 Once a cancel has been sent for the open turn, any permission request arriving for it is answered cancelled immediately;
-a second stop of the same turn sends no second protocol cancel (Antigravity (Farhelm): `session/cancel`) and still
-answers as cancelled any permission request remaining pending (such as from an earlier checkpoint). When a turn
-finishes, any leftover pending permission requests are withdrawn. Forms the agent asked (R-FW5K0) go the same way at a
-cancel, after it and at the turn's end, but never undo a response already taken. A stop with nothing to act on is
-accepted, reaches no agent and raises no warning. One from an attachment made before the runtime last rebuilt its state
-is handled as above instead. Except for stops confined to the queue (below), a stop to an agent that has ended or is not
-reading its input (R-PS4ZX) is refused like any other input.
+a second stop of the same turn sends no second protocol cancel while the first is pending or acknowledged (Antigravity
+(Farhelm) sends `session/cancel` only once) and still answers as cancelled any permission request remaining pending
+(such as from an earlier checkpoint). When a turn finishes, any leftover pending permission requests are withdrawn.
+Forms the agent asked (R-FW5K0) go the same way at a cancel, after it and at the turn's end, but never undo a response
+already taken. A stop with nothing to act on is accepted, reaches no agent and raises no warning. One from an attachment
+made before the runtime last rebuilt its state is handled as above instead. Except for stops confined to the queue
+(below), a stop to an agent that has ended or is not reading its input (R-PS4ZX) is refused like any other input.
 
 The first response to a question that the runtime takes settles it. Any later one, from this viewer or another, or one
 to a question that was withdrawn meanwhile, is refused and sends the agent nothing. A response that breaks the
 question's own rules is refused too, and the question keeps waiting. While one waits, a mode or setting change is
 refused with that reason (R-A6JEC): the agent could drop the question over it and leave the user answering nobody.
 
-A stop aimed at a prompt the viewer saw only as sent cancels the turn it started if that turn is still open. If the
-prompt waits, the stop says whether to take it back, cancel the older turn the viewer saw, or do nothing. The runtime
-decides and acts in one step. A stop aimed at a queued prompt names it by its ID (R-ACCKR) and takes it back only if it
-still waits. It never cancels a turn. If the prompt has left the queue it causes no event, warning or checkpoint.
+A stop aimed at a prompt the viewer saw only as sent cancels the turn it started or joined if that turn is still open.
+On Codex, wait for proof of acceptance before interrupting by prompt ID. A `turn/started` while a start is outstanding
+could belong to an unsolicited turn. A refusal never transfers the stop to that turn. When the stop also names the open
+turn targeted by an unanswered steer, interrupt that turn immediately, even if the steer later fails. After Codex
+rejects an interrupt or its reply times out, another explicit stop can retry it for the same open turn. Keep refusing
+steers and cancelling requests in the meantime. The completion determines how the turn ended even when the interrupt was
+acknowledged. If the prompt waits, the stop says whether to take it back, cancel the older turn the viewer saw, or do
+nothing. The runtime decides and acts in one step. A stop aimed at a queued prompt names it by its ID (R-ACCKR) and
+takes it back only if it still waits. It never cancels a turn. If the prompt has left the queue it causes no event,
+warning or checkpoint.
 
 Taking a prompt back removes it from the queue in any phase. Its queue update names the prompt's ID so the viewer that
 asked can return it to the editor. Viewers get the update only once a checkpoint holds the removal (R-650Q4). A stop
 aimed at the queue, or one aimed at a prompt still waiting that asks for no cancellation, sends the agent nothing. It is
 taken even while backpressure or an ended agent refuses other input.
 
-enforced_by:
+enforced_by: test:codex/tests.rs::stop_waits_for_start_ownership,
+test:codex/tests.rs::stop_by_steer_waits_for_its_answer,
+test:codex/tests.rs::ctrl_c_stops_the_turn_before_the_steer_answer,
+test:codex/tests.rs::a_failed_interrupt_allows_one_explicit_retry,
+test:codex/tests.rs::a_late_interrupt_error_cannot_rearm_a_new_turn,
+test:codex/tests.rs::a_rejected_start_never_steers_or_stops_a_goal_turn,
+test:codex/settings.rs::steer_uses_this_turns_model_even_with_a_choice_waiting,
+test:codex/input.rs::unsupported_recording_never_sends_the_preamble_alone,
+test:crates/farhelm-supervisor/src/attachments.rs::only_published_uploads_in_the_target_session_are_usable,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_refused_clear_changes_nothing_and_asks_for_no_checkpoint,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::a_stop_of_an_ended_turn_leaves_the_next_one_running,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::a_stop_of_a_prompt_ends_the_turn_it_started,
@@ -2313,12 +2378,12 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_retraction_i
 
 ### R-D4659: Prompts from other agents
 
-Such a prompt is a `PromptDelivery::Direct`. It waits through a clear even before the new conversation is named
-(R-BWGME). Otherwise it goes the way a viewer's prompt does: one the agent cannot take yet waits in the runtime's prompt
-queue (R-ACCKR), with its bounds, its refusals and its drops, and goes in order as the agent becomes able to take it
-unless a viewer takes it back (R-HCKBW). This queue is the one exception to R-E4NJS's "no queue", which covers prompts
-typed into a terminal. Delivery holds the session's lifecycle claim (R-5AZYG) and, as R-E4NJS says, has no receipt store
-or idempotency key, so a retry is a new prompt.
+Such a prompt is a `PromptDelivery::Direct`. It names no observed turn, so on Codex it waits for a new one. It waits
+through a clear even before the new conversation is named (R-BWGME). Otherwise it goes the way a viewer's prompt does:
+one the agent cannot take yet waits in the runtime's prompt queue (R-ACCKR), with its bounds, its refusals and its
+drops, and goes in order as the agent becomes able to take it unless a viewer takes it back (R-HCKBW). This queue is the
+one exception to R-E4NJS's "no queue", which covers prompts typed into a terminal. Delivery holds the session's
+lifecycle claim (R-5AZYG) and, as R-E4NJS says, has no receipt store or idempotency key, so a retry is a new prompt.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed,
@@ -2330,15 +2395,36 @@ test:/crates/farhelm/tests/e2e/direct_agents.rs::a_prompt_during_a_turn_goes_at_
 
 ### R-S4ME6: Prompts during a turn
 
-Whether an agent takes a prompt while a turn is open is its protocol adapter's answer, read once when the session opens
-and advertised in the session's metadata, where a conversation clear (R-BWGME) keeps it; the runtime reads its own
-decision back from there, so a session restored from a checkpoint written before the flag existed keeps queueing until
-its next start or Restart. Such a prompt is checkpointed before it is sent, like any other (R-650Q4). The open turn ends
-as superseded (`superseded`, with no `finished_at_ms`) in the step that sends the prompt, right before the prompt's
-`UserPrompt` and its turn's `TurnStarted`, so the session goes from Running to Running with no Idle between (R-N0Z5E)
-and sounds no turn-finished cue. The open turn's running tool calls are not reported cancelled: the agent keeps the
-commands it left running, and their end arrives under the new turn. The agent's later answer to the ended turn's prompt
-can show that it read a prompt (R-ACCKR). It never ends the new turn.
+The session advertises `Wait`, `Split` or `Steer`. A waiting agent takes no prompt until the open turn ends.
+
+**Codex (Steer).** An explicit Queue waits for a new turn, as does a prompt that names no observed turn. Only a default
+send naming the open turn can steer. Refuse a stale target or a turn already stopping, finished or known unable to take
+steers. Count at most 1024 prompts for one turn, including held and unanswered steers. Never reuse an ID still naming
+that turn.
+
+Send one prompt request at a time. A start takes its own turn number and clock. An unsolicited root turn gets both
+without a user prompt. Wait for proof that a start was accepted before steering it. Send `turn/steer` with the root ID
+and that turn's Codex ID as `expectedTurnId`. An accepted steer adds its `UserPrompt` inside the turn. It keeps the same
+number, start time and running tools. If completion wins the race with the reply, refuse held steers and wait for the
+outstanding one's fate before publishing the end. Never turn a refused steer into a start (R-ACCKR).
+
+While a start awaits acceptance, a root notification alone does not identify its turn. If a goal finishes before Codex
+accepts the start under another ID, keep the local number, clock, stops and held steers with the start. Use only the
+accepted ID's completion and reroute. Do not invent a second historical boundary for the finished goal.
+
+If Codex starts another turn during that wait, keep its identity, start time, reroute and any completion. Publish it
+before releasing the next queued prompt. A rejected start ends as a failed turn. Preserve a turn Codex started
+independently, including when a local upload check refused the write.
+
+**ACP (Wait or Split).** Whether an agent takes a prompt while a turn is open is its protocol adapter's answer, read
+once when the session opens and advertised in the session's metadata, where a conversation clear (R-BWGME) keeps it; the
+runtime reads its own decision back from there, so a session restored from a checkpoint written before the flag existed
+keeps queueing until its next start or Restart. Such a prompt is checkpointed before it is sent, like any other
+(R-650Q4). The open turn ends as superseded (`superseded`, with no `finished_at_ms`) in the step that sends the prompt,
+right before the prompt's `UserPrompt` and its turn's `TurnStarted`, so the session goes from Running to Running with no
+Idle between (R-N0Z5E) and sounds no turn-finished cue. The open turn's running tool calls are not reported cancelled:
+the agent keeps the commands it left running, and their end arrives under the new turn. The agent's later answer to the
+ended turn's prompt can show that it read a prompt (R-ACCKR). It never ends the new turn.
 
 Delivery of held prompts below excludes any taken back by a viewer (R-HCKBW). Nothing goes mid-turn while a permission
 request or a form (R-FW5K0) is pending, since the user answers it first and nobody has checked what an agent does with a
@@ -2360,7 +2446,7 @@ user answers it, or until it is withdrawn (its turn ended, R-HCKBW). A viewer ca
 still queued (R-HCKBW). The runtime never reorders or takes back a prompt already taken for delivery to the agent
 (R-PXT0D).
 
-enforced_by:
+enforced_by: test:codex/tests.rs::one_prompt_has_one_fate,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_agent_cannot_report_supersession,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_wait_while_a_permission_is_pending_or_a_cancel_was_sent,
@@ -2382,11 +2468,12 @@ A prompt the agent cannot take yet, a viewer's (R-HCKBW) or another agent's (R-D
 one sent while the session starts, while a conversation clear runs (a viewer's only once the new conversation is named,
 R-BWGME), while a permission request waits on the user, with or without a turn open (R-S4ME6,
 `CONTRACT/harness-antigravity.md`, R-7SXR6), while a form does (R-FW5K0), during a turn the agent cannot take a prompt
-in, or while other prompts already wait, since the queue keeps the order prompts came in. They go to the agent oldest
-first as it becomes able to take each (R-S4ME6). The queue holds up to 16 prompts and 128 KiB, so a snapshot always
-lists it whole (R-6A50T) within the stream's bound (R-7KWMV); a prompt past either is refused with the reason, and so is
-one to a run that failed. The queue is saved in every checkpoint, so it outlives viewers, the desktop app and the
-supervisor (R-AE47K).
+in, or behind earlier prompts for the same destination. List them in arrival order and send the oldest eligible one.
+During a Codex turn only a steer for that turn can go, even past an earlier Queue. Count intent and target in the size
+of the saved prompt (R-S4ME6). The queue holds up to 16 prompts and 128 KiB, so a snapshot always lists it whole
+(R-6A50T) within the stream's bound (R-7KWMV); a prompt past either is refused with the reason, and so is one to a run
+that failed. The queue is saved in every checkpoint, so it outlives viewers, the desktop app and the supervisor
+(R-AE47K).
 
 The runtime records prompts by their own IDs (R-QEZRK). Refuse a send whose ID is still in the record or undelivered
 list, including a list kept until a clear is saved. The record has an ID of its own and counts all prompts accepted. In
@@ -2397,16 +2484,27 @@ With 64 or more sent and unread, refuse a new prompt saying the agent is not rea
 When a run ends, fails or loses its session, an open prompt never handed over is undelivered, and one handed over is
 uncertain. A prompt the host discards is undelivered even on a continuing run.
 
-The driver decides what shows a read. For ACP an answer to the prompt's own request counts, whatever the result. Once
-the host reports the write, an answer to the request of the turn the prompt split counts too. Ending that turn locally
-proves nothing, and keeping its request for this purpose never holds up `/clear`. A read covers every earlier prompt on
-the same input stream. Naming a new conversation for a clear covers the prompts written before that request.
+For Codex, a successful start reply or the root user message echoing the supervisor's `clientUserMessageId` proves a
+read. A steer needs its own accepted reply naming the expected turn. A write alone leaves either submission sent and
+open. No longer retractable, it can still be refused. Preserve its text and files even before it has a row. Losing the
+answer after handoff leaves delivery uncertain unless there is proof of a read.
 
-Work on a prompt in this conversation (a message, thought, tool call or update, plan, permission request or form) counts
-after the host reports the write only if no earlier request was unanswered or command still running then. News about
-settings, modes, commands or usage proves nothing. For a write first learned of at adoption, only an answer to the
-prompt's own request counts directly in the replayed tail, since the other output might predate the write. Accepted gap:
-even live, output the agent had already produced when the prompt was written can count as a read.
+A conclusive protocol rejection means the message did not arrive, even after a write. The same goes for a held steer
+whose turn ended. Settle either as `Refused` if the sending attachment is still present. Wait for a checkpoint holding
+that outcome before returning the prompt by ID on that attachment's refusal channel. A disconnect after settlement
+leaves the saved record to tell the sender. If the attachment was already gone, including after takeover or adoption,
+settle as `Undelivered` instead and list the message. Never return it to a different viewer's editor.
+
+For ACP an answer to the prompt's own request counts, whatever the result. Once the host reports the write, an answer to
+the request of the turn the prompt split counts too. Ending that turn locally proves nothing, and keeping its request
+for this purpose never holds up `/clear`. A read covers every earlier prompt on the same input stream. Naming a new
+conversation for a clear covers the prompts written before that request.
+
+On ACP, work on a prompt in this conversation (a message, thought, tool call or update, plan, permission request or
+form) counts after the host reports the write only if no earlier request was unanswered or command still running then.
+News about settings, modes, commands or usage proves nothing. For a write first learned of at adoption, only an answer
+to the prompt's own request counts directly in the replayed tail, since the other output might predate the write.
+Accepted gap: even live, output the agent had already produced when the prompt was written can count as a read.
 
 Every prompt keeps one ID for its whole life (R-QEZRK), including across checkpoints. A waiting prompt from an older
 checkpoint that supplied no ID or repeated one gets an ID derived from the run and its place, the same at every
@@ -2415,8 +2513,9 @@ entry, which can still have the old ID or none at all, so an upgrade never puts 
 
 Every change to the queue (a prompt joining it, leaving it for the agent, taken back, or dropped) is one queue update
 listing the whole queue, emitted in the step that made the change. A prompt leaving for the agent has its update ahead
-of its `UserPrompt`, which its `TurnStarted` follows directly (R-6A50T). The update is live only (R-ZE9PQ). A removal at
-the user's request reaches viewers only once a checkpoint holds it (R-650Q4).
+of any `UserPrompt` for it. On ACP that row starts a turn immediately. Codex starts the turn first and echoes only
+accepted prompts (R-6A50T). The update is live only (R-ZE9PQ). A removal at the user's request reaches viewers only once
+a checkpoint holds it (R-650Q4).
 
 When the run ends or Restart closes it, list every undelivered or uncertain prompt, including the launch's first prompt
 and any a clear still holds. Never list a prompt the user took back. This applies on a failed start, a clear's Guarded
@@ -2446,13 +2545,15 @@ that transcript, repeat every warning given before the replay, ahead of anything
 including a prompt held during startup. That includes warnings from attempts that never got the agent ready in the
 conversation they were continuing, however many Restarts failed in between (R-A6JEC).
 
-Accepted gaps: a prompt already written by an older version counts as read. A crash before the next checkpoint can lose
-a new prompt unless its sender still holds a copy (orderly stop, R-4TAK1). A host that ends while no supervisor is
+Accepted gaps: a prompt already written under formats 1–9 counts as read. A crash before the next checkpoint can lose a
+new prompt unless its sender still holds a copy (orderly stop, R-4TAK1). A host that ends while no supervisor is
 following it takes its list with it (R-8D35C). Once the host is gone the supervisor alone keeps it across failed
 Restarts, including an unreachable replacement, until a new host takes over (R-KTME5) or the supervisor's own exit
 (R-VVYHG).
 
-enforced_by:
+enforced_by: test:codex/input.rs::held_input_cost_includes_its_destination,
+test:runtime/tests.rs::one_prompt_has_one_fate_with_steering,
+test:runtime/tests.rs::an_unanswered_steer_is_recoverable_on_either_side_of_handoff,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_after_the_host_is_gone,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_the_surviving_host_never_saved,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_when_the_replacement_stops_answering,

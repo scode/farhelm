@@ -152,11 +152,11 @@ use farhelm_proto::direct_agent::{
     ActiveTurn, ClearObstacle, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption,
     ContextUsage, DIRECT_AGENT_MAX_ID_BYTES, DIRECT_AGENT_MAX_LIST,
     DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentInput,
-    DirectAgentOutput, IfWaiting, ModeInfo, NoticeKind, PendingChange, PendingKind,
-    PermissionOption, PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry,
-    PlanStatus, PromptRecording, QuestionAction, QuestionAnswer, QuestionOutcome, SessionMeta,
-    StopReason, StopTarget, ToolBody, ToolDiffTotals, ToolKind, ToolLocation, ToolOutcome,
-    diff_as_drawn,
+    DirectAgentOutput, IfWaiting, MidTurnBehavior, ModeInfo, NoticeKind, PendingChange,
+    PendingKind, PermissionOption, PermissionOptionKind, PermissionOutcome, PermissionRequest,
+    PlanEntry, PlanStatus, PromptRecording, QuestionAction, QuestionAnswer, QuestionOutcome,
+    SessionMeta, StopReason, StopTarget, ToolBody, ToolDiffTotals, ToolKind, ToolLocation,
+    ToolOutcome, diff_as_drawn,
 };
 use serde::de::{DeserializeOwned, IgnoredAny, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -738,7 +738,15 @@ fn tolerant_meta<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SessionMe
     {
         meta.remove("context");
     }
-    Ok(serde_json::from_value(value).unwrap_or_default())
+    // Older checkpoints have a boolean here. An absent flag predates
+    // mid-turn delivery and must keep waiting, even for an adapter
+    // that would split turns if the session were started today.
+    let split = value.get("mid_turn_prompts") == Some(&Value::Bool(true));
+    let mut meta: SessionMeta = serde_json::from_value(value).unwrap_or_default();
+    if split {
+        meta.mid_turn_behavior = MidTurnBehavior::Split;
+    }
+    Ok(meta)
 }
 
 /// ACP v1 reports the current window in tokens. Neither count alone
@@ -2292,7 +2300,11 @@ impl AcpDriver {
         // read it from there, and the driver reads its own decision back from
         // it ([`Self::mid_turn_open`]), so a run restored from a checkpoint
         // written before the flag existed keeps queueing until its next start.
-        self.state.meta.mid_turn_prompts = self.adapter.takes_prompt_mid_turn();
+        self.state.meta.mid_turn_behavior = if self.adapter.takes_prompt_mid_turn() {
+            MidTurnBehavior::Split
+        } else {
+            MidTurnBehavior::Wait
+        };
         out.event(DirectAgentOutput::SessionMetaUpdated(
             self.state.meta.clone(),
         ));
@@ -3526,7 +3538,7 @@ impl AcpDriver {
     /// is what a cancel already does to it, and its late answer is ignored
     /// either way (`CONTRACT.md`, R-S4ME6).
     fn mid_turn_open(&self) -> bool {
-        self.state.meta.mid_turn_prompts
+        self.state.meta.mid_turn_behavior == MidTurnBehavior::Split
             && self.state.permissions.is_empty()
             && self.state.questions.is_empty()
             && self
@@ -5782,7 +5794,14 @@ impl DirectAgentDriver for AcpDriver {
                 attachments,
                 recordings,
                 prompt_id,
+                intent,
+                steer_turn,
             } => {
+                if steer_turn.is_some()
+                    || intent != farhelm_proto::direct_agent::PromptIntent::Default
+                {
+                    return Err("This agent doesn't support steering or explicit queueing.".into());
+                }
                 let prompt_id = Some(prompt_id);
                 if let Phase::Failed { .. } = self.state.phase {
                     return Err("the agent's session is not open".to_string());
@@ -6284,6 +6303,14 @@ impl DirectAgentDriver for AcpDriver {
 
     fn forget_prompt(&mut self, id: &str) {
         self.state.prompt_requests.retain(|p| p.prompt_id != id);
+    }
+
+    fn prompt_turn(&self, id: &str) -> Option<u64> {
+        self.state
+            .turn
+            .as_ref()
+            .filter(|turn| turn.prompt_id.as_deref() == Some(id))
+            .map(|turn| turn.turn)
     }
 
     fn restore_prompts(
@@ -7422,6 +7449,7 @@ fn config_options(options: &[Value], mode_id: Option<&str>) -> Vec<ConfigOption>
                     _ => ConfigCategory::Other,
                 },
                 current,
+                pending: None,
                 choices,
             })
         })

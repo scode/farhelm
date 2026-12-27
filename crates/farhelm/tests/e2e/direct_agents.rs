@@ -454,6 +454,8 @@ async fn a_direct_agent_starts_streams_and_takes_prompts_from_viewers_and_agents
         .input(
             2,
             &DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "think pondering\nedit src/lib.rs\nplan read;write\ntext second-answer"
                     .to_string(),
                 attachments: Vec::new(),
@@ -1156,7 +1158,11 @@ async fn a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over()
             _ => None,
         })
         .expect("the attach's snapshot at least");
-    assert!(meta.mid_turn_prompts, "{meta:?}");
+    assert_eq!(
+        meta.mid_turn_behavior,
+        farhelm_proto::direct_agent::MidTurnBehavior::Split,
+        "{meta:?}"
+    );
 
     let before = viewer.on(2).len();
     viewer
@@ -1305,6 +1311,8 @@ async fn cancelling_a_turn_ends_the_commands_a_mid_turn_prompt_carried() {
         .input(
             2,
             &DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: format!("run build-step\ntext second-held\nawait {}", gate.display()),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -1482,6 +1490,8 @@ fn warnings(events: &[DirectAgentOutput]) -> Vec<&str> {
 /// so a repeated first line can turn a queue test into a duplicate-ID test (R-QEZRK).
 fn prompt_input(text: &str, attachments: &[&Path]) -> DirectAgentInput {
     DirectAgentInput::SendPrompt {
+        intent: Default::default(),
+        steer_turn: None,
         text: text.to_string(),
         attachments: attachments
             .iter()
@@ -1675,6 +1685,8 @@ async fn queued_prompts_outlive_their_viewer_and_a_supervisor_restart() {
         .input(
             2,
             &DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "text queued-one".into(),
                 attachments: vec![audio.to_string_lossy().into_owned()],
                 recordings: recordings.clone(),
@@ -2652,6 +2664,8 @@ async fn the_protocol_survives_the_launch_scope_wrapper() {
         .input(
             2,
             &DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "text through-the-wrapper".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
@@ -2980,6 +2994,8 @@ async fn restart_resumes_with_session_resume_keeping_the_carried_transcript() {
         .input(
             5,
             &DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "text after-restart".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),

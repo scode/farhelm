@@ -2521,6 +2521,8 @@ fn prompt_direct_agent(entry: &SessionEntry, prompt: &str) -> anyhow::Result<()>
     }
     handle
         .input(farhelm_proto::direct_agent::DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
             text: prompt.to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),

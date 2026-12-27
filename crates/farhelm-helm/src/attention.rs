@@ -688,6 +688,8 @@ mod tests {
         let frame = |input: DirectAgentInput| input.encode().unwrap();
         for counted in [
             DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "x".repeat(1024),
                 attachments: vec!["/tmp/upload/a.png".into()],
                 recordings: Vec::new(),
@@ -759,6 +761,8 @@ mod tests {
         }
         for sample in [
             DirectAgentInput::SendPrompt {
+                intent: Default::default(),
+                steer_turn: None,
                 text: "y".into(),
                 attachments: vec![],
                 recordings: Vec::new(),

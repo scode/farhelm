@@ -4,6 +4,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-27 (R-A70GF, R-P8XKC, R-DBDAA, R-51AQN, R-7Q1B1) From plan `direct-agent-codex`. Enter addresses the open
+  Codex turn. Queue explicitly waits for another one. Codex can reject a start or steer after the host saved it, so the
+  app keeps its copy until it learns the outcome. Several accepted messages can now name the same turn for a stop.
+  Pending model and effort choices apply to the next turn and must stay distinct from the settings the user is steering
+  with.
+
 - 2026-12-26 (R-7Q1B1, R-K1HWE, R-DBDAA) The maintainer chose to separate typing from answering by focus. Tab from chat
   reaches the answers even on a Mac that normally skips buttons. Escape there gives the draft focus again. See R-N40W8
   in the root history.

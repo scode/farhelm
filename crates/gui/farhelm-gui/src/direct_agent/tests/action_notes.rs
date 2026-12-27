@@ -235,6 +235,7 @@ fn prompt_stops_use_the_newest_sent_record(cx: &mut TestAppContext) {
                 h.fake()
                     .output(snapshot(vec![], open.then_some(turn), vec![]));
                 let sent = |prompt_id| PromptEntry {
+                    turn: None,
                     prompt_id,
                     state: PromptState::Sent,
                     saved: true,
@@ -258,6 +259,48 @@ fn prompt_stops_use_the_newest_sent_record(cx: &mut TestAppContext) {
             }
         }
     }
+}
+
+/// More than one prompt can join the same turn. A later steer mustn't
+/// hide an unresolved stop when the reattached transcript lost both rows.
+#[gpui::test]
+fn a_stop_follows_a_steer_past_a_later_send(cx: &mut TestAppContext) {
+    let mut h = opened(cx, steering_turn());
+    h.present();
+    h.submit("mine");
+    let id = h.id_of("mine");
+    assert!(matches!(
+        h.sent().as_slice(),
+        [(
+            DirectAgentInput::SendPrompt {
+                steer_turn: Some(1),
+                ..
+            },
+            true
+        )]
+    ));
+    h.present();
+    keys(h.cx, "escape");
+    assert_eq!(h.sent(), [stop_prompt(SENT_ID, Some(IfWaiting::TakeBack))]);
+    cut(&mut h, false);
+    h.fake().attach();
+    h.fake().output(steering_turn());
+    let joined = |prompt_id| PromptEntry {
+        prompt_id,
+        turn: Some(1),
+        state: PromptState::Sent,
+        saved: true,
+        read: true,
+    };
+    h.fake().output(Event::Prompts {
+        ledger: "test-ledger".into(),
+        accepted: 2,
+        record: vec![joined(id), joined("later".into())],
+        undelivered: vec![],
+        last: true,
+    });
+    h.fake().replay_complete();
+    note(&mut h, Some(SENT_WITH_STOP));
 }
 
 /// Ctrl+C explicitly named the older turn if the prompt had to wait. It

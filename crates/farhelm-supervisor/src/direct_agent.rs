@@ -24,8 +24,8 @@
 //!    key).
 //!
 //! Which driver and adapter a session gets is the per-kind decision
-//! `crate::agent_kind::direct_driver`; [`restore_driver`] and
-//! [`new_driver`] are its only production readers.
+//! `crate::agent_kind::direct_driver`. [`restore_driver`], [`new_driver`]
+//! and [`requires_session_uploads`] must agree on that choice.
 //!
 //! This module is the agent's side. The session's side lives in
 //! `crate::service`: the stream served to viewers (`direct_stream`), and the
@@ -59,6 +59,17 @@ pub(crate) const PROTOCOL_CODEX: &str = "codex";
 /// Antigravity (Farhelm)'s adapter.
 static ANTIGRAVITY_ACP: antigravity::AntigravityAcp = antigravity::AntigravityAcp;
 
+/// Codex local image and audio inputs let the agent open a path
+/// supplied by the viewer. Check every attachment in the prompt so
+/// changing how an attachment is encoded cannot bypass the check.
+#[warn(clippy::wildcard_enum_match_arm)]
+fn requires_session_uploads(kind: AgentKind) -> bool {
+    match direct_driver(kind) {
+        Some(DirectDriver::CodexDirect) => true,
+        Some(DirectDriver::AntigravityAcp) | None => false,
+    }
+}
+
 /// Which agents need a mid-turn prompt drift test. Ask the same adapter a
 /// new session uses, even if an older checkpoint still queues prompts.
 #[cfg(any(test, feature = "test-seams"))]
@@ -68,7 +79,8 @@ pub fn takes_prompt_mid_turn_for_test(kind: AgentKind) -> bool {
 
     match direct_driver(kind) {
         Some(DirectDriver::AntigravityAcp) => ANTIGRAVITY_ACP.takes_prompt_mid_turn(),
-        Some(DirectDriver::CodexDirect) | None => false,
+        Some(DirectDriver::CodexDirect) => true,
+        None => false,
     }
 }
 
