@@ -17,4 +17,4 @@ Priority: direct-agent-codex expedited f4003b553ab7a32e
 - [pending] `sandbox-reconnect.md` — Recheck deletion after a sandbox reconnects. (after `confirm-interrupted.md`)
 - [in-flight 4b4803] `terminal-lost-input-warnings.md` — Keep input-loss warnings after reconnect and refuse terminal pastes over 8 MiB before sending. (after `chat-reconnect-and-reload-warnings.md`)
 - [pending] `permanent-refusals-and-missing-hosts.md` — Explain lasting terminal and chat refusals and point to Delete when a sandbox or container is gone. (after `terminal-lost-input-warnings.md`)
-- [in-flight 17c453] `uncertain-launch-and-restart-notices.md` — Warn when Restart may have succeeded or an unconfirmed environment launch also fails cleanup. (after `late-action-bell-notifications.md`)
+- [complete] `uncertain-launch-and-restart-notices.md` — Warn when Restart may have succeeded or an unconfirmed environment launch also fails cleanup. (after `late-action-bell-notifications.md`)
