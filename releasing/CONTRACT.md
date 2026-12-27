@@ -4,6 +4,16 @@ depends = ["crates/farhelm","crates/farhelm-desktop","crates/farhelm-desktop/src
 wire_depends = ["crates/farhelm-helm/src/store","crates/farhelm-supervisor/src/store","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/hosts","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/notices","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/terminal-host","packaging/installer","website"]
 implements = ["app-updates","install-local","durability-and-upgrades"]
 implements_rules = ["R-WSXKJ","R-HYST4"]
+[[owns]]
+path = ".github/workflows/release-candidate.yml"
+tag = "permanent"
+reason = "read-only release gate and archive producers"
+
+[[owns]]
+path = ".github/workflows/rehearse.yml"
+tag = "permanent"
+reason = "nonpublishing branch entry for the candidate workflow"
+
 
 [[owns]]
 path = ".github/dist-build-setup.yml"
