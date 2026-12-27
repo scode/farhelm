@@ -133,3 +133,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`confirm-interrupted`](reports/confirm-interrupted.report.md) landed 2026-12-27 in #6969: Ask before deleting interrupted sessions.
 - [`tab-to-answer`](reports/tab-to-answer.report.md) landed 2026-12-27 in #6974: Use Tab to move from chat to answers.
 - [`terminal-lost-input-warnings`](reports/terminal-lost-input-warnings.report.md) landed 2026-12-27 in #6965, #6972: Keep input-loss warnings after reconnect and refuse terminal pastes over 8 MiB before sending.
+- [`uncertain-launch-and-restart-notices`](reports/uncertain-launch-and-restart-notices.report.md) landed 2026-12-27 in #6970, #6971: Warn when Restart may have succeeded or an unconfirmed environment launch also fails cleanup.

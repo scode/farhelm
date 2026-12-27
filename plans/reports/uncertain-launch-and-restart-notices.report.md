@@ -40,3 +40,34 @@ Both PRs received independent Opus reviews. The whole stack was reviewed against
 aligned four summaries with the detailed rules and corrected a reference for notifications. The wording review led to
 clearer advice when only a snapshot survives and a more specific fallback notice. I kept the cleanup warning ahead of
 the technical cause so the risk is visible even when the host sends a long error.
+
+### Landing
+
+The independent cross-plan review and all four parts of the spec review found no conflict. A lost launch reply and a
+dropped terminal stream now give different advice. The first asks you to check for a running session before trying
+again. The second can warn you to check what input arrived. Neither retries the action for you. The new Tab shortcut and
+confirmation for deleting interrupted sessions don't change either outcome.
+
+I kept the first-message recovery work in the launcher alongside this plan's changes, preserved both sets of contract
+references and combined the adjacent removals of completed work. No launch behavior needed changing at landing.
+
+On the combined tree at `aefe2c75`, the aarch64 test worker passed all 6,460 selected tests in
+`bda3966a-18d3-420f-886d-3db6c3c42e1e` with no runtime skips. The recorder ran
+`cargo nextest run --locked -p farhelm-gui -p farhelm-helm -p farhelm-helm-client -p farhelm-proto -p farhelm-supervisor --lib -E 'test(/direct_agent|focus::|session_list|session_pane|launcher|terminal|paste|grid_stream|notices|restart|launch|protocol_version|tensorlake_add|input_warning/)'`.
+That covers the shared chat, terminal and launcher paths. I skipped live agents and the full workspace because the
+fixtures exercise focus and failure orderings directly.
+
+`cargo fmt --all -- --check`, `git diff --check`, `dprint check` on changed Markdown outside the historical archive, a
+separate comparison of its new entry with dprint output, `python3 scripts/check-agents-md.py`,
+`python3 releasing/check-changelog.py format`, `python -B scripts/check-test-sleeps.py` and
+`python3 -B scripts/spec-for check` passed. The archive has unrelated historical formatting differences. The spec
+checker reported 384 warnings on the first two plans and 382 on the combined tree.
+
+The x86_64 boat passed the full desktop comparison (`python3 scripts/check-gui-goldens.py --jobs 16`, recorder
+`d77fbaad-4fa6-4cc1-abb1-a6546bdfe7e3`) at the same combined revision. I reused the results for unchanged paths and
+scenes. Later changes corrected a comment and a test reference in chat and handled terminal write failures and multiple
+concurrent warnings, which the screenshots don't exercise.
+
+The executor's final 483 helm and protocol cases ran under `5e70106f-bd6f-456e-9101-074c59403e92` and its 497 GUI cases
+under `e97fcef5-91b6-4c14-a31c-e8b4ce3cadd2` at `7c9f291e`. The execution record lacks the exact commands. I used the
+combined run above for landing.
