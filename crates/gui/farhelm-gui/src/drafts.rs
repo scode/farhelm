@@ -456,7 +456,7 @@ pub(crate) struct PromptDrafts {
     drafts: HashMap<String, PromptDraft>,
     /// Oldest first. These entries can be the only copy of the text.
     history: HashMap<String, Vec<Kept>>,
-    /// Like the draft, a submitted message can outlive the view that owns the connection.
+    /// A submitted message and the outcome of an interrupted action can both outlive the view.
     outboxes: HashMap<String, crate::direct_agent::view::SessionOutbox>,
     /// A host reboot can destroy even a saved queue. Keep the last observation apart from the outbox,
     /// which is allowed to forget a saved send and has the authority to dispatch a held one.
@@ -525,6 +525,18 @@ pub(crate) fn last_queue(session: &str, cx: &App) -> Option<Waiting> {
         .waiting
         .get(session)
         .cloned()
+}
+
+/// A Restart can be requested from the sidebar even for a chat whose view is gone.
+/// Only an existing draft store has a note to dismiss.
+pub(crate) fn restarting(session: &str, cx: &App) {
+    if let Some(outbox) = cx
+        .try_global::<PromptDrafts>()
+        .filter(|drafts| drafts.ui == session::current_ui_session(cx))
+        .and_then(|drafts| drafts.outboxes.get(session))
+    {
+        outbox.restarting();
+    }
 }
 
 /// The session's local history, including drafts left behind even when the editor itself is empty.

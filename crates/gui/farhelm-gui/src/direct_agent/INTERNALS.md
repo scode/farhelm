@@ -15,7 +15,9 @@ links are found and followed.
   restoring it on confirmation. With none, stop what is shown, the turn of a prompt on its way to the agent (one the
   supervisor echoed included), or else the open turn, or with no turn a permission request or a pending change (a stale
   press is a no-op). Ctrl+C clears draft text first and otherwise stops the turn, except while a form waits. A stop
-  names its target at once, even before the turn's start (detail).
+  names its target at once, even before the turn's start (detail). After a reconnect use those targets only for the note
+  (R-A70GF). See detail for matching reused numbers, requests and pending changes. Match a prompt to the open turn by
+  the newest sent entry in the complete record, even if the row was cut.
 
 **The transcript**
 
@@ -105,7 +107,8 @@ links are found and followed.
   draft to the session's prompt history, kept alongside the outbox (R-A70GF) for the UI session. What the user filled
   into a waiting form (R-YC4WY) is kept beside it, for that form only. Merge undelivered prompts into history by ID
   after the prompt last seen when settled. Up collapses adjacent identical recall choices (missing rows, replay and list
-  limits in detail).
+  limits in detail). Actions a reconnect cut off and the note about them (R-A70GF) stay in the same store until the UI
+  session ends, so a view made again shows the note without parking the set (R-CZFGC).
 - R-2TX7X: What a form asks, holds and may send (R-YC4WY) is a model without GPUI (`question.rs`), which guesses nothing
   about how fields relate and tells no answer from an empty one. The view alone decides when a key or click may send.
 - R-04EA0: Track the instruction dictation inserts as a byte range of the draft it went into, never of an entry a
@@ -182,6 +185,12 @@ numbers can start again, and is forgotten whenever the conversation is covered, 
 stream. A press before the next frame is on screen does nothing. A closed, inert, retired or catching-up surface cannot
 send.
 
+Across a reconnect, what a stop or a take-back named is used only to decide whether to leave a note (R-A70GF), never to
+send anything. Since numbers can start again, a turn is then matched by its number and its start time, a permission
+request by its whole content except the time, and a pending change by its kind under the same or a higher ID (R-ZE9PQ).
+A prompt's turn is open if a turn is open and the prompt is the newest sent prompt in acceptance order. Use the complete
+record, since the snapshot may have dropped the transcript row.
+
 A turn can be running before the viewer hears of its start. A prompt on its way to the agent, the user's own or one the
 supervisor echoed even during startup, is therefore stopped by the prompt's ID at once. Input on one attachment stays in
 order. A replay has no ID (R-QEZRK) and never arms a stop. One of the user's own that is bound for the queue comes after
@@ -199,6 +208,15 @@ draft's text and sends or arms no stop. A stop would withdraw the question, whic
 draft. Escape gets there one visible step at a time. The Stop turn button beside the form's line stops the turn at once.
 
 enforced_by: test:tests/stopping.rs::escape_reaches_idle_with_nothing_typed,
+test:tests/action_notes.rs::stops_follow_the_target_across_both_kinds_of_break,
+test:tests/action_notes.rs::a_take_back_reports_delivery_without_stopping_again,
+test:tests/action_notes.rs::prompt_stops_use_the_newest_sent_record,
+test:tests/action_notes.rs::a_prompt_stop_can_still_name_the_older_turn,
+test:tests/action_notes.rs::a_queue_report_does_not_settle_a_prompt_stop,
+test:tests/action_notes.rs::a_retraction_does_not_settle_the_older_turns_stop,
+test:tests/action_notes.rs::the_replacement_can_report_delivery,
+test:tests/action_notes.rs::stopping_the_same_prompt_twice_says_it_once,
+test:tests/action_notes.rs::several_take_backs_share_one_note,
 test:tests/clear_hold.rs::escape_takes_back_only_the_newest_message_held_for_clear,
 test:tests/stopping.rs::escape_reaches_idle_over_a_typed_draft,
 test:tests/stopping.rs::escape_reaches_idle_during_an_upload,
@@ -1156,6 +1174,9 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agent_sessions_r
 
 ### R-F8PMQ: The draft outlives the view, not the UI session
 
+The actions a reconnect cut off, and the note about them (R-A70GF), are kept in the same store as the draft, so a view
+made again shows the note without parking the terminal set (R-CZFGC). They end with the UI session.
+
 Keep the draft, its meaning (R-51AQN), chips and recordings (R-04EA0) in `drafts::PromptDrafts` for this session in the
 current UI session. Write every edit, every pick or dismissal and every change the surface makes itself (`set_text`
 reports none). Seed a new editor from that copy, including after Restart. A closed view or a recovery card can offer the
@@ -1188,6 +1209,9 @@ settled, by anyone. The prompt draft is untouched by a form that takes the edito
 
 enforced_by: test:tests/draft_kind.rs::an_ended_draft_scrolls_and_copies_the_original_text,
 test:tests/questions.rs::a_reopened_session_keeps_the_answers_of_the_same_form_only,
+test:tests/action_notes.rs::a_switch_preserves_only_interrupted_actions,
+test:tests/action_notes.rs::a_delivered_message_outlives_the_run,
+test:tests/action_notes.rs::a_second_drop_during_catch_up_survives_switching,
 test:tests/questions.rs::a_form_put_away_keeps_what_was_being_composed_and_stays_away,
 test:tests/questions.rs::what_became_of_an_answer_outlives_the_view,
 test:tests/questions.rs::a_form_goes_with_its_agent,

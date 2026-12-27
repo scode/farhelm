@@ -1200,7 +1200,15 @@ impl DirectAgentView {
         self.dock.as_mut()?.first_row = first_row;
         let dock = self.dock.as_ref()?;
         let review = dock.form.stage() == Stage::Review;
-        let line = self.metrics.line_height();
+        // A kept recording and both warnings can leave less than a terminal
+        // line above the footer when Back makes the buttons wrap. Leave one
+        // controls line to scroll, with no padding eating into that space.
+        let padded = self.use_padding();
+        let line = if padded {
+            self.metrics.line_height()
+        } else {
+            px(17.)
+        };
         let scroller = div()
             .id("direct-agent-question-scroller")
             .min_h_0()
@@ -1209,7 +1217,7 @@ impl DirectAgentView {
             .flex()
             .flex_col()
             .px(px(PANE_PADDING))
-            .py(px(6.))
+            .when(padded, |body| body.py(px(6.)))
             .gap(px(2.))
             .children(body);
         let region = div()
@@ -1217,7 +1225,6 @@ impl DirectAgentView {
             .debug_selector(|| DOCK_BODY_ID.into())
             .flex()
             .flex_col()
-            // Leave one line to scroll when the buttons wrap beside a kept recording.
             .min_h(line)
             .child(focus::scroll_region(scroller, &dock.scroll));
         let region = scroll_stop_on(
@@ -1346,6 +1353,10 @@ impl DirectAgentView {
                 .items_center()
                 .gap(px(8.))
                 .px(px(PANE_PADDING))
+                // The step count uses the controls' type. Inheriting the
+                // terminal's line height here would also enlarge this row
+                // as the user zooms, pushing the last button out of the dock.
+                .line_height(px(17.))
                 .when(self.use_padding(), |steps| steps.pt(px(6.)))
                 .child(focus::scroll_region(list, &dock.tabs))
                 .child(

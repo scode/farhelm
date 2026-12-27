@@ -21,6 +21,8 @@
 //! - **The view** ([`DirectAgentView`], `view`): the stream's owner and the surface itself. It shares the terminal's
 //!   stream client (one state machine over two codecs) and the terminal's stream notices
 //!   ([`crate::terminal::chrome`]), so an outage reads the same on either surface.
+//! - **What a reconnect interrupted** (`action_notes`): the actions the next snapshot can settle. These live
+//!   with the outbox, so they survive replacing the view without keeping a stream open for a note.
 //! - **The transcript's links** (`links`): its clickable web addresses and file paths, recognized by the terminal's own
 //!   rules and acted on through the terminal's file links, so a printed path behaves as it does in a terminal.
 //! - **The slash-command menu** (`slash`): what typing `/` in the prompt editor offers (Farhelm's own `/clear`,
@@ -29,6 +31,7 @@
 //! - **A form the agent waits on** (`question`): what the user has filled in so far and what would go out, with no
 //!   drawing in it. The view's question dock (`view/question_dock.rs`) shows it.
 
+mod action_notes;
 mod columns;
 mod geometry;
 mod grid;

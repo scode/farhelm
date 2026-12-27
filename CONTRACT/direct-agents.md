@@ -98,7 +98,9 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   the newest queued prompt shown (into the editor, or, if the editor holds anything, its text, if any, into the prompt
   history). A newer prompt of the user's own still on its way comes first. Escape takes it back if waiting and stops its
   turn if running. Skip prompts already asked for on this attachment. With none, Escape stops the agent, whatever the
-  editor holds and also while a form waits, one action per fresh press (`Ctrl+C` and edge cases in detail). The built-in
+  editor holds and also while a form waits, one action per fresh press (`Ctrl+C` and edge cases in detail). A stop or
+  take-back interrupted by a reconnect leaves a note if the refreshed session doesn't show that it worked. The note
+  stays until the user acts or the session shows otherwise. Nothing is retried (exceptions in R-A70GF). The built-in
   `/clear` never touches waiting prompts (R-QHC43). These key actions apply only to presses and repeats that dictation
   has not consumed under R-6VHWT. While a form waits (R-YC4WY), Enter keeps the draft and says why, Escape puts an open
   form away before it does anything else, and Ctrl+C doesn't stop the turn. Restart starts with an empty queue. The host
@@ -154,10 +156,13 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   explicitly picked, completed or recalled. A picked agent command or choice the agent isn't listing is refused, never
   replaced. Farhelm's `/clear` starts a fresh conversation only when the agent is ready and idle, no message waits and
   the connected conversation has been on screen. Opening one removes the old conversation's undelivered messages from Up
-  (R-ATSYP). Otherwise it changes nothing, keeps the draft where the app can tell, and says what is in the way. The app
-  can ask for a clear after Escape targeted a message on its way (the host still checks). If a reconnect leaves delivery
-  uncertain, say so and keep the text under Up (R-A70GF). The prompt strip shows a pill naming a pick when the menu
-  isn't drawn. Its Model, Effort and Permissions are what the agent reports, never what the launch asked for (detail).
+  (R-ATSYP). Otherwise it changes nothing, keeps the draft where the app can tell, and says what is in the way. A
+  `/clear` or setting change interrupted by a reconnect leaves a note if the refreshed session shows it neither done nor
+  pending. The note stays until the user acts or the session shows otherwise. Nothing is retried (exceptions in
+  R-A70GF). The app can ask for a clear after Escape targeted a message on its way (the host still checks). If a
+  reconnect leaves delivery uncertain, say so and keep the text under Up (R-A70GF). The prompt strip shows a pill naming
+  a pick when the menu isn't drawn. Its Model, Effort and Permissions are what the agent reports, never what the launch
+  asked for (detail).
 - R-3VV6W: While connected, ready and still open, Antigravity (Farhelm) shows the last available context reading for
   this run, conversation and model on the prompt strip, even when idle or waiting for an answer (resets and size limits
   in detail). Use spare space only, dropping the eight segments before the percentage (rounding in detail). Use dim fill
@@ -730,9 +735,23 @@ nothing. A permission request that waits alone changes none of this.
 After a stop the activity line says that the agent is stopping, and once the same turn has run ten seconds more, that it
 has not stopped and that Restart ends it, or Stop where Restart isn't offered (R-3XDE5).
 
+When a reconnect cuts off a stop or a take-back before its outcome is known, and the refreshed session doesn't show that
+it took effect, a note outside the transcript says the stop may not have gone through, quotes a refusal that arrived, or
+says whether the message is still queued or has already gone to the agent. If Escape was pressed on a message still on
+its way and that message's turn still runs, the note also says that stopping it may not have gone through. The note
+stays until the user acts in the chat again or the session shows otherwise (R-A70GF). Nothing is retried. A take-back
+cut off by a reconnect never turns into a stop.
+
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_survives_leaving_the_session,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_follows_reconnect_and_an_empty_update,
 test:crates/farhelm/tests/e2e/direct_agents.rs::taking_back_and_stopping_clears_the_way_for_a_clear,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::stops_follow_the_target_across_both_kinds_of_break,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::a_take_back_reports_delivery_without_stopping_again,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::prompt_stops_use_the_newest_sent_record,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::a_queue_report_does_not_settle_a_prompt_stop,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::a_retraction_does_not_settle_the_older_turns_stop,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::the_replacement_can_report_delivery,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::several_take_backs_share_one_note,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/undelivered.rs::up_recalls_undelivered_prompts_in_place_until_clear,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::undelivered_prompts_age_out_in_order_with_a_warning,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/clear_hold.rs::a_clear_releases_messages_only_into_the_new_conversation,
@@ -1019,6 +1038,12 @@ get or may not have got (R-ATSYP). A refused or failed clear that opens nothing 
 command on a guess. Uploaded files stay on the host, and chips still in the editor stay there. If a reconnect leaves a
 message's fate unknown, the app says so and keeps its text under Up (R-A70GF).
 
+When a reconnect cuts off a `/clear` or a setting change before its outcome is known, and the refreshed session shows it
+neither done nor pending, a note outside the transcript says that it may not have gone through, or gives the refusal
+that arrived. A setting change sent during a turn isn't shown as pending until that turn ends, so its note can appear
+while the change still waits. The note goes once the change shows as made or pending, or when the user acts in the chat
+again (R-A70GF).
+
 An agent command whose name holds a space, a control character or an invisible or direction-changing character isn't
 listed. It can still be typed, as far as its characters can be (accepted gap).
 
@@ -1063,6 +1088,11 @@ as `/clear`), Farhelm's built-in always lists first and is highlighted by defaul
 prompt that comes back stays a message until its first word is edited (R-51AQN).
 
 enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::taking_back_and_stopping_clears_the_way_for_a_clear,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::commands_are_checked_against_the_new_session,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::a_change_during_a_turn_can_still_be_pending,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::refusal_text_survives_the_rebuilt_transcript,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::starting_another_turn_does_not_answer_a_setting,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::a_live_refusal_does_not_leave_a_spurious_warning,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/undelivered.rs::up_recalls_undelivered_prompts_in_place_until_clear,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_clear_steps_over_a_prompt_already_asked_to_stop,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type,

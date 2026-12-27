@@ -63,25 +63,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Show a persistent note when a reconnect cuts off a stop, setting change, `/clear`, or queued-message take-back.**
-  Plan this after `stop-first-then-clear` and `keep-typed-messages` land. Whenever any reconnect — an ordinary network
-  drop or an internal reattach — interrupts an unconfirmed stop, model/effort/mode setting change, `/clear`, or Escape
-  take-back of a queued follow-up message, check the refreshed session and, if the action did not already take effect,
-  show a persistent note outside the rebuilt conversation transcript so the refresh cannot wipe it out: for stop,
-  setting change, or `/clear`, say the action may not have gone through (or preserve any definite refusal that arrived);
-  for a queued-message take-back, say plainly whether the message is still queued or has already gone to the agent.
-  Never retry automatically and never turn an interrupted take-back into a stop for another turn. From plan
-  `chat-answers-match-the-screen`. Plan: `plans/queue/chat-reconnect-and-reload-warnings.md`.
-
-- **Keep reload warnings across subsequent failed Restarts and check consecutive-failed-restart waiting-message cases.**
-  Keep warnings carried into or emitted during an interrupted or failed conversation reload below the Restart divider
-  across subsequent Restarts until a Restart actually succeeds and opens the conversation, and explicitly preserve and
-  test reload warnings both when a reload fails and when the agent exits during a reload (each warning shown once,
-  without duplicating partial replay text). Also check the rare cases where a submitted prompt waiting to be sent can go
-  unmentioned in a refusal after consecutive failed restarts with an unreachable process. After `keep-typed-messages`
-  lands (or fold into it if revised before execution). From plans `direct-history-survives-restart` and
-  `failed-restart-keeps-conversation`. Plan: `plans/queue/chat-reconnect-and-reload-warnings.md`.
-
 - **Reword the OMP post-restore notification when the conversation reporter cannot be verified.** Whenever Farhelm has
   no verification record for the conversation reporter an OMP session started with (such as after restoring an older
   backup or an unrecorded launch), state plainly that Farhelm cannot verify the session's conversation reporter and can
@@ -146,12 +127,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   the new conversation and resuming an older saved one. Scope the refusal to failed-read retries within their bounded
   retry window so an un-timed waiting report cannot block Restart indefinitely. From plan
   `restart-finds-the-conversation`. Plan: `plans/queue/restart-and-teardown-follow-ups.md`.
-
-- **Make Reconnect now visibly unavailable while a reconnect attempt is underway.** Keep the 60-second reconnect wait,
-  and show **Reconnect now** on the reconnect card as visibly unavailable (explaining why, preserving keyboard focus,
-  and avoiding awkward flicker on quick attempts) while an attempt is already underway, enabling it again during
-  scheduled retry waits, across both chat and terminal sessions. From plan `direct-history-survives-restart`. Plan:
-  `plans/queue/chat-reconnect-and-reload-warnings.md`.
 
 - **Fix unreachable-tab, recovery-card, and failed-close wording across Close, Stop, and tab tooltips.** Combine the
   tab-close wording cleanups into one pass (which can land without waiting for Close's behavioral change):
