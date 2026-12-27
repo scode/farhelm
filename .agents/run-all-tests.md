@@ -362,6 +362,8 @@ its timing-sensitive phases (the nextest phases come first) or after it finishes
 pre-fix result as evidence for the fix. A fix waiting for that required check is not ready to land; once the check
 passes, land it without waiting for unrelated work.
 
+Run `python3 -B releasing/test-payloads.py` before the hosted rehearsal to check archive layout and handoff failures.
+
 ## 4. Release gate and CI in GitHub
 
 The x86_64 Linux job runs the release gate on `boat-large`. The ARM64 Linux build runs on Ubicloud. Check the runner
