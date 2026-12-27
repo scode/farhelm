@@ -2202,11 +2202,14 @@ async fn create_for_agent(
         )
         .await
         .map_err(|error| {
-            if keyed
-                && crate::find_cause::<crate::SupervisorError>(&error)
-                    .is_some_and(|e| e.kind() == ErrorKind::CheckoutConflict)
+            if crate::find_cause::<crate::SupervisorError>(&error)
+                .is_some_and(|e| e.kind() == ErrorKind::CheckoutConflict)
             {
-                error.context("this checkout attempt was refused; retry with a new idempotency key")
+                error.context(if keyed {
+                    "Checkout refused (rerun the checkout command with a new idempotency key to get a new preview)"
+                } else {
+                    "Checkout refused (rerun the checkout command to get a new preview)"
+                })
             } else {
                 error
             }
@@ -4502,7 +4505,7 @@ async fn find_template(
 fn recipe_template_refusal() -> anyhow::Error {
     anyhow::Error::new(crate::SupervisorError::helm(
         ErrorKind::Unauthorized,
-        "Manage recipe templates in Farhelm's GUI. From an ordinary host, launch one with `farhelm agent create --template`.".into(),
+        "Manage recipe templates in the Farhelm app. Outside a sandbox or container session, launch one with `farhelm agent create --template`. If you are creating a regular session template, this name is taken. Choose a different name.".into(),
     ))
 }
 
@@ -9699,7 +9702,10 @@ mod tests {
                 assert_eq!(kind, ErrorKind::NotFound);
                 // Public routing failures identify the missing entry-bound
                 // session without echoing an opaque reference into GUI errors.
-                assert_eq!(message, "no such session on this host entry");
+                assert_eq!(
+                    message,
+                    "Session not found. The session or its host may have been removed."
+                );
             }
             other => panic!("expected a NotFound refusal, got {other:?}"),
         }
@@ -11782,7 +11788,10 @@ mod tests {
         match outcome {
             AgentOutcome::Err { kind, message } => {
                 assert_eq!(kind, ErrorKind::NotFound);
-                assert_eq!(message, "no such session on this host entry");
+                assert_eq!(
+                    message,
+                    "Session not found. The session or its host may have been removed."
+                );
             }
             other => panic!("an owner-changing clone must be refused, got {other:?}"),
         }
@@ -18983,7 +18992,7 @@ mod tests {
             );
             assert_eq!(kind, ErrorKind::InvalidRequest, "{provider:?}: {message}");
             assert!(
-                message.contains("names an install no host here has"),
+                message.contains("points to a host that is unavailable here"),
                 "{provider:?}: {message}"
             );
             for verb in [
@@ -19005,7 +19014,7 @@ mod tests {
                 assert_eq!(kind, ErrorKind::Unauthorized, "{provider:?}");
                 assert_eq!(
                     message,
-                    "Manage recipe templates in Farhelm's GUI. From an ordinary host, launch one with `farhelm agent create --template`.",
+                    "Manage recipe templates in the Farhelm app. Outside a sandbox or container session, launch one with `farhelm agent create --template`. If you are creating a regular session template, this name is taken. Choose a different name.",
                     "{provider:?}"
                 );
             }

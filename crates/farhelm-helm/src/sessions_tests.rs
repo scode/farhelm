@@ -2651,7 +2651,7 @@ async fn stop_session_unknown_id_returns_404_with_supervisor_message() {
         .unwrap();
     assert_eq!(
         String::from_utf8_lossy(&body),
-        "no such session on this host entry",
+        "Session not found. The session or its host may have been removed.",
         "the helm must refuse absent membership on the selected entry"
     );
 
@@ -4734,7 +4734,7 @@ async fn delete_session_unknown_id_returns_404_with_supervisor_message() {
         .unwrap();
     assert_eq!(
         String::from_utf8_lossy(&body),
-        "no such session on this host entry",
+        "Session not found. The session or its host may have been removed.",
         "the helm must refuse absent membership on the selected entry"
     );
 
@@ -5315,7 +5315,7 @@ async fn mark_seen_route_unknown_id_returns_404() {
     assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
     assert_eq!(
         body,
-        serde_json::json!("no such session on this host entry"),
+        serde_json::json!("Session not found. The session or its host may have been removed."),
         "the refusal must describe missing membership without exposing the entry UUID"
     );
 }
@@ -5911,7 +5911,7 @@ async fn notification_routes_refuse_unknown_ids_and_missing_marks() {
         assert_eq!(status, axum::http::StatusCode::NOT_FOUND, "{route}");
         assert_eq!(
             body,
-            serde_json::json!("no such session on this host entry")
+            serde_json::json!("Session not found. The session or its host may have been removed.")
         );
 
         let (status, _) = put_json(
@@ -12002,7 +12002,7 @@ async fn rename_session_unknown_id_returns_404_with_supervisor_message() {
         .unwrap();
     assert_eq!(
         String::from_utf8_lossy(&body),
-        "no such session on this host entry",
+        "Session not found. The session or its host may have been removed.",
         "the helm must refuse absent membership on the selected entry"
     );
 

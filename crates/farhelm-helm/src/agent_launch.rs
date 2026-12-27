@@ -239,13 +239,12 @@ fn resolve_with(
     };
     let mut state =
         apply_templates(&LauncherState::default(), named.iter().copied(), &context).map_err(|refusal| {
+            // Both commands can stop at an earlier placement. Only the
+            // last placement tells us whether create can accept --host.
+            let last = named.iter().rev().find(|t| {
+                t.fields.host.is_some() || t.fields.launch_target().is_some()
+            });
             if spawn && refusal.field == "host" {
-                // Spawn stops at the first placement. Name that refusal,
-                // but give advice for the last placement, which wins on
-                // create. Neither action should silently drop a sandbox.
-                let last = named.iter().rev().find(|t| {
-                    t.fields.host.is_some() || t.fields.launch_target().is_some()
-                });
                 let remedy = if last.is_some_and(|t| t.fields.host.is_none()) {
                     "If an earlier attempt might have succeeded, check farhelm agent sessions first. \
                      To start the session in a new sandbox or container, run farhelm agent create \
@@ -255,6 +254,22 @@ fn resolve_with(
                 };
                 invalid(format!(
                     "Template {:?} sets where the session starts. farhelm spawn always creates on its own host. {remedy}",
+                    refusal.template
+                ))
+            } else if refusal.field == "host"
+                && last.is_some_and(|t| t.fields.host.is_some())
+                && named.iter().any(|t| {
+                    t.name == refusal.template
+                        && t.fields.host.is_some()
+                        && t.fields.launch_target().is_none()
+                })
+            {
+                // Missing recipes and places also fail on "host". Only an
+                // installed host can be replaced on the command line.
+                invalid(format!(
+                    "Template {:?} points to a host that is unavailable here. \
+                     It may have been removed or reinstalled. Use farhelm agent create --host NAME \
+                     to choose a host, even if its name hasn't changed.",
                     refusal.template
                 ))
             } else {
@@ -912,6 +927,22 @@ mod tests {
             known_hosts: &[],
             ..placement
         };
+        // The advice must not send the caller straight into the refusal
+        // for overriding a container with --host.
+        for (names, suggest_host) in [
+            (["on-host", "in-container"], false),
+            (["in-container", "on-host"], true),
+        ] {
+            let refusal = resolve_placed(
+                &stored,
+                &names.map(String::from),
+                &TemplateFields::default(),
+                &stale,
+                false,
+            )
+            .unwrap_err();
+            assert_eq!(message(refusal).contains("--host"), suggest_host);
+        }
         let (resolution, placed) = resolved(&["in-container", "on-host"], &stale, true);
         assert_eq!(placed, None);
         assert_eq!(resolution.template_host, None);

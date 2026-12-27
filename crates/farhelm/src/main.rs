@@ -69,6 +69,8 @@ enum Cmd {
     Uninstall(uninstall::Options),
     /// Create a session on the host that runs this one.
     ///
+    /// Run this command inside a session started by Farhelm.
+    ///
     /// The child runs this session's own launch (`--inherit-agent`), or the
     /// launch its launch flags and templates describe. Either way the request
     /// goes to the helm that owns this host, which asks the user first.
@@ -148,11 +150,11 @@ enum Cmd {
     /// session — `hosts`/`sessions` are read-only questions,
     /// `rename`/`stop`/`restart` are fleet-wide lifecycle actions, and
     /// `create`/`clone` put a new session on any host in the fleet.
-    ///
-    /// `disable_help_subcommand` because [`AgentCmd::Help`] is farhelm's
-    /// own: `farhelm agent help` prints the agent-facing instructions, not
-    /// clap's usage screen. `--help` is untouched and still prints the
-    /// usage screen, which is the surface a human wants.
+    //
+    // `disable_help_subcommand` because [`AgentCmd::Help`] is farhelm's
+    // own: `farhelm agent help` prints the agent-facing instructions, not
+    // clap's usage screen. `--help` is untouched and still prints the
+    // usage screen, which is the surface a human wants.
     #[command(disable_help_subcommand = true)]
     Agent {
         #[command(subcommand)]
@@ -379,18 +381,18 @@ enum AgentCmd {
     },
     /// Create a session on any host; prints its id.
     Create {
-        /// Working directory for the new session, on the TARGET host.
+        /// Path to the working folder on the host where the session will run.
         ///
         /// Required for an ordinary create unless a template or --gh sets the
         /// destination. A recipe launch defaults to the new environment's
         /// home. For a recipe launch, --cwd accepts only the literal '~'.
         /// Use --gh to clone a repository there.
-        ///
-        /// A plain `String`, not a `PathBuf`: this path is interpreted on
-        /// whichever host the session lands on, so resolving it against
-        /// THIS process's current directory — which is what `farhelm
-        /// spawn` correctly does for its own same-host create — would
-        /// invent a path that means nothing over there.
+        //
+        // A plain `String`, not a `PathBuf`: this path is interpreted on
+        // whichever host the session lands on, so resolving it against
+        // THIS process's current directory — which is what `farhelm
+        // spawn` correctly does for its own same-host create — would
+        // invent a path that means nothing over there.
         #[arg(long, value_name = "DIR")]
         cwd: Option<String>,
         /// Create a fresh managed checkout of this GitHub repository on the target host.

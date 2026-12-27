@@ -4462,8 +4462,9 @@ fn validate_create_fields(
     let field_len = cwd.len() + launch_bytes + title.map_or(0, str::len);
     if field_len > CREATE_FIELD_CAP {
         return Err(format!(
-            "cwd, command, resume command, and title together are {field_len} bytes, exceeding \
-             the {CREATE_FIELD_CAP}-byte limit"
+            "The session settings total {field_len} bytes, including the folder, title and any \
+             encoded launch options (command, resume command and first message), exceeding \
+             the {CREATE_FIELD_CAP}-byte limit."
         ));
     }
     match intent_key {
