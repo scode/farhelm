@@ -4,4 +4,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [in-flight f81cfb] `codex-model-confirm-and-notices.md` — Show the selected Codex model immediately, confirm switches for Restart, and handle startup notices (after `remove-prompt-strip-exp.md`)
 - [complete] `handle-closed-license-output.md` — Exit normally when a reader closes farhelm-desktop --licenses output.
-- [in-flight f90b13] `qualify-uninstall-link-removal.md` — Protect unrelated Terminal commands in Mac removal advice.
+- [complete] `qualify-uninstall-link-removal.md` — Protect unrelated Terminal commands in Mac removal advice.
