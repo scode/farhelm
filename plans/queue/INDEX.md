@@ -19,7 +19,7 @@ Priority: direct-agent-codex expedited 2594497fc7ffd397
 - [complete] `uninstall-retained-keys.md` — Explain which keys stay on the host. (after `uninstall-local-loss.md`)
 - [complete] `attachment-lifetime.md` — Specify when temporary attachments go away. (after `temporary-input.md`)
 - [in-flight 4ecedd] `mac-activation.md` — Use the first Mac click only to activate Farhelm. (after `mac-tab-away.md`)
-- [in-flight 1742fd] `invalid-template-keys.md` — Keep template entry open after an unexpected key. (after `busy-template-keys.md`)
+- [complete] `invalid-template-keys.md` — Keep template entry open after an unexpected key. (after `busy-template-keys.md`)
 - [pending] `confirm-retry-replace.md` — Ask again when retrying would replace a session. (after `ended-drafts.md`)
 - [pending] `confirm-interrupted.md` — Ask before deleting interrupted sessions. (after `delete-jobs.md`, `ended-drafts.md`)
 - [pending] `confirm-stop-work.md` — Ask before stopping busy agents or live shells. (after `confirm-interrupted.md`)
