@@ -86,8 +86,8 @@ directory has vanished (R-2S528).
   gone even if the sweep found nothing, and an unexaminable process counts as unconfirmed (accepted gaps in detail: some
   sessions from earlier releases).
 - R-M2CHK: Processes Farhelm has no way to identify from an unscoped launch or tab do not make an operation fail.
-- R-WJ1HG: If Podman cannot confirm a container stopped, process cleanup decides; Stop, Restart and tab close notify,
-  and Delete warns in its reply unless it destroys the environment.
+- R-WJ1HG: If Podman cannot confirm a container stopped, process cleanup decides. Stop, Restart and tab close notify the
+  session. Delete warns in its reply, and a failed one also notifies the session, unless it destroys the environment.
 
 **Shared per-user programs**
 
@@ -448,9 +448,16 @@ enforced_by: review
 ### R-WJ1HG: A container Podman could not stop
 
 Farhelm falls back to process cleanup and judges whether it completed by R-A2RY0, R-TMNM3 and R-M2CHK. Stop, Restart and
-tab close tell the user about the Podman failure in the session's notifications.
+tab close tell the user about the Podman failure in the session's notifications. A Delete that succeeds says it in its
+reply. A Delete that fails after process cleanup, for whatever reason, keeps the session. It reports the containers and
+how to check them both in the failure and in the session's notifications (R-1E79V), since a later Delete can no longer
+find the container. A Delete that destroys the session's environment records no notification, and the user is not shown
+the reply's warning.
 
 enforced_by: test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_without_failing_stop_or_tab_close,
+test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_delete_keeps_the_container_warning,
+test:crates/farhelm-supervisor/src/service/teardown.rs::failed_delete_preserves_the_podman_warning,
+test:crates/farhelm-supervisor/src/service/teardown.rs::failed_live_cleanup_keeps_the_podman_warning,
 test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_on_restart_and_in_the_delete_reply,
 test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_on_a_direct_agents_restart
 

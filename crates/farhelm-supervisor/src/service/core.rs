@@ -19111,7 +19111,7 @@ pub(crate) mod tests {
     mod report_retry;
     // As for `failed_creates`: real hosts, and `/proc`.
     #[cfg(target_os = "linux")]
-    mod user_manager;
+    pub(crate) mod user_manager;
 
     /// Wrapper syntax must execute, but every composed suffix element remains
     /// exactly one argument, even when it contains shell syntax or a marker.

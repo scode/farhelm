@@ -64,8 +64,12 @@ impl Reaped {
     pub(crate) fn from_result(result: &anyhow::Result<Self>) -> Option<&Self> {
         match result {
             Ok(report) => Some(report),
-            Err(error) => error.downcast_ref::<Self>(),
+            Err(error) => Self::from_error(error),
         }
+    }
+
+    fn from_error(error: &anyhow::Error) -> Option<&Self> {
+        error.downcast_ref::<ReapError>().map(|e| &e.reaped)
     }
 
     /// Both the warning and Copy use this prefix of the sorted report.
@@ -119,6 +123,39 @@ impl std::fmt::Display for Reaped {
             "Podman cleanup was incomplete for {} container(s)",
             self.podman_failures.len()
         )
+    }
+}
+
+/// Keep the process error as the source so Stop, Restart and tab close
+/// still show the count followed by the reason the cleanup failed. Delete
+/// needs both values independently, even when it can recover from the error.
+#[derive(Debug)]
+struct ReapError {
+    reaped: Reaped,
+    cause: anyhow::Error,
+}
+
+impl std::fmt::Display for ReapError {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.reaped.fmt(output)
+    }
+}
+
+impl std::error::Error for ReapError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.cause.as_ref())
+    }
+}
+
+/// Split off the report before Delete looks for an [`OutOfReach`].
+/// anyhow's downcast doesn't follow an arbitrary error's source.
+pub(super) fn take_reaped(result: anyhow::Result<Reaped>) -> (Option<Reaped>, anyhow::Result<()>) {
+    match result {
+        Ok(report) => (Some(report), Ok(())),
+        Err(error) => match error.downcast::<ReapError>() {
+            Ok(error) => (Some(error.reaped), Err(error.cause)),
+            Err(error) => (None, Err(error)),
+        },
     }
 }
 
@@ -1926,7 +1963,11 @@ where
     };
     match swept {
         Ok(()) => Ok(report),
-        Err(error) if !report.podman_failures.is_empty() => Err(error.context(report)),
+        Err(cause) if !report.podman_failures.is_empty() => Err(ReapError {
+            reaped: report,
+            cause,
+        }
+        .into()),
         Err(error) => Err(error),
     }
 }
@@ -2410,7 +2451,7 @@ pub(crate) async fn stop_live_agent(
     let report = match reaped {
         Ok(report) => report,
         Err(error) => {
-            sup.notify_podman_cleanup(entry, error.downcast_ref::<Reaped>())
+            sup.notify_podman_cleanup(entry, Reaped::from_error(&error))
                 .await;
             return Err(StopFailure::Sweep(error));
         }
