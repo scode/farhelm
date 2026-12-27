@@ -184,6 +184,24 @@ pub(crate) fn status_line(
             code: Some(DetachCode::TabClosed),
             ..
         } if attached => None,
+        // A stall says only that this view fell behind. Even a program that already exited can have
+        // a stalled viewer. Replace the stock wire wording but keep any extra detail a host sends.
+        StreamState::Detached {
+            code: Some(DetachCode::Stalled),
+            reason,
+            ..
+        } => {
+            let words = "This view fell behind. Reconnect to catch up.";
+            if reason == farhelm_proto::DETACH_REASON_STALLED {
+                line(words.into(), None, true)
+            } else {
+                line(
+                    format!("{words} "),
+                    Some(HostText::from_host(reason.as_str())),
+                    true,
+                )
+            }
+        }
         StreamState::Detached { code, reason, .. } => line(
             "Detached: ".into(),
             Some(HostText::from_host(reason.as_str())),

@@ -280,8 +280,7 @@ pub(super) fn terminal_cursors_setup(state: &SceneState, _: &mut Window, cx: &mu
     state.terminals.borrow_mut().push(view);
 }
 
-/// Two attached terminals the helm detached as stalled viewers, each showing the red status line with the helm's
-/// reason and Reconnect above its kept screen (the old terminal's `.banner` and its button). The first one's
+/// Two stalled viewers show the same explanation and Reconnect above their last screens. The first one's
 /// program exited, so it also has the old app's exit line (`.grid-terminal-exit`) below its last row, in the terminal's
 /// reversed defaults; the second's program still runs. In both the program's last lines sit at the bottom of its screen,
 /// where a shell leaves them, and the status line takes room the fit leaves to the grid, so the screen is lifted by

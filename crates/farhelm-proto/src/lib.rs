@@ -653,9 +653,8 @@ pub const MAX_FRAME_LEN: u32 = 8 * 1024 * 1024;
 /// crate, so the emitters and the tests that match on it cannot drift
 /// independently.
 ///
-/// Clients display `reason` inside their own detach banner (the desktop app
-/// prefixes "Detached: "), so this string must read as a bare cause with
-/// no leading "detached:" of its own, one line, user-legible.
+/// Keep this a bare, one-line cause for clients that add a banner prefix.
+/// The desktop recognizes this exact reason and explains the stall in its own words.
 pub const DETACH_REASON_STALLED: &str = "terminal stopped consuming output (stalled)";
 
 /// Why a non-displacing attach ([`ControlMsg::Attach::if_unowned`]) was
@@ -8773,13 +8772,9 @@ mod tests {
         );
     }
 
-    /// Both future emitters of `DETACH_REASON_STALLED` (supervisor stall
-    /// timer, helm channel-full backstop) and the UI tests that look for
-    /// the banner depend on this exact wire string; golden-pinning the
-    /// full `Detached` JSON here means a wording edit or a reintroduced
-    /// "detached:" prefix (the UI adds its own banner prefix — see the
-    /// constant's docs) fails loudly instead of surfacing as a garbled
-    /// user-facing banner.
+    /// Pin the whole stall message, including the reason both emitters send.
+    /// A wording change alone can make an older viewer display the stock reason
+    /// as extra diagnostic detail.
     #[farhelm_testtrace::test]
     fn stall_detach_reason_json_shape_is_pinned() {
         let detached = ControlMsg::Detached {

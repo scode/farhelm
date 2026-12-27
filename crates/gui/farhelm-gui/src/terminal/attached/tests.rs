@@ -1102,9 +1102,9 @@ fn a_restarts_detach_reattaches_by_itself_and_shows_the_new_run_in_one_redraw(
 /// app showed what had arrived (old `grid-attach.spec.ts`, "a takeover during a grid terminal's catch-up reveals what
 /// arrived, under the banner"). A replay that a reconnect cuts off is still dropped, since the reconnect replays again;
 /// so is one with no complete screen yet, which has nothing to draw. Specified: a stall after only the hello and state
-/// shows no screen and says "Detached: " with Reconnect; after Reconnect, a complete first screen ("$ echo" on its
-/// first row) cut off by a dropped link shows no screen either; after the reconnect delivers that screen and part of
-/// its history, a stall shows "$ echo" on the first row under "Detached: " with its reason and Reconnect, not live.
+/// shows no screen and offers Reconnect. A dropped link cuts off the next replay after a complete screen and still
+/// leaves the pane blank. Once the retry delivers that screen and part of its history, a stall leaves "$ echo" on
+/// the first row under the stall explanation and Reconnect. The screen is no longer live.
 #[gpui::test]
 fn a_stall_during_the_first_replay_keeps_what_arrived(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -1144,13 +1144,9 @@ fn a_stall_during_the_first_replay_keeps_what_arrived(cx: &mut TestAppContext) {
         .detach(Some(DetachCode::Stalled), DETACH_REASON_STALLED);
     settle(h.cx);
     assert_eq!(h.text().as_deref().map(first_line), Some("$ echo"));
-    let line = h.status().expect("the Detached line");
-    assert_eq!(line.words, "Detached: ");
-    assert_eq!(
-        line.reason.as_ref().map(HostText::raw),
-        Some(DETACH_REASON_STALLED),
-        "the stall keeps its reason"
-    );
+    let line = h.status().expect("the stall explanation");
+    assert_eq!(line.words, "This view fell behind. Reconnect to catch up.");
+    assert_eq!(line.reason, None);
     assert!(line.offers_reconnect);
     assert!(!h.read(|owner, _| owner.is_live()));
     assert!(h.cx.debug_bounds("terminal-connecting").is_none());
@@ -1270,8 +1266,8 @@ fn a_programs_clipboard_write_reaches_the_clipboard(cx: &mut TestAppContext) {
 
 // ---- What the pane says --------------------------------------------------------------------------------------------
 
-/// A detach that waits for the user (a stall, say) shows "Detached:" with the helm's reason, escaped as host text, and
-/// a Reconnect button that attaches again. A refusal shows the old app's "Connection error" and offers the same, since
+/// The stall code explains why Reconnect is needed even when the host sends a different reason. Keep that detail
+/// as escaped host text. A refusal shows the old app's "Connection error" and offers the same button, since
 /// the stream waits for the user there too: without the button the terminal would stay dead until the session is
 /// reopened. A tab closed after it was attached says nothing at all: the session view drops
 /// it moments later, and R-X6VMT has a reaped tab disappear silently.
@@ -1283,7 +1279,7 @@ fn detached_and_refused_offer_reconnect(cx: &mut TestAppContext) {
         .detach(Some(DetachCode::Stalled), "stalled\u{202e}");
     settle(h.cx);
     let line = h.status().unwrap();
-    assert_eq!(line.words, "Detached: ");
+    assert_eq!(line.words, "This view fell behind. Reconnect to catch up. ");
     assert_eq!(
         line.reason.as_ref().map(HostText::raw),
         Some("stalled\u{202e}")
@@ -2118,7 +2114,7 @@ fn detached_refused_and_closed_streams_keep_the_red_band(cx: &mut TestAppContext
 /// (the stream stops in its detached state for exactly this). The owner has two ways it could attach on its own, the
 /// stream's take-control and a fresh stream through its opener, and must use neither. Spec (old `grid-attach.spec.ts`,
 /// "a grid attachment detached as stalled shows why and does not reconnect"): a live terminal detached as stalled shows
-/// "Detached: " with the helm's reason; a minute later, well past the stream's longest reconnect wait and the
+/// why the view disconnected and how to reconnect. A minute later, well past the stream's longest reconnect wait and the
 /// restarts' last rung, the owner has sent the stream nothing (no take-control, no reconnect now, no close), the stream
 /// is still detached, and the band still shows the reason; the user's Reconnect then sends one take-control.
 #[gpui::test]
@@ -2129,12 +2125,12 @@ fn a_stalled_detach_attaches_again_only_when_the_user_asks(cx: &mut TestAppConte
     h.fake()
         .detach(Some(DetachCode::Stalled), DETACH_REASON_STALLED);
     settle(h.cx);
-    let detached = |h: &mut Harness| {
-        h.status()
-            .map(|line| (line.words, line.reason.as_ref().map(|r| r.raw().to_owned())))
-    };
-    let shown = Some(("Detached: ".into(), Some(DETACH_REASON_STALLED.to_owned())));
-    assert_eq!(detached(&mut h), shown, "the premise: the band says why");
+    let shown = Some(StatusLine {
+        words: "This view fell behind. Reconnect to catch up.".into(),
+        reason: None,
+        offers_reconnect: true,
+    });
+    assert_eq!(h.status(), shown, "the premise: the band says why");
 
     // An absence over a window of the test clock. The longest wait of either way of attaching again is 15 s (the
     // stream ladder's last active rung, and the restarts' after a fault), so a minute covers any timer that would fire.
@@ -2149,7 +2145,7 @@ fn a_stalled_detach_attaches_again_only_when_the_user_asks(cx: &mut TestAppConte
         FakePhase::Detached,
         "and no new stream replaced it"
     );
-    assert_eq!(detached(&mut h), shown);
+    assert_eq!(h.status(), shown);
 
     click(h.cx, STATUS_RECONNECT_ID);
     assert_eq!(h.fake().received(), [FakeTerminalRequest::TakeControl]);

@@ -529,6 +529,7 @@ fn a_restart_link_never_overwrites_an_add_draft(cx: &mut TestAppContext) {
 /// A busy key refuses either write with the shared reason and leaves the draft available for retry.
 /// An unreadable catalog exposes the helm's reason on the first read and preserves the page on a failed refresh.
 /// Settings search finds the saved agent by its name, ID and command, and opens the editor without a read.
+/// Screen readers must get the YOLO warning as well as the link to the setup guide.
 /// When a push matches the in-flight save before its reply, Save keeps focus and another push cannot replace the edit.
 /// Escape while a Delete is out waits for it, even when the push removing the editor comes before the reply, and then
 /// closes Settings without asking about the deleted draft.
@@ -569,6 +570,16 @@ fn creating_and_deleting_a_custom_agent_follows_the_catalog(cx: &mut TestAppCont
     helm.push(status(&[], Availability::Available));
     settle(cx);
     assert!(!drawn(cx, catalog_error));
+    into_view(cx, "custom-agent-docs");
+    assert!(
+        label_of(cx, "custom-agent-contract-note")
+            .is_some_and(|note| note.contains("Custom agents always run as YOLO"))
+    );
+    assert!(frame(cx).into_iter().any(|node| {
+        node.element_id.as_deref() == Some("custom-agent-docs")
+            && node.role == Some(Role::Link)
+            && node.label.as_deref() == Some("Custom agents guide ↗")
+    }));
     fill(cx, "custom-agent-name", DISPLAY_NAME);
     fill(cx, "custom-agent-command", COMMAND);
     into_view(cx, "custom-agent-resumption");

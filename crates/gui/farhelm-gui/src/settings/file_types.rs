@@ -222,6 +222,15 @@ impl FileTypes {
         let list = match OpenExtensions::parse(self.input.draft().value()) {
             Ok(list) => list.normalized(),
             Err(reason) => {
+                // The shared parser names the wire field before any quoted input. An entry can itself
+                // contain "open_extensions", so leave every later occurrence alone.
+                let mut reason = match reason.strip_prefix("normalized open_extensions ") {
+                    Some(limit) => format!("“File types” {limit} once formatted."),
+                    None => reason.replacen(FIELD, "“File types”", 1),
+                };
+                if reason.starts_with("“File types” entry") {
+                    reason.push_str(". Separate extensions with commas. Use only the last part, like gz in tar.gz.");
+                }
                 self.invalid = Some((reason, self.input.draft().value().clone()));
                 cx.notify();
                 return false;
