@@ -76,7 +76,7 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 - R-BE9N5: Enter in the Initial prompt box inserts a line break and does not launch.
 - R-0Z8G0: Goose, Pi, shells and command launches offer no Initial prompt box; a directly integrated agent offers one.
 - R-VR614: The prompt draft survives recent-setup selection and tab switches, is not sent for a selection that does not
-  support it, and is cleared by a Clone or Replace with prefill.
+  support it, and is cleared by a Clone or Replace with prefill. Neither prefill uses the recovery copy (R-P62NG).
 - R-C4JRZ: A template prompt holding a character that R-07RYQ spells out (so not the selector inside a real emoji) shows
   escaped and read-only until cleared; a prompt the user has typed or pasted into stays editable, with each such
   character spelled out. Plain newlines and tabs stay editable in both.
@@ -85,7 +85,11 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 - R-Y27QW: A supported agent receives the initial prompt in its start argv, after Farhelm's own arguments, without
   waiting for terminal readiness; a directly integrated agent receives it as its first protocol turn.
 - R-P62NG: The initial prompt is not part of the stored launch, so Restart, Clone and Replace never repeat it; templates
-  may supply one on every create.
+  may supply one on every create. If the agent fails to start after acceptance, the desktop keeps the submitted text in
+  memory for copying until quit or a UI session reset (R-KD04V), even without an editor or Resume. Distinguish known
+  non-delivery from uncertainty. If creation is confirmed but the session is unidentified, offer Copy in the launcher
+  (R-1ZYR9). In a fresh environment, only the first committed session gets `creation_seq` 1, never reused. Bind the
+  message only to that session on an uncut list. Never resend this copy automatically.
 
 **Command launches**
 
@@ -396,6 +400,8 @@ test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::prompt_and_conversation_
 
 ### R-VR614: The prompt draft
 
+The submitted text kept for copying is separate from the editable draft (R-P62NG).
+
 enforced_by: review
 
 ### R-C4JRZ: Hidden characters in an initial prompt
@@ -431,7 +437,21 @@ test:crates/farhelm-proto/src/launch.rs::initial_prompt_arguments_preserve_liter
 
 ### R-P62NG: The prompt is not stored
 
+Offer Copy on the failed session, including on its recovery card. A host record of a read settles delivery. Neither
+creation nor an exit code proves the agent read the message. When the host cannot rule out delivery, tell the user to
+check before sending it again. If the app cannot identify the created session, keep the original available through New
+even after the user closes the returned launcher (R-1ZYR9).
+
+For a launch into a new environment, the supervisor assigns creation sequence 1 to the first committed session. Deleting
+it never frees that number for another session. A permitted agent can start a second session before the desktop reads
+the list (R-F49YG). Timestamps can tie or go backwards. If the list is cut or lacks a unique row with `creation_seq` 1,
+keep the copy in the launcher.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::an_accepted_launch_keeps_the_first_message_on_the_failure_card,
+test:crates/gui/farhelm-gui/src/launcher/environment_launch_tests.rs::a_failed_session_read_keeps_the_first_message,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::only_a_complete_read_record_releases_the_first_message,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_first_message_keeps_a_loss_reported_before_the_create_reply,
 test:crates/farhelm-supervisor/src/service/core.rs::initial_prompt_is_appended_after_expansion_only_for_its_create,
 test:crates/farhelm-helm/src/agent_launch.rs::initial_prompt_resolution_is_transient_and_explicit_flags_win
 

@@ -16,6 +16,8 @@
 //!   hidden launcher releases that isolation"), but the launcher itself stays here in the slot, with its draft and
 //!   fields. There is one slot per UI session, so a reset drops whatever it keeps, the drafts included (decided by the
 //!   maintainer for the migration: drafts do not survive a reset).
+//! - **Initial prompt.** An accepted session's recovery copy lives with the desktop drafts, keyed by
+//!   session ID. If we can't identify the session, the launch slot keeps the copy for New instead.
 //! - **Success** opens the new session the way the quick switcher opens one, if the user has not moved on since
 //!   pressing Launch; otherwise the row appears, nothing else moves, and the "Started" report says so. A Replace with's
 //!   success is plain Replace's: its replacement opens only while its source is still the open session.
@@ -42,8 +44,8 @@
 //!   stays hidden and busy, its progress pill up, until that run ends ([`RunWait`]): completed, the new host's session
 //!   is read and settled exactly as an ordinary create's reply is, so success opens it under the same rules; failed,
 //!   the run's reason comes back in the launcher as a refusal does. It is never opened from the 202 itself, which only
-//!   says the launch began. A completed run whose session read fails or finds no session settles as done with nothing
-//!   to open (logged): the launch succeeded, and its row appears in the list. A failed run the helm marks as ending
+//!   says the launch began. If a completed run's session cannot be found, return the form for first-message
+//!   recovery when there is a message. Otherwise there is nothing to open. A failed run the helm marks as ending
 //!   without a known result, or a run that goes away, comes back with words saying so, and its notice says to check
 //!   Hosts rather than that nothing launched ([`LaunchNotice::EnvironmentUnknown`]).
 //! - **A quick launch being prepared** (`view::prepare_unseen`): an unseen draft with intrinsic defaults waits
@@ -101,11 +103,23 @@ pub(crate) struct LaunchSlot {
     /// Oldest first. There is at most one per action and session, with no cap needed: asking for the same action on the
     /// same session brings its form back instead of opening another ([`open_returned`]).
     returned: PerSession<Vec<Returned>>,
+    /// A completed create without a session key leaves no row on which to offer Copy. Keep the submitted
+    /// bytes apart from the editable form so Cancel, a later template or another launch cannot erase them.
+    unidentified: PerSession<Vec<Unidentified>>,
+    /// Button identities stay distinct even across a reset or repeated launches from the same form.
+    next_copy: u64,
     /// The "Started" report's expiry, which takes it down four seconds after it shows. Kept apart from `held`, since
     /// the report outlives the launcher that launched it.
     started: Option<ticker::Deadline>,
     /// Follows source renames and withdraws the notices when their UI session is gone.
     _following: ObservingCurrent,
+}
+
+/// One accepted submission whose session we couldn't identify. The form can change after submission.
+pub(super) struct Unidentified {
+    pub(super) id: u64,
+    pub(super) owner: EntityId,
+    pub(super) text: String,
 }
 
 /// A form waiting for the user: its launch was refused, questioned, or prepared out of sight and not started, after the
@@ -248,15 +262,39 @@ fn slot(cx: &mut App) -> Entity<LaunchSlot> {
     let slot = cx.new(|cx| LaunchSlot {
         held: PerSession::default(),
         returned: PerSession::default(),
+        unidentified: PerSession::default(),
+        next_copy: 0,
         started: None,
         _following: session::observe_current(cx, |slot: &mut LaunchSlot, cx| {
             withdraw_idle_notices(slot.returned.current(cx), cx);
+            slot.unidentified.current(cx);
             wake::follow(slot, cx);
             follow_run(slot, cx);
         }),
     });
     cx.set_global(Slot(slot.clone()));
     slot
+}
+
+/// Never match a launch by name or parse a session key out of a host's explanation.
+fn keep_unidentified(launcher: &Entity<Launcher>, text: String, cx: &mut App) {
+    slot(cx).update(cx, |slot, cx| {
+        slot.unidentified.current(cx).push(Unidentified {
+            id: slot.next_copy,
+            owner: launcher.entity_id(),
+            text,
+        });
+        slot.next_copy += 1;
+        cx.notify();
+    });
+}
+
+/// New is the way back after closing a returned form. Clone and Replace with show only their own
+/// submissions.
+pub(super) fn unidentified(cx: &App) -> &[Unidentified] {
+    cx.try_global::<Slot>()
+        .and_then(|slot| slot.0.read(cx).unidentified.read(cx))
+        .map_or(&[], Vec::as_slice)
 }
 
 /// Tell a waiting form when it can launch again. Neither the end of a hidden preparation nor the end of a run
@@ -658,7 +696,17 @@ pub(super) fn start(
     let handle = window.window_handle();
     let settling = launcher.clone();
     let key = request.key();
+    // Take the exact text on the wire. The draft can hold a dormant prompt the selected agent won't get.
+    let initial = match &request {
+        Request::Create(body) => body.prompt.clone(),
+        Request::Environment(body) => body.request.prompt.clone(),
+        Request::Replace { body, .. } => {
+            body.with.as_ref().and_then(|create| create.prompt.clone())
+        }
+        Request::Restart { .. } => None,
+    };
     let sent = Sent {
+        initial,
         key: key.clone(),
         source: request.source(),
         work: request.work(),
@@ -812,6 +860,8 @@ impl YoloTarget {
 /// What a sent request's reply is settled against: the key it went under, the session a Replace with or Restart with
 /// acts on, and its work.
 struct Sent {
+    /// Only this submission can supply the recovery copy, even if the user opens another form meanwhile.
+    initial: Option<String>,
     key: OpKey,
     source: Option<String>,
     work: Work,
@@ -882,6 +932,7 @@ fn settle(
         return;
     }
     let Sent {
+        initial,
         key,
         source,
         work,
@@ -895,6 +946,35 @@ fn settle(
     let user_moved_on = settled.user_moved_on || focus::has_moved_on(&mark, cx);
     match &settled.outcome {
         Outcome::Done(body) => {
+            // A Replace reply flattens the new session into the same shape. Its id, like a create's, is
+            // the helm's qualified key. Neither selecting the session nor getting this reply proves delivery.
+            if let Some(text) = initial.filter(|text| !text.is_empty()) {
+                let Some(Ok(session)) = body.clone().map(serde_json::from_value::<SessionInfo>)
+                else {
+                    // A completed environment run names its host, but the read that identifies its
+                    // session can fail. Keep the submitted form instead of guessing which row owns it.
+                    keep_unidentified(&launcher, text, cx);
+                    refused(
+                        launcher,
+                        RefusedLaunch {
+                            words: HostText::from_host(
+                                "The session was created, but Farhelm couldn't find it. Your first message is still here if you need to copy it. Check the session list before trying again.",
+                            ),
+                            registration: RegistrationFailure::Unrelated,
+                            may_still_start: true,
+                            unaccepted: false,
+                            complete: true,
+                        },
+                        LaunchNotice::SessionUnreadable,
+                        window,
+                        mark,
+                        user_moved_on,
+                        cx,
+                    );
+                    return;
+                };
+                crate::drafts::keep_initial(&session.id, text, cx);
+            }
             // Whether New was never shown, which decides naming (`opened`), read from the launcher this reply is for.
             let unseen = launcher.read(cx).quick_launch_unseen;
             hold(None, cx);
@@ -915,7 +995,7 @@ fn settle(
         // Followed above, on its run.
         Outcome::Accepted(_) => {}
         // The host asks before YOLO launches: not a failure but a follow-up question, which comes back the way a
-        // refusal does (R-1ZYR9: "A failed launch or follow-up question restores the same launcher").
+        // refusal does (R-1ZYR9: "A refused launch or follow-up question restores the same launcher").
         Outcome::Refused(refusal) if refusal.has(HelmMarker::YoloConfirmation) => {
             // The operation store recorded the question's refusal under the request's key, which for a Replace with or
             // Restart with is the source's own: left there, the source's row and header would show it as a failed
@@ -979,6 +1059,9 @@ fn settle(
                 }
             }
             let replacement_started = refusal.has(HelmMarker::ReplacementExists);
+            if replacement_started && let Some(text) = initial.filter(|text| !text.is_empty()) {
+                keep_unidentified(&launcher, text, cx);
+            }
             let notice = if replacement_started {
                 LaunchNotice::ReplacementStarted
             } else if waiting {
@@ -1077,7 +1160,8 @@ fn follow_run(slot: &mut LaunchSlot, cx: &mut gpui::Context<LaunchSlot>) {
         RunEnd::Completed => {
             wait.reading = true;
             let (host, run) = (wait.host, wait.run.clone());
-            cx.defer(move |cx| read_session(launcher, host, run, cx));
+            let has_message = wait.sent.initial.as_ref().is_some_and(|s| !s.is_empty());
+            cx.defer(move |cx| read_session(launcher, host, run, has_message, cx));
             return;
         }
         RunEnd::Failed { words, unknown } => (words, unknown),
@@ -1142,16 +1226,36 @@ fn failed_words(run: &ProvisioningView) -> HostText {
     HostText::from_host(words)
 }
 
+/// Use the original create's sequence for recovery (R-P62NG). Picking the oldest visible row
+/// would give a child the launch message if the original disappeared before this read.
+/// Without a message, preserve the launcher's ordinary best-effort navigation.
+pub(super) fn environment_session(list: SessionList, has_message: bool) -> Option<SessionInfo> {
+    let sessions = list.sessions.into_iter().map(|row| row.info);
+    if !has_message {
+        return sessions.min_by_key(|session| session.created_at);
+    }
+    if list.truncated {
+        return None;
+    }
+    let mut originals = sessions.filter(|session| session.creation_seq == Some(1));
+    let first = originals.next()?;
+    originals.next().is_none().then_some(first)
+}
+
 /// The run of `launcher`'s environment create on `host` completed: read the new host's sessions
 /// (`GET /api/sessions?host=<host>`, which the helm answers from its cache) and settle the create with the session it
 /// made, exactly as an ordinary create's reply is settled ([`settle`]). The pushed session list is not where to look:
 /// its filter and cap can leave a session on a new host out, or bring it a push after the run's end (R-HEVXV).
 ///
-/// The new host is the launch's own, so its oldest session is the launch's: at completion it is the only one, and any
-/// session made there later (an agent in the environment starting another) is newer. A read that fails, or finds none,
-/// settles the create as done with no session, logged: the launch succeeded, so nothing comes back, and the row appears
-/// when the list shows it. A launcher the slot no longer holds waiting on this run (a reset) is left alone.
-fn read_session(launcher: Entity<Launcher>, host: i64, run: String, cx: &mut App) {
+/// If the read fails or [`environment_session`] can't identify the owner, [`settle`] returns the form for Copy.
+/// A launcher the slot no longer holds waiting on this run (a reset) is left alone.
+fn read_session(
+    launcher: Entity<Launcher>,
+    host: i64,
+    run: String,
+    has_message: bool,
+    cx: &mut App,
+) {
     let path = ApiPath::api(&["sessions"])
         .and_then(|path| path.with_query(&[("host", host.to_string().as_str())]));
     let path = match path {
@@ -1164,11 +1268,7 @@ fn read_session(launcher: Entity<Launcher>, host: i64, run: String, cx: &mut App
     };
     let sent = operations::read::<SessionList>(path, "GET /api/sessions", cx, move |answer, cx| {
         let session = match answer {
-            Ok(list) => list
-                .sessions
-                .into_iter()
-                .map(|row| row.info)
-                .min_by_key(|session| session.created_at),
+            Ok(list) => environment_session(list, has_message),
             Err(reason) => {
                 tracing::warn!(reason = %reason.raw(), "the new environment's session could not be read");
                 None
@@ -1177,7 +1277,7 @@ fn read_session(launcher: Entity<Launcher>, host: i64, run: String, cx: &mut App
         if session.is_none() {
             tracing::warn!(
                 host,
-                "a completed environment launch's host lists no session"
+                "could not identify the completed environment launch's session"
             );
         }
         completed(launcher, host, &run, session, cx);

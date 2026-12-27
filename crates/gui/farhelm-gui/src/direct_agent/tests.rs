@@ -5925,6 +5925,149 @@ fn a_second_snapshot_restarts_the_stream(cx: &mut TestAppContext) {
     h.restart_after(1, RUNGS[0]);
 }
 
+/// Attach before delivery so only the live stream can settle this launch. A successful read
+/// changes the host record without sending viewers a new snapshot.
+fn live_first_message(cx: &mut TestAppContext) -> Harness<'_> {
+    let mut h = harness(cx);
+    h.cx.update(|_, cx| crate::drafts::keep_initial("s1", "first".into(), cx));
+    h.fake().attach();
+    h.fake().output(snapshot(Vec::new(), None, Vec::new()));
+    h.fake().output(DirectAgentOutput::Prompts {
+        ledger: "test-ledger".into(),
+        accepted: 1,
+        record: vec![PromptEntry {
+            prompt_id: "initial-test-ledger".into(),
+            state: PromptState::Waiting,
+            read: false,
+            saved: true,
+        }],
+        undelivered: Vec::new(),
+        last: true,
+    });
+    h.fake().replay_complete();
+    h.present();
+    h
+}
+
+/// A live exit closes the list of losses. A message accounted for throughout the run needs
+/// no recovery after a successful conversation.
+#[gpui::test]
+fn a_live_exit_without_loss_releases_the_first_message(cx: &mut TestAppContext) {
+    let mut h = live_first_message(cx);
+    h.send(DirectAgentOutput::Exited {
+        code: Some(0),
+        signal: None,
+    });
+    h.cx.update(|_, cx| {
+        assert!(
+            crate::drafts::last_queue("s1", cx)
+                .unwrap()
+                .borrow()
+                .initial()
+                .is_none()
+        )
+    });
+    assert!(h.sent().is_empty());
+}
+
+/// An uncertain loss must survive even a clean exit. Neither the exit code nor the end of the
+/// stream can settle what the agent read before it stopped.
+#[gpui::test]
+fn a_live_exit_preserves_an_uncertain_first_message(cx: &mut TestAppContext) {
+    use farhelm_proto::direct_agent::{After, Undelivered};
+    let mut h = live_first_message(cx);
+    h.send(DirectAgentOutput::Prompts {
+        ledger: "test-ledger".into(),
+        accepted: 1,
+        record: Vec::new(),
+        undelivered: vec![Undelivered {
+            prompt_id: "initial-test-ledger".into(),
+            text: Some("first".into()),
+            attachments: Vec::new(),
+            missing_files: 0,
+            uncertain: true,
+            after: After::First,
+        }],
+        last: true,
+    });
+    h.send(DirectAgentOutput::Exited {
+        code: Some(0),
+        signal: None,
+    });
+    h.cx.update(|_, cx| {
+        assert_eq!(
+            crate::drafts::last_queue("s1", cx)
+                .unwrap()
+                .borrow()
+                .initial(),
+            Some(("first", false))
+        )
+    });
+    assert!(h.sent().is_empty());
+}
+
+/// Even when the first part reports a read, wait for the complete record before releasing the launch
+/// text. The outcome of a different prompt must not change that decision or send any text.
+#[gpui::test]
+fn only_a_complete_read_record_releases_the_first_message(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.cx.update(|_, cx| crate::drafts::keep_initial("s1", "first".into(), cx));
+    let slot =
+        h.cx.update(|_, cx| crate::drafts::last_queue("s1", cx).unwrap());
+    h.fake().attach();
+    h.fake().output(snapshot(Vec::new(), None, Vec::new()));
+    let batch = |last, id: &str, state| DirectAgentOutput::Prompts {
+        ledger: "test-ledger".into(),
+        accepted: 2,
+        record: vec![PromptEntry {
+            prompt_id: id.into(),
+            state,
+            read: state == PromptState::Sent,
+            saved: true,
+        }],
+        undelivered: Vec::new(),
+        last,
+    };
+    h.fake()
+        .output(batch(false, "initial-test-ledger", PromptState::Sent));
+    h.present();
+    assert_eq!(slot.borrow().initial(), Some(("first", false)));
+    h.fake()
+        .output(batch(true, "another", PromptState::Undelivered));
+    h.present();
+    assert_eq!(slot.borrow().initial(), None);
+    assert!(h.sent().is_empty());
+}
+
+/// A startup failure can be listed before the desktop knows which session its create made. The host's ID
+/// still identifies the launch message when the reply arrives. No other session should inherit that loss.
+#[gpui::test]
+fn the_first_message_keeps_a_loss_reported_before_the_create_reply(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.fake().attach();
+    h.fake().output(snapshot(Vec::new(), None, Vec::new()));
+    h.fake().output(DirectAgentOutput::Prompts {
+        ledger: "test-ledger".into(),
+        accepted: 1,
+        record: vec![PromptEntry {
+            prompt_id: "initial-test-ledger".into(),
+            state: PromptState::Undelivered,
+            read: false,
+            saved: true,
+        }],
+        undelivered: Vec::new(),
+        last: true,
+    });
+    h.present();
+    h.cx.update(|_, cx| {
+        crate::drafts::keep_initial("s1", "first".into(), cx);
+        let slot = crate::drafts::last_queue("s1", cx).unwrap();
+        assert_eq!(slot.borrow().initial(), Some(("first", true)));
+        assert!(crate::drafts::last_queue("s2", cx).is_none());
+    });
+    assert!(h.sent().is_empty());
+}
+
 /// ReplayIdle is a local timeout. A slow host can still be sending the record that proves a
 /// prompt arrived. Until its final part, neither going live nor putting the prompt back is safe.
 #[gpui::test]

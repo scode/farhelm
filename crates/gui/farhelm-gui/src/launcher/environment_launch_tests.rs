@@ -373,6 +373,122 @@ fn a_completed_run_opens_its_session_only_then(cx: &mut TestAppContext) {
     assert!(!busy(cx), "and the launch is over");
 }
 
+/// A completed run can outlive the read that locates its new session. Preserve the submitted text
+/// without guessing a session ID or submitting a second environment create. A hidden character
+/// distinguishes the submitted text from the spelling a user can select in the editor.
+#[gpui::test]
+fn a_failed_session_read_keeps_the_first_message(cx: &mut TestAppContext) {
+    check_failed_lookup(cx, false, None);
+}
+
+/// A background completion must name the waiting form without opening over the user's next task.
+#[gpui::test]
+fn a_failed_session_read_names_the_waiting_launch(cx: &mut TestAppContext) {
+    check_failed_lookup(cx, true, None);
+}
+
+/// A child can sort before the original if both started in the same second. Without a
+/// creation sequence, Copy must stay in the launcher even when the read returned both.
+#[gpui::test]
+fn a_tied_session_read_keeps_the_first_message(cx: &mut TestAppContext) {
+    let rows = ["child", "original"].map(|id| {
+        let mut row = session(id).host(NEW_HOST).created(100).entry().value;
+        row["creation_seq"] = Value::Null;
+        row
+    });
+    assert_eq!(rows[0]["created_at"], 100);
+    assert_eq!(rows[1]["created_at"], 100);
+    check_failed_lookup(
+        cx,
+        false,
+        Some(json!({"sessions": rows, "total": 2, "truncated": false})),
+    );
+}
+
+/// A child may be the only survivor by the time the desktop reads the host. It must
+/// never receive the launch copy, even if its clock also makes it look older.
+#[test]
+fn only_the_first_environment_create_can_own_the_message() {
+    use super::launch::environment_session;
+    let mut original = session("original")
+        .host(NEW_HOST)
+        .created(100)
+        .entry()
+        .value;
+    let mut child = session("child").host(NEW_HOST).created(99).entry().value;
+    original["creation_seq"] = json!(1);
+    child["creation_seq"] = json!(2);
+    let list = |rows: &[Value], truncated: bool| {
+        serde_json::from_value(
+            json!({"sessions": rows, "total": rows.len(), "truncated": truncated}),
+        )
+        .unwrap()
+    };
+    let both = [child, original];
+    assert!(environment_session(list(&both, true), true).is_none());
+    assert!(environment_session(list(&both[..1], false), true).is_none());
+    assert_eq!(
+        environment_session(list(&both, false), true).unwrap().id,
+        "original"
+    );
+    assert_eq!(
+        environment_session(list(&both, false), false).unwrap().id,
+        "child"
+    );
+}
+
+/// The same copy must survive opening a notice, editing the draft and closing the form.
+fn check_failed_lookup(cx: &mut TestAppContext, moved_on: bool, reply: Option<Value>) {
+    use farhelm_proto::{LaunchHarness, LaunchPermission};
+    let mut draft = container_draft();
+    draft.choose_tab(super::draft::Tab::Agent);
+    let _ = draft.choose_harness(LaunchHarness::Codex, None, None);
+    draft.choose_permissions(Some(LaunchPermission::Guarded));
+    let text = "find\u{200b}this";
+    draft.edit_prompt(text.into());
+    draft.edit_name("needle".into());
+    let (mut helm, cx) = window_with(cx, draft, fixture_hosts(&[0, 1, 2]), plain_preferences());
+    let create = launch_container(&mut helm, cx);
+    assert_eq!(create.body.as_ref().unwrap()["request"]["prompt"], text);
+    accept(&mut helm, cx, &create);
+    if moved_on {
+        keys(cx, "x");
+    }
+    push_run(&mut helm, cx, run("completed", None, false));
+    let host = format!("/api/sessions?host={NEW_HOST}");
+    let reads = answer_except(&mut helm, cx, |command| command.path == host);
+    assert_eq!(reads.len(), 1);
+    helm.reply(reads[0].id, if reply.is_some() { 200 } else { 503 }, reply);
+    settle(cx);
+    if moved_on {
+        assert!(!any_open(cx));
+        assert!(test_support::notice_words(cx).unwrap().contains("needle"));
+        test_support::click(cx, "notice-open-launcher-LaunchSessionUnreadable");
+    }
+    assert!(shown_refusal(cx).unwrap().contains("session was created"));
+    assert_eq!(
+        read(cx, |launcher, _, _| launcher.draft.prompt.clone()),
+        text
+    );
+    super::folder_default_tests::edit_draft(cx, |draft| draft.edit_prompt("new draft".into()));
+    test_support::click(cx, "copy-unidentified-0");
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(text)
+    );
+    test_support::click(cx, "launcher-cancel");
+    assert!(cx.update(super::entry::open_new));
+    settle(cx);
+    assert!(name_of(cx, "copy-unidentified-0").is_some());
+    assert!(
+        answer_except(&mut helm, cx, |command| command.path
+            == "/api/environment-sessions")
+        .is_empty()
+    );
+}
+
 /// R-PZA4M and R-KYPFG: a success the user moved on from moves nothing, and the pill "says Started “name”".
 /// Specified: a key press after the press, then the run completing with `b`: the selection stays and the Started
 /// report names `b`.

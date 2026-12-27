@@ -1,9 +1,9 @@
 +++
 summary = "Client state and the helm connection: the UI session (one reset path on any channel break, what survives it, the displaced window's Take back state), the store (one copy of what the helm pushed; caching only through the cache wrapper), the download store, operation stores and drafts for work that finishes later."
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-gui/src/voice"]
-wire_depends = ["crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
+wire_depends = ["crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor/src/direct_agent"]
 implements = ["helm-connection","desktop-chrome-and-ui","settings-and-preferences","sessions-lifecycle","destructive-consent","keyboard-focus","terminal-core","launcher-flow","session-list","sessions-delete","direct-agents","checkouts-trash","session-view"]
-implements_rules = ["R-QNYE5","R-CCZG5","R-2P4J5","R-3J7J9","R-CTAZT","R-AM9XZ","R-M101V","R-AHFM9","R-RKE1Q","R-9XT34","R-1QVQG","R-09A25","R-Y0FQK","R-H4WEE","R-8A4M7","R-FSQB0","R-DYVZK","R-PRYFD","R-MC1DX","R-1CJK0","R-V1F7P","R-19PR4","R-XWERQ","R-VQ08N","R-2TAFE","R-W9SPS","R-S3ZQR","R-W9PAV","R-Z6GFB","R-453WA","R-K0SBY","R-1AZV3"]
+implements_rules = ["R-QNYE5","R-CCZG5","R-2P4J5","R-3J7J9","R-CTAZT","R-AM9XZ","R-M101V","R-AHFM9","R-RKE1Q","R-9XT34","R-1QVQG","R-09A25","R-Y0FQK","R-H4WEE","R-8A4M7","R-FSQB0","R-DYVZK","R-PRYFD","R-MC1DX","R-1CJK0","R-V1F7P","R-19PR4","R-XWERQ","R-VQ08N","R-2TAFE","R-W9SPS","R-S3ZQR","R-W9PAV","R-Z6GFB","R-453WA","R-K0SBY","R-1AZV3","R-P62NG"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/cache.rs"

@@ -13,6 +13,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   The maintainer chose to apply the ordinary replacement question and Skip rules to the next press. The first refusal
   gives no permission to start over. See `repeated-restart-replace-deletes-refused-session.md` in #6855.
 
+- 2026-12-26 (R-1ZYR9, R-P62NG, R-VR614, R-EA1D2) The maintainer chose to let users copy the first message after a
+  failed start. Acceptance can close the launcher before the agent ever sees the text. Keep it in desktop memory and
+  warn when delivery is uncertain. See the triage decision for `undelivered-initial-prompt-lost.md` in #6855.
+
 - 2026-12-26 (R-MSEN9, R-FHFW5, R-A24HN) The maintainer confirmed that Delete and Replace may remove the session's
   temporary prompt copies without a separate warning or recovery offer. Keeping checkout files does not preserve those
   copies. Source: triage outcome `delete-question-omits-attached-files.md`.

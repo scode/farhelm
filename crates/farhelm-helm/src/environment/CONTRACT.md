@@ -138,8 +138,8 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   run in the pushed host progress.
 - R-0NTQR: A failed environment launch run's message is the whole text to show: it leads with "Not launched." unless the
   run is `outcome_unknown`, and clients add no lead of their own.
-- R-F49YG: On completion the client finds the new session by reading `GET /api/sessions?host=<host_id>`, not from the
-  pushed session list.
+- R-F49YG: On completion the client looks for the new session by reading `GET /api/sessions?host=<host_id>`, not from
+  the pushed session list.
 - R-4WPC7: A failed environment launch's run stays listed in host progress under its removed host's id until the helm
   restarts, a bounded number of them, never dropping one whose cleanup still runs; host ids are never reused.
 - R-7K6YC: A launch task that panics ends its run failed ("ended without a result") and marks it `outcome_unknown`;
@@ -552,10 +552,9 @@ test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::a_failed_laun
 ### R-F49YG: Finding the new session
 
 That read answers from the helm's cache without waiting on a host. The pushed session list is the channel's filtered and
-capped query, which can leave a session on a new host out and can bring it a push after the run's end. The read holds
-exactly the one session: the new environment starts with none, ordinary creates refuse a host that belongs to a session,
-and an agent inside it needs the user's permission to create a session there as well as to spawn one, which a new host
-has no grant for.
+capped query, which can leave a session on a new host out and can bring it a push after the run's end. The environment
+starts empty. Ordinary creates refuse a session-owned host, but an agent inside it can create another session with
+permission before the client reads the list. The read alone needn't identify the new session uniquely.
 
 enforced_by: review
 

@@ -96,7 +96,8 @@ parts; the GUI launcher's own rules are the launcher parts.
 - R-HTJXG: An initial prompt shares the 64 KiB launch budget, allows newline and tab, and refuses other control
   characters.
 - R-EA1D2: An initial prompt is sent once at creation and kept out of the stored launch: Restart, Clone, Replace and
-  recent setups never resend it; templates supply theirs each create.
+  recent setups never resend it; templates supply theirs each create. The desktop can keep a failed start's first
+  message in memory for copying only (R-P62NG).
 - R-83CE3: Command launches and inherited spawns refuse prompt flags.
 - R-26DT9: Initial prompts work for Claude, Antigravity (TUI), Antigravity (Farhelm), Codex, Grok, Muse, OMP and
   OpenCode. Goose, Pi and custom agents refuse them (Muse limit in detail).
@@ -413,7 +414,8 @@ enforced_by: test:crates/farhelm/tests/agent_cli.rs::initial_prompt_flags_refuse
 ### R-EA1D2: A prompt is sent once
 
 It is sent at creation, including for a managed checkout, and stays separate from the stored launch: as literal
-command-line data, or for a directly integrated agent as the session's first protocol turn (R-JE2Q9).
+command-line data, or for a directly integrated agent as the session's first protocol turn (R-JE2Q9). The desktop
+recovery copy never enters another launch.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_launch.rs::initial_prompt_resolution_is_transient_and_explicit_flags_win, review

@@ -29,10 +29,6 @@ consequences.
   'Your sessions keep running' and quits at once. Prompts typed but not sent to agents Farhelm runs directly,
   half-filled answers to their questions and open tunnels are gone, with no question or mention.
 
-- [`undelivered-initial-prompt-lost.md`](undelivered-initial-prompt-lost.md) — When a session is created but its agent
-  cannot start (not installed, failed clone, broken shell startup), the initial prompt the user typed is gone: no agent
-  got it, the failed session does not show it, and Replace and Clone come up without it.
-
 - [`bulk-delete-keeps-stale-sandbox-delete.md`](bulk-delete-keeps-stale-sandbox-delete.md) — A Delete question, for one
   session or several, that was opened while a sandbox was reconnecting still says Farhelm can't reach it once it is
   back. Confirming destroys the whole sandbox, though the marked session alone could now be deleted.
