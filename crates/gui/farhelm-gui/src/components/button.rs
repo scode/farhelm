@@ -1576,6 +1576,8 @@ impl RenderOnce for Button {
             // control's, so it does not reach the page's empty-space handler and move focus.
             button.on_any_mouse_down(|_, window, _| window.prevent_default())
         };
+        // The activating press never reaches the ordinary prevent_default handlers above.
+        let button = button.child(crate::desktop::title_band::button_region(bordered));
         super::activate_on_click(
             super::activate_on_enter_or_space(button, key_handler),
             handler,

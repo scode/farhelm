@@ -12481,3 +12481,50 @@ fn a_press_held_over_the_messages_ends_with_the_gesture(cx: &mut TestAppContext)
     settle(h.cx);
     assert_eq!(h.selection(), all);
 }
+
+/// Terminal mouse reports bypass the control click helper. Neither Farhelm nor the program
+/// gets the activating gesture or its repeats, even when both would normally act.
+#[gpui::test]
+fn activation_click_reaches_neither_browser_nor_program(cx: &mut TestAppContext) {
+    use MouseEventKind::{Down, Up};
+    let mut h = harness(cx);
+    h.attach_showing(LINKED);
+    let owner = h.owner.clone();
+    h.choose(&owner);
+    h.cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    h.link_click("both");
+    let on = h.at_cell(5, 0);
+    let to = h.at_cell(12, 0);
+    h.set_clipboard("keep");
+    h.rest_on(on);
+    assert_eq!(h.hovered().as_deref(), Some(LINKED_URL));
+    test_support::activation_click(h.cx, on, to);
+    assert!(h.selection().is_none());
+    assert_eq!(h.clipboard().as_deref(), Some("keep"));
+    h.fake().output(mouse_mode("drag"));
+    settle(h.cx);
+    let _ = h.sent();
+    h.rest_on(on);
+    test_support::activation_click(h.cx, on, to);
+    test_support::activation_click(h.cx, on, on);
+    h.nth_click_at(on, 2, Modifiers::none());
+    // GPUI maps a Control-click to a right press. Releasing Control first can
+    // leave the move and release naming the physical left button.
+    h.cx.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Right,
+        position: on,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+        first_mouse: true,
+    });
+    h.cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    // macOS can count a quick plain click after that as its second click.
+    h.nth_click_at(on, 2, Modifiers::none());
+    settle(h.cx);
+    assert_eq!(h.cx.opened_url(), None);
+    assert_eq!(h.sent(), []);
+    h.click_at(on);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(LINKED_URL));
+    assert_eq!(h.sent(), [report(Down, 0, (5, 0)), report(Up, 0, (5, 0))]);
+}

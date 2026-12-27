@@ -182,7 +182,8 @@ pub(crate) fn set_click_focuses_controls(focuses: bool, cx: &mut App) {
     cx.global_mut::<Rules>().click_focuses_controls = focuses;
 }
 
-fn click_focuses_controls(cx: &App) -> bool {
+/// The platform's click policy, including the test harness's choice of Mac or Linux behavior.
+pub(crate) fn click_focuses_controls(cx: &App) -> bool {
     installed::<Rules>(cx).map_or(CLICK_FOCUSES_CONTROLS, |rules| rules.click_focuses_controls)
 }
 

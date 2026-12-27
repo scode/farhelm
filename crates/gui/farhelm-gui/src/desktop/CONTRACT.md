@@ -115,7 +115,8 @@ own schedule and state transitions are the desktop crate's; the user-facing upda
 ## Summary
 
 - R-656ZK: On macOS the sidebar's and the session's top rows are the title band, where a drag moves the window and a
-  double-click zooms it; text placed in a band row must be wrapped in `claims_presses` to keep its presses.
+  double-click zooms it; text placed in a band row, and any control there not built on `Button`, must be wrapped in
+  `claims_presses` to keep its presses.
 - R-43VDK: The client-helm edge has no version hello: the desktop app talks only to the helm it embeds, which is its own
   build.
 - R-J3YS3: The updater's published notice identity changes when a request starts or first joins a run, or when an
@@ -131,7 +132,8 @@ own schedule and state transitions are the desktop crate's; the user-facing upda
 
 A drag that starts on anything that does not keep its press moves the window. A control built on the component layer's
 buttons keeps its presses, but text placed in a band row (a tab's label, a pill, a status) must be wrapped in
-`desktop::title_band::claims_presses`, or a drag from it moves the window.
+`desktop::title_band::claims_presses`, or a drag from it moves the window. So must a control that is not built on
+`Button`. Preventing the default claims only an ordinary press, not one that also brings the window forward (R-RXA7R).
 
 enforced_by: test:tests.rs::presses_on_empty_band_background_drag_and_controls_and_text_keep_theirs,
 test:tests.rs::the_real_rows_drag_from_their_background_and_leave_their_controls_and_text_alone, review

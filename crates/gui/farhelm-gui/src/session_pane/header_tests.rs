@@ -4657,3 +4657,16 @@ fn the_text_size_group_is_as_tall_as_the_header_buttons_in_both_looks() {
     only_node(&nodes, "session-tunnel-pill");
     check("condensed", &nodes, Some(Condensed::Words));
 }
+
+/// Stop can act without a question. Raising the window over it must send nothing,
+/// while a fresh click still stops the session shown under the pointer.
+#[gpui::test]
+fn activation_click_cannot_stop_a_session(cx: &mut TestAppContext) {
+    let (mut fake, _pane, cx) = two_ended_sessions(cx);
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    let at = test_support::center(cx, "session-header-stop");
+    test_support::activation_click(cx, at, at);
+    assert!(pending(&mut fake).is_empty());
+    test_support::click(cx, "session-header-stop");
+    assert_eq!(answered(&mut fake), [stop("a", true, true)]);
+}

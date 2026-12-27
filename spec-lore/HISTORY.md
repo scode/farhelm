@@ -22,6 +22,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   to warn even with Skip on. This adds draft loss to the existing exceptions for open tabs and permanently lost status.
   See `unsent-draft-vanishes-when-agent-ends.md` in #6855 and the `ended-drafts` plan.
 
+- 2026-12-26 (R-RXA7R, R-94YRK, R-MMYJW, R-2VP7A) The maintainer chose to use the click that raises a Mac window only to
+  activate it. Otherwise a click over Stop could end work without a question. See triage outcome
+  `window-raising-click-presses-stop.md`.
+
 - 2026-12-26 (R-YPHS5, R-FD7CR) The maintainer decided that a single Enter must never launch in YOLO while the user
   still sees Guarded. The host's choice to skip the YOLO question stands. The launcher gives the user a chance to see
   the change first. See triage outcome `enter-launches-yolo-past-warning.md`.

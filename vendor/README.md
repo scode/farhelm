@@ -1533,6 +1533,9 @@ renderer keeps that mode with its pipelines and applies it to every frame it dra
   code directly would not show that the drawn window has it. Nothing changes in the app. The GUI's test helper
   `announced` and its own test in `crates/gui/farhelm-gui/src/test_support.rs` cover it. Drop the layer if upstream's
   dump has it.
+- **first-mouse.** The Mac window consumes the activation mark on the next press before it translates Control-click into
+  a right click. Otherwise that press can reach the terminal and the next ordinary click can go missing. Nobody has
+  tried this change on a Mac yet. Drop the layer when upstream carries the mark through button translation.
 - **aria-disabled.** GPUI has no way for an element to say that it is unavailable, so a dimmed control read like any
   other. The layer adds `aria_disabled` beside the other `aria_` builders; the driver record and the bridge already had
   a place for the state. Two of the platform adapters need help, which `announce_unavailable` gives on the tree's way to
@@ -1652,6 +1655,7 @@ git apply --directory=vendor/gpui patches/gpui/accessibility-press/gpui-0.3.0.pa
 git apply --directory=vendor/gpui patches/gpui/right-to-left-wrap/gpui-0.3.0.patch
 git apply --directory=vendor/gpui_platform_macos patches/gpui/macos-ax-focus/gpui_platform_macos-0.3.0.patch
 git apply --directory=vendor/gpui patches/gpui/live-setting-dump/gpui-0.3.0.patch
+git apply --directory=vendor/gpui_platform_macos patches/gpui/first-mouse/gpui_platform_macos-0.3.0.patch
 git apply --directory=vendor/gpui patches/gpui/aria-disabled/gpui-0.3.0.patch
 ```
 

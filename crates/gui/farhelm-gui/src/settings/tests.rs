@@ -4364,6 +4364,29 @@ fn click_consent_label(
     settle(cx);
 }
 
+/// Kit listens for presses outside the app view. Bringing the window forward must
+/// leave selected help text available to copy even when the press lands on the switch.
+#[gpui::test]
+fn activation_click_keeps_selected_help(cx: &mut TestAppContext) {
+    let (mut helm, cx, gear) = open_rail(cx, &Preferences::default());
+    let agent = TrustAgent::Codex;
+    cx.update(|window, cx| {
+        crate::focus::set_click_focuses_controls(false, cx);
+        super::open_at_agent_trust(agent, &gear, &Mark::take(cx), window, cx);
+    });
+    settle(cx);
+    let reads = sent_reads(&mut helm);
+    answer_trust(&mut helm, &reads, false, cx);
+    select_help(cx, "settings-codex-trust-help-0");
+    let selected = |cx: &mut VisualTestContext| cx.update(gpui_base::TextSelection::selected_text);
+    let before = selected(cx);
+    assert!(before.contains(agent.help()[0]));
+    let at = crate::test_support::center(cx, agent.id());
+    crate::test_support::activation_click(cx, at, at);
+    assert_eq!(selected(cx), before);
+    assert!(sent(&mut helm).is_empty());
+}
+
 /// Trust saves immediately across hosts, so reading the disclosure must leave the choice alone.
 #[gpui::test]
 fn selecting_trust_help_does_not_grant_trust(cx: &mut TestAppContext) {

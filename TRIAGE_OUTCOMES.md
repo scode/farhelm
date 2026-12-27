@@ -72,20 +72,6 @@
   throughout.
 - Execution: planned in `plans/queue/preserve-answer.md`
 
-## window-raising-click-presses-stop.md
-
-- Outcome: `fix spec+code`
-- Assessment: Code inspection confirms the reported behavior. The Mac window passes activation clicks through to buttons
-  and terminal actions. Stop can end live work. This was not run on a Mac and file downloads are unverified. No live
-  reproduction during triage.
-- Decision: On 2026-12-26, “On Mac, should bringing Farhelm forward ever press a button?” settled 2 items. The
-  maintainer chose “Change both — Make the first click only bring Farhelm forward and let Tab move between buttons in
-  destructive questions. Medium change.” The click that brings an inactive Mac window forward should only activate it.
-  Update R-94YRK, R-2VP7A, R-MMYJW.
-- Completion criteria: Prevent that click from triggering buttons, opening links, copying text or sending mouse input to
-  a terminal. Preserve normal clicks in active windows. Keep this Mac-specific.
-- Execution: planned in `plans/queue/mac-activation.md`
-
 ## stray-key-hands-sequence-to-agent.md
 
 - Outcome: `fix spec+code`

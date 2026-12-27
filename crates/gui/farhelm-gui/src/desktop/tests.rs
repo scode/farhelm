@@ -638,6 +638,7 @@ use title_band::{PressAction, Row};
 /// main view is. The app bar holds a control, a text claiming its presses and an image standing in for the wordmark,
 /// with gaps between them.
 struct Band {
+    drops: Rc<Cell<usize>>,
     root: crate::root::Attachment,
     button: gpui::FocusHandle,
     /// Every decision a band row made, in order.
@@ -695,6 +696,7 @@ impl gpui::Render for Band {
                     .child("text"),
             ));
         let top_row = row("band-top-row", Row::SessionTop, self.decided.clone());
+        let drops = self.drops.clone();
         let content = div()
             .size_full()
             .flex()
@@ -702,6 +704,8 @@ impl gpui::Render for Band {
             .child(div().flex().flex_row().child(app_bar).child(top_row))
             .child(
                 div()
+                    .id("drop-target")
+                    .on_drop(move |_: &gpui::ExternalPaths, _, _| drops.set(drops.get() + 1))
                     .debug_selector(|| "outside".into())
                     .w(px(400.))
                     .h(px(200.)),
@@ -713,6 +717,7 @@ impl gpui::Render for Band {
 
 /// What a band test holds on to.
 struct OpenBand<'a> {
+    drops: Rc<Cell<usize>>,
     cx: &'a mut gpui::VisualTestContext,
     button: gpui::FocusHandle,
     decided: Rc<std::cell::RefCell<Vec<(Row, PressAction)>>>,
@@ -725,7 +730,10 @@ fn open_band(cx: &mut TestAppContext) -> OpenBand<'_> {
     let decided = Rc::new(std::cell::RefCell::new(Vec::new()));
     let clicks = Rc::new(Cell::new(0));
     let (recorded, counted) = (decided.clone(), clicks.clone());
+    let drops = Rc::new(Cell::new(0));
+    let received = drops.clone();
     let (scene, cx) = test_support::open_view(cx, move |window, cx| Band {
+        drops: received,
         root: crate::root::attach(window, cx),
         button: cx.focus_handle().tab_stop(true),
         decided: recorded,
@@ -733,11 +741,64 @@ fn open_band(cx: &mut TestAppContext) -> OpenBand<'_> {
     });
     let button = cx.update(|_, cx| scene.read(cx).button.clone());
     OpenBand {
+        drops,
         cx,
         button,
         decided,
         clicks,
     }
+}
+
+/// A Mac window can be moved while raising it. Neither text nor a button is a drag
+/// handle. On Linux the same GPUI mark must still deliver an ordinary click.
+#[gpui::test]
+fn activation_click_preserves_title_drags_and_linux_buttons(cx: &mut TestAppContext) {
+    let band = open_band(cx);
+    let cx = band.cx;
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    for selector in ["band-button", "band-text", "band-wordmark"] {
+        let at = test_support::center(cx, selector);
+        let to = test_support::center(cx, "outside");
+        test_support::activation_click(cx, at, to);
+        assert_eq!(
+            band.decided.borrow().len(),
+            usize::from(selector == "band-wordmark"),
+            "{selector}"
+        );
+    }
+    assert_eq!(&*band.decided.borrow(), &[(Row::AppBar, PressAction::Drag)]);
+    assert_eq!(band.clicks.get(), 0);
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
+    let at = test_support::center(cx, "band-button");
+    test_support::activation_click(cx, at, at);
+    assert_eq!(band.clicks.get(), 1);
+}
+
+/// AppKit keeps the release after a native move. Finder then enters with a held
+/// button and no fresh press in this window. Its first drop must reach the target.
+#[gpui::test]
+fn activation_click_leaves_the_next_file_drop_alone(cx: &mut TestAppContext) {
+    let band = open_band(cx);
+    let cx = band.cx;
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    let at = test_support::center(cx, "band-wordmark");
+    let position = test_support::center(cx, "outside");
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: at,
+        button: gpui::MouseButton::Left,
+        click_count: 1,
+        modifiers: gpui::Modifiers::none(),
+        first_mouse: true,
+    });
+    cx.simulate_mouse_move(position, gpui::MouseButton::Left, gpui::Modifiers::none());
+    assert_eq!(&*band.decided.borrow(), &[(Row::AppBar, PressAction::Drag)]);
+    cx.simulate_event(gpui::FileDropEvent::Entered {
+        position,
+        paths: gpui::ExternalPaths(vec![std::path::PathBuf::from("note.txt")].into()),
+    });
+    cx.simulate_event(gpui::FileDropEvent::Submit { position });
+    test_support::settle(cx);
+    assert_eq!(band.drops.get(), 1);
 }
 
 impl OpenBand<'_> {
