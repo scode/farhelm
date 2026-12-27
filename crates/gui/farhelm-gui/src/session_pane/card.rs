@@ -62,8 +62,8 @@
 //!   card while the main tab is shown"; the migration's orchestrator decided on 2026-11-14 that the stopped session's
 //!   card is this one), and a shown shell tab is home instead. The card is a tab stop with nothing bound to Enter, so
 //!   typing already under way cannot restart anything. After a reboot, Copy for each waiting message comes
-//!   first, followed by the notice's Suspend when it offers one, then Restart and
-//!   Replace the next stops after it. The old card was never a stop; R-KE5VJ was written after the old app. It is the
+//!   first, followed by the notice's Suspend when it offers one, the unsent draft's text and its Copy, then Restart and
+//!   Replace. The old card was never a stop; R-KE5VJ was written after the old app. It is the
 //!   component layer's focus stop (`components::focus_stop`) on a handle the pane keeps, so the pane can make it home
 //!   before its first frame. It has no hover help: a tooltip over the whole card would cover the explanation it is
 //!   there to show.
@@ -733,6 +733,17 @@ pub(crate) fn draw(
                 .flatten(),
         )
         .children(lines)
+        // The missing agent has no attached surface. The draft belongs to the session
+        // and remains copyable even when there is no conversation to resume.
+        .children(
+            crate::direct_agent::view::ended_draft(key, false, cx).map(|draft| {
+                // Two consecutive cards must not share the draft's scroll position.
+                div()
+                    .id(gpui::SharedString::from(format!("card-draft-{key}")))
+                    .w_full()
+                    .child(draft)
+            }),
+        )
         .children(buttons)
         .children(question.map(|question| div().w_full().child(question)))
         .children(yolo.map(|question| div().w_full().child(question)));

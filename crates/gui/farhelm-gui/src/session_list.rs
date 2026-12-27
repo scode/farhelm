@@ -340,6 +340,9 @@ pub struct SessionList {
     _delete_notice: Subscription,
     /// A refusal changes both the drawn rows and the wording of an open bulk question.
     _pending_seen: Subscription,
+    /// A draft can appear or change without a store push.
+    /// The marked bar and any open batch question must agree about which replacements lose a draft.
+    _prompt_drafts: Subscription,
     /// The pulse's ticks (see the module docs), held exactly while the window is active and some listed row pulses.
     /// Taken and dropped at the top of each frame, before the frame reads its step, as the terminal cursor's blink
     /// is: everything that decides it (the store, the connection, the window's activation) redraws the list when it
@@ -533,6 +536,12 @@ impl SessionList {
             _pending_seen: seen::observe(cx, |list: &mut Self, cx| {
                 list.reconcile_bulk_question(cx);
                 cx.notify();
+            }),
+            _prompt_drafts: cx.observe_global::<crate::drafts::PromptDrafts>(|list, cx| {
+                if !list.current.current(cx).marks.is_empty() {
+                    list.reconcile_bulk_question(cx);
+                    cx.notify();
+                }
             }),
             pulse: None,
             spinner: None,

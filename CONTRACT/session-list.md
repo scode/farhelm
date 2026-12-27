@@ -94,12 +94,13 @@ sessions-lifecycle, and the main pane in session-view.
   background jobs even when the agent is idle or has exited. Separate terminal tabs survive Restart. Identify each
   replacement in the batch question (R-4B1FS).
 - R-4B1FS: Before any work, Restart/Replace asks once if it would replace any session. Skip session confirmations waives
-  the question unless a replacement would close an open terminal tab or its status is permanently lost. Keep the
-  exclusions in R-HEN3Y. Each request carries the same consent as an unasked click (Restart) or the displayed row's
-  Delete guard (Replace).
+  the question unless a replacement would close an open terminal tab, its status is permanently lost or an unsent draft
+  would be lost. Keep the exclusions in R-HEN3Y. Each request carries the same consent as an unasked click (Restart) or
+  the displayed row's Delete guard (Replace).
 - R-HEN3Y: Restart/Replace leaves out a row whose Replace would end an agent that may still be running, with a line
   pointing to its own Replace, unless session confirmations are skipped (and even then a row whose status is permanently
-  lost asks first, R-4B1FS); an open terminal tab does not leave a row out, but makes the press ask (R-4B1FS).
+  lost or whose unsent draft would be lost asks first, R-4B1FS); an open terminal tab does not leave a row out, but
+  makes the press ask (R-4B1FS).
 - R-QJK5S: Restart/Replace silently leaves out retired containerized sessions (marks kept) and sessions already
   restarting or being replaced, and leaves out with a line saying so a session whose environment is busy.
 - R-T6SEX: Restart/Replace is unavailable with a reason while no marked session could start, and waits during a host
@@ -640,17 +641,20 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_batch_can_re
 
 A batch of restarts alone runs on click. Before starting any work in a batch that includes replacements, ask once,
 naming the replacements and explaining that each starts fresh and loses the prior session and output. Skip session
-confirmations waives this question only if no replacement shows open terminal tabs or permanently lost status (R-CR7XB).
-Apply the exclusions in R-HEN3Y first.
+confirmations waives this question only if no replacement shows open terminal tabs or permanently lost status and no
+replacement would strand a retained draft (R-CR7XB). Identify the drafts at risk in that same question. Apply the
+exclusions in R-HEN3Y first.
 
 The question lists every session it would act on. A session whose listed failed run is no longer the one shown, whose
 agent runs again, or that can no longer be started from here leaves it with a line on its row. Cancel sends nothing and
 keeps the marks.
 
 A session waiting for its turn after the press or the answer is not sent either if its row then shows another run or a
-different action (R-T6SEX), or is no longer one Restart/Replace is offered for (R-3V5KZ).
+different action (R-T6SEX), it would lose an unsent draft the user wasn't warned about, or it is no longer one
+Restart/Replace is offered for (R-3V5KZ).
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_draft_on_a_replace_makes_the_whole_press_ask,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::one_question_covers_a_press_that_would_close_tabs,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::with_confirmations_skipped_a_press_that_would_close_tabs_still_asks,
@@ -672,7 +676,7 @@ review
 
 A row whose Replace would end an agent that may still be running is left out with a not-started line pointing to its own
 Replace. With Skip session confirmations on, such a row is included, and the press asks first if the row shows an open
-terminal tab or its status is permanently lost (R-4B1FS).
+terminal tab, its status is permanently lost or its unsent draft would be lost (R-4B1FS).
 
 Why: the helm creates a replacement before it removes the source, so a refused removal would leave both sessions.
 

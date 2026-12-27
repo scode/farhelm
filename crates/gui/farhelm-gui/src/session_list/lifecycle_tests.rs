@@ -398,6 +398,123 @@ fn with_confirmations_skipped_replace_still_asks_about_open_tabs(cx: &mut TestAp
     assert_eq!(answered(&mut fake), [replace("a", DeleteGuard::AgentEnded)]);
 }
 
+/// A draft can be stranded even while another session is open. Skip must leave the row's
+/// question in place, without quoting private text, and Cancel must leave it available.
+/// A fresh confirmation still carries the ended-agent and no-tabs guard.
+#[gpui::test]
+fn with_confirmations_skipped_replace_still_asks_about_an_unsent_draft(cx: &mut TestAppContext) {
+    let rows = [
+        (session("a"), 0),
+        (ended("b").agent_kind("antigravity-acp"), 0),
+    ];
+    let (mut fake, cx) = open_main(cx, snapshot(&rows, true));
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    pending(&mut fake);
+    cx.update(|_, cx| {
+        let mut draft = crate::drafts::PromptDraft::default();
+        draft.draft.text = "private text".into();
+        crate::drafts::keep_prompt("b", draft, cx);
+        assert_eq!(crate::drafts::prompt_text("b", cx), Some("private text"));
+    });
+    for answer in ["prompt-cancel", "prompt-confirm"] {
+        choose(cx, "session-menu-b", "session-menu-replace");
+        let lines = texts(cx);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line == "You'll lose your unsent draft.")
+        );
+        assert!(!lines.iter().any(|line| line.contains("private text")));
+        assert_eq!(pending(&mut fake), []);
+        test_support::click(cx, answer);
+        assert!(!any_layer(cx));
+        if answer == "prompt-cancel" {
+            assert_eq!(pending(&mut fake), []);
+            cx.update(|_, cx| {
+                assert_eq!(crate::drafts::prompt_text("b", cx), Some("private text"));
+            });
+        }
+    }
+    assert_eq!(
+        answered(&mut fake),
+        [replace("b", DeleteGuard::NothingAlive)]
+    );
+}
+
+/// A running agent has no ended line, but Replace still strands its draft. Skip
+/// must ask about the loss without changing which running programs Replace may stop.
+#[gpui::test]
+fn a_live_agents_draft_also_prevents_skipping_replace(cx: &mut TestAppContext) {
+    let rows = [
+        (session("a"), 0),
+        (session("b").agent_kind("antigravity-acp"), 0),
+    ];
+    let (mut fake, cx) = open_main(cx, snapshot(&rows, true));
+    pending(&mut fake);
+    cx.update(|_, cx| {
+        let mut draft = crate::drafts::PromptDraft::default();
+        draft.draft.text = "unfinished".into();
+        crate::drafts::keep_prompt("b", draft, cx);
+    });
+    choose(cx, "session-menu-b", "session-menu-replace");
+    assert!(texts(cx).iter().any(|line| line.contains("unsent draft")));
+    assert_eq!(pending(&mut fake), []);
+    test_support::click(cx, "prompt-confirm");
+    assert_eq!(answered(&mut fake), [replace("b", DeleteGuard::NoTabs)]);
+}
+
+/// A draft can appear after the question opens. Neither ordinary consent nor a later YOLO answer covers a loss the
+/// user didn't see. An attachment without text is no such loss (R-MSEN9), so it never adds the warning.
+#[gpui::test]
+fn a_new_draft_refuses_an_unwarned_replace_and_its_yolo_retry(cx: &mut TestAppContext) {
+    let rows = [
+        (session("a"), 0),
+        (ended("b").agent_kind("antigravity-acp"), 0),
+    ];
+    let (mut fake, cx) = open_main(cx, snapshot(&rows, false));
+    pending(&mut fake);
+    for yolo in [false, true] {
+        cx.update(|_, cx| {
+            let mut draft = crate::drafts::PromptDraft::default();
+            draft.attachments.push((
+                crate::host_text::HostText::from_host("file"),
+                "/file".into(),
+            ));
+            crate::drafts::keep_prompt("b", draft, cx);
+            assert!(!crate::drafts::has_prompt("b", cx));
+        });
+        choose(cx, "session-menu-b", "session-menu-replace");
+        assert!(drawn(cx, "prompt-confirm"));
+        assert!(!texts(cx).iter().any(|line| line.contains("unsent draft")));
+        if yolo {
+            test_support::click(cx, "prompt-confirm");
+            let [(id, _, _)] = pending(&mut fake)[..] else {
+                panic!("expected one Replace");
+            };
+            refuse_for_yolo(&mut fake, cx, id);
+            assert!(drawn(cx, PERMANENT_REPLACE_ANSWER));
+        }
+        assert_eq!(label_of(cx, "session-outcome-b"), None);
+        cx.update(|_, cx| {
+            let mut draft = crate::drafts::PromptDraft::default();
+            draft.draft.text = "typed later".to_owned();
+            crate::drafts::keep_prompt("b", draft, cx);
+            assert!(crate::drafts::has_prompt("b", cx));
+        });
+        test_support::click(
+            cx,
+            if yolo {
+                PERMANENT_REPLACE_ANSWER
+            } else {
+                "prompt-confirm"
+            },
+        );
+        test_support::settle(cx);
+        assert!(answer_requests(&mut fake).is_empty());
+        assert_eq!(label_of(cx, "session-outcome-b").as_deref(), Some(CHANGED));
+    }
+}
+
 /// Skipping session confirmations still limits Stop and Replace to the displayed failed run. A later YOLO
 /// answer can authorize the new launch, but it cannot transfer the Delete to a different failed run.
 #[gpui::test]

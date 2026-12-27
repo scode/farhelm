@@ -139,11 +139,12 @@ the environments-sandbox-sessions and environments-containers parts.
   offered wherever Clone and Replace are.
 - R-KAVJ2: Clone, Replace with and New are one launcher, differing only in what is pre-filled, what is held, and what
   launching does.
-- R-2PHC8: Replace with's launch button confirms the delete. While the source's program or any tab is alive the form
-  shows Replace's warning. Even with neither alive, if Restart can resume the conversation the form warns that replacing
-  removes the session's link to it in Farhelm. Launch carries the precondition shown at the click (accepted same-text
-  failed-run gap and pre-create check gap in detail). An open inline YOLO or hook-setup confirmation pins its captured
-  non-ended direct-agent failed run across non-ended Error refreshes (live non-failed-run warning updates in detail).
+- R-2PHC8: Replace with's launch button confirms the delete. Warn before it strands an unsent draft, even after the
+  agent has ended. While the source's program or any tab is alive the form shows Replace's warning. Even with neither
+  alive, if Restart can resume the conversation the form warns that replacing removes the session's link to it in
+  Farhelm. Launch carries the precondition shown at the click (accepted same-text failed-run gap and pre-create check
+  gap in detail). An open inline YOLO or hook-setup confirmation pins its captured non-ended direct-agent failed run
+  across non-ended Error refreshes (live non-failed-run warning updates in detail).
 
 ## Rules
 
@@ -631,11 +632,12 @@ enforced_by: review
 
 ### R-2PHC8: Replace with's launch button is the delete's confirmation
 
-The warning beside the launch button follows the source's state as the client sees it. While the source's main program
-or any tab is alive, the launcher shows Replace's warning. Once both the program and all tabs have ended, including
-after a failure or interruption, it still warns about losing the link to the old conversation in Farhelm if Restart
-offers to resume it. This says nothing about recovery outside Farhelm. Launching carries the precondition matching what
-the launcher showed at the click (the consent rules R-MSEN9 and R-9BG71).
+The warning beside the launch button follows the source's state as the client sees it. Include the loss of an unsent
+draft even after the agent has ended. While the source's main program or any tab is alive, the launcher shows Replace's
+warning. Once both the program and all tabs have ended, including after a failure or interruption, it still warns about
+losing the link to the old conversation in Farhelm if Restart offers to resume it. This says nothing about recovery
+outside Farhelm. Launching carries the precondition matching what the launcher showed at the click (the consent rules
+R-MSEN9 and R-9BG71).
 
 A YOLO or hook-setup question asked in the launcher keeps the failed run it was asked about, as plain Replace's own
 question does. The run is the one the refused Replace named, for YOLO, or the one listed when the hook-setup question
@@ -656,7 +658,7 @@ such as an ended Error row restarted before create, an unseen shell tab opened w
 that changes during creation — are still checked only when removing the source after the new session exists, leaving
 both sessions running with Replace's both-sessions-exist error.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_waits_for_the_draft_warning,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_warns_about_a_running_source_and_sends_its_guard,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_follows_the_source_and_sends_the_guard_it_shows,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_waits_for_the_conversation_warning_after_a_late_resume_offer,

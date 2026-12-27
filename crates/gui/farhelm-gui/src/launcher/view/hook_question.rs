@@ -185,6 +185,9 @@ impl Launcher {
             .ok_or(StaleAnswer::Setup)?;
         if shown.custom_agents != self.listed_custom_agents(cx) {
             Err(StaleAnswer::CustomAgents)
+        } else if self.unwarned_draft(shown.source, cx) {
+            // Report the completed setup write even when the new draft blocks replacement.
+            Err(StaleAnswer::Draft)
         } else if self.yolo_in_flight(cx) {
             // The save and the read that opens this question answer in the order they were sent, so the two do not
             // overlap today. The check keeps a launch from passing that save should their order change (R-JGR7C).

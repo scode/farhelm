@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`unsent-draft-vanishes-when-agent-ends.md`](unsent-draft-vanishes-when-agent-ends.md) — When an Antigravity (Farhelm)
-  agent exits or fails while you are typing, your text vanishes from the screen, nothing says it is kept for a Restart,
-  and Replace opens a new session without it.
-
 - [`first-letter-answers-permission-request.md`](first-letter-answers-permission-request.md) — While an agent's
   permission request waits, a message begun in the empty prompt editor answers it: a first `a` allows always, `y` allows
   once and `n` rejects, without confirmation or undo.

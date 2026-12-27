@@ -129,7 +129,8 @@ filters in the session-list part, and the terminal's own behavior in the termina
 - R-RDWSH: Restart's confirmation is anchored under its button; Escape cancels these top-row questions and returns focus
   to the terminal (an explicit exception to R-DK175; Cancel follows R-DK175).
 - R-3VXG8: Skip session confirmations applies to the top row's Stop, Delete, Replace and Restart questions, the
-  interrupted card's Replace and tab Close, with the screen's consent and existing guards (limits in R-CR7XB).
+  interrupted card's Replace and tab Close, with the screen's consent and existing guards (limits in R-CR7XB). Replace
+  still asks before losing an unsent draft.
 - R-TB8SP: Split menus follow the shared keyboard rules: hover focuses without scrolling, arrows and Home/End move, only
   the focused enabled choice is highlighted (more in detail).
 
@@ -608,9 +609,11 @@ test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::escape_returns_to_
 Beyond R-CR7XB (what the switch skips, and what it still asks about): the session view's skipped questions are the top
 row's Stop, Delete, Replace and Restart, the interrupted card's Replace, and tab Close, and each acts with the screen's
 consent and the existing guards. Replace, from the top row or the card, still asks while the session has an open
-terminal tab or permanently lost status.
+terminal tab or permanently lost status, or replacing it would strand an unsent draft. Name the draft loss in that
+question.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::an_ended_draft_keeps_the_card_and_header_asking_even_with_skip,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_skipped_restart_question_goes_ahead_with_consent_for_the_working_agent,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::skipped_confirmations_replace_from_the_card_at_once,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::with_confirmations_skipped_the_card_still_asks_about_an_open_tab,

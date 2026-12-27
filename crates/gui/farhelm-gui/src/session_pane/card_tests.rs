@@ -321,11 +321,9 @@ fn a_direct_agents_recovery_card_points_to_restart_with_before_replace(cx: &mut 
     );
 }
 
-/// Once the chat is gone the recovery card may be the only place the user looks for its ID. Show it there
-/// and in the card's accessible name, escaped in both, without offering a plain Restart.
-#[gpui::test]
-fn the_recovery_card_names_the_unsaved_conversation(cx: &mut TestAppContext) {
-    let direct = missing_terminal("a")
+/// A directly integrated agent with no surface left to attach and no conversation to resume.
+fn missing_chat() -> Fixture {
+    missing_terminal("a")
         .launch(json!({
             "kind": "agent",
             "selection": {"harness": "antigravity-acp", "permissions": "guarded"},
@@ -333,8 +331,14 @@ fn the_recovery_card_names_the_unsaved_conversation(cx: &mut TestAppContext) {
             "resume": null,
         }))
         .agent_kind("antigravity-acp")
-        .restart_offer("not_captured");
-    let mut state = snapshot(&[(direct, 0)], false);
+        .restart_offer("not_captured")
+}
+
+/// Once the chat is gone the recovery card may be the only place the user looks for its ID. Show it there
+/// and in the card's accessible name, escaped in both, without offering a plain Restart.
+#[gpui::test]
+fn the_recovery_card_names_the_unsaved_conversation(cx: &mut TestAppContext) {
+    let mut state = snapshot(&[(missing_chat(), 0)], false);
     let entry = state
         .iter_mut()
         .find(|collection| collection.collection == farhelm_proto::ui_channel::Collection::Sessions)
@@ -942,6 +946,81 @@ fn skipped_confirmations_replace_from_the_card_at_once(cx: &mut TestAppContext) 
         [replace("a", DeleteGuard::NothingAlive)]
     );
     assert!(!drawn(main.cx, "prompt-confirm"));
+}
+
+/// With no Restart, the last opportunity to recover an unsent draft can be after
+/// cancelling Replace. Both the header and the card must ask even with Skip on and
+/// no open tab. The card still copies the original text without a live surface.
+#[gpui::test]
+fn an_ended_draft_keeps_the_card_and_header_asking_even_with_skip(cx: &mut TestAppContext) {
+    use crate::drafts::{Kept, PromptDraft, keep_prompt};
+
+    let mut main = open_main(
+        cx,
+        snapshot(&[(interrupted("b"), 0), (missing_chat(), 0)], true),
+    );
+    let text = "first line\nx\u{202e}y";
+    main.cx.update(|_, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        assert!(menu::skips_questions(store.read(cx).collections()));
+        keep_prompt(
+            "a",
+            PromptDraft {
+                draft: Kept {
+                    text: text.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            cx,
+        );
+    });
+    assert_eq!(selected(main.cx).as_deref(), Some("b"));
+    assert!(
+        !drawn(main.cx, "copy-ended-draft"),
+        "another session's card"
+    );
+    test_support::click(main.cx, "session-row-a");
+    assert_eq!(selected(main.cx).as_deref(), Some("a"));
+    assert!(!drawn(main.cx, "session-card-restart"));
+    assert!(drawn_inside(main.cx, "copy-ended-draft", CARD));
+    let label = label_of(main.cx, "ended-draft").unwrap();
+    assert!(label.ends_with("first line\nx<U+202E>y"), "{label}");
+    lifecycle(&mut main.helm);
+    for trigger in ["session-header-replace", "session-card-replace"] {
+        test_support::click(main.cx, trigger);
+        assert!(drawn(main.cx, "prompt-confirm"));
+        assert_eq!(
+            drawn_inside(main.cx, "prompt-confirm", CARD),
+            trigger == "session-card-replace"
+        );
+        let words = painted(&frame(main.cx));
+        assert!(
+            words
+                .iter()
+                .any(|line| line.contains("You'll lose your unsent draft.")),
+            "{words:?}"
+        );
+        assert_eq!(sent(&mut main.helm), []);
+        test_support::click(main.cx, "prompt-cancel");
+        assert!(!drawn(main.cx, "prompt-confirm"));
+        assert_eq!(sent(&mut main.helm), []);
+    }
+    test_support::click(main.cx, "copy-ended-draft");
+    assert_eq!(
+        main.cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(text)
+    );
+    assert!(streams(&main).is_empty());
+    test_support::click(main.cx, "session-card-replace");
+    test_support::click(main.cx, "prompt-confirm");
+    assert_eq!(
+        sent(&mut main.helm),
+        [replace("a", DeleteGuard::NothingAlive)]
+    );
 }
 
 /// Losing the terminal does not prove the agent stopped. With confirmations skipped and no

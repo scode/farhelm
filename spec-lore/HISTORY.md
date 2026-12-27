@@ -17,6 +17,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   reboot can lose the queue without proving that any particular message went unsent. Let the user copy the text and
   decide whether to send it again. A crash can still lose the copy.
 
+- 2026-12-26 (R-CR7XB, R-0CP42, R-BTHWQ, R-3VXG8, R-9H18Q, R-4B1FS, R-0HQSX, R-2PHC8) Restart keeps the same session,
+  but Replace leaves its draft behind. The maintainer chose to keep the text available to copy until the user quits and
+  to warn even with Skip on. This adds draft loss to the existing exceptions for open tabs and permanently lost status.
+  See `unsent-draft-vanishes-when-agent-ends.md` in #6855 and the `ended-drafts` plan.
+
 - 2026-12-26 (R-YPHS5, R-FD7CR) The maintainer decided that a single Enter must never launch in YOLO while the user
   still sees Guarded. The host's choice to skip the YOLO question stands. The launcher gives the user a chance to see
   the change first. See triage outcome `enter-launches-yolo-past-warning.md`.

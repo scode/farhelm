@@ -1,18 +1,5 @@
 # Triage outcomes
 
-## unsent-draft-vanishes-when-agent-ends.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed by code inspection. The editor disappears on exit. Restart retains the draft under the same
-  session, but Replace creates another session and can strand substantial text. No live reproduction.
-- Decision: On 2026-12-26, “Should unfinished messages survive closing Farhelm or rebooting the host?” settled 4 items.
-  The maintainer chose “Keep it until you quit — Let you copy drafts and failed messages, mark uncertain delivery, and
-  warn before replacing a session or quitting with unfinished work. A crash can still lose text. Medium to large
-  change.” Keep drafts accessible after the agent exits. Update R-F20D9, R-0HQSX, R-F8PMQ.
-- Completion criteria: Let the user copy the text on the ended session and warn before Replace can strand it. Retain the
-  draft on Restart. Keep this in memory only. No new persistent storage or automatic resend.
-- Execution: planned in `plans/queue/ended-drafts.md`
-
 ## restart-to-update-drops-unsent-prompts.md
 
 - Outcome: `fix spec+code`

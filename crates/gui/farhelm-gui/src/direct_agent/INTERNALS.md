@@ -62,14 +62,14 @@ links are found and followed.
 - R-40VYY: Focus on the surface's handle forwards to the prompt editor (or the transcript scroll stop once closed); an
   inert surface keeps none. With a form in the editor's place (R-YC4WY), it goes to the editor until the user takes the
   form up, then to the form.
-- R-7Q1B1: Transcript, permission details, the upload strip and the escaped copy of a draft (R-67S0N) each have a named
-  scroll stop; Shift+Tab from the editor reaches the transcript (even with the slash menu open); Shift+PageUp/PageDown
-  scroll from the editor. Fold rows, group headers, body toggles, link labels, shortened paths and the surface handle
-  are not tab stops. Overflowing answers scroll from their buttons even while busy. Only fully visible, presented
-  options can answer. A reply table's controls come before the transcript in forward Tab order and hand focus back to it
-  when they disappear, and a table's stop splits its axes (R-2ZY9Q). An open form (R-YC4WY) is one more named stop that
-  scrolls, with its steps, text field and buttons as ordinary stops. Page Up, Page Down, Home and End scroll the upload
-  strip from Copy and Dismiss (R-4QMTF).
+- R-7Q1B1: Transcript, permission details, the upload strip, the escaped copy of a draft (R-67S0N) and a closed
+  surface's read-only draft (R-F8PMQ) each have a named scroll stop; Shift+Tab from the editor reaches the transcript
+  (even with the slash menu open); Shift+PageUp/PageDown scroll from the editor. Fold rows, group headers, body toggles,
+  link labels, shortened paths and the surface handle are not tab stops. Overflowing answers scroll from their buttons
+  even while busy. Only fully visible, presented options can answer. A reply table's controls come before the transcript
+  in forward Tab order and hand focus back to it when they disappear, and a table's stop splits its axes (R-2ZY9Q). An
+  open form (R-YC4WY) is one more named stop that scrolls, with its steps, text field and buttons as ordinary stops.
+  Page Up, Page Down, Home and End scroll the upload strip from Copy and Dismiss (R-4QMTF).
 
 **The slash-command menu**
 
@@ -99,12 +99,13 @@ links are found and followed.
   before closure that finish after it included; a dictated recording waits instead, R-27FD6) stay visible and removable
   beside the closed line unless inert (detail).
 - R-F8PMQ: The editor's draft, chips and recordings are kept per UI session and session key, with what the draft is
-  (R-51AQN), and a view made again opens on them; a history walk leaves out entries without text (blank text counts as
-  none) and keeps the draft it set aside, never the entry it shows, and leaving a walk without restoring it saves a
-  non-empty set-aside draft to the session's prompt history, kept alongside the outbox (R-A70GF) for the UI session.
-  What the user filled into a waiting form (R-YC4WY) is kept beside it, for that form only. Merge undelivered prompts
-  into history by ID after the prompt last seen when settled. Up collapses adjacent identical recall choices (missing
-  rows, replay and list limits in detail).
+  (R-51AQN), and a view made again opens on them, including after Restart. On exit keep the draft text available to copy
+  under the same session key. A history walk leaves out entries without text (blank text counts as none) and keeps the
+  draft it set aside, never the entry it shows, and leaving a walk without restoring it saves a non-empty set-aside
+  draft to the session's prompt history, kept alongside the outbox (R-A70GF) for the UI session. What the user filled
+  into a waiting form (R-YC4WY) is kept beside it, for that form only. Merge undelivered prompts into history by ID
+  after the prompt last seen when settled. Up collapses adjacent identical recall choices (missing rows, replay and list
+  limits in detail).
 - R-2TX7X: What a form asks, holds and may send (R-YC4WY) is a model without GPUI (`question.rs`), which guesses nothing
   about how fields relate and tells no answer from an empty one. The view alone decides when a key or click may send.
 - R-04EA0: Track the instruction dictation inserts as a byte range of the draft it went into, never of an entry a
@@ -664,6 +665,9 @@ indicator's controls while it shows, and the upload strip's buttons and stop whi
 row (R-Y35VV, R-51AQN). With the menu closed it goes to the named scroll stop for the escaped copy of the draft
 (R-67S0N) when shown, otherwise to whatever the window draws next.
 
+On a closed surface the read-only draft is a named stop whenever it is drawn, short text included. It comes after the
+attachment chips and before Copy draft. An inert surface draws neither.
+
 The surface's own focus handle is the programmatic home that R-40VYY hands on to the editor. Making it a tab stop would
 hand Shift+Tab straight back to the editor and trap it there.
 
@@ -679,7 +683,9 @@ and the buttons under it are. Page Up, Page Down, Home and End scroll it from an
 uses itself (R-4QMTF). It never takes more than 84 percent of what the prompt strip leaves of the pane, and its buttons
 and what is wrong stay below the part that scrolls. The transcript is still reached with Shift+Tab.
 
-enforced_by: test:tests/questions.rs::the_buttons_stay_in_view_whatever_the_form_holds,
+enforced_by: test:tests/draft_kind.rs::an_ended_draft_scrolls_and_copies_the_original_text,
+test:tests.rs::a_closed_surfaces_chips_are_hidden_while_it_is_inert,
+test:tests/questions.rs::the_buttons_stay_in_view_whatever_the_form_holds,
 test:tests/questions.rs::a_text_box_that_takes_focus_is_in_view,
 test:tests/questions.rs::a_held_space_leaves_the_options_where_they_are,
 test:tests/questions.rs::the_page_keys_scroll_the_form_from_its_controls,
@@ -1152,7 +1158,8 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agent_sessions_r
 
 Keep the draft, its meaning (R-51AQN), chips and recordings (R-04EA0) in `drafts::PromptDrafts` for this session in the
 current UI session. Write every edit, every pick or dismissal and every change the surface makes itself (`set_text`
-reports none). Seed a new editor from that copy. A reset makes a new UI session, which finds nothing (R-PFA82). A
+reports none). Seed a new editor from that copy, including after Restart. A closed view or a recovery card can offer the
+same text for copying without keeping an editor alive. A reset makes a new UI session, which finds nothing (R-PFA82). A
 history walk shows entries without touching the kept draft, and leaves out an entry with no text or only blank text,
 such as a prompt that had only files, since it would look like an empty editor; stepping back out of the walk (Down past
 the newest entry, or either arrow when the history emptied under the walk) restores the set-aside draft with its meaning
@@ -1179,7 +1186,8 @@ open and what became of the last answer to it. It holds the whole form it belong
 asks exactly the same, since a request ID can come back for another question (R-FW5K0). It goes as soon as the form is
 settled, by anyone. The prompt draft is untouched by a form that takes the editor's place, a history walk included.
 
-enforced_by: test:tests/questions.rs::a_reopened_session_keeps_the_answers_of_the_same_form_only,
+enforced_by: test:tests/draft_kind.rs::an_ended_draft_scrolls_and_copies_the_original_text,
+test:tests/questions.rs::a_reopened_session_keeps_the_answers_of_the_same_form_only,
 test:tests/questions.rs::a_form_put_away_keeps_what_was_being_composed_and_stays_away,
 test:tests/questions.rs::what_became_of_an_answer_outlives_the_view,
 test:tests/questions.rs::a_form_goes_with_its_agent,

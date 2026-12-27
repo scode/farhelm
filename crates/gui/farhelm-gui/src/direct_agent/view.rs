@@ -399,9 +399,10 @@
 //! more prompts (it ended, or its run failed or lost its session) no editor is drawn, and that focus goes on to the
 //! transcript's scroll stop instead, whose handle the view owns for this, so the scroll keys read the transcript at
 //! once, as after Shift+Tab; the draft's chips drawn beside the closed line are Tab stops after it, and removing the
-//! focused one sends focus home, and so back to that stop. An inert surface draws none of these and holds none, as an
-//! inert terminal holds none. The handle is no tab stop: it is only ever focused by code, and as a stop drawn before
-//! the editor it would take Shift+Tab from the editor and hand it straight back, trapping the user there.
+//! focused one sends focus home, and so back to that stop. The draft's read-only text and Copy button follow the
+//! chips in Tab order. An inert surface draws none of these and holds none, as an inert terminal holds none.
+//! The handle is no tab stop: it is only ever focused by code, and as a stop drawn before the editor it would take
+//! Shift+Tab from the editor and hand it straight back, trapping the user there.
 
 pub(crate) mod prompt_strip;
 pub(crate) mod question_dock;
@@ -1245,6 +1246,67 @@ fn needs_disclosure(text: &str) -> bool {
     layout_lines(text)
         .iter()
         .any(|line| farhelm_proto::text::needs_spelling_out(line))
+}
+
+/// A draft can include words supplied by the agent. Keep each line in its own bidi isolate,
+/// with one layout element for the whole draft since an edit can split or move any line.
+fn draft_body(id: &'static str, text: &str) -> HostSentence {
+    let mut body = HostSentence::new(id);
+    for (index, line) in layout_lines(text).into_iter().enumerate() {
+        if index != 0 {
+            body = body.text("\n");
+        }
+        body = body.host(&HostText::from_host(line));
+    }
+    body
+}
+
+/// The closed transcript and the recovery card both offer the draft the session kept.
+/// The editor may have been showing a history entry when the agent exited, and on the
+/// card there is no editor at all. Copy the original text, including tabs and hidden
+/// characters. Only the read-only display and its accessible name use the escaped spelling.
+pub(crate) fn ended_draft(session: &str, on_dark: bool, cx: &App) -> Option<AnyElement> {
+    let text = drafts::prompt_text(session, cx)?;
+    let body = draft_body("ended-draft-text", text);
+    let hidden = needs_disclosure(text);
+    let draft = crate::components::ScrollBox::new(
+        "ended-draft",
+        HostSentence::name_for_all("Unsent draft", &[body.accessible_name()]),
+        HoverHelp::tooltip(if hidden {
+            "Your unsent draft. Hidden characters are spelled out."
+        } else {
+            "Your unsent draft"
+        }),
+        Role::Region,
+        body.named_by_parent(),
+    )
+    .on_dark(on_dark)
+    .max_height(px(96.));
+    let copy = crate::components::copy_button(
+        "copy-ended-draft",
+        "Copy draft",
+        HoverHelp::tooltip(if hidden {
+            "Copy the full draft text, including hidden characters"
+        } else {
+            "Copy the full draft text"
+        }),
+        text.to_owned(),
+    )
+    .on_dark(on_dark)
+    .compact();
+    Some(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .w_full()
+            .gap(px(6.))
+            .px(px(PANE_PADDING))
+            .text_left()
+            .child(div().flex_1().min_w_0().child(draft))
+            .child(copy)
+            .into_any_element(),
+    )
 }
 
 /// The editor's refusal in the app's own words alone, as a host sentence with no host part.
@@ -9247,15 +9309,7 @@ impl DirectAgentView {
     /// Two lines of room bound what a long prompt can take from a waiting permission request.
     fn draft_spelling(&self, text: &str, window: &mut Window, cx: &mut App) -> AnyElement {
         const CUE: &str = "Hidden characters";
-        // An edit can split or move any line. Give the copy one identity and one layout
-        // element however many lines there are. Keep each line in its own bidi isolate.
-        let mut body = HostSentence::new("direct-agent-spelling-body");
-        for (index, line) in layout_lines(text).into_iter().enumerate() {
-            if index != 0 {
-                body = body.text("\n");
-            }
-            body = body.host(&HostText::from_host(line));
-        }
+        let body = draft_body("direct-agent-spelling-body", text);
         let name = HostSentence::name_for_all(CUE, &[body.accessible_name()]);
         let scroll = scroll_handle(format!("{SPELLING_ID}-scroll"), window, cx);
         let region = div()
@@ -10613,6 +10667,9 @@ impl Render for DirectAgentView {
         } else {
             prompt_area
                 .children(self.closed_chips(window, cx))
+                .when(!self.inert && ended.is_some(), |area| {
+                    area.children(ended_draft(&self.target.session, true, cx))
+                })
                 .into_any_element()
         };
         // The upload strip is a row of its own between the transcript and the prompt area, never an overlay on the

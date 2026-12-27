@@ -1971,8 +1971,8 @@ fn searching_for_a_locked_opt_in_shows_it_without_moving_focus_later(cx: &mut Te
 /// close their terminals unasked. A lost status (R-CR7XB) has to be named as permanent, or the help would claim that a
 /// session still waiting for its first status asks too. Specified: in both states the switch's help names config
 /// imports and says that deleting or replacing a session with open terminal tabs still asks, without limiting that to a
-/// single session, that deleting or replacing one whose status is permanently lost asks, and that Cmd+W after a tab closes
-/// asks; and searching the import words finds the switch.
+/// single session. Permanently lost status, Replace with an unsent draft and Cmd+W after a tab closes also
+/// need a warning here so users know when to expect a question. Searching the import words finds the switch.
 #[gpui::test]
 fn the_skip_confirmations_help_names_configuration_import(cx: &mut TestAppContext) {
     for on in [false, true] {
@@ -1988,7 +1988,8 @@ fn the_skip_confirmations_help_names_configuration_import(cx: &mut TestAppContex
         assert!(
             help.contains(
                 "Deleting or replacing a session with open terminal tabs or a session whose status Farhelm has \
-                 permanently lost still asks to confirm. So does deleting any sandbox or container session."
+                 permanently lost still asks to confirm. So does deleting any sandbox or container session, \
+                 or replacing a session with an unsent draft."
             ),
             "help with the switch {on}: {help}"
         );

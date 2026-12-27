@@ -497,6 +497,57 @@ fn spelling_shows(h: &mut Harness<'_>, words: &str) -> bool {
         .any(|line| line.text.contains(words) && !line.visible_bounds.is_empty())
 }
 
+/// A long prompt can outlive its editor. The closed surface must let a keyboard user
+/// read to the end, see hidden characters spelled out and copy the original text.
+/// Count the copy so a pending file copy can't overwrite the recovered draft.
+#[test]
+fn an_ended_draft_scrolls_and_copies_the_original_text() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(idle());
+        h.choose();
+        assert!(h.editor_focused());
+        let draft = format!("{}x\u{202e}y", "another line\n".repeat(32));
+        h.paste_text(&draft);
+        assert_eq!(h.draft_text(), draft);
+        assert!(!h.has_element("copy-ended-draft"));
+        h.send(DirectAgentOutput::Exited {
+            code: Some(0),
+            signal: None,
+        });
+        assert!(!h.has_element(COMPOSER_ID));
+        let label = test_support::label(h.cx, "ended-draft").unwrap();
+        assert!(label.ends_with("x<U+202E>y"), "{label}");
+        let last_visible = |cx: &mut VisualTestContext| {
+            texts_within(&test_support::frame(cx), "ended-draft")
+                .iter()
+                .any(|line| line.text.contains("x<U+202E>y") && !line.visible_bounds.is_empty())
+        };
+        assert!(!last_visible(h.cx));
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(TRANSCRIPT_STOP_ID)
+        );
+        keys(h.cx, "tab");
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some("ended-draft")
+        );
+        keys(h.cx, "end");
+        assert!(last_visible(h.cx));
+
+        h.cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+        let writes = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
+        click(h.cx, "copy-ended-draft");
+        assert_eq!(h.clipboard_text(), Some(draft));
+        assert_eq!(
+            h.cx.update(|_, cx| crate::components::clipboard_writes(cx)),
+            writes + 1
+        );
+        assert!(h.sent().is_empty());
+    });
+}
+
 /// An old agent command could contain both a space and a direction override. Even without
 /// today's command list, recall must show the override until the user takes it out of the draft.
 #[gpui::test]

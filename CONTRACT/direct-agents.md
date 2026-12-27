@@ -171,7 +171,8 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   restarts and while the desktop app is closed or disconnected.
 - R-VVYHG: The host keeps a bounded transcript in memory only; output lost past its bound shows as an output-gap notice.
 - R-0HQSX: After the agent exits, is stopped, or fails to open or keep its protocol session, its transcript stays
-  viewable in the session and a calm status line replaces the prompt editor.
+  viewable in the session and a calm status line replaces the prompt editor. Keep unsent draft text copyable in memory
+  on that session, retain the draft on Restart and warn before Replace strands it.
 
 ## Rules
 
@@ -1149,9 +1150,13 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::an_output_gap_while_no_superviso
 
 How the status line words each of the three cases is the desktop app's (R-F20D9), what happens to prompts still waiting
 is the supervisor's (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR), and what happens to one still
-on its way from the app is R-A70GF's.
+on its way from the app is R-A70GF's. Copying the unsent draft needs neither a running agent nor an available Restart.
+Restart restores it to the editor without sending it.
 
-enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::stop_leaves_the_final_transcript_viewable,
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/draft_kind.rs::an_ended_draft_scrolls_and_copies_the_original_text,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::an_ended_draft_keeps_the_card_and_header_asking_even_with_skip,
+test:crates/farhelm/tests/e2e/direct_agents.rs::stop_leaves_the_final_transcript_viewable,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::output_after_the_exit_is_passed_over,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_failed_setup_replaces_the_editor_and_keeps_the_waiting_prompts,
