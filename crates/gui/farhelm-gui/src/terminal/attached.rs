@@ -1785,8 +1785,8 @@ impl AttachedTerminal {
     /// Which it is, is the attachments' rule ([`attachments::classify`]): files first, then images, then text, so a
     /// Finder copy on macOS, which carries the file's path as text too, attaches the file and types no path. An attached
     /// file's host path is typed or shown at completion ([`AttachedTerminal::attachment_uploaded`]). On Wayland a
-    /// file manager's URI list supplies local files, while a browser's link can still supply plain text. Text goes out
-    /// as one group of the input mapping's paste parts, so large pastes arrive whole and in order.
+    /// file manager's URI list supplies local files, while a browser's link can still supply plain text. Text within
+    /// the 8 MiB limit goes out as one group of the input mapping's paste parts, in order.
     /// Bracketed paste, its markers, line endings and the sanitizing that strips an embedded end marker so the paste
     /// cannot end early are all the supervisor's (`grid_input.rs`), so nothing here rewrites the text.
     ///
@@ -1841,7 +1841,8 @@ impl AttachedTerminal {
 
     /// The paste hook: `item`, read for a paste the user made while `attachment` was live (`None` when none was),
     /// typed as text or handed to the attachments ([`attachments::classify`]). Text keeps the paste's stamp, so it goes
-    /// nowhere if another attachment is live by now, or if none was. An uploaded path follows R-FSQB0 instead.
+    /// nowhere if another attachment is live by now, or if none was. A paste too large for ordinary input gets
+    /// a refusal on the same terminal (R-DMFXM). An uploaded path follows R-FSQB0 instead.
     /// Files or an image go where a drop's do ([`AttachedTerminal::offer`]), and so
     /// does text when `as_file` says to upload it: then, like a file, it is refused visibly by a terminal that can't
     /// take a path rather than dropped, since the user asked for an upload and would otherwise see nothing happen. (An
@@ -1853,11 +1854,30 @@ impl AttachedTerminal {
         as_file: bool,
         cx: &mut Context<Self>,
     ) {
+        // Count the original UTF-8 before splitting or encoding (R-DMFXM).
+        // Leave the encoded input budget to the supervisor (R-25WX5).
+        const MAX_TEXT_PASTE: usize = 8 * 1024 * 1024;
         match attachments::classify(item) {
             Paste::Text(text) if as_file => self.offer(vec![Offered::Text(text)], cx),
             Paste::Text(text) => {
-                if let Some(attachment) = attachment {
-                    self.send_user(attachment, pasted_text(&text), cx);
+                let Some(stamp) = attachment else { return };
+                let oversized = text.len() > MAX_TEXT_PASTE;
+                // A retry with less text replaces the refusal. Leaving it visible could prompt
+                // a second paste. Never clear another attachment's message on a stale read.
+                if attachment == self.attachment
+                    && self.unready(cx).is_none()
+                    && let Some(uploads) = self.attached_uploads(cx)
+                {
+                    uploads.update(cx, |strip, cx| {
+                        if oversized {
+                            strip.refuse_large_paste(cx);
+                        } else {
+                            strip.live(cx);
+                        }
+                    });
+                }
+                if !oversized {
+                    self.send_user(stamp, pasted_text(&text), cx);
                 }
             }
             Paste::Attach(offered) => self.offer(offered, cx),

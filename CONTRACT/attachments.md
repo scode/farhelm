@@ -21,8 +21,10 @@ cut off. It also holds the maintainer's decision that desktop Quit is prompt and
 - R-PRYFD: A directly integrated agent's prompt accepts at most 32 attachments, counting existing chips and outstanding
   uploads (those being checked or queued included); a drop or paste that exceeds the remaining slots is refused whole
   before uploading any file, with a visible warning that says how many files were refused and how many slots were free.
-- R-DMFXM: Pasted plain text passes through as ordinary terminal input without ASCII control characters (tabs and line
-  breaks stay), or into a directly integrated agent's prompt editor (Paste via file upload intercepts it: R-E2PP7).
+- R-DMFXM: The app refuses an ordinary terminal paste over 8 MiB of original clipboard UTF-8 before sending any text,
+  names the limit and suggests Paste via file upload without uploading automatically. Otherwise pasted text loses ASCII
+  controls except tabs and line breaks, subject to the separate input budget. A directly integrated agent's prompt
+  editor takes pasted text as before. Paste via file upload intercepts text in either case (R-E2PP7).
 - R-9A5T9: Dropped directories are rejected with a visible error in v1.
 - R-6KW0W: Always intercept files and images, regardless of the agent's native paste handling. Even on the same
   computer, supply a separate copy so editing the prompt attachment leaves the original alone.
@@ -137,14 +139,19 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drop_must_fit_beside_ch
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::paste_shares_the_attachment_limit_and_removing_a_chip_frees_a_slot,
 review
 
-### R-DMFXM: Plain text passes through
+### R-DMFXM: Check terminal paste size before sending text
+
+Measure the original clipboard text before filtering controls, normalizing line endings or adding bracketed paste
+markers. Exactly 8 MiB passes this check. The terminal can still refuse input if the encoded bytes and earlier input
+waiting for delivery exceed its budget. Never upload a refused paste automatically.
 
 A paste into a terminal loses every ASCII control character (below U+0020, and U+007F) except tab, carriage return and
 line feed, whether or not the program asked for bracketed paste. Text copied from elsewhere can hide one, such as
 Ctrl+C, that makes a shell end the paste early and run what follows by itself. The two-byte C1 controls (U+0080 to
 U+009F) stay. Keys the user types are not affected.
 
-enforced_by: test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::pasted_text_that_looks_like_a_path_is_typed,
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_paste_limit_counts_original_utf8_bytes,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::pasted_text_that_looks_like_a_path_is_typed,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_puts_one_line_at_each_cursor,
 test:crates/farhelm-supervisor/src/grid_input/tests.rs::a_paste_loses_its_hidden_control_characters,
 test:crates/farhelm-supervisor/src/grid_input/tests.rs::a_dropped_control_character_changes_nothing_else_in_the_paste,

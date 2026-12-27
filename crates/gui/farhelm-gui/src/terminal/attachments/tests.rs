@@ -1558,6 +1558,27 @@ impl Harness<'_> {
     }
 }
 
+/// The remedy for an oversized paste must accept the very same bytes. Only an explicit
+/// request can upload them, even when the terminal already has a refusal on screen.
+#[gpui::test]
+fn only_explicit_upload_accepts_an_oversized_paste(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let clipboard = "a".repeat(8 * 1024 * 1024 + 1);
+    h.paste(vec![text(&clipboard)]);
+    assert!(h.uploads().is_empty());
+    assert_eq!(h.lines().len(), 1);
+    h.paste_via_upload(vec![text(&clipboard)]);
+    let answer = h.upload(UploadSource::Bytes(clipboard.into_bytes()), "pasted-1.txt");
+    assert!(h.sent().is_empty());
+    // Only a successful upload supersedes earlier messages on the strip.
+    h.answer(answer, Ok("/state/attachments/s1/pasted-1.txt".into()));
+    assert_eq!(
+        h.sent(),
+        [(typed("/state/attachments/s1/pasted-1.txt "), true)]
+    );
+    assert!(h.lines().is_empty());
+}
+
 /// The point of Paste via file upload is that a giant block of text never lands in an agent's input as typing: the
 /// agent gets a short path to a file holding it instead. Specified, pressing the chord itself in a focused live
 /// terminal and holding it through two auto-repeats: clipboard text with line breaks, a tab, an escape sequence and

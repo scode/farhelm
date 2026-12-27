@@ -28,6 +28,7 @@
 //!   scroll it.
 //! - Files or an image offered to a terminal that can't take a path, or text pasted via file upload there, are refused
 //!   with the reason ([`Unready`]), and the refusal goes once the terminal is live again.
+//!   Ordinary pastes over 8 MiB share that refusal line until a smaller paste or a new attachment (R-DMFXM).
 //! - Losing the target or resetting the connection cuts uploads off ([`Attachments::hand_over`], R-DYVZK).
 //!   The next surface can report them while the session stays open. Other interruptions go to the notice center.
 //!
@@ -1026,7 +1027,7 @@ struct Line {
 /// landed. Keep the host's value for Copy separately from the escaped sentence the user sees.
 #[derive(Clone)]
 enum LineKind {
-    /// Specific to this terminal. Goes when it is live again.
+    /// Specific to this terminal. Cleared on reconnect or a permitted text paste.
     Refusal,
     /// A later successful offer can supersede this.
     Failure,
@@ -1336,17 +1337,29 @@ impl Attachments {
     /// record of where a file landed, and the state that refuses this offer is one that also leaves landed paths
     /// untyped. Only the previous refusal gives way, so repeated ones don't pile up.
     pub(crate) fn refuse(&mut self, why: Unready, cx: &mut Context<Self>) {
+        self.replace_refusal(why.refusal(), cx);
+    }
+
+    /// The terminal can still take input. Let the user choose whether to upload the text instead.
+    pub(super) fn refuse_large_paste(&mut self, cx: &mut Context<Self>) {
+        self.replace_refusal(
+            "Nothing pasted. The limit is 8 MiB. Try Paste via file upload.",
+            cx,
+        );
+    }
+
+    /// Keep landed paths visible when a later paste fails before sending anything.
+    fn replace_refusal(&mut self, message: &'static str, cx: &mut Context<Self>) {
         self.lines
             .retain(|line| !matches!(line.kind, LineKind::Refusal));
         self.add(
-            HostSentence::new(line_id()).text(why.refusal()),
+            HostSentence::new(line_id()).text(message),
             LineKind::Refusal,
         );
         cx.notify();
     }
 
-    /// The terminal is live again: a refusal goes, since what it said about the terminal may no longer hold. Every other
-    /// line stays.
+    /// A live terminal or a permitted text paste retires a stale refusal. Every other line stays.
     pub(crate) fn live(&mut self, cx: &mut Context<Self>) {
         let before = self.lines.len();
         self.lines
