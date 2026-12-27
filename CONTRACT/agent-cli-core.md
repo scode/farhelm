@@ -447,11 +447,14 @@ test:crates/farhelm/tests/agent_cli.rs::rename_sends_the_title_and_named_target_
 
 ### R-CRBR1: What agent restart needs
 
-The same rule applies as in the GUI (R-ZHVGQ). An idle agent, one only waiting for input or one whose status is unknown
-is stopped without `--stop-if-running`. A running subagent or a command still running after its turn requires the flag
-even if the parent waits for an answer.
+The same rule applies as in the GUI (R-ZHVGQ). An idle agent, one only waiting for input or one whose status stays
+unknown is stopped without `--stop-if-running`. A directly integrated agent found working on recovery requires the flag
+even if it was listed as unknown. A running subagent or a command still running after its turn requires the flag even if
+the parent waits for an answer.
 
-enforced_by: test:crates/farhelm/src/main.rs::agent_restart_requires_its_explicit_target,
+enforced_by:
+test:crates/farhelm/tests/e2e/direct_agents.rs::agent_restart_keeps_the_choices_but_new_sessions_use_the_launch,
+test:crates/farhelm/src/main.rs::agent_restart_requires_its_explicit_target,
 test:crates/farhelm-supervisor/src/service/core.rs::unconfirmed_restart_is_refused_only_while_the_agent_is_working
 
 ### R-B9YFG: Agent restart runs only the stored launch

@@ -79,13 +79,13 @@ durability-and-upgrades and session-creation parts; the rules for changing the s
 - R-D2PVJ: A relaunch writes its new launch's kind as it opens the generation and saves the previous kind; an abort
   restores the kind and address, except that the address stays empty when Restart kept a later launch's host (R-N0C8H).
 - R-ZRWZT: Schema 43 stores a direct agent's confirmed model and effort choice IDs separately from its launch. Writes
-  check the generation and report order. Plain Restart keeps the pair, Restart with and reload's move of a row to a
-  later launch (R-HQJ57) clear it, and only a definitive abort restores it. Existing rows get SQL `NULL`, distinct from
-  a pair with both choices absent. For Codex (Farhelm), a mid-session pick needs both an accepted turn start carrying it
-  and a matching root settings update. Use the update's position even if it came first.
+  check the generation and report order. Plain Restart keeps the pair, Restart with and moving a row to a later running
+  launch (R-HQJ57, R-BQ832) clear it, and only a definitive abort restores it. Existing rows get SQL `NULL`, distinct
+  from a pair with both choices absent. For Codex (Farhelm), a mid-session pick needs both an accepted turn start
+  carrying it and a matching root settings update. Use the update's position even if it came first.
 - R-N0C8H: Schema 44 records in `sessions.failed_before_host` that a launch failed and left no host. It is set only when
   a refused create is retained, cleared when a relaunch opens a generation or the row moves to a later launch (R-PJ6RK,
-  R-HQJ57), and restored only by a definitive abort. Existing rows get 0, which proves nothing.
+  R-HQJ57, R-BQ832), and restored only by a definitive abort. Existing rows get 0, which proves nothing.
 
 **Create fingerprints and what a reservation keeps**
 
@@ -329,7 +329,7 @@ resetting its position to zero for the fresh host. A submitted replacement clear
 equal. Only on definitive failure does `abort_relaunch` restore the previous host's JSON from `PriorRun`, including its
 position (R-C0AHZ).
 
-Reload's move of a row to a later launch clears the pair to SQL `NULL`. That launch's host may run with a pair the row
+Moving a row to a later running launch clears the pair to SQL `NULL`. That launch's host may run with a pair the row
 never saw, and a carried pair reports position zero, which could not replace a stored one.
 
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::schema_43_keeps_direct_choices_until_restart_with,
@@ -349,9 +349,10 @@ Only `settle_create_refusal_retaining_session` writes a 1, in the transaction th
 know that no host is left. `begin_relaunch_named` saves the value in `PriorRun` and writes 0 in the transaction that
 opens the generation, since the value describes one launch. Only on definitive failure does `abort_relaunch` restore it,
 together with the outcome and the address (R-C0AHZ), so a Restart that fails without leaving a host keeps a retained
-refusal's 1. Moving a row to a later launch at reload (R-PJ6RK, R-HQJ57) writes 0 too and saves nothing. When a failed
-Restart kept a host from a launch later than the row's, undo leaves the row launching with no address and a 0 so
-startup still looks for that launch (`crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md`, R-6EKEX).
+refusal's 1. Moving a row to a later launch at reload (R-PJ6RK, R-HQJ57) or when a refused Restart reconnects it
+(R-BQ832) writes 0 too and saves nothing. When a failed Restart kept a host from a launch later than the row's, undo
+leaves the row launching with no address and a 0 so startup still looks for that launch
+(`crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md`, R-6EKEX).
 
 Every kind of session records it. Only a directly integrated agent's evidence reads it (R-CF6Z6, R-1PMHJ).
 

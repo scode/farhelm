@@ -36,11 +36,13 @@ part.
 **Asking before Restart**
 
 - R-ZHVGQ: Restart asks before stopping work, including confirmed background work while Waiting. It needs no stop
-  confirmation for an idle, merely waiting or unknown live agent. Resuming an active or unknown Codex (Farhelm) goal
-  always needs separate consent (R-D5TWK). Help for Restart, Restart with and bulk Restart explains that Restart can
-  stop background jobs even when the agent is idle or has exited, and leaves separate terminal tabs running.
-- R-2AHS7: The supervisor rechecks the agent and its background work before stopping. If work started after an
-  unconfirmed click and is still in progress, the supervisor refuses Restart. Check the goal separately (R-D5TWK).
+  confirmation for an idle, merely waiting or unknown live agent. A recovered chat found working still needs consent.
+  Resuming an active or unknown Codex (Farhelm) goal always needs separate consent (R-D5TWK). Help for Restart, Restart
+  with and bulk Restart explains that Restart can stop background jobs even when the agent is idle or has exited, and
+  leaves separate terminal tabs running.
+- R-2AHS7: The supervisor rechecks the agent and its background work before stopping, including on a recovered chat. If
+  work started after an unconfirmed click and is still in progress, the supervisor refuses Restart. Check the goal
+  separately (R-D5TWK).
 - R-9H18Q: Replace asks unless session confirmations are skipped. The marked bar's Restart/Replace asks once before any
   replacement under the same rule. Even with Skip on, always ask for a replacement that would close open terminal tabs,
   replace a session with an unreliable last status or strand an unsent draft or recovery text (R-WP6AH, R-CR7XB).
@@ -282,7 +284,11 @@ Accepted gap: harnesses with weak activity detection may restart a busy agent un
 
 Why: a prompt shown on every live agent gets clicked through unread.
 
+Before stopping a directly integrated agent that Farhelm lost track of, Restart reads the agent's live status and
+refuses without consent if it finds work (R-2AHS7).
+
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_working_chat_requires_consent_before_restart,
 test:crates/gui/farhelm-gui/src/session_list/restart.rs::only_a_working_agent_asks_and_a_skipped_question_consents_only_for_it,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::restart_asks_only_while_the_agent_works_and_sends_the_consent_it_was_given,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::restart_help_warns_about_jobs_even_for_idle_and_exited_agents,
@@ -299,7 +305,12 @@ next attempt asks if work continues, unless session confirmations are skipped.
 Consent to resume a goal never grants permission to stop work. A changed goal can also prevent the relaunch after the
 old agent stops (R-D5TWK).
 
+This refusal reconnects a directly integrated agent Farhelm lost track of, so the session shows as working. If Farhelm
+cannot move the session to that launch, it stays unknown and the next Restart checks again.
+
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_chat_without_work_restarts_unasked,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_working_chat_requires_consent_before_restart,
 test:crates/farhelm-supervisor/src/service/core.rs::unconfirmed_restart_is_refused_only_while_the_agent_is_working,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_rechecks_background_work_at_close,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::restarting_a_working_session_without_consent_is_refused_and_kills_nothing

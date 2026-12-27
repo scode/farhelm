@@ -110,10 +110,11 @@ running child, a failed socket scan or an unreadable launch record. Its unavaila
 records anything durable, even a sentinel in a later observation.
 
 A later launch may resist adoption, reading or a row move, or still have a first stage. An incomplete launch listing
-counts for all sessions. Reload treats the row as launching without address or proof of absence in memory only, even
-on the second reload (R-T4JF9). Unknown is authoritative (R-PR742). Direct agents get no runtime. Restart carries their
+counts for all sessions. Reload treats the row as launching without address or proof of absence in memory only, even on
+the second reload (R-T4JF9). Unknown is authoritative (R-PR742). Direct agents get no runtime. Restart carries their
 transcript if readable. Refusal or definitive undo (R-C0AHZ) keeps this treatment in memory. If Restart kept a later
-host, undo also leaves the row launching without address so startup finds the host below the new number (R-KZ016).
+host, undo also leaves the row launching without address so startup finds the host below the new number (R-KZ016). A
+Restart refused because the agent it found is working reconnects that agent instead (R-BQ832).
 
 R-NNGTQ allows an unconditional Delete to end the host. A Delete requiring only that no tabs be open can end an
 unreadable main terminal through its pinned host process identity from adoption (including a handle kept after a failed
@@ -121,6 +122,7 @@ re-adoption retry). For a main startup placeholder with no adopted process ident
 afresh (R-DMQQK); a live tab there or an unreadable host still refuses.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_working_chat_requires_consent_before_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_host_records_nothing_and_its_verbs_refuse,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_later_terminal_launch_is_unknown_whatever_the_backup_says,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unreadable_later_direct_launch_is_unknown_whatever_the_backup_says,

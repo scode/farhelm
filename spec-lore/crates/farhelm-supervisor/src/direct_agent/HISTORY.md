@@ -779,3 +779,8 @@ cited rule; nothing here is a current rule.
   Keep it until the candidate passes, then withdraw its capture before showing the new conversation or sending a prompt.
   The maintainer chose to let background work carry on across a clear with a warning. Source: plan `direct-agent-codex`,
   decisions 6 and 11.
+- 2026-12-26 (R-BQ832, R-1PMHJ) The maintainer confirmed that Restart must check the work of a chat recovered from its
+  launch record. A refusal reconnects it so the next attempt can ask. Without that, the user would see unknown again and
+  have no way to give consent. Source is the TODO entry “Narrow unreadable past-launches folder failures, recover
+  automatically, ask before Restart stops a working recovered chat agent, and tighten the two weak safety tests.” and
+  the first default in plan `post-restore-recovery-follow-ups`.

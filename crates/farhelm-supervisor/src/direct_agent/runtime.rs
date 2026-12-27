@@ -1588,16 +1588,7 @@ impl Core {
             // Exit records are replayed on every read.
             return;
         }
-        let exit = match exit {
-            ChildExit::Code(code) => ExitV1 {
-                code: Some(code),
-                signal: None,
-            },
-            ChildExit::Signal(signal) => ExitV1 {
-                code: None,
-                signal: Some(signal),
-            },
-        };
+        let exit = ExitV1::from(exit);
         self.exit = Some(exit);
         self.dirty = true;
         // The phase the run had reached when its agent ended decides the
@@ -3734,7 +3725,24 @@ impl CarriedRun {
     }
 }
 
-/// What [`DirectAgentHandle::close_if`] read of a run at the moment it
+/// Both a replayed exit and one known only from the host must preserve
+/// the distinction between a signal and an exit code.
+impl From<ChildExit> for ExitV1 {
+    fn from(exit: ChildExit) -> Self {
+        match exit {
+            ChildExit::Code(code) => Self {
+                code: Some(code),
+                signal: None,
+            },
+            ChildExit::Signal(signal) => Self {
+                code: None,
+                signal: Some(signal),
+            },
+        }
+    }
+}
+
+/// What Restart read from a live runtime or recovered from a host when it
 /// decided whether to close it: the status as the session list reads it,
 /// with the core's part taken from the core itself while there is one.
 #[derive(Debug, Clone, PartialEq)]
@@ -5886,10 +5894,10 @@ pub(crate) enum HostRunUnread {
 /// transcript from (R-BQ832): what the host's stored checkpoint says, brought
 /// up to where its output stood at `info`.
 ///
-/// This only reads. No input is sent and no checkpoint stored, so a refused
-/// Restart leaves the host's run exactly as it found it, and the prompts and
-/// messages waiting in it still wait. An ordinary runtime started on the host
-/// would do both before the Restart had decided anything.
+/// This only reads. It sends no input and stores no checkpoint. Restart
+/// can thus check for work before a refusal reconnects a live runtime.
+/// An ordinary runtime started on the host would do both before
+/// Restart had decided anything.
 ///
 /// Output that waits for room in the record of unsent messages (R-PS4ZX) ends
 /// the read: room comes only from sending, which never happens here, so
@@ -5911,7 +5919,7 @@ pub(crate) async fn read_host_run(
     info: &Info,
     kind: farhelm_proto::AgentKind,
     limit: Duration,
-) -> Result<CarriedRun, HostRunUnread> {
+) -> Result<(CarriedRun, ClosingReading), HostRunUnread> {
     if info.checkpoint_seq == 0 {
         return Err(HostRunUnread::Unusable {
             reason: NO_CHECKPOINT.to_string(),
@@ -5942,7 +5950,20 @@ pub(crate) async fn read_host_run(
         }
         let mut run = core.finish_host_read(interrupted_load);
         run.saved_conversation = saved_conversation;
-        Ok(run)
+        // Deferred output can leave the exit event beyond our replay.
+        // The host's own observation still settles whether consent is needed.
+        let mut status = core.status();
+        if let Some(exit) = info.child_exit {
+            status.exit = Some(exit.into());
+        }
+        let reading = ClosingReading {
+            status: DirectStatus {
+                link: Link::Connected,
+                core: Some(status),
+                refused_before: false,
+            },
+        };
+        Ok((run, reading))
     };
     match tokio::time::timeout(limit, read).await {
         Ok(Ok(run)) => Ok(run),

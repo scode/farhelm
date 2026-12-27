@@ -140,11 +140,12 @@ fn render(agent: &Command) -> String {
          For Grok (old), listed as grok, Restart is unavailable. Farhelm can’t verify that\n\
          Grok Build 2.x can reopen this conversation with the saved command and permissions.\n\
          Restart stops the agent without asking if it is idle, only waiting for input, or\n\
-         its status is unknown. It refuses to stop a working agent unless you pass\n\
-         --stop-if-running. A waiting agent still counts as working if a subagent or\n\
-         background command is running. Use --stop-if-running only with deliberate\n\
-         permission to stop the target. Restart uses its stored configuration. You cannot\n\
-         supply another command. Self-restart can lose its acknowledgement.\n\
+         its status is still unknown. The host checks again when it handles the request,\n\
+         so it can still refuse if an agent listed as unknown is working. To stop a working\n\
+         agent, pass --stop-if-running. A waiting agent still counts as working if a\n\
+         subagent or background command is running. Use --stop-if-running only with\n\
+         deliberate permission to stop the target. Restart uses its stored configuration.\n\
+         You cannot supply another command. Self-restart can lose its acknowledgement.\n\
          After restarting Grok Build 2.x, tell the user to check the terminal.\n\
          Even with the verified ID,\n\
          Grok itself can show a lookup error and open a new conversation. Farhelm never\n\
