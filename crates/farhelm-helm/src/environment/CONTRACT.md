@@ -3,7 +3,7 @@ summary = "Disposable environments across providers: the EnvironmentProvider sea
 depends = ["crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-common"]
 wire_depends = ["crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/sweep"]
 implements = ["environments-sandbox-sessions","environments-recipes","environments-containers","environments-credentials","agent-cli-environments","agent-cli-approvals","sessions-lifecycle","sessions-delete","destructive-consent","tensorlake-hosts","launcher-flow","security","hosts-connection","host-operation-waits","harness-cursor","harness-grok"]
-implements_rules = ["R-6R5W6","R-A39SS","R-CC2S1","R-K8ZS0","R-RZCKS","R-15NM7","R-87FAP","R-YRP81","R-JPHQX","R-9Z36J","R-QSAZ4","R-4MQ7F","R-X1JQC","R-C5RDQ"]
+implements_rules = ["R-6R5W6","R-A39SS","R-CC2S1","R-K8ZS0","R-RZCKS","R-15NM7","R-87FAP","R-YRP81","R-JPHQX","R-9Z36J","R-QSAZ4","R-4MQ7F","R-X1JQC","R-C5RDQ","R-Q8HQG"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/sessions/sandbox.rs"
@@ -135,13 +135,16 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 **Launching an environment session**
 
 - R-74FT7: An environment session create answers 202 with `{host_id, run_id}` once admitted; its outcome lands on that
-  run in the pushed host progress.
-- R-0NTQR: A failed environment launch run's message is the whole text to show: it leads with "Not launched." unless the
-  run is `outcome_unknown`, and clients add no lead of their own.
+  run in the pushed host progress. On failure the run carries the full reason under R-0NTQR.
+- R-0NTQR: Clients show the failed launch run's complete message without adding a lead. It starts with "Not launched."
+  unless `outcome_unknown` is set. Set it for a panicked launch (R-7K6YC) and when a dispatched create gets no usable
+  answer and cleanup fails. In the latter case say the session may have started and to check Hosts before deleting or
+  launching again. Name what cleanup failed and why without assuming the environment still exists.
 - R-F49YG: On completion the client looks for the new session by reading `GET /api/sessions?host=<host_id>`, not from
   the pushed session list.
-- R-4WPC7: A failed environment launch's run stays listed in host progress under its removed host's id until the helm
-  restarts, a bounded number of them, never dropping one whose cleanup still runs; host ids are never reused.
+- R-4WPC7: When cleanup removes the host, the failed launch's run stays listed in host progress under that host's id
+  until the helm restarts, a bounded number of them, never dropping one whose cleanup still runs. Host ids are never
+  reused. If cleanup fails, the retained host's own run carries the failure and its reason.
 - R-7K6YC: A launch task that panics ends its run failed ("ended without a result") and marks it `outcome_unknown`;
   clients branch on the marker, not the words.
 - R-HDMPT: If a run the client waits for has left the listing, the client cannot learn how the launch ended; Hosts shows
@@ -535,18 +538,26 @@ test:crates/farhelm-helm/src/agent_requests.rs::environment_launches_always_ask_
 
 ### R-74FT7: The environment create route
 
-The route is `POST /api/environment-sessions`. The run ends completed, or failed with the "Not launched." reason.
+The route is `POST /api/environment-sessions`. The run ends completed or failed with the full reason under R-0NTQR.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::the_environment_route_answers_202_and_a_refused_launch_ends_its_run
 
 ### R-0NTQR: A failed run's message
 
+For both sandboxes and containers, the launcher and its notice after switching away use the marker to distinguish an
+uncertain outcome from a definite failure. If cleanup failed after an unanswered create, name what cleanup failed and
+why without assuming the environment survives. A lost answer followed by successful cleanup keeps "Not launched." A
+definite refusal stays definite even if cleanup fails.
+
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::an_early_container_exit_reports_state_without_resume,
 test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::the_environment_route_answers_202_and_a_refused_launch_ends_its_run,
 test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::a_launch_task_that_panics_ends_its_run_without_a_result,
-test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::an_environment_launch_that_lost_its_answer_is_not_launched,
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::container_launch_uncertainty_requires_both_a_lost_create_and_failed_cleanup,
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::losing_the_checkout_preview_cannot_leave_an_unconfirmed_session,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_task_publishes_success_and_cleans_a_connected_create_failure,
+test:crates/farhelm-helm/src/agent_requests.rs::an_unconfirmed_container_launch_tells_the_agent_to_check_before_retrying,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::a_failed_launch_names_its_own_machine_and_its_delete_button_once
 
 ### R-F49YG: Finding the new session
@@ -560,9 +571,9 @@ enforced_by: review
 
 ### R-4WPC7: Failed runs outlive their host
 
-A failed launch's cleanup removes its host, so host progress keeps listing the run, which holds the reason, under the
-removed host's id. An agent's launch also answers the agent, or reaches the notices bell if nobody was waiting any more
-(R-6Y7V6). The helm keeps a bounded number of the most recent such runs.
+When cleanup removes the host, host progress keeps the failed run and its reason under the removed host's id. The helm
+keeps a bounded number of the most recent such runs. When cleanup fails, the host's own run carries the failure. For an
+agent launch, R-6Y7V6 determines whether a notice is posted.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::kept_launches_evict_only_ended_runs_and_a_panic_ends_a_kept_copy,

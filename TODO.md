@@ -171,17 +171,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   and the command line. From plan `agents-start-behind-wrappers`. Plan:
   `plans/queue/restart-and-teardown-follow-ups.md`.
 
-- **Say when a launch or restart might have gone through.** Carry the distinction between a lost reply after dispatch
-  and a definite refusal through to both the launcher and the notification after switching sessions (R-Q8HQG).
-  - If **Restart with…** loses the reply, say the agent may already have restarted and to check the session once the
-    host is back. Check plain Restart too. The 20-second wait in `late-action-bell-notifications` doesn't cover a
-    connection that drops sooner.
-  - If a new sandbox or container launch loses the reply and cleanup fails, report both uncertainties. The session may
-    have started. Say what cleanup failed and direct the user to check Hosts before deleting or launching again. Don't
-    assume the environment is still running (R-S8H3A, R-JT4JY).
-
-  From plan `launch-answers-tell-the-truth`. Plan: `plans/queue/uncertain-launch-and-restart-notices.md`.
-
 - **Distinguish permanent session refusals and missing hosts from temporary disconnects.** Carry the cause to the app
   explicitly so the reconnect card can give the right remedy (R-48MNQ, R-08DR0).
   - For terminal and chat refusals that waiting won't cure, drop the spinner and automatic reconnect promise. Explain

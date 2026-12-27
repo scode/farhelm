@@ -76,8 +76,10 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 
 **When a launch fails**
 
-- R-DS5H8: A new sandbox launch failing before confirmed session creation (incl. a lost reply) tries to delete only that
-  new sandbox and its snapshots, showing "Not launched."
+- R-DS5H8: When a new sandbox launch fails before confirmed session creation, try to delete only that sandbox and its
+  snapshots. Show "Not launched." unless the sent create has no usable answer and cleanup fails too. Then say the
+  session may have started and tell the user to check Hosts before deleting or launching again. Explain what cleanup
+  failed and why without assuming the sandbox still exists.
 - R-F4YP1: That cleanup may end an agent that had started before its create reply was lost (known gap).
 - R-7EY82: Failed cleanup or a helm crash leaves the named sandbox visible in Hosts, or under Sandboxes not on this helm
   without a host record, for explicit deletion (known gap).
@@ -462,8 +464,9 @@ enforced_by: review
 ### R-DS5H8: Cleaning up after a failed launch
 
 If an ordinary new launch fails before the helm has confirmed session creation, including a lost create reply, it
-attempts to delete that newly created sandbox and its snapshots and shows **Not launched.** with the reason. It never
-destroys any other sandbox.
+attempts to delete that newly created sandbox and its snapshots. It never destroys any other sandbox. Show **Not
+launched.** with the reason even after a lost reply if cleanup succeeded. If the create went unanswered and cleanup
+failed, name what cleanup failed and why without assuming the sandbox still exists (R-0NTQR).
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_task_publishes_success_and_cleans_a_connected_create_failure,

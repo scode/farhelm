@@ -242,7 +242,7 @@ test:crates/farhelm-helm/src/sessions_tests.rs::timely_session_problems_stay_in_
 test:crates/farhelm-helm/src/ui_channel_tests.rs::the_reply_bound_answers_a_slow_host_with_a_timeout_and_keeps_the_work,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_create_that_lost_its_answer_may_still_start,
 test:crates/farhelm-helm/src/sessions_tests.rs::only_a_create_that_was_sent_may_still_start,
-test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::an_environment_launch_that_lost_its_answer_is_not_launched,
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::container_launch_uncertainty_requires_both_a_lost_create_and_failed_cleanup,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_or_replace_failure_reaches_the_feed
 
 ### R-06PFW: Launcher host reads are bounded

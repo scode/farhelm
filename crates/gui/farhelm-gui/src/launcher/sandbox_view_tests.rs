@@ -2352,6 +2352,48 @@ fn preparing(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
     (helm, cx)
 }
 
+/// Cleanup can fail after the sandbox itself is gone. Even then the lost session-create answer and
+/// the snapshot failure both matter. A user who moves on hears the same complete warning as one
+/// who waits, and opening the notice restores the draft without repeating the launch (R-0NTQR).
+#[gpui::test]
+fn a_sandbox_cleanup_warning_survives_switching_away(cx: &mut TestAppContext) {
+    const WORDS: &str = "The session may have started. Check Hosts before deleting anything or launching again. \
+        Cleaning up sandbox farhelm-sess-a failed: Farhelm terminated sandbox farhelm-sess-a but could not delete \
+        its snapshot snap-1: Tensorlake answered HTTP 503: snapshot busy. To finish, use Delete sandbox in Hosts. \
+        The host didn't confirm the launch: the supervisor connection closed after the request was sent";
+    for moved in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = preparing(&mut app);
+        assert!(name_of(cx, "launch-progress").is_some());
+        if moved {
+            test_support::keys(cx, "x");
+        }
+        let mut failed = sandbox_run("launch", "Starting session…", None, Some(WORDS));
+        failed["steps"][0]["status"] = json!("failed");
+        failed["status"] = json!("failed");
+        failed["message"] = json!(WORDS);
+        failed["outcome_unknown"] = json!(true);
+        push_run(&mut helm, cx, failed);
+        assert_eq!(name_of(cx, "launch-progress"), None);
+        if moved {
+            assert!(!any_open(cx));
+            let posted = cx.update(|_, cx| notices::posted_with_sequence(cx));
+            let [(sequence, _)] = posted.as_slice() else {
+                panic!("one notice")
+            };
+            assert_eq!(
+                test_support::announced(cx, &format!("notice-words-{sequence}")),
+                Some((WORDS.to_owned(), Live::Polite))
+            );
+            test_support::click(cx, "notice-open-launcher-EnvironmentLaunchUnknown");
+        }
+        assert!(cx.update(|_, cx| notices::posted(cx)).is_empty());
+        assert_eq!(draft(cx).target, Some(sandbox("ready")));
+        assert_eq!(shown_refusal(cx).as_deref(), Some(WORDS));
+        assert!(environment_creates(&mut helm, cx, &usable()).is_empty());
+    }
+}
+
 /// Preparing takes about a minute and follows a build the user may have just waited for, so the launch must say what it
 /// is doing and why, although a sandbox has no host to name (R-E733N, R-XVXMX). Specified: with a run on a host the
 /// fleet does not list, the pill's status is the step and its explanation. The step's message shows beside it, with a

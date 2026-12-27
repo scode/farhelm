@@ -2455,6 +2455,11 @@ retired: R-976QA
 
 ## Host setup and provisioning
 
+- 2026-12-26 (R-DS5H8, R-Q8HQG): The maintainer adopted Q4 of
+  `product-council/decisions/2026-12-25-launch-answers-tell-the-truth-review.md`. A lost create reply leaves open
+  whether the session started. Cleanup can fail even after removing the machine. Tell the user about both outcomes and
+  where to check before acting again. Successful cleanup stays outside this change.
+
 - 2026-12-26 (R-D9RM5, R-8E8F5): the maintainer chose to say at uninstall which credential files may stay on the host
   and how to clear them first, rather than remove them. Source: triage outcome `uninstall-leaves-tokens-unmentioned.md`.
 - 2026-12-26 (R-D9RM5, R-8E8F5): the uninstall question and notice say what this Farhelm forgets as well as what stays

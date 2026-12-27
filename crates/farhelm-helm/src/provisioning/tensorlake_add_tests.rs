@@ -1341,9 +1341,11 @@ async fn recipe_session_preflight_never_builds_a_missing_software_snapshot() {
 
 /// Drive the owned setup task through a live scripted supervisor, rather than
 /// calling the session helper directly. Success retains its resource and clears
-/// admission; a post-attach refusal uses the same host teardown as explicit Delete.
-/// Even a snapshot taken before the session existed must then be refused as a
-/// recipe base. Otherwise the cleanup can leave a recipe that can never build.
+/// admission. A refusal and a lost create answer both use the same teardown
+/// as explicit Delete. Only the latter leaves the session's fate open if the
+/// sweep fails, even when the sandbox itself is already gone (R-0NTQR).
+/// A snapshot the sweep deleted must be refused as a recipe base. Otherwise
+/// cleanup can leave a recipe that can never build.
 ///
 /// Success also leaves the environment's provisioning lock free by the time
 /// the launch's end is published, while the task is parked right after it
@@ -1354,7 +1356,20 @@ async fn recipe_session_preflight_never_builds_a_missing_software_snapshot() {
 async fn recipe_session_task_publishes_success_and_cleans_a_connected_create_failure() {
     use farhelm_proto::ControlMsg;
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
-    for fails in [false, true] {
+    #[derive(Clone, Copy)]
+    enum Answer {
+        Created,
+        Refused,
+        Lost,
+    }
+    for (answer, sweep_fails) in [
+        (Answer::Created, false),
+        (Answer::Refused, false),
+        (Answer::Lost, false),
+        (Answer::Refused, true),
+        (Answer::Lost, true),
+    ] {
+        let fails = !matches!(answer, Answer::Created);
         let mut f = fixture(false).await;
         f.seed_prepared().await;
         f.bind_session_launch().await;
@@ -1380,6 +1395,7 @@ async fn recipe_session_task_publishes_success_and_cleans_a_connected_create_fai
             f.model().live_sandboxes().len() == 1,
             "premise: one fresh resource waits for setup"
         );
+        let sandbox = f.model().live_sandboxes()[0].name.clone().unwrap();
         let snapshot = if fails {
             use crate::tensorlake::api::{ApiKey, SnapshotType};
             let id = &f.model().live_sandboxes()[0].id;
@@ -1399,12 +1415,23 @@ async fn recipe_session_task_publishes_success_and_cleans_a_connected_create_fai
                     .iter()
                     .any(|s| s.id == created.snapshot_id && &s.sandbox_id == id)
             );
+            if sweep_fails {
+                std::fs::write(
+                    f.root.path().join("api/config.json"),
+                    serde_json::json!({
+                        "fail": {"delete_snapshot": {"status": 503, "message": "snapshot busy"}}
+                    })
+                    .to_string(),
+                )
+                .unwrap();
+            }
             Some(created.snapshot_id)
         } else {
             None
         };
         let (client_side, peer) = tokio::io::duplex(64 * 1024);
         let (done, mut finished) = tokio::sync::oneshot::channel();
+        let fleet = Arc::clone(&f.harness.fleet);
         let responder = tokio::spawn(async move {
             let (read, write) = tokio::io::split(peer);
             let mut reader = FrameReader::new(read);
@@ -1423,18 +1450,23 @@ async fn recipe_session_task_publishes_success_and_cleans_a_connected_create_fai
                     panic!("unexpected request after the setup connection attached");
                 };
                 creates += 1;
-                let reply = if fails {
-                    ControlMsg::Error {
+                let reply = match answer {
+                    Answer::Lost => {
+                        // Returning from a spliced peer leaves the host connected.
+                        // Cut the actual connection only after seeing the create.
+                        fleet.kill_connection(host);
+                        break;
+                    }
+                    Answer::Refused => ControlMsg::Error {
                         req_id,
                         kind: farhelm_proto::ErrorKind::InvalidRequest,
                         create_unaccepted: true,
                         message: "connected create refused by fixture".into(),
-                    }
-                } else {
-                    ControlMsg::SessionCreated {
+                    },
+                    Answer::Created => ControlMsg::SessionCreated {
                         req_id,
                         session: crate::rest_harness::session("owned-child", 100),
-                    }
+                    },
                 };
                 writer.write_control(&reply).await.unwrap();
             }
@@ -1449,17 +1481,53 @@ async fn recipe_session_task_publishes_success_and_cleans_a_connected_create_fai
         });
         f.backend_config(serde_json::json!({}));
         let outcome = f.launch_outcome(host, &run).await;
+        let _ = done.send(());
+        assert_eq!(
+            responder.await.unwrap(),
+            1,
+            "one create dispatch per owned task"
+        );
         assert!(!f.service.memory.lock().await.busy.contains(&host));
         if fails {
             assert_eq!(outcome.status, RunStatus::Failed, "{outcome:?}");
             let error = outcome.message.as_deref().unwrap_or_default();
-            assert!(
-                error.starts_with("Not launched.")
-                    && error.contains("connected create refused by fixture"),
-                "{error}"
-            );
+            let unknown = matches!(answer, Answer::Lost) && sweep_fails;
+            assert_eq!(outcome.outcome_unknown, unknown, "{error}");
+            assert_eq!(error.starts_with("Not launched."), !unknown, "{error}");
+            assert_eq!(outcome.steps.last().unwrap().message, outcome.message);
+            let cause = if matches!(answer, Answer::Lost) {
+                "the supervisor connection closed after the request was sent"
+            } else {
+                "connected create refused by fixture"
+            };
+            assert!(error.contains(cause), "{error}");
             assert!(f.model().live_sandboxes().is_empty());
             let snapshot_id = snapshot.unwrap();
+            if sweep_fails {
+                assert!(!error.contains(".."), "{error}");
+                assert!(f.model().snapshots.iter().any(|s| s.id == snapshot_id));
+                assert!(
+                    error.contains(&format!("Cleaning up sandbox {sandbox} failed")),
+                    "{error}"
+                );
+                assert!(
+                    error.contains(&format!("could not delete its snapshot {snapshot_id}")),
+                    "{error}"
+                );
+                assert!(error.contains("snapshot busy"), "{error}");
+                assert_eq!(error.matches("Delete sandbox").count(), 1, "{error}");
+                if unknown {
+                    assert!(error.starts_with(
+                        "The session may have started. Check Hosts before deleting anything or launching again."
+                    ), "{error}");
+                }
+                assert_eq!(f.service.view(host).await.unwrap(), outcome);
+                let row = crate::hosts::registry_row(&f.harness.state, host)
+                    .await
+                    .unwrap();
+                assert_eq!(row.tensorlake.unwrap().sandbox, sandbox);
+                continue;
+            }
             assert!(!f.model().snapshots.iter().any(|s| s.id == snapshot_id));
             let mut save = crate::environment::recipes::tests_support::save();
             save.base = RecipeBase::TensorlakeSnapshot { snapshot_id };
@@ -1522,12 +1590,6 @@ async fn recipe_session_task_publishes_success_and_cleans_a_connected_create_fai
             );
             gate.release.notify_one();
         }
-        let _ = done.send(());
-        assert_eq!(
-            responder.await.unwrap(),
-            1,
-            "one create dispatch per owned task"
-        );
     }
 }
 
@@ -1598,7 +1660,7 @@ async fn recipe_session_task_reports_settled_connection_failures_before_cleanup(
     }
 }
 
-/// Spec: when a launch fails and deleting its new machine fails too, the message
+/// Spec: when a launch is refused and deleting its new machine fails too, the message
 /// calls the machine what Hosts calls it, and points at that host's own delete
 /// button exactly once, whether or not the reason already does.
 ///
@@ -1614,30 +1676,30 @@ fn a_failed_launch_names_its_own_machine_and_its_delete_button_once() {
         launch_left_behind(
             ProviderKind::Podman,
             "farhelm-sess-a",
-            "The agent did not start",
-            "Podman did not answer"
+            "Podman did not answer",
+            false,
         ),
-        "Not launched. The agent did not start. Cleaning up container farhelm-sess-a failed: Podman did not answer. \
+        "Cleaning up container farhelm-sess-a failed: Podman did not answer. \
          Open Hosts to retry Delete container, or to recover its files first."
     );
     assert_eq!(
         launch_left_behind(
             ProviderKind::Tensorlake,
             "farhelm-sess-a",
-            "The agent did not start.",
-            "The database is locked."
+            "The database is locked.",
+            false,
         ),
-        "Not launched. The agent did not start. Cleaning up sandbox farhelm-sess-a failed: The database is locked. \
+        "Cleaning up sandbox farhelm-sess-a failed: The database is locked. \
          Open Hosts to retry Delete sandbox, or to recover its files first."
     );
     assert_eq!(
         launch_left_behind(
             ProviderKind::Tensorlake,
             "farhelm-sess-a",
-            "The agent did not start",
-            "To try again, use Delete sandbox in Hosts."
+            "To try again, use Delete sandbox in Hosts.",
+            false,
         ),
-        "Not launched. The agent did not start. Cleaning up sandbox farhelm-sess-a failed: To try again, use Delete \
+        "Cleaning up sandbox farhelm-sess-a failed: To try again, use Delete \
          sandbox in Hosts."
     );
 }

@@ -214,7 +214,8 @@ The spec also calls an agent type a harness, after the vendor program behind it.
   user moves on names the session when known, distinguishes a question or missing choices from a refusal or dropped
   launch, identifies a replacement that started, and leaves uncertain outcomes open. If Restart with… was sent but its
   answer was lost or unusable before the helm's deadline, both the alert and the notice say the agent may already have
-  restarted and to check the session when the host returns.
+  restarted and to check the session when the host returns. If cleanup fails after a lost or unusable answer to a new
+  sandbox or container's create request, both show the complete warning under R-0NTQR.
 - R-RY0KN: If New, Clone or a quick launch on an existing host fails or can't be confirmed after the 20-second host
   reply bound, the rail's Notifications bell names the host, intended session and reason, and tells a known failure from
   an unconfirmed outcome (R-W9SPS).
@@ -876,8 +877,11 @@ prefix is left out where it would be untrue:
 While a reopened waiting form shows an open YOLO or sandbox confirmation and another launch is busy, a refused press
 shows the alert together with the confirmation, which stays (R-G2CDR).
 
-A failed environment launch shows the helm's words whole, which already start with "Not launched." (R-0NTQR). Restart
-with… keeps "Restart error." for a request never sent and a definite refusal, including a timeout the supervisor
+A failed environment launch shows the helm's words whole (R-0NTQR). If a dispatched session create gets no usable answer
+and cleanup fails, both the alert and the notice say the session may have started, identify what cleanup failed and why,
+and direct the user to check Hosts before deleting or launching again. Neither assumes the environment still exists.
+
+Restart with… keeps "Restart error." for a request never sent and a definite refusal, including a timeout the supervisor
 reports. When the helm loses the answer before its deadline, the alert and waiting notice instead say the agent may
 already have restarted and to check the session when the host returns. If the helm is still waiting at its deadline, the
 separate waiting line and late reporting apply (R-S3ZQR).
@@ -890,6 +894,8 @@ Notifications.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_refusal_beside_launch_is_an_alert,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::only_an_unconfirmed_restart_with_omits_the_error_lead,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_sandbox_cleanup_warning_survives_switching_away,
+test:crates/gui/farhelm-gui/src/launcher/environment_launch_tests.rs::waiting_container_launches_keep_their_own_cleanup_warnings,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::enter_keeps_the_waiting_yolo_question_until_an_edit,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_hidden_preparation_ending_releases_the_yolo_question,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_waiting_sandbox_question_stays_cancellable,

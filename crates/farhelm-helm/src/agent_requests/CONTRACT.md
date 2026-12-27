@@ -648,8 +648,8 @@ environment launches (`ENVIRONMENT_LAUNCH_WAIT`), so the agent normally hears th
 gives up. A user's Delete or a Replace's removal of the asking session ends the wait early with the same `Timeout` kind.
 An agent's Delete does not.
 
-When the asking connection ends, nobody is left to answer. The wait ends there too, so that a later failure of the
-launch counts as one nobody heard and reaches the notices bell (R-6Y7V6).
+When the asking connection ends, nobody is left to answer. The wait ends there too. Only a failure eligible under
+R-6Y7V6 reaches the notices bell.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::retiring_the_asking_connection_ends_the_wait_for_an_environment_launch,

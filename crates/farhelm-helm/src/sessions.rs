@@ -1848,7 +1848,7 @@ pub(crate) async fn create_session(
             Ok(response) => (response, None, None),
             Err(error) => {
                 // This advice belongs to ordinary creates. A new environment's
-                // launch handles an unanswered create by removing its environment.
+                // launch reports what happened to its environment (R-0NTQR).
                 let error = if crate::find_cause::<CreateUnanswered>(&error).is_some() {
                     advise_unanswered(
                         error,
@@ -2311,13 +2311,15 @@ impl CreateUnanswered {
     }
 }
 
-/// Put `advice`, which has no final period, before the words of `error`.
+/// Put `advice` before the words of `error`. A provider's cleanup advice
+/// can already end in punctuation (R-0NTQR).
 ///
 /// On a [`CreateUnanswered`] it becomes sentences of their own, ahead of any
 /// advice already there. Any other error takes it as ordinary context.
-fn advise_unanswered(mut error: anyhow::Error, advice: String) -> anyhow::Error {
+pub(crate) fn advise_unanswered(mut error: anyhow::Error, advice: String) -> anyhow::Error {
     if let Some(unanswered) = error.downcast_mut::<CreateUnanswered>() {
-        unanswered.advice.insert_str(0, &format!("{advice}. "));
+        let gap = farhelm_proto::text::sentence_gap(&advice);
+        unanswered.advice.insert_str(0, &format!("{advice}{gap}"));
         return error;
     }
     error.context(advice)
