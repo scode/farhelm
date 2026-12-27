@@ -129,18 +129,3 @@
   Proceed only if reasonably straightforward. If this requires substantial complexity, stop before implementing and
   report that it fell outside the approved scope.
 - Execution: planned in `plans/queue/sandbox-reconnect.md`
-
-## resize-cuts-ended-agents-screen.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed in code. If an agent dies with its full-screen interface still displayed, shrinking its terminal
-  can permanently remove columns or rows. The agent can no longer redraw them. Frequency is unknown. No live
-  reproduction.
-- Decision: On 2026-12-26, “What should Farhelm keep when you resize a terminal?” settled two items. The maintainer
-  chose “Fix both resize problems — Limit stored content by size and preserve the final screen after a crash. Indicate
-  when new output exceeds the budget. Larger change.” Preserve an ended agent’s final display across size changes.
-  Clarify R-0BN45 and R-7BF1B while retaining the Restart exception in R-YHMHC.
-- Completion criteria: Keep the full final screen at its original dimensions. Allow scrolling to see the entire display
-  in smaller windows, including after increasing the font size or reopening the session. Widening again must reveal the
-  original content. Leave Restart unchanged.
-- Execution: planned in `plans/queue/preserve-final-screen.md`

@@ -176,6 +176,10 @@
 //!   from the host's resize record, at its offset in the output; one that
 //!   changes the size is counted ([`EmulatorRef::resizes`]), since it
 //!   reflows the history a viewer was sent without being a rebuild.
+//!   While an exited program's alternate screen remains visible, viewer
+//!   sizes wait. Even resize records already in flight leave that
+//!   screen and its history at their original size. A descendant can
+//!   still restore the primary screen and let the resize take effect.
 //!   Separately, the runtime matches the latest local resize request
 //!   to its journal position. A reader can tell when a drag away and
 //!   back has taken effect even though the final size is the original.
@@ -759,6 +763,13 @@ pub enum HostEvidence {
 }
 
 impl HostStatus {
+    /// A program that left its alternate screen showing can no longer
+    /// redraw it. Only the exit record settles this, after the last output
+    /// and any open synchronized update (R-SMVSX, R-7BF1B).
+    pub(crate) fn retains_final_screen(&self) -> bool {
+        matches!(self.liveness, Liveness::Exited { .. }) && self.modes.alternate_screen
+    }
+
     /// The root that a kill or sweep of the child's process tree may start
     /// from: the child, while the host reports it alive and the process
     /// under its pid still has the start identity pinned at adoption, which
@@ -2398,9 +2409,8 @@ impl HostTerminal {
         self.view(|view| view.modes, Emulator::modes)
     }
 
-    /// The terminal's size as its emulator has it: the size of the latest
-    /// resize record processed, which a resize just asked for may not have
-    /// reached yet.
+    /// The emulator's current size. This can lag a resize request or stay
+    /// at the size of an exited program's alternate screen.
     pub fn size(&self) -> Size {
         self.sampled_size().0
     }
@@ -2493,8 +2503,9 @@ impl HostTerminal {
         Ok(InputReceipt(receipts))
     }
 
-    /// Ask for the terminal to be `size`. Returns at once; the emulator takes
-    /// the size when the host's resize record arrives ([`Self::size`]).
+    /// Ask for the terminal to be `size`. Returns at once. The emulator takes
+    /// the size on the host's resize record unless it still shows an
+    /// exited program's alternate screen (R-7BF1B).
     /// Asking again before it has been sent replaces the earlier size.
     /// The returned number orders requests on this handle, including
     /// those coalesced away. It never goes to the host.
@@ -3315,10 +3326,24 @@ impl Runtime {
             let reply = conn.snapshot(position, blob).await?;
             self.on_snapshot_reply(reply);
         }
-        if self.redraw_wanted && self.replay.finished {
+        // A descendant can leave the alternate screen after the child
+        // exits. Once all resize records have arrived, a mismatch means
+        // the emulator skipped a resize while preserving that screen.
+        // Use real journal records to bring it back in sync so replay
+        // gets the same reflow at the same output offset.
+        let (retained, missed_resize) = {
+            let status = self.status.borrow();
+            let missed = matches!(status.liveness, Liveness::Exited { .. })
+                && self.position.resizes == self.host_resizes
+                && status.size != self.host_size;
+            (status.retains_final_screen(), missed)
+        };
+        if !retained && self.replay.finished && (self.redraw_wanted || missed_resize) {
             self.ask_for_redraw(conn).await?;
         }
-        if let Some(ResizeRequest { size, id }) = self.size_wanted {
+        // Keep only the latest request while the viewer pans. Sending
+        // each step of a drag would needlessly spend journal space.
+        if !retained && let Some(ResizeRequest { size, id }) = self.size_wanted {
             if size == self.host_size {
                 self.size_wanted = None;
             } else {
@@ -4111,17 +4136,19 @@ impl Runtime {
 
     /// Ask the program to redraw (module docs, "Gaps"): resize the terminal
     /// one row smaller (larger, at one row) and back to the size it should
-    /// have, the size last asked for or else the emulator's. Both resizes
+    /// have, the size last asked for or else the emulator's. After exit
+    /// the host may already have resized while the emulator kept the
+    /// alternate screen. Then the host has the last size. Both resizes
     /// reach the emulator as resize records, like any other.
     async fn ask_for_redraw(&mut self, conn: &mut HostConnection) -> Result<(), ClientError> {
         let size = self
             .size_requested
             .map(|request| request.size)
             .unwrap_or_else(|| {
-                let size = self.lock().size();
-                Size {
-                    cols: size.columns,
-                    rows: size.lines,
+                let status = self.status.borrow();
+                match status.liveness {
+                    Liveness::Exited { .. } => self.host_size,
+                    _ => status.size,
                 }
             });
         let nudge = Size {
@@ -4341,6 +4368,13 @@ impl Runtime {
     /// flushes an open synchronized update (`Emulator::resize`) but changes
     /// no line, so it counts nothing. Every resize goes through here.
     fn resize_emulator(&self, size: Size, resizes: u64, mode: FeedMode, answers: &mut FedEffects) {
+        // The host can journal a request sent while the child was live
+        // *after* its exit. Consume that record on replay too, including
+        // the sync boundary, without reflowing or counting a size change.
+        if self.status.borrow().retains_final_screen() {
+            self.lock().flush_sync(mode, answers);
+            return;
+        }
         let mut held = self.lock();
         let changes = held.size() != emulator_size(size);
         held.resize(emulator_size(size), mode, answers);

@@ -49,10 +49,6 @@ consequences.
   open, one click on Stop ends a working agent and everything it started, such as a build, without asking. Restart of
   the same agent, which resumes the conversation, asks first.
 
-- [`resize-cuts-ended-agents-screen.md`](resize-cuts-ended-agents-screen.md) — After a full-screen agent dies without
-  leaving full screen, narrowing the window or enlarging the text cuts off the right side of its last screen for good,
-  though that screen is the only copy of its last words.
-
 ## High priority: material UX degradation
 
 - [`cjk-punctuation-joins-printed-links.md`](cjk-punctuation-joins-printed-links.md) — `URLS` and `SENTENCE_END`

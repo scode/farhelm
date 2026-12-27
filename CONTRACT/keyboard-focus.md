@@ -950,12 +950,14 @@ The platforms are macOS and Linux. The variants:
 
 - Pop-up suggestion lists and menus scroll with their own arrow keys.
 - The pointer-only file hover cannot be scrolled by anyone.
-- The terminal scrolls with Shift+PageUp/PageDown.
+- The terminal scrolls vertically with Shift+PageUp/PageDown. When an ended program's full-screen frame is wider than
+  the pane, Left and Right scroll it horizontally (R-7BF1B).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_is_a_tab_stop_with_its_role_and_every_scroll_key_scrolls_it,
 test:crates/gui/farhelm-gui/src/notices_bell/tests.rs::the_keyboard_scrolls_entries_that_hold_no_control,
 test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::the_keyboard_scrolls_the_panels_entries,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_smaller_pane_scrolls_the_final_frame_on_both_axes,
 test:crates/gui/farhelm-gui/src/desktop/tests.rs::the_notices_scroll_from_the_keyboard_as_soon_as_they_open, review
 
 ### R-A06TZ: A region with nothing focusable gets a tab stop

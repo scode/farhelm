@@ -92,8 +92,10 @@ filters in the session-list part, and the terminal's own behavior in the termina
 
 **The attached terminal**
 
-- R-0BN45: The attached client owns input and terminal dimensions: the PTY resizes to it, and the last size sticks when
-  nothing is attached. A directly integrated agent's surface has no PTY; its shell tabs follow this rule.
+- R-0BN45: The attached client owns input and live terminal dimensions. The PTY resizes to it and keeps the last size
+  when detached. An ended program's retained full-screen frame keeps its original dimensions across resizes, text size
+  changes and reattachments. A smaller view scrolls to every part of it (R-7BF1B). Restart loses the frame (R-YHMHC). A
+  directly integrated agent's surface has no PTY. Its shell tabs follow this rule.
 - R-RSRBF: Reconnecting replays the terminal so the session looks as if the client had stayed attached, apart from
   redraws caused by dimension changes; a directly integrated agent's surface instead replays its bounded transcript
   (R-VVYHG).
@@ -451,7 +453,11 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_filter_that_hides_the_o
 
 ### R-0BN45: The attached client owns input and size
 
+When the terminal still shows the ended program's full-screen display, the client sizes only its viewport. A program
+that returned to the ordinary screen before it exited leaves a terminal that resizes as usual.
+
 enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::attach_replay_uses_the_requested_geometry,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::reattaching_keeps_the_final_alternate_screen_and_primary_history,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_resize_from_a_client_that_lost_a_takeover_never_reaches_the_terminal,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::typing_from_a_client_that_lost_a_takeover_never_reaches_the_terminal,
 review

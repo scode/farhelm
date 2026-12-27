@@ -53,7 +53,8 @@ scheduling, and encode tasks.
 - R-KWAS6: A gap never resets a healthy emulator's screen, history or modes: where output was lost, the runtime draws an
   open synchronized update and drops a control sequence or character the gap cut short without acting on it; it carries
   on, marks history trimmed for this runtime's life, and after any replay asks the program to redraw with a one-row
-  resize and back.
+  resize and back. The redraw waits while an exited program's alternate screen shows. The same resize brings the
+  emulator and host back to the same size if they still differ after that screen closes.
 - R-A0SMK: Snapshot encodes and restores run on tokio's blocking pool, never on an async worker.
 - R-41QPH: The runtime waits for an encode before doing anything else, so input, resizes and requests wait; letting
   input through was decided against.
@@ -259,6 +260,11 @@ runs (a snapshot cannot carry the mark), and, once any replay is over, asks the 
 terminal one row smaller and back. It asks the same after restoring a snapshot that left out the screens or was drawn
 with another character width table.
 
+While an exited program's alternate screen shows (R-7BF1B), the redraw waits. A surviving descendant can still restore
+the primary screen. If the host and emulator then differ in size after all resize records have arrived, the runtime uses
+the same pair of resizes to bring both to the viewer's latest requested size, or the host's size if no viewer has asked.
+That gives replay the same resize records at the same point in the output.
+
 Accepted: when the gap ends inside the sequence it cut, the rest of that sequence is read as ordinary output and can
 show as text, because the runtime can't tell where the sequence ended.
 
@@ -271,6 +277,7 @@ test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::a_gap_of_resizes_alo
 test:crates/farhelm-terminal-emulator/tests/lost_output.rs::a_sequence_cut_by_a_loss_does_not_swallow_what_follows,
 test:crates/farhelm-terminal-emulator/tests/lost_output.rs::a_loss_keeps_colors_modes_and_the_repeated_character,
 test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::a_recovery_across_a_gap_rebuilds_and_then_asks_for_a_redraw,
+test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::a_recovered_final_screen_keeps_its_size_until_a_descendant_restores_the_primary,
 test:crates/farhelm/tests/terminal_host_runtime.rs::an_overflow_while_away_is_marked_and_redrawn
 
 ### R-A0SMK: Encodes and restores off the async workers

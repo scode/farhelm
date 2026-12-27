@@ -2815,6 +2815,159 @@ async fn a_dropped_connection_resumes_where_processing_stopped() {
     );
 }
 
+/// A resize sent while the child ran can follow its exit in the journal.
+/// Even when the last synchronized update enters the alternate screen,
+/// consume both the shrink and the return without losing the bottom right
+/// corner or reporting either as a reflow.
+#[farhelm_testtrace::test]
+async fn a_resize_journaled_after_exit_keeps_the_final_alternate_screen() {
+    let stand_in = StandIn::new();
+    let (terminal, mut server, _) = adopt(&stand_in, Adoption::Fresh, &info(0), options()).await;
+    let original = terminal.size();
+    let small = Size { cols: 40, rows: 10 };
+    for size in [small, original] {
+        terminal.resize(size).unwrap();
+        assert_eq!(server.next().await, ClientMessage::Resize(size));
+    }
+    let output = b"\x1b[?2026h\x1b[?1049h\x1b[24;77Hedge";
+    let offset = output.len() as u64;
+    server.output(0, output).await;
+    server
+        .send(&HostMessage::Exited {
+            offset,
+            exit: ChildExit::Signal(9),
+        })
+        .await;
+    wait_until(&terminal, "the exit", |t| {
+        matches!(t.liveness(), Liveness::Exited { .. })
+    })
+    .await;
+    assert!(terminal.modes().alternate_screen);
+    assert!(screen_has("edge")(&terminal));
+    let screen = terminal.screen_tail(4096);
+    for (index, size) in [(0, small), (1, original)] {
+        server
+            .send(&HostMessage::Resized {
+                offset,
+                index,
+                size,
+            })
+            .await;
+        wait_until(&terminal, "post-exit resize record", |t| {
+            t.status().position.resizes == index + 1
+        })
+        .await;
+        assert_eq!(terminal.status().size, original);
+        assert_eq!(terminal.sampled_size().2, 0);
+        assert_eq!(terminal.screen_tail(4096), screen);
+    }
+}
+
+/// The exit still precedes a later resize on recovery. The retained
+/// screen keeps its bottom right corner until a surviving descendant
+/// restores the primary screen. Then the host already has the requested
+/// size, so waiting for an ordinary resize would leave the viewer clipped.
+#[farhelm_testtrace::test]
+async fn a_recovered_final_screen_keeps_its_size_until_a_descendant_restores_the_primary() {
+    let stand_in = StandIn::new();
+    let output = b"primary\x1b[?1049h\x1b[24;77Hedge";
+    let offset = output.len() as u64;
+    let exit = ChildExit::Signal(9);
+    let size = Size { cols: 40, rows: 10 };
+    let journaled = Info {
+        size,
+        child_exit: Some(exit),
+        resizes: 1,
+        delivered_end: offset,
+        ..info(offset)
+    };
+    let (terminal, mut server, _) = adopt_with(
+        &stand_in,
+        Adoption::Recovered,
+        &journaled,
+        options(),
+        &[
+            HostMessage::Output {
+                offset: 0,
+                data: output.to_vec(),
+            },
+            HostMessage::Exited { offset, exit },
+            HostMessage::Resized {
+                offset,
+                index: 0,
+                size,
+            },
+        ],
+    )
+    .await;
+    let terminal = terminal.expect("recover the existing journal");
+    wait_until(&terminal, "replayed through the resize", |t| {
+        t.status().caught_up
+    })
+    .await;
+    assert_eq!(terminal.liveness(), Liveness::Exited { exit });
+    assert!(terminal.modes().alternate_screen);
+    assert_eq!(terminal.size(), journaled.initial_size);
+    assert!(screen_has("edge")(&terminal));
+
+    let cleanup = b"\x1b[?1049l";
+    server.output(offset, cleanup).await;
+    let offset = offset + cleanup.len() as u64;
+    for (index, size) in [(1, Size { rows: 9, ..size }), (2, size)] {
+        assert_eq!(server.next().await, ClientMessage::Resize(size));
+        server
+            .send(&HostMessage::Resized {
+                offset,
+                index,
+                size,
+            })
+            .await;
+    }
+    wait_until(&terminal, "the primary screen at the host's size", |t| {
+        t.status().position.resizes == 3
+    })
+    .await;
+    assert!(!terminal.modes().alternate_screen);
+    assert_eq!(terminal.size(), size);
+    assert!(screen_has("primary")(&terminal));
+}
+
+/// Reconnecting must defer an outstanding resize for as long as the
+/// final alternate screen shows. A surviving descendant's cleanup lets
+/// the request through without another drag or attach.
+#[farhelm_testtrace::test]
+async fn an_outstanding_resize_waits_for_the_final_alternate_screen_to_close() {
+    let stand_in = StandIn::new();
+    let (terminal, mut server, _) = adopt(&stand_in, Adoption::Fresh, &info(0), options()).await;
+    let size = Size { cols: 40, rows: 10 };
+    terminal.resize(size).unwrap();
+    assert_eq!(server.next().await, ClientMessage::Resize(size));
+    let output = b"\x1b[?1049hfinal";
+    let offset = output.len() as u64;
+    let exit = ChildExit::Code(5);
+    server.output(0, output).await;
+    server.send(&HostMessage::Exited { offset, exit }).await;
+    wait_until(&terminal, "the exit", |t| t.exit_code() == Some(5)).await;
+    assert!(terminal.modes().alternate_screen);
+
+    // Lose the resize before the host acts on it. Reconnect puts the
+    // known request back on the runtime's queue before it takes input,
+    // so the input fences the send without racing the resize watch.
+    drop(server);
+    let reaped = Info {
+        child_exit: Some(exit),
+        delivered_end: offset,
+        ..info(offset)
+    };
+    let (mut server, from) = stand_in.accept(&reaped).await;
+    assert_eq!(from, Position { offset, resizes: 0 });
+    server.send(&HostMessage::Exited { offset, exit }).await;
+    let _fence = send(&terminal, b"fence").await;
+    assert_eq!(server.next().await, ClientMessage::Input(b"fence".to_vec()));
+    server.output(offset, b"\x1b[?1049l").await;
+    assert_eq!(server.next().await, ClientMessage::Resize(size));
+}
+
 /// The same width can occur twice during a drag. Only the second
 /// occurrence completes the return request, even when the two records
 /// have the same output offset. A gap can deliver both at once, and
