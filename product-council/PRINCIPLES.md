@@ -59,9 +59,13 @@ it until too late.
     experimental. Careless work and weak security boundaries aren't.
 15. **Don't recommend manual tests.** Only suggest a manual verification pass when a change is extraordinarily risky and
     has no automated test coverage; otherwise rely on automated tests or accept the untried case.
+16. **Don't schedule dedicated screen-reader work for now.** Screen-reader support is very low priority until Farhelm
+    has a non-trivial user base, at which point it will be improved in one focused pass. Don't recommend dedicated
+    follow-ups or plans for screen-reader-only speech or announcement issues; keep keyboard navigation and visible
+    focus/safety fixes separate.
 
 ## What we promise
 
-16. **Best effort is fine if we don't call it a guarantee.**
-17. **Describe the product plainly, without every exception.** General statements about how Farhelm works are not a
+17. **Best effort is fine if we don't call it a guarantee.**
+18. **Describe the product plainly, without every exception.** General statements about how Farhelm works are not a
     lawyer's contract.
