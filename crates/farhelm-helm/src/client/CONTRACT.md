@@ -487,10 +487,12 @@ against an immutable, private known-hosts snapshot under the helm's state direct
 credentials and ports, with an accepted limit: Farhelm passes the peer's address as `HostName`, and OpenSSH compares
 `Match host` with that address. A `Match host` block written for the host's name then doesn't apply, so sign-in can fail
 or use the wrong user name, port or key. `Host` and `Match originalhost` blocks compare the name as entered and still
-apply. In Tailscale's userspace networking mode, OpenSSH reaches the peer through `tailscale nc`. Every Tailscale child
-invocation (`status --json` and `nc`) unconditionally sets `TAILSCALE_BE_CLI=1`, regardless of whether the executable
-came from `PATH` or the macOS app-bundle fallback and independent of login-shell `PATH` discovery, so a unified macOS
-`Tailscale.app` binary runs in CLI mode without a wrapper or terminal variables.
+apply. Even in those blocks, `%h` expands to the Tailscale address, so a key or certificate path built from it can point
+at the wrong file. Use an explicit path or, where supported, `%n` for the name as entered. In Tailscale's userspace
+networking mode, OpenSSH reaches the peer through `tailscale nc`. Every Tailscale child invocation (`status --json` and
+`nc`) unconditionally sets `TAILSCALE_BE_CLI=1`, regardless of whether the executable came from `PATH` or the macOS
+app-bundle fallback and independent of login-shell `PATH` discovery, so a unified macOS `Tailscale.app` binary runs in
+CLI mode without a wrapper or terminal variables.
 
 Why that limit is accepted: such blocks are uncommon, and writing the block as `Host` or `Match originalhost` avoids it.
 

@@ -112,7 +112,7 @@ part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of the
 
 - R-6JZWR: The supervisor's connection to a host always takes the host over from any other client.
 - R-K6QFQ: Each host has exactly one owning connection inside the supervisor.
-- R-ESHTV: Connect outcomes: a missing socket is gone; refusals are gone only after 3 s of them; `Busy` is retried,
+- R-ESHTV: A missing socket or 3 s of refusals means gone only after the process check (R-HQRVS). `Busy` is retried,
   never gone; anything else unusable (unknown version, malformed, no answer in 5 s) is unavailable.
 - R-HQRVS: Connecting to a socket never judges it gone, nor (unless its process search fails) reports an unavailable
   host without a pid, while a live same-user process's command line ends with
@@ -302,10 +302,11 @@ review
 
 ### R-ESHTV: Outcome classes at connect
 
-A connection ends in one of three classes. A missing socket file is gone; a socket that refuses every connection is gone
-only after three seconds of refusals (on macOS a live host with a full backlog refuses too). `Busy` is retried and is
-never gone. Anything else that cannot be used (a protocol version the supervisor does not speak, a malformed answer, no
-answer within five seconds) is unavailable: the host may be running, so it is left alone.
+A connection ends in one of three classes. A missing socket file needs no retry. Refusals need three seconds of retries
+because on macOS a live host with a full backlog refuses too. In both cases, report the socket gone only if the process
+search finds no live host. A live host or a failed or timed-out search means unavailable (R-HQRVS). `Busy` is retried
+and is never gone. Anything else that cannot be used (a protocol version the supervisor does not speak, a malformed
+answer, no answer within five seconds) is unavailable: the host may be running, so it is left alone.
 
 enforced_by: test:client/tests.rs::a_missing_socket_is_gone_without_retries,
 test:client/tests.rs::a_refusing_socket_is_gone_only_after_the_refusal_window,

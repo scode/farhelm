@@ -476,7 +476,8 @@ review
 The ask bar shows the exact command, path or diff the agent asks about, untruncated, and the choice acts on the option
 the bar showed, never on a position the agent may since have reordered. Accepted gap: a detail the agent puts only in
 its private protocol fields (`rawInput` or `_meta`), and not in the title, paths or content, is not shown, and nothing
-on the bar says so (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-2G0T3).
+on the bar says so (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-2G0T3). If Farhelm never saw the action
+start, it ignores separate updates to that action, so a request it can still show includes only its own details.
 
 Keys and clicks apply only to the displayed request and option on the same connection. An ambiguous or stale choice does
 nothing. The 400 ms guard applies to both keys and clicks. Escape's stop refuses the request shown without it (R-ATSYP),
@@ -948,9 +949,9 @@ nothing.
 Once the columns can't get any narrower, pan all of them together, each table on its own. A deliberate horizontal
 gesture, Shift+wheel, a draggable scrollbar and the keyboard (R-W4PPP) all pan it, and marks show on which side more
 remains. Vertical input always scrolls the transcript as it does over prose, even over the scrollbar. What is left of a
-table's pan never pans another table and never scrolls the transcript. A pause, a moved pointer or a turn up or down
-ends the pan, and what comes after counts as a new gesture. A sideways gesture that began outside a wide table isn't
-told apart from a new one either.
+table's pan never pans another table and never scrolls the transcript. A pause, a moved pointer, a turn up or down or
+the start of a new gesture (where the system reports it) ends the pan, and what comes after counts as a new gesture. A
+sideways gesture that began outside a wide table isn't told apart from a new one either.
 
 A table has one header, which assistive technology and the selection both see once. Each value is read in reading order
 with its column's title, also while it is outside the view. While rows of the table are in view, its header is pinned to

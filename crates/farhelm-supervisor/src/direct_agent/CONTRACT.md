@@ -952,9 +952,11 @@ about it once a supervisor that keeps passed-through and replaced tool call IDs 
 not match those messages to the call, so no viewer shows its later updates, a permission request about it is cancelled,
 as one about any call whose action was not kept is (R-2G0T3), also after its turn ended, as R-2G0T3 says of a call that
 Farhelm ended (an end the agent reports does not reach it, so only a new start lifts that), and the call is reported
-cancelled when its turn ends. Every other call an older checkpoint left running keeps its ID and the agent's later
-messages about it. And a call that had already ended when a format 1 or 2 checkpoint was written is not remembered once
-it is adopted, so the agent's later messages about it, which before reached its drawer, show nowhere.
+cancelled when its turn ends. If a new call reuses that ID and finishes in the same turn, the older call still causes
+requests under that ID without another start to be cancelled until the turn ends. Every other call an older checkpoint
+left running keeps its ID and the agent's later messages about it. And a call that had already ended when a format 1 or
+2 checkpoint was written is not remembered once it is adopted, so the agent's later messages about it, which before
+reached its drawer, show nowhere.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unusable_saved_request_is_cancelled_before_the_first_snapshot,

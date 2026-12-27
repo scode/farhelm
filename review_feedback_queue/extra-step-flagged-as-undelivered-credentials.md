@@ -11,6 +11,13 @@ tokens that are fine, and the warning comes back at every connection.
 
 ## Details
 
+Also at `a6f7af1805adb5df244ea479345f180b81e0170c`,
+`crates/farhelm-helm/src/provisioning/credential_delivery.rs:227–235` reports that the new API credentials or GitHub
+token are in place when it cannot confirm removal of old temporary copies. Check a successful replacement followed by a
+cleanup failure. Host details, the attention list, the host indicator and Settings should report a credential warning
+without claiming delivery failed. Distinguish Git helper setup waiting for cleanup from setup that ran and failed. Keep
+actual delivery failures explicit.
+
 First-run setting: `apply` keeps a failed seed as `claude_onboarding`
 (`crates/farhelm-helm/src/provisioning/credential_delivery.rs:1757-1786`), and `DeliveryReport::message` (`:446-453`)
 publishes it as the host's credential warning even when nothing else is wrong. Example: a custom image where

@@ -1116,6 +1116,9 @@ retired: R-KCWCF
   input. A timeout discards the whole recording with an error, even mid-switch, so an unanswered permission prompt or
   forgotten retry cannot keep a sandbox billing indefinitely. The maintainer accepted that a stream that delivers its
   first buffer and then stalls without reporting an error can still keep the sandbox awake indefinitely.
+- 2026-12-26 (R-AM9XZ) The Mac recorder already checks for progress after the first buffer too. Five seconds without new
+  samples ends recording and releases the hold. The indefinite stall accepted on December 21 overlooked that check. The
+  correction describes `crates/farhelm-desktop/src/voice.rs` and `crates/gui/farhelm-gui/src/voice/controller.rs`.
 - 2026-12-24 (R-2P4J5, R-22S1P): the maintainer accepted a shorter limit inside the ten minutes decided on 2026-12-21
   for opening a microphone: one that delivers no first audio within five seconds after macOS starts the recording has
   failed; source: triage outcome `slow-microphone-refused-after-five-seconds.md`, plan `rules-hosts-and-app`.

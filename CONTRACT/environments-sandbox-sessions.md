@@ -524,8 +524,9 @@ end message.
 
 The desktop app stops the recording after ten minutes opening a microphone (including during a live switch) and keeps
 earlier audio. This releases the hold and restarts the full idle interval (R-2P4J5). Once the first buffer arrives, the
-recording limit counts audio samples. If the stream then stops delivering buffers without reporting an error, the
-sandbox can stay awake and billing indefinitely until the recording ends or the window disconnects (accepted).
+recording limit counts audio samples. If the microphone then delivers no more samples for five seconds, the Mac app
+stops recording, keeps the speech recorded so far and releases the hold. The full idle interval starts over. Pausing
+between words doesn't trip this check. A working microphone keeps delivering samples even in silence.
 
 When the helm goes away the two-minute silence limit still applies (R-G76VW). Tensorlake's disconnected fallback is 30
 minutes for session sandboxes (R-KGN2Y) and 24 hours on Usage Credits for standalone hosts (R-5NZCP, R-V9CHH), even with

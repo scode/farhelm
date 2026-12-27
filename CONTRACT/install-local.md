@@ -632,6 +632,10 @@ refuses and removes nothing. If it had stopped a supervisor, it says so and says
 
 Why that is accepted: the message says what happened, no session ends, and opening Farhelm recovers.
 
+On macOS, quit the installed app before uninstalling if you run it with `FARHELM_DESKTOP_FARHELM` and a data folder
+outside those two. The override takes no app version lock (R-NZQBG). If nothing else holds the version, uninstall can
+remove the open app. This limit is accepted because only a developer overriding both defaults needs to account for it.
+
 enforced_by: test:crates/farhelm/src/uninstall.rs::an_open_app_refuses_before_its_supervisor_is_stopped,
 test:crates/farhelm/src/uninstall.rs::a_plan_that_changed_after_confirmation_stops_nothing,
 test:crates/farhelm/src/uninstall.rs::a_dry_run_names_the_stop_and_stops_nothing,
