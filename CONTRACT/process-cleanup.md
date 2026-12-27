@@ -421,6 +421,11 @@ no usable systemd user manager does not excuse skipping a scope that such a laun
 does not silently pass. Scope-only cleanup is the maintainer's decision to trust containment and trade the always-run
 sweep for cost, with R-V41AF's exceptions; for a launch or tab without a scope, the sweep is the whole mechanism.
 
+On Linux, when a responsive user manager confirms a scope stayed loaded after SIGKILL and the fallback sweep finds only
+processes of other users (such as sudo) with no manager or process-inspection error, Delete closes the session's hosts
+first and then re-verifies that both those processes and every blocked scope are gone before deciding; a manager or
+process-inspection failure still refuses before closing hosts.
+
 Accepted gap: when neither the session's launch nor any tab Delete still finds has a recorded scope, and a check made
 for this Delete finds definitely no user manager, Delete goes ahead with the sweep alone. A scope left by an earlier
 launch of the session, or by a tab whose host no longer says it had one, is then not looked for. Only a session an
@@ -433,6 +438,11 @@ confirmed while that program and what it started still run.
 Why: the scope can hold processes the sweep cannot see.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/sweep.rs::an_unreadable_root_process_is_unconfirmed_not_gone,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_rechecks_a_loaded_scope_after_ending_the_host,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_reports_the_surviving_process_and_container,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_requires_the_blocked_scope_to_retire,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_preserves_the_host_on_a_manager_or_inspection_fault,
+test:crates/farhelm-supervisor/src/service/sweep.rs::a_loaded_scope_preserves_the_foreign_survivor,
 test:crates/farhelm-supervisor/src/service/teardown.rs::stop_refuses_when_a_recorded_scope_cannot_be_checked,
 test:crates/farhelm-supervisor/src/service/sweep.rs::a_recorded_tab_scope_the_manager_cannot_check_fails_the_reap,
 test:crates/farhelm-supervisor/src/service/teardown.rs::delete_finds_a_forgotten_tab_scope_of_an_unscoped_session,

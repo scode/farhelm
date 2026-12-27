@@ -297,6 +297,11 @@ pub enum ScopeOp {
 #[cfg(test)]
 pub type ScopeOpSink = std::sync::Arc<dyn Fn(&ScopeOp) + Send + Sync>;
 
+/// Some fake units retire when a test's host ends. Counting queries
+/// can't express that ordering or a manager dying after that point.
+#[cfg(test)]
+type ScopeAnswer = Box<dyn Fn(&str) -> anyhow::Result<bool> + Send + Sync>;
+
 /// How a [`ScopeManager`] talks to the world.
 ///
 /// The test double is many times the size of the two production variants
@@ -339,6 +344,7 @@ enum Mode {
         /// or not it reported success.
         signalled: std::sync::Mutex<std::collections::HashSet<(String, String)>>,
         exists_calls: std::sync::Mutex<std::collections::HashMap<String, usize>>,
+        answer: Option<ScopeAnswer>,
         matching_units: Vec<String>,
         sink: ScopeOpSink,
         /// A test-owned conmon in the fake unit. The real Podman
@@ -815,6 +821,16 @@ impl ScopeManager {
         manager
     }
 
+    /// Tie the fake manager's answer for each unit to a test event.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn with_scope_answer(mut self, check: ScopeAnswer) -> Self {
+        let Mode::Fake { answer, .. } = &mut self.mode else {
+            panic!("only a fake manager can override scope answers");
+        };
+        *answer = Some(check);
+        self
+    }
+
     /// For a test of one fake scope, report a stand-in monitor on every
     /// query. Always pair it with the test's choice of Podman program.
     #[cfg(all(test, target_os = "linux"))]
@@ -880,6 +896,7 @@ impl ScopeManager {
                 vanishes_after_signal: None,
                 signalled: std::sync::Mutex::new(std::collections::HashSet::new()),
                 exists_calls: std::sync::Mutex::new(std::collections::HashMap::new()),
+                answer: None,
                 matching_units,
                 sink,
                 #[cfg(target_os = "linux")]
@@ -1193,12 +1210,19 @@ impl ScopeManager {
                 vanishes_after_signal,
                 signalled,
                 exists_calls,
+                answer,
                 questions_fail,
                 sink,
                 ..
             } => {
                 sink(&ScopeOp::Exists(unit.to_string()));
                 fake_answer(questions_fail)?;
+                if let Some(check) = answer {
+                    // A real manager can't answer on the first poll. An
+                    // immediate reply would hide queries started too late.
+                    tokio::task::yield_now().await;
+                    return check(unit);
+                }
                 let mut calls = exists_calls
                     .lock()
                     .expect("fake scope existence log poisoned");

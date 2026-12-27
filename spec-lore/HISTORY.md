@@ -1702,6 +1702,9 @@ retired: R-CVE73
   in a failed Delete's error and in the kept session's notifications, except that environment destruction skips the
   notification. This replaces the 2026-12-24 triage decision on `failed-delete-drops-podman-warning.md` to leave those
   warnings lost.
+- 2026-12-26 (R-TMNM3) In planning `restart-and-teardown-follow-ups`, the maintainer authorized closing the session's
+  hosts when the Linux manager confirms every failing scope is loaded and the sweep finds only other users' processes.
+  Delete must still confirm both the processes and the scopes gone after the hosts end.
 - 2026-09-28 (R-A2RY0, R-TMNM3, R-M2CHK, R-WJ1HG): confirmed that an operation whose cleanup Farhelm cannot confirm
   fails visibly instead of reporting success, judged under every mechanism used, with processes Farhelm cannot identify
   not failing it and a Podman stop it cannot confirm falling back to process cleanup; source: P0228.1, P0228.2, P0228.3,
