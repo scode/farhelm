@@ -3,10 +3,9 @@
 //!
 //! Both commands read the same injected environment, dial the same socket,
 //! authenticate with the same session credential, send exactly one request,
-//! and read exactly one reply. They differ in who answers (a spawn is
-//! answered by the supervisor itself, an agent request by the helm through
-//! the supervisor's relay) and in what they do with the answer, and nothing
-//! else. That shared round trip lives in [`one_shot_request`], so the rules
+//! and read exactly one reply. The supervisor relays both to the helm.
+//! A spawn asks it to create a session on the caller's host.
+//! That shared round trip lives in [`one_shot_request`], so the rules
 //! for everything that can go wrong once a request is on the socket — the
 //! outcome-unknown warning for a lost reply to a mutation ([`lost_reply`])
 //! and the escaping of peer-written error prose — cannot drift apart
@@ -41,9 +40,9 @@ use std::path::{Path, PathBuf};
 /// socket to present them to.
 ///
 /// Held raw (`OsString`, each possibly absent) because the two consumers
-/// judge them differently. [`SessionEnv::dial`] is strict: a command that is
-/// about to act on a supervisor refuses, naming the variable, when anything
-/// is missing or unreadable. The hook's readings ([`SessionEnv::hook_log`],
+/// judge them differently. [`SessionEnv::dial`] requires all three values.
+/// It distinguishes an ordinary terminal from an incomplete session
+/// environment. The hook's readings ([`SessionEnv::hook_log`],
 /// [`SessionEnv::hook_credential`]) are lenient and partial: a hook must
 /// never fail the agent it runs under, and it still wants to log whatever
 /// it can when only some of the values are present.
@@ -84,13 +83,16 @@ impl SessionEnv {
     ///
     /// A session id with no token is the recognizable upgrade edge: a
     /// session started before spawn support carries no credential and must
-    /// be restarted. Every other missing value names the exact variable; no
-    /// default supervisor is ever dialed.
+    /// be restarted. Outside a session there's no configuration to repair.
+    /// Name missing variables only for a partially populated environment.
     ///
     /// `command` is the user-facing name of the command being run —
     /// `farhelm spawn` or `farhelm agent` — because an error that named the
     /// wrong one sends a user to diagnose a feature they did not invoke.
     pub(crate) fn dial(&self, command: &str) -> anyhow::Result<SessionDial> {
+        if self.session_id.is_none() && self.token.is_none() && self.socket.is_none() {
+            anyhow::bail!("{command} works only inside a session started by Farhelm.");
+        }
         if self.session_id.is_some() && self.token.is_none() {
             anyhow::bail!(
                 "this session predates spawn support (it carries no injected session credential) \
@@ -492,16 +494,9 @@ pub(crate) fn print_notice(line: impl std::fmt::Display) {
 /// Ask the helm one question, or tell it to act, from inside a session, and
 /// return the asking session's own id alongside the answer.
 ///
-/// Mechanically `spawn_session`'s twin — same injected environment
-/// (validated by the same [`SessionEnv::dial`], so the two commands can
-/// never disagree about what a Farhelm session guarantees), same
-/// [`one_shot_request`] round trip — and semantically its
-/// opposite. A spawn is answered by the supervisor on the other end of the
-/// socket. This is answered by the HELM, which is not on the other end of
-/// anything this process can reach: the session's host has no route,
-/// address, or credential back to the machine the user is sitting at, so
-/// the supervisor forwards the question up the connection the helm itself
-/// opened and relays the answer back. See `farhelm-supervisor`'s
+/// Neither command needs a route to the helm or a credential for it.
+/// The supervisor forwards the request over the connection the helm opened
+/// and relays the answer back. See `farhelm-supervisor`'s
 /// `service::agent_relay`.
 ///
 /// The asking session's id travels back out because it is the one thing a
@@ -929,7 +924,8 @@ mod tests {
     }
 
     /// Spec: `dial` refuses an incomplete environment with an error naming
-    /// what is wrong, and a token-less session is told to restart.
+    /// what is wrong, and a token-less session is told to restart. An
+    /// ordinary terminal should get session guidance instead of a variable to set.
     ///
     /// `tests/spawn_cli.rs` pins these through the built binary for
     /// `farhelm spawn`; this pins the shared validation directly, so the
@@ -937,6 +933,9 @@ mod tests {
     #[farhelm_testtrace::test]
     fn dial_refuses_incomplete_environments_by_name() {
         let error = |env: SessionEnv| env.dial("farhelm spawn").unwrap_err().to_string();
+        let outside = error(SessionEnv::default());
+        assert!(outside.contains("farhelm spawn works only inside a session started by Farhelm"));
+        assert!(!outside.contains(SUPERVISOR_SOCK_ENV_VAR));
         assert!(
             error(SessionEnv {
                 token: None,

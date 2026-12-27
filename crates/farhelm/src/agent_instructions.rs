@@ -269,9 +269,11 @@ fn render(agent: &Command) -> String {
          shortcut-only edit must pass the template save checks. The templates listing\n\
          shows each template's name kind, quick-launch mark and number key.\n\
          Clone requires an exact source session id and, for an ordinary source, a destination host; cwd, title, and the\n\
-         source's launch inherit. Spawn creates on this host only, from --inherit-agent (this\n\
-         session's own launch) or from the same launch flags as create, never both; a template\n\
-         that sets a host, sandbox, container or managed checkout is refused there.\n\
+         source's launch inherit. To start a session on this host, use farhelm spawn.\n\
+         To reuse this session's launch, run farhelm spawn --inherit-agent --cwd DIR.\n\
+         Otherwise give farhelm spawn the same launch flags as create. Never combine them\n\
+         with --inherit-agent. Spawn refuses templates that set a host, sandbox, container\n\
+         or managed checkout.\n\
          Clone takes no repository option and copies the source's existing directory.\n\
          Clone and --inherit-agent refuse\n\
          sessions from before launch kinds and those that selected or declared a retired\n\

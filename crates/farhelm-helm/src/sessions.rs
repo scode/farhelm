@@ -784,7 +784,7 @@ pub(crate) async fn resolve_session_ref(
 fn no_such_session() -> anyhow::Error {
     anyhow::Error::new(SupervisorError::helm(
         ErrorKind::NotFound,
-        "no such session on this host entry".to_string(),
+        "Session not found. The session or its host may have been removed.".to_string(),
     ))
 }
 

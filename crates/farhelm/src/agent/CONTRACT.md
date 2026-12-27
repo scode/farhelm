@@ -1,9 +1,9 @@
 +++
 summary = "The CLI agents are taught: farhelm spawn and farhelm agent verbs, listings, instructions, the relay client."
-depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor"]
+depends = ["crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-supervisor","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture","crates/farhelm/src/hook"]
 wire_depends = ["crates/farhelm-helm/src/agent_requests","crates/farhelm-supervisor/src/service"]
 implements = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","open-url-and-tunnels","agent-integration","session-identity","sessions-restart","templates-quick-launch","harness-cursor","harness-custom","harness-grok","session-creation","session-view","launch-agent-options","harness-codex","harness-antigravity"]
-implements_rules = ["R-X7A0R","R-06X43","R-V8RAK","R-GGHZ4"]
+implements_rules = ["R-X7A0R","R-06X43","R-V8RAK","R-GGHZ4","R-A9P49","R-RXWXY"]
 
 [[owns]]
 path = "crates/farhelm/src/agent_client.rs"

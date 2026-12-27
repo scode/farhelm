@@ -413,7 +413,10 @@ fn transfers_reach_the_helms_routes_with_the_device_credential() {
     block_on(async {
         assert_eq!(
             within_step(transfers.stat(&session, "a.txt")).await,
-            Err(refused(404, "no such session on this host entry"))
+            Err(refused(
+                404,
+                "Session not found. The session or its host may have been removed."
+            ))
         );
         assert_eq!(
             within_step(transfers.download(&session, "a.txt", false).0).await,
@@ -421,13 +424,16 @@ fn transfers_reach_the_helms_routes_with_the_device_credential() {
         );
         assert_eq!(
             within_step(transfers.download_bytes(&session, "a.txt", 1024)).await,
-            Err(refused(404, "no such session on this host entry"))
+            Err(refused(
+                404,
+                "Session not found. The session or its host may have been removed."
+            ))
         );
         assert_eq!(
             within_step(transfers.upload(&session, file.clone(), "a.txt")).await,
             Err(TransferError::UnpublishedUpload {
                 status: 404,
-                message: "no such session on this host entry".into(),
+                message: "Session not found. The session or its host may have been removed.".into(),
             })
         );
         std::fs::File::create(&file)
@@ -446,7 +452,8 @@ fn transfers_reach_the_helms_routes_with_the_device_credential() {
                 error,
                 TransferError::UnpublishedUpload {
                     status: 404,
-                    message: "no such session on this host entry".into(),
+                    message: "Session not found. The session or its host may have been removed."
+                        .into(),
                 }
             );
         }

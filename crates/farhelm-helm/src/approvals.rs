@@ -1664,7 +1664,7 @@ pub(crate) mod tests {
             (
                 origin,
                 axum::http::StatusCode::NOT_FOUND,
-                "no such session on this host entry",
+                "Session not found. The session or its host may have been removed.",
             ),
             (
                 live_origin(&harness, local),
