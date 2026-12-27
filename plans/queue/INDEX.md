@@ -20,6 +20,6 @@ Priority: direct-agent-codex expedited f4003b553ab7a32e
 - [complete] `uncertain-launch-and-restart-notices.md` — Warn when Restart may have succeeded or an unconfirmed environment launch also fails cleanup. (after `late-action-bell-notifications.md`)
 - [in-flight 6e0105] `chat-cancel-file-checks.md` — Cancel pending file checks when leaving chat without interrupting downloads or copies.
 - [in-flight 626808] `switcher-highlight-stability.md` — Keep Enter from switching targets after a session disappears or an exact template match arrives.
-- [pending] `trash-delete-confirmation-wording.md` — Explain which folders Checkout Trash can delete in both Delete all confirmations.
+- [in-flight f9fadc] `trash-delete-confirmation-wording.md` — Explain which folders Checkout Trash can delete in both Delete all confirmations.
 - [pending] `container-delete-wait-wording.md` — Document the 15-minute container creation wait and say when to try Delete again.
 - [pending] `spec-for-enforced-by-lookup.md` — Show rules enforced by tests in changed files in spec-for.
