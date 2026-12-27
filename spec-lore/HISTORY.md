@@ -39,6 +39,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   the host. The maintainer chose a separate note that survives switching chats, including for a setting still waiting
   during a turn. The app never retries an interrupted action. From plan `chat-reconnect-and-reload-warnings`.
 
+- 2026-12-26 (R-CR7XB, R-0CP42, R-453WA, R-X3S14) The maintainer decided that on macOS and Linux, even with Skip session
+  confirmations on, the close-tab shortcut asks once as the very next input after a shown shell tab disappears on its
+  own and reveals another shell tab. A close through Farhelm's shortcut or close button does not trigger that question.
+  Clicks on the close button stay unasked. The Mac's question before Delete stands. See plan
+  `shell-tab-numbers-guard-and-wording`, entry A.
+
 - 2026-12-26 (R-W9PAV, R-PHXYW, R-S4T8H, R-06A3M) The maintainer asked that failed Close and Stop messages name the tab
   as the user sees it, say who retries when known, and suggest waiting, a newer Farhelm, Delete or Restart only where
   that works. The main tab's help describes the recovery card while it stands there. This replaces the Close advice in

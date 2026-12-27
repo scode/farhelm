@@ -74,6 +74,12 @@ paths = ["crates/farhelm-proto/src/lib.rs","crates/farhelm-helm/src/store.rs"]
 open = ["crates/farhelm-helm/src/session_list/INTERNALS.md"]
 
 [[trigger]]
+name = "recovery-card-retention"
+question = "Does the pane keep the tab set long enough to guard the next close shortcut?"
+paths = ["crates/gui/farhelm-gui/src/terminal/set.rs"]
+open = ["crates/gui/farhelm-gui/src/session_pane/INTERNALS.md"]
+
+[[trigger]]
 name = "supervisor-wire"
 question = "Does this change what an older or newer helm or supervisor sends or accepts (messages, framing, the hello, the grid stream, the direct-agent stream, stored launches)?"
 paths = ["crates/farhelm-proto/grid-fixtures/**","crates/farhelm-proto/src/grid.rs","crates/farhelm-proto/src/grid/**","crates/farhelm-proto/src/grid_tests.rs","crates/farhelm-proto/src/direct_agent.rs","crates/farhelm-proto/src/direct_agent/**","crates/farhelm-proto/src/lib.rs","crates/farhelm-proto/src/io.rs","crates/farhelm-proto/src/version.rs","crates/farhelm-proto/src/tcp_relay.rs","crates/farhelm-proto/src/session_ref.rs","crates/farhelm-proto/src/github_checkout.rs","crates/farhelm-proto/src/time.rs","crates/farhelm-proto/src/environment.rs","crates/farhelm-proto/src/recipes.rs","crates/farhelm-proto/src/launch.rs","crates/farhelm-proto/src/launcher.rs","crates/farhelm-proto/src/session_launch.rs","crates/farhelm-proto/src/command_shell.rs","crates/farhelm-proto/src/conversation.rs","crates/farhelm-proto/src/yolo.rs","crates/farhelm-proto/src/custom_agents.rs","crates/farhelm-proto/src/tensorlake/**","crates/farhelm-supervisor/src/direct_agent/runtime.rs","crates/farhelm-supervisor/src/service/direct_stream.rs"]

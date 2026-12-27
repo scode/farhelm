@@ -98,7 +98,9 @@ terminal-core part; process cleanup in general is the process-cleanup part.
 - R-C1C20: `Cmd+T` (macOS) / `Ctrl+Shift+T` (Linux) opens a new shell tab as New terminal does, from anywhere in the
   main window; New terminal's tooltip names the chord.
 - R-453WA: `Cmd+W` (macOS) / `Ctrl+Shift+W` (Linux) closes the shown shell tab as its close button does, asking under
-  that button (scrolled into view if needed) unless session confirmations are skipped.
+  that button (scrolled into view if needed) unless session confirmations are skipped. Even then it asks once if it is
+  the very next input after a shown shell tab disappeared on its own and revealed this one (R-CR7XB). A shortcut ignored
+  before the new tab appears preserves the question.
 - R-XEHXG: Beyond R-X3S14, with the main terminal shown `Ctrl+Shift+W` does nothing, and with a shell tab's close in
   flight `Cmd+W` does nothing.
 - R-M0DN7: The new-tab and close chords act once per press, never reach a terminal program, and do nothing in listed
@@ -527,9 +529,29 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_names_its_sh
 The tab's close button is scrolled into view if needed before the question opens under it. The question, or a skipped
 one, authorizes closing only the tab on screen (R-MSEN9, R-M0DN7).
 
+A shell tab disappears on its own when it goes other than by a close from this window's shortcut or close button. Its
+shell can exit, Stop can end it or another window can close it. The very next close shortcut might have been meant for
+the tab that went. Any other key press or click ends this guard. A press ignored because the revealed tab was not on
+screen yet (R-M0DN7) does not.
+
+Closing through this window's shortcut or close button does not cause the question, even if Farhelm refused the close or
+timed out a few seconds before the tab went. If the tab goes later, the question is asked (accepted). Clicking the
+revealed tab's close button follows the switch.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_chord_asks_under_the_shown_tabs_close_and_enter_closes_it,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_chord_closes_at_once_with_questions_skipped,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::after_a_shell_exits_the_close_chord_asks_once_about_the_revealed_tab,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::ignored_close_chords_keep_the_question_for_the_revealed_tab,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::closing_tabs_in_a_row_stays_unasked_when_the_push_wins,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_recently_refused_or_timed_out_close_still_counts_as_ours,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refused_close_still_counts_after_parking,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refused_close_still_counts_after_remount,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_key_ends_the_question_for_the_revealed_tab,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_click_ends_the_question_for_the_revealed_tab,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_new_terminal_reply_ends_the_question_for_the_revealed_tab,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_close_refused_long_ago_does_not_suppress_the_exit_question,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_revealed_tabs_close_button_still_follows_the_switch,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_chord_scrolls_an_off_screen_tab_into_view_before_asking,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_delete_shortcut_closes_the_shown_tab_on_a_mac_and_deletes_elsewhere,
 review

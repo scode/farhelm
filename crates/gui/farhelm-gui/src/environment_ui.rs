@@ -2259,7 +2259,10 @@ pub(crate) fn skip_session_confirmations_help() -> &'static str {
              session with open terminal tabs or a session whose status Farhelm has permanently lost still asks to \
              confirm. So does deleting any sandbox or container session, or replacing a \
              session with an unsent draft. \
-             On a Mac, pressing ⌘W right after a terminal tab closes also asks. \
+             On a Mac, ⌘W still asks before deleting the session right after a tab closes. \
+             When a shell exits on its own and reveals another shell tab, Farhelm asks once before closing it \
+             if your next input is ⌘W on a Mac or Ctrl+Shift+W on Linux. You can still close several tabs in a row \
+             with the shortcut or close button without being asked. \
              Stop and suspend skips only the warning about open tabs. Farhelm still asks before suspending if work \
              may be active or sessions will be skipped. Other prompts (YOLO mode, hosts, trash, and config imports) \
              aren't affected."

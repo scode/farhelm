@@ -5825,14 +5825,24 @@ fn two_refusals_in_the_same_words_are_dismissed_one_by_one(cx: &mut TestAppConte
 /// notice is then the only account of a cleanup nobody confirmed, so it must be there while the window is disconnected
 /// and after it is back, until the user dismisses it (R-53H0K). Specified: t1 is refused and the connection breaks; one
 /// notice tells of it, and the next connection, whose list no longer has t1, still draws its banner and adds no other.
+/// Only the notice survives. Retiring the old operations must forget the close even before its grace period ends.
 #[gpui::test]
 fn a_refused_closes_notice_outlives_a_reset(cx: &mut TestAppContext) {
     let mut window = open(cx, skipping(&["t1"]));
     tab_requests(&mut window.helm);
     let close = press_close(&mut window, "t1");
     refuse_close(&mut window, close, 500, "then the break");
+    let key = super::OpKey::tab("a", "t1");
+    let old = window.cx.update(|_, cx| {
+        let ops = crate::session::current_operations(cx).unwrap();
+        assert!(ops.read(cx).recently_closed_tab(&key, cx));
+        ops
+    });
     window.helm.break_channel();
     settle(window.cx);
+    window
+        .cx
+        .update(|_, cx| assert!(!old.read(cx).recently_closed_tab(&key, cx)));
     let refused = |window: &mut Window<'_>| {
         window
             .cx
@@ -6923,7 +6933,8 @@ impl Window<'_> {
 /// recorded it as process loss. Specified: with the switch on, t1 and t2 listed and t2 shown on screen, a push that
 /// drops t2 makes t1 the chosen tab, drawn but not on screen (the premise); then Close terminal tab and the Mac's Cmd+W
 /// each send nothing and draw no question; showing that frame replays neither press; a fresh Close terminal tab then
-/// sends one `DELETE /api/sessions/a/tabs/t1`.
+/// asks about t1 (R-453WA). Clicking its × leaves the question focused despite Skip (R-Z8SP5).
+/// Only confirming sends one `DELETE /api/sessions/a/tabs/t1`.
 #[gpui::test]
 fn the_close_chord_refuses_a_tab_shown_on_its_own_until_it_is_on_screen(cx: &mut TestAppContext) {
     let mut window = open(cx, skipping(&["t1", "t2"]));
@@ -6967,7 +6978,16 @@ fn the_close_chord_refuses_a_tab_shown_on_its_own_until_it_is_on_screen(cx: &mut
     );
     window.cx.dispatch_action(crate::actions::CloseTerminalTab);
     settle(window.cx);
-    assert_eq!(deleted(&mut window.helm), ["t1"], "the press once t1 shows");
+    assert_asks_to_close_first_tab(&mut window);
+    assert_eq!(window.close_shown("t1"), Some(true));
+    click(window.cx, "session-terminal-close-t1");
+    assert_asks_to_close_first_tab(&mut window);
+    assert_eq!(
+        test_support::focused_id(window.cx).as_deref(),
+        Some("prompt-confirm")
+    );
+    keys(window.cx, "enter");
+    assert_eq!(deleted(&mut window.helm), ["t1"], "only after confirmation");
 }
 
 /// R-M0DN7, R-2TZ5M: a press aimed at a shell tab that is gone when the press is handled does nothing. On a Mac that
@@ -7318,19 +7338,284 @@ fn after_the_shown_tab_exits_the_headers_delete_still_follows_the_switch(cx: &mu
     assert_deleted_unasked(&mut window);
 }
 
-/// R-X3S14, R-453WA: closing several tabs in a row must stay one press each. When another tab takes the place of the
-/// one that went, Cmd+W still closes a tab, so nothing has changed under the user's hand. Specified: with the switch
-/// on, t1 and t2 listed and t2 shown, a push that drops t2 shows t1; Cmd+W closes t1 with no question and leaves the
-/// session alone.
+/// Drop t2 and establish that the next shortcut can close t1 without a question unless
+/// it still counts as a press meant for t2 (R-453WA).
+fn reveal_first_tab(window: &mut Window) {
+    assert_eq!(window.chosen().as_deref(), Some("t2"));
+    window.push_tabs(&["t1"]);
+    first_tab_on_screen(window);
+}
+
+/// A drawn frame alone would leave the shortcut inert, masking which question it would ask.
+fn first_tab_on_screen(window: &mut Window) {
+    test_support::show_next_frame(window.cx);
+    assert_eq!(
+        window.strip_on_screen(),
+        Some(Some(("t1".to_owned(), true)))
+    );
+    assert_eq!(window.shown_tab_skips(), Some(true));
+}
+
+/// Only the tab question is appropriate here, even on a Mac where Cmd+W doubles as Delete.
+fn assert_asks_to_close_first_tab(window: &mut Window) {
+    assert_eq!(
+        window.questions(),
+        (Some("Close Terminal 1?".to_owned()), 1)
+    );
+    assert_eq!(deletes_sent(window), [""; 0], "nothing sent unasked");
+}
+
+/// Check both the absence of a prompt and the target. An ignored shortcut would also ask nothing.
+fn assert_closed_first_tab(window: &mut Window) {
+    assert_eq!(window.questions(), (None, 0));
+    assert_eq!(deletes_sent(window), ["/api/sessions/a/tabs/t1"]);
+}
+
+/// A press just after exit was likely meant for the shell that went. On Linux the shortcut
+/// asks about its replacement once, then respects the switch after Cancel (R-453WA).
+#[gpui::test]
+fn after_a_shell_exits_the_close_chord_asks_once_about_the_revealed_tab(cx: &mut TestAppContext) {
+    let mut window = skipping_with_shown(cx, &["t1", "t2"], T2_TAB);
+    if crate::actions::THIS_PLATFORM == farhelm_input_mapping::Platform::Mac {
+        window
+            .cx
+            .update(|_, cx| cx.bind_keys([crate::actions::close_terminal_tab_binding()]));
+    }
+    reveal_first_tab(&mut window);
+    keys(window.cx, crate::actions::CLOSE_TERMINAL_TAB_LINUX);
+    assert_asks_to_close_first_tab(&mut window);
+    keys(window.cx, "escape");
+    assert_eq!(window.questions(), (None, 0));
+    keys(window.cx, crate::actions::CLOSE_TERMINAL_TAB_LINUX);
+    assert_closed_first_tab(&mut window);
+}
+
+/// On a Mac the session's Delete checks the same key first. It must leave the tab
+/// question intact, even when the first two presses beat the redraw (R-M0DN7, R-453WA).
+#[gpui::test]
+fn ignored_close_chords_keep_the_question_for_the_revealed_tab(cx: &mut TestAppContext) {
+    let mut window = skipping_with_shown(cx, &["t1", "t2"], T2_TAB);
+    window.push_tabs(&["t1"]);
+    for _ in 0..2 {
+        assert_eq!(
+            window.strip_on_screen(),
+            None,
+            "t1 has not reached the screen"
+        );
+        type_mac_cmd_w(&mut window);
+        assert_eq!(window.questions(), (None, 0));
+        assert_eq!(deletes_sent(&mut window), [""; 0]);
+    }
+    first_tab_on_screen(&mut window);
+    type_mac_cmd_w(&mut window);
+    assert_asks_to_close_first_tab(&mut window);
+    keys(window.cx, "escape");
+    first_tab_on_screen(&mut window);
+    type_mac_cmd_w(&mut window);
+    assert_closed_first_tab(&mut window);
+}
+
+/// R-X3S14, R-453WA: the user can close several tabs in a row. When the reply to Cmd+W
+/// arrives first, it chooses t1 and the push must leave the next Cmd+W unasked.
 #[gpui::test]
 fn when_another_tab_takes_over_cmd_w_closes_it_unasked(cx: &mut TestAppContext) {
     let mut window = skipping_with_shown(cx, &["t1", "t2"], T2_TAB);
-    window.push_tabs(&["t1"]);
-    test_support::show_next_frame(window.cx);
-    assert_eq!(window.chosen().as_deref(), Some("t1"), "the premise");
     type_mac_cmd_w(&mut window);
-    assert_eq!(window.questions(), (None, 0), "nothing asked");
-    assert_eq!(deletes_sent(&mut window), ["/api/sessions/a/tabs/t1"]);
+    let sent = tab_requests(&mut window.helm);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].2, "/api/sessions/a/tabs/t2");
+    window.helm.reply(sent[0].0, 200, None);
+    settle(window.cx);
+    assert_eq!(window.chosen().as_deref(), Some("t1"), "the reply chose t1");
+    window.push_tabs(&["t1"]);
+    first_tab_on_screen(&mut window);
+    type_mac_cmd_w(&mut window);
+    assert_closed_first_tab(&mut window);
+}
+
+/// A push can drop t2 before its × gets a reply. The pending close still tells us
+/// that the user closed it here, so the next shortcut closes t1 at once.
+#[gpui::test]
+fn closing_tabs_in_a_row_stays_unasked_when_the_push_wins(cx: &mut TestAppContext) {
+    let mut window = skipping_with_shown(cx, &["t1", "t2"], T2_TAB);
+    press_close(&mut window, "t2");
+    reveal_first_tab(&mut window);
+    keys(window.cx, close_chord());
+    assert_closed_first_tab(&mut window);
+}
+
+/// A refusal may mean only that cleanup failed after the shell ended. Posting its
+/// notice must not make a push a moment later look like an unrelated exit.
+#[gpui::test]
+fn a_recently_refused_or_timed_out_close_still_counts_as_ours(cx: &mut TestAppContext) {
+    let mut window = open(cx, with_empty_bell(&["t1", "t2", "t3"]));
+    click(window.cx, T3_TAB);
+    assert_eq!(window.chosen().as_deref(), Some("t3"));
+    tab_requests(&mut window.helm);
+    let request = press_close(&mut window, "t3");
+    refuse_close(&mut window, request, 500, "cleanup failed");
+    window.push_tabs(&["t1", "t2"]);
+    assert_eq!(
+        notice_texts(&mut window),
+        ["Problem closing Terminal 3 in a: cleanup failed"]
+    );
+    keys(window.cx, close_chord());
+    let sent = tab_requests(&mut window.helm);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].2, "/api/sessions/a/tabs/t2");
+
+    // A timeout has the same effect on the next shortcut, but only the bell owns its result.
+    still_waiting(&mut window, sent[0].0);
+    assert!(test_support::label(window.cx, "session-terminal-close-refusal-t2").is_some());
+    reveal_first_tab(&mut window);
+    assert_eq!(
+        notice_texts(&mut window),
+        ["Problem closing Terminal 3 in a: cleanup failed"]
+    );
+    keys(window.cx, close_chord());
+    assert_closed_first_tab(&mut window);
+}
+
+/// Parking posts a refusal immediately, whether it came before or after
+/// the switch. On return a late push still belongs to that close, so it
+/// must neither repeat the notice nor interrupt consecutive closes.
+#[gpui::test]
+fn a_refused_close_still_counts_after_parking(cx: &mut TestAppContext) {
+    for parked in [false, true] {
+        let mut app = cx.new_app();
+        let (mut window, agents, _view) = sent_while_starting_beside(&mut app, &["t1", "t2"]);
+        window.cx.update(|_, cx| push_skips_undrawn(true, cx));
+        settle(window.cx);
+        click(window.cx, T2_TAB);
+        test_support::show_next_frame(window.cx);
+        assert_eq!(window.shown_tab_skips(), Some(true));
+        tab_requests(&mut window.helm);
+        let request = press_close(&mut window, "t2");
+        if !parked {
+            refuse_close(&mut window, request, 500, "cleanup failed");
+        }
+        click(window.cx, "session-row-b");
+        settle(window.cx);
+        assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Attached);
+        if parked {
+            refuse_close(&mut window, request, 500, "cleanup failed");
+        }
+        let expected = ["Problem closing Terminal 2 in a: cleanup failed"];
+        assert_eq!(notice_texts(&mut window), expected);
+        click(window.cx, "session-row-a");
+        settle(window.cx);
+        assert_eq!(window.chosen().as_deref(), Some("t2"));
+        test_support::show_next_frame(window.cx);
+        window.push_row(direct_row("a", &["t1"]));
+        first_tab_on_screen(&mut window);
+        assert_eq!(notice_texts(&mut window), expected);
+        keys(window.cx, close_chord());
+        assert_closed_first_tab(&mut window);
+        drop(window);
+        app.quit();
+    }
+}
+
+/// An ordinary terminal drops its pane on switch. The replacement pane
+/// still has to recognize our own close, even if nobody was showing the
+/// session when the refusal arrived.
+#[gpui::test]
+fn a_refused_close_still_counts_after_remount(cx: &mut TestAppContext) {
+    for away in [false, true] {
+        let mut app = cx.new_app();
+        let mut window = skipping_with_shown(&mut app, &["t1", "t2"], T2_TAB);
+        let old = window.set().downgrade();
+        let request = press_close(&mut window, "t2");
+        if !away {
+            refuse_close(&mut window, request, 500, "cleanup failed");
+        }
+        click(window.cx, "session-row-b");
+        settle(window.cx);
+        assert!(old.upgrade().is_none());
+        if away {
+            refuse_close(&mut window, request, 500, "cleanup failed");
+        }
+        let first = window.opened.borrow().len();
+        click(window.cx, "session-row-a");
+        settle(window.cx);
+        let restored = window.reopened_stream(first, Some("t2"));
+        window.go_live(restored, "shell");
+        test_support::show_next_frame(window.cx);
+        reveal_first_tab(&mut window);
+        keys(window.cx, close_chord());
+        assert_closed_first_tab(&mut window);
+        drop(window);
+        app.quit();
+    }
+}
+
+/// A shell may run on after a failed close. If it exits much later, the earlier
+/// attempt no longer explains its disappearance and the next shortcut must ask.
+#[gpui::test]
+fn a_close_refused_long_ago_does_not_suppress_the_exit_question(cx: &mut TestAppContext) {
+    let mut window = skipping_with_shown(cx, &["t1", "t2"], T2_TAB);
+    let request = press_close(&mut window, "t2");
+    refuse_close(&mut window, request, 500, "still running");
+    assert!(test_support::label(window.cx, "session-terminal-close-refusal-t2").is_some());
+    test_support::advance(window.cx, Duration::from_secs(4));
+    reveal_first_tab(&mut window);
+    keys(window.cx, close_chord());
+    assert_asks_to_close_first_tab(&mut window);
+}
+
+/// Typing in the new tab means the user has moved on. The next shortcut should
+/// respect the switch even though they never explicitly selected that tab.
+#[gpui::test]
+fn a_key_ends_the_question_for_the_revealed_tab(cx: &mut TestAppContext) {
+    let mut window = skipping_with_shown(cx, &["t1", "t2"], T2_TAB);
+    reveal_first_tab(&mut window);
+    keys(window.cx, "x");
+    keys(window.cx, close_chord());
+    assert_closed_first_tab(&mut window);
+}
+
+/// Selecting the revealed tab is a deliberate choice even when the choice stays
+/// the same. The shortcut can close it without asking again.
+#[gpui::test]
+fn a_click_ends_the_question_for_the_revealed_tab(cx: &mut TestAppContext) {
+    let mut window = skipping_with_shown(cx, &["t1", "t2"], T2_TAB);
+    reveal_first_tab(&mut window);
+    click(window.cx, T1_TAB);
+    keys(window.cx, close_chord());
+    assert_closed_first_tab(&mut window);
+}
+
+/// New terminal can finish after an exit has revealed t1. Its reply chooses t3
+/// without a key or click to clear the guard. The question belonged to t1 alone.
+#[gpui::test]
+fn a_new_terminal_reply_ends_the_question_for_the_revealed_tab(cx: &mut TestAppContext) {
+    let mut window = skipping_with_shown(cx, &["t1", "t2"], T2_TAB);
+    let (_, request) = press_new_terminal(&mut window);
+    reveal_first_tab(&mut window);
+    window
+        .helm
+        .reply(request, 200, Some(json!({ "tab": { "id": "t3" } })));
+    settle(window.cx);
+    window.push_tabs(&["t1", "t3"]);
+    test_support::show_next_frame(window.cx);
+    assert_eq!(window.chosen().as_deref(), Some("t3"));
+    assert_eq!(
+        window.strip_on_screen(),
+        Some(Some(("t3".to_owned(), true)))
+    );
+    keys(window.cx, close_chord());
+    assert_eq!(window.questions(), (None, 0));
+    assert_eq!(deletes_sent(&mut window), ["/api/sessions/a/tabs/t3"]);
+}
+
+/// The × targets a particular tab. Only the shortcut needs the question when
+/// an exit changed its target (R-453WA).
+#[gpui::test]
+fn the_revealed_tabs_close_button_still_follows_the_switch(cx: &mut TestAppContext) {
+    let mut window = skipping_with_shown(cx, &["t1", "t2"], T2_TAB);
+    reveal_first_tab(&mut window);
+    press_close(&mut window, "t1");
+    assert_eq!(window.questions(), (None, 0));
 }
 
 /// R-XEHXG, R-TS3VJ: with a shell tab's close in flight the close chord does nothing, and the user saw that close's

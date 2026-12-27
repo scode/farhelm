@@ -1972,7 +1972,9 @@ fn searching_for_a_locked_opt_in_shows_it_without_moving_focus_later(cx: &mut Te
 /// session still waiting for its first status asks too. Specified: in both states the switch's help names config
 /// imports and says that deleting or replacing a session with open terminal tabs still asks, without limiting that to a
 /// single session. Permanently lost status, Replace with an unsent draft and Cmd+W after a tab closes also
-/// need a warning here so users know when to expect a question. Searching the import words finds the switch.
+/// need a warning here so users know when to expect a question.
+/// Closing consecutive tabs deliberately must be distinct from pressing the shortcut after a shell exits
+/// (R-0CP42). Searching the import words finds the switch.
 #[gpui::test]
 fn the_skip_confirmations_help_names_configuration_import(cx: &mut TestAppContext) {
     for on in [false, true] {
@@ -1982,7 +1984,10 @@ fn the_skip_confirmations_help_names_configuration_import(cx: &mut TestAppContex
             "help with the switch {on}: {help}"
         );
         assert!(
-            help.contains("On a Mac, pressing ⌘W right after a terminal tab closes also asks"),
+            help.contains("⌘W still asks before deleting the session right after a tab closes")
+                && help.contains("When a shell exits on its own and reveals another shell tab, Farhelm asks once")
+                && help.contains("next input is ⌘W on a Mac or Ctrl+Shift+W on Linux")
+                && help.contains("close several tabs in a row with the shortcut or close button without being asked"),
             "help with the switch {on}: {help}"
         );
         assert!(

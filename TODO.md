@@ -107,14 +107,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   launch numbers rather than switching to random identifiers so upgrade-compatible recovery ordering stays intact. From
   plan `restored-backup-keeps-newer-work`. Plan: `plans/queue/post-restore-recovery-follow-ups.md`.
 
-- **Ask before closing a newly shown shell tab right after the previous shell tab exited on its own.** On both Mac and
-  Linux, even when Skip session confirmations is turned on, ask once before closing the newly revealed shell tab when
-  the previous shell tab disappeared on its own (for example after typing `exit`) and the close-tab shortcut is the very
-  next input, while keeping consecutive closes fast when you closed the previous tab through Farhelm's own close
-  shortcut or close button. Update Settings help to describe that distinction, and coordinate with
-  `review_feedback_queue/key-after-shell-exit-hits-next-terminal.md`. From plan `always-ask-before-hidden-loss`. Plan:
-  `plans/queue/shell-tab-numbers-guard-and-wording.md`.
-
 - **Isolate Grok's version check on Restart from login-shell background output.** Capture Grok's version-check output on
   its own channel after login-shell startup finishes so background programs started by the login shell cannot mix stray
   text into it and cause repeated false Grok 2.x refusals on Restart. Keep the strict version parser, size bound,
@@ -127,35 +119,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   the new conversation and resuming an older saved one. Scope the refusal to failed-read retries within their bounded
   retry window so an un-timed waiting report cannot block Restart indefinitely. From plan
   `restart-finds-the-conversation`. Plan: `plans/queue/restart-and-teardown-follow-ups.md`.
-
-- **Fix unreachable-tab, recovery-card, and failed-close wording across Close, Stop, and tab tooltips.** Combine the
-  tab-close wording cleanups into one pass (which can land without waiting for Close's behavioral change):
-  - For unreachable tabs where Farhelm cannot verify the terminal, advise waiting a moment and trying again when loss of
-    contact may pass (`Unavailability::may_pass`, noting Farhelm keeps trying to reconnect), reserving session-delete
-    advice for lasting failures while warning that deleting the session ends the agent too
-    (`review_feedback_queue/unreadable-tab-close-advises-session-delete.md`).
-  - Check whether the session actually offers **Restart** (covering plain shells, custom commands, and non-resumable
-    agents) before advising Restart, never advise deleting an ended non-restartable session "while it's running", apply
-    the same corrected advice to Stop's failed tab-close summary, and advise using a newer version of Farhelm when the
-    tab was started by a newer version.
-  - Update the main-tab hover tooltip in both the tab strip and all-tabs menu across all three session types (regular
-    agent, experimental agent, plain shell) so whenever the recovery card stands in its place, hovering describes the
-    recovery view rather than a missing terminal without promising Restart (and check the disabled **New terminal**
-    tooltip beside a non-restartable session's recovery card).
-  - Replace raw 36-character internal tab IDs and "reaped" jargon in failed-close messages, Stop failure summaries, and
-    sticky window notices with the tab's familiar name, plain language, and a clear statement of whether Farhelm keeps
-    retrying cleanup automatically or whether you need to close the tab again
-    (`review_feedback_queue/failed-tab-close-names-internal-id.md`). From plan `tab-closes-ask-and-report`.
-
-  Plan: `plans/queue/shell-tab-numbers-guard-and-wording.md`.
-
-- **Give shell tabs stable lifetime numbers and guard open close questions against renumbering.** Assign each shell tab
-  a stable number for its lifetime (surviving restarts) so closing an earlier tab never shifts later tabs' numbers and
-  human tab names in sticky notices stay unambiguous (`review_feedback_queue/shell-tabs-renumber-when-one-closes.md`).
-  If stable numbering lands separately, immediately withdraw any open close question whose tab's displayed number
-  changes in the interim so confirming "Close Terminal 2?" can never end the shell now labeled Terminal 1
-  (`review_feedback_queue/close-question-names-renumbered-tab.md`). From plan `tab-closes-ask-and-report`. Plan:
-  `plans/queue/shell-tab-numbers-guard-and-wording.md`.
 
 - **Run existing process-tracking and cleanup unit tests in automated macOS CI checks.** Add `farhelm-supervisor`'s
   existing `procs::` and `service::sweep::` unit tests to the automated macOS checks in `.github/dist-build-setup.yml`

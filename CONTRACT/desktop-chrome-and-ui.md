@@ -502,7 +502,8 @@ tab instead (the terminal-tabs part).
 When the shown shell tab goes and the main terminal, or the recovery card standing in for it, takes its place, a Cmd+W
 pressed before any other key press or click asks before deleting, even with Skip session confirmations on. A Cmd+W that
 did nothing because the main terminal or the card was not on screen yet (R-M0DN7) does not end this. Why: the press was
-meant for the tab, and it would end the session unasked.
+meant for the tab, and it would end the session unasked. When another shell tab takes over instead, Cmd+W closes that
+tab under R-453WA. With Skip session confirmations on it asks only if the previous tab disappeared on its own.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::the_delete_shortcut_from_a_focused_terminal_asks_and_never_reaches_the_program,
