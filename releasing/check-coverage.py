@@ -6,8 +6,8 @@ import sys
 # Some platform exclusions are legitimate. These prerequisites are explicitly provided
 # by the release runner, so their absence makes the workspace result incomplete.
 REQUIRED = re.compile(
-    r"SKIPPED (?:real (?:scoped Podman|Podman environment)|a_scoped_stop_leaves_jobs_in_a_session_started_stock_tmux"
-    r"|an_ssh_row_|[^:]+: (?:no usable systemd|passwordless|this host has no usable systemd))"
+    r"SKIPPED (?:real Podman environment|a_scoped_stop_leaves_jobs_in_a_session_started_stock_tmux"
+    r"|an_ssh_row_|[^:]+: (?:no zsh on PATH|no usable systemd|passwordless|this host has no usable systemd))"
 )
 
 

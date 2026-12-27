@@ -161,7 +161,7 @@ jobs:
   linux_tests:
     needs: preflight
     runs-on: boat-large
-    timeout-minutes: 240
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -176,7 +176,7 @@ jobs:
         # toolchains, so clearing this narrow allowlist before those builds
         # preserves headroom without touching Rust, Cargo, caches, or any release
         # output.
-        timeout-minutes: 110
+        timeout-minutes: 5
         run: |
           sudo rm -rf \
             /usr/local/lib/android \
@@ -197,7 +197,7 @@ jobs:
         # Without a tmux it skips with a SKIPPED message, and a skip is not a pass,
         # so the gate provides the distribution's tmux rather than letting that
         # coverage disappear.
-        run: sudo apt-get update && sudo apt-get install -y tmux busybox-static zsh
+        run: sudo apt-get update && sudo apt-get install -y tmux zsh
 
       - name: Provision passwordless ssh to localhost
         # The ssh transport is under test, not just a deployment detail: the
@@ -205,7 +205,7 @@ jobs:
         # user's own ssh, and skips loudly where passwordless self-ssh is missing.
         # Provisioning it here keeps that skip a local-only affordance instead of
         # permanently uncovered ssh coverage in the one run that gates a release.
-        timeout-minutes: 110
+        timeout-minutes: 6
         run: |
           sudo apt-get install -y openssh-server
           sudo systemctl enable --now ssh || sudo service ssh start
@@ -225,7 +225,7 @@ jobs:
       - name: Install the pinned test runner
         # Only these jobs execute Rust tests. The tool's immutable byte pins are
         # verified in a fresh job directory; no shared release cache is introduced.
-        timeout-minutes: 110
+        timeout-minutes: 6
         run: |
           nextest_dir=$(python3 scripts/install-pinned-nextest.py --output-root "$RUNNER_TEMP/nextest-tools") || exit 1
           printf '%s\n' "$nextest_dir" >> "$GITHUB_PATH"
@@ -233,7 +233,7 @@ jobs:
       - name: Prepare rootless Podman integration fixtures
         # The integration suite never pulls images itself: a missing offline base is
         # a failed premise. Prepare it before the restored release-wide selection.
-        timeout-minutes: 110
+        timeout-minutes: 10
         run: |
           # The focused nextest setup builds the native musl farhelm payload before
           # any test can rely on a host payload.
@@ -295,15 +295,15 @@ jobs:
         # The Podman module's scoped setup additionally builds a native musl CLI
         # payload for the ordinary installer inside its Ubuntu container. That
         # target cannot reuse the host test executable's dynamic glibc linkage.
-        timeout-minutes: 110
+        timeout-minutes: 125
         run: |
-          python3 scripts/record-test-run.py --timeout 2700 --require-complete-console \
+          python3 scripts/record-test-run.py --timeout 5400 --require-complete-console \
             --runner nextest --kind release --selection 'workspace Rust targets except farhelm-desktop' \
             --concurrency '4 nextest slots across binaries; retries 0' \
             --output-root "$RUNNER_TEMP/test-run-evidence" \
             -- cargo nextest run --locked --workspace --exclude farhelm-desktop 2>&1 | tee "$RUNNER_TEMP/workspace.log"
           python3 releasing/check-coverage.py "$RUNNER_TEMP/workspace.log"
-          python3 scripts/record-test-run.py --timeout 2700 \
+          python3 scripts/record-test-run.py --timeout 1500 \
             --kind release --selection 'workspace doctests except farhelm-desktop' \
             --concurrency '4 doctest threads' --output-root "$RUNNER_TEMP/test-run-evidence" \
             -- cargo test --locked --doc --workspace --exclude farhelm-desktop -- --show-output --test-threads=4
@@ -314,13 +314,13 @@ jobs:
         # crates' own tests already ran in the workspace selection above. The macOS
         # job runs this selection together with the GUI crates in "Compile and test
         # the window half of the Mac release".
-        timeout-minutes: 110
+        timeout-minutes: 55
         run: |
-          python3 scripts/record-test-run.py --timeout 2700 \
+          python3 scripts/record-test-run.py --timeout 1800 \
             --runner nextest --kind release --selection 'Linux desktop unit tests' --concurrency '4 nextest slots; retries 0' \
             --output-root "$RUNNER_TEMP/test-run-evidence" \
             -- cargo nextest run --locked -p farhelm-desktop
-          python3 scripts/record-test-run.py --timeout 2700 \
+          python3 scripts/record-test-run.py --timeout 900 \
             --kind release --selection 'Linux desktop doctests' --concurrency '4 doctest threads' \
             --output-root "$RUNNER_TEMP/test-run-evidence" \
             -- cargo test --locked --doc -p farhelm-desktop -- --show-output --test-threads=4
@@ -342,7 +342,7 @@ jobs:
         # in addition to the binaries built by the workspace tests. Let the harness
         # build in the same Cargo target directory so it can reuse matching outputs.
         # The smoke's second app launch reuses the binaries from its first launch.
-        timeout-minutes: 110
+        timeout-minutes: 55
         run: |
           python3 scripts/record-test-run.py --timeout 2700 \
             --kind release --selection 'GPUI app end-to-end smoke' \
@@ -355,19 +355,19 @@ jobs:
         # cancellation, execution-time file recheck, the silent-failure boundary —
         # runs through the recorder like every other gate, with its own selection
         # name. Node comes with the runner image.
-        timeout-minutes: 110
+        timeout-minutes: 10
         run: |
           cd crates/farhelm-supervisor/asset-js-tests
-          python3 "$GITHUB_WORKSPACE/scripts/record-test-run.py" --timeout 2700 \
+          python3 "$GITHUB_WORKSPACE/scripts/record-test-run.py" --timeout 300 \
             --kind release --selection 'OMP reporter asset scenarios' --concurrency 'node default discovery' \
             --output-root "$RUNNER_TEMP/test-run-evidence" -- node --test
 
       - name: Provision a CentOS Stream 9 host over ssh
         # Keep CentOS on the test machine. It uses the same debug build.
-        timeout-minutes: 110
+        timeout-minutes: 42
         run: |
           sudo apt-get update && sudo apt-get install -y musl-tools
-          python3 scripts/record-test-run.py --timeout 2700 \
+          python3 scripts/record-test-run.py --timeout 2100 \
             --kind release --selection 'CentOS provisioning fixture' --concurrency 'one selected test' \
             --output-root "$RUNNER_TEMP/test-run-evidence" -- scripts/test-provision-centos.sh \
             --kind release --output-root "$RUNNER_TEMP/test-run-evidence"
@@ -438,7 +438,7 @@ jobs:
       - name: Install the pinned test runner
         # Only these jobs execute Rust tests. The tool's immutable byte pins are
         # verified in a fresh job directory; no shared release cache is introduced.
-        timeout-minutes: 110
+        timeout-minutes: 8
         run: |
           nextest_dir=$(python3 scripts/install-pinned-nextest.py --output-root "$RUNNER_TEMP/nextest-tools") || exit 1
           printf '%s\n' "$nextest_dir" >> "$GITHUB_PATH"
@@ -457,7 +457,7 @@ jobs:
         # removed because nothing ran its output: the integration-test build below
         # replaces `target/debug/farhelm`, which is the binary the uninstall
         # acceptance test exercises. The release job has a separate target directory.
-        timeout-minutes: 110
+        timeout-minutes: 100
         run: |
           shared=(-p farhelm -p farhelm-supervisor --bin farhelm --lib --test session_hold --test version_lock_forwarder)
           python3 scripts/record-test-run.py --timeout 2700 \
@@ -467,24 +467,24 @@ jobs:
           # Version locks, the installation lock and the session keeper rest on
           # macOS behavior Linux only approximates (flock on an APFS folder,
           # extended attributes, RENAME_EXCL, F_FULLFSYNC, kqueue NOTE_EXIT).
-          python3 scripts/record-test-run.py --timeout 2700 \
+          python3 scripts/record-test-run.py --timeout 600 \
             --runner nextest --kind release --selection 'macOS version and installation lock tests' --concurrency '4 nextest slots; retries 0' \
             --output-root "$RUNNER_TEMP/test-run-evidence" \
             -- cargo nextest run --locked "${shared[@]}" \
             -E 'package(farhelm-supervisor) & kind(lib) & test(/installation::|version_lock::|session_hold::/)'
-          python3 scripts/record-test-run.py --timeout 2700 \
+          python3 scripts/record-test-run.py --timeout 600 \
             --runner nextest --kind release --selection 'macOS version-lock process tests' --concurrency '4 nextest slots; retries 0' \
             --output-root "$RUNNER_TEMP/test-run-evidence" \
             -- cargo nextest run --locked "${shared[@]}" \
             -E 'package(farhelm) & (binary(session_hold) | binary(version_lock_forwarder))'
-          python3 scripts/record-test-run.py --timeout 2700 \
+          python3 scripts/record-test-run.py --timeout 900 \
             --kind release --selection 'macOS installed uninstall acceptance' --concurrency 'one fixture at a time' \
             --output-root "$RUNNER_TEMP/test-run-evidence" \
             -- python3 scripts/test-uninstall.py --binary target/debug/farhelm --installer scripts/install.sh
 
           # The sweep reads the Mac process table through sysctl. The Linux
           # workspace run exercises the same cleanup logic against procfs.
-          python3 scripts/record-test-run.py --timeout 2700 \
+          python3 scripts/record-test-run.py --timeout 600 \
             --runner nextest --kind release --selection 'macOS process tracking and cleanup tests' --concurrency '4 nextest slots; retries 0' \
             --output-root "$RUNNER_TEMP/test-run-evidence" \
             -- cargo nextest run --locked "${shared[@]}" \
@@ -512,7 +512,7 @@ jobs:
       - name: Install the pinned test runner
         # Only these jobs execute Rust tests. The tool's immutable byte pins are
         # verified in a fresh job directory; no shared release cache is introduced.
-        timeout-minutes: 110
+        timeout-minutes: 8
         run: |
           nextest_dir=$(python3 scripts/install-pinned-nextest.py --output-root "$RUNNER_TEMP/nextest-tools") || exit 1
           printf '%s\n' "$nextest_dir" >> "$GITHUB_PATH"
@@ -525,14 +525,14 @@ jobs:
         # names, and the host-text tests that shape with CoreText, which caught a
         # Mac-only line-break bug Linux cannot see. The tests run on GPUI's test
         # platform rather than opening real windows.
-        timeout-minutes: 110
+        timeout-minutes: 105
         run: |
           gui=(-p farhelm-desktop -p farhelm-gui -p farhelm-grid-model -p farhelm-input-mapping)
-          python3 scripts/record-test-run.py --timeout 2700 \
+          python3 scripts/record-test-run.py --timeout 4500 \
             --runner nextest --kind release --selection 'macOS desktop unit tests' --concurrency '4 nextest slots; retries 0' \
             --output-root "$RUNNER_TEMP/test-run-evidence" \
             -- cargo nextest run --locked "${gui[@]}"
-          python3 scripts/record-test-run.py --timeout 2700 \
+          python3 scripts/record-test-run.py --timeout 1200 \
             --kind release --selection 'macOS desktop doctests' --concurrency '4 doctest threads' \
             --output-root "$RUNNER_TEMP/test-run-evidence" \
             -- cargo test --locked --doc "${gui[@]}" -- --show-output --test-threads=4

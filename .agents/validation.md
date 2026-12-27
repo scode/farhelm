@@ -1193,6 +1193,7 @@ systemd or SSH substrate ran.
   website job runs this test after the website build.
 - `python3 -B releasing/test-payloads.py` checks release packaging, missing files and the CLI release mark.
 - `python3 -B releasing/test-candidate.py` checks release prerequisites, announcements, handoff IDs and skip detection.
+  Push the plain commit to `rehearsal/candidate/<unique id>` to exercise the parallel read-only gate separately.
 - `python3 releasing/generate-workflow.py --check` — renders cargo-dist's workflow from `dist-workspace.toml` and
   `.github/dist-build-setup.yml`, applies the artifact handoff checks that block incomplete releases and compares it to
   `release.yml`. Both CI and the release plan run this check with cargo-dist 0.32.0. For runner changes, also check
