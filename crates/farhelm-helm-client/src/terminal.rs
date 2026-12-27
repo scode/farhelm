@@ -33,7 +33,9 @@
 //!   answered a ping, which shows the link worked; otherwise it waits its rung, so a path that attaches, replays and
 //!   drops again cannot loop on full replays. A successful attachment starts the ladder over, so a terminal that
 //!   recovered retries promptly the next time. Each wait and each attempt is a [`StreamState::Reconnecting`] carrying
-//!   the card's facts ([`ReconnectStatus`], and the reason of the attempt before when it was refused with one).
+//!   the card's facts ([`ReconnectStatus`], what ended and any reason the helm or host supplied).
+//! - An `input_failed` detach retries the attachment. The first reconnect event flags the failure so a terminal can
+//!   warn about lost input even when the outage is too short for the card to appear. We never retry the input.
 //! - A 5xx answer is retried because a helm restarting usually gives one for a moment (the migration's orchestrator
 //!   decided this on 2026-11-15). Any other status the helm answers the upgrade with (401 credential, 404 session or
 //!   tab gone, 400, 403, 409, a 3xx) cannot fix itself and stops the stream in [`StreamState::Refused`].
@@ -227,6 +229,29 @@ impl From<DirectAgentAttach> for Target {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Attachment(pub(crate) u64);
 
+/// What ended just before this reconnect. The first rung alone can't say whether a live attachment ended or the
+/// initial attach failed. Only the second and later rungs follow failed retries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReconnectOrigin {
+    LiveDisconnect,
+    InitialRefusal,
+    FailedRetry,
+}
+
+impl ReconnectOrigin {
+    /// The ladder resets when a live attachment ends. Otherwise the attempt number includes every retry so far,
+    /// even one the user started early.
+    pub(crate) fn after(attached: bool, status: ReconnectStatus) -> Self {
+        if attached {
+            Self::LiveDisconnect
+        } else if status.attempt == 1 {
+            Self::InitialRefusal
+        } else {
+            Self::FailedRetry
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamState {
     Attaching,
@@ -237,10 +262,13 @@ pub enum StreamState {
     /// so the status is always the current one. The outage ends at the next `Attached`, or when the stream stops.
     Reconnecting {
         status: ReconnectStatus,
-        /// Why the last attempt was refused, in the words of the helm or the host, when it was refused with any
-        /// ([`refusal_reason`]). Every ended attempt replaces it, one that never reached the helm with nothing: an
-        /// older reason could be untrue by then (R-GRV1B). Peer text, so it needs escaping before it is shown.
+        origin: ReconnectOrigin,
+        /// The last disconnect or refusal in the helm's or host's words. Each attempt replaces or clears it
+        /// (R-GRV1B). Escape peer text before displaying it.
         reason: Option<String>,
+        /// True once per reported terminal input failure, even with a blank reason. Repeating this flag when the
+        /// wait ends could bring back a warning the user already dismissed.
+        input_failed: bool,
     },
     /// Stopped by a detach that needs user action. Waits for [`TerminalHandle::take_control`].
     Detached {
@@ -541,6 +569,8 @@ fn spawn<C: Codec>(
         requests,
         events: events_tx,
         attachments: 0,
+        #[cfg(test)]
+        write_failed: None,
     };
     tokio::spawn(stream.run());
     (handle, events)
@@ -624,15 +654,15 @@ fn attach_path(target: &Target, stream: StreamKind) -> Result<ApiPath, crate::Pa
 /// How one socket ended.
 enum Ended {
     /// The socket dropped, its watchdog fired, or the helm detached it for a reason that keeps recovering
-    /// (`replaced`, `taken_over`, `other`); also an attempt that failed before its socket opened, or that sent no grid
-    /// message within the catch-up's idle bound. Two separate facts decide what happens next: `attached` (the socket
-    /// got as far as an attachment, so the ladder starts over) and `skip_wait` (the attachment answered a ping and then
-    /// lost its socket, so the link was working and an immediate reconnect is earned). A detach notice never skips the
-    /// wait. `reason` is what the user is told of it while the stream retries ([`refusal_reason`]).
+    /// (`replaced`, `taken_over`, `input_failed`, `other`). This also covers an attempt that failed before its socket
+    /// opened or sent no grid message within the catch-up's idle bound. Two facts decide what happens next. `attached`
+    /// means the socket got as far as an attachment, so the ladder starts over. `skip_wait` means the attachment
+    /// answered a ping before losing its socket, earning an immediate reconnect. A detach notice never skips the
+    /// wait. Only an explicit detach notice can supply a reason or report an input failure.
     Dropped {
         attached: bool,
         skip_wait: bool,
-        reason: Option<String>,
+        cause: DropCause,
     },
     /// A detach that waits for the user, including an explicit shell-tab attach refusal.
     Detached {
@@ -658,16 +688,32 @@ pub(crate) fn detach_stops(code: Option<DetachCode>, tab_unavailable: bool) -> b
     tab_unavailable
         || match code {
             Some(DetachCode::TabClosed | DetachCode::Stalled) => true,
-            Some(DetachCode::Replaced | DetachCode::TakenOver | DetachCode::Other) | None => false,
+            Some(
+                DetachCode::Replaced
+                | DetachCode::TakenOver
+                | DetachCode::InputFailed
+                | DetachCode::Other,
+            )
+            | None => false,
         }
 }
 
-/// What a detach the stream recovers from says about the attempt it ended: the notice's reason when the attempt was
-/// refused before anything attached, and nothing otherwise. A live attachment that the helm detaches was not refused,
-/// and its notice says why an attachment ended, not why the terminal cannot be reached. A blank reason would say
-/// nothing, so it is none.
-pub(crate) fn refusal_reason(attached: bool, reason: &str) -> Option<String> {
-    (!attached && !reason.trim().is_empty()).then(|| reason.to_owned())
+/// The evidence a recovering stream got from its peer. A silent drop has neither a reason nor evidence that
+/// input failed. A chat stream follows the same retry policy but never raises a terminal input warning.
+#[derive(Default)]
+pub(crate) struct DropCause {
+    pub(crate) reason: Option<String>,
+    pub(crate) input_failed: bool,
+}
+
+impl DropCause {
+    /// The code alone tells us whether input failed. A blank reason still leaves that evidence intact.
+    pub(crate) fn detached(stream: StreamKind, code: Option<DetachCode>, reason: String) -> Self {
+        Self {
+            reason: (!reason.trim().is_empty()).then_some(reason),
+            input_failed: stream == StreamKind::Grid && code == Some(DetachCode::InputFailed),
+        }
+    }
 }
 
 /// One control message as the text frame that carries it ([`TerminalClientMessage::to_text`] is the one spelling).
@@ -693,6 +739,10 @@ struct Stream<C: Codec> {
     events: mpsc::Sender<StreamEvent<C::Output>>,
     /// How many attachments have begun: the newest one's stamp, 0 before the first.
     attachments: u64,
+    /// Tests can hold the caller queue full until the write has actually failed.
+    /// Seeing input on the peer only proves that the write started.
+    #[cfg(test)]
+    write_failed: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 impl<C: Codec> Stream<C> {
@@ -724,7 +774,7 @@ impl<C: Codec> Stream<C> {
                     Ended::Dropped {
                         attached: false,
                         skip_wait: false,
-                        reason: None,
+                        cause: DropCause::default(),
                     }
                 }
             };
@@ -741,17 +791,20 @@ impl<C: Codec> Stream<C> {
                 Ended::Dropped {
                     attached,
                     skip_wait,
-                    reason,
+                    cause,
                 } => {
                     if attached {
                         self.ladder.reset();
                     }
                     let status = self.ladder.schedule(skip_wait);
+                    let origin = ReconnectOrigin::after(attached, status);
                     if let Some(wait) = status.next_attempt_in {
                         if !self
                             .emit(StreamEvent::State(StreamState::Reconnecting {
                                 status,
-                                reason: reason.clone(),
+                                origin,
+                                input_failed: cause.input_failed,
+                                reason: cause.reason.clone(),
                             }))
                             .await
                         {
@@ -768,7 +821,9 @@ impl<C: Codec> Stream<C> {
                     if !self
                         .emit(StreamEvent::State(StreamState::Reconnecting {
                             status: in_flight,
-                            reason,
+                            origin,
+                            input_failed: cause.input_failed && status.next_attempt_in.is_none(),
+                            reason: cause.reason,
                         }))
                         .await
                     {
@@ -860,9 +915,31 @@ impl<C: Codec> Stream<C> {
         }
     }
 
+    /// Keep one writer for a complete group. A read can win the select while a
+    /// frame is half written, so the next turn must resume the same future.
+    async fn write_group(
+        mut sink: futures_util::stream::SplitSink<Socket, Message>,
+        messages: Vec<Message>,
+        limit: Duration,
+    ) -> (futures_util::stream::SplitSink<Socket, Message>, bool) {
+        for message in messages {
+            if !matches!(timeout(limit, sink.send(message)).await, Ok(Ok(()))) {
+                return (sink, false);
+            }
+        }
+        (sink, true)
+    }
+
     /// Serve one open socket until it ends.
     async fn serve(&mut self, socket: Socket) -> Ended {
-        let (mut sink, mut stream) = socket.split();
+        let (sink, mut stream) = socket.split();
+        let mut idle = Some(sink);
+        type Writer = futures_util::stream::SplitSink<Socket, Message>;
+        let mut writing: Option<BoxFuture<'static, (Writer, bool)>> = None;
+        // A failed write can race a detach behind more than a caller queue's
+        // worth of output. Bound time spent reading a continuously ready peer,
+        // excluding time waiting for the caller to take the output.
+        let mut drain: Option<Duration> = None;
         let watchdog_period = self.config.watchdog;
         let mut attached = false;
         // Whether this attachment answered a ping: the evidence that the link worked, which alone earns an immediate
@@ -877,7 +954,15 @@ impl<C: Codec> Stream<C> {
         let replay_idle = self.config.replay_idle;
         let mut catch_up = Replay::Waiting(Instant::now() + C::first_message_wait(&self.config));
         let ended = loop {
+            if drain == Some(Duration::ZERO) {
+                break Ended::Dropped {
+                    attached,
+                    skip_wait: answered,
+                    cause: DropCause::default(),
+                };
+            }
             let waiting_on_caller = !pending.is_empty();
+            let reading_since = drain.map(|_| Instant::now());
             let watchdog = async {
                 match ping_sent {
                     Some(sent) if !waiting_on_caller => sleep_until(sent + watchdog_period).await,
@@ -917,47 +1002,74 @@ impl<C: Codec> Stream<C> {
                     Err(_) => break Ended::Closed,
                 },
                 _ = self.events.closed(), if !waiting_on_caller => break Ended::Closed,
-                frame = stream.next(), if !waiting_on_caller => match frame {
-                    Some(Ok(Message::Binary(bytes))) => match C::decode(&bytes) {
-                        Ok(output) => {
-                            Self::mark_attached(&mut attached, &mut pending, &mut self.attachments);
-                            pending.push_back(StreamEvent::Output(output));
-                        }
-                        Err(error) => {
-                            // The caller is told only that it happened (the error's words can quote the peer's bytes),
-                            // so the words are logged here.
-                            tracing::warn!(%error, "the terminal stream carried an undecodable message; ending it");
-                            break Ended::ProtocolFault;
-                        }
-                    },
-                    Some(Ok(Message::Text(text))) => match serde_json::from_str::<TerminalServerMessage>(&text) {
-                        Ok(TerminalServerMessage::Pong) => {
-                            answered |= attached && ping_sent.is_some();
-                            ping_sent = None;
-                        }
-                        Ok(TerminalServerMessage::ReplayComplete) => if catch_up.take_marker(C::STREAM) {
-                            Self::mark_attached(&mut attached, &mut pending, &mut self.attachments);
-                            pending.push_back(StreamEvent::ReplayComplete);
+                frame = stream.next(), if !waiting_on_caller => {
+                    if let (Some(left), Some(start)) = (&mut drain, reading_since) {
+                        *left = left.saturating_sub(start.elapsed());
+                    }
+                    match frame {
+                        Some(Ok(Message::Binary(bytes))) => match C::decode(&bytes) {
+                            Ok(output) => {
+                                Self::mark_attached(&mut attached, &mut pending, &mut self.attachments);
+                                pending.push_back(StreamEvent::Output(output));
+                            }
+                            Err(error) => {
+                                // The caller is told only that it happened (the error's words can quote the peer's bytes),
+                                // so the words are logged here.
+                                tracing::warn!(%error, "the terminal stream carried an undecodable message; ending it");
+                                break Ended::ProtocolFault;
+                            }
                         },
-                        Ok(TerminalServerMessage::Detached { reason, code, tab_unavailable })
-                            if detach_stops(code, tab_unavailable) =>
-                        {
-                            break Ended::Detached { code, reason, tab_unavailable };
-                        }
-                        Ok(TerminalServerMessage::Detached { reason, code, .. }) => {
-                            tracing::debug!(?code, %reason, "terminal detached; backing off and reattaching");
-                            break Ended::Dropped {
-                                attached,
-                                skip_wait: false,
-                                reason: refusal_reason(attached, &reason),
-                            };
-                        }
-                        Ok(TerminalServerMessage::Unknown) | Err(_) => {}
-                    },
-                    Some(Ok(_)) => {}
-                    Some(Err(_)) | None => break Ended::Dropped { attached, skip_wait: answered, reason: None },
+                        Some(Ok(Message::Text(text))) => match serde_json::from_str::<TerminalServerMessage>(&text) {
+                            Ok(TerminalServerMessage::Pong) => {
+                                answered |= attached && ping_sent.is_some();
+                                ping_sent = None;
+                            }
+                            Ok(TerminalServerMessage::ReplayComplete) => if catch_up.take_marker(C::STREAM) {
+                                Self::mark_attached(&mut attached, &mut pending, &mut self.attachments);
+                                pending.push_back(StreamEvent::ReplayComplete);
+                            },
+                            Ok(TerminalServerMessage::Detached { reason, code, tab_unavailable })
+                                if detach_stops(code, tab_unavailable) =>
+                            {
+                                break Ended::Detached { code, reason, tab_unavailable };
+                            }
+                            Ok(TerminalServerMessage::Detached { reason, code, .. }) => {
+                                tracing::debug!(?code, %reason, "terminal detached; backing off and reattaching");
+                                break Ended::Dropped {
+                                    attached,
+                                    skip_wait: false,
+                                    cause: DropCause::detached(C::STREAM, code, reason),
+                                };
+                            }
+                            Ok(TerminalServerMessage::Unknown) | Err(_) => {}
+                        },
+                        Some(Ok(_)) => {}
+                        Some(Err(_)) | None => break Ended::Dropped { attached, skip_wait: answered, cause: DropCause::default() },
+                    }
                 },
-                request = self.requests.recv() => {
+                // Poll the socket again after yielding. A cooperative budget
+                // exhaustion can look like an empty socket on the first poll.
+                () = tokio::task::yield_now(), if drain.is_some() && !waiting_on_caller => {
+                    break Ended::Dropped { attached, skip_wait: answered, cause: DropCause::default() };
+                }
+                (sink, sent) = async {
+                    match &mut writing {
+                        Some(write) => write.await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    writing = None;
+                    if sent {
+                        idle = Some(sink);
+                    } else {
+                        drain = Some(watchdog_period);
+                        #[cfg(test)]
+                        if let Some(signal) = self.write_failed.take() {
+                            let _ = signal.send(());
+                        }
+                    }
+                }
+                request = self.requests.recv(), if idle.is_some() => {
                     let messages = match request {
                         None | Some(Request::Close) => break Ended::Closed,
                         Some(Request::TakeControl | Request::ReconnectNow) => continue,
@@ -980,21 +1092,13 @@ impl<C: Codec> Stream<C> {
                             vec![control_frame(&TerminalClientMessage::Resize { cols, rows })]
                         }
                     };
-                    // A write the peer never drains would otherwise block this loop, and with it the watchdog.
-                    let mut sent = true;
-                    for message in messages {
-                        if !matches!(timeout(watchdog_period, sink.send(message)).await, Ok(Ok(()))) {
-                            sent = false;
-                            break;
-                        }
-                    }
-                    if !sent {
-                        break Ended::Dropped { attached, skip_wait: answered, reason: None };
+                    if let Some(sink) = idle.take() {
+                        writing = Some(Box::pin(Self::write_group(sink, messages, watchdog_period)));
                     }
                 },
                 _ = watchdog => {
                     tracing::info!("a terminal stream's watchdog fired");
-                    break Ended::Dropped { attached, skip_wait: answered, reason: None };
+                    break Ended::Dropped { attached, skip_wait: answered, cause: DropCause::default() };
                 }
                 _ = catch_up_idle => {
                     catch_up = Replay::Idle;
@@ -1002,24 +1106,24 @@ impl<C: Codec> Stream<C> {
                     // start over) and earns no immediate retry. Otherwise the catch-up ends on what did arrive.
                     if !attached {
                         tracing::info!("a terminal attach sent no grid message within its catch-up bound");
-                        break Ended::Dropped { attached, skip_wait: false, reason: None };
+                        break Ended::Dropped { attached, skip_wait: false, cause: DropCause::default() };
                     }
                     tracing::info!("a terminal replay went quiet before its end; ending its catch-up");
                     pending.push_back(StreamEvent::ReplayIdle);
                 }
-                _ = sleep_until(next_ping), if !waiting_on_caller => {
+                _ = sleep_until(next_ping), if !waiting_on_caller && idle.is_some() => {
                     next_ping = Instant::now() + self.config.ping_interval;
-                    if ping_sent.is_none() {
+                    if ping_sent.is_none() && let Some(sink) = idle.take() {
                         ping_sent = Some(Instant::now());
-                        let ping = sink.send(control_frame(&TerminalClientMessage::Ping));
-                        if !matches!(timeout(watchdog_period, ping).await, Ok(Ok(()))) {
-                            break Ended::Dropped { attached, skip_wait: answered, reason: None };
-                        }
+                        let ping = control_frame(&TerminalClientMessage::Ping);
+                        writing = Some(Box::pin(Self::write_group(sink, vec![ping], watchdog_period)));
                     }
                 }
             }
         };
-        let _ = timeout(watchdog_period, sink.close()).await;
+        if let Some(mut sink) = idle {
+            let _ = timeout(watchdog_period, sink.close()).await;
+        }
         // Hand over what the socket delivered before it ended (the tail of a replay, say), unless the caller is gone.
         if !matches!(ended, Ended::Closed) {
             for event in pending {

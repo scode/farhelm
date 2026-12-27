@@ -4920,6 +4920,8 @@ struct GridPeer {
     replayed: std::collections::HashSet<u32>,
     /// Every `Detached` that arrived, by channel.
     detached: HashMap<u32, farhelm_proto::DetachCode>,
+    /// Check what the viewer can display independently of what it does with the code.
+    detach_reasons: HashMap<u32, String>,
     /// Every `Detached` that arrived, in order: what shows a channel was
     /// told twice, which `detached` (one code per channel) would hide.
     detach_log: Vec<(u32, farhelm_proto::DetachCode)>,
@@ -4949,6 +4951,7 @@ impl GridPeer {
             clients: HashMap::new(),
             replayed: Default::default(),
             detached: HashMap::new(),
+            detach_reasons: HashMap::new(),
             detach_log: Vec::new(),
             replies: HashMap::new(),
         };
@@ -5039,8 +5042,13 @@ impl GridPeer {
                 ControlMsg::ReplayComplete { channel } => {
                     self.replayed.insert(channel);
                 }
-                ControlMsg::Detached { channel, code, .. } => {
+                ControlMsg::Detached {
+                    channel,
+                    code,
+                    reason,
+                } => {
                     self.detached.insert(channel, code);
+                    self.detach_reasons.insert(channel, reason);
                     self.detach_log.push((channel, code));
                 }
                 ControlMsg::SessionsChanged => {}
@@ -6002,6 +6010,103 @@ async fn a_stall_detaches_only_its_own_attachment_not_the_connections_others() {
         live_test_host.received_becomes(b"still-mine", WAIT).await,
         "the live view's input route survived; the host received {:?}",
         live_test_host.received()
+    );
+}
+
+/// A rejected grid frame ends the attachment with an input warning. Neither
+/// the partial paste nor later input on that channel can become a command.
+/// Even malformed frames must not leak input through the decoder's diagnostic.
+#[farhelm_testtrace::test]
+async fn rejected_grid_input_detaches_without_echoing_or_accepting_more_input() {
+    let (_state, sup, _host, test_host) = grid_fixture(SupervisorTimeouts::default()).await;
+    let mut peer = GridPeer::connect(&sup).await;
+    for (channel, refused, cause) in [
+        (
+            1,
+            br#"{"t":"text","data":"private"}"#.as_slice(),
+            "middle of a paste",
+        ),
+        (2, br#"{"t":"private"}"#.as_slice(), "malformed"),
+    ] {
+        assert!(matches!(
+            peer.attach(u64::from(channel), channel, "a").await,
+            ControlMsg::Attached { .. }
+        ));
+        peer.until("replay before the refusal", |p| {
+            p.replayed.contains(&channel)
+        })
+        .await;
+        let start = farhelm_proto::grid::GridInput::Paste {
+            data: "private".into(),
+            last: false,
+        };
+        peer.writer
+            .write_frame(&Frame::data(channel, start.encode().unwrap()))
+            .await
+            .unwrap();
+        peer.writer
+            .write_frame(&Frame::data(channel, refused.to_vec()))
+            .await
+            .unwrap();
+        peer.until("input refusal", |p| p.detached.contains_key(&channel))
+            .await;
+        assert_eq!(
+            peer.detached[&channel],
+            farhelm_proto::DetachCode::InputFailed
+        );
+        let reason = &peer.detach_reasons[&channel];
+        assert!(
+            reason.contains(cause) && !reason.contains("private"),
+            "{reason}"
+        );
+        peer.type_text(channel, "later").await;
+    }
+
+    // An input through the replacement proves the host is still reading.
+    // The same connection handles the old frames before the new attach.
+    assert!(matches!(
+        peer.attach(3, 3, "a").await,
+        ControlMsg::Attached { .. }
+    ));
+    peer.until("the fresh attachment", |p| p.replayed.contains(&3))
+        .await;
+    peer.type_text(3, "fresh").await;
+    assert!(
+        test_host.received_becomes(b"fresh", WAIT).await,
+        "the host received {:?}",
+        test_host.received()
+    );
+    assert_eq!(peer.detach_log.len(), 2);
+}
+
+/// When a host disconnects with an outstanding write, only the pump knows
+/// the input is in doubt. The viewer must hear about it even if it never
+/// sends another key to the supervisor.
+#[farhelm_testtrace::test]
+async fn unconfirmed_grid_input_detaches_without_another_key() {
+    let (_state, sup, _host, test_host) = grid_fixture(SupervisorTimeouts::default()).await;
+    let mut peer = GridPeer::connect(&sup).await;
+    assert!(matches!(
+        peer.attach(1, 1, "a").await,
+        ControlMsg::Attached { .. }
+    ));
+    peer.until("replay before the lost reply", |p| p.replayed.contains(&1))
+        .await;
+    test_host.hold_input().await;
+    peer.type_text(1, "private").await;
+    assert!(
+        test_host.holds(1, WAIT).await,
+        "the host must hold the write"
+    );
+    test_host.drop_connection();
+    test_host.release_input();
+    peer.until("the pump's input failure", |p| p.detached.contains_key(&1))
+        .await;
+    assert_eq!(peer.detached[&1], farhelm_proto::DetachCode::InputFailed);
+    let reason = &peer.detach_reasons[&1];
+    assert!(
+        reason.contains("before it confirmed the input") && !reason.contains("private"),
+        "{reason}"
     );
 }
 

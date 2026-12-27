@@ -3,7 +3,7 @@ summary = "Viewer pipeline: an emulator's screen and history as grid messages, v
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-terminal-emulator","crates/terminal-host"]
 wire_depends = ["crates/farhelm-helm-client"]
 implements = ["terminal-core","terminal-links","host-operation-waits","keyboard-focus"]
-implements_rules = ["R-C7QWK","R-DMFXM","R-RSRBF","R-KXZG3","R-H041Z","R-T1YQK","R-4WQD3","R-5SAXR"]
+implements_rules = ["R-C7QWK","R-DMFXM","R-RSRBF","R-KXZG3","R-H041Z","R-T1YQK","R-4WQD3","R-5SAXR","R-48MNQ"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/examples/grid_stream_bench.rs"
@@ -104,8 +104,8 @@ screen and history are paced to a viewer, and what happens to the input a viewer
   resend whether or not any history row uses it (accepted).
 - R-8P5PE: A live cycle sends at most about 256 KiB of history ahead of its screen frame, so a resend spreads over many
   cycles with the screen current in each.
-- R-MHG07: The program's exit is carried in `state` over the final screen; a gone host ends the attachment as a dead
-  terminal's, an unavailable one as a failed stream.
+- R-MHG07: `state` reports program exit over the final screen. A gone host means a dead terminal, an unavailable host a
+  failed stream. Input failure overrides both (R-CR6XP).
 - R-HKM8X: Clipboard writes reach the viewer from the attachment's notice subscription; while the viewer is behind, only
   the latest unsent write is kept.
 - R-AAM6D: A write to the primary selection advances the terminal's status; the grid stream coalesces these writes into
@@ -117,8 +117,10 @@ screen and history are paced to a viewer, and what happens to the input a viewer
   arrives is dropped whole.
 - R-25WX5: What an attachment holds (a paste being collected, input waiting for the pump, a paste not yet written) is
   bounded at 8 MiB.
-- R-CR6XP: A malformed message, an interrupted paste, input past the bound, or input of unknown fate or not sent ends
-  the attachment as an input failure; so does the next input after any input lost with a connection.
+- R-CR6XP: Malformed input, exceeding the input bound, input that was never sent or whose fate is unknown, an
+  interrupted paste or the next input after any loss of input with a connection ends the attachment as an input failure.
+  Before reporting a dead terminal or failed stream, allow the pump up to one second to check pending writes. Input
+  failure wins.
 - R-JK0YV: An ending attachment drops input its pump had not handed over and stops the pump at once; input already
   handed over is written before a replacement attachment's input.
 
@@ -257,8 +259,8 @@ enforced_by: review
 
 ### R-MHG07: Exit and end
 
-The program's exit is reported in `state`, over the final screen (the attachment stays). A host that is gone ends the
-attachment as a dead terminal's; an unavailable one ends it as a failed stream.
+`state` reports program exit over the final screen without detaching. A gone host ends the attachment as a dead
+terminal, an unavailable host as a failed stream. Input failure overrides both (R-CR6XP).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::the_exit_shows_in_state_and_the_stream_goes_on,
@@ -296,13 +298,16 @@ enforced_by: test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::a_
 
 ### R-CR6XP: Input failures end the attachment
 
-A malformed message, an interrupted paste, input past the bound, or input whose fate is unknown or that was not sent
-ends the attachment as an input failure, which the sender notices wherever it waits, a pause included. Since another
-producer's input lost with a connection moves the terminal's input epoch too (R-AYC5X), an attachment's next input after
-any such loss fails it, and the viewer attaches again.
+Malformed input, an interrupted paste, exceeding the input bound or input that was never sent or whose fate is unknown
+ends the attachment as an input failure. The sender notices at every wait, even while paused. Losing input with a
+connection advances the input epoch (R-AYC5X), so even another producer's loss fails the next input and the viewer
+reattaches. Before reporting a dead terminal or failed stream, give the pump up to one second to check outstanding
+writes. An input failure takes precedence.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::broken_input_is_refused,
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::a_paused_stream_ends_when_its_input_fails,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::an_unreadable_host_does_not_hide_an_input_failure,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::settling_input_waits_for_the_last_write,
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::an_attach_during_a_replay_ends_when_its_input_fails,
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::a_paste_past_the_backlog_writes_nothing
 

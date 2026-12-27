@@ -28,26 +28,60 @@ fn ladder(retries: &[u64], probe: u64) -> TerminalLadder {
     }
 }
 
-/// The `Reconnecting` event for `attempt` on a ladder of `of` retries, waiting `ms` milliseconds (`None`: in flight),
-/// after an attempt that was not refused with a reason.
-fn reconnecting(attempt: u32, of: u32, phase: ReconnectPhase, ms: Option<u64>) -> TerminalEvent {
-    TerminalEvent::State(StreamState::Reconnecting {
+/// A failed attach with no reason, either on the initial dial or during retries. A live stream ending also
+/// starts at rung one but must tell the user something different (see [`after_disconnect`]).
+fn reconnecting<O>(
+    attempt: u32,
+    of: u32,
+    phase: ReconnectPhase,
+    ms: Option<u64>,
+) -> StreamEvent<O> {
+    StreamEvent::State(StreamState::Reconnecting {
         status: ReconnectStatus {
             attempt,
             of,
             phase,
             next_attempt_in: ms.map(Duration::from_millis),
         },
+        origin: if attempt == 1 {
+            ReconnectOrigin::InitialRefusal
+        } else {
+            ReconnectOrigin::FailedRetry
+        },
+        input_failed: false,
         reason: None,
+    })
+}
+
+/// An outage of a working stream starts at the first retry. The wait and the attempt carry the same reason,
+/// but only the first event reports an input failure.
+fn after_disconnect<O>(
+    of: u32,
+    ms: Option<u64>,
+    why: Option<&str>,
+    input_failed: bool,
+) -> StreamEvent<O> {
+    StreamEvent::State(StreamState::Reconnecting {
+        status: ReconnectStatus {
+            attempt: 1,
+            of,
+            phase: ReconnectPhase::Retrying,
+            next_attempt_in: ms.map(Duration::from_millis),
+        },
+        origin: ReconnectOrigin::LiveDisconnect,
+        reason: why.map(str::to_owned),
+        input_failed,
     })
 }
 
 /// [`reconnecting`], in the ladder's active retries, after an attempt refused with `why`.
 fn refused_reconnecting(attempt: u32, of: u32, ms: Option<u64>, why: &str) -> TerminalEvent {
     match reconnecting(attempt, of, ReconnectPhase::Retrying, ms) {
-        TerminalEvent::State(StreamState::Reconnecting { status, .. }) => {
+        TerminalEvent::State(StreamState::Reconnecting { status, origin, .. }) => {
             TerminalEvent::State(StreamState::Reconnecting {
                 status,
+                origin,
+                input_failed: false,
                 reason: Some(why.to_owned()),
             })
         }
@@ -239,11 +273,11 @@ async fn every_attach_takes_the_one_route_and_a_takeover_reattaches() {
         drop(first);
         assert_eq!(
             next_event(&mut events).await,
-            reconnecting(1, 6, ReconnectPhase::Retrying, Some(500))
+            after_disconnect(6, Some(500), None, false)
         );
         assert_eq!(
             next_event(&mut events).await,
-            reconnecting(1, 6, ReconnectPhase::Retrying, None)
+            after_disconnect(6, None, None, false)
         );
         let mut second = accepted.recv().await.unwrap();
         assert_eq!(
@@ -267,11 +301,11 @@ async fn every_attach_takes_the_one_route_and_a_takeover_reattaches() {
         second.socket.send(Message::text(notice)).await.unwrap();
         assert_eq!(
             next_event(&mut events).await,
-            reconnecting(1, 6, ReconnectPhase::Retrying, Some(500))
+            after_disconnect(6, Some(500), Some("taken over"), false)
         );
         assert_eq!(
             next_event(&mut events).await,
-            reconnecting(1, 6, ReconnectPhase::Retrying, None)
+            after_disconnect(6, None, Some("taken over"), false)
         );
         let mut third = accepted.recv().await.unwrap();
         assert_eq!(
@@ -496,7 +530,8 @@ async fn until_event(events: &mut TerminalEvents, wanted: TerminalEvent) {
 /// path: in the single-UI app its only source is a window that was just displaced reconnecting a terminal before its
 /// Displaced notice arrived, and the window that holds the seat takes the terminal back by attaching again (R-PG5C8).
 /// Pinned per code, on the wire: a stopping code shows `Detached`; every other shows the ladder's first wait and then
-/// attaches again with the very query it first attached with, so the same lease and size.
+/// attaches again with the very query it first attached with, so the same lease and size. Identical reasons
+/// across the codes make it observable that only `input_failed` reports a failure, exactly once.
 #[tokio::test]
 async fn each_detach_code_stops_or_reattaches_as_the_policy_says() {
     tokio::time::timeout(Duration::from_secs(60), async {
@@ -509,6 +544,7 @@ async fn each_detach_code_stops_or_reattaches_as_the_policy_says() {
             ("stalled", true),
             ("replaced", false),
             ("taken_over", false),
+            ("input_failed", false),
             ("other", false),
         ] {
             let (_handle, mut events, mut accepted, mut first) = attached(quick.clone()).await;
@@ -522,14 +558,71 @@ async fn each_detach_code_stops_or_reattaches_as_the_policy_says() {
                     tab_unavailable: false,
                 })
             } else {
-                reconnecting(1, 1, ReconnectPhase::Retrying, Some(10))
+                after_disconnect(1, Some(10), Some("why"), code == "input_failed")
             };
             assert_eq!(next_event(&mut events).await, expected, "{code}");
             if !stops {
+                assert_eq!(
+                    next_event(&mut events).await,
+                    after_disconnect(1, None, Some("why"), false)
+                );
                 let again = accepted.recv().await.unwrap();
                 assert_eq!(again.uri, first.uri, "{code}: the reattach's query");
             }
         }
+    })
+    .await
+    .expect("the stream test finished in time");
+}
+
+/// Reconnecting can finish before a window reads its feed. Even without a display reason, the input failure
+/// must reach that window exactly once, and an uncertain command must never be sent again on the fresh stream.
+#[tokio::test]
+async fn an_input_failure_survives_a_fast_reattach_without_replaying_input() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let (handle, mut events, mut accepted, mut first) = attached(ChannelConfig {
+            ping_interval: Duration::from_secs(3600),
+            terminal_ladder: ladder(&[10], 10),
+            ..ChannelConfig::default()
+        })
+        .await;
+        let command = GridInput::Text {
+            data: "run\r".into(),
+        };
+        handle.input(Attachment(1), vec![command.clone()]);
+        let Some(Ok(Message::Binary(bytes))) = first.socket.next().await else {
+            panic!("the first attachment did not receive the command");
+        };
+        assert_eq!(GridInput::decode(&bytes).unwrap(), command);
+        let notice = r#"{"type":"detached","reason":" ","code":"input_failed"}"#;
+        first.socket.send(Message::text(notice)).await.unwrap();
+
+        // Let the peer answer the reattach before consuming any reconnect events.
+        let mut second = accepted.recv().await.unwrap();
+        replay(&mut second.socket).await;
+        assert_eq!(
+            next_event(&mut events).await,
+            after_disconnect(1, Some(10), None, true)
+        );
+        assert_eq!(
+            next_event(&mut events).await,
+            after_disconnect(1, None, None, false)
+        );
+        assert_eq!(
+            next_event(&mut events).await,
+            TerminalEvent::State(StreamState::Attached(Attachment(2)))
+        );
+        until_event(&mut events, TerminalEvent::ReplayComplete).await;
+
+        // The first frame must be the new request. Any replay of the old command would precede it.
+        handle.resize(81, 24);
+        let Some(Ok(Message::Text(resize))) = second.socket.next().await else {
+            panic!("expected only the resize on the second attachment");
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&resize).unwrap(),
+            serde_json::json!({"type":"resize","cols":81,"rows":24})
+        );
     })
     .await
     .expect("the stream test finished in time");
@@ -545,8 +638,7 @@ async fn each_detach_code_stops_or_reattaches_as_the_policy_says() {
 /// Specified: an attach answered with an `other` detach before anything attached is reported with the notice's reason,
 /// in its wait and its attempt. A second refusal, with a blank reason, is reported without one, a rung up. An attempt
 /// whose connection is dropped after a further refusal replaces that reason with nothing, again a rung up. Once an
-/// attempt has attached, a detach that recovers starts the ladder over and carries no reason: the attach was not
-/// refused.
+/// attempt has attached, a detach that recovers starts the ladder over and reports the live disconnect's reason.
 #[tokio::test]
 async fn a_refused_attach_gives_its_reason_until_the_next_attempt_ends() {
     tokio::time::timeout(Duration::from_secs(60), async {
@@ -614,8 +706,8 @@ async fn a_refused_attach_gives_its_reason_until_the_next_attempt_ends() {
         live.socket.send(refusal(off)).await.unwrap();
         assert_eq!(
             next_event(&mut events).await,
-            reconnecting(1, 4, ReconnectPhase::Retrying, Some(10)),
-            "an attachment that ended was not refused"
+            after_disconnect(4, Some(10), Some(off), false),
+            "a live disconnect supplies its own reason even when it matches the initial refusal"
         );
     })
     .await
@@ -636,12 +728,12 @@ async fn reconnect_now_skips_the_wait() {
         first.socket.send(Message::text(notice)).await.unwrap();
         assert_eq!(
             next_event(&mut events).await,
-            reconnecting(1, 1, ReconnectPhase::Retrying, Some(3_600_000))
+            after_disconnect(1, Some(3_600_000), Some("host unreachable"), false)
         );
         handle.reconnect_now();
         assert_eq!(
             next_event(&mut events).await,
-            reconnecting(1, 1, ReconnectPhase::Retrying, None)
+            after_disconnect(1, None, Some("host unreachable"), false)
         );
         let again = accepted.recv().await.unwrap();
         assert!(
@@ -672,7 +764,7 @@ async fn an_unanswered_ping_reconnects_the_stream() {
         assert_eq!(ping.as_str(), r#"{"type":"ping"}"#);
         assert_eq!(
             next_event(&mut events).await,
-            reconnecting(1, 6, ReconnectPhase::Retrying, Some(500))
+            after_disconnect(6, Some(500), None, false)
         );
         let again = accepted.recv().await.unwrap();
         assert!(
@@ -898,7 +990,7 @@ async fn only_an_attachment_that_answered_a_ping_reconnects_at_once() {
         drop(first);
         until_event(
             &mut events,
-            reconnecting(1, 1, ReconnectPhase::Retrying, Some(3_600_000)),
+            after_disconnect(1, Some(3_600_000), None, false),
         )
         .await;
         // sleep-ok: an absence window; the behavior it rules out reconnects within milliseconds.
@@ -930,7 +1022,7 @@ async fn only_an_attachment_that_answered_a_ping_reconnects_at_once() {
         drop(second);
         assert_eq!(
             next_event(&mut events).await,
-            reconnecting(1, 1, ReconnectPhase::Retrying, None)
+            after_disconnect(1, None, None, false)
         );
         let third = accepted.recv().await.unwrap();
         assert!(
@@ -959,7 +1051,7 @@ async fn a_successful_attachment_starts_the_ladder_over() {
             current.socket.send(Message::text(notice)).await.unwrap();
             assert_eq!(
                 next_event(&mut events).await,
-                reconnecting(1, 2, ReconnectPhase::Retrying, Some(100)),
+                after_disconnect(2, Some(100), Some("host unreachable"), false),
                 "outage {outage}"
             );
             let mut next = accepted.recv().await.unwrap();
@@ -977,18 +1069,21 @@ async fn a_successful_attachment_starts_the_ladder_over() {
 /// reaches the caller, in order and before `Reconnecting`, and handing it over does not end the stream, which goes on
 /// to reconnect as after any other drop. Losing it would leave the caller drawing a screen with its last update
 /// missing; ending the stream there would leave a terminal that never comes back after a network blip.
-///
-/// Only a socket that ends while the caller is behind has anything to hand over, and while the caller is behind the
-/// stream reads nothing from the socket, so the end has to be found by a write. Here the helm floods one event more
-/// than the caller's queue holds and then stops reading, and the caller types far more than the socket's buffers take:
-/// the write stalls until the watchdog gives up on the socket, and while it stalls the stream cannot hand the held
-/// event over by the ordinary route, however fast the caller reads. Two premises are checked before the caller reads
-/// anything: the queue is full (so one event is held), and the typing has reached the helm's side (so the stream took
-/// the input while it still held the event, and is in the write). Without the second, the caller could drain the queue
-/// before the stream ran, the stream would deliver the held event the ordinary way first, and the test would pass
-/// whatever the hand-over did.
 #[tokio::test]
 async fn events_read_before_a_drop_reach_a_caller_that_was_behind_and_the_stream_reconnects() {
+    stalled_write(false).await;
+}
+
+/// The socket can hold more output than the caller queue. The reconnect still has to
+/// warn about lost input when that output precedes the detach.
+#[tokio::test]
+async fn input_failure_behind_a_full_queue_survives_a_write_timeout() {
+    stalled_write(true).await;
+}
+
+/// Keep the caller behind until the write fails. Otherwise the ordinary reader
+/// could deliver the whole tail while the write was still in progress.
+async fn stalled_write(with_failure: bool) {
     tokio::time::timeout(Duration::from_secs(60), async {
         // No pings, so nothing but the flood and the input crosses the socket; a short watchdog, which also bounds
         // each write, and a short reconnect wait.
@@ -998,7 +1093,23 @@ async fn events_read_before_a_drop_reach_a_caller_that_was_behind_and_the_stream
             terminal_ladder: ladder(&[10], 10),
             ..ChannelConfig::default()
         };
-        let (handle, mut events, mut accepted, mut first) = attached(config).await;
+        let (addr, mut accepted) = server().await;
+        let (handle, mut events, requests, events_tx) = stream_channels(EVENT_QUEUE);
+        let (signal, failed) = tokio::sync::oneshot::channel();
+        let stream = Stream::<Grid> {
+            dial: helm_dial::<Grid>(HelmEndpoint::new(addr, "test-secret"), &config),
+            ladder: Ladder::new(config.terminal_ladder.clone()),
+            target: attach("s1").into(),
+            config,
+            requests,
+            events: events_tx,
+            attachments: 0,
+            write_failed: Some(signal),
+        };
+        tokio::spawn(stream.run());
+        let mut first = accepted.recv().await.unwrap();
+        replay(&mut first.socket).await;
+        until_event(&mut events, TerminalEvent::ReplayComplete).await;
         // Numbered, so the events show their order and that none is missing or repeated.
         let output = |n: usize| GridOutput::Hello {
             cols: 80,
@@ -1010,8 +1121,7 @@ async fn events_read_before_a_drop_reach_a_caller_that_was_behind_and_the_stream
             let frame = output(n).encode().unwrap();
             first.socket.send(Message::binary(frame)).await.unwrap();
         }
-        // The readiness oracle: the caller's queue is full. The stream read one more frame than that before it stopped
-        // reading, and holds it for the caller.
+        // At least one frame is still in the stream or on the socket.
         while events.events.len() < EVENT_QUEUE {
             tokio::task::yield_now().await;
         }
@@ -1027,37 +1137,87 @@ async fn events_read_before_a_drop_reach_a_caller_that_was_behind_and_the_stream
             data: "x".repeat(16_000),
         };
         handle.input(Attachment(1), vec![part; 1_500]);
-        // The stream writes a whole group before it looks at its queue again, so once the helm's side holds some of the
-        // typing (peeked, never read: reading would let the write go on) the stream is in that write, holding the
-        // event, and stays there until the watchdog ends the socket.
+        // Peek without freeing buffer space for the writer.
         let mut arrived = vec![0; 16 * 1024];
         while first.socket.get_ref().peek(&mut arrived).await.unwrap() < arrived.len() {
             tokio::task::yield_now().await;
         }
 
-        for n in 0..flood {
+        let total = if with_failure {
+            for n in flood..flood + EVENT_QUEUE {
+                first
+                    .socket
+                    .send(Message::binary(output(n).encode().unwrap()))
+                    .await
+                    .unwrap();
+            }
+            let notice = r#"{"type":"detached","reason":"full","code":"input_failed"}"#;
+            first.socket.send(Message::text(notice)).await.unwrap();
+            flood + EVENT_QUEUE
+        } else {
+            flood
+        };
+        tokio::time::timeout(Duration::from_secs(20), failed)
+            .await
+            .expect("write never stalled with the caller queue full")
+            .expect("stream ended before reporting the failed write");
+        assert_eq!(events.events.len(), EVENT_QUEUE);
+        for n in 0..total {
             assert_eq!(
                 next_event(&mut events).await,
                 TerminalEvent::Output(output(n)),
-                "event {n} of {flood}"
+                "event {n} of {total}"
             );
         }
-        // The end comes only from the stalled write. On a host whose socket buffer ceilings were raised far enough to
-        // take all the typing, the write never stalls and nothing ends the socket, so say that rather than letting the
-        // outer timeout report a bare hang.
-        let state = tokio::time::timeout(Duration::from_secs(20), next_event(&mut events))
-            .await
-            .expect(
-                "the premise: the socket ends because the typing stalls its write; it did not, so this host's \
-                 socket buffers took all the typing",
-            );
-        assert_eq!(state, reconnecting(1, 1, ReconnectPhase::Retrying, Some(10)));
+        assert_eq!(
+            next_event(&mut events).await,
+            after_disconnect(1, Some(10), with_failure.then_some("full"), with_failure)
+        );
         let again = accepted.recv().await.unwrap();
-        assert!(again.uri.starts_with("/api/sessions/s1/term?"), "{}", again.uri);
+        assert!(
+            again.uri.starts_with("/api/sessions/s1/term?"),
+            "{}",
+            again.uri
+        );
         drop(first);
     })
     .await
     .expect("the stream test finished in time");
+}
+
+/// The helm can reject part of a paste while the rest is still being written.
+/// Stop draining the socket after the first frame and send a typed failure.
+/// The client must read it before the write watchdog would discard the link.
+#[tokio::test]
+async fn an_input_failure_can_interrupt_a_blocked_group_write() {
+    let (handle, mut events, _accepted, mut first) = attached(ChannelConfig {
+        ping_interval: Duration::from_secs(3600),
+        watchdog: Duration::from_secs(60),
+        terminal_ladder: ladder(&[10], 10),
+        ..ChannelConfig::default()
+    })
+    .await;
+    // As in the stalled-write test above, exceed the loopback socket buffers.
+    let part = GridInput::Text {
+        data: "x".repeat(16_000),
+    };
+    handle.input(Attachment(1), vec![part.clone(); 1_500]);
+    let Some(Ok(Message::Binary(bytes))) =
+        tokio::time::timeout(Duration::from_secs(10), first.socket.next())
+            .await
+            .unwrap()
+    else {
+        panic!("the group never reached the helm");
+    };
+    assert_eq!(GridInput::decode(&bytes).unwrap(), part);
+    let notice = r#"{"type":"detached","reason":"full","code":"input_failed"}"#;
+    first.socket.send(Message::text(notice)).await.unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(10), next_event(&mut events))
+            .await
+            .expect("the detach interrupts the write"),
+        after_disconnect(1, Some(10), Some("full"), true)
+    );
 }
 
 // ---- Recovery past the first attach --------------------------------------------------------------------------------
@@ -1176,11 +1336,11 @@ async fn a_reattach_the_helm_accepts_and_never_answers_is_a_failed_attempt() {
         drop(first);
         assert_eq!(
             next_event(&mut events).await,
-            reconnecting(1, 3, ReconnectPhase::Retrying, Some(10))
+            after_disconnect(3, Some(10), None, false)
         );
         assert_eq!(
             next_event(&mut events).await,
-            reconnecting(1, 3, ReconnectPhase::Retrying, None)
+            after_disconnect(3, None, None, false)
         );
         two_silent_attaches(&mut accepted, &mut events, 2).await;
 
@@ -1222,14 +1382,14 @@ async fn a_probe_past_the_retries_recovers_by_itself_and_starts_the_ladder_over(
 
         drop(first);
         for attempt in 1..=6 {
-            assert_eq!(
-                next_event(&mut events).await,
-                reconnecting(attempt, 6, ReconnectPhase::Retrying, Some(5))
-            );
-            assert_eq!(
-                next_event(&mut events).await,
-                reconnecting(attempt, 6, ReconnectPhase::Retrying, None)
-            );
+            for wait in [Some(5), None] {
+                let expected = if attempt == 1 {
+                    after_disconnect(6, wait, None, false)
+                } else {
+                    reconnecting(attempt, 6, ReconnectPhase::Retrying, wait)
+                };
+                assert_eq!(next_event(&mut events).await, expected);
+            }
             drop(connections.recv().await.unwrap());
         }
         assert_eq!(
@@ -1251,7 +1411,7 @@ async fn a_probe_past_the_retries_recovers_by_itself_and_starts_the_ladder_over(
         drop(probe);
         assert_eq!(
             next_event(&mut events).await,
-            reconnecting(1, 6, ReconnectPhase::Retrying, Some(5)),
+            after_disconnect(6, Some(5), None, false),
             "the ladder started over"
         );
     })

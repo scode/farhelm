@@ -74,11 +74,11 @@ async fn a_reattach_that_sends_no_grid_message_climbs_the_ladder() {
         drop(first);
         assert_eq!(
             next_event(&mut events).await,
-            reconnecting(1, 2, Retrying, Some(10))
+            after_disconnect(2, Some(10), None, false)
         );
         assert_eq!(
             next_event(&mut events).await,
-            reconnecting(1, 2, Retrying, None)
+            after_disconnect(2, None, None, false)
         );
         let silent = accepted.recv().await.unwrap();
         let answered = answer_pings_only(silent.socket);

@@ -43,10 +43,13 @@ filters in the session-list part, and the terminal's own behavior in the termina
 - R-58N4A: When the host returns, the open session's retained terminals retry promptly and automatically, and a session
   kept in the background retries within 30 seconds or when the user returns to it; a rebooted session still shows its
   interrupted card.
-- R-48MNQ: A dropped terminal stream between window and helm shows the same card with
-  `Session unavailable — reconnecting`, the reason if the last attempt was refused with one, and Reconnect now, not a
-  red banner (exceptions in detail). On terminals and chats the button works during scheduled waits. After a brief delay
-  during an attempt it shows why it's unavailable, keeps focus and ignores presses.
+- R-48MNQ: A dropped terminal or chat stream shows the same `Session unavailable — reconnecting` card with the supplied
+  disconnect or refusal reason and a neutral Reconnect now button, without a red detach banner (exceptions in detail).
+  Only a failed retry gets “Last attempt failed”. The button works during scheduled waits. After a brief delay during an
+  attempt it shows why it's unavailable, keeps focus and ignores presses. A reported terminal input failure leaves a
+  separate, non-red warning on its session until dismissed, the session is removed or the UI session ends. Name the
+  terminal when needed and ask the user to check before sending again. Dismiss only reports shown. Never resend
+  uncertain input automatically.
 
 **The empty pane**
 
@@ -267,10 +270,16 @@ test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_host_back_w
 
 ### R-48MNQ: A dropped window-helm stream
 
-A dropped terminal stream between the window and the helm uses the same card with `Session unavailable — reconnecting`
-and a neutral `Reconnect now` button. Recoverable drops show no red detach banner. When the last attempt was refused
-with a reason, whether the host or the helm gave it, the card also shows that reason while the retries go on. The next
-attempt's result replaces or removes it.
+A dropped terminal or chat stream between the window and the helm uses the same card with
+`Session unavailable — reconnecting` and a neutral `Reconnect now` button. Recoverable drops show no red detach banner.
+While disconnected, show the reason the host or helm supplied for a disconnect or refusal. Only a failed retry gets
+“Last attempt failed”. The next attempt's result replaces or removes the reason.
+
+A reported terminal input failure leaves a separate, non-red warning on the session even if the card never appeared. Say
+what failed or might be missing and ask the user to check before sending again. Name the affected terminal when there
+are several. Keep the warning through retries, reconnects, tab and session switches and view eviction. Dismiss only the
+reports shown. A later failure stays visible. Removing the session or ending the UI session clears its warnings. A
+dropped stream alone gives no evidence that input failed. Never resend uncertain input automatically.
 
 While an attempt is under way, `Reconnect now` is shown unavailable and says why, keeps keyboard focus and ignores
 presses. A brief delay first keeps quick attempts from flickering. It is available again during scheduled waits. This
@@ -282,6 +291,10 @@ terminal; stall decisions keep their explicit banners; and a window displaced fr
 everything else (the helm-connection part's one GUI at a time).
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_refused_delete_shows_the_notices_it_held,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::input_warning_survives_fast_success_and_view_eviction,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::input_warning_dismissal_covers_only_the_report_seen,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_reconnect_card_distinguishes_first_refusal_and_live_cut,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_reconnect_card_distinguishes_first_refusal_and_live_cut,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::detached_and_refused_offer_reconnect,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_reconnect_card_gives_the_last_refusals_reason,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_reconnect_card_gives_the_last_refusals_reason,

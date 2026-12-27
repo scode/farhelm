@@ -58,11 +58,11 @@
 //!   and keeps the card up through the restart's wait and catch-up ("Protocol faults" below). A detach that waits for
 //!   the user, a refusal, a close, or a protocol fault past the restarts' bound ends it, and their band takes over.
 //! - **What it draws.** The component layer's accent card ([`crate::components::status_card`], which the session pane's
-//!   Delete scrim shares) on the terminal scrim, with the heading and its spinner, the old explanation line, the phase
-//!   and attempt line ("The phase line" below), why the last attempt was refused when it was refused with a reason, and
+//!   Delete scrim shares) on the terminal scrim, with the heading and its spinner, the explanation, the phase
+//!   and attempt line ("The phase line" below), the reason for the disconnect or refusal when supplied, and
 //!   Reconnect now, which asks the stream to skip its backoff ([`AttachedTerminal::reconnect_now`]). After a brief
 //!   delay the button keeps focus but says why it's unavailable. Only the button checks this so a host coming
-//!   back can still trigger an immediate retry (R-CSP8M). The reason for the last refusal goes
+//!   back can still trigger an immediate retry (R-CSP8M). The reason goes
 //!   with the next attempt's result, an attachment included, since it may no longer be true. The last complete screen
 //!   stays up beneath it. A pane too short for the card scrolls the card, as the old one scrolled: the wheel over it
 //!   scrolls it, and so do Page Up, Page Down, Home and End while Reconnect now holds focus
@@ -89,13 +89,12 @@
 //!
 //! ### The phase line
 //!
-//! The card's third line gives the recovery phase (R-X2Z4P) in the old card's four templates (`reconnect.rs` in
-//! `farhelm-ui` at the reference commit), picked by the latest report ([`Recovery`]) ([`reconnect_line`]):
+//! The latest report ([`Recovery`]) selects one of four phase lines ([`reconnect_line`], R-X2Z4P).
 //!
 //! - an active retry in flight: "Reconnecting (attempt 2 of 6)…";
 //! - waiting for one: "Reconnecting in 1s (attempt 2 of 6)…";
 //! - a background probe in flight: "Checking whether the session is reachable again…";
-//! - waiting for one: "Retrying every 30s — it will reconnect automatically when back online".
+//! - waiting for one: "Retrying every 30s".
 //!
 //! The seconds are the wait as it was scheduled, rounded to the nearest whole second (the old `Math.round`, so the
 //! first rung's half second reads "1s"), and they do not count down. That is the old card's rule, kept on purpose: its
@@ -250,8 +249,8 @@ use farhelm_grid_model::{
     ExitState, GridOutput, LinkKind, Position, Selection, SelectionMode, TerminalLink, web_target,
 };
 use farhelm_helm_client::terminal::{
-    Attachment, AttachmentLease, ReconnectStatus, StreamState, TerminalAttach, TerminalEvent,
-    TerminalEvents, TerminalHandle,
+    Attachment, AttachmentLease, ReconnectOrigin, ReconnectStatus, StreamState, TerminalAttach,
+    TerminalEvent, TerminalEvents, TerminalHandle,
 };
 use farhelm_input_mapping::pointer::{
     Geometry, MouseDeduper, WheelAccumulator, WheelUnit, mode_reports, wheel_goes_to_program,
@@ -394,6 +393,9 @@ pub(crate) struct VoiceGuard {
 /// The owner of one attached terminal. See the module docs.
 pub struct AttachedTerminal {
     target: TerminalTarget,
+    /// The shell tab's display name at the time input fails. Its row can disappear before the user
+    /// reads the warning. The main terminal has no numbered tab.
+    pub(super) tab_label: Option<String>,
     /// A stream restart can reuse the old attachment number. Count interruptions here across streams.
     voice_destination: u64,
     user_inputs: u64,
@@ -714,6 +716,7 @@ impl AttachedTerminal {
             cx.observe_global::<super::text_size::State>(|owner, cx| owner.follow_text_size(cx));
         AttachedTerminal {
             target,
+            tab_label: None,
             voice_destination: 0,
             user_inputs: 0,
             // Selection writes notify only on an actual switch. A view can still be alive when the selection
@@ -1354,15 +1357,34 @@ impl AttachedTerminal {
         // An attachment announced during a recovery is the one the stream comes back on, still catching up; every
         // other state but the drop itself ends the recovery (a detach that waits for the user, a refusal, a close).
         match &state {
-            StreamState::Reconnecting { status, reason } => {
+            StreamState::Reconnecting {
+                status,
+                reason,
+                origin,
+                input_failed,
+            } => {
+                // A whole reconnect can fit in one batch. Record the failure here even if the
+                // card will never draw. Later ticks and failed retries don't repeat this signal.
+                if *input_failed {
+                    crate::session_pane::input_warning::report(
+                        &self.target,
+                        self.tab_label.as_deref(),
+                        cx,
+                    );
+                }
                 // The reattach attached and then dropped before it went live. The ladder starts over at attempt 1
                 // after any attachment, so the attempt number alone would never show this failure.
                 let reattach_dropped =
                     self.recovery.is_some() && matches!(self.stream, StreamState::Attached(_));
-                self.recovering(*status, reason.as_deref(), reattach_dropped, cx);
+                self.recovering(
+                    *status,
+                    reason.as_deref().map(|why| (*origin, why)),
+                    reattach_dropped,
+                    cx,
+                );
             }
-            // Keeps the report of the attempt that attached, which the line still shows as in flight, but not why the
-            // attempt before it was refused: this one was not.
+            // The card stays through replay. The old disconnect or refusal reason expires
+            // immediately, since the attachment has already succeeded.
             StreamState::Attached(_) => {
                 if let Some(recovery) = &mut self.recovery {
                     recovery.reason = None;
@@ -1391,7 +1413,7 @@ impl AttachedTerminal {
     fn recovering(
         &mut self,
         status: ReconnectStatus,
-        reason: Option<&str>,
+        reason: Option<(ReconnectOrigin, &str)>,
         failed: bool,
         cx: &mut Context<Self>,
     ) {

@@ -76,7 +76,7 @@ struct ViewerOptions {
     /// `after_read` seam).
     hold_after_reads: bool,
     /// The attachment's input failure, as its input pump would set it.
-    input_failure: Option<watch::Receiver<Option<String>>>,
+    input_failure: Option<InputMonitor>,
     /// The size the viewer attaches with, which the attach waits for.
     attach_size: Option<Size>,
 }
@@ -559,12 +559,13 @@ async fn an_attach_during_a_replay_ends_with_the_runtime() {
 async fn an_attach_during_a_replay_ends_when_its_input_fails() {
     let (host, _test_host) = replaying_host().await;
     let (failure_tx, failure) = watch::channel(None);
+    let (settle, _) = oneshot::channel();
     tokio::time::pause();
     let attached = tokio::time::Instant::now();
     let mut viewer = Viewer::start_with(
         &host,
         ViewerOptions {
-            input_failure: Some(failure),
+            input_failure: Some(InputMonitor { failure, settle }),
             ..ViewerOptions::default()
         },
     );
@@ -1167,10 +1168,11 @@ async fn a_pause_past_the_stall_timeout_ends_the_stream() {
 async fn a_paused_stream_ends_when_its_input_fails() {
     let (host, test_host) = host_with(1000).await;
     let (failure_tx, failure) = watch::channel(None);
+    let (settle, _) = oneshot::channel();
     let mut viewer = Viewer::start_with(
         &host,
         ViewerOptions {
-            input_failure: Some(failure),
+            input_failure: Some(InputMonitor { failure, settle }),
             ..ViewerOptions::default()
         },
     );
@@ -1426,7 +1428,108 @@ async fn an_unreadable_host_ends_the_stream() {
     assert!(reason.contains("unavailable"), "{reason}");
 }
 
+/// A failed reconnect can wake the stream before the input pump has
+/// reported a lost write. Hold that report until the stream has seen the
+/// unavailable host so the test always exercises the status-first order.
+#[farhelm_testtrace::test]
+async fn an_unreadable_host_does_not_hide_an_input_failure() {
+    let (host, test_host) = host_with(1000).await;
+    let (mut input, monitor) = HostAttach::new(host.clone());
+    let (failure_tx, failure) = watch::channel(None);
+    let (settle, settling) = oneshot::channel();
+    let mut viewer = Viewer::start_with(
+        &host,
+        ViewerOptions {
+            input_failure: Some(InputMonitor { failure, settle }),
+            ..ViewerOptions::default()
+        },
+    );
+    viewer
+        .until("the attach caught up", |viewer| viewer.converged(0))
+        .await;
+    test_host.hold_input().await;
+    input
+        .send_input(GridInput::decode(KEY_A))
+        .expect("a key is taken");
+    assert!(test_host.holds(1, WAIT).await, "the host holds the key");
+    test_host.become_unreadable();
+    tokio::time::timeout(WAIT, settling)
+        .await
+        .expect("the stream sees the host failure")
+        .expect("the stream asks for the pump's verdict");
+    assert!(matches!(
+        host.status().liveness,
+        Liveness::Unavailable { .. }
+    ));
+    let reason = monitor.finish().await.expect("the write was unconfirmed");
+    failure_tx.send_replace(Some(reason.clone()));
+    let ended = tokio::time::timeout(WAIT, &mut viewer.stream)
+        .await
+        .expect("the stream ends")
+        .expect("the stream task does not panic");
+    assert!(matches!(ended, ForwarderEnd::InputFailed(message) if message == reason));
+}
+
 // ---- Input -----------------------------------------------------------------------
+
+/// A terminal can disappear while an input receipt is still outstanding.
+/// Request the final verdict before the host drops its connection so the
+/// pump must keep watching that receipt even after it stops taking input.
+#[farhelm_testtrace::test]
+async fn settling_input_waits_for_the_last_write() {
+    let (host, test_host) = host_with(1000).await;
+    let (mut input, mut monitor) = HostAttach::new(host.clone());
+    test_host.hold_input().await;
+    input
+        .send_input(GridInput::decode(KEY_A))
+        .expect("a key is taken");
+    assert!(test_host.holds(1, WAIT).await, "the host holds the key");
+    monitor
+        .settle
+        .send(tokio::time::Instant::now() + WAIT)
+        .expect("the pump is running");
+    tokio::time::timeout(WAIT, input.queue.closed())
+        .await
+        .expect("the pump stopped accepting input");
+    test_host.become_unreadable();
+    let reason = tokio::time::timeout(WAIT, monitor.failure.wait_for(Option::is_some))
+        .await
+        .expect("the pump resolves the write")
+        .expect("the pump reports the unconfirmed write");
+    assert_eq!(*reason, lost(InputFate::Unknown));
+}
+
+/// The stream can finish before the newly spawned pump gets a turn. A key
+/// accepted in that gap has no receipt and must not be silently discarded.
+#[farhelm_testtrace::test]
+async fn settling_input_reports_a_key_still_in_the_queue() {
+    let (host, _test_host) = host_with(1000).await;
+    let (mut input, monitor) = HostAttach::new(host);
+    input.send_input(GridInput::decode(KEY_A)).unwrap();
+    // No yield between enqueue and settlement on this current-thread runtime.
+    assert!(input.backlog.load(Ordering::SeqCst) > 0);
+    let reason = tokio::time::timeout(WAIT, monitor.finish())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(reason.contains("before all of it was sent"), "{reason}");
+}
+
+/// An output failure needn't kill the input runtime. A receipt still held at
+/// the deadline leaves delivery unknown, even if the host stays connected.
+#[farhelm_testtrace::test]
+async fn settling_input_reports_an_unconfirmed_write_at_the_deadline() {
+    let (host, test_host) = host_with(1000).await;
+    let (mut input, monitor) = HostAttach::new(host.clone());
+    test_host.hold_input().await;
+    input.send_input(GridInput::decode(KEY_A)).unwrap();
+    assert!(test_host.holds(1, WAIT).await, "the host holds the key");
+    tokio::time::pause();
+    assert_eq!(
+        tokio::time::timeout(WAIT, monitor.finish()).await.unwrap(),
+        lost(InputFate::Unknown)
+    );
+}
 
 /// Wait until the host has received exactly `expected`.
 async fn received(test_host: &TestHost, expected: &[u8]) {
@@ -1731,7 +1834,7 @@ async fn answers_and_other_input_never_land_inside_a_paste() {
 async fn a_paste_cut_short_by_a_lost_connection_is_closed_first() {
     let (host, test_host) = bracketed_host().await;
     test_host.hold_input_after(1).await;
-    let (mut input, mut failure) = HostAttach::new(host.clone());
+    let (mut input, mut monitor) = HostAttach::new(host.clone());
     let part = "p".repeat(32 * 1024);
     for at in 0..10 {
         input
@@ -1752,7 +1855,7 @@ async fn a_paste_cut_short_by_a_lost_connection_is_closed_first() {
     test_host.release_input();
     let expected = [first, b"\x1b[201~", DA1_ANSWER].concat();
     received(&test_host, &expected).await;
-    let failed = tokio::time::timeout(WAIT, failure.wait_for(Option::is_some)).await;
+    let failed = tokio::time::timeout(WAIT, monitor.failure.wait_for(Option::is_some)).await;
     assert!(
         failed.is_ok_and(|failed| failed.is_ok()),
         "the input failed"
@@ -1810,13 +1913,13 @@ async fn a_takeover_writes_nothing_of_a_half_collected_paste() {
     drop(new);
 }
 
-/// A paste larger than the backlog fails the attachment's input, and
-/// nothing of it is written.
+/// A paste of exactly 8 MiB fits the app's text limit, but its bracketed
+/// form exceeds the supervisor's input budget. None of it may be written.
 ///
 /// Why: the attachment holds a paste until its last part, so the backlog
 /// bounds how large a paste can be; past the bound it must give the paste
 /// up whole, never write the part it had. Spec: 32 KiB parts are taken
-/// until adding one would exceed the backlog, including the opening marker. The
+/// until the last would exceed the backlog with the paste markers. The
 /// attachment ends, and two markers sent through its pump and `after` from
 /// another caller are all the program reads. The first marker, sent before the
 /// overflow, proves the pump has run while the first paste part was still
@@ -1827,20 +1930,23 @@ async fn a_paste_past_the_backlog_writes_nothing() {
     let (mut input, _failure) = HostAttach::new(host.clone());
     let part_bytes = 32 * 1024;
     let part = paste(&"p".repeat(part_bytes), false);
-    let fitting_parts = (INPUT_BACKLOG - crate::grid_input::PASTE_START.len()) / part_bytes;
+    let paste_bytes = 8 * 1024 * 1024;
+    assert_eq!(INPUT_BACKLOG, paste_bytes);
     input
         .send_input(GridInput::decode(&part))
         .expect("the first part fits");
     pump_passes(&input, &test_host, b"", b'f').await;
-    let mut taken = 1;
-    while input.send_input(GridInput::decode(&part)).is_ok() {
-        taken += 1;
-        assert!(taken <= fitting_parts, "the backlog never refused a part");
+    let parts = paste_bytes / part_bytes;
+    for _ in 1..parts - 1 {
+        input
+            .send_input(GridInput::decode(&part))
+            .expect("all but the last part fit");
     }
-    assert_eq!(
-        taken, fitting_parts,
-        "the paste was refused before the backlog filled"
-    );
+    let last = paste(&"p".repeat(part_bytes), true);
+    let refused = input
+        .send_input(GridInput::decode(&last))
+        .expect_err("the encoded paste exceeds the budget");
+    assert!(refused.to_string().contains("8 MiB"), "{refused}");
     pump_passes(&input, &test_host, b"f", b'g').await;
     drop(input);
     host.send_input(b"after").await.expect("taken");

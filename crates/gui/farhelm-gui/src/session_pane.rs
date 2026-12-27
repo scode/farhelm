@@ -142,6 +142,7 @@ pub(crate) mod card;
 pub(crate) mod details;
 pub(crate) mod header;
 mod hook_band;
+pub(crate) mod input_warning;
 #[cfg(test)]
 pub(crate) use hook_band::golden as hook_band_golden;
 #[cfg(test)]
@@ -298,6 +299,8 @@ pub struct SessionPane {
     spinner: Option<Spinner>,
     /// Where the top row's buttons were last drawn, and the question it opened ([`header::Header`]).
     header: header::Header,
+    /// The exact input failures covered by the last visible Dismiss button.
+    input_warning: crate::prompt::ActionFrame<Vec<std::rc::Rc<input_warning::Warning>>>,
     /// The pulse's ticks for the details bar's running mark, held exactly while the bar shows one in an active window,
     /// and worked out at the top of each frame like `spinner`.
     pulse: Option<ticker::Pulsing>,
@@ -638,6 +641,7 @@ impl SessionPane {
             // A hidden session's successful Delete or Replace can follow a filtered push with no further
             // change to the store or selection (R-6XCCZ). Release its attachment on that reply.
             cx.observe_global::<delete::ConfirmedGone>(Self::prune_parked),
+            cx.observe_global::<input_warning::Warnings>(|_, cx| cx.notify()),
             cx.observe_global_in::<crate::terminal::Carried>(window, |pane, _, cx| {
                 pane.report_unmounted_uploads(false, cx);
             }),
@@ -646,9 +650,9 @@ impl SessionPane {
         // and on the store only for the open session's recovery card and reason, whether shell tabs are listed beside
         // it, whether its row's host is reached (a stale row shows the unavailable card), whether the session is
         // retired (the retired card, and never a terminal) and whether the fleet is empty (Start a session as home),
-        // and for whether a parked session is over. The card's follower reports when any of them changes. So it does
-        // not use `session::observe_current` itself, which would add a sync on every pushed change, and whose callback
-        // gets no window, which every focus move of `sync` needs.
+        // and for removal of sessions with parked views or input warnings. The card's follower reports those changes.
+        // Using `session::observe_current` here would add a sync on every pushed change, and its callback gets no
+        // window, which every focus move of `sync` needs.
         if let Some(connection) = session::connection(cx) {
             observing.push(cx.observe_in(&connection, window, |pane, _, window, cx| {
                 pane.sync(window, cx)
@@ -674,6 +678,7 @@ impl SessionPane {
             handled: cx.try_global::<Chosen>().map_or(0, |chosen| chosen.serial),
             spinner: None,
             header: header::Header::default(),
+            input_warning: Default::default(),
             pulse: None,
             clock: None,
             _card: follow,
@@ -948,9 +953,13 @@ impl SessionPane {
     /// ended go with it, as they do when the open session goes into its card. Uploads have their own
     /// lifetime (R-DYVZK). A listed shell tab's upload can outlive both the set and its main surface.
     ///
+    /// Input warnings follow the same removal evidence even when there's no parked set. They survive
+    /// anything short of removal or a reset, including a switch to a recovery card.
+    ///
     /// Reaching the map at all is what drops every parked set after a reset or while the window is inert
     /// ([`PerSession::current`] starts over then), so it comes before anything that could return early.
     fn prune_parked(&mut self, cx: &mut Context<Self>) {
+        input_warning::prune(cx);
         let parked = self.parked.current(cx);
         parked.owners.retain(|key, _| !parking_over(key, cx));
         parked.recent.retain(|key| !parking_over(key, cx));
@@ -959,13 +968,14 @@ impl SessionPane {
     /// Ask the store follower for a sync even when only a hidden session or the mounted visit's eligibility changed.
     pub(crate) fn parks_in_vain(&self, cx: &App) -> bool {
         let parked = self.parked.read(cx);
-        parked.is_some_and(|parked| {
-            parked
-                .owners
-                .keys()
-                .chain(&parked.recent)
-                .any(|key| parking_over(key, cx))
-        })
+        input_warning::needs_pruning(cx)
+            || parked.is_some_and(|parked| {
+                parked
+                    .owners
+                    .keys()
+                    .chain(&parked.recent)
+                    .any(|key| parking_over(key, cx))
+            })
     }
 
     /// Interruptions in other sessions already get window notices. The open session needs one when the connected
@@ -1258,6 +1268,7 @@ impl Render for SessionPane {
         });
         let Some((key, terminals, copies, card_focus, scroll)) = shown else {
             self.header.clear_action();
+            self.input_warning.clear();
             self.spinner = None;
             self.pulse = None;
             self.clock = None;
@@ -1409,6 +1420,15 @@ impl Render for SessionPane {
             Some(row) if retired::shows_row(row) => Some(retired::draw(&card_focus, window, cx)),
             _ => terminals.map(IntoElement::into_any_element),
         };
+        // Restart and Suspend hold the reconnect card alone. Only an outage or a pending
+        // Delete takes the input warning out of the pane and keyboard order.
+        let warning = input_warning::draw(
+            &mut self.input_warning,
+            &key,
+            notice.is_some() || deleting.is_some(),
+            window,
+            cx,
+        );
         // Over the inert terminals, or alone where a session opened unreachable has none.
         let over = notice.map(|notice| {
             unavailable::draw(
@@ -1425,7 +1445,7 @@ impl Render for SessionPane {
             )
         });
         // The top row, then the lines a long Restart or Replace, a refusal and a YOLO question add, then the trust hint
-        // band, then a stale session's band, then the terminal (or the recovery card in its place, or the unavailable
+        // band, hook, stale and input notices, then the terminal (or the recovery card in its place, or the unavailable
         // card over it), which takes the rest of the height (R-HD5JQ: "the terminal loses no height in the
         // steady state"; the lines and the bands show only while there is something to say), then the details bar.
         // The bar comes last in drawing order as well as on screen, so its controls follow the top row and the terminal
@@ -1453,6 +1473,7 @@ impl Render for SessionPane {
             .children(trust)
             .children(hooks)
             .children(band)
+            .children(warning)
             .child(
                 div()
                     .relative()

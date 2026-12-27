@@ -167,6 +167,176 @@ impl Fleet<'_> {
     }
 }
 
+// ---- Terminal input warnings ---------------------------------------------------------------------------------------
+
+const DISMISS_INPUT: &str = "terminal-input-warning-dismiss";
+
+impl Fleet<'_> {
+    /// Drive the failure on a live attachment. Replaying immediately, without a settle in
+    /// between, exercises a reconnect that can finish before the window gets another frame.
+    fn fail_input(&self, index: usize) {
+        assert_eq!(self.phase(index), FakePhase::Attached);
+        self.opened.borrow_mut()[index]
+            .0
+            .detach(Some(DetachCode::InputFailed), "input backlog");
+    }
+
+    /// Read the polite live region so a painted strip without an accessible name fails too.
+    fn warning(&mut self) -> Option<String> {
+        test_support::label(self.cx, "terminal-input-warning-copy")
+    }
+}
+
+/// A reconnect can erase the card before it paints. Keep the warning through that reconnect
+/// and a round trip to another host with the same bare session id. Nothing should keep the
+/// first stream open or repeat the user's keystroke.
+#[gpui::test]
+fn input_warning_survives_fast_success_and_view_eviction(cx: &mut TestAppContext) {
+    const A: &str = "00000000-0000-4000-8000-000000000002:same";
+    const B: &str = "00000000-0000-4000-8000-000000000003:same";
+    let mut fleet = open_main(
+        cx,
+        vec![
+            listing(
+                &[A, B],
+                &[
+                    session(A).host(2).title("same"),
+                    session(B).host(3).title("same"),
+                ],
+            ),
+            preferences(&[A], None),
+        ],
+    );
+    assert_eq!(fleet.attached(), [A]);
+    fleet.go_live(0);
+    assert!(terminal_focused(fleet.cx));
+    keys(fleet.cx, "x");
+    assert_eq!(fleet.input(0), [letter("x", 88)]);
+    fleet.fail_input(0);
+    fleet.go_live(0);
+    assert!(!fleet.drawn(CARD));
+    let warning = fleet.warning().expect("the warning outlives the card");
+    assert!(warning.contains("main terminal") && warning.contains("Check before sending"));
+    assert!(terminal_focused(fleet.cx));
+    assert_eq!(fleet.input(0), []);
+
+    click(
+        fleet.cx,
+        "session-row-00000000-0000-4000-8000-000000000003:same",
+    );
+    settle(fleet.cx);
+    assert_eq!(fleet.attached(), [A, B]);
+    assert_eq!(fleet.phase(0), FakePhase::Closed);
+    assert_eq!(fleet.warning(), None);
+    click(
+        fleet.cx,
+        "session-row-00000000-0000-4000-8000-000000000002:same",
+    );
+    settle(fleet.cx);
+    assert_eq!(fleet.attached(), [A, B, A]);
+    fleet.go_live(2);
+    assert_eq!(fleet.warning(), Some(warning));
+    assert_eq!(fleet.input(2), []);
+}
+
+/// A plain disconnect has no input-loss evidence. A typed report survives retries, but
+/// dismissing it takes effect immediately and the retry ladder can't bring it back.
+#[gpui::test]
+fn input_warning_is_independent_of_the_retry_reason(cx: &mut TestAppContext) {
+    let mut fleet = open_main(cx, a_and_b());
+    fleet.go_live(0);
+    fleet.opened.borrow_mut()[0].0.drop_link();
+    settle(fleet.cx);
+    assert!(fleet.drawn(CARD));
+    assert_eq!(fleet.warning(), None);
+    fleet.go_live(0);
+    fleet.fail_input(0);
+    settle(fleet.cx);
+    let warning = fleet.warning().expect("typed report");
+    {
+        let mut opened = fleet.opened.borrow_mut();
+        let peer = &mut opened[0].0;
+        peer.attach();
+        peer.detach(Some(DetachCode::Other), "not ready");
+    }
+    settle(fleet.cx);
+    assert_eq!(fleet.warning(), Some(warning.clone()));
+    click(fleet.cx, DISMISS_INPUT);
+    assert_eq!(fleet.warning(), None);
+    fleet.opened.borrow_mut()[0].0.drop_link();
+    settle(fleet.cx);
+    assert!(fleet.drawn(CARD));
+    assert_eq!(fleet.warning(), None);
+    fleet.go_live(0);
+    fleet.fail_input(0);
+    fleet.go_live(0);
+    assert_eq!(fleet.warning(), Some(warning));
+}
+
+/// A second failure can replace the first with identical words beneath a pressed button.
+/// Only a new press can dismiss it. A pointer dismissal leaves typing in the terminal.
+#[gpui::test]
+fn input_warning_dismissal_covers_only_the_report_seen(cx: &mut TestAppContext) {
+    let mut fleet = open_main(cx, a_and_b());
+    fleet.go_live(0);
+    fleet.fail_input(0);
+    fleet.go_live(0);
+    test_support::show_next_frame(fleet.cx);
+    let at = test_support::center(fleet.cx, DISMISS_INPUT);
+    let left = gpui::MouseButton::Left;
+    let none = gpui::Modifiers::none();
+    assert!(terminal_focused(fleet.cx));
+    fleet.cx.simulate_mouse_down(at, left, none);
+    fleet.fail_input(0);
+    fleet.go_live(0);
+    let end = test_support::nudge_held_pointer(fleet.cx, at);
+    assert_eq!(test_support::center(fleet.cx, DISMISS_INPUT), at);
+    fleet.cx.simulate_mouse_up(end, left, none);
+    assert!(fleet.warning().is_some());
+    click(fleet.cx, DISMISS_INPUT);
+    assert_eq!(fleet.warning(), None);
+    assert!(terminal_focused(fleet.cx));
+}
+
+/// Neither a host outage nor an unconfirmed Delete establishes removal. Hold the strip
+/// during each, restore it on recovery or refusal, and forget it on UI session reset.
+#[gpui::test]
+fn input_warning_is_held_during_outage_and_delete_then_reset(cx: &mut TestAppContext) {
+    let mut fleet = open_main(cx, a_and_b());
+    fleet.go_live(0);
+    fleet.fail_input(0);
+    fleet.go_live(0);
+    let warning = fleet.warning().unwrap();
+    fleet.helm.push(change(
+        listing_meta(&["a", "b"], 2, false),
+        &[session("a").stale()],
+        &[],
+    ));
+    settle(fleet.cx);
+    assert_eq!(fleet.warning(), None);
+    fleet.helm.push(change(
+        listing_meta(&["a", "b"], 2, false),
+        &[session("a")],
+        &[],
+    ));
+    settle(fleet.cx);
+    assert_eq!(fleet.warning().as_ref(), Some(&warning));
+    let id = fleet.delete_open_session();
+    assert!(fleet.drawn("terminal-delete-scrim"));
+    assert_eq!(fleet.warning(), None);
+    fleet
+        .helm
+        .reply(id, 409, Some(serde_json::json!("still running")));
+    settle(fleet.cx);
+    assert_eq!(fleet.warning(), Some(warning));
+    fleet.helm.break_channel();
+    settle(fleet.cx);
+    fleet.helm.connect(a_and_b());
+    settle(fleet.cx);
+    assert_eq!(fleet.selected().as_deref(), Some("a"));
+    assert_eq!(fleet.warning(), None);
+}
+
 /// A complete first screen of `cols` by `rows`, as the supervisor replays one: hello, state, one row of text, a frame.
 fn screen(cols: u16, rows: u16) -> Vec<GridOutput> {
     [
@@ -7687,6 +7857,161 @@ mod recent {
         }
     }
 
+    /// Chat shares the reconnect card with its shell tabs, but only a terminal can report
+    /// uncertain terminal input. Keep that tab's name after switching back and even after closure.
+    #[gpui::test]
+    fn input_warning_in_chat_belongs_to_the_shell_tab(cx: &mut TestAppContext) {
+        let (mut fleet, agents) = conversations(cx, &[direct("a").tabs(1)]);
+        fleet.ready_agent(&agents, 0);
+        agents.borrow_mut()[0]
+            .0
+            .detach(Some(DetachCode::Other), "input backlog");
+        settle(fleet.cx);
+        assert!(fleet.drawn(CARD));
+        assert_eq!(fleet.warning(), None);
+        fleet.ready_agent(&agents, 0);
+        assert_eq!(fleet.attached(), ["a"]);
+        assert_eq!(fleet.opened.borrow()[0].1.tab.as_deref(), Some("tab-0"));
+        click(fleet.cx, "session-terminal-tab-tab-0");
+        fleet.go_live(0);
+        fleet.fail_input(0);
+        fleet.go_live(0);
+        let warning = fleet.warning().expect("shell input failed");
+        assert!(warning.contains("Terminal 1"));
+        click(fleet.cx, "session-terminal-tab-agent");
+        assert_eq!(fleet.warning().as_ref(), Some(&warning));
+        fleet
+            .helm
+            .push(change(listing_meta(&["a"], 1, false), &[direct("a")], &[]));
+        settle(fleet.cx);
+        assert_eq!(fleet.phase(0), FakePhase::Closed);
+        assert_eq!(fleet.warning(), Some(warning));
+    }
+
+    /// Failures in different shells can arrive before either has been acknowledged. The
+    /// strip must name both, once each even on a repeat, and one Dismiss covers both.
+    #[gpui::test]
+    fn input_warning_names_both_shells_until_dismissed(cx: &mut TestAppContext) {
+        let (mut fleet, agents) = conversations(cx, &[direct("a").tabs(2)]);
+        fleet.ready_agent(&agents, 0);
+        let [first, second] = ["tab-0", "tab-1"].map(|tab| {
+            fleet
+                .opened
+                .borrow()
+                .iter()
+                .position(|(_, attach)| attach.tab.as_deref() == Some(tab))
+                .expect("both shells attached")
+        });
+        fleet.go_live(first);
+        fleet.go_live(second);
+        fleet.fail_input(first);
+        fleet.go_live(first);
+        let warning = fleet.warning().unwrap();
+        assert!(warning.contains("Terminal 1") && !warning.contains("Terminal 2"));
+        for index in [second, first] {
+            fleet.fail_input(index);
+            fleet.go_live(index);
+            let warning = fleet.warning().unwrap();
+            assert!(
+                warning.contains("Terminal 1 and Terminal 2")
+                    || warning.contains("Terminal 2 and Terminal 1"),
+                "{warning}"
+            );
+            for name in ["Terminal 1", "Terminal 2"] {
+                assert_eq!(warning.matches(name).count(), 1, "{warning}");
+            }
+        }
+        click(fleet.cx, DISMISS_INPUT);
+        assert_eq!(fleet.warning(), None);
+    }
+
+    /// Closed shells can leave more warnings than fit on screen. Each press
+    /// acknowledges only the named pair and uncovers the older reports.
+    #[gpui::test]
+    fn input_warning_dismisses_only_the_visible_pair(cx: &mut TestAppContext) {
+        let (mut fleet, agents) = conversations(cx, &[direct("a").tabs(3)]);
+        fleet.ready_agent(&agents, 0);
+        for tab in ["tab-0", "tab-1", "tab-2"] {
+            let index = fleet
+                .opened
+                .borrow()
+                .iter()
+                .position(|(_, attach)| attach.tab.as_deref() == Some(tab))
+                .expect("shell attached");
+            fleet.go_live(index);
+            fleet.fail_input(index);
+            fleet.go_live(index);
+        }
+        let shown = fleet.warning().unwrap();
+        assert!(
+            shown.contains("Terminal 2 and Terminal 3") && !shown.contains("Terminal 1"),
+            "{shown}"
+        );
+        assert!(shown.contains("one more warning"), "{shown}");
+        click(fleet.cx, DISMISS_INPUT);
+        let older = fleet.warning().unwrap();
+        assert!(
+            older.contains("Terminal 1")
+                && !older.contains("Terminal 2")
+                && !older.contains("Terminal 3"),
+            "{older}"
+        );
+        click(fleet.cx, DISMISS_INPUT);
+        assert_eq!(fleet.warning(), None);
+    }
+
+    /// A hidden session's terminal is gone. Its warning must survive a filtered listing
+    /// and an answered query cut on that host. Only an uncut omission naming the open
+    /// session proves removal. Reopen the same id to make that distinction observable.
+    #[gpui::test]
+    fn input_warning_waits_for_proven_removal(cx: &mut TestAppContext) {
+        let a = session("a").status(json!({"state":"idle"}));
+        let (mut fleet, _) = conversations(cx, &[a.clone(), session("b").host(3)]);
+        fleet.go_live(0);
+        fleet.fail_input(0);
+        fleet.go_live(0);
+        let warning = fleet.warning().unwrap();
+        fleet.visit("b");
+        assert_eq!(fleet.phase(0), FakePhase::Closed);
+        answer_everything(&mut fleet.helm);
+        settle(fleet.cx);
+        click(fleet.cx, "session-status-Running");
+        let (query, body) = one_query(&mut fleet.helm);
+        assert_eq!(body, json!({"status":"running", "selected":"b"}));
+        fleet.helm.push(change(filtered(&["b"], 2, 1), &[], &["a"]));
+        fleet.helm.reply(query.id, 204, None);
+        settle(fleet.cx);
+        assert!(node(&frame(fleet.cx), "session-row-a").is_none());
+        fleet.visit("a");
+        fleet
+            .helm
+            .push(change(carrying(filtered(&["b"], 2, 1), "a"), &[a], &[]));
+        let sent = acknowledge_commands(&mut fleet.helm);
+        assert!(
+            sent.iter()
+                .any(|c| c.body == Some(json!({"status":"running", "selected":"a"})))
+        );
+        settle(fleet.cx);
+        let mut cut = filtered(&["b"], 2, 1);
+        cut.selected_cut = true;
+        fleet.helm.push(change(cut, &[], &["a"]));
+        settle(fleet.cx);
+        assert_eq!(fleet.selected().as_deref(), Some("a"));
+        assert_eq!(fleet.warning(), Some(warning));
+
+        fleet.helm.push(change(filtered(&["b"], 1, 1), &[], &[]));
+        settle(fleet.cx);
+        assert_eq!(fleet.selected().as_deref(), Some("b"));
+        answer_everything(&mut fleet.helm);
+        settle(fleet.cx);
+        fleet
+            .helm
+            .push(change(filtered(&["a", "b"], 2, 2), &[session("a")], &[]));
+        settle(fleet.cx);
+        fleet.visit("a");
+        assert_eq!(fleet.warning(), None);
+    }
+
     /// A reply with no prompt on its way from this window, so it can't count as protected work.
     fn reply(text: &str) -> DirectAgentOutput {
         DirectAgentOutput::AssistantTextDelta {
@@ -8020,6 +8345,35 @@ mod recent {
         let mut commands = fleet.helm.commands();
         assert_eq!(commands.len(), 1, "{commands:?}");
         commands.remove(0)
+    }
+
+    /// The filtered query names only b. A successful Delete proves that a is gone after
+    /// its terminal view has already closed. Reusing the id would expose the old warning
+    /// if the pane missed the reply.
+    #[gpui::test]
+    fn input_warning_is_cleared_by_a_hidden_sessions_delete(cx: &mut TestAppContext) {
+        let mut fleet = open_main(cx, a_and_b());
+        fleet.go_live(0);
+        fleet.fail_input(0);
+        fleet.go_live(0);
+        assert!(fleet.warning().is_some());
+        let delete = remove_from_row(&mut fleet, "session-menu-delete");
+        assert_eq!(delete.method, Method::Delete);
+        assert_eq!(delete.path.split('?').next(), Some("/api/sessions/a"));
+        assert_eq!(fleet.phase(0), FakePhase::Closed);
+        fleet.helm.push(change(filtered(&["b"], 1, 1), &[], &["a"]));
+        settle(fleet.cx);
+        assert_eq!(fleet.selected().as_deref(), Some("b"));
+        fleet.helm.reply(delete.id, 200, Some(json!({})));
+        settle(fleet.cx);
+        fleet
+            .helm
+            .push(change(filtered(&["a", "b"], 2, 2), &[session("a")], &[]));
+        settle(fleet.cx);
+        fleet.visit("a");
+        assert_eq!(fleet.attached(), ["a", "b", "a"]);
+        fleet.go_live(2);
+        assert_eq!(fleet.warning(), None);
     }
 
     /// No further push or selection change need follow a successful Delete. Its reply alone

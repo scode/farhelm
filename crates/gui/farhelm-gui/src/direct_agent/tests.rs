@@ -6257,6 +6257,42 @@ fn reconnect_now_stays_scrollable_during_a_fault_restart(cx: &mut TestAppContext
     }
 }
 
+/// Both an initial refusal and losing a live attachment start the ladder at one. Neither
+/// means a retry failed. The next refusal without an explanation clears the disconnect reason.
+#[gpui::test]
+fn the_reconnect_card_distinguishes_first_refusal_and_live_cut(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let reason = |h: &mut Harness<'_>| {
+        test_support::label(h.cx, crate::terminal::chrome::RECONNECT_REASON_ID)
+    };
+    h.fake().attach();
+    h.fake()
+        .detach(Some(farhelm_proto::DetachCode::Other), "not ready");
+    settle(h.cx);
+    assert_eq!(
+        reason(&mut h).as_deref(),
+        Some("Could not connect: not ready")
+    );
+
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    assert_eq!(reason(&mut h), None);
+    h.fake().detach(
+        Some(farhelm_proto::DetachCode::Other),
+        "session restarted\u{202e}",
+    );
+    settle(h.cx);
+    assert_eq!(
+        reason(&mut h).as_deref(),
+        Some("Disconnected: session restarted<U+202E>")
+    );
+
+    h.fake().attach();
+    h.fake()
+        .detach(Some(farhelm_proto::DetachCode::Other), "   ");
+    settle(h.cx);
+    assert_eq!(reason(&mut h), None);
+}
+
 /// Why: the Farhelm interface shows the terminal's reconnect card and keeps its own copy of what the card says, so it
 /// could drop the reason a refused attach gave, or keep it past the attempt it was for (R-48MNQ). The words can be a
 /// host's, so what is invisible in them must show (R-07RYQ).

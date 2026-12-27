@@ -9,7 +9,7 @@
 //! - **The red status band** ([`status_line`], [`status_banner`]): why the stream is stopped, with Reconnect where it
 //!   waits for the user.
 //! - **The reconnect card** ([`reconnect_card`], [`reconnect_line`]): the calm card over the kept screen while the
-//!   stream comes back by itself (R-48MNQ), with its phase line (R-X2Z4P), the last refusal's reason and Reconnect
+//!   stream comes back by itself (R-48MNQ), with its phase line (R-X2Z4P), the supplied reason and Reconnect
 //!   now, drawn from the surface's [`Recovery`].
 //! - **The hold** ([`Hold`], [`NoticeHold`]): how much of those notices the owner holds back while its own Restart or
 //!   Delete explains what is happening.
@@ -28,7 +28,9 @@
 
 use std::time::{Duration, Instant};
 
-use farhelm_helm_client::terminal::{ReconnectPhase, ReconnectStatus, StreamState, TerminalLadder};
+use farhelm_helm_client::terminal::{
+    ReconnectOrigin, ReconnectPhase, ReconnectStatus, StreamState, TerminalLadder,
+};
 use farhelm_proto::DetachCode;
 use farhelm_proto::host_appearance::HostColor;
 use farhelm_proto::ui_channel::{HostView, PREFERENCES_KEY, Preferences, SessionRow};
@@ -51,9 +53,8 @@ use crate::{theme, ticker};
 /// The reconnect card's heading, the old `paintReconnect`'s words, which R-48MNQ quotes.
 pub(crate) const RECONNECTING_TEXT: &str = "Session unavailable — reconnecting";
 
-/// The reconnect card's explanation, the old card's line word for word.
-pub(crate) const RECONNECT_EXPLANATION: &str =
-    "It will reconnect automatically once the connection is back.";
+/// Even with a working connection, a slow reader can end an attachment.
+pub(crate) const RECONNECT_EXPLANATION: &str = "Farhelm will keep trying automatically.";
 
 /// The phase line's text size and the space between it and the explanation above it: `.session-unavailable-detail`'s
 /// `font-size: 11.5px` and `margin-top: 7px`.
@@ -68,10 +69,6 @@ pub(crate) const RECONNECT_LINE_ID: &str = "terminal-reconnect-status";
 
 /// The reason line's id and selector, for tests and the bridge.
 pub(crate) const RECONNECT_REASON_ID: &str = "terminal-reconnect-reason";
-
-/// The app's words before the reason on the card's reason line. They name nobody, because the reason can be the host's
-/// or the helm's own (a host that isn't connected is refused by the helm), and the notice does not say which.
-const RECONNECT_REASON_LEAD: &str = "Last attempt failed: ";
 
 /// Reconnect now's hover help, the old button's tooltip word for word.
 const RECONNECT_NOW_HELP: &str = "Try reconnecting right away";
@@ -231,9 +228,9 @@ pub(crate) fn status_banner(
 pub(crate) struct Recovery {
     /// What the phase line says.
     pub(crate) status: ReconnectStatus,
-    /// Why the last attempt was refused, when it was refused with a reason; `None` draws no reason line. A host can
-    /// have written it, so it is host text (R-07RYQ).
-    pub(crate) reason: Option<HostText>,
+    /// Keep the event with its explanation. The next attempt number alone can't tell a live cut
+    /// from an initial refusal. Either may carry host text (R-07RYQ).
+    pub(crate) reason: Option<(ReconnectOrigin, HostText)>,
     attempt_since: Option<Instant>,
 }
 
@@ -242,13 +239,15 @@ impl Recovery {
     /// locally, with no refusal to report.
     pub(crate) fn reported(
         status: ReconnectStatus,
-        reason: Option<&str>,
+        reason: Option<(ReconnectOrigin, &str)>,
         previous: Option<&Self>,
         now: Instant,
     ) -> Recovery {
         Recovery {
             status,
-            reason: reason.map(HostText::from_host),
+            reason: reason
+                .filter(|(_, text)| !text.trim().is_empty())
+                .map(|(origin, text)| (origin, HostText::from_host(text))),
             attempt_since: status
                 .next_attempt_in
                 .is_none()
@@ -284,8 +283,8 @@ pub(crate) fn busy_deadline<T: 'static>(
     (!left.is_zero()).then(|| ticker::after(left, cx, move |cx| cx.notify(view)))
 }
 
-/// The reconnect card's phase line for `status`, in the old card's templates word for word (see "The phase line" in
-/// the attached terminal's module docs): an attempt in flight or a wait for one, while retrying or while probing.
+/// The phase line shows what Farhelm is trying and when. A program that stopped reading
+/// input can cause a disconnect even while the host is online.
 /// Only the retrying lines carry the attempt, and only the waits carry the seconds.
 pub(crate) fn reconnect_line(status: ReconnectStatus) -> String {
     let ReconnectStatus {
@@ -303,7 +302,7 @@ pub(crate) fn reconnect_line(status: ReconnectStatus) -> String {
             "Checking whether the session is reachable again…".to_owned()
         }
         (ReconnectPhase::Probing, Some(seconds)) => {
-            format!("Retrying every {seconds}s — it will reconnect automatically when back online")
+            format!("Retrying every {seconds}s")
         }
     }
 }
@@ -387,8 +386,7 @@ pub(crate) fn reconnect_card(
                 .text_color(theme::color(palette.fg_2))
                 .child(HostSentence::new(RECONNECT_LINE_ID).text(reconnect_line(recovery.status))),
         )
-        // Right under the phase line, in its type, because it says how the attempt before that one ended.
-        .when_some(recovery.reason.as_ref(), |card, reason| {
+        .when_some(recovery.reason.as_ref(), |card, (origin, reason)| {
             card.child(
                 div()
                     .debug_selector(|| RECONNECT_REASON_ID.into())
@@ -397,7 +395,11 @@ pub(crate) fn reconnect_card(
                     .text_color(theme::color(palette.fg_2))
                     .child(
                         HostSentence::new(RECONNECT_REASON_ID)
-                            .text(RECONNECT_REASON_LEAD)
+                            .text(match origin {
+                                ReconnectOrigin::LiveDisconnect => "Disconnected: ",
+                                ReconnectOrigin::InitialRefusal => "Could not connect: ",
+                                ReconnectOrigin::FailedRetry => "Last attempt failed: ",
+                            })
                             .host(reason),
                     ),
             )

@@ -11,13 +11,13 @@
 //!
 //! The states the GUI sees follow the real stream's rules ([`crate::terminal`]): `Attaching` first; `Attached` only
 //! ahead of an attachment's first output or end of replay, not when its socket opens; `Reconnecting` when each
-//! reconnect wait begins and again when its attempt starts, numbered on the default ladder, with the reason of the
-//! attempt before when it was refused with one; a detach that stops the stream waits in `Detached`; `Closed` on close
+//! reconnect wait begins and again when its attempt starts, numbered on the default ladder, with the cause of the
+//! disconnect or refusal. A detach that stops the stream waits in `Detached`. The GUI gets `Closed` on close
 //! from every state; each `Attached` carries the next stamp, counted from 1; input sent while not attached, or stamped
 //! for another attachment than the live one, is dropped rather than delivered later; and a group with any part that
 //! does not encode is dropped whole. The fake shares the real stream's code for replay markers (`Replay::take_marker`),
-//! which detach codes stop the stream (`detach_stops`), which detaches give the reconnect a reason
-//! (`refusal_reason`), the ladder's numbers (`crate::reconnect::Ladder`), and whether an input encodes (the stream's
+//! which detach codes stop the stream (`detach_stops`), how to interpret a disconnect (`DropCause`, `ReconnectOrigin`),
+//! the ladder's numbers (`crate::reconnect::Ladder`), and whether an input encodes (the stream's
 //! codec). Everything else is restated here rather than shared, so the real stream's parity test
 //! (`terminal/tests/parity.rs`) plays one script against both and fails when they part. Change a rule in either place
 //! and that test says whether the other still agrees.
@@ -39,9 +39,9 @@ use tokio::sync::mpsc::error::{TryRecvError, TrySendError};
 
 use crate::reconnect::Ladder;
 use crate::terminal::{
-    Attachment, Codec, DirectAgent, DirectAgentAttach, Grid, ReconnectStatus, Replay, Request,
-    StreamEvent, StreamEvents, StreamHandle, StreamState, TerminalAttach, TerminalLadder,
-    detach_stops, refusal_reason, retried_refusal, stream_channels,
+    Attachment, Codec, DirectAgent, DirectAgentAttach, DropCause, Grid, ReconnectOrigin,
+    ReconnectStatus, Replay, Request, StreamEvent, StreamEvents, StreamHandle, StreamState,
+    TerminalAttach, TerminalLadder, detach_stops, retried_refusal, stream_channels,
 };
 
 /// The fake feed's capacity: far more events than any test sends, so sending never waits on the GUI. Tokio allocates
@@ -132,7 +132,7 @@ pub struct FakeStream<I, O> {
     ladder: Ladder,
     /// The wait the GUI was last shown, with the reason beside it, while it runs: `Some` from a break or failed attempt
     /// until the attempt starts.
-    waiting: Option<(ReconnectStatus, Option<String>)>,
+    waiting: Option<(ReconnectStatus, ReconnectOrigin, Option<String>)>,
     /// The size held when the current attempt started (entering `Attaching`, a reconnect's wait ending, or a proven
     /// link's drop, whose attempt starts at once), which its attach asks for. A direct-agent stream has no size and
     /// keeps (0, 0) here, which nothing reads: its handle cannot resize and its attach reports no size.
@@ -312,14 +312,14 @@ impl<I, O> FakeStream<I, O> {
     }
 
     /// The helm detached this viewer. `tab_closed` and `stalled` stop the stream in `Detached` until the GUI takes
-    /// control; `replaced`, `taken_over`, `other` and a missing code reconnect, so the GUI sees `Reconnecting`, with
-    /// `reason` when nothing had attached yet (the helm refused the attach). Panics unless a socket is open.
+    /// control. Other codes reconnect, so the GUI sees `Reconnecting` with any supplied reason. A grid
+    /// `input_failed` also reports the input failure once. Panics unless a socket is open.
     pub fn detach(&mut self, code: Option<DetachCode>, reason: &str) {
         self.require_socket();
         if detach_stops(code, false) {
             self.finish_detach(code, reason, false);
         } else {
-            self.lose_link(refusal_reason(self.phase == FakePhase::Attached, reason));
+            self.lose_link(DropCause::detached(self.stream, code, reason.to_owned()));
         }
     }
 
@@ -366,7 +366,7 @@ impl<I, O> FakeStream<I, O> {
             "the fake terminal drops its link only while connecting or connected, not {:?}",
             self.phase
         );
-        self.lose_link(None);
+        self.lose_link(DropCause::default());
     }
 
     /// A live attachment whose link had proven itself (it answered a ping) drops: the real stream reconnects at once,
@@ -386,6 +386,8 @@ impl<I, O> FakeStream<I, O> {
         let status = self.ladder.schedule(true);
         self.emit(StreamEvent::State(StreamState::Reconnecting {
             status,
+            origin: ReconnectOrigin::LiveDisconnect,
+            input_failed: false,
             reason: None,
         }));
     }
@@ -412,7 +414,7 @@ impl<I, O> FakeStream<I, O> {
         );
         self.start_attempt();
         if retried_refusal(status) {
-            self.lose_link(None);
+            self.lose_link(DropCause::default());
             return;
         }
         self.phase = FakePhase::Refused;
@@ -524,26 +526,30 @@ impl<I, O> FakeStream<I, O> {
 
     /// The link, or the attempt in flight, is gone: schedule the next attempt and show its wait. A live attachment
     /// ending starts the ladder over, as the real stream's does. This path never proves a link, so its attempt always
-    /// waits; [`FakeTerminal::drop_proven_link`] is the one that reconnects at once. `reason` is why the attempt was
-    /// refused, if it was refused with one.
-    fn lose_link(&mut self, reason: Option<String>) {
+    /// waits. [`FakeTerminal::drop_proven_link`] is the one that reconnects at once. Only the card's reason and
+    /// origin carry over to the next attempt. The warning belongs to the failure itself.
+    fn lose_link(&mut self, cause: DropCause) {
         self.start_attempt();
-        if self.phase == FakePhase::Attached {
+        let attached = self.phase == FakePhase::Attached;
+        if attached {
             self.ladder.reset();
         }
         self.phase = FakePhase::Reconnecting;
         let status = self.ladder.schedule(false);
-        self.waiting = Some((status, reason.clone()));
+        let origin = ReconnectOrigin::after(attached, status);
+        self.waiting = Some((status, origin, cause.reason.clone()));
         self.emit(StreamEvent::State(StreamState::Reconnecting {
             status,
-            reason,
+            origin,
+            reason: cause.reason,
+            input_failed: cause.input_failed,
         }));
     }
 
     /// End the running wait, if any, as the real stream does just before it dials: the GUI sees the attempt start,
     /// and the attempt's request takes the size held now.
     fn start_attempt(&mut self) {
-        if let Some((status, reason)) = self.waiting.take() {
+        if let Some((status, origin, reason)) = self.waiting.take() {
             self.attempt_size = self.size;
             let in_flight = ReconnectStatus {
                 next_attempt_in: None,
@@ -551,6 +557,8 @@ impl<I, O> FakeStream<I, O> {
             };
             self.emit(StreamEvent::State(StreamState::Reconnecting {
                 status: in_flight,
+                origin,
+                input_failed: false,
                 reason,
             }));
         }
@@ -596,7 +604,8 @@ mod tests {
         }
     }
 
-    /// The `Reconnecting` state for `attempt` of the default ladder's six retries, waiting `ms` (`None`: in flight).
+    /// The default ladder after a working stream dropped without a reason. Only the first rung follows the
+    /// disconnect itself. Later rungs follow failed attempts.
     fn reconnecting(attempt: u32, phase: ReconnectPhase, ms: Option<u64>) -> StreamState {
         StreamState::Reconnecting {
             status: ReconnectStatus {
@@ -605,8 +614,23 @@ mod tests {
                 phase,
                 next_attempt_in: ms.map(std::time::Duration::from_millis),
             },
+            origin: if attempt == 1 {
+                ReconnectOrigin::LiveDisconnect
+            } else {
+                ReconnectOrigin::FailedRetry
+            },
+            input_failed: false,
             reason: None,
         }
+    }
+
+    /// A connection that never went live starts at the same rung but has no live disconnect to report.
+    fn initial_failure(ms: Option<u64>) -> StreamState {
+        let mut expected = reconnecting(1, Retrying, ms);
+        if let StreamState::Reconnecting { origin, .. } = &mut expected {
+            *origin = ReconnectOrigin::InitialRefusal;
+        }
+        expected
     }
 
     fn state(event: Option<TerminalEvent>) -> StreamState {
@@ -754,10 +778,7 @@ mod tests {
         assert_eq!(state(events.try_recv()), StreamState::Attaching);
         handle.resize(100, 30);
         fake.drop_link();
-        assert_eq!(
-            state(events.try_recv()),
-            reconnecting(1, Retrying, Some(500))
-        );
+        assert_eq!(state(events.try_recv()), initial_failure(Some(500)));
         assert_eq!(
             fake.attach(),
             FakeAttach {
@@ -800,12 +821,9 @@ mod tests {
 
         // An attempt that opened but never went live is a failed attempt: the ladder climbs on, not over.
         fake.drop_link();
-        assert_eq!(
-            state(events.try_recv()),
-            reconnecting(1, Retrying, Some(500))
-        );
+        assert_eq!(state(events.try_recv()), initial_failure(Some(500)));
         fake.attach();
-        assert_eq!(state(events.try_recv()), reconnecting(1, Retrying, None));
+        assert_eq!(state(events.try_recv()), initial_failure(None));
         fake.drop_link();
         assert_eq!(
             state(events.try_recv()),
@@ -841,13 +859,14 @@ mod tests {
     /// of which reconnects exactly as `replaced` does (in the single-UI app its only source is a window that was just
     /// displaced reconnecting a terminal before its Displaced notice arrived, and the window holding the seat attaches
     /// again), and that the fake acts on both answers: a stopping code waits in `Detached`, any other reconnects on the
-    /// ladder's first rung.
+    /// ladder's first rung. Every reconnect keeps its reason. Only a reported input failure sets the warning flag.
     #[test]
     fn a_detach_stops_or_reconnects_by_the_real_streams_rule() {
         for (code, stops) in [
             (Some(DetachCode::Stalled), true),
             (Some(DetachCode::Replaced), false),
             (Some(DetachCode::TakenOver), false),
+            (Some(DetachCode::InputFailed), false),
         ] {
             let (mut fake, _handle, mut events) = FakeTerminal::open(&attach());
             fake.attach();
@@ -861,7 +880,17 @@ mod tests {
                     tab_unavailable: false,
                 }
             } else {
-                reconnecting(1, Retrying, Some(500))
+                StreamState::Reconnecting {
+                    status: ReconnectStatus {
+                        attempt: 1,
+                        of: 6,
+                        phase: Retrying,
+                        next_attempt_in: Some(std::time::Duration::from_millis(500)),
+                    },
+                    origin: ReconnectOrigin::LiveDisconnect,
+                    reason: Some("why".into()),
+                    input_failed: code == Some(DetachCode::InputFailed),
+                }
             };
             assert_eq!(state(events.try_recv()), expected, "detach code {code:?}");
         }
@@ -888,11 +917,8 @@ mod tests {
         // A reconnect can be refused too: the refusal answers the attempt, which starts first.
         fake.drop_link();
         fake.refuse(404);
-        assert_eq!(
-            state(events.try_recv()),
-            reconnecting(1, Retrying, Some(500))
-        );
-        assert_eq!(state(events.try_recv()), reconnecting(1, Retrying, None));
+        assert_eq!(state(events.try_recv()), initial_failure(Some(500)));
+        assert_eq!(state(events.try_recv()), initial_failure(None));
         assert_eq!(
             state(events.try_recv()),
             StreamState::Refused { status: 404 }

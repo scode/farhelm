@@ -64,12 +64,16 @@ side of the UI channel is the helm's.
 - R-FCWQN: Terminal and direct-agent stream reconnects wait 0.5, 1, 2, 4, 8 and 15 s, then probe every 30 s forever; the
   UI channel keeps its own 1-8 s doubling; an attach whose first message does not come in time is a failed attempt
   (exceptions in detail).
-- R-GRV1B: The reconnect card is told each wait and attempt: attempt number, the six retries it counts against, the
-  phase (retrying or probing), the next delay, and the reason if the last attempt was refused with one.
+- R-GRV1B: The stream reports every wait and attempt to the terminal or chat reconnect card, with the attempt number,
+  six-retry count, retry or probe phase and next delay. It distinguishes a live disconnect, an initial refusal and a
+  failed retry and passes on any supplied reason. Each ended attempt replaces or clears that reason. Only a terminal
+  stream reports an `input_failed` detach to its caller, once on the first reconnect event even if the card never
+  appears.
 - R-MSPRF: A 5xx answer to a terminal or direct-agent attach's upgrade is retried on the ladder; any other refusal stops
   and waits for the user.
-- R-NVPBC: The desktop app reattaches after a `replaced`, `taken_over` or `other` detach (a `tab_unavailable` one waits
-  for Reconnect: R-2VD3M) and stops on a stall or a closed tab, on terminal and direct-agent streams alike.
+- R-NVPBC: The desktop app reattaches after a `replaced`, `taken_over`, `input_failed` or `other` detach, except that an
+  `other` marked `tab_unavailable` waits for Reconnect (R-2VD3M). It stops on a stall or a closed tab. Both stream
+  codecs follow the same policy.
 - R-6TMK4: An undecodable binary message on a terminal or direct-agent stream surfaces to the caller as a protocol fault
   and ends that stream rather than reconnecting as a dropped link, so callers bound repeated unreadable streams under
   R-13JEK.
@@ -223,13 +227,17 @@ test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::an_attach_th
 
 ### R-GRV1B: The card sees every wait and attempt
 
-Beyond R-X2Z4P (the recovery phase is visible in the terminal with an immediate retry): the stream reports each wait and
-each attempt to the terminal's or direct agent's reconnect card as it goes, with the attempt number, the six retries it
-counts against, the phase (retrying or probing), the next attempt's delay, and the reason if the last attempt was
-refused with one. Every ended attempt replaces the reason, with nothing when it had none.
+Under R-X2Z4P the user can see the phase of recovery and retry immediately. Even if the card never appears, the first
+reconnect event after a terminal `input_failed` detach reports that failure once. A chat stream never reports a terminal
+input failure. Both streams tell the caller what ended (a live stream, the initial attach or a retry) and keep the
+supplied reason through the wait and the following attempt. The next result replaces it or clears it, including when the
+new reason is blank.
 
 enforced_by:
 test:crates/farhelm-helm-client/src/terminal/tests.rs::a_refused_attach_gives_its_reason_until_the_next_attempt_ends,
+test:crates/farhelm-helm-client/src/terminal/tests.rs::an_input_failure_survives_a_fast_reattach_without_replaying_input,
+test:crates/farhelm-helm-client/src/terminal/tests.rs::each_detach_code_stops_or_reattaches_as_the_policy_says,
+test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::each_detach_code_stops_or_reattaches_a_direct_agent_stream_as_the_policy_says,
 test:crates/farhelm-helm-client/src/terminal/tests/ladder.rs::an_unreachable_terminal_climbs_the_ladder_then_probes_every_30_s,
 test:crates/farhelm-helm-client/src/fake/terminal.rs::the_fake_shows_each_wait_and_attempt_on_the_ladder,
 test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::an_unreachable_direct_agent_climbs_the_terminal_ladder
