@@ -4127,7 +4127,7 @@ fn status_follows_the_session_state() {
 /// queued prompts nothing could send. A Stop during startup breaks the
 /// input the same way just before the agent is reaped, and must still
 /// read as the user's Stop, not a failure (`CONTRACT.md`, R-650Q4,
-/// R-N0Z5E, R-158VX).
+/// R-N0Z5E; `CONTRACT/session-creation.md`, R-158VX).
 ///
 /// Specified: a discarded `initialize` warns and leaves the run starting
 /// through the grace an ending agent gets; past it, with no exit, the run

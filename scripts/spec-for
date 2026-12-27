@@ -225,7 +225,9 @@ open questions are input for the spec-compliance review.
 4. spec file grammar, and rule IDs unique across all spec files;
 5. `enforced_by` targets exist, and a `test:` or `lint:` file holds its name;
 6. rule citations anywhere in the repository (frozen material, the ledger, unlanded plan reports and this tool's own
-   files aside) resolve to a rule or a retired ID;
+   files aside) resolve to a rule or a retired ID. In current rules and source comments an explicit spec path beside
+   a live ID or list of IDs must name the file defining each rule. Scan Rust, Python, shell, JavaScript, TypeScript,
+   TOML and whole-line YAML comments. Ambiguous paths and loose prose are left alone;
 7. every product part other than `global` has an implementer;
 8. size budgets and summary caps, each waived only by its own kind of `[[allowance]]` (`size` or `summary`), and no
    allowance that waives nothing (see "Budgets and summary caps");
@@ -312,6 +314,7 @@ import argparse
 import dataclasses
 import difflib
 import functools
+import io
 import json
 import os
 import posixpath
@@ -320,6 +323,7 @@ import secrets
 import string
 import subprocess
 import sys
+import tokenize
 import tomllib
 from pathlib import Path
 from typing import Callable, Iterable
@@ -1081,15 +1085,15 @@ def parse_spec(path: str, text: str, kind: str) -> SpecFile:
     return spec
 
 
-def paragraphs(body: list[tuple[int, str, bool]]) -> list[tuple[int, str]]:
-    """Prose paragraphs (blank-line separated, code blocks excluded) as (first line number, lines joined by spaces)."""
+def paragraphs(body: list[tuple[int, str, bool]], separator: str = " ") -> list[tuple[int, str]]:
+    """Join prose between blanks and fences. Check 6 keeps newlines to locate each ID in a wrapped list."""
     out: list[tuple[int, str]] = []
     current: list[str] = []
     first = 0
     for number, line, in_code in body + [(0, "", False)]:
         if in_code or not line.strip():
             if current:
-                out.append((first, " ".join(current)))
+                out.append((first, separator.join(current)))
             current = []
             continue
         if not current:
@@ -4686,17 +4690,18 @@ def scans_dependencies(path: str) -> bool:
     )
 
 
-def strip_rust_noise(text: str) -> str:
-    """`text` with comments and literals blanked, so a path in a doc comment or a string is never read as a use."""
-    out: list[str] = []
+def rust_noise(text: str) -> Iterable[tuple[int, int, bool]]:
+    """Yield spans to omit from Rust code, flagging comments so check 6 can read just those spans.
+
+    Both scans need the same literal boundaries. In particular a raw string can contain comment delimiters and
+    quotes, and a nested block comment can contain what looks like the end of the outer comment.
+    """
     pos = 0
     length = len(text)
     while True:
         match = _RUST_NOISE.search(text, pos)
         if match is None:
-            out.append(text[pos:])
-            return "".join(out)
-        out.append(text[pos:match.start()])
+            return
         token = match.group(0)
         end = match.end()
         if token == "/*":
@@ -4716,8 +4721,183 @@ def strip_rust_noise(text: str) -> str:
         elif match.group(1) is not None:
             closing = text.find('"' + match.group(1), end)
             end = length if closing == -1 else closing + 1 + len(match.group(1))
-        out.append(" ")
+        yield match.start(), end, token.startswith("/")
         pos = end
+
+
+def strip_rust_noise(text: str) -> str:
+    """Blank comments and literals so that only paths in code count as uses."""
+    out = []
+    pos = 0
+    for start, end, _ in rust_noise(text):
+        out.extend((text[pos:start], " "))
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
+# A shell fixture can contain a complete second script. Consume quoted text and the body of a here-document
+# before looking for comments. Likewise ignore TypeScript template strings, which include whole Markdown prompts.
+_SHELL_TOKEN = re.compile(
+    r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`"""
+    r"""|<<-?[ \t]*['"]?(\w+)['"]?[^\n]*\n.*?^\t*\1$|(?<!\S)#[^\n]*""", re.M | re.S,
+)
+_SCRIPT_TOKEN = re.compile(
+    r"""'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|//[^\n]*|/\*.*?\*/""", re.S,
+)
+_TOML_TOKEN = re.compile(r"""'''.*?'''|\"\"\".*?\"\"\"|'[^'\n]*'|"(?:\\.|[^"\\\n])*"|#[^\n]*""", re.S)
+
+
+def comment_spans(path: str, text: str) -> Iterable[tuple[int, int]]:
+    """Select comments in Rust, TOML and the repository's shell and web scripts, skipping quoted examples."""
+    if path.endswith(".rs"):
+        for start, end, comment in rust_noise(text):
+            if comment:
+                yield start, end
+    elif path.endswith((".sh", ".ts", ".js", ".mjs", ".toml")):
+        tokens = {".sh": _SHELL_TOKEN, ".toml": _TOML_TOKEN}.get(posixpath.splitext(path)[1], _SCRIPT_TOKEN)
+        for match in tokens.finditer(text):
+            if match.group().startswith(("#", "//", "/*")):
+                yield match.span()
+
+
+def citation_lines(mapping: Mapping, path: str, text: str) -> Iterable[tuple[int, str]]:
+    """Keep source line numbers and gaps. In rules, omit the manifest, introduction and fenced examples."""
+    spec = mapping.specs.get(path)
+    if spec:
+        spans = ([spec.summary_span] if spec.summary_span else []) + list(spec.rule_spans.values())
+        for start, end in spans:
+            for number, line, fenced in spec.lines[start:end]:
+                if not fenced:
+                    yield number, line
+    elif path.endswith((".yaml", ".yml")):
+        # A workflow's indented run block is a string, even where a line in it starts with a hash.
+        block = None
+        for number, line in enumerate(text.splitlines(), 1):
+            if not line.strip():
+                continue
+            indent = len(line) - len(line.lstrip())
+            if block is not None and indent > block:
+                continue
+            block = None
+            if line[indent] == "#":
+                yield number, line[indent + 1:]
+            elif re.search(r"[:\-]\s*[|>][-+\d]*\s*(?:#.*)?$", line):
+                block = indent
+    elif path.endswith(".py"):
+        try:
+            for token in tokenize.generate_tokens(io.StringIO(text).readline):
+                if token.type == tokenize.COMMENT:
+                    yield token.start[0], token.string[1:]
+        except (tokenize.TokenError, IndentationError):
+            # A partial edit can leave a literal open. Don't guess where the next comment begins.
+            return
+    else:
+        pos, number = 0, 1
+        for start, end in comment_spans(path, text):
+            number += text.count("\n", pos, start)
+            if text[pos:start].strip():
+                yield number, ""
+            comment = text[start:end]
+            body = comment[2:].removesuffix("*/") if comment.startswith("/*") else comment.lstrip("/#!")
+            for offset, line in enumerate(body.split("\n")):
+                yield number + offset, line.lstrip(" \t*")
+            number += comment.count("\n")
+            pos = end
+
+
+# A path binds the adjacent list, never the rest of a sentence. In particular the semicolon in
+# "(file, R-XXXXX; R-YYYYY)" ends the citation. A following path can introduce its own list.
+_SPEC_NAME = r"(?<![\w./-])/?(?:[\w.-]+/)*[\w-]+\.md\b"
+_CITED_ID = rf"`?{RULE_CITATION.pattern}`?(?!`)"
+_QUALIFIER = rf"(?:\bin\s+|\(\s*)`?{_SPEC_NAME}"
+_NEXT_ID = rf"(?:\s*,\s*(?:and\s+)?|\s+and\s+){_CITED_ID}"
+# In "file, A and B in other" the qualifier takes B out of the list. In "A and B in file" it governs both.
+_AFTER_FILE = rf"{_CITED_ID}(?:{_NEXT_ID}(?!\s*{_QUALIFIER}))*"
+_BEFORE_FILE = rf"{_CITED_ID}(?:{_NEXT_ID})*"
+# Prefer "file, ID" over the preceding ID in "ID, file, ID", unless "in" explicitly binds the first ID to
+# the file as in "A in file, B in other". A comma by itself also joins unrelated items in
+# bibliographies, so only read the reverse comma form inside a parenthesized pair.
+_FILE_LINK = r"(?:\s*[,:(]\s*|\s+)"
+_PAIR = re.compile(
+    rf"`?(?P<file>{_SPEC_NAME})`?{_FILE_LINK}(?P<ids>{_AFTER_FILE})"
+    rf"|(?P<before>{_BEFORE_FILE})(?:(?P<in_link>\s+in\s+)|\s*\(\s*|\s+|,\s*)(?P<after>`?{_SPEC_NAME}`?)"
+    rf"(?!`)(?(in_link)|(?!(?:\s*[,:(]\s*|[ \t]+){_CITED_ID}))"
+)
+
+
+def citation_file(mapping: Mapping, source: str, name: str) -> str | None:
+    """Resolve local spec names in the checked snapshot. Never use the cited ID to break a tie.
+
+    A bare CONTRACT.md or INTERNALS.md belongs to the module owning the source, even for a claimed file outside
+    that directory. A path with directories can also be relative to the citing file or the repository root.
+    A missing explicit path still warrants a diagnostic.
+    """
+    owners = owners_of(mapping, source).owners
+    if name.startswith("/"):
+        return name.lstrip("/")
+    if "/" not in name:
+        if len(owners) != 1:
+            return None
+        if name in ("CONTRACT.md", "INTERNALS.md"):
+            return join(owners[0], name)
+        local = join(owners[0], name)
+        return local if local in mapping.specs else None
+    bases = {parent_dir(source), *owners}
+    if not name.startswith(("./", "../")):
+        bases.add(".")
+    candidates = {posixpath.normpath(join(base, name)) for base in bases} & mapping.tree.paths
+    if not candidates and not name.startswith(("./", "../")):
+        # Sibling modules often use paths relative to the enclosing src directory.
+        for owner in owners:
+            while owner != ".":
+                owner = parent_dir(owner)
+                candidate = join(owner, name)
+                if candidate in mapping.specs:
+                    candidates.add(candidate)
+    return next(iter(candidates), name) if len(candidates) <= 1 else None
+
+
+def paired_citation_errors(mapping: Mapping, path: str, text: str, rules: dict[str, list[Rule]]) -> Iterable[str]:
+    """Report the ID's line, including for a later member of a list wrapped over several comment lines."""
+    lines = []
+    for number, value in citation_lines(mapping, path, text):
+        if lines and number != lines[-1][0] + 1:
+            lines.append((number, "", False))
+        lines.append((number, value, False))
+    for number, paragraph in paragraphs(lines, "\n"):
+        if ".md" not in paragraph:
+            continue
+        for pair in _PAIR.finditer(paragraph):
+            name = pair["file"] or pair["after"].strip("`")
+            prefix = paragraph[:pair.start()].rstrip()
+            suffix = paragraph[pair.end():]
+            if pair["before"] and "," in paragraph[pair.end("before"):pair.start("after")]:
+                if not prefix.endswith("(") or not suffix.lstrip().startswith(")"):
+                    continue
+            # "file, ID, other file" can be a bibliography. A second path introducing its own IDs
+            # instead makes two citations. A label on the ID also suggests a separate list item.
+            if pair["file"] and not prefix.endswith("("):
+                if re.match(r"\s*\([^)]+\),", suffix):
+                    continue
+                if ("," in paragraph[pair.end("file"):pair.start("ids")]
+                        and RULE_CITATION.fullmatch(pair["ids"].strip("`"))
+                        and re.match(rf"\s*,\s*(?:and\s+)?`?{_SPEC_NAME}`?(?!`|{_FILE_LINK}{_CITED_ID})", suffix)):
+                    continue
+            # A module qualifier like `direct_agent` `CONTRACT.md` rules out the local interpretation.
+            if pair["file"] and "/" not in name and re.search(r"(?:`|['’]s|\broot|\bparent)$", prefix):
+                continue
+            target = citation_file(mapping, path, name)
+            if target is None or (target in mapping.tree.paths and target not in mapping.specs):
+                continue
+            group = "ids" if pair["file"] else "before"
+            for match in RULE_CITATION.finditer(paragraph, *pair.span(group)):
+                rule_id = match.group()
+                homes = rules.get(rule_id, ())
+                if rule_id != PLACEHOLDER_ID and len(homes) == 1 and homes[0].path != target:
+                    at = number + paragraph.count("\n", 0, match.start())
+                    cited = name if name == target else f"{name} ({target})"
+                    yield f"{path}:{at}: cites {rule_id} in {cited}, defined in {homes[0].path}"
 
 
 def _skip_balanced(text: str, start: int, opening: str, closing: str) -> int:
@@ -5193,6 +5373,8 @@ def run_checks(mapping: Mapping) -> CheckResult:
                     line_no += text.count("\n", pos, start)
                     pos = start
                     errors.append(f"{path}:{line_no}: cites {rule_id}, which is no rule and not retired")
+            if cited and ".md" in text:
+                errors.extend(paired_citation_errors(mapping, path, text, rule_index))
             if cited and path not in mapping.specs and not child_of(path, SPEC_LORE):
                 ownership = owners_of(mapping, path)
                 # Bookkeeping notes (such as docs-refresh pointers or changelog fragments) cite rules from other parts

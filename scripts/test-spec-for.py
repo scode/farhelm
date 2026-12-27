@@ -2837,6 +2837,109 @@ class BudgetTest(unittest.TestCase):
 class ReferenceChecksTest(unittest.TestCase):
     """Checks 5, 6, 9, 10 and 12: everything a spec names must exist, and every citation must resolve."""
 
+    def test_paired_citations_check_each_live_id_in_the_named_file(self):
+        """A move can leave both the ID and the old file valid. Check their relationship in both directions.
+
+        Like the journal's two-ID citation, one path can govern several rules. The diagnostic belongs on the
+        offending ID's line, even when the path is in a previous comment or the target no longer exists.
+        """
+        files = base_files()
+        path = "crates/helm/src/lib.rs"
+        files[path] = (
+            "//! (`crates/helm/CONTRACT.md`, R-7HE1M)\n"
+            "/// (INTERNALS.md, R-8HE1M and\n"
+            "/// `R-7HE1M`)\n"
+            "// R-8HE1M in `../CONTRACT.md`\n"
+            "// R-7HE1M (`crates/gone/CONTRACT.md`)\n"
+            "// `crates/proto/CONTRACT.md` (`R-7HE1M`)\n"
+            "// (`R-7HE1M`, `crates/helm/INTERNALS.md`)\n"
+            "// R-5PR0T and R-7HE1M (`crates/helm/CONTRACT.md`)\n"
+            "// (R-5PR0T, R-7HE1M in `crates/helm/CONTRACT.md`)\n"
+            "// R-5PR0T in CONTRACT.md, R-7HE1M in CONTRACT.md.\n"
+            "// CONTRACT.md, R-5PR0T, INTERNALS.md, R-8HE1M.\n"
+        )
+        self.assertEqual(sf.run_checks(mapping_of(files)).errors, [
+            f"{path}:3: cites R-7HE1M in INTERNALS.md (crates/helm/INTERNALS.md), defined in crates/helm/CONTRACT.md",
+            f"{path}:4: cites R-8HE1M in ../CONTRACT.md (crates/helm/CONTRACT.md), defined in crates/helm/INTERNALS.md",
+            f"{path}:5: cites R-7HE1M in crates/gone/CONTRACT.md, defined in crates/helm/CONTRACT.md",
+            f"{path}:6: cites R-7HE1M in crates/proto/CONTRACT.md, defined in crates/helm/CONTRACT.md",
+            f"{path}:7: cites R-7HE1M in crates/helm/INTERNALS.md, defined in crates/helm/CONTRACT.md",
+            f"{path}:8: cites R-5PR0T in crates/helm/CONTRACT.md, defined in crates/proto/CONTRACT.md",
+            f"{path}:9: cites R-5PR0T in crates/helm/CONTRACT.md, defined in crates/proto/CONTRACT.md",
+            f"{path}:10: cites R-5PR0T in CONTRACT.md (crates/helm/CONTRACT.md), defined in crates/proto/CONTRACT.md",
+            f"{path}:11: cites R-5PR0T in CONTRACT.md (crates/helm/CONTRACT.md), defined in crates/proto/CONTRACT.md",
+        ])
+
+    def test_comment_citations_follow_the_claim_even_outside_the_owner(self):
+        """A source file can live in a sibling's directory. Local names follow its owner in the checked tree.
+
+        Comment markers in string literals are data. A real citation after a nested block comment still counts.
+        """
+        files = base_files()
+        path = "crates/helm/src/ntfy.rs"
+        files[path] = (
+            'let a = "// CONTRACT.md, R-7HE1M";\n'
+            'let b = br##"quoted "# /* CONTRACT.md, R-7HE1M */"##;\n'
+            '/* outer /* inner */ CONTRACT.md, R-7HE1M */\n'
+        )
+        self.assertEqual(check_errors(files), f"{path}:3: cites R-7HE1M in CONTRACT.md (crates/ntfy/CONTRACT.md), "
+                         "defined in crates/helm/CONTRACT.md")
+
+    def test_live_rule_pairs_stop_at_another_clause_or_qualifier(self):
+        """The sweep contract uses a semicolon to switch subjects. Neither that ID nor an independently
+        qualified ID belongs to the preceding path. Examples in fences and historical prose are outside check 6's
+        path check, but an adjacent backticked citation in the current rule must still be checked.
+        """
+        files = base_files()
+        path = "crates/helm/INTERNALS.md"
+        files["notes.md"] = "CONTRACT.md, R-8HE1M\n"
+        files[path] = spec("HI", {"R-8HE1M": "(CONTRACT.md, R-7HE1M; R-5PR0T)"}, details={"R-8HE1M": (
+            "`CONTRACT.md`, R-7HE1M and `R-5PR0T` in `crates/proto/CONTRACT.md`.\n"
+            "R-5PR0T, `CONTRACT.md` R-7HE1M. Also `CONTRACT.md` discusses R-5PR0T.\n"
+            "```\nCONTRACT.md, R-5PR0T\n```\n"
+            "`CONTRACT.md` `R-5PR0T`"
+        )})
+        self.assertEqual(check_errors(files), f"{path}:16: cites R-5PR0T in CONTRACT.md (crates/helm/CONTRACT.md), "
+                         "defined in crates/proto/CONTRACT.md")
+
+    def test_script_fixtures_do_not_count_as_comments(self):
+        """Installer tests embed scripts and review tools embed Markdown. Only the enclosing program's real
+        comments should be diagnosed, including after a multi-line literal that looks like another program.
+        """
+        for extension, literal, marker in [
+            ("sh", "cat <<'END'\n# CONTRACT.md, R-8HE1M\nEND", "#"),
+            ("sh", "echo 'output\n# CONTRACT.md, R-8HE1M\n'", "#"),
+            ("py", 'text = """\n# CONTRACT.md, R-8HE1M\n"""', "#"),
+            ("ts", "const text = `\n// CONTRACT.md, R-8HE1M\n`;", "//"),
+            ("js", "x.replace(/'/g, '');\n\n", "//"),
+            ("yml", "run: |\n  # CONTRACT.md, R-8HE1M\n  echo done", "#"),
+            ("toml", 'text = """\n# CONTRACT.md, R-8HE1M\n"""', "#"),
+        ]:
+            with self.subTest(literal=literal):
+                files = base_files()
+                path = f"crates/helm/example.{extension}"
+                files[path] = f"{literal}\n{marker} CONTRACT.md, R-8HE1M\n"
+                self.assertEqual(check_errors(files), f"{path}:4: cites R-8HE1M in CONTRACT.md (crates/helm/CONTRACT.md), "
+                                 "defined in crates/helm/INTERNALS.md")
+
+    def test_citation_paths_do_not_guess_between_competing_readings(self):
+        """A path that exists at both the root and the module, a list of sources and a bare neighboring ID
+        give too little evidence. An ID with its own qualifier still points to the named file.
+        """
+        files = base_files()
+        files["store/CONTRACT.md"] = spec("Local", manifest='summary = "Local."')
+        files["store/INTERNALS.md"] = spec("Local internals")
+        files["crates/helm/src/lib.rs"] = (
+            "// (store/CONTRACT.md, R-7HE1M)\n"
+            "// The sources are `CONTRACT.md`, R-5PR0T (frames), this module's `INTERNALS.md` and the tests.\n"
+            "// R-7HE1M, `CONTRACT/alerts.md` and `CONTRACT/sessions.md`.\n"
+            "// (CONTRACT.md, R-7HE1M and `R-5PR0T` in `CONTRACT/alerts.md`)\n"
+            "// The root `INTERNALS.md` (R-3PR1N) and proto's `CONTRACT.md` (R-5PR0T).\n"
+            "// The sources are `CONTRACT.md`, R-5PR0T, `INTERNALS.md` and the tests.\n"
+        )
+        self.assertEqual(check_errors(files), "crates/helm/src/lib.rs:4: cites R-5PR0T in CONTRACT/alerts.md, "
+                         "defined in crates/proto/CONTRACT.md")
+
     def test_a_test_name_must_appear_as_a_whole_word(self):
         """A substring match let `test:...::restart` pass against a file that only holds `restart_keeps_conversation`,
         so a rule could name a test that does not exist and still pass check 5.

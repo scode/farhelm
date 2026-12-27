@@ -1213,7 +1213,7 @@ check "file version: the lock was released" [ ! -e "$home/Applications/.farhelm-
 # holds the forwarder's path in its hook command lines, reporter variables
 # and PATH, so what it runs, and that it passes everything through unchanged
 # and replaces itself with the program, is relied on by sessions that
-# outlive any one version (SHARED/running-sessions.md, R-JGSPR). A synthetic
+# outlive any one version (SHARED/mac-bundle-layout.md, R-JGSPR). A synthetic
 # bundle holds the installed forwarder and versions whose farhelm reports
 # its arguments, environment, stdin, pid and exit.
 #
