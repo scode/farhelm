@@ -57,10 +57,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Close the active Open-Source Notices window from the keyboard.** Handle Escape on Mac and Linux and Cmd+W on Mac in
-  that window. Leave the main window's tabs and sessions alone and add no menu command. From plan
-  `screen-readers-reach-controls`. Plan: `plans/queue/close-notices-window.md`.
-
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to

@@ -2,11 +2,10 @@
 //! reference commit `24bc0580`.
 //!
 //! The old app rebuilt its toolkit's default menu without Close Window, because that item hard-wires Cmd+W and macOS
-//! hands a menu's key equivalent the key before the page sees it. Cmd+W belongs to the open session's Delete (R-X3S14;
-//! R-W8J6F: "The Mac app's Window menu has no Close Window item; the window close button and Cmd+Q still close the
-//! app", which "leaves Cmd+W to the session"). GPUI offers every key to the focused element's bindings before the
-//! menu, so here the risk is a later change adding a close item or a Cmd+W binding of its own; the tests guard the
-//! whole description, as the old test did.
+//! hands a menu's key equivalent the key before the page sees it. Cmd+W belongs to the session in the main window
+//! (R-X3S14) and closes Open-Source Notices when that window is active (R-W8J6F). GPUI offers every key to the
+//! focused element's bindings before the menu. The tests guard against adding a close item or a Cmd+W binding
+//! to the menu by checking the whole description, as the old test did.
 //!
 //! The arrangement is the old one. Its first submenu, titled "Window", is what macOS shows as the app menu (AppKit
 //! takes the first menu as the application menu whatever its title), and GPUI also makes a menu titled "Window" the
@@ -93,7 +92,7 @@ fn edit(name: &'static str, command: EditCommand, os: OsAction) -> MenuItem {
 /// chords it shows when it runs.
 pub(crate) fn install(cx: &mut App, mac: bool) {
     // Quitting the ordinary way runs the host's quit handler once (`bootstrap::Host::on_quit`), as Cmd+Q, the close
-    // button and SIGTERM all must (R-W8J6F: Cmd+Q and the close button close the app).
+    // button and SIGTERM all must (R-W8J6F: Cmd+Q and the main window's close button close the app).
     cx.on_action(|_: &Quit, cx| cx.defer(super::quit::from_menu));
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOtherApps, cx| cx.hide_other_apps());

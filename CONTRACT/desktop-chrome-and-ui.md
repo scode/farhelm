@@ -51,10 +51,12 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 
 **App menu and notices**
 
-- R-W8J6F: The Mac app's Window menu has no Close Window item; the window close button and Cmd+Q still close the app.
-  These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
+- R-W8J6F: The Mac app's Window menu has no Close Window item. The main window's close button and Cmd+Q still close the
+  app. These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
 - R-NHE74: The Mac app menu has an Open-Source Notices item opening one plain scrolling read-only window of the bundled
   code and font notices and those of the OpenCode, OMP and Muse marks; choosing it again brings that window forward.
+  With Open-Source Notices active, Escape on Mac and Linux and Cmd+W on Mac close only that window. The main window's
+  tabs and sessions stay open.
 - R-6SWP4: On Linux, which has no menu bar, the in-window `?` menu offers Open-Source Notices, opening the same window;
   `farhelm-desktop --licenses` prints the same text.
 
@@ -371,7 +373,7 @@ test:crates/gui/farhelm-gui/src/desktop/tests.rs::the_connection_screens_strip_k
 
 These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
 
-Leaving the item out leaves Cmd+W to the session (Delete, or closing the shown shell tab, R-X3S14).
+In the main window Cmd+W stays with the session (R-X3S14). In Open-Source Notices it closes that window (R-NHE74).
 
 enforced_by: test:crates/gui/farhelm-gui/src/desktop/tests.rs::the_mac_menu_is_the_old_apps_with_no_close_window,
 test:crates/gui/farhelm-gui/src/desktop/tests.rs::closing_the_main_window_quits_and_closing_another_does_not
@@ -380,9 +382,12 @@ test:crates/gui/farhelm-gui/src/desktop/tests.rs::closing_the_main_window_quits_
 
 The window holds the notices of the open-source code and fonts the app includes, and the MIT notices of the OpenCode,
 OMP and Muse marks: the same notices the command line shows, with the license of the fonts the app embeds. Choosing the
-item again brings that window forward rather than opening a second one, and closing it leaves the app running.
+item again brings that window forward rather than opening a second one, and closing it leaves the app running. With
+Open-Source Notices active, Escape on Mac and Linux and Cmd+W on Mac close only that window. The main window's tabs and
+sessions stay open.
 
 enforced_by: test:crates/gui/farhelm-gui/src/desktop/tests.rs::the_notices_item_opens_one_window_and_brings_it_forward,
+test:crates/gui/farhelm-gui/src/desktop/tests.rs::the_notices_close_keys_stay_in_the_active_window,
 test:crates/gui/farhelm-gui/src/desktop/tests.rs::the_notices_window_is_titled_and_fits_its_column,
 test:crates/farhelm-desktop/src/lib.rs::the_desktop_binary_carries_the_dependency_notices,
 test:crates/farhelm-desktop/src/lib.rs::licenses_carry_the_agent_marks_notices

@@ -81,8 +81,7 @@ struct QuitWhenClosed {
 impl Global for QuitWhenClosed {}
 
 /// Quit the app when `main` closes, on every platform, so the host's quit handler runs as it does for any other quit
-/// (R-W8J6F: "the window close button and Cmd+Q still close the app"). Only the main window's
-/// close quits: a second window (the notices window) closing must not.
+/// (R-W8J6F). Closing the Open-Source Notices window leaves the app running.
 ///
 /// Needed on both platforms, for different reasons: on macOS GPUI keeps an app running after its last window closes,
 /// and on Linux it quits only once every window has, so an open notices window would keep it running.

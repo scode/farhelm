@@ -37,7 +37,7 @@ use gpui_component::Root;
 
 use super::{linux_title_bar, title_band};
 use crate::theme::{self, metrics};
-use crate::{assets, bootstrap, components, focus, render_count, root};
+use crate::{actions, assets, bootstrap, components, focus, render_count, root};
 
 /// The window's title, which macOS also lists under the app menu's open windows.
 pub(crate) const TITLE: &str = "Open-Source Notices";
@@ -248,13 +248,28 @@ impl NoticesView {
     }
 }
 
+/// A key can repeat after the front window changes. Only a fresh press in this window should act like its
+/// Close button. The title bar's command also works where the platform draws the button itself.
+fn close_from_keyboard(window: &mut Window, cx: &mut App) {
+    if window.is_window_active() && !focus::key_held(cx) {
+        linux_title_bar::perform(linux_title_bar::Command::Close, window, cx);
+    }
+}
+
 impl Render for NoticesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         render_count::record("open-source-notices", cx);
         let bar = linux_title_bar::bar("notices-title-bar", TITLE, "Close this window", window, cx);
         let ground = content(&self.lines, bar, &self.focus, &self.scroll, window, cx)
             // The bar's drag starts from this window's own press watcher, as the main window's band does.
-            .child(title_band::watch_presses());
+            .child(title_band::watch_presses())
+            // Both the text and the Linux title buttons dispatch through this root. Only on a Mac does the
+            // session action carry Cmd+W. The Linux Delete shortcut has no meaning in this window.
+            .on_action(|_: &actions::Dismiss, window, cx| close_from_keyboard(window, cx));
+        #[cfg(target_os = "macos")]
+        let ground = ground.on_action(|_: &actions::DeleteSession, window, cx| {
+            close_from_keyboard(window, cx);
+        });
         root::wrap(ground, &self.root, window, cx)
     }
 }

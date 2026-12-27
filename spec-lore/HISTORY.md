@@ -9,6 +9,9 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-27 (R-NHE74, R-W8J6F) The maintainer approved Escape and the Mac's Cmd+W for closing Open-Source Notices
+  without adding a Window menu command or changing what Cmd+W does in the main window.
+
 - 2026-12-26 (R-94YRK, R-9BG71, R-MSEN9, R-N0VYH, R-CR7XB, R-0CP42, R-BTHWQ, R-4MQ7F) A session without extra tabs can
   still have work to lose. The maintainer chose one question before Stop or Stop and suspend ends a working agent or a
   live shell, even in a batch. An agent can start working after the click, so the maintainer also chose to check again
