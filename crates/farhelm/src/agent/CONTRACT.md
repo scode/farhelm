@@ -87,7 +87,8 @@ here add the command-line surface on top of them. Agents are taught this surface
 - R-583WC: `farhelm agent hosts|sessions|agents|templates [--json]` is the in-session asking CLI, on the same injected
   credential `farhelm spawn` uses.
 - R-8REE2: A listing prints an aligned table on stdout with `*` marking the asking session and its host; a refusal goes
-  to stderr with a non-zero exit, as for spawn.
+  to stderr with a non-zero exit, as for spawn. For both table and JSON listings a broken stdout pipe ends successfully
+  and quietly. Other stdout errors fail with a diagnostic. A cut table still gets its stderr warning.
 - R-RMDS0: Listing JSON uses schema version 8 with exact IDs, caller identity and completeness fields, writes the
   characters a table spells out as JSON escapes, and omits invocation arguments, credentials, resume templates and
   provider configuration.
@@ -110,7 +111,8 @@ here add the command-line surface on top of them. Agents are taught this surface
   characters; exact host, session and template selector columns print whole (session reference bound in detail).
 - R-W3J69: `--host` takes a NAME as `farhelm agent hosts` prints it, and that NAME column is never truncated.
 - R-WH3TY: Hosts with the same name stay separate listing rows and are refused as ambiguous `--host` targets.
-- R-2RPHB: A cut listing prints its rows on stdout and one warning on stderr.
+- R-2RPHB: A cut table prints its rows on stdout and one warning on stderr. A cut JSON listing reports the cut in the
+  envelope alone.
 - R-M4ZPY: The listing CLI has no timeout of its own; the supervisor bounds the relay.
 
 **Acting on sessions**
@@ -259,9 +261,15 @@ enforced_by: test:crates/farhelm/tests/agent_cli.rs::hosts_asks_as_its_own_sessi
 
 ### R-8REE2: Listing output
 
+For both table and JSON listings a broken stdout pipe ends successfully and quietly. Other stdout errors fail with a
+diagnostic. A cut table still gets its stderr warning.
+
 Why: the reader is usually a model quoting its own shell output.
 
-enforced_by: test:crates/farhelm/tests/agent_cli.rs::hosts_asks_as_its_own_session_and_prints_the_marked_table,
+enforced_by: test:crates/farhelm/tests/agent_cli.rs::a_closed_listing_pipe_preserves_only_the_cut_table_warning,
+test:crates/farhelm/src/main.rs::catalog_listings_accept_a_closed_pipe,
+test:crates/farhelm/src/main.rs::session_listing_handles_early_readers_and_reports_other_output_errors,
+test:crates/farhelm/tests/agent_cli.rs::hosts_asks_as_its_own_session_and_prints_the_marked_table,
 test:crates/farhelm/tests/agent_cli.rs::a_refusal_is_the_supervisors_own_sentence_on_stderr
 
 ### R-RMDS0: The listing JSON envelope
@@ -360,9 +368,13 @@ review
 
 ### R-2RPHB: A cut listing
 
+A cut table prints its rows on stdout and one warning on stderr. A cut JSON listing reports the cut in the envelope
+alone.
+
 Why: a script capturing stdout still gets nothing but the table.
 
-enforced_by: test:crates/farhelm/tests/agent_cli.rs::a_truncated_listing_prints_its_rows_and_warns_on_stderr,
+enforced_by: test:crates/farhelm/tests/agent_cli.rs::sessions_json_has_the_exact_entry_bound_discovery_envelope,
+test:crates/farhelm/tests/agent_cli.rs::a_truncated_listing_prints_its_rows_and_warns_on_stderr,
 test:crates/farhelm/src/render.rs::a_truncated_listing_warns_and_a_complete_one_does_not
 
 ### R-M4ZPY: No listing timeout

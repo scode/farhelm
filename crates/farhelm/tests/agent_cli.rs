@@ -903,6 +903,91 @@ fn sessions_prints_the_marked_table_with_staleness() {
     );
 }
 
+/// Give both output formats the same row so only the cut flag determines whether a warning is due.
+fn one_session(request: ControlMsg, truncated: bool) -> Option<ControlMsg> {
+    let ControlMsg::AgentRequest { req_id, .. } = request else {
+        panic!("farhelm agent must send an AgentRequest, got {request:?}");
+    };
+    Some(ControlMsg::AgentResponse {
+        req_id,
+        outcome: AgentOutcome::Ok {
+            reply: AgentReply::Sessions {
+                caller_host_id: CALLER_ENTRY.to_string(),
+                sessions: vec![AgentSession {
+                    id: format!("{CALLER_ENTRY}:{SESSION}"),
+                    host_id: CALLER_ENTRY.to_string(),
+                    host: Some("this machine".to_string()),
+                    title: "auth".to_string(),
+                    cwd: "/w".to_string(),
+                    agent: "claude".to_string(),
+                    status: "running".to_string(),
+                    current: true,
+                    restart_offer: Default::default(),
+                    stale: false,
+                }],
+                truncated,
+            },
+        },
+    })
+}
+
+/// A reader can be gone before the first write. The binary must exit successfully without
+/// panic text and still warn exactly once for a cut table, even with no stdout reader.
+#[farhelm_testtrace::test]
+async fn a_closed_listing_pipe_preserves_only_the_cut_table_warning() {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
+    for json in [false, true] {
+        for truncated in [false, true] {
+            let temp = farhelm_teststate::tempdir().unwrap();
+            let socket = temp.path().join("supervisor.sock");
+            let (done, thread) =
+                mock_supervisor(&socket, move |request| one_session(request, truncated));
+            let (reader, mut writer) = std::io::pipe().unwrap();
+            drop(reader);
+            assert_eq!(
+                writer.write(b"x").unwrap_err().kind(),
+                std::io::ErrorKind::BrokenPipe
+            );
+
+            // The shared CLI runner would replace the closed pipe with its own capture pipe.
+            let mut command = agent_command_with_args(&socket, &["sessions"]);
+            if json {
+                command.arg("--json");
+            }
+            command
+                .stdin(Stdio::null())
+                .stdout(writer)
+                .stderr(Stdio::piped());
+            let child = tokio::process::Command::from(command)
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let output = tokio::time::timeout(Duration::from_secs(10), child.wait_with_output())
+                .await
+                .expect("listing did not exit")
+                .unwrap();
+            finish_server(done, thread);
+            let expected = if truncated && !json {
+                "warning: this is not the whole fleet; the listing was cut at 1 sessions\n"
+            } else {
+                ""
+            };
+            assert_eq!(
+                String::from_utf8(output.stderr).unwrap(),
+                expected,
+                "json={json}, truncated={truncated}"
+            );
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "json={json}, truncated={truncated}"
+            );
+        }
+    }
+}
+
 /// Spec: a truncated listing prints its rows on stdout and one warning on
 /// stderr naming the cut.
 ///
@@ -914,32 +999,7 @@ fn sessions_prints_the_marked_table_with_staleness() {
 fn a_truncated_listing_prints_its_rows_and_warns_on_stderr() {
     let temp = farhelm_teststate::tempdir().unwrap();
     let socket = temp.path().join("supervisor.sock");
-    let (done, thread) = mock_supervisor(&socket, |request| {
-        let ControlMsg::AgentRequest { req_id, .. } = request else {
-            panic!("farhelm agent must send an AgentRequest, got {request:?}");
-        };
-        Some(ControlMsg::AgentResponse {
-            req_id,
-            outcome: AgentOutcome::Ok {
-                reply: AgentReply::Sessions {
-                    caller_host_id: "host-local".to_string(),
-                    sessions: vec![AgentSession {
-                        id: "session-1".to_string(),
-                        host_id: "1".to_string(),
-                        host: Some("this machine".to_string()),
-                        title: "auth".to_string(),
-                        cwd: "/w".to_string(),
-                        agent: "claude".to_string(),
-                        status: "running".to_string(),
-                        current: true,
-                        restart_offer: Default::default(),
-                        stale: false,
-                    }],
-                    truncated: true,
-                },
-            },
-        })
-    });
+    let (done, thread) = mock_supervisor(&socket, |request| one_session(request, true));
 
     let output = output_with_timeout(agent_command_with_args(&socket, &["sessions"]));
     finish_server(done, thread);
