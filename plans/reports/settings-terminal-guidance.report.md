@@ -54,3 +54,34 @@ details and covered the guide and tunnel help. All three parts of the whole-stac
 reader spotted the existing screen-reader gap in the warning. I fixed it and the independent delta review passed at
 `773f44fe`. The final wording review led to two corrections, verified locally at `2381c2bf`. The size error now explains
 when formatting puts the list over the limit. The wrapper advice applies to both adding and editing an agent.
+
+### Landing
+
+Codex (Farhelm) added a row to the Settings sidebar on main. We refreshed the nine custom agent scenes in both themes
+with that row present. We checked them alongside the tracking, credential and recipe changes in this round. The chat
+guidance and the stalled view notice both leave reconnecting up to the user.
+
+We reviewed all six plans together against main. Independent readers checked every rebased plan in full. Three more
+readers checked the corrections to the probe, Restart, command guidance and Trash. We verified the two relay comments
+against the call path and checked the screenshot references locally.
+
+We ran the Linux tests through `python3 scripts/record-test-run.py`. The first arm64 SSH worker build stopped before
+tests because the Grok change removed a type the Codex probe needs and a new test still used the previous Restart
+signature (`288ec250-72e9-40bb-95e4-ea5bc31e5b6b`). Review also caught a caller missing the new advice argument. After
+those fixes, `cargo nextest run --locked --lib` passed all 7,947 selected CLI, protocol, supervisor, helm and GUI cases
+with four slots and no retries (`97ed0a0a-1077-4e94-8f70-96ce890a5548`, `ab497acc`). Later changes outside Trash were
+comments and reference images. All 88 Trash tests passed with the label fix on x86-64
+(`cargo nextest run --locked -p farhelm-gui --lib -E 'test(/trash::/)'`, `f0004900-9472-4929-84ec-e01bcc945d10`).
+
+On x86-64, `python3 scripts/check-gui-goldens.py --update` captured 822 scenes (`cd320afb-239d-4978-b91a-9b20dd0800a6`,
+`b457b398`). We reviewed and published 32 changed Settings pictures. The later alias correction only affects Trash when
+an alias is present or two names would coincide. The captured fixtures don't have that collision.
+
+`python3 -B scripts/spec-for check` passed each plan with 370 to 379 warnings. Rust formatting, shell syntax,
+ShellCheck, instruction links, changelog format, TODOs and the test delay check passed. Repository-wide dprint flagged
+six unchanged files. The changed Markdown passed separately. We skipped unrelated suites and hosted Mac reruns because
+these landing edits didn't change the Mac process checks or installer. CI runs only on demand.
+
+The additional x86-64 run passed all 252 selected process, report, probe and cleanup tests
+(`cargo nextest run --locked -p farhelm-supervisor --lib`, `d699a2b3-28bd-4f92-99c8-6a79b84526b7`). Gemini 4 Neon High
+found no wording issues in the landing corrections.
