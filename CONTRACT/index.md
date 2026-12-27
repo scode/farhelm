@@ -86,6 +86,12 @@ paths = ["crates/farhelm-proto/grid-fixtures/**","crates/farhelm-proto/src/grid.
 open = ["crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/launch","crates/SHARED/agent-relay.md","crates/SHARED/agent-credentials.md","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md","crates/farhelm-helm/src/sessions","durability-and-upgrades"]
 
 [[trigger]]
+name = "terminal-attach-refusal"
+question = "Independently of the advice shown, does the distinction between a terminal Farhelm will keep checking and one that needs a new adoption attempt still hold?"
+paths = ["crates/farhelm-supervisor/src/service/handlers.rs","crates/farhelm-supervisor/src/hosts/terminal.rs"]
+open = ["crates/farhelm-supervisor/src/service/core/host_handover/INTERNALS.md"]
+
+[[trigger]]
 name = "terminal-host-wire"
 question = "Does this change what a running terminal host, its client tag, the client's hello negotiation, adoption and replay, or a stored terminal snapshot means to a newer or older build? (spec-for lists crates/terminal-host/SPEC.md in full when this opens crates/terminal-host.)"
 paths = ["crates/terminal-host/**","crates/farhelm-supervisor/src/hosts/tag.rs","crates/farhelm-supervisor/src/hosts/client.rs","crates/farhelm-supervisor/src/hosts/lifecycle.rs","crates/farhelm-supervisor/src/hosts/terminal.rs","crates/farhelm-supervisor/src/hosts/terminal/checkpoint.rs","crates/farhelm-supervisor/src/service/core/host_handover.rs","crates/farhelm-supervisor/src/service/core/host_reclaim.rs","crates/farhelm/tests/e2e/host_reclaim.rs","crates/farhelm-supervisor/tests/fixtures/host-tag/**","crates/farhelm-terminal-emulator/src/snapshot/**","crates/farhelm-terminal-emulator/tests/fixtures/snapshots/**"]

@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 // ---- Helpers ---------------------------------------------------------------------------------------------------------
 
 /// A direct-agent attach for `session`. It has no size: the direct surface is not a grid.
-fn agent_attach(session: &str) -> DirectAgentAttach {
+pub(super) fn agent_attach(session: &str) -> DirectAgentAttach {
     DirectAgentAttach {
         session: session.into(),
         lease: AttachmentLease::new(),
@@ -86,7 +86,7 @@ fn prompts() -> DirectAgentOutput {
 }
 
 /// Deliver the complete catch-up in the order a real supervisor uses.
-async fn agent_replay(socket: &mut WebSocketStream<TcpStream>, reply: &str) {
+pub(super) async fn agent_replay(socket: &mut WebSocketStream<TcpStream>, reply: &str) {
     send_output(socket, &snapshot(reply)).await;
     send_output(socket, &prompts()).await;
     socket
@@ -101,7 +101,7 @@ async fn next_agent(events: &mut DirectAgentEvents) -> DirectAgentEvent {
 }
 
 /// Read events until `wanted`, discarding the ones before it.
-async fn until_agent(events: &mut DirectAgentEvents, wanted: DirectAgentEvent) {
+pub(super) async fn until_agent(events: &mut DirectAgentEvents, wanted: DirectAgentEvent) {
     while next_agent(events).await != wanted {}
 }
 

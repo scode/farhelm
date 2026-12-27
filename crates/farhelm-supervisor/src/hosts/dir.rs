@@ -125,6 +125,37 @@ pub enum HostsDirError {
     },
 }
 
+impl HostsDirError {
+    /// Only a positive finding about the folder warrants asking the user to
+    /// fix it. A failed read can clear on the next check (R-48MNQ).
+    pub(crate) fn unsafe_folder(&self) -> Option<String> {
+        Some(match self {
+            Self::Io { .. } => return None,
+            Self::NotADirectory { path, .. } => format!(
+                "Farhelm needs a private folder at {}. A file or symbolic link is there instead.",
+                path.display()
+            ),
+            Self::WrongOwner {
+                path,
+                owner,
+                expected,
+                ..
+            } => format!(
+                "The folder {} belongs to user ID {owner}. It must belong to user ID {expected}.",
+                path.display()
+            ),
+            Self::WrongMode { path, mode, .. } => format!(
+                "The folder {} has permissions {mode:04o}. Set them to 0700 so only its owner has access.",
+                path.display()
+            ),
+            Self::NotInSocketDir { path, dir, .. } => format!(
+                "The folder {} isn't Farhelm's {dir} folder.",
+                path.parent().unwrap_or(Path::new(".")).display()
+            ),
+        })
+    }
+}
+
 /// Create the terminal hosts' socket directory if it is missing, and check
 /// it either way, returning its path.
 ///

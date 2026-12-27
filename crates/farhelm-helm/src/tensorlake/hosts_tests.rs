@@ -4072,12 +4072,14 @@ impl StopAnswer {
                 kind: farhelm_proto::ErrorKind::Conflict,
                 message: "the agent started working".into(),
                 create_unaccepted: false,
+                lasting_refusal: false,
             }),
             StopAnswer::TimedOut => Some(ControlMsg::Error {
                 req_id,
                 kind: farhelm_proto::ErrorKind::Timeout,
                 message: "the supervisor could not finish stopping in time".into(),
                 create_unaccepted: false,
+                lasting_refusal: false,
             }),
         }
     }

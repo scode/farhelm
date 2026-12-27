@@ -16,6 +16,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   waiving any other guard. Restart keeps its own rule. See `stop-ends-working-agent-without-question.md` in #6855 and
   plan `confirm-stop-work`.
 
+- 2026-12-26 (R-48MNQ, R-JARWN, R-W8BNX, R-GRV1B, R-F20D9, R-YP71A, R-HVSQB) A working machine can refuse one session.
+  When it says waiting cannot help, explain why and what can help without a spinner or a promise of reconnection. Keep
+  existing retries so a repair can take effect, including when Farhelm keeps checking an unsafe folder. Older hosts can
+  give a reason without saying whether waiting can help. The maintainer adopted recommendation 2 in
+  `product-council/decisions/2026-12-26-hosts-reconnect-with-reasons-review.md`.
+
 - 2026-12-26 (R-WP6AH, R-YC4WY, R-R5MY8, R-CR7XB, R-0CP42, R-BTHWQ, R-9H18Q, R-2PHC8, R-3VXG8, R-4B1FS, R-HEN3Y)
   Sessions keep running across an app update, but the desktop can hold the only copy of unfinished input. The maintainer
   chose one cancellable warning naming the sessions before Quit, main-window close or Restart to update, keeping drafts

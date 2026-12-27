@@ -649,6 +649,7 @@ fn supervisor_error_replies_exit_nonzero_with_empty_stdout() {
         let temp = farhelm_teststate::tempdir().unwrap();
         let socket = temp.path().join("supervisor.sock");
         let (done, server) = mock_supervisor(&socket, move |_| ControlMsg::Error {
+            lasting_refusal: false,
             create_unaccepted: false,
             req_id,
             kind,
@@ -746,6 +747,7 @@ fn a_refusal_is_printed_escaped() {
     let temp = farhelm_teststate::tempdir().unwrap();
     let socket = temp.path().join("supervisor.sock");
     let (done, server) = mock_supervisor(&socket, |_| ControlMsg::Error {
+        lasting_refusal: false,
         create_unaccepted: false,
         req_id: 1,
         kind: farhelm_proto::ErrorKind::Conflict,

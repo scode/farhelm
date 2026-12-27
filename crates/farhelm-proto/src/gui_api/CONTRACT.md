@@ -140,6 +140,9 @@ See `crates/farhelm-proto/src/ui_channel.rs` and its `path` module for the chann
   ID and Stop guards, then each Stop result and one Suspend outcome for the host.
 - R-2VD3M: Only an initial shell-tab attach refused as Unavailable earns `tab_unavailable: true` (code `other`) on the
   helm's `detached` notice; a desktop that recognizes it waits for Reconnect, and an older helm may omit it.
+- R-W8BNX: For every initial terminal or chat `Unavailable` attach refusal the helm forwards only that supervisor
+  reply's `lasting_refusal` with its reason on the existing `other` notice. Missing or false is unclassified. The bit
+  changes presentation only, including on shell tabs (R-2VD3M). Omit false and default to false on receipt.
 - R-X1SRH: File-transfer JSON bodies and a save's streamed events are `farhelm_proto::file_transfers` types shared by
   helm and helm client.
 - R-P7EN8: Helm and UI share stable lowercase appearance words via `farhelm_proto::host_appearance`; reordering never
@@ -257,6 +260,15 @@ protocol.
 
 enforced_by: test:crates/farhelm-helm/src/terminal.rs::only_an_explicit_unavailable_tab_reply_is_marked,
 test:crates/farhelm-proto/src/terminal_socket.rs::unknown_and_codeless_notices_still_parse, review
+
+### R-W8BNX: Lasting refusals on the detached notice
+
+Forward R-JARWN's indication on `TerminalServerMessage::Detached` with code `other`. Never infer it from the words of a
+refusal. Omit false and default to false on receipt. It changes no retry decision, including the independent
+`tab_unavailable` exception (R-2VD3M).
+
+enforced_by: test:crates/farhelm-proto/src/terminal_socket.rs::lasting_refusal_is_additive,
+test:crates/farhelm-helm/src/terminal.rs::only_unavailable_attach_forwards_lasting_refusal, review
 
 ### R-X1SRH: Shared transfer bodies
 

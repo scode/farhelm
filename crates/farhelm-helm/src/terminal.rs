@@ -333,34 +333,33 @@ fn refused_as_missing_tab(error: &anyhow::Error, q: &TermQuery) -> bool {
 
 /// Preserve the code and reason whether the supervisor ended the stream or
 /// the helm rejected input locally. Only the initial attach can mark a
-/// shell tab unavailable.
+/// shell tab unavailable or report a lasting refusal.
 fn detached_notice(detach: &crate::client::Detach) -> TerminalServerMessage {
     TerminalServerMessage::Detached {
         reason: detach.reason.clone(),
         code: Some(detach.code),
         tab_unavailable: false,
+        lasting_refusal: false,
     }
 }
 
-/// Preserve the source of an initial shell-tab refusal. An unavailable reply from the supervisor means the tab
-/// can stay listed while the client waits for a manual retry. An unavailable host or a dropped link still retries.
+/// Keep the shell-tab marker (R-2VD3M) independent of the supervisor's
+/// lasting indication (R-W8BNX).
 fn refused_attach_notice(error: &anyhow::Error, q: &TermQuery) -> TerminalServerMessage {
     let code = if refused_as_missing_tab(error, q) {
         farhelm_proto::DetachCode::TabClosed
     } else {
         farhelm_proto::DetachCode::Other
     };
-    let tab_unavailable = q.tab.is_some()
-        && error
-            .downcast_ref::<SupervisorError>()
-            .is_some_and(|error| {
-                error.origin() == crate::client::ErrorOrigin::SupervisorReply
-                    && error.kind() == ErrorKind::Unavailable
-            });
+    let unavailable = error.downcast_ref::<SupervisorError>().filter(|error| {
+        error.origin() == crate::client::ErrorOrigin::SupervisorReply
+            && error.kind() == ErrorKind::Unavailable
+    });
     TerminalServerMessage::Detached {
         reason: format!("{error:#}"),
         code: Some(code),
-        tab_unavailable,
+        tab_unavailable: q.tab.is_some() && unavailable.is_some(),
+        lasting_refusal: unavailable.is_some_and(SupervisorError::lasting_refusal),
     }
 }
 
@@ -2572,6 +2571,7 @@ mod tests {
             writer
                 .write_control(&ControlMsg::Error {
                     create_unaccepted: false,
+                    lasting_refusal: false,
                     req_id,
                     message: SENTINEL.to_string(),
                     kind: ErrorKind::NotFound,
@@ -2618,7 +2618,7 @@ mod tests {
     async fn detach_notice_for_initial_attach_failure(
         path: &str,
         expected_terminal: TerminalSelector,
-        reply: Option<ErrorKind>,
+        reply: Option<(ErrorKind, bool)>,
     ) -> serde_json::Value {
         use farhelm_proto::ControlMsg;
         use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
@@ -2647,10 +2647,11 @@ mod tests {
                 terminal, expected_terminal,
                 "the supervisor receives the requested terminal"
             );
-            if let Some(kind) = reply {
+            if let Some((kind, lasting_refusal)) = reply {
                 writer
                     .write_control(&ControlMsg::Error {
                         create_unaccepted: false,
+                        lasting_refusal,
                         req_id,
                         message: "scripted refusal".to_string(),
                         kind,
@@ -2697,7 +2698,13 @@ mod tests {
             } else {
                 TerminalSelector::Agent
             };
-            let notice = detach_notice_for_initial_attach_failure(path, expected, reply).await;
+            let notice = detach_notice_for_initial_attach_failure(
+                path,
+                expected,
+                reply.map(|kind| (kind, false)),
+            )
+            .await;
+            assert!(notice.get("lasting_refusal").is_none(), "{notice}");
             assert_eq!(notice["type"], "detached");
             assert_eq!(notice["code"], "other", "{path} {reply:?}: {notice}");
             assert_eq!(
@@ -2727,9 +2734,50 @@ mod tests {
             TerminalServerMessage::Detached {
                 code: Some(farhelm_proto::DetachCode::Other),
                 tab_unavailable: false,
+                lasting_refusal: false,
                 reason,
             } if reason == "host is disconnected"
         ));
+    }
+
+    /// Identical reasons must produce different notices solely on the
+    /// strength of the typed reply (R-W8BNX). Check the independent
+    /// shell-tab marker too (R-2VD3M).
+    #[farhelm_testtrace::test]
+    async fn only_unavailable_attach_forwards_lasting_refusal() {
+        let main = "/api/sessions/sess-1/term";
+        let chat = "/api/sessions/sess-1/term?stream=direct_agent";
+        let tab = "/api/sessions/sess-1/term?tab=some-tab";
+        for (path, kind, marked, expected) in [
+            (main, ErrorKind::Unavailable, true, true),
+            (chat, ErrorKind::Unavailable, true, true),
+            (chat, ErrorKind::Unavailable, false, false),
+            (tab, ErrorKind::Unavailable, true, true),
+            (main, ErrorKind::NotFound, true, false),
+        ] {
+            let terminal = if path == tab {
+                TerminalSelector::Tab {
+                    id: "some-tab".into(),
+                }
+            } else {
+                TerminalSelector::Agent
+            };
+            let notice =
+                detach_notice_for_initial_attach_failure(path, terminal, Some((kind, marked)))
+                    .await;
+            assert_eq!(notice["type"], "detached");
+            assert_eq!(notice["code"], "other");
+            assert_eq!(notice["reason"], "scripted refusal");
+            assert_eq!(
+                notice["tab_unavailable"].as_bool(),
+                (path == tab).then_some(true)
+            );
+            assert_eq!(
+                notice["lasting_refusal"].as_bool(),
+                expected.then_some(true),
+                "{path} {kind:?}: {notice}"
+            );
+        }
     }
 
     /// An explicit, empty `?lease=` (as opposed to no `?lease=` at all)

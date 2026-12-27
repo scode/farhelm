@@ -49,6 +49,7 @@ fn reconnecting<O>(
             ReconnectOrigin::FailedRetry
         },
         input_failed: false,
+        lasting_refusal: false,
         reason: None,
     })
 }
@@ -70,23 +71,35 @@ fn after_disconnect<O>(
         },
         origin: ReconnectOrigin::LiveDisconnect,
         reason: why.map(str::to_owned),
+        lasting_refusal: false,
         input_failed,
     })
 }
 
-/// [`reconnecting`], in the ladder's active retries, after an attempt refused with `why`.
-fn refused_reconnecting(attempt: u32, of: u32, ms: Option<u64>, why: &str) -> TerminalEvent {
-    match reconnecting(attempt, of, ReconnectPhase::Retrying, ms) {
-        TerminalEvent::State(StreamState::Reconnecting { status, origin, .. }) => {
-            TerminalEvent::State(StreamState::Reconnecting {
-                status,
-                origin,
-                input_failed: false,
-                reason: Some(why.to_owned()),
-            })
-        }
-        other => unreachable!("not a reconnect: {other:?}"),
+/// A refusal adds its reason and marker to the same retry or probe as an ordinary failed dial.
+fn refused_reconnecting<O>(
+    attempt: u32,
+    of: u32,
+    ms: Option<u64>,
+    why: &str,
+    lasting_refusal: bool,
+) -> StreamEvent<O> {
+    let phase = if attempt > of {
+        ReconnectPhase::Probing
+    } else {
+        ReconnectPhase::Retrying
+    };
+    let mut expected = reconnecting(attempt, of, phase, ms);
+    if let StreamEvent::State(StreamState::Reconnecting {
+        reason,
+        lasting_refusal: marked,
+        ..
+    }) = &mut expected
+    {
+        *reason = Some(why.to_owned());
+        *marked = lasting_refusal;
     }
+    expected
 }
 
 /// One accepted socket and the path-and-query it was opened with.
@@ -636,7 +649,7 @@ async fn an_input_failure_survives_a_fast_reattach_without_replaying_input() {
 /// the next attempt could be untrue by then.
 ///
 /// Specified: an attach answered with an `other` detach before anything attached is reported with the notice's reason,
-/// in its wait and its attempt. A second refusal, with a blank reason, is reported without one, a rung up. An attempt
+/// in its wait and its attempt. A blank reason clears both the words and any lasting marker. An attempt
 /// whose connection is dropped after a further refusal replaces that reason with nothing, again a rung up. Once an
 /// attempt has attached, a detach that recovers starts the ladder over and reports the live disconnect's reason.
 #[tokio::test]
@@ -653,27 +666,28 @@ async fn a_refused_attach_gives_its_reason_until_the_next_attempt_ends() {
             next_event(&mut events).await,
             TerminalEvent::State(StreamState::Attaching)
         );
-        let refusal = |why: &str| {
+        let refusal = |why: &str, lasting_refusal| {
             let notice = TerminalServerMessage::Detached {
                 reason: why.to_owned(),
                 code: Some(DetachCode::Other),
                 tab_unavailable: false,
+                lasting_refusal,
             };
             Message::text(notice.to_text())
         };
 
         let mut refused = accept_upgrade(connections.recv().await.unwrap()).await;
         let off = "host is disconnected";
-        refused.socket.send(refusal(off)).await.unwrap();
+        refused.socket.send(refusal(off, false)).await.unwrap();
         for ms in [Some(10), None] {
             assert_eq!(
                 next_event(&mut events).await,
-                refused_reconnecting(1, 4, ms, off)
+                refused_reconnecting(1, 4, ms, off, false)
             );
         }
 
         let mut refused = accept_upgrade(connections.recv().await.unwrap()).await;
-        refused.socket.send(refusal(" ")).await.unwrap();
+        refused.socket.send(refusal(" ", true)).await.unwrap();
         for ms in [Some(20), None] {
             assert_eq!(
                 next_event(&mut events).await,
@@ -682,12 +696,12 @@ async fn a_refused_attach_gives_its_reason_until_the_next_attempt_ends() {
         }
 
         let mut refused = accept_upgrade(connections.recv().await.unwrap()).await;
-        let gone = "no such session";
-        refused.socket.send(refusal(gone)).await.unwrap();
+        let damaged = "terminal folder needs repair";
+        refused.socket.send(refusal(damaged, true)).await.unwrap();
         for ms in [Some(30), None] {
             assert_eq!(
                 next_event(&mut events).await,
-                refused_reconnecting(3, 4, ms, gone)
+                refused_reconnecting(3, 4, ms, damaged, true)
             );
         }
 
@@ -703,7 +717,8 @@ async fn a_refused_attach_gives_its_reason_until_the_next_attempt_ends() {
         let mut live = accept_upgrade(connections.recv().await.unwrap()).await;
         replay(&mut live.socket).await;
         until_event(&mut events, TerminalEvent::ReplayComplete).await;
-        live.socket.send(refusal(off)).await.unwrap();
+        // A spurious marker on a live disconnect cannot turn it into an attach refusal.
+        live.socket.send(refusal(off, true)).await.unwrap();
         assert_eq!(
             next_event(&mut events).await,
             after_disconnect(4, Some(10), Some(off), false),
@@ -712,6 +727,81 @@ async fn a_refused_attach_gives_its_reason_until_the_next_attempt_ends() {
     })
     .await
     .expect("the stream test finished in time");
+}
+
+/// Both streams must pick up a repair even after a host said waiting alone wouldn't help. The first wait
+/// exceeds the test timeout so only Reconnect now can skip it. The probes run without further requests.
+#[tokio::test]
+async fn lasting_refusals_keep_probing_until_repair() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let config = ChannelConfig {
+            terminal_ladder: ladder(&[3_600_000], 10),
+            ..ChannelConfig::default()
+        };
+        let (addr, mut accepted) = server().await;
+        let endpoint = HelmEndpoint::new(addr, "test-secret");
+        let (handle, mut events) = open_terminal(endpoint.clone(), attach("s1"), config.clone());
+        let mut terminal = refuse_until_repair(&mut accepted, &handle, &mut events).await;
+        replay(&mut terminal.socket).await;
+        assert_eq!(
+            next_event(&mut events).await,
+            TerminalEvent::State(StreamState::Attached(Attachment(1)))
+        );
+        until_event(&mut events, TerminalEvent::ReplayComplete).await;
+        handle.close();
+
+        let (handle, mut events) =
+            open_direct_agent(endpoint, direct_agent::agent_attach("s2"), config);
+        let mut chat = refuse_until_repair(&mut accepted, &handle, &mut events).await;
+        direct_agent::agent_replay(&mut chat.socket, "recovered").await;
+        assert_eq!(
+            events.recv().await.unwrap(),
+            DirectAgentEvent::State(StreamState::Attached(Attachment(1)))
+        );
+        direct_agent::until_agent(&mut events, DirectAgentEvent::ReplayComplete).await;
+    })
+    .await
+    .expect("both streams reached replay after repair");
+}
+
+/// Repeat the same explanation with and without the marker so matching prose or keeping a stale marker
+/// would fail. The last refusal changes the reason and the next probe finds the session repaired.
+async fn refuse_until_repair<I, O: std::fmt::Debug + PartialEq>(
+    accepted: &mut mpsc::UnboundedReceiver<Accepted>,
+    handle: &StreamHandle<I>,
+    events: &mut StreamEvents<O>,
+) -> Accepted {
+    assert_eq!(
+        events.recv().await,
+        Some(StreamEvent::State(StreamState::Attaching))
+    );
+    for (attempt, why, lasting_refusal) in [
+        (1, "folder unavailable", true),
+        (2, "folder unavailable", true),
+        (3, "folder unavailable", false),
+        (4, "newer format", true),
+    ] {
+        let mut peer = accepted.recv().await.unwrap();
+        let notice = TerminalServerMessage::Detached {
+            reason: why.into(),
+            code: Some(DetachCode::Other),
+            tab_unavailable: false,
+            lasting_refusal,
+        };
+        peer.socket
+            .send(Message::text(notice.to_text()))
+            .await
+            .unwrap();
+        let delay = if attempt == 1 { 3_600_000 } else { 10 };
+        for wait in [Some(delay), None] {
+            let expected = refused_reconnecting(attempt, 1, wait, why, lasting_refusal);
+            assert_eq!(events.recv().await, Some(expected));
+            if attempt == 1 && wait.is_some() {
+                handle.reconnect_now();
+            }
+        }
+    }
+    accepted.recv().await.unwrap()
 }
 
 /// The "Reconnect now" button must skip the wait (an hour here, so only the request can explain the prompt attach),

@@ -61,8 +61,10 @@ contract; how Restart replaces a host is `crates/farhelm-supervisor/src/service/
 - R-S1W5K: One host's re-adoption try takes the lifecycle claim without waiting, re-checks the handle and generation,
   looks only at the handle's socket, and never installs after an orderly stop began. Directory recovery keeps the same
   fences over many sessions (detail).
-- R-HVSQB: A handle whose reason will not pass on its own is not retried, and a failed try's new reason can stop the
-  retries.
+- R-HVSQB: Do not retry adoption for a reason that rules out another attempt in this supervisor, including another
+  protocol version, snapshot format or tag, an unreadable launch record or a replacement process. A failed try's new
+  reason can stop retries. Keep rechecking a known socket whose directory could not be scanned, even when fixing the
+  directory needs intervention (R-WQRM7).
 - R-3EY1R: A Delete that aborts an unavailable runtime without finishing may leave it eligible for re-adoption. Delete's
   retry then acts through the replacement runtime.
 - R-NN9S9: A tab re-adoption checks the cell still holds that exact tab handle with no failed close; a tab runtime that
@@ -312,10 +314,12 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readopt
 
 ### R-HVSQB: Reasons that will not pass
 
-Such reasons are another protocol version, snapshot format or tag, or a launch record that cannot be read. A failed try
-leaves a placeholder with its new reason.
+Reasons that stop retries include another protocol version, snapshot format or tag, an unreadable launch record and a
+different process answering for an adopted terminal (R-NJAEC). A failed try leaves a placeholder with its new reason. A
+refused socket directory alone does not stop retries of a known socket (R-WQRM7).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unsafe_folder_marks_main_and_tab_refusals_until_repair,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_leaves_a_nonpassing_midlife_reason_alone
 
 ### R-3EY1R: Delete racing re-adoption

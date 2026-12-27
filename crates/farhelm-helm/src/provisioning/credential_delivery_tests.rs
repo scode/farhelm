@@ -4214,12 +4214,14 @@ impl StandInSupervisor {
                         Answer::Synced => ControlMsg::CredentialFileSynced { req_id },
                         Answer::Refused => ControlMsg::Error {
                             create_unaccepted: false,
+                            lasting_refusal: false,
                             req_id,
                             kind: farhelm_proto::ErrorKind::InvalidRequest,
                             message: "fixture refusal".into(),
                         },
                         Answer::Diagnostic(text, copies) => ControlMsg::Error {
                             create_unaccepted: false,
+                            lasting_refusal: false,
                             req_id,
                             kind: farhelm_proto::ErrorKind::Internal,
                             message: text.repeat(copies),

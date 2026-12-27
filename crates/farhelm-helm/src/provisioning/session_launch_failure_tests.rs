@@ -394,6 +394,7 @@ impl Fixture {
                     req_id,
                     kind: farhelm_proto::ErrorKind::InvalidRequest,
                     create_unaccepted: true,
+                    lasting_refusal: false,
                     message: "injected first session refusal".into(),
                 }
             } else {
@@ -746,6 +747,7 @@ async fn check_first_answer(lost: bool, cleanup_fails: bool) {
                 req_id,
                 kind: farhelm_proto::ErrorKind::Timeout,
                 create_unaccepted: false,
+                lasting_refusal: false,
                 message: CAUSE.into(),
             };
         }

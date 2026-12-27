@@ -31,8 +31,8 @@
 //!   batch (so a flood redraws once per turn, not once per message), and then yields to the executor, so a flood cannot
 //!   hold the main thread and frames keep their turn.
 //! - One status line, or the reconnect card. Whenever the stream is not live and not catching up, one line in the old
-//!   app's red banner says why, with a Reconnect button where the stream waits for the user. A stream that dropped
-//!   and is coming back by itself says so on a calm card over the kept screen instead ("The reconnect card" below).
+//!   app's red banner says why, with a Reconnect button where the stream waits for the user. A stream that keeps
+//!   retrying says so on a calm card over the kept screen instead ("The reconnect card" below).
 //!   Its owner can hold these back, with the exit line, while something else explains what is happening
 //!   ([`AttachedTerminal::hold_notices`]).
 //! - A protocol fault restarts the stream. A message the grid model refuses, or one the helm client could not decode,
@@ -48,20 +48,17 @@
 //!
 //! ## The reconnect card
 //!
-//! A drop the stream recovers from by itself (R-48MNQ) needs no action from the user, so it gets the old app's
-//! outage card (`paintReconnect` in terminal.js at the reference commit) rather than the red band that a stall, a
-//! refusal or a closed stream keeps. Here's the TLDR of how it behaves:
+//! R-48MNQ governs what the card says and when it shows a spinner. A stream can keep
+//! checking even when waiting alone won't help. The red band covers a stopped stream,
+//! including a shell tab waiting for the user to retry (R-2VD3M).
 //!
 //! - **When.** From the stream's `Reconnecting` until the attachment it comes back on has replayed and gone live
 //!   ([`AttachedTerminal::reconnecting`]). The card stays through that catch-up, as the old one stayed until the replay
 //!   was revealed: the kept screen is not live and takes no input until then. A protocol fault restarts the stream
 //!   and keeps the card up through the restart's wait and catch-up ("Protocol faults" below). A detach that waits for
-//!   the user, a refusal, a close, or a protocol fault past the restarts' bound ends it, and their band takes over.
-//! - **What it draws.** The component layer's accent card ([`crate::components::status_card`], which the session pane's
-//!   Delete scrim shares) on the terminal scrim, with the heading and its spinner, the explanation, the phase
-//!   and attempt line ("The phase line" below), the reason for the disconnect or refusal when supplied, and
-//!   Reconnect now, which asks the stream to skip its backoff ([`AttachedTerminal::reconnect_now`]). After a brief
-//!   delay the button keeps focus but says why it's unavailable. Only the button checks this so a host coming
+//!   the user, a refusal that stops retries, a close, or a protocol fault past the restarts' bound ends it.
+//! - **Retry and scroll.** Reconnect now asks the stream to skip its backoff ([`AttachedTerminal::reconnect_now`]).
+//!   After a brief delay the button keeps focus but says why it's unavailable. Only the button checks this so a host coming
 //!   back can still trigger an immediate retry (R-CSP8M). The reason goes
 //!   with the next attempt's result, an attachment included, since it may no longer be true. The last complete screen
 //!   stays up beneath it. A pane too short for the card scrolls the card, as the old one scrolled: the wheel over it
@@ -89,24 +86,19 @@
 //!
 //! ### The phase line
 //!
-//! The latest report ([`Recovery`]) selects one of four phase lines ([`reconnect_line`], R-X2Z4P).
-//!
-//! - an active retry in flight: "Reconnecting (attempt 2 of 6)…";
-//! - waiting for one: "Reconnecting in 1s (attempt 2 of 6)…";
-//! - a background probe in flight: "Checking whether the session is reachable again…";
-//! - waiting for one: "Retrying every 30s".
+//! The latest report ([`Recovery`]) selects the phase line ([`chrome::reconnect_line`], R-X2Z4P).
+//! The stream reports waits and attempts even for a lasting refusal (R-48MNQ).
 //!
 //! The seconds are the wait as it was scheduled, rounded to the nearest whole second (the old `Math.round`, so the
 //! first rung's half second reads "1s"), and they do not count down. That is the old card's rule, kept on purpose: its
 //! source says a per-second repaint of the overlay buys nothing a user is watching for, since the number's job is to
 //! say "soon, and by itself". The line changes only when the stream reports a new wait or the start of an attempt, so
-//! it needs no clock of its own. The spinner and Reconnect now's brief delay can redraw the same line.
+//! it needs no clock of its own. Reconnect now's brief delay can redraw the same line.
 //!
 //! The probing lines name no attempt, as the old ones did not (a number that keeps rising reads as escalating failure
 //! rather than patience), though the stream keeps counting there. Through the catch-up of the attachment the stream
 //! comes back on, the line keeps the attempt that attached, which still reads as in flight: the old card said the same
-//! until the replay was revealed. The old card's fifth template, for a page whose helm was another build and so would
-//! not reconnect by itself, has no counterpart: the stream reports no such state.
+//! until the replay was revealed.
 //!
 //! ## Protocol faults
 //!
@@ -125,8 +117,7 @@
 //!   goes, and the restart's replay is staged off screen and replaces the kept screen only once complete, as for any
 //!   reattach. Nothing is live in between, so no input goes anywhere.
 //! - **The card.** The reconnect card shows from the fault until the restart's replay goes live, with the phase line
-//!   counting the restarts on the stream ladder's rungs ("Reconnecting in 1s (attempt 1 of 6)…" while waiting,
-//!   "Reconnecting (attempt 1 of 6)…" once the new stream is attaching). Reconnect now skips the wait.
+//!   counting the restarts on the stream ladder's rungs (R-X2Z4P). Reconnect now skips the wait.
 //! - **The bound.** Consecutive faults wait the ladder's six active retries in turn, 0.5, 1, 2, 4, 8 and 15 s, and the
 //!   seventh shows the red band, "Terminal stream error: …" with the model's own words (or "an undecodable message"
 //!   when the helm client could not decode one, R-6TMK4), and Reconnect, which opens a fresh stream at once and counts
@@ -249,8 +240,8 @@ use farhelm_grid_model::{
     ExitState, GridOutput, LinkKind, Position, Selection, SelectionMode, TerminalLink, web_target,
 };
 use farhelm_helm_client::terminal::{
-    Attachment, AttachmentLease, ReconnectOrigin, ReconnectStatus, StreamState, TerminalAttach,
-    TerminalEvent, TerminalEvents, TerminalHandle,
+    Attachment, AttachmentLease, ReconnectStatus, StreamState, TerminalAttach, TerminalEvent,
+    TerminalEvents, TerminalHandle,
 };
 use farhelm_input_mapping::pointer::{
     Geometry, MouseDeduper, WheelAccumulator, WheelUnit, mode_reports, wheel_goes_to_program,
@@ -424,7 +415,7 @@ pub struct AttachedTerminal {
     forget_faults: Option<ticker::Deadline>,
     /// The stream state last delivered.
     stream: StreamState,
-    /// The stream's latest report on its recovery from a drop, `Some` exactly while it is coming back: set by each
+    /// The stream's latest report while retrying a drop or refusal. Set by each
     /// `Reconnecting`, kept through the catch-up of the attachment it comes back on, and cleared once that attachment
     /// goes live or the stream moves to any state but those two. Whether it is `Some` decides the reconnect card
     /// ([`AttachedTerminal::reconnecting`]); `stream` alone cannot, because it reads `Attached` during that catch-up
@@ -590,7 +581,7 @@ pub struct AttachedTerminal {
     /// Whether the terminal is drawn dimmed and takes no input and no focus ([`AttachedTerminal::set_inert`]): set by
     /// the session view while a status card stands over the terminal, as the unreachable-host card does.
     inert: bool,
-    /// The reconnect card's spinner, held exactly while the card is drawn in an active window, and worked out at the top
+    /// The reconnect card's spinner, held exactly while drawn in an active window, and worked out at the top
     /// of each frame, as the session pane works out its own: what decides it (the stream, the hold, the window's
     /// activation) redraws the terminal when it changes.
     spinner: Option<Spinner>,
@@ -922,8 +913,8 @@ impl AttachedTerminal {
             .and_then(|view| view.read(cx).terminal_text())
     }
 
-    /// What the status line says now, if anything. `None` while live, while catching up, while the stream comes back
-    /// from a drop by itself (the reconnect card says that: [`AttachedTerminal::reconnecting`]), and once retired. The
+    /// What the status line says now, if anything. `None` while live, while catching up, while the stream
+    /// retries ([`AttachedTerminal::reconnecting`]), and once retired. The
     /// words are the shared band's ([`chrome::status_line`]), the same for every main surface.
     pub fn status_line(&self) -> Option<StatusLine> {
         if self.retired {
@@ -967,8 +958,7 @@ impl AttachedTerminal {
         self.held(cx) == Hold::Everything
     }
 
-    /// Whether the stream dropped and is coming back by itself, which the reconnect card says (see "The reconnect card"
-    /// in the module docs): from `Reconnecting` until the attachment it comes back on has replayed and gone live. Like
+    /// Whether the stream is retrying or catching up after a drop or refusal. Like
     /// [`AttachedTerminal::status_line`], this is the stream's own state, held or not, and drawn or not: an inert
     /// terminal draws no card, and a hold keeps it back.
     pub fn reconnecting(&self) -> bool {
@@ -988,7 +978,7 @@ impl AttachedTerminal {
     /// Skip the backoff on Reconnect now or when the host returns (R-58N4A). Only the button
     /// checks whether it's busy. During a restart's wait after a
     /// protocol fault that opens the restart's stream now; otherwise it asks the stream to skip its own wait. Does
-    /// nothing unless the terminal is coming back by itself. During the catch-up of the attachment it came back on
+    /// nothing outside automatic recovery. During the catch-up of the attachment it came back on
     /// there is no backoff left to skip, and the stream ignores the request then.
     pub fn reconnect_now(&mut self, cx: &mut Context<Self>) {
         if !self.reconnecting() {
@@ -1361,6 +1351,7 @@ impl AttachedTerminal {
                 status,
                 reason,
                 origin,
+                lasting_refusal,
                 input_failed,
             } => {
                 // A whole reconnect can fit in one batch. Record the failure here even if the
@@ -1378,7 +1369,11 @@ impl AttachedTerminal {
                     self.recovery.is_some() && matches!(self.stream, StreamState::Attached(_));
                 self.recovering(
                     *status,
-                    reason.as_deref().map(|why| (*origin, why)),
+                    chrome::RecoveryReason::from_report(
+                        *origin,
+                        reason.as_deref(),
+                        *lasting_refusal,
+                    ),
                     reattach_dropped,
                     cx,
                 );
@@ -1407,13 +1402,13 @@ impl AttachedTerminal {
         cx.notify();
     }
 
-    /// The terminal is coming back by itself, and `status` is where that stands now: the stream's own report
+    /// Record where automatic recovery stands now. `status` is the stream's own report
     /// of a reconnect, or a restart's after a protocol fault. `failed` says the attempt before this report failed in a
     /// way its number cannot show (a reattach that attached, then dropped or faulted before it went live).
     fn recovering(
         &mut self,
         status: ReconnectStatus,
-        reason: Option<(ReconnectOrigin, &str)>,
+        reason: Option<chrome::RecoveryReason>,
         failed: bool,
         cx: &mut Context<Self>,
     ) {
@@ -2686,12 +2681,12 @@ impl Render for AttachedTerminal {
             && !self.inert
             && !self.recovery_held
             && self.held(cx) == Hold::Nothing;
-        let spins = card && ticker::is_active(window, cx);
+        let card = self.recovery.as_ref().filter(|_| card);
+        let spins = card.is_some_and(|recovery| !recovery.lasting_refusal())
+            && ticker::is_active(window, cx);
         if spins != self.spinner.is_some() {
             self.spinner = spins.then(|| Spinner::start(window, cx));
         }
-        // `reconnecting` holds only while there is a report, so a drawn card always has its phase line.
-        let card = self.recovery.as_ref().filter(|_| card);
         self.reconnect_busy = chrome::busy_deadline(card, cx);
         let card = card.map(|recovery| {
             let step = self.spinner.as_ref().map_or(0, |spinner| spinner.step(cx));

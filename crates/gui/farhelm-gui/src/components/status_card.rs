@@ -10,7 +10,10 @@
 //! differ (the Delete scrim lets every press through to the terminal; the reconnect card holds a button). The
 //! component rule of a label, hover help and a role reaches only the controls put inside it.
 
-use gpui::{App, Div, FontWeight, ParentElement as _, SharedString, Styled as _, div, px};
+use gpui::{
+    App, Div, FontWeight, InteractiveElement as _, ParentElement as _, SharedString, Styled as _,
+    div, px,
+};
 
 use super::spinner_icon;
 use crate::layers;
@@ -45,9 +48,13 @@ pub fn status_card(cx: &App) -> Div {
         .shadow(layers::menu_shadow(palette))
 }
 
-/// The card's heading: the stepped spinner at `step` beside `label`, both in the accent at 15 pixels, semibold. The
-/// accent rather than danger red, because both cards show a wait the app expects to end by itself.
-pub fn status_heading(step: u8, label: impl Into<SharedString>, cx: &App) -> Div {
+/// Pass step zero for a stationary spinner. A card that needs the user's intervention
+/// passes `None` to leave the spinner out altogether (R-48MNQ).
+pub fn status_heading(
+    step: impl Into<Option<u8>>,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
     let ink = theme::color(theme::palette(cx).accent);
     let label: SharedString = label.into();
     div()
@@ -58,6 +65,9 @@ pub fn status_heading(step: u8, label: impl Into<SharedString>, cx: &App) -> Div
         .text_size(px(HEADING_TEXT))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(ink)
-        .child(spinner_icon(step, px(HEADING_SPINNER), ink))
+        .children(step.into().map(|step| {
+            spinner_icon(step, px(HEADING_SPINNER), ink)
+                .debug_selector(|| "status-heading-spinner".into())
+        }))
         .child(label)
 }

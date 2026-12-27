@@ -701,6 +701,7 @@ async fn assert_new_environment_checkout(root: Option<&'static str>, canonical_r
                             req_id,
                             kind: farhelm_proto::ErrorKind::Conflict,
                             create_unaccepted: false,
+                            lasting_refusal: false,
                             message: "occupied in the new machine's image".into(),
                         }
                     } else {
@@ -2940,6 +2941,7 @@ async fn a_late_delete_or_replace_failure_reaches_the_feed() {
                     kind,
                     message: REASON.into(),
                     create_unaccepted: false,
+                    lasting_refusal: false,
                 });
             })
             .await;
@@ -3022,6 +3024,7 @@ async fn a_late_refusals_log_entry_escapes_the_supervisors_words() {
             kind: farhelm_proto::ErrorKind::Conflict,
             message: "busy\nWARN \u{1b}[31mforged \u{202e}entry".into(),
             create_unaccepted: false,
+            lasting_refusal: false,
         });
     })
     .await;
@@ -3207,6 +3210,7 @@ async fn assert_late_not_found_adds_nothing(method: &'static str) {
         kind: farhelm_proto::ErrorKind::NotFound,
         message: "no such session: sess-1".into(),
         create_unaccepted: false,
+        lasting_refusal: false,
     });
     let deleting = || late.harness.state.approvals.session_is_being_deleted(&key);
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -3265,6 +3269,7 @@ async fn a_timely_delete_or_replace_failure_adds_nothing_to_the_feed() {
                         kind,
                         message: REASON.into(),
                         create_unaccepted: false,
+                        lasting_refusal: false,
                     })
                     .await
                     .unwrap();
@@ -3616,6 +3621,7 @@ async fn late_session_problems_distinguish_a_refusal_from_a_lost_answer() {
                         kind,
                         message: reason.into(),
                         create_unaccepted: false,
+                        lasting_refusal: false,
                     })
                     .await;
             }
@@ -3723,6 +3729,7 @@ async fn timely_session_problems_stay_in_the_reply() {
                         kind: ErrorKind::Timeout,
                         message: farhelm_proto::http::HOST_REPLY_BOUND.into(),
                         create_unaccepted: false,
+                        lasting_refusal: false,
                     })
                     .await;
             }
@@ -3815,6 +3822,7 @@ async fn only_a_dispatched_restart_without_a_usable_reply_is_unconfirmed() {
                     kind: ErrorKind::Internal,
                     message: message.clone(),
                     create_unaccepted: false,
+                    lasting_refusal: false,
                 })
                 .await;
             let refusal = call.await.unwrap();
@@ -3927,6 +3935,7 @@ async fn a_late_close_of_an_absent_tab_adds_no_notice() {
             kind: ErrorKind::NotFound,
             message: "tab already gone".into(),
             create_unaccepted: false,
+            lasting_refusal: false,
         })
         .await;
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -4513,6 +4522,7 @@ fn delete_refusal(req_id: u64, kind: farhelm_proto::ErrorKind) -> farhelm_proto:
         kind,
         message: "x-farhelm-delete-confirm-force: confirmation-required".into(),
         create_unaccepted: false,
+        lasting_refusal: false,
     }
 }
 
@@ -8286,6 +8296,7 @@ async fn a_create_refusal_leaves_the_source_listed() {
         writer
             .write_frame(&Frame::control(&ControlMsg::Error {
                 create_unaccepted: false,
+                lasting_refusal: false,
                 req_id,
                 message: "working directory does not exist: /sess-1".into(),
                 kind: ErrorKind::InvalidRequest,
@@ -8399,6 +8410,7 @@ async fn a_delete_failure_after_a_successful_create_reports_both_ids_and_leaves_
         writer
             .write_frame(&Frame::control(&ControlMsg::Error {
                 create_unaccepted: false,
+                lasting_refusal: false,
                 req_id,
                 message: "supervisor lost the process table entry".into(),
                 kind: ErrorKind::Internal,
@@ -8508,6 +8520,7 @@ async fn a_replace_whose_original_is_gone_by_its_removal_succeeds() {
             writer
                 .write_control(&ControlMsg::Error {
                     create_unaccepted: false,
+                    lasting_refusal: false,
                     req_id,
                     message: "no such session: sess-1".into(),
                     kind: ErrorKind::NotFound,
@@ -8638,6 +8651,7 @@ async fn a_replacement_keeps_the_group_pin_and_mute_of_an_original_deleted_meanw
                 };
                 peer.send(&ControlMsg::Error {
                     create_unaccepted: false,
+                    lasting_refusal: false,
                     req_id,
                     message: "no such session: sess-1".into(),
                     kind: ErrorKind::NotFound,
@@ -8724,6 +8738,7 @@ async fn a_host_without_an_identity_tells_a_deleted_original_from_an_unpinned_on
                 let answer = if deleted {
                     ControlMsg::Error {
                         create_unaccepted: false,
+                        lasting_refusal: false,
                         req_id,
                         message: "no such session: sess-1".into(),
                         kind: ErrorKind::NotFound,
@@ -9393,6 +9408,7 @@ async fn a_replace_retried_with_the_same_intent_key_after_a_delete_failure_creat
         writer
             .write_frame(&Frame::control(&ControlMsg::Error {
                 create_unaccepted: true,
+                lasting_refusal: false,
                 req_id,
                 message: "transient failure".into(),
                 kind: ErrorKind::Internal,
@@ -9983,6 +9999,7 @@ async fn a_replace_with_override_whose_create_fails_leaves_the_source_untouched(
         writer
             .write_frame(&Frame::control(&ControlMsg::Error {
                 create_unaccepted: false,
+                lasting_refusal: false,
                 req_id,
                 message: "working directory does not exist: /sess-1".into(),
                 kind: ErrorKind::InvalidRequest,
@@ -10105,6 +10122,7 @@ async fn a_replace_with_override_whose_delete_fails_after_a_successful_create_re
         writer
             .write_frame(&Frame::control(&ControlMsg::Error {
                 create_unaccepted: false,
+                lasting_refusal: false,
                 req_id,
                 message: "supervisor lost the process table entry".into(),
                 kind: ErrorKind::Internal,
@@ -10764,6 +10782,7 @@ async fn create_session_error_reply_maps_to_bad_request_status() {
         writer
             .write_frame(&Frame::control(&ControlMsg::Error {
                 create_unaccepted: false,
+                lasting_refusal: false,
                 req_id,
                 message: "working directory does not exist: /nope".into(),
                 kind: ErrorKind::InvalidRequest,
@@ -11418,6 +11437,7 @@ async fn restart_with_marks_only_a_missing_custom_registration() {
                 kind: ErrorKind::NotFound,
                 message: crate::custom_agents::missing_agent().to_string(),
                 create_unaccepted: false,
+                lasting_refusal: false,
             })
             .await
             .unwrap();
@@ -11656,6 +11676,7 @@ async fn restart_session_conflict_reaches_the_caller_as_409_with_its_message() {
         writer
             .write_control(&ControlMsg::Error {
                 create_unaccepted: false,
+                lasting_refusal: false,
                 req_id,
                 message: SENTINEL.to_string(),
                 kind: ErrorKind::Conflict,
@@ -12040,6 +12061,7 @@ async fn rename_session_invalid_title_returns_400_with_supervisor_message() {
         writer
             .write_control(&ControlMsg::Error {
                 create_unaccepted: false,
+                lasting_refusal: false,
                 req_id,
                 message: SENTINEL.to_string(),
                 kind: ErrorKind::InvalidRequest,
@@ -12223,6 +12245,7 @@ async fn open_tab_error_reply_maps_to_404_with_the_supervisors_message() {
         writer
             .write_control(&ControlMsg::Error {
                 create_unaccepted: false,
+                lasting_refusal: false,
                 req_id,
                 message: SENTINEL.to_string(),
                 kind: ErrorKind::NotFound,
@@ -12284,6 +12307,7 @@ async fn close_tab_error_reply_maps_to_404_with_the_supervisors_message() {
         writer
             .write_control(&ControlMsg::Error {
                 create_unaccepted: false,
+                lasting_refusal: false,
                 req_id,
                 message: SENTINEL.to_string(),
                 kind: ErrorKind::NotFound,
@@ -13564,6 +13588,7 @@ async fn folder_checks_do_not_list_or_refine_history() {
                     kind: ErrorKind::InvalidRequest,
                     message: "working directory does not exist: /missing".into(),
                     create_unaccepted: false,
+                    lasting_refusal: false,
                 }
             };
             writer.write_frame(&Frame::control(&reply)).await.unwrap();
@@ -16454,6 +16479,7 @@ async fn fresh_rest_reconciliation_precedes_mutable_resolution_and_binds_install
                 writer
                     .write_control(&ControlMsg::Error {
                         create_unaccepted: false,
+                        lasting_refusal: false,
                         req_id,
                         kind: farhelm_proto::ErrorKind::CheckoutConflict,
                         message: "fixture durable refusal".into(),
@@ -16578,6 +16604,7 @@ async fn fresh_local_refusals_require_durable_proof() {
                 let reply = match disposition {
                     "refused" => ControlMsg::Error {
                         create_unaccepted: false,
+                        lasting_refusal: false,
                         req_id,
                         kind: ErrorKind::CheckoutConflict,
                         message: "stored durable refusal".into(),
@@ -16589,12 +16616,14 @@ async fn fresh_local_refusals_require_durable_proof() {
                     },
                     "unavailable" => ControlMsg::Error {
                         create_unaccepted: false,
+                        lasting_refusal: false,
                         req_id,
                         kind: ErrorKind::Unavailable,
                         message: "refusal outcome unavailable".into(),
                     },
                     "stored-failure" => ControlMsg::Error {
                         create_unaccepted: false,
+                        lasting_refusal: false,
                         req_id,
                         kind: ErrorKind::InvalidRequest,
                         message: "original stored failure".into(),

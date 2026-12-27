@@ -1517,6 +1517,7 @@ async fn recipe_session_task_publishes_success_and_cleans_a_connected_create_fai
                         req_id,
                         kind: farhelm_proto::ErrorKind::InvalidRequest,
                         create_unaccepted: true,
+                        lasting_refusal: false,
                         message: "connected create refused by fixture".into(),
                     },
                     Answer::Created => ControlMsg::SessionCreated {

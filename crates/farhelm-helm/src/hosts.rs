@@ -5535,6 +5535,7 @@ mod tests {
                 let (req_id, slot, _) = next_file_sync(&mut peer).await;
                 peer.send(&farhelm_proto::ControlMsg::Error {
                     create_unaccepted: false,
+                    lasting_refusal: false,
                     req_id,
                     kind: farhelm_proto::ErrorKind::InvalidRequest,
                     message: "fixture refusal".into(),
@@ -5707,6 +5708,7 @@ mod tests {
         assert_eq!(content.as_deref(), Some("fictional-token-value"));
         peer.send(&farhelm_proto::ControlMsg::Error {
             create_unaccepted: false,
+            lasting_refusal: false,
             req_id,
             kind: farhelm_proto::ErrorKind::InvalidRequest,
             message: "fixture refusal".into(),
@@ -5832,6 +5834,7 @@ mod tests {
                 let (req_id, slot, _) = next_file_sync(&mut peer).await;
                 peer.send(&farhelm_proto::ControlMsg::Error {
                     create_unaccepted: false,
+                    lasting_refusal: false,
                     req_id,
                     kind: farhelm_proto::ErrorKind::InvalidRequest,
                     message: "fixture refusal".into(),

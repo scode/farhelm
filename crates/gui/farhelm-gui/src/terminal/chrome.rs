@@ -9,7 +9,7 @@
 //! - **The red status band** ([`status_line`], [`status_banner`]): why the stream is stopped, with Reconnect where it
 //!   waits for the user.
 //! - **The reconnect card** ([`reconnect_card`], [`reconnect_line`]): the calm card over the kept screen while the
-//!   stream comes back by itself (R-48MNQ), with its phase line (R-X2Z4P), the supplied reason and Reconnect
+//!   stream retries (R-48MNQ), with its phase line (R-X2Z4P), the supplied reason and Reconnect
 //!   now, drawn from the surface's [`Recovery`].
 //! - **The hold** ([`Hold`], [`NoticeHold`]): how much of those notices the owner holds back while its own Restart or
 //!   Delete explains what is happening.
@@ -50,7 +50,8 @@ use crate::{theme, ticker};
 
 // ---- Words and ids -------------------------------------------------------------------------------------------------
 
-/// The reconnect card's heading, the old `paintReconnect`'s words, which R-48MNQ quotes.
+/// A retry alone says nothing about whether waiting can help (R-48MNQ).
+const UNAVAILABLE_TEXT: &str = "Session unavailable";
 pub(crate) const RECONNECTING_TEXT: &str = "Session unavailable — reconnecting";
 
 /// Even with a working connection, a slow reader can end an attachment.
@@ -145,8 +146,8 @@ pub struct StatusLine {
     pub offers_reconnect: bool,
 }
 
-/// What the red band says for a stream in `stream`, if anything: `None` while live, catching up, or coming back from
-/// a drop by itself (the reconnect card says that). `fault` is the surface's stream error once protocol faults ran
+/// What the red band says for a stream in `stream`, if anything. While live, catching up or retrying,
+/// there is no band. `fault` is the surface's stream error once protocol faults ran
 /// past the restarts' bound, which wins over the stream's own state, since no stream is left then. `attached` says
 /// the stream ever announced an attachment, which decides whether a closed tab explains itself.
 ///
@@ -168,8 +169,7 @@ pub(crate) fn status_line(
         return line(fault.to_string(), None, true);
     }
     match stream {
-        // A drop the stream recovers from by itself is the reconnect card's, never the red band's (R-48MNQ:
-        // "recoverable drops show no red detach banner").
+        // The reconnect card owns automatic retries, even after a lasting refusal (R-48MNQ).
         StreamState::Attaching | StreamState::Attached(_) | StreamState::Reconnecting { .. } => {
             None
         }
@@ -240,15 +240,39 @@ pub(crate) fn status_banner(
 
 // ---- The reconnect card --------------------------------------------------------------------------------------------
 
+/// Keep the classification with the host's words so that replacing or clearing the reason
+/// also retires the previous refusal's advice and presentation (R-GRV1B).
+#[derive(Clone, Debug)]
+pub(crate) struct RecoveryReason {
+    origin: ReconnectOrigin,
+    words: HostText,
+    lasting_refusal: bool,
+}
+
+impl RecoveryReason {
+    /// Both an initial refusal and a live disconnect can start at attempt one.
+    /// Only the stream can tell them apart or identify a lasting refusal.
+    pub(crate) fn from_report(
+        origin: ReconnectOrigin,
+        words: Option<&str>,
+        lasting_refusal: bool,
+    ) -> Option<Self> {
+        let words = words.filter(|words| !words.trim().is_empty())?;
+        Some(Self {
+            origin,
+            words: HostText::from_host(words),
+            lasting_refusal,
+        })
+    }
+}
+
 /// Each report replaces the reconnect card's phase and reason. The attempt's start survives further
 /// reports and the catch-up after attachment, so neither postpones the busy indication (R-CSP8M).
 #[derive(Clone, Debug)]
 pub(crate) struct Recovery {
     /// What the phase line says.
     pub(crate) status: ReconnectStatus,
-    /// Keep the event with its explanation. The next attempt number alone can't tell a live cut
-    /// from an initial refusal. Either may carry host text (R-07RYQ).
-    pub(crate) reason: Option<(ReconnectOrigin, HostText)>,
+    pub(crate) reason: Option<RecoveryReason>,
     attempt_since: Option<Instant>,
 }
 
@@ -257,20 +281,26 @@ impl Recovery {
     /// locally, with no refusal to report.
     pub(crate) fn reported(
         status: ReconnectStatus,
-        reason: Option<(ReconnectOrigin, &str)>,
+        reason: Option<RecoveryReason>,
         previous: Option<&Self>,
         now: Instant,
     ) -> Recovery {
         Recovery {
             status,
-            reason: reason
-                .filter(|(_, text)| !text.trim().is_empty())
-                .map(|(origin, text)| (origin, HostText::from_host(text))),
+            reason,
             attempt_since: status
                 .next_attempt_in
                 .is_none()
                 .then(|| previous.and_then(|old| old.attempt_since).unwrap_or(now)),
         }
+    }
+
+    /// The heading and both views' animation handles follow the same evidence.
+    /// This has no say in whether the stream retries.
+    pub(crate) fn lasting_refusal(&self) -> bool {
+        self.reason
+            .as_ref()
+            .is_some_and(|reason| reason.lasting_refusal)
     }
 
     /// A local restart opens a fresh stream, which won't report the end of the wait we scheduled.
@@ -304,7 +334,7 @@ pub(crate) fn busy_deadline<T: 'static>(
 /// The phase line shows what Farhelm is trying and when. A program that stopped reading
 /// input can cause a disconnect even while the host is online.
 /// Only the retrying lines carry the attempt, and only the waits carry the seconds.
-pub(crate) fn reconnect_line(status: ReconnectStatus) -> String {
+pub(crate) fn reconnect_line(status: ReconnectStatus, lasting: bool) -> String {
     let ReconnectStatus {
         attempt: n,
         of,
@@ -312,6 +342,14 @@ pub(crate) fn reconnect_line(status: ReconnectStatus) -> String {
         next_attempt_in,
     } = status;
     match (phase, next_attempt_in.map(rounded_seconds)) {
+        (ReconnectPhase::Retrying, None) if lasting => {
+            format!("Checking again (attempt {n} of {of})…")
+        }
+        (ReconnectPhase::Retrying, Some(seconds)) if lasting => {
+            format!("Next check in {seconds}s (attempt {n} of {of})")
+        }
+        (ReconnectPhase::Probing, None) if lasting => "Checking again…".to_owned(),
+        (ReconnectPhase::Probing, Some(seconds)) if lasting => format!("Checking every {seconds}s"),
         (ReconnectPhase::Retrying, None) => format!("Reconnecting (attempt {n} of {of})…"),
         (ReconnectPhase::Retrying, Some(seconds)) => {
             format!("Reconnecting in {seconds}s (attempt {n} of {of})…")
@@ -331,10 +369,9 @@ fn rounded_seconds(wait: Duration) -> u128 {
     (wait.as_millis() + 500) / 1000
 }
 
-/// The reconnect card over its scrim, its spinner at `step` (see "The reconnect card" in the attached terminal's
-/// module docs): the old `.terminal-connecting.terminal-reconnecting` overlay and its `.session-unavailable-card`,
-/// with the heading, the explanation, the phase line for `recovery`, its reason if it has one, and Reconnect now, which
-/// calls `reconnect_now` unless the attempt has made the button unavailable (R-CSP8M).
+/// The reconnect card over its scrim. A lasting refusal puts the host's explanation
+/// in place of the usual reassurance and leaves only the phase line to describe retries.
+/// Reconnect now calls `reconnect_now` unless the attempt has made the button unavailable (R-CSP8M).
 /// `scroll` is the card's own scroll position, which the owner keeps across frames and makes anew per outage.
 ///
 /// The card takes the pointer, so it hides the surface's own drop target under it; `dropped` is the surface's drop
@@ -355,6 +392,12 @@ pub(crate) fn reconnect_card(
     cx: &App,
 ) -> AnyElement {
     let palette = theme::palette(cx);
+    let lasting = recovery.lasting_refusal();
+    let heading = if lasting {
+        UNAVAILABLE_TEXT
+    } else {
+        RECONNECTING_TEXT
+    };
     let busy = recovery.is_busy(cx.background_executor().now());
     let help = if busy {
         RECONNECT_BUSY_HELP
@@ -388,40 +431,49 @@ pub(crate) fn reconnect_card(
         // it does not (see the module docs).
         .occlude()
         .on_drop(dropped)
-        .child(status_heading(step, RECONNECTING_TEXT, cx))
-        .child(
-            div()
-                .mt(px(9.))
-                .text_size(px(12.))
-                .text_color(theme::color(palette.fg_1))
-                .child(HostSentence::new(RECONNECT_EXPLANATION_ID).text(RECONNECT_EXPLANATION)),
-        )
+        .child(status_heading((!lasting).then_some(step), heading, cx))
+        .when(!lasting, |card| {
+            card.child(
+                div()
+                    .mt(px(9.))
+                    .text_size(px(12.))
+                    .text_color(theme::color(palette.fg_1))
+                    .child(HostSentence::new(RECONNECT_EXPLANATION_ID).text(RECONNECT_EXPLANATION)),
+            )
+        })
+        .when_some(recovery.reason.as_ref(), |card, reason| {
+            card.child(
+                div()
+                    .debug_selector(|| RECONNECT_REASON_ID.into())
+                    .mt(px(RECONNECT_LINE_GAP))
+                    .text_size(px(if lasting { 12. } else { RECONNECT_LINE_TEXT }))
+                    .text_color(theme::color(if lasting {
+                        palette.fg_1
+                    } else {
+                        palette.fg_2
+                    }))
+                    .child(
+                        HostSentence::new(RECONNECT_REASON_ID)
+                            .text(match reason.origin {
+                                ReconnectOrigin::LiveDisconnect => "Disconnected: ",
+                                ReconnectOrigin::InitialRefusal => "Could not connect: ",
+                                ReconnectOrigin::FailedRetry => "Last attempt failed: ",
+                            })
+                            .host(&reason.words),
+                    ),
+            )
+        })
         .child(
             div()
                 .debug_selector(|| RECONNECT_LINE_ID.into())
                 .mt(px(RECONNECT_LINE_GAP))
                 .text_size(px(RECONNECT_LINE_TEXT))
                 .text_color(theme::color(palette.fg_2))
-                .child(HostSentence::new(RECONNECT_LINE_ID).text(reconnect_line(recovery.status))),
+                .child(
+                    HostSentence::new(RECONNECT_LINE_ID)
+                        .text(reconnect_line(recovery.status, lasting)),
+                ),
         )
-        .when_some(recovery.reason.as_ref(), |card, (origin, reason)| {
-            card.child(
-                div()
-                    .debug_selector(|| RECONNECT_REASON_ID.into())
-                    .mt(px(RECONNECT_LINE_GAP))
-                    .text_size(px(RECONNECT_LINE_TEXT))
-                    .text_color(theme::color(palette.fg_2))
-                    .child(
-                        HostSentence::new(RECONNECT_REASON_ID)
-                            .text(match origin {
-                                ReconnectOrigin::LiveDisconnect => "Disconnected: ",
-                                ReconnectOrigin::InitialRefusal => "Could not connect: ",
-                                ReconnectOrigin::FailedRetry => "Last attempt failed: ",
-                            })
-                            .host(reason),
-                    ),
-            )
-        })
         .child(div().mt(px(10.)).flex().child(button));
     // Tab onto Reconnect now scrolls the button into view, which in a short pane scrolls the heading and the
     // explanation above it out of view. Page Up, Page Down, Home and End from the button scroll the card, so the
@@ -433,7 +485,7 @@ pub(crate) fn reconnect_card(
         .id("terminal-reconnect-scrim")
         .debug_selector(|| RECONNECT_SCRIM_ID.into())
         .role(Role::Status)
-        .aria_label(RECONNECTING_TEXT)
+        .aria_label(heading)
         .absolute()
         .top_0()
         .left_0()
@@ -643,6 +695,92 @@ pub(crate) mod tests {
         // owns. Leave the button before checking its new hover text (R-AXZPT).
         keys(cx, "tab");
         check_busy_help(cx);
+    }
+
+    /// Exercise the same sequence on both codecs. A still spinner and a dropped
+    /// animation subscription are different things, so check the glyph and the owner
+    /// separately. Leave the last probe in flight for the caller's successful replay.
+    pub(crate) fn check_lasting_refusal<I, O>(
+        cx: &mut VisualTestContext,
+        stream: &mut FakeStream<I, O>,
+        open: impl Fn(&mut FakeStream<I, O>),
+        holds_spinner: impl Fn(&App) -> bool,
+    ) {
+        cx.update(|window, cx| {
+            window.set_driver_enabled(true);
+            ticker::set_active_override(Some(true), cx);
+        });
+        let check = |cx: &mut VisualTestContext, lasting: bool, reason: &str, phase: &str| {
+            settle(cx);
+            let nodes = test_support::frame(cx);
+            let words = crate::session_list::tests::painted(&nodes);
+            let spoken = |id: &str| {
+                nodes
+                    .iter()
+                    .find(|node| node.element_id.as_deref() == Some(id))
+                    .and_then(test_support::spoken)
+            };
+            let heading = if lasting {
+                "Session unavailable"
+            } else {
+                RECONNECTING_TEXT
+            };
+            assert!(words.iter().any(|word| word == heading), "{words:?}");
+            assert_eq!(spoken(RECONNECT_SCRIM_ID), Some(heading));
+            assert_eq!(spoken(RECONNECT_REASON_ID), Some(reason));
+            assert_eq!(spoken(RECONNECT_LINE_ID), Some(phase));
+            assert!(words.iter().any(|word| word == phase), "{words:?}");
+            assert_eq!(
+                words.iter().any(|word| word == RECONNECT_EXPLANATION),
+                !lasting
+            );
+            assert_eq!(
+                cx.debug_bounds("status-heading-spinner").is_some(),
+                !lasting
+            );
+            assert_eq!(cx.update(|_, cx| holds_spinner(cx)), !lasting);
+            assert!(cx.debug_bounds(STATUS_BANNER_ID).is_none());
+        };
+        const WORDS: &str = "Update Farhelm on this host.";
+        const FIRST: &str = "Could not connect: Update Farhelm on this host.";
+        open(stream);
+        stream.refuse_lasting_attach(WORDS);
+        check(cx, true, FIRST, "Next check in 1s (attempt 1 of 6)");
+        check_button(cx, false);
+        click(cx, RECONNECT_NOW_ID);
+        assert!(
+            stream
+                .received()
+                .iter()
+                .any(|request| matches!(request, FakeStreamRequest::ReconnectNow))
+        );
+        check(cx, true, FIRST, "Checking again (attempt 1 of 6)…");
+        advance(cx, RECONNECT_BUSY_DELAY);
+        check_button(cx, true);
+
+        // An older host can send the same words without classifying the refusal.
+        open(stream);
+        stream.detach(Some(DetachCode::Other), WORDS);
+        check(
+            cx,
+            false,
+            "Last attempt failed: Update Farhelm on this host.",
+            "Reconnecting in 1s (attempt 2 of 6)…",
+        );
+        check_button(cx, false);
+
+        cx.update(|_, cx| ticker::set_reduced_motion(true, cx));
+        for attempt in 3..=8 {
+            open(stream);
+            stream.refuse_lasting_attach("Check the folder\u{202e}.");
+            settle(cx);
+            if attempt >= 7 {
+                let reason = "Last attempt failed: Check the folder<U+202E>.";
+                check(cx, true, reason, "Checking every 30s");
+                stream.end_wait();
+                check(cx, true, reason, "Checking again…");
+            }
+        }
     }
 
     /// The fault ladder is shared by the terminal and the direct-agent view, so its numbers are pinned here once:

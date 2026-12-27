@@ -615,6 +615,7 @@ async fn a_real_retry_keeps_the_original_ports_and_destination_after_a_recipe_ed
                     kind: farhelm_proto::ErrorKind::Conflict,
                     message: "held fixture claim refused".into(),
                     create_unaccepted: false,
+                    lasting_refusal: false,
                 },
             )
             .await;

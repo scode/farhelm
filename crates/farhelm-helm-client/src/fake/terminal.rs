@@ -125,14 +125,14 @@ pub struct FakeStream<I, O> {
     requests: mpsc::UnboundedReceiver<Request<I>>,
     events: mpsc::Sender<StreamEvent<O>>,
     phase: FakePhase,
-    /// A marked refusal only makes sense for a stream whose attach actually targets a shell tab.
+    /// Only a stream targeting a shell tab can get the manual-only tab refusal.
     shell_tab: bool,
     /// The outage's position on the ladder, reset as the real stream resets it: when an attachment that went live
     /// ends, and at take-control.
     ladder: Ladder,
-    /// The wait the GUI was last shown, with the reason beside it, while it runs: `Some` from a break or failed attempt
-    /// until the attempt starts.
-    waiting: Option<(ReconnectStatus, ReconnectOrigin, Option<String>)>,
+    /// Keep the last result until the attempt starts so both events describe the same refusal, even if the
+    /// user skips the wait. Only the wait reports an input failure.
+    waiting: Option<(ReconnectStatus, ReconnectOrigin, DropCause)>,
     /// The size held when the current attempt started (entering `Attaching`, a reconnect's wait ending, or a proven
     /// link's drop, whose attempt starts at once), which its attach asks for. A direct-agent stream has no size and
     /// keeps (0, 0) here, which nothing reads: its handle cannot resize and its attach reports no size.
@@ -319,8 +319,34 @@ impl<I, O> FakeStream<I, O> {
         if detach_stops(code, false) {
             self.finish_detach(code, reason, false);
         } else {
-            self.lose_link(DropCause::detached(self.stream, code, reason.to_owned()));
+            self.lose_link(DropCause::detached(
+                self.stream,
+                code,
+                reason.to_owned(),
+                false,
+            ));
         }
+    }
+
+    /// The host needs a repair before this socket can attach. A shell tab still waits for manual retry.
+    /// A main terminal or chat keeps probing so a test can play the repair on the next attempt.
+    pub fn refuse_lasting_attach(&mut self, reason: &str) {
+        if self.shell_tab {
+            self.refuse_tab_attach(reason);
+            return;
+        }
+        self.require_socket();
+        assert_eq!(
+            self.phase,
+            FakePhase::Open,
+            "only an initial attach can be refused"
+        );
+        self.lose_link(DropCause::detached(
+            self.stream,
+            Some(DetachCode::Other),
+            reason.to_owned(),
+            true,
+        ));
     }
 
     /// The supervisor refused the selected shell tab before the attach went live. The GUI gets the reason and
@@ -388,6 +414,7 @@ impl<I, O> FakeStream<I, O> {
             status,
             origin: ReconnectOrigin::LiveDisconnect,
             input_failed: false,
+            lasting_refusal: false,
             reason: None,
         }));
     }
@@ -526,8 +553,8 @@ impl<I, O> FakeStream<I, O> {
 
     /// The link, or the attempt in flight, is gone: schedule the next attempt and show its wait. A live attachment
     /// ending starts the ladder over, as the real stream's does. This path never proves a link, so its attempt always
-    /// waits. [`FakeTerminal::drop_proven_link`] is the one that reconnects at once. Only the card's reason and
-    /// origin carry over to the next attempt. The warning belongs to the failure itself.
+    /// waits. [`FakeTerminal::drop_proven_link`] is the one that reconnects at once. The card keeps the cause
+    /// through the next attempt. The input warning belongs to the failure itself.
     fn lose_link(&mut self, cause: DropCause) {
         self.start_attempt();
         let attached = self.phase == FakePhase::Attached;
@@ -537,11 +564,12 @@ impl<I, O> FakeStream<I, O> {
         self.phase = FakePhase::Reconnecting;
         let status = self.ladder.schedule(false);
         let origin = ReconnectOrigin::after(attached, status);
-        self.waiting = Some((status, origin, cause.reason.clone()));
+        self.waiting = Some((status, origin, cause.clone()));
         self.emit(StreamEvent::State(StreamState::Reconnecting {
             status,
             origin,
             reason: cause.reason,
+            lasting_refusal: cause.lasting_refusal,
             input_failed: cause.input_failed,
         }));
     }
@@ -549,7 +577,7 @@ impl<I, O> FakeStream<I, O> {
     /// End the running wait, if any, as the real stream does just before it dials: the GUI sees the attempt start,
     /// and the attempt's request takes the size held now.
     fn start_attempt(&mut self) {
-        if let Some((status, origin, reason)) = self.waiting.take() {
+        if let Some((status, origin, cause)) = self.waiting.take() {
             self.attempt_size = self.size;
             let in_flight = ReconnectStatus {
                 next_attempt_in: None,
@@ -559,7 +587,8 @@ impl<I, O> FakeStream<I, O> {
                 status: in_flight,
                 origin,
                 input_failed: false,
-                reason,
+                reason: cause.reason,
+                lasting_refusal: cause.lasting_refusal,
             }));
         }
     }
@@ -620,6 +649,7 @@ mod tests {
                 ReconnectOrigin::FailedRetry
             },
             input_failed: false,
+            lasting_refusal: false,
             reason: None,
         }
     }
@@ -889,6 +919,7 @@ mod tests {
                     },
                     origin: ReconnectOrigin::LiveDisconnect,
                     reason: Some("why".into()),
+                    lasting_refusal: false,
                     input_failed: code == Some(DetachCode::InputFailed),
                 }
             };
@@ -1003,7 +1034,8 @@ mod tests {
     /// shows and number it the same way: each wait and each attempt start, the six retries and then the probes that
     /// keep counting, a 5xx refusal retried like any failed attempt, "Reconnect now" starting the waiting attempt
     /// (probing included) with its number kept, and an attachment that went live starting the next outage at the
-    /// bottom of the ladder. A wait the test ends with `end_wait` asks for the size held then.
+    /// bottom of the ladder. A lasting refusal keeps its reason and marker through the next probe.
+    /// A wait the test ends with `end_wait` asks for the size held then.
     #[test]
     fn the_fake_shows_each_wait_and_attempt_on_the_ladder() {
         let (mut fake, handle, mut events) = FakeTerminal::open(&attach());
@@ -1042,16 +1074,33 @@ mod tests {
         assert_eq!(state(events.try_recv()), reconnecting(7, Probing, None));
         handle.resize(120, 40);
         assert_eq!(fake.attach().resize_on_open, Some((120, 40)));
-        fake.drop_link();
-        assert_eq!(
-            state(events.try_recv()),
-            reconnecting(8, Probing, Some(30_000))
-        );
+        // A refusal that needs intervention still gets every probe. The card sees the same evidence
+        // during the whole wait and while that probe is in flight.
+        fake.refuse_lasting_attach("repair needed");
+        for wait in [Some(30_000), None] {
+            if wait.is_none() {
+                fake.end_wait();
+            }
+            assert_eq!(
+                state(events.try_recv()),
+                StreamState::Reconnecting {
+                    status: ReconnectStatus {
+                        attempt: 8,
+                        of: 6,
+                        phase: Probing,
+                        next_attempt_in: wait.map(std::time::Duration::from_millis),
+                    },
+                    origin: ReconnectOrigin::FailedRetry,
+                    input_failed: false,
+                    reason: Some("repair needed".into()),
+                    lasting_refusal: true,
+                }
+            );
+        }
 
         // An attachment that goes live ends the outage: the next one starts at the first rung.
         fake.attach();
         fake.replay_complete();
-        assert_eq!(state(events.try_recv()), reconnecting(8, Probing, None));
         assert_eq!(
             state(events.try_recv()),
             StreamState::Attached(Attachment(2))

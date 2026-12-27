@@ -45,8 +45,10 @@ enum Step {
     ReplayComplete,
     /// A detach notice with this code, then the socket closes.
     Detach(Option<DetachCode>),
-    /// A supervisor unavailable reply arrives before the shell tab goes live.
-    RefuseTabAttach,
+    /// A shell tab waits for the user with or without a lasting marker. Its reason is enough for the stopped band.
+    RefuseTabAttach {
+        lasting: bool,
+    },
     /// The open socket drops.
     DropLink,
     /// A binary message on the open socket that is not a grid message. The stream ends after it, so only the last step
@@ -91,7 +93,11 @@ fn script() -> Vec<Step> {
         Fail,
         Accept,
         // A real attach refusal stops even with code "other", while a dropped socket later keeps retrying.
-        RefuseTabAttach,
+        RefuseTabAttach { lasting: false },
+        ReconnectNow,
+        TakeControl,
+        Accept,
+        RefuseTabAttach { lasting: true },
         ReconnectNow,
         TakeControl,
         Accept,
@@ -252,7 +258,8 @@ fn run_fake(steps: &[Step]) -> (Vec<Observed>, Vec<FakePhase>) {
             Some(Step::Output) => fake.output(GridOutput::HistoryReset),
             Some(Step::ReplayComplete) => fake.replay_complete(),
             Some(Step::Detach(code)) => fake.detach(code, "why"),
-            Some(Step::RefuseTabAttach) => fake.refuse_tab_attach("why"),
+            Some(Step::RefuseTabAttach { lasting: true }) => fake.refuse_lasting_attach("why"),
+            Some(Step::RefuseTabAttach { lasting: false }) => fake.refuse_tab_attach("why"),
             Some(Step::Undecodable) => fake.protocol_fault(),
             Some(step @ (Step::Input(_) | Step::StaleInput(_) | Step::UnencodableInput)) => {
                 let (stamp, group) = match step {
@@ -368,8 +375,8 @@ async fn run_real(steps: &[Step], expected: &[Observed], phases: &[FakePhase]) -
                 let frame = Message::text(TerminalServerMessage::ReplayComplete.to_text());
                 socket.as_mut().unwrap().send(frame).await.unwrap();
             }
-            Some(step @ (Step::Detach(_) | Step::RefuseTabAttach)) => {
-                let tab_unavailable = matches!(step, Step::RefuseTabAttach);
+            Some(step @ (Step::Detach(_) | Step::RefuseTabAttach { .. })) => {
+                let tab_unavailable = matches!(step, Step::RefuseTabAttach { .. });
                 let code = if let Step::Detach(code) = step {
                     code
                 } else {
@@ -379,6 +386,7 @@ async fn run_real(steps: &[Step], expected: &[Observed], phases: &[FakePhase]) -
                     reason: "why".into(),
                     code,
                     tab_unavailable,
+                    lasting_refusal: matches!(step, Step::RefuseTabAttach { lasting: true }),
                 };
                 let mut detached = socket.take().unwrap();
                 detached

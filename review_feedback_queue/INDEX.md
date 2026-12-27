@@ -843,9 +843,6 @@ consequences.
 - [`double-click-opens-link-twice.md`](double-click-opens-link-twice.md) — `pressed` (`direct_agent/links.rs`) takes no
   click count, so a double-click on a web address in a transcript opens it twice, and one on a file can save it twice.
 
-- [`reconnect-card-hides-host-refusal-reason.md`](reconnect-card-hides-host-refusal-reason.md) — The reconnect card
-  offers another attempt without saying what can help when the host will keep refusing.
-
 - [`automatic-update-logs-host-error-text.md`](automatic-update-logs-host-error-text.md) — `refused`
   (`provisioning/automatic.rs:412`) logs a failed update plan with the SSH or host error text in it, which R-H3RQE may
   forbid; no route for a sign-in answer was found (R-9AFPY).
@@ -3007,9 +3004,8 @@ consequences.
 - [`slow-failing-shell-tab-vanishes.md`](slow-failing-shell-tab-vanishes.md) — If the user's shell startup files fail
   later than 250 ms after a tab opens, the tab appears and vanishes with no message, on every try.
 
-- [`shell-tab-band-misdescribes-lost-terminal.md`](shell-tab-band-misdescribes-lost-terminal.md) — The red band on a
-  shell tab Farhelm cannot reach calls its helper process a "host", the word for a machine, and names restarting the
-  supervisor as the remedy even where that changes nothing.
+- [`shell-tab-band-misdescribes-lost-terminal.md`](shell-tab-band-misdescribes-lost-terminal.md) — Launch, Restart and
+  opening a new tab can expose internal terminal errors.
 
 - [`tunnel-drops-localhost-site-name.md`](tunnel-drops-localhost-site-name.md) — Opening a named localhost link such as
   shop.localhost:3000 through a tunnel uses plain 127.0.0.1, so a server that picks the site by name serves the wrong

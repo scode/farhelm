@@ -3523,6 +3523,10 @@ pub(crate) enum Link {
     Unavailable {
         reason: String,
         stopped: Option<Stopped>,
+        /// The same retry loop handles a lost connection and an unsafe folder.
+        /// Keep the viewer's explanation beside the diagnostic so an attach
+        /// neither repeats the check nor quotes arbitrary text from a peer.
+        retry_refusal: Option<NotServing>,
         /// A checkpoint can be unreadable even though its host's tag
         /// identifies the run. A retrying connection proves nothing.
         run_id: Option<FailedRun>,
@@ -3581,14 +3585,26 @@ pub(crate) enum Stopped {
     /// Farhelm started it. Updating Farhelm lets a supervisor adopt it.
     /// Delete cannot end it, since this build cannot tell whose it is.
     NewerTag,
-    /// The host's tag does not name this session in a form this build
-    /// trusts: another session's tag, or one that is not Farhelm's, is
-    /// malformed, or claims version 0. Farhelm leaves such a host running
-    /// and does nothing through it; Delete refuses it too.
+    /// Neither an unknown version below ours nor a damaged tag proves
+    /// that updating helps. Both prevent verifying ownership.
+    UnknownTag,
+    DamagedTag,
+    /// The tag names the session but the saved conversation has an
+    /// unknown format or fails validation.
+    UnknownCheckpoint,
+    DamagedCheckpoint,
+    /// Another session's tag, or one that is not Farhelm's.
+    /// Farhelm leaves such a host running and does nothing through it.
+    /// Delete refuses it too.
     Foreign,
-    /// The host carries this session's tag but cannot be used: it is a tab
-    /// or a later launch of this session, holds no checkpoint or a corrupt
-    /// one, or this build failed it (a bug). Deleting the session ends it.
+    /// The address identifies another process of this session. Delete can
+    /// end it, but attaching would show the wrong conversation.
+    Tab,
+    LaterLaunch,
+    /// This session's agent could not restore or save the conversation.
+    /// Both cases still allow Delete to end the process.
+    MissingCheckpoint,
+    SaveFailed,
     Unusable,
 }
 
@@ -3598,9 +3614,32 @@ impl Stopped {
     /// of a recorded host checks.
     pub(crate) fn delete_ends_host(self) -> bool {
         match self {
-            Self::NewerCheckpoint | Self::Unusable => true,
-            Self::NewerTag | Self::Foreign => false,
+            Self::NewerCheckpoint
+            | Self::UnknownCheckpoint
+            | Self::DamagedCheckpoint
+            | Self::Tab
+            | Self::LaterLaunch
+            | Self::MissingCheckpoint
+            | Self::SaveFailed
+            | Self::Unusable => true,
+            Self::NewerTag | Self::UnknownTag | Self::DamagedTag | Self::Foreign => false,
         }
+    }
+
+    /// Attach and lifecycle refusals must agree about the way out.
+    /// The two surfaces explain failed-run guards separately.
+    pub(crate) fn advice(self) -> Option<&'static str> {
+        match (self.newer_version(), self.delete_ends_host()) {
+            (true, true) => Some("update Farhelm on this host to use it, or delete the session"),
+            (true, false) => Some("update Farhelm on this host to use it"),
+            (false, true) => Some("delete the session to end it"),
+            (false, false) => None,
+        }
+    }
+
+    /// Unknown formats (including zero) aren't evidence of a newer writer.
+    pub(crate) fn newer_version(self) -> bool {
+        matches!(self, Self::NewerTag | Self::NewerCheckpoint)
     }
 }
 
@@ -4370,9 +4409,40 @@ impl std::fmt::Debug for DirectAgentHandle {
     }
 }
 
-/// Why an attach could not be served.
+/// The refusal and its classification describe one status observation.
+/// Reading the link again to decide between NotFound and Unavailable
+/// could pair a new result with an obsolete reason.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NotServing(pub(crate) String);
+pub(crate) struct NotServing {
+    pub(crate) message: String,
+    pub(crate) lasting_refusal: bool,
+    pub(crate) gone: bool,
+}
+
+impl NotServing {
+    /// A failed read can clear on the next attempt. Only positive
+    /// evidence about the folder justifies asking for a repair.
+    fn folder(error: &crate::hosts::HostsDirError) -> Self {
+        match error.unsafe_folder() {
+            Some(problem) => Self {
+                message: format!("Farhelm can't open this session. {problem}"),
+                lasting_refusal: true,
+                gone: false,
+            },
+            None => Self::temporary("Farhelm couldn't check the folder for this session."),
+        }
+    }
+
+    /// Waiting for a connection or for a save gives no evidence that
+    /// the session needs repair.
+    fn temporary(message: &str) -> Self {
+        Self {
+            message: message.into(),
+            lasting_refusal: false,
+            gone: false,
+        }
+    }
+}
 
 impl DirectAgentHandle {
     /// Start the runtime's task for the host `config` names. It connects,
@@ -4716,56 +4786,60 @@ impl DirectAgentHandle {
         let mut guard = self.shared.state.lock().expect("direct agent state lock");
         let state = &mut *guard;
         if state.closed {
-            return Err(NotServing("the agent's runtime was closed".to_string()));
+            return Err(NotServing::temporary(
+                "The connection to this agent closed.",
+            ));
         }
         // Events the core made since the task last published them are in
         // the snapshot already: hand them to the viewers attached so far
         // first, so the new viewer neither misses nor repeats them.
         sync_viewers(state);
-        let link = self.shared.status.borrow().link.clone();
         // A core is served only while the runtime talks to its host. One
         // kept across a lost connection waits for the reconnect, which
         // replaces it and its viewers (R-05KGH); serving it meanwhile would
         // hand out a snapshot nothing will keep up to date (R-ZE9PQ).
-        if link != Link::Connected {
-            return Err(NotServing(unserved_link(&link)));
-        }
-        match &mut state.core {
+        let core = {
+            let status = self.shared.status.borrow();
+            let (Link::Connected, Some(core)) = (&status.link, &mut state.core) else {
+                return Err(unserved_link(&status));
+            };
+            core
+        };
+        if core.opening_unsaved() {
             // The core already holds the cleared conversation, which a
             // reconnect could still take back: no snapshot of it goes out
             // until a checkpoint holding it is accepted (`sync_viewers`).
             // That is one round trip to the host away, and this arm is only
-            // reached while connected (above), so "shortly" is honest.
-            Some(core) if core.opening_unsaved() => Err(NotServing(
-                "the agent's new conversation is not saved yet; attach again shortly".to_string(),
-            )),
+            // reached while connected (above).
+            return Err(NotServing::temporary(
+                "Farhelm is still saving the new conversation.",
+            ));
+        }
+        if core.queue_change_unsaved() {
             // Likewise a removal from the queue: the snapshot would already
             // list the queue without the removed prompts (module docs,
             // "Publishing a removal from the queue").
-            Some(core) if core.queue_change_unsaved() => Err(NotServing(
-                "the agent's prompt queue change is not saved yet; attach again shortly"
-                    .to_string(),
-            )),
-            Some(core) => {
-                let messages = core
-                    .record
-                    .messages(&core.undelivered, |id| core.driver.prompt_turn(id))
-                    .map_err(|error| {
-                        NotServing(format!("cannot show the agent's prompts: {error}"))
-                    })?;
-                // The service holds the attachment lock across takeover.
-                // The displaced input can still be alive until teardown,
-                // but its outbox no longer owns any new refusal.
-                core.prompt_senders.clear();
-                Ok((
-                    core.snapshot(),
-                    state.viewers.subscribe(),
-                    state.install,
-                    messages,
-                ))
-            }
-            None => Err(NotServing(unserved_link(&link))),
+            return Err(NotServing::temporary(
+                "Farhelm is still saving a change to the queued prompts.",
+            ));
         }
+        let messages = core
+            .record
+            .messages(&core.undelivered, |id| core.driver.prompt_turn(id))
+            .map_err(|error| {
+                tracing::warn!(%error, "cannot show the agent's prompts");
+                NotServing::temporary("Farhelm can't show this session's prompts yet.")
+            })?;
+        // The service holds the attachment lock across takeover.
+        // The displaced input can still be alive until teardown,
+        // but its outbox no longer owns any new refusal.
+        core.prompt_senders.clear();
+        Ok((
+            core.snapshot(),
+            state.viewers.subscribe(),
+            state.install,
+            messages,
+        ))
     }
 
     /// Hand the agent what a viewer did over the core `seen`, the one its
@@ -5132,29 +5206,85 @@ impl DirectAgentHandle {
     }
 }
 
-/// Why an attach finds nothing to serve, read from the runtime's link: a
-/// host it stopped trying for good or one that is gone (no point attaching
-/// again), or one not reachable right now or still being adopted (worth
-/// attaching again for).
-fn unserved_link(link: &Link) -> String {
-    match link {
+/// Use the same ownership evidence as Stop and Restart. The underlying
+/// diagnostic can include internal names or text supplied by a peer.
+fn unserved_link(status: &DirectStatus) -> NotServing {
+    let message = match &status.link {
         Link::Unavailable {
-            reason,
-            stopped: Some(_),
+            stopped: Some(stopped),
             ..
-        } => format!("Farhelm can't use the agent process ({reason})."),
+        } => {
+            let problem = match stopped {
+                Stopped::NewerCheckpoint => {
+                    "A newer version of Farhelm saved this session's conversation."
+                }
+                Stopped::NewerTag => {
+                    "A newer version of Farhelm started this agent, so this version can't verify its identity."
+                }
+                Stopped::UnknownCheckpoint => {
+                    "Farhelm doesn't recognize the format of this session's saved conversation."
+                }
+                Stopped::DamagedCheckpoint => "This session's saved conversation appears damaged.",
+                Stopped::UnknownTag => {
+                    "This agent's identity uses an unknown format, so Farhelm can't verify that it belongs to this session."
+                }
+                Stopped::DamagedTag => {
+                    "This agent's identity is damaged, so Farhelm can't verify that it belongs to this session."
+                }
+                Stopped::Foreign => "Farhelm can't verify that this agent belongs to this session.",
+                Stopped::Tab => {
+                    "Farhelm found a terminal tab for this session instead of the agent."
+                }
+                Stopped::LaterLaunch => "Farhelm found a later run of this agent.",
+                Stopped::MissingCheckpoint => {
+                    "Farhelm found no saved conversation for this session."
+                }
+                Stopped::SaveFailed => "Farhelm couldn't save this session's conversation.",
+                Stopped::Unusable => "Farhelm can't restore this session's conversation.",
+            };
+            let mut message = problem.to_owned();
+            if stopped.delete_ends_host() && status.run_id().is_none() {
+                // The supervisor doesn't know whether the helm created
+                // an environment for this session. Its failed-run guard
+                // can rule out even individual Delete (R-1P2ZG).
+                if stopped.newer_version() {
+                    message
+                        .push_str(" You can update Farhelm on this host to open the conversation.");
+                }
+                message.push_str(
+                    " If you see Error in a sandbox or container created for this session, \
+                     Delete may be blocked. Otherwise, you can delete the session on its own in the Farhelm app.",
+                );
+            } else if let Some(advice) = stopped.advice() {
+                message.push_str(&format!(" You can {advice}."));
+            }
+            message
+        }
         Link::Unavailable {
-            reason,
+            retry_refusal: Some(problem),
             stopped: None,
             ..
-        } => format!(
-            "Farhelm can't reach the agent process right now ({reason}). Try reconnecting shortly."
-        ),
-        Link::Gone => "The agent process is gone.".to_string(),
-        Link::Connecting | Link::Connected | Link::Closed { .. } => {
-            "Farhelm is still connecting to the agent process. Try reconnecting shortly."
-                .to_string()
+        } => return problem.clone(),
+        Link::Unavailable { .. } => {
+            return NotServing::temporary("Farhelm can't reach this agent right now.");
         }
+        Link::Gone => {
+            return NotServing {
+                gone: true,
+                ..NotServing::temporary("This agent is gone.")
+            };
+        }
+        Link::Closed { .. } => {
+            return NotServing::temporary("The connection to this agent closed.");
+        }
+        Link::Connecting | Link::Connected => {
+            return NotServing::temporary("Farhelm is still connecting to this agent.");
+        }
+    };
+    NotServing {
+        message,
+        lasting_refusal: true,
+        gone: false,
     }
 }
 
@@ -5234,8 +5364,9 @@ pub(crate) fn now_ms() -> u64 {
 
 /// How one connection ended.
 enum Ended {
-    /// The connection failed; connect again.
-    Lost(String),
+    /// Retry with both a diagnostic and a viewer-safe reason. Only the
+    /// diagnostic may include process details or text supplied by a peer.
+    Lost(String, &'static str),
     /// The host cannot be used; leave it alone and stop trying it.
     Unusable {
         reason: String,
@@ -5249,12 +5380,68 @@ enum Ended {
     /// The socket directory failed its check, so nothing was contacted;
     /// check again, as after [`Self::Lost`]. Kept apart from a lost
     /// connection so the log does not report one that never existed. It
-    /// carries the link's reason ([`socket_dir_reason`]), in words for the
-    /// attach and tab refusals that show it. Nothing classifies by that
-    /// text: Stop, Restart, Delete and the bulk Replace precheck check the
-    /// directory again themselves
+    /// keeps the typed error until the link can distinguish a failed read
+    /// from a folder needing repair. Stop, Restart, Delete and the bulk
+    /// Replace precheck check the directory again themselves
     /// (`service::core::direct_agents::retrying_host_refusal`).
-    Refused(String),
+    Refused(crate::hosts::HostsDirError),
+}
+
+impl Ended {
+    /// The process serving a chat can outlive the agent. Its answers tell
+    /// us about the connection, never whether the agent is still running.
+    fn connect_failed(error: &ConnectError) -> Self {
+        let message = match error {
+            ConnectError::Gone(_) => "Farhelm lost the connection to this chat.",
+            ConnectError::Busy { .. } => "The connection to this chat is busy.",
+            ConnectError::Unavailable { reason, .. } => match reason {
+                Unavailable::UnsupportedVersion(_) => {
+                    "This version of Farhelm can't open this chat."
+                }
+                Unavailable::Refused { .. } => "The connection to this chat was refused.",
+                Unavailable::Malformed(_) => {
+                    "Farhelm couldn't read the reply while opening this chat."
+                }
+                Unavailable::Timeout => "Farhelm couldn't connect to this chat in time.",
+                Unavailable::Closed => "The connection closed before Farhelm received a reply.",
+                Unavailable::NotAccepting => "This chat isn't accepting connections.",
+                Unavailable::Io(_) => "Farhelm couldn't reach this chat.",
+            },
+        };
+        Self::Lost(agent_connect_problem(error), message)
+    }
+
+    /// A request can fail on a live connection. Keep the reason independent
+    /// of the diagnostic, which can include the contents of a rejected request.
+    fn request_failed(error: &ClientError) -> Self {
+        let message = match error {
+            ClientError::Closed | ClientError::Io(_) => "Farhelm lost the connection to this chat.",
+            ClientError::Host { .. } => "A request for this chat was refused.",
+            ClientError::Malformed(_) => "Farhelm couldn't read the reply for this chat.",
+            ClientError::Timeout => "Farhelm didn't receive a reply in time.",
+            ClientError::ReadAlreadyStarted => {
+                "Farhelm couldn't start reading this agent's output."
+            }
+            ClientError::EventQueueFull => "Farhelm couldn't keep up with the agent's output.",
+            ClientError::InvalidRequest(_) | ClientError::InputWindowFull { .. } => {
+                "Farhelm couldn't send a request to the agent."
+            }
+        };
+        Self::Lost(agent_client_problem(error), message)
+    }
+
+    /// Restart needs to identify which process it tried to read. On the
+    /// chat card the user only needs to know why the history didn't load.
+    fn replay_failed(socket: &Path, error: ClientError) -> Self {
+        let message = match &error {
+            ClientError::Closed => {
+                "The connection closed while Farhelm was reading the conversation history."
+            }
+            ClientError::Timeout => "Farhelm couldn't read the conversation history in time.",
+            _ => HISTORY_UNREADABLE,
+        };
+        Self::Lost(conversation_read_error(socket, error).into(), message)
+    }
 }
 
 /// The reason a runtime reports while its host's socket directory fails its
@@ -5338,7 +5525,7 @@ async fn run_connections(shared: Arc<Shared>, config: &RuntimeConfig) {
         // the directory passes again. The startup reload relies on this
         // for the hosts it finds by a row's address.
         let ended = if let Err(refused) = crate::hosts::check_agent_socket(&config.socket) {
-            Ended::Refused(socket_dir_reason(&refused))
+            Ended::Refused(refused)
         } else {
             match AgentConnection::connect_with(&config.socket, config.deadlines).await {
                 Ok((connection, info)) => {
@@ -5357,7 +5544,7 @@ async fn run_connections(shared: Arc<Shared>, config: &RuntimeConfig) {
                     ended
                 }
                 Err(ConnectError::Gone(_)) => Ended::Gone,
-                Err(error) => Ended::Lost(agent_connect_problem(&error)),
+                Err(error) => Ended::connect_failed(&error),
             }
         };
         match ended {
@@ -5394,6 +5581,7 @@ async fn run_connections(shared: Arc<Shared>, config: &RuntimeConfig) {
                     &shared,
                     Link::Unavailable {
                         reason,
+                        retry_refusal: None,
                         stopped: Some(stopped),
                         run_id,
                     },
@@ -5402,7 +5590,8 @@ async fn run_connections(shared: Arc<Shared>, config: &RuntimeConfig) {
                 set_closed(&shared);
                 return;
             }
-            Ended::Refused(reason) => {
+            Ended::Refused(error) => {
+                let reason = socket_dir_reason(&error);
                 if warned_refusal.as_ref() != Some(&reason) {
                     tracing::warn!(socket = %config.socket.display(), %reason,
                         "not connecting to a direct agent host until its socket directory passes its check");
@@ -5411,19 +5600,21 @@ async fn run_connections(shared: Arc<Shared>, config: &RuntimeConfig) {
                     &shared,
                     Link::Unavailable {
                         reason: reason.clone(),
+                        retry_refusal: Some(NotServing::folder(&error)),
                         stopped: None,
                         run_id: None,
                     },
                 );
                 warned_refusal = Some(reason);
             }
-            Ended::Lost(reason) => {
+            Ended::Lost(reason, message) => {
                 warned_refusal = None;
                 tracing::info!(socket = %config.socket.display(), %reason, "direct agent host connection lost");
                 set_link(
                     &shared,
                     Link::Unavailable {
                         reason,
+                        retry_refusal: Some(NotServing::temporary(message)),
                         stopped: None,
                         run_id: None,
                     },
@@ -5639,7 +5830,7 @@ fn tag_is_adoptable(found: &HostTag, wanted: &HostTag) -> bool {
     }
 }
 
-/// Attach and lifecycle refusals quote the connection failure. The shared
+/// Lifecycle refusals quote the connection failure. The shared
 /// client's Display assumes a terminal, even for a direct agent.
 pub(crate) fn agent_connect_problem(error: &ConnectError) -> String {
     match error {
@@ -5667,7 +5858,7 @@ pub(crate) fn agent_client_problem(error: &ClientError) -> String {
     }
 }
 
-/// A direct agent's attach and Delete errors quote this reason verbatim.
+/// A direct agent's Delete errors quote this reason verbatim.
 /// The shared tag decoder's Display calls the process a host, which in the
 /// app would point the user at the machine.
 pub(crate) fn agent_tag_problem(error: &UnreadableTag) -> String {
@@ -5685,11 +5876,11 @@ pub(crate) fn agent_tag_problem(error: &UnreadableTag) -> String {
 /// adopts the host ([`tag_is_adoptable`]).
 ///
 /// The cause follows what the user can do about the host. A tag of this
-/// session that is not adoptable (a tab, a later launch) is [`Stopped::Unusable`]:
+/// session that is not adoptable (a tab, a later launch) still proves ownership:
 /// Delete ends it. Only a tag version above [`TAG_VERSION`] is a newer
 /// Farhelm's; version 0 was never written by any build, so it is as
 /// untrusted as a tag that is not Farhelm's, a malformed one, or another
-/// session's ([`Stopped::Foreign`]).
+/// session's. Keep these causes distinct for the viewer.
 pub(crate) fn tag_refusal(tag: &[u8], wanted: &HostTag) -> Option<(String, Stopped)> {
     match HostTag::decode(tag) {
         Ok(found) if tag_is_adoptable(&found, wanted) => None,
@@ -5697,22 +5888,24 @@ pub(crate) fn tag_refusal(tag: &[u8], wanted: &HostTag) -> Option<(String, Stopp
             "it belongs to another session".to_string(),
             Stopped::Foreign,
         )),
-        Ok(found) => Some((
-            match found.role {
-                HostRole::Tab { .. } => "it belongs to one of this session's tabs",
-                HostRole::Agent { .. } => "it belongs to a later launch of this session",
-            }
-            .to_string(),
-            Stopped::Unusable,
-        )),
+        Ok(found) => Some(match found.role {
+            HostRole::Tab { .. } => (
+                "it belongs to one of this session's tabs".into(),
+                Stopped::Tab,
+            ),
+            HostRole::Agent { .. } => (
+                "it belongs to a later launch of this session".into(),
+                Stopped::LaterLaunch,
+            ),
+        }),
         Err(error) => {
             let stopped = match error {
                 UnreadableTag::UnknownVersion(version) if version > TAG_VERSION => {
                     Stopped::NewerTag
                 }
-                UnreadableTag::UnknownVersion(_)
-                | UnreadableTag::NotFarhelm
-                | UnreadableTag::Malformed(_) => Stopped::Foreign,
+                UnreadableTag::UnknownVersion(_) => Stopped::UnknownTag,
+                UnreadableTag::NotFarhelm => Stopped::Foreign,
+                UnreadableTag::Malformed(_) => Stopped::DamagedTag,
             };
             Some((agent_tag_problem(&error), stopped))
         }
@@ -5722,13 +5915,15 @@ pub(crate) fn tag_refusal(tag: &[u8], wanted: &HostTag) -> Option<(String, Stopp
 /// The [`Stopped`] cause of a checkpoint this build cannot restore from a
 /// host whose tag it adopted: a newer format is a newer Farhelm's
 /// ([`Stopped::NewerCheckpoint`]); every other cause is a corrupt or
-/// hostile blob ([`Stopped::Unusable`]). The tag is this session's either
+/// hostile blob or an unknown version. The tag is this session's either
 /// way, so Delete ends the host.
 pub(crate) fn checkpoint_refusal(unreadable: &Unreadable) -> Stopped {
     if unreadable.is_newer_format() {
         Stopped::NewerCheckpoint
+    } else if matches!(unreadable, Unreadable::Format(_)) {
+        Stopped::UnknownCheckpoint
     } else {
-        Stopped::Unusable
+        Stopped::DamagedCheckpoint
     }
 }
 
@@ -5760,6 +5955,7 @@ const CONNECTION_LOST: &str =
 const NO_ANSWER: &str = "The process holding the conversation history didn't answer in time";
 const READ_FAILED: &str =
     "Farhelm couldn't read the conversation history from the process holding it";
+const HISTORY_UNREADABLE: &str = "Farhelm couldn't read the conversation history.";
 
 /// What a failed request tells the user of a chat session. The shared
 /// client's diagnostics name a terminal host and can include the peer's
@@ -5821,9 +6017,7 @@ async fn start_replay(
     kind: farhelm_proto::AgentKind,
 ) -> Result<ReplayStart, Ended> {
     if let Err(error) = connection.start_read(info.checkpoint_offset).await {
-        return Err(Ended::Lost(
-            conversation_read_error(connection.socket(), error).into(),
-        ));
+        return Err(Ended::replay_failed(connection.socket(), error));
     }
     // The stream starts with the stored checkpoint (a read at its offset
     // always gets it first).
@@ -5833,12 +6027,10 @@ async fn start_replay(
             // An output event can hold the conversation itself.
             tracing::warn!(socket = %connection.socket().display(),
                 "agent host stream did not start with its checkpoint");
-            return Err(Ended::Lost(READ_FAILED.into()));
+            return Err(Ended::Lost(READ_FAILED.into(), HISTORY_UNREADABLE));
         }
         Err(error) => {
-            return Err(Ended::Lost(
-                conversation_read_error(connection.socket(), error).into(),
-            ));
+            return Err(Ended::replay_failed(connection.socket(), error));
         }
     };
     // A definitive Restart rollback can leave the row a generation
@@ -5938,7 +6130,7 @@ pub(crate) async fn read_host_run(
     if info.checkpoint_seq == 0 {
         return Err(HostRunUnread::Unusable {
             reason: NO_CHECKPOINT.to_string(),
-            stopped: Stopped::Unusable,
+            stopped: Stopped::MissingCheckpoint,
         });
     }
     let read = async {
@@ -5948,17 +6140,18 @@ pub(crate) async fn read_host_run(
         core.reconcile(info);
         let mut interrupted_load = None;
         while !(core.deferred || core.caught_up_with(info)) {
-            let event = connection.next_event().await.map_err(|error| {
-                Ended::Lost(conversation_read_error(connection.socket(), error).into())
-            })?;
+            let event = connection
+                .next_event()
+                .await
+                .map_err(|error| Ended::replay_failed(connection.socket(), error))?;
             if matches!(event, AgentEvent::Exited { .. }) && core.set_aside.is_some() {
                 interrupted_load = Some(core.restart_transcript());
             }
             if let Some(ended) = apply_event(Some(&mut core), event, seq, now_ms()) {
-                if let Ended::Lost(reason) = ended {
+                if let Ended::Lost(reason, _) = ended {
                     tracing::warn!(socket = %connection.socket().display(), %reason,
                         "agent host replay failed");
-                    return Err(Ended::Lost(READ_FAILED.into()));
+                    return Err(Ended::Lost(READ_FAILED.into(), HISTORY_UNREADABLE));
                 }
                 return Err(ended);
             }
@@ -5985,7 +6178,8 @@ pub(crate) async fn read_host_run(
         Ok(Err(Ended::Unusable {
             reason, stopped, ..
         })) => Err(HostRunUnread::Unusable { reason, stopped }),
-        Ok(Err(Ended::Lost(reason) | Ended::Refused(reason))) => Err(HostRunUnread::NotNow(reason)),
+        Ok(Err(Ended::Lost(reason, _))) => Err(HostRunUnread::NotNow(reason)),
+        Ok(Err(Ended::Refused(error))) => Err(HostRunUnread::NotNow(socket_dir_reason(&error))),
         // Only connecting can establish Gone. This read already has a
         // connection and at most knows that it lost it.
         Ok(Err(Ended::Gone | Ended::Closed)) => Err(HostRunUnread::NotNow(CONNECTION_LOST.into())),
@@ -6005,7 +6199,7 @@ const NO_CHECKPOINT: &str = "it holds no checkpoint";
 /// An answering socket alone proves neither ownership nor replayability.
 pub(crate) fn adoption_refusal(info: &Info, wanted: &HostTag) -> Option<(String, Stopped)> {
     tag_refusal(&info.tag, wanted).or_else(|| {
-        (info.checkpoint_seq == 0).then(|| (NO_CHECKPOINT.to_string(), Stopped::Unusable))
+        (info.checkpoint_seq == 0).then(|| (NO_CHECKPOINT.to_string(), Stopped::MissingCheckpoint))
     })
 }
 
@@ -6053,12 +6247,15 @@ async fn serve(
         Ok((Child::Running(root), newest)) => (Some(root), newest),
         Ok((Child::Reaped, newest)) => (None, newest),
         Ok((Child::Unpinned, info)) => {
-            return Ended::Lost(format!(
-                "Farhelm could not check whether the agent (process {}) is still running",
-                info.child_pid
-            ));
+            return Ended::Lost(
+                format!(
+                    "Farhelm could not check whether the agent (process {}) is still running",
+                    info.child_pid
+                ),
+                "Farhelm couldn't verify whether the agent is still running.",
+            );
         }
-        Err(error) => return Ended::Lost(agent_client_problem(&error)),
+        Err(error) => return Ended::request_failed(&error),
     };
     // The pin asked again, still before `Read`, and only its newest answer
     // may settle the record (`Core::reconcile`): the connection counts the
@@ -6160,7 +6357,7 @@ async fn serve(
             event = connection.next_event() => {
                 let event = match event {
                     Ok(event) => event,
-                    Err(error) => break Some(Ended::Lost(agent_client_problem(&error))),
+                    Err(error) => break Some(Ended::request_failed(&error)),
                 };
                 if let Some(ended) = apply_event(Some(&mut core), event, last_seq, now_ms()) {
                     break Some(ended);
@@ -6366,7 +6563,7 @@ async fn follow(
             event = connection.next_event() => {
                 let event = match event {
                     Ok(event) => event,
-                    Err(error) => return Ended::Lost(agent_client_problem(&error)),
+                    Err(error) => return Ended::request_failed(&error),
                 };
                 if let Some(ended) = on_event(shared, event, *last_seq) {
                     return ended;
@@ -6385,7 +6582,7 @@ async fn follow(
                         with_core(shared, |core| core.settle_inherited(&info));
                         refresh(shared);
                     }
-                    Err(error) => return Ended::Lost(agent_client_problem(&error)),
+                    Err(error) => return Ended::request_failed(&error),
                 }
             }
             () = tokio::time::sleep(config.checkpoint_interval) => {}
@@ -6505,6 +6702,7 @@ fn apply_event(
             Ended::Lost(
                 "the agent process replaced its checkpoint with one this connection did not write"
                     .to_string(),
+                "The saved conversation changed while Farhelm was reading it.",
             )
         });
     }
@@ -6589,7 +6787,7 @@ async fn flush(
             );
             Ok(Flushed::Refused)
         }
-        Err(error) => Err(Ended::Lost(agent_client_problem(&error))),
+        Err(error) => Err(Ended::request_failed(&error)),
     }
 }
 
@@ -6617,9 +6815,10 @@ fn take_input(shared: &Shared, next: u64) -> Result<Option<(u64, Vec<u8>)>, Ende
         return Ok(None);
     };
     if start != next {
-        return Err(Ended::Lost(format!(
-            "the next input would start at {next}, not at {start}"
-        )));
+        return Err(Ended::Lost(
+            format!("the next input would start at {next}, not at {start}"),
+            "Farhelm couldn't verify what the agent received.",
+        ));
     }
     // The check on receipt may predate a long wait in the queue or
     // even a supervisor restart. Recheck the driver's original paths
@@ -6702,9 +6901,10 @@ async fn withdraw_capture(shared: &Shared) -> Result<(), Ended> {
             .withdraw(|| is_closed(shared))
             .await
             .map_err(|error| {
-                Ended::Lost(format!(
-                    "could not withdraw the previous conversation: {error:#}"
-                ))
+                Ended::Lost(
+                    format!("could not withdraw the previous conversation: {error:#}"),
+                    "Farhelm couldn't finish switching conversations.",
+                )
             })?;
     }
     with_core(shared, |core| core.withdraw_capture = false);
@@ -6765,7 +6965,12 @@ async fn publish_checkpoint(
     };
     let blob = tokio::task::spawn_blocking(move || checkpoint::encode(body))
         .await
-        .map_err(|join| Ended::Lost(format!("encoding a checkpoint failed: {join}")))?;
+        .map_err(|join| {
+            Ended::Lost(
+                format!("encoding a checkpoint failed: {join}"),
+                "Farhelm couldn't save the conversation.",
+            )
+        })?;
     let mut feed = Feed::new(shared, *last_seq);
     let reply = connection
         .checkpoint(offset, blob, &mut |event| feed.take(event))
@@ -6783,9 +6988,10 @@ async fn publish_checkpoint(
             accept_checkpoint(shared, mark, saved).await?;
             Ok((offset, processed))
         }
-        Ok(CheckpointReply::Rejected { reason, .. }) => Err(Ended::Lost(format!(
-            "the agent process rejected a checkpoint: {reason:?}"
-        ))),
+        Ok(CheckpointReply::Rejected { reason, .. }) => Err(Ended::Lost(
+            format!("the agent process rejected a checkpoint: {reason:?}"),
+            "Farhelm couldn't save the conversation.",
+        )),
         // A blob over the host's limit, refused before it was sent: a bug,
         // since the encoder keeps every checkpoint within its budget. A
         // reconnect would build the same blob, so the runtime stops trying
@@ -6794,11 +7000,11 @@ async fn publish_checkpoint(
             tracing::error!(offset, what, "the agent host client refused a checkpoint");
             Err(Ended::Unusable {
                 reason: format!("Farhelm could not checkpoint the agent (a bug: {what})"),
-                stopped: Stopped::Unusable,
+                stopped: Stopped::SaveFailed,
                 run_id: shared.status.borrow().run_id(),
             })
         }
-        Err(error) => Err(Ended::Lost(agent_client_problem(&error))),
+        Err(error) => Err(Ended::request_failed(&error)),
     }
 }
 
@@ -6837,13 +7043,13 @@ async fn resume_deferred_output(
         return Err(Ended::Closed);
     }
     if let Err(refused) = crate::hosts::check_agent_socket(&config.socket) {
-        return Err(Ended::Refused(socket_dir_reason(&refused)));
+        return Err(Ended::Refused(refused));
     }
     let (mut resumed, info) =
         match AgentConnection::connect_with(&config.socket, config.deadlines).await {
             Ok(pair) => pair,
             Err(ConnectError::Gone(_)) => return Err(Ended::Gone),
-            Err(error) => return Err(Ended::Lost(agent_connect_problem(&error))),
+            Err(error) => return Err(Ended::connect_failed(&error)),
         };
     if tag_refusal(&info.tag, &config.tag).is_some()
         || info.checkpoint_seq != *last_seq
@@ -6852,12 +7058,13 @@ async fn resume_deferred_output(
         return Err(Ended::Lost(
             "the agent process's checkpoint changed while the agent's output was deferred"
                 .to_string(),
+            "The saved conversation changed while Farhelm was catching up.",
         ));
     }
     resumed
         .start_read(at)
         .await
-        .map_err(|error| Ended::Lost(agent_client_problem(&error)))?;
+        .map_err(|error| Ended::request_failed(&error))?;
     with_core(shared, |core| {
         core.reconcile(&info);
         core.resume_output();

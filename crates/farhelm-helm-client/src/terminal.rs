@@ -39,8 +39,9 @@
 //! - A 5xx answer is retried because a helm restarting usually gives one for a moment (the migration's orchestrator
 //!   decided this on 2026-11-15). Any other status the helm answers the upgrade with (401 credential, 404 session or
 //!   tab gone, 400, 403, 409, a 3xx) cannot fix itself and stops the stream in [`StreamState::Refused`].
-//! - A `replaced`, `taken_over` or `other` detach waits its rung and reattaches: `other` carries transport trouble (a
-//!   lost supervisor, an unreachable host) that keeps recovering. `replaced` means a newer attachment with this
+//! - A `replaced`, `taken_over` or `other` detach waits its rung and tries again, except for an unavailable tab
+//!   (R-2VD3M). `other` covers both transport trouble and refusals requiring a repair. The latter change what the
+//!   card says while we keep trying (R-GRV1B). `replaced` means a newer attachment with this
 //!   stream's own lease took the terminal; the supervisor lets a same-lease attach replace the incumbent rather than
 //!   defer to it, so the reattach takes the terminal back. Two live streams of one lease on one terminal would
 //!   therefore keep replacing each other, each time with a full replay.
@@ -258,7 +259,7 @@ pub enum StreamState {
     /// A new attachment began; reset the grid model (or the direct agent's transcript), a full replay follows. Input
     /// for it is stamped with this [`Attachment`].
     Attached(Attachment),
-    /// The stream dropped and is coming back by itself: shown when each wait begins and again when its attempt starts,
+    /// The stream is trying to attach again. Report each wait and the start of its attempt,
     /// so the status is always the current one. The outage ends at the next `Attached`, or when the stream stops.
     Reconnecting {
         status: ReconnectStatus,
@@ -266,6 +267,9 @@ pub enum StreamState {
         /// The last disconnect or refusal in the helm's or host's words. Each attempt replaces or clears it
         /// (R-GRV1B). Escape peer text before displaying it.
         reason: Option<String>,
+        /// The host says waiting alone cannot resolve this refusal. The indication lasts exactly as long as
+        /// its reason. Keep trying so a repair takes effect without reopening the session.
+        lasting_refusal: bool,
         /// True once per reported terminal input failure, even with a blank reason. Repeating this flag when the
         /// wait ends could bring back a warning the user already dismissed.
         input_failed: bool,
@@ -700,17 +704,26 @@ pub(crate) fn detach_stops(code: Option<DetachCode>, tab_unavailable: bool) -> b
 
 /// The evidence a recovering stream got from its peer. A silent drop has neither a reason nor evidence that
 /// input failed. A chat stream follows the same retry policy but never raises a terminal input warning.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct DropCause {
     pub(crate) reason: Option<String>,
+    pub(crate) lasting_refusal: bool,
     pub(crate) input_failed: bool,
 }
 
 impl DropCause {
-    /// The code alone tells us whether input failed. A blank reason still leaves that evidence intact.
-    pub(crate) fn detached(stream: StreamKind, code: Option<DetachCode>, reason: String) -> Self {
+    /// Only an attach refusal with a reason can carry advice about waiting. A blank reason still leaves
+    /// independent evidence of an input failure intact.
+    pub(crate) fn detached(
+        stream: StreamKind,
+        code: Option<DetachCode>,
+        reason: String,
+        lasting_refusal: bool,
+    ) -> Self {
+        let reason = (!reason.trim().is_empty()).then_some(reason);
         Self {
-            reason: (!reason.trim().is_empty()).then_some(reason),
+            lasting_refusal: lasting_refusal && code == Some(DetachCode::Other) && reason.is_some(),
+            reason,
             input_failed: stream == StreamKind::Grid && code == Some(DetachCode::InputFailed),
         }
     }
@@ -805,6 +818,7 @@ impl<C: Codec> Stream<C> {
                                 origin,
                                 input_failed: cause.input_failed,
                                 reason: cause.reason.clone(),
+                                lasting_refusal: cause.lasting_refusal,
                             }))
                             .await
                         {
@@ -824,6 +838,7 @@ impl<C: Codec> Stream<C> {
                             origin,
                             input_failed: cause.input_failed && status.next_attempt_in.is_none(),
                             reason: cause.reason,
+                            lasting_refusal: cause.lasting_refusal,
                         }))
                         .await
                     {
@@ -1028,17 +1043,17 @@ impl<C: Codec> Stream<C> {
                                 Self::mark_attached(&mut attached, &mut pending, &mut self.attachments);
                                 pending.push_back(StreamEvent::ReplayComplete);
                             },
-                            Ok(TerminalServerMessage::Detached { reason, code, tab_unavailable })
+                            Ok(TerminalServerMessage::Detached { reason, code, tab_unavailable, .. })
                                 if detach_stops(code, tab_unavailable) =>
                             {
                                 break Ended::Detached { code, reason, tab_unavailable };
                             }
-                            Ok(TerminalServerMessage::Detached { reason, code, .. }) => {
+                            Ok(TerminalServerMessage::Detached { reason, code, lasting_refusal, .. }) => {
                                 tracing::debug!(?code, %reason, "terminal detached; backing off and reattaching");
                                 break Ended::Dropped {
                                     attached,
                                     skip_wait: false,
-                                    cause: DropCause::detached(C::STREAM, code, reason),
+                                    cause: DropCause::detached(C::STREAM, code, reason, !attached && lasting_refusal),
                                 };
                             }
                             Ok(TerminalServerMessage::Unknown) | Err(_) => {}

@@ -49,6 +49,10 @@ pub enum TerminalServerMessage {
         /// be listed. Older helms omit this marker, so their detach notices keep their existing retry behavior.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tab_unavailable: bool,
+        /// The supervisor says waiting alone won't help this attach (R-48MNQ).
+        /// This qualifies the reason without changing either retry policy.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        lasting_refusal: bool,
     },
     /// A message type this build does not know, from a newer helm. Ignored. Never sent: it does not serialize, so
     /// [`TerminalServerMessage::to_text`] refuses it rather than emitting a bogus `{"type":"unknown"}`.
@@ -65,7 +69,7 @@ impl TerminalClientMessage {
 }
 
 impl TerminalServerMessage {
-    /// This message as the JSON text of its control frame. The sendable variants hold only strings and a unit-only
+    /// This message as the JSON text of its control frame. The sendable variants hold only strings, bools and a unit-only
     /// code enum, so serializing them cannot fail; [`TerminalServerMessage::Unknown`] is not sendable and yields the
     /// empty string, which every client ignores as an unparseable control message.
     pub fn to_text(&self) -> String {
@@ -109,6 +113,7 @@ mod tests {
                     reason: "another client attached".into(),
                     code: Some(DetachCode::TakenOver),
                     tab_unavailable: false,
+                    lasting_refusal: false,
                 },
                 r#"{"type":"detached","reason":"another client attached","code":"taken_over"}"#,
             ),
@@ -117,6 +122,7 @@ mod tests {
                     reason: "shell cannot be read".into(),
                     code: Some(DetachCode::Other),
                     tab_unavailable: true,
+                    lasting_refusal: false,
                 },
                 r#"{"type":"detached","reason":"shell cannot be read","code":"other","tab_unavailable":true}"#,
             ),
@@ -128,6 +134,30 @@ mod tests {
                 message
             );
         }
+    }
+
+    /// A reader that doesn't know the hint still needs the reason and the
+    /// manual retry marker. Rename the field to exercise that reader's case
+    /// without maintaining a second copy of the notice type.
+    #[farhelm_testtrace::test]
+    fn lasting_refusal_is_additive() {
+        let notice = |lasting_refusal| TerminalServerMessage::Detached {
+            reason: "cannot read terminal".into(),
+            code: Some(DetachCode::Other),
+            tab_unavailable: true,
+            lasting_refusal,
+        };
+        let wire = notice(true).to_text();
+        assert!(wire.contains(r#""lasting_refusal":true"#));
+        assert_eq!(
+            serde_json::from_str::<TerminalServerMessage>(&wire).unwrap(),
+            notice(true)
+        );
+        let unknown = wire.replace("lasting_refusal", "future_hint");
+        assert_eq!(
+            serde_json::from_str::<TerminalServerMessage>(&unknown).unwrap(),
+            notice(false)
+        );
     }
 
     /// An older client must keep working against a newer helm: an unknown notice parses as `Unknown` (and is ignored),
@@ -145,6 +175,7 @@ mod tests {
                 reason: "gone".into(),
                 code: None,
                 tab_unavailable: false,
+                lasting_refusal: false,
             }
         );
     }

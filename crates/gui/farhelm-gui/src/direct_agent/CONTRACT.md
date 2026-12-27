@@ -122,6 +122,8 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   values on demand (detail). Pin subagents above the line. Show confirmed background work on an otherwise idle agent. An
   optional form keeps Answer on the line even between turns unless a permission request waits. Each undelivered prompt's
   warning quotes its start where available, says whether it might have reached the agent and counts files to add again.
+  For a lasting refusal (R-48MNQ) the card holds no pulse or spinner handle and draws no spinner even under reduced
+  motion.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9/R-47Y29: on macOS, remote loopback links, tunnelable or not, require the remote-host
@@ -857,7 +859,8 @@ with its kind and current value, including the exact local time alongside a repl
 The activity line's dots step with the shared running pulse, four a second. Hold its handle only while the line of a
 live, drawn and not inert surface shows work (including background work), shows `Sending`, or says that the agent is
 stopping (not once it says that it still runs). The reconnect card holds its spinner instead, never both at once. Drop
-either while the window is inactive. Under reduced motion draw a static `●`.
+either while the window is inactive. Under reduced motion draw a static `●` in place of animation. For a lasting refusal
+(R-48MNQ) the card holds neither handle and draws no spinner even under reduced motion.
 
 Why four: that is the step of the sidebar's running pulse, so the pane is not redrawn any more often for its own dots.
 It also bounds the cost of redrawing a pane that draws every row, as it does while assistive technology is active.
@@ -959,6 +962,7 @@ test:tests.rs::an_inactive_surface_switches_between_one_clock_and_none,
 test:tests.rs::a_recording_beside_reply_ages_shares_the_one_second_clock,
 test:tests.rs::running_counts_stop_with_the_stream_and_reply_ages_go_on,
 test:tests.rs::a_hidden_surface_holds_no_clock_or_spinner,
+test:tests.rs::lasting_refusal_keeps_retries_without_a_spinner,
 test:tests.rs::a_request_waiting_between_turns_shows_on_the_activity_line,
 test:tests.rs::a_stopped_stream_reads_not_connected_until_the_user_reconnects,
 test:tests.rs::a_closed_agent_keeps_its_own_words_after_the_stream_stops,

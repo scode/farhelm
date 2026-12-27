@@ -11363,6 +11363,7 @@ mod tests {
                 let reply = match current.browser_error {
                     Some(message) => ControlMsg::Error {
                         create_unaccepted: false,
+                        lasting_refusal: false,
                         req_id,
                         message,
                         kind: ErrorKind::Internal,
@@ -11432,6 +11433,7 @@ mod tests {
         if let Some(message) = &script.list_error {
             return ControlMsg::Error {
                 create_unaccepted: false,
+                lasting_refusal: false,
                 req_id,
                 message: message.clone(),
                 kind: ErrorKind::Internal,

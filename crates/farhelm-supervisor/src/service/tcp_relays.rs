@@ -294,6 +294,7 @@ pub(crate) fn start(
             Err(error) => {
                 let _ = bulk
                     .send(reply_frame(&ControlMsg::Error {
+                        lasting_refusal: false,
                         create_unaccepted: false,
                         req_id: request.req_id,
                         kind: error_kind(&error),

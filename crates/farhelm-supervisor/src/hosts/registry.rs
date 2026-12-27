@@ -141,6 +141,27 @@ pub enum ScanError {
     List { path: PathBuf, source: io::Error },
 }
 
+/// What a placeholder keeps when the scan never reached its socket.
+/// Both cases get another scan, but only the first needs a repair.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ScanFailure {
+    #[error("{0}")]
+    UnsafeFolder(String),
+    #[error("{0}")]
+    Other(String),
+}
+
+impl From<ScanError> for ScanFailure {
+    fn from(error: ScanError) -> Self {
+        if let ScanError::HostsDir(dir) = &error
+            && let Some(problem) = dir.unsafe_folder()
+        {
+            return Self::UnsafeFolder(problem);
+        }
+        Self::Other(error.to_string())
+    }
+}
+
 // ---- What a scan finds -------------------------------------------------------------
 
 /// A host that answered and whose tag this build reads: attributable to a

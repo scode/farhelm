@@ -1556,10 +1556,10 @@ impl Harness<'_> {
     }
 
     /// The card's phase line as a fresh frame paints it, `None` when no line is drawn. The painted text carries no
-    /// selector, so the line is picked out by the openings of the old templates (no other text on the card or the test
+    /// selector, so the line is picked out by its opening words (no other text on the card or the test
     /// screens starts with them); finding two is a failure, since the card draws one.
     fn phase_line(&mut self) -> Option<String> {
-        let openings = ["Reconnecting", "Checking whether", "Retrying every"];
+        let openings = ["Reconnecting", "Checking ", "Next check", "Retrying every"];
         let lines: Vec<String> = self
             .painted()
             .into_iter()
@@ -1804,6 +1804,25 @@ fn the_reconnect_card_gives_the_last_refusals_reason(cx: &mut TestAppContext) {
     assert_eq!(h.reason_line(), None, "this attempt was not refused");
 }
 
+/// Waiting can't fix a lasting refusal, but a later check can find the terminal
+/// repaired. The automatic probe must still reveal the new screen without another click.
+#[gpui::test]
+fn lasting_refusal_keeps_retries_without_a_spinner(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    chrome::tests::check_lasting_refusal(
+        h.cx,
+        &mut h.opened.borrow_mut().as_mut().unwrap().0,
+        |stream| {
+            stream.attach();
+        },
+        |cx| h.owner.read(cx).spinner.is_some(),
+    );
+    h.attach_showing("back");
+    assert!(h.read(|owner, _| owner.is_live()));
+    assert_eq!(h.text().as_deref().map(first_line), Some("back"));
+    assert!(!h.card_drawn());
+}
+
 /// Before the button dims, one click must send exactly one request even during an attempt.
 /// The stream ignores it then, which could mask a second dispatch. Completing the replay
 /// removes the card.
@@ -2018,6 +2037,13 @@ fn an_inert_terminal_draws_no_reconnect_card(cx: &mut TestAppContext) {
         h.read(|owner, _| owner.reconnecting()),
         "the premise: reconnecting"
     );
+    assert!(!h.card_drawn());
+    assert!(h.cx.debug_bounds(RECONNECT_NOW_ID).is_none());
+
+    // Even a lasting refusal must yield to the host's card while the terminal is inert.
+    h.fake().attach();
+    h.fake().refuse_lasting_attach("Check the folder.");
+    settle(h.cx);
     assert!(!h.card_drawn());
     assert!(h.cx.debug_bounds(RECONNECT_NOW_ID).is_none());
 
@@ -2796,7 +2822,7 @@ fn the_phase_line_names_the_attempt_or_probe_interval() {
         (status(9, Probing, Some(30_000)), "Retrying every 30s"),
     ];
     for (status, words) in cases {
-        assert_eq!(reconnect_line(status), words, "for {status:?}");
+        assert_eq!(reconnect_line(status, false), words, "for {status:?}");
     }
 }
 
