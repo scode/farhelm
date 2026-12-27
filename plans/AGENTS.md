@@ -249,7 +249,7 @@ one plan"). A deferred review never qualifies for the clean-rebase skip. At land
 interaction checks, full reviews and sampled audits.
 
 Before commissioning reviews, the planner, executor and landing monitor read `.agents/spec-review-measurement.md`.
-Record every spec pass, including skips, and the round's independent cross-plan review. Measurement never gates work.
+Record every spec pass and the round's cross-plan review, including skips. Measurement never gates work.
 
 The user-facing text review (`.agents/user-facing-text-review.md`) runs once at the very end of a plan whose stack adds
 or changes any user-visible in-app wording (`plans/.agents/executing.md`, "Executing one plan", step 11, right after the
@@ -462,11 +462,24 @@ alone, whether every leftover says why it was left over, and whether it breaks p
 The prompt tells the sub-agent to read these in full before reading the diffs:
 
 - `AGENTS.md`, if its harness did not load it
-- `plans/.agents/landing.md`, "A landing round" (the paragraph that opens the round's review)
+- `plans/.agents/landing.md`, "A landing round" (the cross-plan instructions before step 1)
 - `.agents/careful-rebase.md`
 - `.agents/spec-compliance-review.md`
-- what `scripts/spec-for --diff <base>..<head>` lists as must-read for each plan's stack and for what main gained since
-  that stack's base (the monitor gives the commands, with git commit ids)
+
+**Discovery.** The monitor and independent reader each cover every diff hunk, including tests and spec edits (across
+readers if divided). The monitor supplies `scripts/spec-for --diff <base>..<head> --json` for each stack and for what
+main gained since each stack's base, with git commit IDs. Use these listings as indexes to find possible interactions.
+Only here may you defer the full must-read until you know which rules govern the interaction. Look beyond shared paths
+and listed dependencies. Follow changed assumptions to unchanged consumers. A new warning can crowd out another change's
+title, for example, even when the two changes edit different files.
+
+**Judgment.** Group the possible interactions. For both sides read the relevant diff shards' entire must-read sets
+(`--shard N`, including indexes and nested legacy specs), then the relevant details at each revision. Include base
+mappings, moves, deletions, manifest changes and changed-line triggers. Use the checkout at each range's head. Route
+missing consumers together with `scripts/spec-for <paths>` and read that listing's must-read in full too. Read material
+shared by several interactions once per revision while still in context. Follow `.agents/spec-compliance-review.md`,
+"Reading the rules", on truncation and compaction. Leave unrelated rules to the plan reviews. Report the ranges,
+interactions, coverage and gaps, including why apparent overlaps are harmless.
 
 Fence: read-only and independent; the monitor reconciles any disagreement.
 

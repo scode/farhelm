@@ -24,11 +24,11 @@ scripts/spec-review-cost.ts record DIR STAGE SUBJECT PASS SCOPE ID=RESULT ...
   digits and hyphens. Record each routing command's group separately when it has separate reviewers. Count each reviewer
   once, including when one covers multiple commands. Use the same label and arguments after a resume for a pass already
   recorded.
-- SCOPE is `full` (ordinary review, including cross-plan and escalation), `delta` (ordinary scoped follow-up), `packed`
-  (the 60K delta exception), `single` (one independent landing reader after delivery), `targeted` (additional
-  interaction review), `audit` (sampled full pass alongside a single reader), or `retry` (replacement for missing
-  coverage). Use separate pass labels for different scopes, even when concurrent. A new attempt gets a new label. For a
-  policy skip use `skip none=skipped` and log why. A local correction with no new reviewer needs no row.
+- SCOPE is `full` (ordinary full review or escalation), `delta` (ordinary scoped follow-up), `packed` (the 60K delta
+  exception), `single` (one independent landing reader after delivery or the round's integration lead), `targeted`
+  (additional interaction review), `audit` (sampled full pass alongside a single reader), or `retry` (replacement for
+  missing coverage). Use separate pass labels for different scopes, even when concurrent. A new attempt gets a new
+  label. For a policy skip use `skip none=skipped` and log why. A local correction with no new reviewer needs no row.
 - Give one ID=RESULT argument per reviewer, including the lead. RESULT is the reviewer's headline outcome, one of
   `clean`, `fix`, `decision`, `incomplete` or `failed`. If the ID is unavailable use `unknown=RESULT`. Do not guess. For
   fixes, note in the existing private log which came from integration and which were already in the plan, where known.
@@ -39,6 +39,13 @@ For landing and delta assignments add one line to the private log per pass from 
 and default shard count, and link retries and fallbacks to the earlier pass. Use `unknown` for missing data. For a
 single reader or specialist include the actual selected shard numbers and ranges. The recorder numbers assignments in
 argument order. Its first row need not be routing shard 1.
+
+For `cross`, record the independent lead as `single`, additional readers as `targeted`, replacements as `retry`, or a
+bookkeeping close as `skip none=skipped`. Older rounds used `cross full`. Log the ranges, division of work, reason for
+each extra reader or skip, and any interaction coverage reused in step 2. Never count a reused assignment twice. If a
+later check exposes a missed interaction, name the original round and failed case in the current log. For a repair, log
+the changed premise or the evidence for local verification per `.agents/spec-compliance-review.md`, "Repeating a
+review".
 
 The script reads only the named child logs on this host. Run it promptly while the logs are available. A missing count
 means the tool could not get reliable usage for that many reviewers. Leave it missing. If recording fails, note the gap

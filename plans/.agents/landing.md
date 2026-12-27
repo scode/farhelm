@@ -150,16 +150,29 @@ is about to land together: the diffs, not the titles, read against each other. L
 textual conflict: something one change renamed or repurposed that another relies on, a contract a new caller assumes
 that another change altered, a new caller of changed code, a changed invariant, lock or ordering, a rule change in a
 spec file that another change now contradicts. `.agents/careful-rebase.md` lists the kinds; apply them across the whole
-set, not one stack at a time. Have a fresh-context sub-agent do the same review independently, giving it the
-`scripts/spec-for --diff` commands its reading list names (`plans/AGENTS.md`, "Flows and reading lists"), and reconcile
-any disagreement. Record this reviewer once for the round and the step 2 reviews separately per
-`.agents/spec-review-measurement.md`, "Recording a pass". Fix what is obvious as part of the landing — including small,
-unambiguous details belonging to the plan (such as a missing validation-inventory entry or a trivial one-line fix)
-rather than parking them in the landing notes (`plans/AGENTS.md`, "Trivial fixes go in the work, not the report"); a
-conflict that needs a design decision blocks the plan it concerns (the paragraph after the numbered list in this
-section), and the round goes on with the others. `landing.py bases`, `stack` and `diffs` (in `scripts/plans-landing/`)
-prepare the review's inputs: each plan's base and what main gained since, the round's plans stacked in queue order with
-their conflicts listed, and the diffs (written to the round's scratch directory, `--scratch`).
+set, not one stack at a time. Follow the cross-plan reading list in `plans/AGENTS.md`, "Flows and reading lists".
+
+Have one fresh-context reader do this independently by default. Skip this reader only in a one-plan round where the
+round's stack verifies conditions (c) and (d) of step 2. Check the actual paths of intervening commits and compare net
+diffs. Record that evidence and recheck it at step 2 and before merging. If it no longer holds, run the independent
+interaction check before merging. Step 2 still applies, including full review for deferred plans.
+
+Give the reader all ranges without your conclusions. A split rule listing alone never calls for another reader. If the
+diffs cannot fit, divide by area with every hunk assigned. Each reader reports changed callers, contracts, state,
+ordering and assumptions even when it found no bug. One independent lead compares across areas and opens the hunks
+behind possible interactions. Add a specialist only for a named risk the lead cannot cover. For a step 2 interaction use
+`.agents/spec-compliance-review.md`, "Choosing the landing review", item 5. Reconcile the independent results with your
+own. Resolve disagreements and complete any missing reads or failed routing before merging. Recheck affected
+interactions on changed inputs, including after a rebase, a fix or a plan dropping out. Record the round's review
+separately from step 2 per `.agents/spec-review-measurement.md`, "Recording a pass".
+
+Fix what is obvious as part of the landing — including small, unambiguous details belonging to the plan (such as a
+missing validation-inventory entry or a trivial one-line fix) rather than parking them in the landing notes
+(`plans/AGENTS.md`, "Trivial fixes go in the work, not the report"); a conflict that needs a design decision blocks the
+plan it concerns (the paragraph after the numbered list in this section), and the round goes on with the others.
+`landing.py bases`, `stack` and `diffs` (in `scripts/plans-landing/`) prepare the review's inputs: each plan's base and
+what main gained since, the round's plans stacked in queue order with their conflicts listed, and the diffs (written to
+the round's scratch directory, `--scratch`).
 
 Then, for each `[complete]` plan in queue order:
 
