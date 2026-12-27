@@ -37,6 +37,24 @@ the experimental indication visible.
 Defer a general terminology pass until the Farhelm interface leaves experimental status. Revisit where to show
 **Terminal** then. This decision leaves defaults, CLI selectors and saved launches alone.
 
+## Remove the experimental mark from the prompt strip
+
+**2026-12-27.** The maintainer chose to remove `· exp` from the editor edge. Beside `Context 13%` it reads like another
+metric. This supersedes the trailing mark in earlier mockups. One independent GUI change covers Antigravity and Codex.
+Keep the launcher warning, Agent tab chip, first transcript notice and experimental classification unchanged.
+
+- Reconcile R-X7A0R and the prompt text sizing rule in `CONTRACT/direct-agents.md` with R-MVNCQ and R-F20D9 in the GUI
+  contract. In `direct_agent/view/prompt_strip.rs`, remove the mark, its measurement, the gap between the two trailing
+  labels and the stacking logic. Remove the strip's experimental flag and unused selectors. Keep the view's experimental
+  lookup for the notice. No empty slot, separator or spoken suffix should remain.
+- Reserve room for the queue count only when present. Fit the context meter in the remaining rule space, right-aligned
+  at the edge or one cell before the count. Keep the existing order for dropping segments and then the reading. Preserve
+  the command pill, settings, key hint and draft height rules. With nothing to show on the right, extend the rule.
+- Update `tests/strip.rs` and the empty-draft test in `tests.rs`. Check both harnesses with and without context and with
+  zero and 16 queued prompts. Compare ordinary and compact widths, including 320 px at maximum zoom. Check the form and
+  closed views that reuse the strip. Verify the tab and first-line notice remain. Run the focused GUI tests, inspect
+  light and dark screenshot changes and publish the updated references. Leave terminal sessions alone.
+
 ## Visual redesign before Codex
 
 **Resumed 2026-12-21.** In real use, two short exchanges were dominated by turn labels, a protocol notice, the dictation
@@ -119,10 +137,10 @@ takes the first's viewport as given. Keep the TODO through the second. Recheck o
   missing pairs and their separators. Update on accepted changes and snapshots, including `/clear` and Restart. Keep
   each host value escaped and isolated in its own host-text element. Keep a stable accessible label and full value per
   pair. No clickable chips, new tab stops or icon-only labels.
-- Keep the host queue count and experimental `· exp` at the trailing edge under their current conditions, including when
-  no settings are known. Preserve the existing fallback key hint when neither settings nor count is present, including
-  slash, waiting form and closed exceptions. If nothing applies, just extend the rule. Never add a second footer.
-  Preserve the experimental notice, reconnect messages and returned-prompt counts.
+- Keep the host queue count at the trailing edge when prompts are queued, including when no settings are known. Preserve
+  the existing fallback key hint when neither settings nor count is present, including slash, waiting form and closed
+  exceptions. If nothing applies, just extend the rule. Never add a second footer. Preserve the experimental notice,
+  reconnect messages and returned-prompt counts.
 - Match the dark segmented background, inset chevrons and fine rule extending from the last point to the right. Use
   small muted UI labels, terminal monospace values at secondary size, green model and light other values. Use theme
   tokens on the terminal ground in both appearances. Match the rounded two-pixel elbow from the left underside to the
@@ -132,9 +150,8 @@ takes the first's viewport as given. Keep the TODO through the second. Recheck o
   mock's 24 px single row at normal size. At 430 px or less, or if the measured pairs won't fit, put each label above
   its value in the same horizontal sequence (about 37 px total at normal size). Keep labels intact. Reclaim ornament and
   padding first, then ellipsize values within their own cells, longest first, keeping space for each. Retain full
-  accessible values. At the 320 px floor with maximum zoom, keep labels at compact UI size, reserve the count and
-  experimental mark, and allow an individual value to reduce to an ellipsis. Stack the two trailing markers in one
-  compact UI column when needed. Test with `16 queued` and `· exp` together. No overflow, third row or hover required to
+  accessible values. At the 320 px floor with maximum zoom, keep labels at compact UI size, reserve the count and allow
+  an individual value to reduce to an ellipsis. Test with `16 queued`. No overflow, third row or hover required to
   identify a field. Measure both sides of the breakpoint. Verify a real height saving against the old padded status plus
   borders at normal width.
 - Share the strip's chosen height with `fit_composer` and the form budget. Revisit `TURN_PADDING`, `ASK_CONTROLS`,

@@ -55,6 +55,10 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- **Remove `· exp` from the Farhelm prompt strip.** Beside the context meter it looks like another metric. Keep the
+  Agent tab chip and initial notice. Follow “Remove the experimental mark from the prompt strip” in the brief. Effort:
+  `efforts/direct-agent-experience.md`.
+
 ## Plan follow-ups
 
 - **Leave Settings where the user moved during a closing Save.** For every reason closing can stop, preserve the new
