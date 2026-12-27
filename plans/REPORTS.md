@@ -134,3 +134,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`recover-waiting`](reports/recover-waiting.report.md) landed 2026-12-27 in #6951: Recover waiting messages after a host reboot.
 - [`ended-drafts`](reports/ended-drafts.report.md) landed 2026-12-27 in #6955: Keep drafts accessible after an agent exits.
 - [`mac-activation`](reports/mac-activation.report.md) landed 2026-12-27 in #6956: Use the first Mac click only to activate Farhelm.
+- [`invalid-template-keys`](reports/invalid-template-keys.report.md) landed 2026-12-27 in #6954: Keep template entry open after an unexpected key.
