@@ -47,8 +47,9 @@ parts, and the notices bell in the notifications-notices part.
   bell even when the reply was timely; if the reply had already timed out, so is the reason the operation failed or
   could not be confirmed (a whole-environment Delete follows `crates/farhelm-helm/src/environment/CONTRACT.md`,
   R-3575J).
-- R-3SVK0: An agent-requested Delete (`farhelm agent delete`) always puts its Delete notices in the notices bell as well
-  as in the agent's answer, even when its reply is timely.
+- R-3SVK0: An agent-requested Delete (`farhelm agent delete`) that succeeds always puts its Delete notices in the
+  notices bell as well as in the agent's answer, even when its reply is timely. R-WJ1HG says where one that fails puts a
+  Podman warning.
 - R-BBMQG: A Delete or Replace notice in the bell names the host and shows the cleanup details (checkout left behind
   with path and reason, unconfirmed container stop), or, for one that ended after its reply deadline, names the session
   and says that the Delete or Replace failed or could not be confirmed, and why. A late failure to delete a whole
@@ -220,9 +221,14 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_or_replace_that_lo
 The notices concerned are the checkout notice and any other cleanup warning the Delete reports, such as a Podman
 container whose stop could not be confirmed. They are saved to the notices history even when the reply is timely.
 
+A Delete that fails keeps its session. Unless it was destroying the session's environment, a Podman warning it reports
+is in the agent's error and in that session's notifications (R-WJ1HG), and adds no notice of its own to the notices
+history.
+
 Why: the asking agent may not pass the notice on.
 
-enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_preserves_the_card_guard_and_checkout_notice
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_preserves_the_card_guard_and_checkout_notice,
+test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_delete_keeps_the_container_warning
 
 ### R-BBMQG: What a Delete or Replace notice in the bell shows
 

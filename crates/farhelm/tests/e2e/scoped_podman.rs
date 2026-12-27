@@ -378,6 +378,53 @@ async fn failed_podman_stop_warns_on_restart_and_in_the_delete_reply() {
     );
 }
 
+/// Make Delete fail after the monitor has gone. A retry can't discover
+/// the container, so the first failure must give both the caller and the
+/// kept session the same recovery instructions and a usable container ID.
+#[farhelm_testtrace::test]
+async fn failed_delete_keeps_the_container_warning() {
+    use farhelm_supervisor::attachments::{attachments_root, ensure_session_dirs};
+    let fixture = PodmanFixture::new(true);
+    let Some(h) = fixture
+        .harness("failed_delete_keeps_the_container_warning")
+        .await
+    else {
+        return;
+    };
+    let id = "a".repeat(64);
+    let session = launch_monitor(
+        &h,
+        fixture.work.path(),
+        &fixture.monitor_command(&id, false),
+    )
+    .await;
+    let (pid, _guard) = fixture
+        .monitor_in_scope(&id, &unit_name(&session.id, 0).unwrap())
+        .await;
+    ensure_session_dirs(h.state.path(), &session.id)
+        .await
+        .unwrap();
+    let quarantine = attachments_root(h.state.path()).join(".quarantine");
+    std::fs::write(&quarantine, b"blocked").unwrap();
+    let error = h.client.delete_session(&session.id).await.unwrap_err();
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("preparing the attachment quarantine"),
+        "{message}"
+    );
+    wait_until_pid_gone(pid, 10).await;
+    let notices = podman_notices(&h, &session.id).await;
+    assert_eq!(notices.len(), 1);
+    let warning = &notices[0].text;
+    for detail in ["demo", id.as_str(), "podman ps -a", "podman rm -f"] {
+        assert!(warning.contains(detail), "{warning}");
+    }
+    assert!(message.contains(warning), "{message}");
+    assert_eq!(notices[0].podman_container_ids, [id]);
+    std::fs::remove_file(quarantine).unwrap();
+    h.client.delete_session(&session.id).await.unwrap();
+}
+
 /// Why: Restart cleans up after a directly integrated agent on a path of its
 /// own, which dropped what Podman reported. The container could run on with
 /// nothing said (R-WJ1HG, R-RZNNN).

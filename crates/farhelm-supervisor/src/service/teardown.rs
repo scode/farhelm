@@ -64,7 +64,7 @@ use super::connection::notify_detached;
 use super::core::{DeleteMode, SessionEntry, Supervisor};
 use super::launch_artifacts::remove_launch_artifacts_for_session;
 use super::session_hosts::{HostSweepRoots, SessionHosts, UnreadTabs};
-use super::sweep::{OutOfReach, Reaped, ScopeUnits, SweepTarget, reap_process_tree};
+use super::sweep::{OutOfReach, Reaped, ScopeUnits, SweepTarget, reap_process_tree, take_reaped};
 use super::terminals::{ActiveAttach, AttachmentKey, join_forwarder};
 use super::uploads::abort_session_uploads;
 use crate::scope::NoManager;
@@ -78,6 +78,9 @@ use tracing::{debug, error, warn};
 /// later retry whenever teardown cannot prove the process tree and terminal
 /// are gone.
 pub(crate) enum TeardownError {
+    /// A retry can no longer discover containers whose monitors the first
+    /// attempt killed. Keep the full warning alongside the refusal.
+    WithPodmanWarning(Box<TeardownError>, String),
     /// The session's scopes could not be asked for, because there was no
     /// usable user manager and that alone is a reason to refuse
     /// ([`Supervisor::prepare_teardown`] says when). Nothing was touched.
@@ -332,6 +335,10 @@ impl Supervisor {
         prepared: PreparedTeardown<'_>,
         disposition: CheckoutDisposition,
     ) -> Result<farhelm_proto::SessionDeleteOutcome, TeardownError> {
+        // Keep the report across every remaining failure, including a
+        // store failure long after the sweep. Notify only once the steps
+        // have dropped their locks (in particular, attachments).
+        let mut podman_report = None;
         let finished = self
             .finish_teardown_steps(
                 entry,
@@ -339,10 +346,19 @@ impl Supervisor {
                 directory_admission,
                 prepared,
                 disposition,
+                &mut podman_report,
             )
             .await;
-        if finished.is_err() {
+        if let Err(error) = finished {
             self.reopen_closed_direct_runtime(entry).await;
+            if let Some(warning) = podman_report.as_ref().and_then(Reaped::podman_notice) {
+                if disposition != CheckoutDisposition::Abandon {
+                    self.notify_podman_cleanup(entry, podman_report.as_ref())
+                        .await;
+                }
+                return Err(TeardownError::WithPodmanWarning(Box::new(error), warning));
+            }
+            return Err(error);
         }
         finished
     }
@@ -673,6 +689,7 @@ impl Supervisor {
         directory_admission: tokio::sync::OwnedMutexGuard<()>,
         prepared: PreparedTeardown<'_>,
         disposition: CheckoutDisposition,
+        podman_report: &mut Option<Reaped>,
     ) -> Result<farhelm_proto::SessionDeleteOutcome, TeardownError> {
         let PreparedTeardown {
             deleting,
@@ -728,6 +745,8 @@ impl Supervisor {
             &target,
         )
         .await;
+        let (report, reaped) = take_reaped(reaped);
+        *podman_report = report;
         let reaped = match self.seams.faults.delete_sweep_survivors() {
             Some(survivors) => reaped.and_then(|report| match OutOfReach::new(survivors()) {
                 Some(survivors) => Err(survivors.into()),
@@ -735,7 +754,6 @@ impl Supervisor {
             }),
             None => reaped,
         };
-        let podman_notice = Reaped::from_result(&reaped).and_then(Reaped::podman_notice);
         // A process of another user that the sweep could not end, such as an
         // agent started through `sudo`, does not stop the Delete here: the
         // end of its terminal below normally ends it, and refusing first
@@ -871,7 +889,11 @@ impl Supervisor {
         // Podman's advisory failure rides the Delete reply because the
         // session's notification history goes with its row. The archive
         // decisions below add their own notices and checkout releases.
-        let mut notices: Vec<String> = podman_notice.into_iter().collect();
+        let mut notices: Vec<String> = podman_report
+            .as_ref()
+            .and_then(Reaped::podman_notice)
+            .into_iter()
+            .collect();
         let mut archived = false;
         let mut released: Vec<String> = Vec::new();
         // Archives a `Discard` Delete moved into the trash: the final
@@ -2898,6 +2920,190 @@ mod tests {
             "premise: the recorded host answers"
         );
         (socket, record)
+    }
+
+    /// A second Delete can't recover container IDs after the first sweep
+    /// ends conmon. Every failure from that sweep through the final store
+    /// transaction must give the user the full warning. Only destruction of
+    /// the environment skips saving it against the kept session.
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test]
+    async fn failed_delete_preserves_the_podman_warning() {
+        use super::super::core::{FaultHooks, tests::user_manager::tab_monitor};
+        use crate::scope::ScopeManager;
+
+        #[derive(Clone, Copy)]
+        enum Failure {
+            Survivor,
+            Scope,
+            Host,
+            Quarantine,
+            Abandon,
+        }
+        for failure in [
+            Failure::Survivor,
+            Failure::Scope,
+            Failure::Host,
+            Failure::Quarantine,
+            Failure::Abandon,
+        ] {
+            let id = uuid::Uuid::new_v4().to_string();
+            // The stand-in lives outside the session, so it can also
+            // stand in for a survivor that outlives the session's hosts.
+            let monitor = tab_monitor();
+            let pid = monitor.0.id();
+            let (_, start, _) = crate::procs::read_process(pid)
+                .unwrap()
+                .expect("monitor alive");
+            let mut faults = FaultHooks::default();
+            let mut scopes = working_scopes();
+            let mut disposition = CheckoutDisposition::Archive;
+            let reason = match failure {
+                Failure::Survivor => {
+                    faults.delete_sweep_survivors = Some(Arc::new(move || vec![(pid, start)]));
+                    "runs as another user"
+                }
+                Failure::Scope => {
+                    scopes = ScopeManager::fake_failing_kills(Arc::new(|_| {}));
+                    "could not be confirmed gone"
+                }
+                Failure::Host => {
+                    faults.agent_host_shutdown_fault =
+                        Some(Arc::new(|| Err("still running".into())));
+                    "still running"
+                }
+                Failure::Quarantine | Failure::Abandon => {
+                    if matches!(failure, Failure::Abandon) {
+                        disposition = CheckoutDisposition::Abandon;
+                    }
+                    "preparing the attachment quarantine"
+                }
+            };
+            let (state, sup, entry) = scoped_session_with(
+                SupervisorSeams {
+                    scopes: Arc::new(scopes.with_monitor(pid, dummy_exe())),
+                    faults,
+                    ..Default::default()
+                },
+                &id,
+            )
+            .await;
+            if matches!(failure, Failure::Host) {
+                recorded_agent_host(state.path(), &id, 0).await;
+            }
+            if matches!(failure, Failure::Quarantine | Failure::Abandon) {
+                crate::attachments::ensure_session_dirs(state.path(), &id)
+                    .await
+                    .unwrap();
+                std::fs::write(
+                    crate::attachments::attachments_root(state.path()).join(".quarantine"),
+                    b"blocked",
+                )
+                .unwrap();
+            }
+            let admission = test_admission(&sup).await;
+            let prepared = sup
+                .prepare_teardown(&entry, &id, None)
+                .await
+                .unwrap_or_else(|_| panic!("preflight"));
+            let Err(error) = sup
+                .finish_teardown(&entry, &id, admission, prepared, disposition)
+                .await
+            else {
+                panic!("Delete should fail during {reason}");
+            };
+            let message = crate::service::handlers::teardown_failure_message(error);
+            assert!(message.contains(reason), "{message}");
+            assert!(!message.contains('\n'), "{message}");
+            for detail in [
+                "tab-container",
+                &"a".repeat(64),
+                "podman ps -a",
+                "podman rm -f",
+            ] {
+                assert!(message.contains(detail), "{message}");
+            }
+            assert!(sup.store.session(&id).await.unwrap().is_some());
+            let saved = sup
+                .store
+                .has_session_notification(&id, 0, "podman_stop_failed")
+                .await
+                .unwrap();
+            assert_eq!(saved, disposition != CheckoutDisposition::Abandon);
+            let notifications = entry.session.notifications.lock().unwrap();
+            let warning = notifications
+                .iter()
+                .find(|n| n.notification.text.contains("tab-container"));
+            assert_eq!(warning.is_some(), saved);
+            if let Some(warning) = warning {
+                assert!(message.ends_with(&warning.notification.text), "{message}");
+            }
+        }
+    }
+
+    /// A failed live Stop and the same stop inside Restart both report
+    /// the Podman count before the process error. Tab close deliberately
+    /// hides the scope name. All three must still save the full warning.
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn failed_live_cleanup_keeps_the_podman_warning() {
+        use super::super::core::tests::{
+            create_resumable_session,
+            user_manager::{supervisor_on, tab_monitor},
+        };
+        use crate::scope::ScopeManager;
+        let prefix = "Podman cleanup was incomplete for 1 container(s): the process-tree sweep found no survivors, but the named cgroup scope(s) could not be confirmed gone";
+        enum Action {
+            Stop,
+            Restart,
+            Close,
+        }
+        for action in [Action::Stop, Action::Restart, Action::Close] {
+            let state = StateDir::new();
+            let monitor = tab_monitor();
+            let scopes = ScopeManager::fake_failing_kills(Arc::new(|_| {}))
+                .with_monitor(monitor.0.id(), dummy_exe());
+            let sup = supervisor_on(&state, scopes).await;
+            let id = create_resumable_session(&sup, "/tmp", "sleep 300").await.id;
+            let entry = sup.sessions.lock().await[&id].clone();
+            let terminal = entry.terminal.as_ref().unwrap();
+            let pid = terminal.probe().unwrap().live_pid().expect("live agent");
+            match action {
+                Action::Stop => {
+                    let roots = terminal.sweep_root(pid).unwrap();
+                    let error = super::super::sweep::stop_live_agent(&sup, &id, &entry, roots)
+                        .await
+                        .err()
+                        .expect("failed stop");
+                    let message = error.message();
+                    assert!(message.starts_with(prefix), "{message}");
+                }
+                Action::Restart => {
+                    let error = sup
+                        .restart_session(&id, true, None, None)
+                        .await
+                        .unwrap_err();
+                    assert!(
+                        format!("{error:#}").contains(&format!("not relaunching: {prefix}")),
+                        "{error:#}"
+                    );
+                }
+                Action::Close => {
+                    let tab = sup.open_tab(&id).await.unwrap();
+                    let error = sup.close_tab(&id, &tab.id).await.unwrap_err();
+                    assert_eq!(
+                        error.message,
+                        "Farhelm couldn't clean up the shell's processes. Farhelm will keep trying."
+                    );
+                }
+            }
+            assert!(
+                sup.store
+                    .has_session_notification(&id, 0, "podman_stop_failed")
+                    .await
+                    .unwrap()
+            );
+        }
     }
 
     /// A supervisor whose Deletes find `survivors` left running by their

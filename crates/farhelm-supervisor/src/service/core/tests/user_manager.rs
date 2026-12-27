@@ -352,7 +352,7 @@ async fn a_restart_on_a_platform_without_scopes_needs_no_user_manager() {
 
 /// A supervisor on `state` whose sessions run in real hosts and whose user
 /// manager is `scopes`.
-async fn supervisor_on(state: &StateDir, scopes: ScopeManager) -> Arc<Supervisor> {
+pub(crate) async fn supervisor_on(state: &StateDir, scopes: ScopeManager) -> Arc<Supervisor> {
     Supervisor::new_with_seams(
         state.path(),
         long_lived_launcher(state),
@@ -832,7 +832,7 @@ async fn a_platform_without_scopes_starts_sessions_and_tabs_unscoped() {
 
 /// Both the marked sleeper and the monitor must be reaped even when
 /// the assertion that Close did its share of the cleanup fails.
-struct TabChild(std::process::Child);
+pub(crate) struct TabChild(pub(crate) std::process::Child);
 
 impl Drop for TabChild {
     fn drop(&mut self) {
@@ -855,7 +855,7 @@ fn marked_sleeper(tab: &super::host_terminals::ClosingTab) -> TabChild {
 /// The arguments Podman discovery reads from a main conmon. The shell
 /// waits on its open stdin, so its argv stays put until the test ends.
 /// No real Podman, scope, or container is involved.
-fn tab_monitor() -> TabChild {
+pub(crate) fn tab_monitor() -> TabChild {
     use std::os::unix::process::CommandExt;
     let id = "a".repeat(64);
     let mut child = TabChild(

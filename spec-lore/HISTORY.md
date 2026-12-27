@@ -1698,6 +1698,10 @@ retired: R-CVE73
   title) survives Stop and Delete, that a create retried after a crash that lost the terminal may launch again beside
   the first attempt's detached processes, and that these are accepted limits of such hosts; source: P0225.2, P0225.3,
   P0225.4
+- 2026-12-26 (R-WJ1HG) In planning `restart-and-teardown-follow-ups`, the maintainer authorized keeping a Podman warning
+  in a failed Delete's error and in the kept session's notifications, except that environment destruction skips the
+  notification. This replaces the 2026-12-24 triage decision on `failed-delete-drops-podman-warning.md` to leave those
+  warnings lost.
 - 2026-09-28 (R-A2RY0, R-TMNM3, R-M2CHK, R-WJ1HG): confirmed that an operation whose cleanup Farhelm cannot confirm
   fails visibly instead of reporting success, judged under every mechanism used, with processes Farhelm cannot identify
   not failing it and a Podman stop it cannot confirm falling back to process cleanup; source: P0228.1, P0228.2, P0228.3,

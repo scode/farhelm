@@ -1525,6 +1525,10 @@ async fn handle_delete_session(
 /// same failure differently.
 pub(super) fn teardown_failure_message(error: TeardownError) -> String {
     match error {
+        TeardownError::WithPodmanWarning(reason, warning) => {
+            let reason = teardown_failure_message(*reason);
+            format!("{}. {warning}", reason.trim_end_matches('.'))
+        }
         TeardownError::NoScopeManager(why) => {
             // The two endings differ because the ways out do: a slow manager
             // is asked again once the minute is over (R-EJ80N), a broken one

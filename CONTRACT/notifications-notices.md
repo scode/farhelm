@@ -54,9 +54,10 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 
 **Podman cleanup warnings**
 
-- R-1E79V: When Podman cannot confirm that a container stopped during Stop, Restart or a tab close, the session's
-  warning names the first four affected containers and counts any more. **Copy container ID** or **Copy container IDs**
-  copies the IDs of the ones it names (eligibility and feedback in detail).
+- R-1E79V: When Podman cannot confirm that a container stopped during Stop, Restart, a tab close, or a failed Delete
+  that keeps the session (unless destroying its environment), the session's warning names the first four affected
+  containers and counts any more. **Copy container ID** or **Copy container IDs** copies the IDs of the ones it names
+  (eligibility and feedback in detail).
 - R-0NRH2: A later Podman cleanup on the same launch that reports different containers updates the warning and makes it
   unread again.
 - R-SH76K: Resuming the agent's conversation leaves the Podman cleanup warning in place.
@@ -335,12 +336,15 @@ test:crates/farhelm-supervisor/src/service/core.rs::codex_record_restoration_res
 ### R-1E79V: An unconfirmed container stop warns the session
 
 R-WJ1HG (the process-cleanup part) says when this happens. A container that stopped but could not be removed raises no
-warning (R-S3YVB).
+warning (R-S3YVB). A Delete that destroys the session's environment records no session warning.
 
 The button requires one to four separately recorded IDs, each exactly 64 ASCII hexadecimal digits. It copies the full
 IDs in display order, separated by spaces, without the containers' names. Focus and feedback follow R-NEB0H.
 
 enforced_by: test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_without_failing_stop_or_tab_close,
+test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_delete_keeps_the_container_warning,
+test:crates/farhelm-supervisor/src/service/teardown.rs::failed_delete_preserves_the_podman_warning,
+test:crates/farhelm-supervisor/src/service/teardown.rs::failed_live_cleanup_keeps_the_podman_warning,
 test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_on_restart_and_in_the_delete_reply,
 test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_on_a_direct_agents_restart,
 test:crates/farhelm-supervisor/src/service/sweep.rs::podman_warning_copies_only_the_four_ids_it_names,

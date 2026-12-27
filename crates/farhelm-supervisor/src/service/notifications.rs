@@ -39,8 +39,9 @@
 //! - [`NotificationKind::ConversationDropped`]: Restart, when it runs Claude's start
 //!   command and clears the previous conversation's capture; withdrawn if a failure
 //!   puts the capture back (R-NEB0H).
-//! - [`NotificationKind::PodmanStopFailed`]: Stop, Restart and tab close,
-//!   when Podman cannot confirm that a container stopped (R-1E79V).
+//! - [`NotificationKind::PodmanStopFailed`]: Stop, Restart, tab close and
+//!   failed Delete when Podman cannot confirm that a container stopped.
+//!   Destroying the environment leaves nobody to read it (R-1E79V).
 //!
 //! A stored row may also carry a kind no variant names: earlier releases
 //! recorded `old_terminal` and `old_terminal_ended` for sessions that ran in
