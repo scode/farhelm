@@ -63,6 +63,11 @@ pub const MAC_MANUAL_REMOVAL_RESTART_STEP: &str = "Farhelm's background service 
     after you quit the app, so reboot your Mac with \"Reopen windows when logging back in\" \
     turned off. Don't open Farhelm again until you've finished removing it.";
 
+/// A failed lock tells us nothing about who put the Terminal command there. Keep its removal
+/// conditional and separate from the instruction to delete the app (R-99RQA).
+pub const MAC_MANUAL_REMOVAL_COMMAND_STEP: &str = "Remove the command at ~/.local/bin/farhelm \
+    only if it belongs to this installation. Leave other links and wrappers alone.";
+
 /// The format name every ownership record of the side-by-side layout starts
 /// with, older or newer.
 pub const RECORD_MAGIC: &str = "farhelm-app-v2";

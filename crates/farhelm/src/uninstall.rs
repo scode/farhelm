@@ -19,7 +19,9 @@
 //! units.
 
 use anyhow::{Context as _, Result, bail};
-use farhelm_supervisor::installation::MAC_MANUAL_REMOVAL_RESTART_STEP;
+use farhelm_supervisor::installation::{
+    MAC_MANUAL_REMOVAL_COMMAND_STEP, MAC_MANUAL_REMOVAL_RESTART_STEP,
+};
 use std::{
     ffi::OsString,
     fmt::Write as _,
@@ -729,8 +731,7 @@ fn cannot_lock(version: &str, program: &Path, root: &Path, error: std::io::Error
     anyhow::anyhow!(
         "{} Where files cannot be locked, uninstall cannot tell what still uses Farhelm. To \
          remove Farhelm anyway, quit it and everything started from it. \
-         {MAC_MANUAL_REMOVAL_RESTART_STEP} Then delete {} and \
-         ~/.local/bin/farhelm by hand.",
+         {MAC_MANUAL_REMOVAL_RESTART_STEP} Then delete {} by hand. {MAC_MANUAL_REMOVAL_COMMAND_STEP}",
         nothing_removed(&step, error.into()),
         path_text(root)
     )
@@ -2124,7 +2125,8 @@ mod tests {
     /// Why: a refusal may end in a period or not, and may carry several
     /// causes. The note must neither double the period nor lose a cause.
     /// The lock refusal must put the restart before deletion and only
-    /// advise reopening if the user keeps Farhelm.
+    /// advise reopening if the user keeps Farhelm. A moved app's path must remain escaped
+    /// and its removal must never imply deleting an unrelated Terminal command.
     #[test]
     fn a_refusal_keeps_its_causes_and_one_period_before_the_note() {
         let cause = std::io::Error::from_raw_os_error(libc::EIO);
@@ -2141,8 +2143,8 @@ mod tests {
         );
         let refused = cannot_lock(
             "1.2.3",
-            Path::new("/a/Farhelm.app/Contents/Versions/1.2.3/farhelm"),
-            Path::new("/a/Farhelm.app"),
+            Path::new("/a\nb/Farhelm.app/Contents/Versions/1.2.3/farhelm"),
+            Path::new("/a\nb/Farhelm.app"),
             std::io::Error::from_raw_os_error(libc::EIO),
         );
         assert_eq!(
@@ -2154,10 +2156,12 @@ mod tests {
                  everything started from it. Farhelm's background service keeps running after you \
                  quit the app, so reboot your Mac with \"Reopen windows when logging back in\" \
                  turned off. Don't open Farhelm again until you've finished removing it. Then \
-                 delete {} and ~/.local/bin/farhelm by hand. Uninstall had already stopped the \
+                 delete {} by hand. Remove the command at ~/.local/bin/farhelm only if \
+                 it belongs to this installation. Leave other links and wrappers alone. \
+                 Uninstall had already stopped the \
                  desktop app's supervisor. If you keep Farhelm, open it to start the supervisor again.",
-                path_text(Path::new("/a/Farhelm.app/Contents/Versions/1.2.3/farhelm")),
-                path_text(Path::new("/a/Farhelm.app"))
+                "\"/a\\x0ab/Farhelm.app/Contents/Versions/1.2.3/farhelm\"",
+                "\"/a\\x0ab/Farhelm.app\""
             )
         );
         for ending in ["", "."] {

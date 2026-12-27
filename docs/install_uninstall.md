@@ -218,11 +218,14 @@ version and gives an `lsof` command to list possible blockers, or just the path 
 The list can include programs keeping sessions alive without holding the lock. Don't quit a program just because it
 appears in the list. Quit Farhelm Desktop and stop any Farhelm commands you started, then run uninstall again.
 
-On a volume where files cannot be locked, Mac uninstall refuses and explains how to remove Farhelm by hand. If you
-interrupt an uninstall after confirming (Ctrl-C, a closed terminal), the app records that an uninstall was interrupted
-and the retry finishes it; on Linux it can leave `.farhelm-install.lock` in the installation's directory, and the retry
-then refuses and names it: once nothing is running, remove it as the message says. The command does not inspect running
-processes or prove that sessions have stopped.
+On a volume where files cannot be locked, Mac uninstall refuses and explains how to remove Farhelm by hand. Follow the
+restart steps above before deleting the app. Remove the command at `~/.local/bin/farhelm` only if it belongs to this
+installation. Leave other links and wrappers alone.
+
+If you interrupt an uninstall after confirming (Ctrl-C, a closed terminal), the app records that an uninstall was
+interrupted and the retry finishes it; on Linux it can leave `.farhelm-install.lock` in the installation's directory,
+and the retry then refuses and names it: once nothing is running, remove it as the message says. The command does not
+inspect running processes or prove that sessions have stopped.
 
 An uninstall from 0.31.0 or an earlier release, typed in a session that still runs such a release, refuses the record
 that newer installers write and asks to rerun the installer. Quit Farhelm and run `~/.local/bin/farhelm uninstall` from

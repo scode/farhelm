@@ -9,6 +9,9 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-27 (R-99RQA) The maintainer asked that Mac lock refusals distinguish removing the app from removing its
+  Terminal command. A different installation's link or a wrapper can occupy the same path.
+
 - 2026-12-27 (R-NHE74, R-W8J6F) The maintainer approved Escape and the Mac's Cmd+W for closing Open-Source Notices
   without adding a Window menu command or changing what Cmd+W does in the main window.
 
