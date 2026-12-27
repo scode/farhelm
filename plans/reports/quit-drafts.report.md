@@ -53,3 +53,45 @@ message settles. Added coverage for Linux close and Quit from a second window. T
 repeated warnings in batch replacements.
 
 Spec review deferred to landing (#6855).
+
+### Landing
+
+Only this plan landed in the round. Main gained the delivery report and queue update since the work began. An
+independent interaction review and my comparison found no overlapping product changes.
+
+Four reviewers covered the full spec review deferred at delivery. I fixed three cases they found.
+
+- Codex can still refuse a queued message after the host saves it. Until the agent acknowledges it, Quit and Replace now
+  warn that the local copy may be lost.
+- After Restart, the session list can still show the previous run as ended. Quit protects a new partial answer even
+  then. The conversation's own exit or withdrawal clears the form. If the desktop hasn't heard that a background form
+  ended, you may see an extra warning.
+- If Restart to update can't start after you confirm, the question stays open with an explanation. Cancel returns you to
+  your work.
+
+I also corrected which modules the spec checker includes when reviewing these rules and clarified that a new risk of
+losing recovery text stops a pending replacement.
+
+Two fresh reviewers checked the corrections and found no remaining violations. I applied Gemini 4 Neon High's wording
+suggestion and checked it locally. A failed restart or a withdrawn update now points to the version at the top of the
+sidebar for details.
+
+The executor left Quit from the Mac Dock and app switcher outside this change. The warning covers Farhelm's own Quit
+command and window close. A system request to terminate the app uses a separate path that also handles unattended
+shutdown.
+
+- I ran
+  `cargo nextest run --locked -p farhelm-gui --lib -E 'test(/desktop::|direct_agent::|drafts::|session_list::|session_pane::|launcher::|environment_ui::|update_readout::|settings::|quit|replace|restart/)'`
+  on Linux. All 4,381 selected tests passed at `3a118820` (run `b49d1a19-13b8-4e34-a1e5-2329063b619e`) and after the
+  message and form corrections at `7b989d9e` (run `06caca58-c59d-44b3-8f40-752aba7aad13`).
+- With the restart failure test included, all 4,382 selected tests passed at `a3c56017` (run
+  `e8cf08be-5bcf-478c-a280-7e456643f394`).
+- After the wording change at `1c0c3210`, all 63 selected tests passed with
+  `cargo nextest run --locked -p farhelm-gui --lib -E "test(/desktop::tests::|desktop::updates::|update_readout::/)"`
+  (run `79cebdfa-7472-474e-be82-6b09740325d5`).
+- `python3 -B scripts/spec-for check` found no errors and 370 warnings after fixing the missing dependency.
+  `check-agents-md.py`, `check-changelog.py format`, `check-test-sleeps.py`, `rustfmt --check` on changed Rust files,
+  `git diff --check` and `dprint check` on eligible changed Markdown outside the archive passed.
+- I reused the executor's Linux screenshot update at `3eb960fb` (run `7ac500db-0125-41df-90ba-8675c34880d0`). Landing
+  didn't change the Settings screens. I skipped the rest of the workspace and live agents because the tests simulate the
+  conversations and update callbacks. The worker runs Linux, so I couldn't verify native Mac behavior.
