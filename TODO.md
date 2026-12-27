@@ -55,11 +55,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
-- **Show the selected Codex model immediately and confirm it for Restart.** In the Farhelm interface, put the selected
-  model and effort in the prompt strip. Verify switches even when Codex sends no settings notification. Keep routine MCP
-  startup quiet and surface failures. Follow “Codex model switches and startup notices” in the brief. Effort:
-  `efforts/direct-agent-experience.md`. Plan: `plans/queue/codex-model-confirm-and-notices.md`.
-
 ## Plan follow-ups
 
 ## Near term

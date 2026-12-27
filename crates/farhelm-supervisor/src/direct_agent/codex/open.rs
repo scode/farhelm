@@ -195,6 +195,7 @@ impl CodexDriver {
         }
         self.projection.clear();
         self.root = Some(root.to_owned());
+        self.publish_mcp_failures(root, out);
         self.confirmed = resume;
         self.settings.opened(plan, result, end_offset, out);
         if let Some((_, turn)) = self.resume_turn.take() {
@@ -300,8 +301,8 @@ impl CodexDriver {
         self.pending.retain(|p| p.call != Call::ChildRead);
         self.requests.end(out);
         self.projection.clear();
-        self.warned = false;
         out.fresh_transcript = true;
+        self.publish_mcp_failures(root, out);
         self.settings.opened(plan, result, end_offset, out);
         let background = self.roster.clear();
         if !background.is_empty() {
@@ -337,6 +338,7 @@ impl CodexDriver {
     pub(super) fn abandon_clear(&mut self, reason: &str, out: &mut Effects) {
         self.clearing = None;
         self.early_failures.clear();
+        self.early_mcp_failures = Default::default();
         self.pending
             .retain(|p| !matches!(p.call, Call::ClearConfig | Call::ClearStart));
         out.notice(NoticeKind::Warning, clear_refused(reason));
@@ -439,6 +441,72 @@ mod tests {
         let request = matches.next().expect("expected request");
         assert!(matches.next().is_none());
         request
+    }
+
+    /// A clear temporarily has two possible sources of notifications.
+    /// Refusal must leave the current root's deduplication intact and
+    /// discard the candidate's failures, even if the ID comes back.
+    #[test]
+    fn mcp_failures_follow_only_the_accepted_root() {
+        let plan = LaunchPlan {
+            initial_prompt: None,
+            ..fixture_plan()
+        };
+        let mut driver = resume(&plan);
+        let note = |thread: &str, name: &str, status: &str| {
+            json!({
+                "method":"mcpServer/startupStatus/updated",
+                "params":{"threadId":thread,"name":name,"environmentId":null,"status":status}
+            })
+        };
+        let warnings = |out: &Effects| {
+            out.events
+                .iter()
+                .filter_map(|event| match event {
+                    Event::Notice {
+                        kind: NoticeKind::Warning,
+                        text,
+                    } if text.contains("MCP server") => Some(text.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        for thread in ["conv-1", "child"] {
+            assert!(receive(&mut driver, &plan, note(thread, "search", "failed")).is_empty());
+        }
+        let out = answer(&mut driver, &plan, Call::Resume, opened("conv-1"));
+        assert_eq!(warnings(&out).len(), 1);
+        assert_eq!(driver.phase(), DriverPhase::Ready);
+        let unknown = |thread: &str| json!({"method":"future","params":{"threadId":thread}});
+        assert!(!receive(&mut driver, &plan, unknown("conv-1")).is_empty());
+        for reject in [true, false] {
+            driver
+                .start_clear(&plan, 10, &mut Effects::default())
+                .unwrap();
+            answer(&mut driver, &plan, Call::ClearConfig, config("updated"));
+            assert!(receive(&mut driver, &plan, note("conv-1", "search", "failed")).is_empty());
+            let current = receive(&mut driver, &plan, note("conv-1", "files", "failed"));
+            assert_eq!(warnings(&current).len(), usize::from(reject));
+            let name = if reject { "refused" } else { "search" };
+            assert!(receive(&mut driver, &plan, note("new", name, "cancelled")).is_empty());
+            for status in ["failed", "ready"] {
+                assert!(receive(&mut driver, &plan, note("new", "recovered", status)).is_empty());
+            }
+            let mut candidate = opened("new");
+            candidate["sandbox"]["networkAccess"] = reject.into();
+            let out = answer(&mut driver, &plan, Call::ClearStart, candidate);
+            assert_eq!(out.fresh_transcript, !reject);
+            if reject {
+                assert!(warnings(&out).is_empty());
+                assert_eq!(driver.view().conversation.as_deref(), Some("conv-1"));
+            } else {
+                let shown = warnings(&out);
+                assert_eq!(shown.len(), 1);
+                assert!(shown[0].contains("search"));
+            }
+        }
+        assert!(receive(&mut driver, &plan, note("conv-1", "another", "cancelled")).is_empty());
+        assert!(receive(&mut driver, &plan, unknown("new")).is_empty());
     }
 
     /// A goal can start automatically before the resume result. The

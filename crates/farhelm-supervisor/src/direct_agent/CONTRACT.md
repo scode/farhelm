@@ -646,7 +646,7 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   list and delivery evidence. Supply stable item IDs and revisions for unkeyed replies and thoughts (field checks, older
   prompts and derived IDs in detail). Keep Codex's pending decisions, exact proposals and linked workers across
   adoption. Save recovery bounds and correlation without saving raw history. Format 12 keeps Codex switch checks and
-  their deadlines. Settle an accepted format 11 switch after replay (detail).
+  their deadlines and both sets of MCP startup failures. Settle an accepted format 11 switch after replay (detail).
 - R-HADPJ: Refuse an unreadable checkpoint (one a newer supervisor wrote, or a malformed, truncated or hostile blob)
   without a panic and leave its host untouched (authoritative Unknown unless Error applies under R-BDDCN); an unreadable
   or unfittable event in a readable checkpoint becomes one notice, never a silent gap.
@@ -658,7 +658,7 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   (bounds and gaps in detail). Refuse such input too until restored permission requests with unusable choices (R-2G0T3)
   and accepted format 11 switches awaiting confirmation (R-AE47K) settle. Reserve 20 messages per Codex step. Split long
   text appends at the event bound. A replacement or withdrawal always fits one event. Bound the Codex decision and
-  worker records independently of the transcript.
+  worker records independently of the transcript. Keep up to 64 surfaced and 64 candidate MCP failures.
 
 **What the user does reaches the agent once**
 
@@ -703,12 +703,13 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   fails (uncontinuable runs capture nothing new and withdraw Restart of that launch; unusable or >128 B opening IDs, a
   resume or load answered with another conversation, and a protocol version other than 1 fail; load replay, superseded
   changes and answer order in detail).
-- R-GB1W8: Codex keeps client and server IDs separate and fails on ambiguous messages or unanswered setup requests. On
-  ACP unhandled agent updates show once as a dim notice, unhandled agent requests are refused (except under a waiting
-  request's ID, R-FW5K0), and non-protocol output is noticed a few times then skipped, though a broken JSON line can
-  count as lost output, which is always noticed, or make later permission requests be cancelled (R-2G0T3; detail).
-  Consume session info and usage quietly. Keep only valid context for the current ready run, conversation and model
-  (validation and resets in detail).
+- R-GB1W8: Codex keeps client and server IDs separate and fails on ambiguous messages or unanswered setup requests. Keep
+  routine MCP startup quiet. Show failures once per attempt and root warnings safely. For unknown root updates give one
+  compatibility notice and log only a safe method identifier (detail). On ACP unhandled agent updates show once as a dim
+  notice, unhandled agent requests are refused (except under a waiting request's ID, R-FW5K0), and non-protocol output
+  is noticed a few times then skipped, though a broken JSON line can count as lost output, which is always noticed, or
+  make later permission requests be cancelled (R-2G0T3; detail). Consume session info and usage quietly. Keep only valid
+  context for the current ready run, conversation and model (validation and resets in detail).
 - R-FW5K0: Codex root forms require explicit submission and can be nonblocking. Refuse secret or ambiguous questions. On
   a connection that was offered ACP forms, hold each form of the open turn for the user and answer its request exactly
   once, in the agent's own names and types. Refuse a malformed one as invalid, cancel one that comes outside the
@@ -942,6 +943,10 @@ Require exactly one matching pending request ID for a read in flight. A check wa
 its original turn still open and no read outstanding. Replay the journal before firing timers. Never renew a deadline,
 repeat the start or issue another check for a read in flight.
 
+Format 12 also keeps the MCP startup failures already shown for the current root and those buffered for candidates while
+opening a thread (R-GB1W8). Preserve eviction order and check both sets' bounds on adoption (R-PS4ZX). Reject either
+field under any earlier header, even if empty or null.
+
 Format 11 has no switch read. If the start was already accepted, let a settings report in replay settle the switch.
 Otherwise settle it as unverified at the first admitted step after replay and release eligible prompts (R-ACCKR). A
 start still awaiting acceptance follows the ordinary acceptance rules. If the session had already ended or failed,
@@ -1119,6 +1124,8 @@ test:codex/tests.rs::a_late_interrupt_error_cannot_rearm_a_new_turn,
 test:checkpoint/tests.rs::format_eleven_blobs_match_the_golden_fixtures,
 test:checkpoint/tests.rs::format_twelve_blobs_match_the_golden_fixtures,
 test:checkpoint/tests.rs::switch_checks_require_format_twelve,
+test:checkpoint/tests.rs::mcp_failures_require_format_twelve,
+test:runtime/tests/codex.rs::mcp_failures_survive_adoption_during_clear,
 test:runtime/tests.rs::format_twelve_acp_golden_checkpoints_are_adopted,
 test:runtime/tests/codex.rs::format_twelve_adopts_a_switch_read,
 test:runtime/tests/codex.rs::an_adopted_switch_waits_for_replay_before_expiring,
@@ -1259,6 +1266,10 @@ requests together get 512 KiB. Refuse the new request whole on overflow. Keep at
 KiB each and 512 KiB together. Track up to 64 children and 64 commands, with child labels and assignments each limited
 to 256 bytes. Report incomplete coverage on overflow (R-N0Z5E).
 
+Keep at most 64 distinct MCP startup failures for the current root and 64 across opening candidates (R-GB1W8). Evict the
+oldest first in each set. Bound each key by the conversation ID limit and a fixed-size identifier for the environment
+and server together. Keep only a safe label of at most 96 bytes and whether to suggest signing in alongside the key.
+
 The prompt record normally keeps up to 80 open prompts and 64 settled ones. The refusal at 64 sent and unread limits new
 admissions only. It must still be possible to release the whole queue. Formats 1–9 could have as many as 4096 unwritten
 messages before that queue. Allow up to 4112 open prompts to accommodate those older sends, even after a new checkpoint
@@ -1295,6 +1306,7 @@ test:transcript.rs::a_patch_excerpt_keeps_whole_counts_and_status,
 test:codex/projection/tests.rs::command_output_keeps_the_tail_until_a_gap,
 test:codex/tests.rs::escaping_cannot_overflow_the_host_input_budget,
 test:codex/tests/switch.rs::one_echo_can_write_a_read_a_steer_and_a_child_lookup,
+test:codex/tests.rs::mcp_failures_evict_the_oldest_attempt,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::saved_choices_wait_for_catch_up_and_room_before_releasing_prompts,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_live_loop_settles_a_saved_request_after_a_deferred_adoption,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::pinned_startup_notices_outlive_the_trim_until_unpinned,
@@ -2011,13 +2023,35 @@ requests before looking up replies. A server request can use the same ID as a cl
 string `"1"` name different requests. Answer unsupported requests with method not found under the same typed ID (signed
 64-bit integer or string of at most 128 bytes). Only a matching numeric reply can advance a pending call. Ignore late
 and repeated replies. Translate errors from the operation, code and structured provider error type (R-R73TB). Never
-quote raw messages, error data or settings in diagnostics.
+quote raw messages, error data or settings in diagnostics. Show a root `warning` as a bounded warning in the
+conversation, with fixed wording if its text can't be shown safely. Never log raw warning text.
 
 Decline MCP elicitation and return a failed dynamic tool call with empty content. Refuse external token refresh,
 attestation and other unsupported methods without trying them. Keep child activity and permissions separate (R-ZE9PQ,
 R-2G0T3). Only notifications for the root can change its turn or settings. Quietly consume status, name and token-usage
-reports. Warn once about unhandled root updates. Fail on a settings update without a usable thread ID (R-3CZP5). Treat a
-malformed or oversized message or a journal gap as lost output (R-2G0T3).
+reports. Fail on a settings update without a usable thread ID (R-3CZP5). Treat a malformed or oversized message or a
+journal gap as lost output (R-2G0T3).
+
+Consume root `mcpServer/startupStatus/updated` reports of `starting` and `ready` silently. Neither adds activity of its
+own (ordinary live lines still count under R-R1Z4Y), adds a work row nor spends the compatibility notice. Forget any
+remembered failure for that root, environment and server. Ignore cancellation once the agent has exited, after protocol
+failure or for a retired root. One reported while the agent is shutting down, before its exit, can still warn (accepted
+gap). Stopping one turn does not shut down a server.
+
+Warn once per failed or unexpectedly cancelled attempt while its key is retained (R-PS4ZX). Key by root, environment and
+server, never by a shortened label. Use an ordinary warning with a bounded plain-text server label. For
+`reauthenticationRequired` suggest signing in again. Otherwise suggest checking the server's configuration. Never repeat
+the raw error. A failed optional server leaves a healthy conversation running.
+
+While awaiting start, resume or the new thread for `/clear`, buffer failures by candidate thread, applying the same
+retry and ready rules. Keep these separate from Guarded containment failures. Handle the current root normally during
+`/clear`. On commit reset the record of failures shown and publish only the accepted root's remaining failures. Discard
+the candidates on refusal. Keep unrelated, child and global warnings and startup reports out of the root transcript.
+
+Give one compatibility notice per run for unknown root updates, including unknown MCP startup states. At that first
+notice log the method through supervisor tracing only as a short ASCII protocol identifier, substituting a fixed label
+otherwise. Never log parameters, messages, settings, paths, tokens or raw JSON. Replay can repeat the diagnostic. Keep
+request refusal, malformed-message handling and permission checks independent of which notifications stay quiet.
 
 **ACP.**
 
@@ -2046,6 +2080,10 @@ waiting form it names (R-FW5K0). One that names anything else, a permission requ
 An unhandled request under the ID of one that still waits gets no refusal. It ends the session's protocol (R-FW5K0).
 
 enforced_by: test:codex/requests/tests.rs::unsupported_callbacks_get_their_own_negative_results,
+test:codex/tests.rs::mcp_startup_is_quiet_until_a_server_fails,
+test:codex/tests.rs::mcp_cancellation_during_a_turn_stop_is_unexpected,
+test:codex/open.rs::mcp_failures_follow_only_the_accepted_root,
+test:codex/tests.rs::unknown_updates_log_only_the_method_once,
 test:codex/tests.rs::ambiguous_gateway_responses_fail_without_echoing_private_data,
 test:codex/tests.rs::provider_failures_depend_on_structured_data,
 test:runtime/tests.rs::an_unanswered_handshake_expires_after_replay_at_its_original_deadline,

@@ -1908,3 +1908,205 @@ fn recovery_never_leaves_an_unsent_mutation_in_flight() {
         assert_eq!(driver.next_deadline_ms(), None);
     }
 }
+
+/// The error is deliberately private even for an actionable failure.
+/// Only the structured reason can change the guidance.
+fn mcp(name: &str, status: &str) -> Value {
+    json!({"method":"mcpServer/startupStatus/updated","params":{
+        "threadId":"root", "name":name, "environmentId":null, "status":status,
+        "error":"private error", "failureReason":null
+    }})
+}
+
+/// A warning about a server is independent of the compatibility notice.
+/// Check the kind too, since checkout notices would disappear at Ready.
+fn warning(out: &Effects) -> &str {
+    let [
+        Event::Notice {
+            kind: NoticeKind::Warning,
+            text,
+        },
+    ] = &out.events[..]
+    else {
+        panic!("expected one warning, got {:?}", out.events);
+    };
+    text
+}
+
+/// A failure can precede the opening reply. Publish it once as soon
+/// as the thread is known, then suppress duplicates after adoption.
+#[test]
+fn mcp_failure_before_start_reaches_the_transcript_once() {
+    let mut driver = opening();
+    let early = mcp("search", "failed");
+    assert!(step(&mut driver, early.clone()).is_empty());
+    let out = step(&mut driver, json!({"id":6,"result":opened()}));
+    assert!(
+        matches!(&out.events[..], [Event::Notice { kind: NoticeKind::Warning, text }, ..] if text.contains("search") && text.contains("configuration"))
+    );
+    assert!(step(&mut driver, early).is_empty());
+}
+
+/// The default startup can interleave multiple servers before any user
+/// work. A retry rearms just that registration, even after adoption.
+#[test]
+fn mcp_startup_is_quiet_until_a_server_fails() {
+    let mut driver = opening();
+    step(&mut driver, json!({"id":6,"result":opened()}));
+    assert_eq!(driver.phase(), DriverPhase::Ready);
+    for status in ["starting", "ready"] {
+        for name in ["search", "files"] {
+            assert!(step(&mut driver, mcp(name, status)).is_empty());
+        }
+    }
+    assert!(!driver.warned);
+    let mut failure = mcp("search", "failed");
+    failure["params"]["failureReason"] = "reauthenticationRequired".into();
+    let out = step(&mut driver, failure.clone());
+    assert!(warning(&out).contains("Sign in"));
+    assert!(!warning(&out).contains("private"));
+    assert!(step(&mut driver, failure.clone()).is_empty());
+    let mut other = failure.clone();
+    other["params"]["environmentId"] = "other".into();
+    assert!(warning(&step(&mut driver, other.clone())).contains("Sign in"));
+    for retry in ["starting", "ready"] {
+        assert!(step(&mut driver, mcp("search", retry)).is_empty());
+        assert!(step(&mut driver, other.clone()).is_empty());
+        assert!(warning(&step(&mut driver, failure.clone())).contains("Sign in"));
+    }
+    let mut request = failure;
+    request["id"] = json!("request");
+    assert_eq!(
+        sent(&step(&mut driver, request), 0)["error"]["code"],
+        -32601
+    );
+    assert_eq!(driver.phase(), DriverPhase::Ready);
+    assert!(!driver.save().to_string().contains("private"));
+    assert!(!driver.warned);
+}
+
+/// Stopping a turn doesn't shut down its servers. After a protocol
+/// failure the same cancellation is expected and shouldn't add noise.
+#[test]
+fn mcp_cancellation_during_a_turn_stop_is_unexpected() {
+    let mut driver = running();
+    assert_eq!(
+        sent(&stop(&mut driver, StopTarget::Turn { turn: 1 }), 0)["method"],
+        "turn/interrupt"
+    );
+    assert!(warning(&step(&mut driver, mcp("active", "cancelled"))).contains("configuration"));
+    driver.fail("broken stream".into(), &mut Effects::default());
+    assert!(matches!(driver.phase(), DriverPhase::Failed(_)));
+    assert!(step(&mut driver, mcp("another", "cancelled")).is_empty());
+}
+
+/// Two different names can have the same display prefix. Neither
+/// truncation nor a duplicate can change which key is evicted first.
+#[test]
+fn mcp_failures_evict_the_oldest_attempt() {
+    let mut driver = opening();
+    let failure = |i| mcp(&format!("{}{i}", "x".repeat(256)), "failed");
+    for i in 0..65 {
+        assert!(step(&mut driver, failure(i)).is_empty());
+    }
+    let saved = driver.save();
+    let early = saved["early_mcp_failures"].as_array().unwrap();
+    assert_eq!(early.len(), 64);
+    let mut invalid = saved.clone();
+    invalid["early_mcp_failures"][0]["label"] = "x".repeat(500).into();
+    assert!(CodexDriver::restore(invalid).is_err());
+    let out = step(&mut driver, json!({"id":6,"result":opened()}));
+    let shown = out.events.iter().filter(|e| {
+        matches!(e, Event::Notice {kind:NoticeKind::Warning,text} if text.contains("bytes cut"))
+    });
+    assert_eq!(shown.count(), 64);
+    assert!(step(&mut driver, failure(1)).is_empty());
+    assert!(warning(&step(&mut driver, failure(0))).contains("bytes cut"));
+    assert!(step(&mut driver, failure(2)).is_empty());
+    assert!(warning(&step(&mut driver, failure(1))).contains("bytes cut"));
+    let mut saved = driver.save();
+    // A 65th distinct key violates the size bound on its own.
+    let mut extra = early[0].clone();
+    extra["server"] = json!(vec![0u8; 32]);
+    saved["mcp_failures"].as_array_mut().unwrap().push(extra);
+    assert!(CodexDriver::restore(saved).is_err());
+}
+
+/// A warning or a child event cannot spend the root's one diagnostic.
+/// Even on the first unknown method only a protocol name may reach logs.
+#[farhelm_testtrace::test]
+fn unknown_updates_log_only_the_method_once() {
+    let capture = farhelm_testtrace::current_capture().unwrap();
+    for (method, expected) in [
+        ("thread/newUpdate", "thread/newUpdate"),
+        (
+            "mcpServer/startupStatus/updated",
+            "mcpServer/startupStatus/updated",
+        ),
+        ("/private/file", "unknown"),
+        ("private\nvalue", "unknown"),
+        ("sk-private", "unknown"),
+    ] {
+        let mut driver = opening();
+        step(&mut driver, json!({"id":6,"result":opened()}));
+        let before = capture.snapshot().unwrap().events().len();
+        for thread in [Value::Null, json!("child")] {
+            for method in [
+                "warning",
+                "thread/newUpdate",
+                "mcpServer/startupStatus/updated",
+            ] {
+                let mut note = mcp("private", "failed");
+                note["params"]["threadId"] = thread.clone();
+                note["method"] = method.into();
+                assert!(step(&mut driver, note).is_empty());
+            }
+        }
+        let warn = |message: Value| json!({"method":"warning","params":{"threadId":"root","message":message}});
+        assert!(
+            warning(&step(&mut driver, warn(json!("Usage is high.")))).contains("Usage is high.")
+        );
+        let prose = "Model `example` not found. Using fallback metadata; performance may suffer.";
+        assert!(warning(&step(&mut driver, warn(json!(prose)))).contains(prose));
+        let long = step(&mut driver, warn(json!("Usage is high. ".repeat(80))));
+        assert!(warning(&long).contains("bytes cut"));
+        assert!(warning(&long).len() <= 512 + "Codex warning — ".len());
+        for message in [
+            json!("private\u{202e}"),
+            json!("Bearer private"),
+            json!("/private/file"),
+            Value::Null,
+        ] {
+            let out = step(&mut driver, warn(message));
+            assert!(warning(&out).contains("hid the details"));
+            assert!(!warning(&out).contains("private"));
+        }
+        let out = step(&mut driver, mcp("/private/file", "failed"));
+        assert!(warning(&out).starts_with("An MCP server (name hidden) didn't start."));
+        assert_eq!(capture.snapshot().unwrap().events().len(), before);
+        let mut unknown = mcp("private", "future");
+        unknown["method"] = method.into();
+        let out = step(&mut driver, unknown);
+        assert!(matches!(
+            &out.events[..],
+            [Event::Notice {
+                kind: NoticeKind::Info,
+                ..
+            }]
+        ));
+        assert!(
+            step(
+                &mut driver,
+                json!({"method":"other","params":{"threadId":"root"}})
+            )
+            .is_empty()
+        );
+        let logs = capture.snapshot().unwrap();
+        let [event] = &logs.events()[before..] else {
+            panic!("expected exactly one unknown-update diagnostic");
+        };
+        assert_eq!(event.fields.len(), 2);
+        assert_eq!(event.fields["method"], expected);
+        assert_eq!(event.fields["message"], "Unhandled Codex update");
+    }
+}

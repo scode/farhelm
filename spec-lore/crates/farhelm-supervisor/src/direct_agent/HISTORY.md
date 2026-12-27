@@ -795,3 +795,9 @@ cited rule; nothing here is a current rule.
 - 2026-12-27 (R-A6JEC, R-ZE9PQ) A new pick can arrive while an earlier one is being checked. Publish the phase of the
   choice that wins and drop it with the selection if space runs out. An unverified attempt stays separate so it can't
   acknowledge a change on reconnect. See plan `codex-model-confirm-and-notices`.
+- 2026-12-27 (R-GB1W8, R-AE47K, R-PS4ZX) Routine MCP startup consumed the notice meant for unknown Codex updates. A
+  server can also fail before the opening reply identifies the root. Keep those failures until the reply and remember
+  which ones the user has seen, even across adoption. See “Codex model switches and startup notices” in
+  `efforts/direct-agent-experience.md`. That brief also expects cancellation to stay quiet during shutdown. Codex's
+  report doesn't give the cause and the plan ruled out separate teardown tracking, so one that arrives before the exit
+  can still warn. See plan `codex-model-confirm-and-notices`.
