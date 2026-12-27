@@ -295,6 +295,8 @@ pub struct Observed {
 pub struct FrameKeeper {
     path: PathBuf,
     saved: LoadedWindowState,
+    /// On first launch only, the size to fall back to if the window opens maximized. The opening report consumes it.
+    opening_size: Option<(u32, u32)>,
     /// The last ordinary frame, which a maximized or fullscreen observation never replaces.
     normal: Option<WindowRect>,
     maximized: MaximizeState,
@@ -323,6 +325,7 @@ impl FrameKeeper {
         Self {
             path,
             saved,
+            opening_size: None,
             normal: None,
             maximized: MaximizeState::default(),
             restoring: None,
@@ -343,6 +346,9 @@ impl FrameKeeper {
         positions: bool,
         initial_size: (u32, u32),
     ) -> Option<(WindowRect, bool)> {
+        if matches!(self.saved, LoadedWindowState::Missing) {
+            self.opening_size = Some(initial_size);
+        }
         let frame = restore_frame(self.saved, monitors, !positions, initial_size)?;
         let maximized = match self.saved {
             LoadedWindowState::Valid(state) => state.maximized,
@@ -354,11 +360,10 @@ impl FrameKeeper {
         Some((frame, maximized))
     }
 
-    /// Take one report from the window. Only the latest report counts: it is kept, and the saved-frame rules apply to
-    /// it when the window has settled ([`Self::flush`]). The reports in between are not the user's frames: a zoom, a
-    /// resize or a move animates, and macOS reports each step of a zoom's animation as an ordinary, unmaximized frame,
-    /// which, followed report by report, would become the remembered ordinary frame in place of the one before the zoom
-    /// (seen on the test Mac, 2026-11-14).
+    /// Keep the latest report for [`Self::flush`]. On first launch also remember the opening ordinary frame in
+    /// case the user zooms before that first flush. macOS reports each step of a zoom as an ordinary frame
+    /// (seen on the test Mac, 2026-11-14). Remembering those too would leave the user with the last step of
+    /// the animation when they unzoom.
     ///
     /// A window restored maximized is not followed until some report says it is maximized: checked on every report, not
     /// only the settled one, because the report that confirms it need not be the one the window settles on (a zoom
@@ -371,14 +376,20 @@ impl FrameKeeper {
             // confirming report itself is not the user's either: it is where the launch put the window.
             return;
         }
+        // Keep the first ordinary frame reported synchronously by follow_frame. A zoom can replace that report
+        // before the first flush. If the window is already maximized, we have only the default size to go on.
+        if let Some(size) = self.opening_size.take() {
+            if observed.maximized && !observed.fullscreen {
+                self.normal = safe_fallback(monitors, size);
+            } else {
+                self.remember_normal(observed, monitors, positions);
+            }
+        }
         self.latest = Some((observed, monitors.to_vec(), positions));
     }
 
-    /// Apply the saved-frame rules to one settled report: what the record should hold now becomes pending, or nothing
-    /// is pending when the record already holds it.
-    fn apply(&mut self, observed: Observed, monitors: &[WindowRect], positions: bool) {
-        self.maximized
-            .observe(observed.maximized, observed.fullscreen);
+    /// Opening and settled frames use the same position rules. Neither can supply ordinary bounds while zoomed.
+    fn remember_normal(&mut self, observed: Observed, monitors: &[WindowRect], positions: bool) {
         if !observed.maximized && !observed.fullscreen {
             let frame = observed.frame;
             let position = positions.then_some((frame.x, frame.y));
@@ -389,6 +400,14 @@ impl FrameKeeper {
                 monitors,
             ));
         }
+    }
+
+    /// Apply the saved-frame rules to one settled report: what the record should hold now becomes pending, or nothing
+    /// is pending when the record already holds it.
+    fn apply(&mut self, observed: Observed, monitors: &[WindowRect], positions: bool) {
+        self.maximized
+            .observe(observed.maximized, observed.fullscreen);
+        self.remember_normal(observed, monitors, positions);
         let Some(normal) = self.normal else {
             return;
         };
@@ -745,7 +764,12 @@ mod tests {
     #[test]
     fn reports_only_make_the_frame_pending_and_a_flush_writes_the_last_one() {
         let (_root, path, mut keeper) = keeper();
-        let moved = WindowRect { x: 300, ..FRAME };
+        assert_eq!(keeper.placement(&[PRIMARY], true, (1100, 760)), None);
+        let moved = WindowRect {
+            x: 300,
+            width: 950,
+            ..FRAME
+        };
         keeper.observe(windowed(FRAME), &[PRIMARY], true);
         keeper.observe(windowed(moved), &[PRIMARY], true);
         assert_eq!(on_disk(&path), None, "a report writes nothing");
@@ -936,6 +960,61 @@ mod tests {
         keeper.observe(windowed(moved), &[PRIMARY], true);
         keeper.flush();
         assert_eq!(on_disk(&path), Some((moved, false)));
+    }
+
+    /// A fullscreen opening can also report maximized. Neither its bounds nor a fallback should start a record
+    /// for a window that has only ever been fullscreen.
+    #[test]
+    fn opening_fullscreen_supplies_no_ordinary_frame() {
+        let (_root, path, mut keeper) = keeper();
+        assert_eq!(keeper.placement(&[PRIMARY], true, (1100, 760)), None);
+        let fullscreen = Observed {
+            frame: PRIMARY,
+            maximized: true,
+            fullscreen: true,
+        };
+        keeper.observe(fullscreen, &[PRIMARY], true);
+        keeper.flush();
+        assert!(!path.exists());
+    }
+
+    /// Quit can flush a first-launch zoom before even the opening frame has settled. On restart, unzoom must
+    /// recover the opening frame, or a bounded default if the window manager opened the window maximized.
+    #[test]
+    fn an_immediate_zoom_survives_the_first_quit() {
+        let initial = (980, 820);
+        let zoomed = Observed {
+            maximized: true,
+            ..windowed(PRIMARY)
+        };
+        for (opening, positions, expected) in [
+            (windowed(FRAME), true, FRAME),
+            (
+                windowed(FRAME),
+                false,
+                center_on_monitor((900, 650), PRIMARY),
+            ),
+            (zoomed, true, center_on_monitor((980, 760), PRIMARY)),
+        ] {
+            let (_root, path, mut keeper) = keeper();
+            assert_eq!(keeper.placement(&[PRIMARY], positions, initial), None);
+            keeper.observe(opening, &[PRIMARY], positions);
+            for width in [1200, 1500] {
+                keeper.observe(
+                    windowed(WindowRect { width, ..FRAME }),
+                    &[PRIMARY],
+                    positions,
+                );
+            }
+            keeper.observe(zoomed, &[PRIMARY], positions);
+            assert!(!path.exists());
+            keeper.flush();
+            assert_eq!(on_disk(&path), Some((expected, true)));
+            assert_eq!(
+                FrameKeeper::load(path).placement(&[PRIMARY], positions, initial),
+                Some((expected, true))
+            );
+        }
     }
 
     /// A zoom animates, and macOS reports every step of it as an ordinary, unmaximized frame before the last report
