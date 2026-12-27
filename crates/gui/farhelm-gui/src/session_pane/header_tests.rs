@@ -951,7 +951,7 @@ fn the_headers_replace_asks_the_rows_question_and_sends_its_guard(cx: &mut TestA
     test_support::click(cx, "session-header-replace");
     assert!(texts(cx).iter().any(|text| text
         == "1 terminal tab is still open — replacing closes it and anything running inside. Replacing discards the \
-            conversation and can stop background jobs; a fresh session with the same settings takes its place:"));
+            conversation and can stop background jobs; a fresh session with the same folder and settings takes its place:"));
     assert!(texts(cx).iter().any(|text| text == "Confirm replace"));
     test_support::click(cx, "prompt-confirm");
     assert_eq!(answered(&mut fake), [replace("a", DeleteGuard::AgentEnded)]);

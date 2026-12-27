@@ -247,8 +247,7 @@ fn replace_always_asks_and_carries_the_delete_guard_of_its_row(cx: &mut TestAppC
     choose(cx, "session-menu-a", "session-menu-replace");
     assert!(drawn(cx, "prompt"));
     assert!(texts(cx).iter().any(|text| text
-        == "Still running — replacing kills the agent and discards the conversation; a fresh session with the same \
-            settings takes its place:"));
+        == "Still running — replacing kills the agent and discards the conversation; a fresh session with the same folder and settings takes its place:"));
     assert_eq!(
         label_of(cx, "session-replace-title-a").as_deref(),
         Some("\"a\"")
@@ -273,7 +272,7 @@ fn replace_always_asks_and_carries_the_delete_guard_of_its_row(cx: &mut TestAppC
     assert!(
         texts(cx)
             .iter()
-            .any(|text| text.ends_with("takes its place:"))
+            .any(|text| text.ends_with("with the same folder and settings takes its place:"))
     );
     assert_eq!(
         label_of(cx, "session-replace-title-c").as_deref(),
@@ -386,7 +385,7 @@ fn with_confirmations_skipped_replace_still_asks_about_open_tabs(cx: &mut TestAp
         assert!(
             texts(cx).iter().any(|text| text
                 == "2 terminal tabs are still open — replacing closes them and anything running inside. Replacing \
-                    discards the conversation and can stop background jobs; a fresh session with the same settings takes its place:"),
+                    discards the conversation and can stop background jobs; a fresh session with the same folder and settings takes its place:"),
             "{from}: the question names the tabs"
         );
         test_support::click(cx, "prompt-cancel");
@@ -2417,8 +2416,7 @@ pub(crate) fn nothing_alive_guard_survives(
     from: ReplaceFrom,
     consent: Consent,
 ) {
-    const NOTHING_ALIVE: &str = "Replacing discards the conversation and can stop background jobs; a fresh session with the same settings takes its \
-         place:";
+    const NOTHING_ALIVE: &str = "Replacing discards the conversation and can stop background jobs; a fresh session with the same folder and settings takes its place:";
     // The first session of the snapshot is the open one, and the refusal shows on the line of where it was asked.
     let (rows, order, open, line) = match from {
         ReplaceFrom::Row => (

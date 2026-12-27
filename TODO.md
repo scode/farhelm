@@ -102,10 +102,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Near term
 
-- **Notifications, prompts, approvals and sessions.** Explain notifications, prompt limits, approvals and session
-  actions. Limit work to the 9 reports named in the plan and their small presentation fixes. Effort:
-  `efforts/user-experience-tweaks.md`. Plan: `plans/queue/session-action-wording.md`.
-
 - **Settings, terminals and tunnels.** Clarify custom agent and file settings, terminal stalls and tunnel limits. Limit
   work to the 5 reports named in the plan and their small presentation fixes. Effort:
   `efforts/user-experience-tweaks.md`. Plan: `plans/queue/settings-terminal-guidance.md`.

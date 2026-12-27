@@ -457,7 +457,7 @@ mod tests {
             (blank, "Couldn't send feedback: the message is empty."),
             (
                 oversized,
-                "Couldn't send feedback: the message is longer than 4000 characters.",
+                "Couldn't send feedback: the message has 4001 characters, over the limit of 4000.",
             ),
         ] {
             let response = harness.router().oneshot(post(&case)).await.unwrap();

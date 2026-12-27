@@ -668,8 +668,8 @@ fn nothing_closes_the_dialog_or_sends_again_while_a_send_is_out(cx: &mut TestApp
 
 /// R-XB4S7, R-12DR7: the caps are shared, so the dialog refuses what the helm would refuse before
 /// anything is sent, and says why when the user could not otherwise tell. Specified: a whitespace-only message sends
-/// nothing and shows no problem; a message one character over the cap shows "The message is longer than 4000
-/// characters" and Send sends nothing; at the cap the line goes and Send sends.
+/// nothing and shows no problem; a message one character over the cap shows both counts.
+/// Send works again at the limit, once the warning disappears.
 #[gpui::test]
 fn blank_and_over_long_messages_are_refused_before_sending(cx: &mut TestAppContext) {
     let (mut helm, cx, _toggle) = open_bar(cx, None);
@@ -695,7 +695,7 @@ fn blank_and_over_long_messages_are_refused_before_sending(cx: &mut TestAppConte
     set("x".repeat(FEEDBACK_MESSAGE_MAX_CHARS + 1), cx);
     assert_eq!(
         label(cx, "feedback-problem").as_deref(),
-        Some("The message is longer than 4000 characters")
+        Some("The message has 4001 characters, over the limit of 4000")
     );
     click(cx, "feedback-send");
     assert_eq!(helm.commands(), [], "an over-long message sends nothing");

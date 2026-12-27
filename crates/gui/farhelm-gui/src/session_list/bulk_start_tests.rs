@@ -452,7 +452,9 @@ fn each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs(
     assert_eq!(listed(cx), ["a", "b"]);
     assert_eq!(consequence(cx, "a"), "Restarting resumes the conversation.");
     let warning = consequence(cx, "b");
-    assert!(warning.contains("A fresh session with the same settings replaces this one."));
+    assert!(
+        warning.contains("A fresh session with the same folder and settings replaces this one.")
+    );
     assert!(warning.contains("You lose the old session and its output."));
     assert!(settle_queries(&mut fake).is_empty());
     test_support::click(cx, "prompt-cancel");

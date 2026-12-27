@@ -180,8 +180,7 @@ struct Section {
 /// in the Mac app only (R-8CDKF: "the Linux app has no New shortcut"; decided for the overview by the migration's
 /// orchestrator on 2026-11-13); Delete is Cmd+W on a Mac and Ctrl+Shift+Backspace on Linux, the one shortcut whose key
 /// differs. Focusing a waiting approval, stepping terminal text size and switching tabs take Shift on a Mac too.
-/// Close terminal tab shows Cmd+W on a Mac too, the same chord as Delete session, since there one chord does both
-/// (whichever applies to the shown terminal), and Ctrl+Shift+W on Linux.
+/// On Linux the terminal tab close row has its own chord, Ctrl+Shift+W. On Mac it shares Cmd+W with session Delete.
 /// Paste via file upload is not an app shortcut but the terminal's own, the one terminal key listed (R-MV5XQ,
 /// R-8SP9C): Command+Shift+V on a Mac and Ctrl+Alt+V on Linux, whose Ctrl+Shift+V is ordinary Paste.
 ///
@@ -215,7 +214,14 @@ fn sections(platform: Platform, bindings: &Bindings, voice: &str) -> Vec<Section
     }
     sessions.extend([
         words("Quick switcher", app("K")),
-        words("Delete session", app(if mac { "W" } else { "Backspace" })),
+        words(
+            if mac {
+                "Delete session unless viewing an extra terminal tab"
+            } else {
+                "Delete session"
+            },
+            app(if mac { "W" } else { "Backspace" }),
+        ),
         words("Rename session", app("L")),
         words("Focus approval dialog", shifted("A")),
         words("Keyboard shortcuts", app("/")),
@@ -261,11 +267,18 @@ fn sections(platform: Platform, bindings: &Bindings, voice: &str) -> Vec<Section
         alt: !mac,
         key: "V",
     });
-    // Close terminal tab shares the Mac's Cmd+W with Delete session: on a Mac the chord closes the shown shell tab and
-    // deletes only from the main terminal (R-X3S14); Linux closes with Ctrl+Shift+W of its own.
+    // A session can have extra tabs while its recovery card is showing. Only a visible extra
+    // terminal tab makes Cmd+W close that tab instead of invoking session Delete (R-X3S14).
     let terminal = vec![
         words("New terminal tab", app("T")),
-        words("Close terminal tab", app("W")),
+        words(
+            if mac {
+                "Close the visible extra terminal tab"
+            } else {
+                "Close terminal tab"
+            },
+            app("W"),
+        ),
         words("Smaller terminal text", shifted("−")),
         words("Larger terminal text", shifted("+")),
         words("Previous terminal tab", shifted("[")),

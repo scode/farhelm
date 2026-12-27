@@ -1077,7 +1077,12 @@ async fn bulk_replace_keeps_the_source_on_a_retry_and_on_a_late_resume() {
     };
     let first = refusal(delete().await, "could not commit the report");
     assert!(!fail.load(Ordering::SeqCst), "Delete did try the write");
-    assert!(first.contains("conversation reports"), "{first}");
+    assert!(
+        first.contains("couldn't check whether you can resume the original session")
+            && first.contains("Check the session list for a replacement")
+            && first.contains("start over and discard the conversation"),
+        "{first}"
+    );
     assert_eq!(entry_info(&entry).restart_offer, RestartOffer::NotCaptured);
 
     let second = refusal(delete().await, "the original session can resume");

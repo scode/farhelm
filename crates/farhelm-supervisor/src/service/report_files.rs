@@ -180,7 +180,9 @@ impl Supervisor {
         let uncertain = || {
             RequestError::new(
                 ErrorKind::Conflict,
-                "Farhelm couldn't check the original session's conversation reports. It may still be resumable. Check the session list before trying again. Replace from the session's menu discards its Resume link.",
+                "Farhelm couldn't check whether you can resume the original session. Check the session list for a replacement. \
+                 If none appeared, try again in a moment. Use Restart if available to keep the conversation. \
+                 To start over and discard the conversation, choose Replace in the original session's menu.",
             )
         };
         let dir =

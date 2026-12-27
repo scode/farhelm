@@ -358,7 +358,7 @@ impl MetadataAction {
         }
     }
 
-    /// The item's description line, which is also its hover help, the old app's words.
+    /// The item's description doubles as its hover help. The open session may be outside the marked set.
     pub(super) fn description(self) -> &'static str {
         match self {
             MetadataAction::Pin => "Pin marked sessions",
@@ -367,7 +367,7 @@ impl MetadataAction {
             MetadataAction::Unmute => "Unmute marked sessions",
             MetadataAction::MoveGroup => "Move marked sessions into or out of a group",
             MetadataAction::Read => "Clear unread indicators on marked sessions",
-            MetadataAction::Unread => "Mark selected sessions as unread",
+            MetadataAction::Unread => "Show marked sessions as unread",
         }
     }
 
@@ -1524,7 +1524,7 @@ impl SessionList {
     }
 }
 
-/// The open marked menu: the shared header ("N marked", "Session metadata"), then the actions that apply to a marked
+/// The open marked menu: the shared header ("N marked", "Session actions"), then the actions that apply to a marked
 /// row shown, each with its description. Drawn from the list's projection of the same frame: the list draws before
 /// the overlay the menu sits in on every frame (the row menu reads the list's Move neighbors the same way), and no view
 /// in the window is cached, so a listing that changes under the open menu redraws both. The list closes it when the
@@ -1532,7 +1532,7 @@ impl SessionList {
 ///
 /// Opened by a right press or Shift+F10 on a marked row ([`SessionList::open_marked_context_menu`]; R-3VDST), it also
 /// offers the marked bar's lifecycle actions, above the metadata ones and a separator, in the order Restart/Replace,
-/// Stop, environment actions, Delete. The header reads "Session actions". Each item captures its targets and
+/// Stop, environment actions, Delete. Each item captures its targets and
 /// availability when drawn ([`ActionFrame`]), so a press acts on what the menu showed. It closes the menu before
 /// the batch or its question starts.
 pub(super) struct MarkedMenu {
@@ -1709,7 +1709,6 @@ impl Render for MarkedMenu {
             (kept.shown().len(), kept.offers().to_vec())
         };
         let lifecycle = self.lifecycle_items(window, cx);
-        let with_lifecycle = self.lifecycle.is_some();
         // The drawn items' focus handles, in order, for Home and End.
         let mut drawn: Vec<FocusHandle> =
             lifecycle.iter().map(|(focus, _)| focus.clone()).collect();
@@ -1787,11 +1786,7 @@ impl Render for MarkedMenu {
         let panel = panel
             .child(MenuHeader::app(
                 format!("{count} marked"),
-                if with_lifecycle {
-                    "Session actions"
-                } else {
-                    "Session metadata"
-                },
+                "Session actions",
             ))
             .child(
                 div()

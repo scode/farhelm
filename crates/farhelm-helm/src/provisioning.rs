@@ -7112,7 +7112,7 @@ mod tests {
             matches!(
                 refused.downcast_ref::<ProvisioningRequestError>(),
                 Some(ProvisioningRequestError::Refused(message))
-                    if message == "Another Farhelm (ab12) manages this host. Add it yourself with Add host to take it over."
+                    if message == "Another Farhelm (ab12) manages this host. To take it over, close this dialog and choose Add host in Hosts."
             ),
             "{refused:#}"
         );

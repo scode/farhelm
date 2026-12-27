@@ -1464,7 +1464,7 @@ impl ProvisioningService {
                 }
                 if from_agent {
                     return Err(ProvisioningRequestError::Refused(format!(
-                        "Another Farhelm ({}) manages this host. Add it yourself with Add host to take it over.",
+                        "Another Farhelm ({}) manages this host. To take it over, close this dialog and choose Add host in Hosts.",
                         owner.tag
                     ))
                     .into());
