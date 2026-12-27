@@ -532,30 +532,38 @@ class Smoke(unittest.TestCase):
 
     def test_34_stop_and_replace_from_the_row_menu(self) -> None:
         """Stop and Replace are the row menu's lifecycle commands, each a request through the operation store to a
-        helm route that reaches the supervisor (Replace creates a session and deletes another). Specified, on two
-        basic fake-agent sessions this step creates under titles of its own: the menu's Stop on a session with no
-        terminal tabs asks nothing and the helm then lists that session as exited; the menu's Replace asks, and once
-        Confirm replace is clicked the helm lists a session under the same title with a new id, and no longer the old
-        one. The helm's listing is the oracle for both, since the window's rows show either outcome only indirectly
+        helm route that reaches the supervisor. Stop must ask before ending a working agent even with no terminal
+        tabs. The helm must still list it as running at the question and as exited after Confirm stop.
+        On a second session, Replace asks and after Confirm replace the helm lists the title under a new id and
+        no longer the old one. The helm's listing is the oracle for both, since the rows show either outcome indirectly
         (a stopped row keeps its title, and a replacement has the same title as its source)."""
         fixtures = json.loads((RUN / "run.json").read_text())["binaries"]["fixtures"]
         tag = uuid.uuid4().hex[:8]
         stopped, replaced = f"Lifecycle stop {tag}", f"Lifecycle replace {tag}"
+        # A basic fake agent goes idle after printing its greeting. Keep the Stop target busy through the menu
+        # click so the question doesn't depend on how quickly the bridge gets there.
+        transcript = RUN / "work" / f"stop-{tag}.txt"
+        transcript.parent.mkdir(exist_ok=True)
+        transcript.write_text(gui_agent.transcript(1, "running"))
+        targets = {
+            stopped: gui_agent.seed_body(1, gui_agent.SESSION_CWD, fixtures, "running", transcript),
+            replaced: gui_agent.seed_body(2, gui_agent.SESSION_CWD, fixtures),
+        }
         ids = {}
-        for index, title in enumerate((stopped, replaced), start=1):
-            body = gui_agent.seed_body(index, gui_agent.SESSION_CWD, fixtures)
+        for title, body in targets.items():
             body["title"] = title
             ids[title] = gui_agent.helm_request(RUN, "POST", "/api/sessions", body)["id"]
         for title in (stopped, replaced):
             self.ok("wait", "--text", title)
-        self.assertNotEqual(
-            gui_agent.listed_states(RUN).get(ids[stopped]), "exited", "premise: the session to stop is not stopped"
-        )
+        gui_agent.wait_for_statuses(lambda: gui_agent.listed_states(RUN), {ids[stopped]: "running"})
 
         self.ok("click", f"text:Session actions for {stopped}")
         self.ok("wait", "--text", MENU_DESCRIPTION)
         self.ok("click", "id:session-menu-stop")
-        eventually(lambda: gui_agent.listed_states(RUN).get(ids[stopped]) == "exited", f"{stopped} listed as exited")
+        self.ok("wait", "--text", "Confirm stop")
+        self.assertEqual(gui_agent.listed_states(RUN).get(ids[stopped]), "running")
+        self.ok("click", "text:Confirm stop")
+        gui_agent.wait_for_statuses(lambda: gui_agent.listed_states(RUN), {ids[stopped]: "exited"})
 
         self.ok("click", f"text:Session actions for {replaced}")
         self.ok("wait", "--text", MENU_DESCRIPTION)

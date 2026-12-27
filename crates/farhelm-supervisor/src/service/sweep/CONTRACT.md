@@ -133,14 +133,14 @@ behind these promises are in this module's INTERNALS.
 **Stop**
 
 - R-JGQCF: Before recording intent or signalling, Stop checks every requested guard (verified no-tabs, authoritative
-  exit for ended-agent including direct Error with `agent_ended`, or same failed run for non-ended direct Error);
-  uncertainty about even a hidden tab refuses (detail). A matched failed run still requires Delete's guarded host checks
-  under the request's tab coverage (R-FECXS, R-JTD92). Only the app's single-session override can bypass a failed run
-  the supervisor cannot identify (R-9BG71).
+  exit for ended-agent including direct Error with `agent_ended`, same failed run for non-ended direct Error, and the
+  independent check for a working agent when requested). Uncertainty about even a hidden tab refuses (detail). A matched
+  failed run still requires Delete's guarded host checks under the request's tab coverage (R-FECXS, R-JTD92). Only the
+  app's single-session override can bypass a failed run the supervisor cannot identify (R-9BG71).
 - R-2ABHP: Agent-approved Stop is otherwise unrestricted, but every Stop refuses an unconfirmed launch with no main
   terminal (`terminal_less_launch_may_be_live`).
-- R-EY962: Stop guards require compatible peers. Protocol 70 gates the tab and ended-agent flags and protocol 104 gates
-  `failed_run`.
+- R-EY962: Stop guards require compatible peers. Protocol 70 gates the tab and ended-agent flags, protocol 104 gates
+  `failed_run` and protocol 128 gates `refuse_if_working`.
 - R-R9KTJ: Stop includes dead-but-unreaped tabs, tries the remaining tabs after a close failure, and returns unresolved
   cleanup, or that open tabs could not be checked (R-06A3M), in `SessionStopped.notice`, shown by the GUI.
 - R-EJ80N: After a timed-out scope probe, Stop and tab close on a recorded scope, tab close of a startup placeholder
@@ -599,8 +599,11 @@ enforced_by: test:/crates/farhelm-supervisor/src/service/sweep.rs::a_sweep_passe
 Stop checks each requested guard under the lifecycle claim before recording intent or signalling anything (R-9BG71).
 `StopSession.refuse_if_tabs_open` requires a successful listing with no open tabs. A tab hidden because its socket
 disappeared still counts as open until its host is confirmed gone or its shell has exited. `refuse_if_agent_running`
-requires authoritative evidence that the agent has ended, including for an entry without a terminal. Both default to
-false and are omitted on the wire when false.
+requires authoritative evidence that the agent has ended, including for an entry without a terminal. `refuse_if_working`
+independently refuses to stop a live agent reporting work under Restart's rule (R-ZHVGQ). Use the supervisor's current
+reading, including work in the background while a directly integrated agent waits for an answer. Read that agent's
+foreground and background activity together from its core while there is one. A refusal leaves the agent and all its
+tabs alone. All three flags default to false on the wire and are omitted when false.
 
 A direct agent can keep running after its protocol fails. The app sends `failed_run` for a direct-agent Error whose
 listing does not show `agent_ended`; one listed with it takes the ended-agent guard like any ended agent. `failed_run`,
@@ -628,6 +631,9 @@ unreadable tabs through. Without it, any open or unreadable tab refuses. A match
 the ended-agent check.
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::stop_and_delete_json_shapes_are_pinned,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::unconfirmed_stop_rechecks_terminal_work,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::unconfirmed_stop_rechecks_direct_background_work,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::stop_sees_a_turn_before_the_runtime_publishes_it,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::stop_tab_consent_is_checked_for_host_tabs_and_for_an_ended_agent,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_gone_placeholder_needs_tab_consent_before_stop,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_placeholder_rechecks_an_exit_after_a_failed_sweep,
@@ -653,9 +659,9 @@ test:crates/farhelm/tests/e2e/host_creates.rs::stop_refuses_an_unconfirmed_start
 
 ### R-EY962: Stop guards are not additive
 
-Protocol 70 gates the tab and ended-agent flags on Stop. Protocol 104 gates `failed_run`. Neither change is additive
-despite the decode defaults. A peer that omits or ignores a guard can close tabs or stop a replacement the user never
-agreed to stop.
+Protocol 70 gates the tab and ended-agent flags on Stop. Protocol 104 gates `failed_run` and protocol 128 gates
+`refuse_if_working`. These changes require compatible peers despite the decode defaults. A peer that omits or ignores a
+guard can close tabs, stop a replacement or interrupt work the user never agreed to stop.
 
 enforced_by: review
 

@@ -20,7 +20,7 @@ use super::{
     bulk_tests::skip_notices,
     environment::Verb,
     environment_tests::{
-        Provider, connected, environment_host, idle, listing, push_host, suspended_at,
+        Provider, bash_session, connected, environment_host, idle, listing, push_host, suspended_at,
     },
     marking::COUNT_ID,
     marking_tests::{click_with, ctrl, open_list, stored},
@@ -232,7 +232,100 @@ fn a_check_keeps_focus_on_the_pressed_button(cx: &mut TestAppContext) {
 
 // Submission, sibling holds and per-row outcomes.
 
-/// Every selected Running session on the host is about to stop. An idle bystander shouldn't prompt
+/// The host activity check can exempt a selected running agent, but Stop still needs its
+/// own consent. Even an idle shell warrants that question. One answer covers the group
+/// without giving the host permission to stop work that starts later on the idle agent.
+#[gpui::test]
+fn grouped_stop_asks_about_work_and_live_shells_without_tabs(cx: &mut TestAppContext) {
+    for (target, consequence) in [
+        (
+            session("a"),
+            "The agent is working. Stopping ends the agent and its processes.",
+        ),
+        (
+            bash_session("a").status(json!({"state":"idle"})),
+            "Stopping ends the shell and its processes.",
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let (mut fake, list, cx) = open(
+            &mut app,
+            &[(target.clone(), 0), (idle("b"), 0)],
+            &fleet()[..2],
+            false,
+            &PAIR,
+        );
+        begin(&list, Verb::StopAndSuspend, cx);
+        let [read] = wave(&mut fake, Method::Get, [READ]);
+        answer(&mut fake, read, &[target, idle("b")], cx);
+        assert!(drawn(cx, "prompt-confirm"));
+        assert!(
+            label_of(cx, "bulk-env-warning-2").is_none(),
+            "no activity warning"
+        );
+        assert_eq!(
+            label_of(cx, "bulk-env-consequence-a").as_deref(),
+            Some(consequence)
+        );
+        assert!(commands(&mut fake).is_empty());
+        click(cx, "prompt-confirm");
+        let [post] = wave(&mut fake, Method::Post, [STOP]);
+        assert_eq!(
+            post.body.as_ref().unwrap()["sessions"],
+            json!([
+                {"id":"a","request":{"refuse_if_tabs_open":true,"refuse_if_agent_running":false,"refuse_if_working":false}},
+                {"id":"b","request":{"refuse_if_tabs_open":true,"refuse_if_agent_running":false,"refuse_if_working":true}}
+            ])
+        );
+        reply(
+            &mut fake,
+            post,
+            &[("a", Ok(None)), ("b", Err("the agent started working"))],
+            HostSuspendOutcome::SkippedStopFailed,
+            cx,
+        );
+        assert_eq!(
+            label_of(cx, "session-outcome-b").as_deref(),
+            Some("Stop: the agent started working")
+        );
+        assert!(label_of(cx, "session-recover-suspend-a").is_none());
+        assert!(!drawn(cx, "prompt"));
+        assert!(commands(&mut fake).is_empty());
+    }
+}
+
+/// A host can report work before the list catches up. Confirming the warning about
+/// suspension must not waive the Stop guard for a row still shown as idle.
+#[gpui::test]
+fn a_host_activity_warning_cannot_authorize_stopping_new_work(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(idle("a"), 0), (idle("b"), 0)],
+        &fleet()[..2],
+        false,
+        &PAIR,
+    );
+    begin(&list, Verb::StopAndSuspend, cx);
+    let [read] = wave(&mut fake, Method::Get, [READ]);
+    answer(&mut fake, read, &[session("a"), idle("b")], cx);
+    assert!(
+        label_of(cx, "bulk-env-warning-2")
+            .unwrap()
+            .contains("may interrupt")
+    );
+    assert_eq!(
+        label_of(cx, "bulk-env-consequence-a").as_deref(),
+        Some("Stopping ends the agent and its processes.")
+    );
+    assert!(commands(&mut fake).is_empty());
+    click(cx, "prompt-confirm");
+    let [post] = wave(&mut fake, Method::Post, [STOP]);
+    let sessions = &post.body.as_ref().unwrap()["sessions"];
+    assert_eq!(sessions[0]["id"], "a");
+    assert_eq!(sessions[0]["request"]["refuse_if_working"], true);
+}
+
+/// With Skip on, every selected Running session on the host is about to stop. An idle bystander shouldn't prompt
 /// either. Both hosts can start before either finishes, but only the last reply owns mark cleanup.
 /// A refused Stop withholds recovery even on a sibling whose own cleanup was incomplete.
 #[gpui::test]
@@ -277,9 +370,9 @@ fn grouped_stop_holds_siblings_and_settles_each_result(cx: &mut TestAppContext) 
     assert_eq!(
         sandbox.body,
         Some(json!({"sessions":[
-            {"id":"a","request":{"refuse_if_tabs_open":true,"refuse_if_agent_running":false}},
-            {"id":"b","request":{"refuse_if_tabs_open":false,"refuse_if_agent_running":false}},
-            {"id":"c","request":{"refuse_if_tabs_open":true,"refuse_if_agent_running":false}}
+            {"id":"a","request":{"refuse_if_tabs_open":true,"refuse_if_working":false,"refuse_if_agent_running":false}},
+            {"id":"b","request":{"refuse_if_tabs_open":false,"refuse_if_working":false,"refuse_if_agent_running":false}},
+            {"id":"c","request":{"refuse_if_tabs_open":true,"refuse_if_working":false,"refuse_if_agent_running":false}}
         ]}))
     );
     for key in ["a", "b", "c", "d"] {
@@ -371,15 +464,15 @@ fn an_early_suspend_push_keeps_late_cleanup_details(cx: &mut TestAppContext) {
 fn only_post_stop_failures_offer_recovery(cx: &mut TestAppContext) {
     let (mut fake, list, cx) = open(
         cx,
-        &[(session("a"), 0), (session("b").host(3), 0)],
+        &[(idle("a"), 0), (idle("b").host(3), 0)],
         &fleet(),
         false,
         &PAIR,
     );
     begin(&list, Verb::StopAndSuspend, cx);
     let [a, b] = wave(&mut fake, Method::Get, [READ, "/api/sessions?host=3"]);
-    answer(&mut fake, a, &[session("a")], cx);
-    answer(&mut fake, b, &[session("b").host(3)], cx);
+    answer(&mut fake, a, &[idle("a")], cx);
+    answer(&mut fake, b, &[idle("b").host(3)], cx);
     let [a, b] = wave(
         &mut fake,
         Method::Post,
@@ -427,19 +520,15 @@ fn only_post_stop_failures_offer_recovery(cx: &mut TestAppContext) {
 fn only_a_marked_deadline_is_neutral(cx: &mut TestAppContext) {
     let (mut fake, list, cx) = open(
         cx,
-        &[
-            (session("a"), 0),
-            (session("b"), 0),
-            (session("c").host(3), 0),
-        ],
+        &[(idle("a"), 0), (idle("b"), 0), (idle("c").host(3), 0)],
         &fleet(),
         false,
         &["session-row-a", "session-row-b", "session-row-c"],
     );
     begin(&list, Verb::StopAndSuspend, cx);
     let [read, other] = wave(&mut fake, Method::Get, [READ, "/api/sessions?host=3"]);
-    answer(&mut fake, read, &[session("a"), session("b")], cx);
-    answer(&mut fake, other, &[session("c").host(3)], cx);
+    answer(&mut fake, read, &[idle("a"), idle("b")], cx);
+    answer(&mut fake, other, &[idle("c").host(3)], cx);
     let [marked, plain] = wave(
         &mut fake,
         Method::Post,
@@ -649,7 +738,7 @@ fn one_question_includes_quiet_hosts_and_skips(cx: &mut TestAppContext) {
     for key in ["a", "b"] {
         assert_eq!(
             label_of(cx, &format!("bulk-env-consequence-{key}")).as_deref(),
-            Some("Stopping ends the agent and its processes.")
+            Some("The agent is working. Stopping ends the agent and its processes.")
         );
     }
     for (id, words) in [
@@ -948,7 +1037,7 @@ fn a_reword_replaces_the_failed_run(cx: &mut TestAppContext) {
     let [post] = wave(&mut fake, Method::Post, [STOP]);
     assert_eq!(
         post.body.unwrap()["sessions"][0]["request"],
-        json!({"failed_run":second,"refuse_if_agent_running":false,"refuse_if_tabs_open":false})
+        json!({"failed_run":second,"refuse_if_working":true,"refuse_if_agent_running":false,"refuse_if_tabs_open":false})
     );
 }
 
@@ -1004,8 +1093,8 @@ fn a_quiet_stop_keeps_press_time_guards(cx: &mut TestAppContext) {
     assert_eq!(
         post.body.unwrap()["sessions"],
         json!([
-            {"id":"a","request":{"refuse_if_tabs_open":true,"refuse_if_agent_running":false,"failed_run":first}},
-            {"id":"b","request":{"refuse_if_tabs_open":true,"refuse_if_agent_running":true}}
+            {"id":"a","request":{"refuse_if_tabs_open":true,"refuse_if_working":false,"refuse_if_agent_running":false,"failed_run":first}},
+            {"id":"b","request":{"refuse_if_tabs_open":true,"refuse_if_working":false,"refuse_if_agent_running":true}}
         ])
     );
 }
@@ -1291,7 +1380,7 @@ fn a_withheld_host_leaves_the_others_going(cx: &mut TestAppContext) {
 fn a_host_that_loses_its_only_target_asks_nothing(cx: &mut TestAppContext) {
     let (mut fake, list, cx) = open(
         cx,
-        &[(session("a"), 0), (session("b").host(3), 0)],
+        &[(session("a"), 0), (idle("b").host(3), 0)],
         &fleet(),
         false,
         &PAIR,
@@ -1300,7 +1389,7 @@ fn a_host_that_loses_its_only_target_asks_nothing(cx: &mut TestAppContext) {
     let [first, second] = wave(&mut fake, Method::Get, [READ, "/api/sessions?host=3"]);
     filter_out(&mut fake, &["b"], "a", cx);
     answer(&mut fake, first, &[session("a")], cx);
-    answer(&mut fake, second, &[session("b").host(3)], cx);
+    answer(&mut fake, second, &[idle("b").host(3)], cx);
     assert!(!drawn(cx, "prompt-confirm"));
     wave(&mut fake, Method::Post, ["/api/hosts/3/stop-and-suspend"]);
     assert_eq!(
@@ -1788,7 +1877,7 @@ fn a_deleted_stop_target_only_narrows_an_open_question(cx: &mut TestAppContext) 
     assert_eq!(
         post.body.unwrap()["sessions"],
         json!([
-            {"id":"a","request":{"refuse_if_tabs_open":false,"refuse_if_agent_running":false}}
+            {"id":"a","request":{"refuse_if_tabs_open":false,"refuse_if_working":false,"refuse_if_agent_running":false}}
         ])
     );
 }

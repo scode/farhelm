@@ -452,20 +452,26 @@ pub(crate) struct Asked {
     pub(crate) guard: SessionStopRequest,
     /// The Stop and suspend confirmation and its guards use the same clicked row.
     stops: Option<StopTarget>,
+    /// A later host activity check decides whether suspension needs a warning of its own.
+    /// It can't change what work the clicked Stop showed or authorized.
+    work_warning: Option<&'static str>,
 }
 
 /// Keep row-menu and confirmation wording aligned with the row state that supplies Stop's guards: the same tab list
 /// that sets `refuse_if_tabs_open` decides whether the wording mentions tabs at all.
 pub(crate) fn stop_target(row: &SessionRow) -> StopTarget {
-    match (
-        super::stop::shows_agent_ended(row),
-        row.info.tabs.is_empty(),
-    ) {
-        (false, true) => StopTarget::ProgramWithoutTabs(super::stop::program_word(row)),
-        (false, false) => StopTarget::ProgramWithTabs(super::stop::program_word(row)),
-        (true, false) => StopTarget::Tabs,
-        (true, true) => StopTarget::EndedWithoutTabs,
+    match (super::stop::shows_agent_ended(row), row.info.tabs.len()) {
+        (false, 0) => StopTarget::ProgramWithoutTabs(super::stop::program_word(row)),
+        (false, tabs) => StopTarget::ProgramWithTabs(super::stop::program_word(row), tabs),
+        (true, 0) => StopTarget::EndedWithoutTabs,
+        (true, tabs) => StopTarget::Tabs(tabs),
     }
+}
+
+/// Only discount known work from the suspension warning when Stop has consent to end it.
+/// The activity read can find a busy agent where the user saw an idle or ended one.
+pub(super) fn can_stop_work(guard: &SessionStopRequest) -> bool {
+    !guard.refuse_if_agent_running && !guard.refuse_if_working
 }
 
 /// The part of an environment's state that decides which command its controls offer. Keep the provider and phase
@@ -531,8 +537,13 @@ pub(crate) fn begin_shown(
         key: key.clone(),
         host,
         verb,
-        guard: super::stop::guard(&target.row),
+        guard: super::stop::guard(&target.row, target.skips_questions),
         stops: stop.then(|| stop_target(&target.row)),
+        work_warning: if stop {
+            super::stop::work_warning(&target.row)
+        } else {
+            None
+        },
     };
     if verb == Verb::Resume {
         send(asked, cx);
@@ -542,7 +553,7 @@ pub(crate) fn begin_shown(
     let stop_asks = stop && super::stop::asks(&target.row, target.skips_questions);
     set_reading(key, true, cx);
     let reading = key.clone();
-    let exclude = stop.then_some(key.as_str());
+    let exclude = (stop && can_stop_work(&asked.guard)).then_some(key.as_str());
     let sent = read_activity(host, exclude, cx, move |activity_says_ask, cx| {
         // Cleared here, outside the window, so a window closed meanwhile cannot leave the session's commands
         // refused.
@@ -695,7 +706,7 @@ pub(crate) fn lifecycle_refusal(host: i64, cx: &App) -> Option<&'static str> {
 pub(crate) fn question(asked: &Asked, ui: ProviderUi) -> Question<Asked> {
     let stop = asked.verb == Verb::StopAndSuspend;
     let host = asked.host;
-    Question::new(
+    let question = Question::new(
         ui.suspend_title(stop),
         Answer::new(
             if stop { "Stop and suspend" } else { "Suspend" },
@@ -716,7 +727,11 @@ pub(crate) fn question(asked: &Asked, ui: ProviderUi) -> Question<Asked> {
         Tier::Neutral,
     ))
     .starts_on_cancel()
-    .keeps_focus_on_empty_click()
+    .keeps_focus_on_empty_click();
+    match asked.work_warning {
+        Some(warning) => question.line(warning),
+        None => question,
+    }
 }
 
 /// An environment question was confirmed: send the request it froze.
@@ -725,28 +740,21 @@ pub(crate) fn confirm(asked: Asked, _: &mut Window, cx: &mut App) {
 }
 
 /// What an environment session's Stop question adds after the ordinary consequence, in `ui`'s words: what plain Stop
-/// leaves running, and what Stop and suspend would do instead. An absent program means the question only closes tabs.
-pub(super) fn stop_note(ui: ProviderUi, program: Option<&str>) -> String {
-    let closed = match program {
-        Some(program) => format!("The stopped {program} and closed tabs do not continue."),
-        None => "The closed tabs stay closed.".into(),
-    };
+/// leaves running, and what Stop and suspend would do instead. Only name tabs the user saw.
+pub(super) fn stop_note(ui: ProviderUi, target: StopTarget) -> String {
+    let closed = target.resume_note();
     format!(
-        "{} Stop and suspend pauses the remaining processes until you resume. {closed}",
+        "{} Stop and suspend pauses the remaining processes until you resume.{closed}",
         ui.stop_help()
     )
 }
 
 /// The Stop question's extra answer uses the same program snapshot as the primary answer. When the program has
 /// already exited, the help describes closing the tabs and suspending the environment.
-pub(super) fn stop_and_suspend_answer(program: Option<&str>, host: i64) -> Answer {
-    let action = match program {
-        Some(program) => format!("Stop this session's {program} and close its terminal tabs"),
-        None => "Close this session's terminal tabs".into(),
-    };
+pub(super) fn stop_and_suspend_answer(target: StopTarget, host: i64, ui: ProviderUi) -> Answer {
     Answer::new(
         "Stop and suspend",
-        HoverHelp::tooltip(format!("{action}, then suspend the whole environment")),
+        HoverHelp::tooltip(ui.suspend_action(Some(target))),
         Tier::Danger,
     )
     .disabled_while(move |cx| lifecycle_refusal(host, cx))
@@ -763,6 +771,7 @@ pub(super) fn stop_and_suspend(key: &str, host: i64, guard: SessionStopRequest, 
             verb: Verb::StopAndSuspend,
             guard,
             stops: None,
+            work_warning: None,
         },
         cx,
     );
@@ -778,6 +787,7 @@ pub(crate) fn resume(key: &str, host: i64, cx: &mut App) {
             verb: Verb::Resume,
             guard: SessionStopRequest::default(),
             stops: None,
+            work_warning: None,
         },
         cx,
     );

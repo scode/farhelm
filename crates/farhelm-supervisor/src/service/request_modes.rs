@@ -272,6 +272,7 @@ declare_execution_classes! {
             session_id: c.session_id.into(),
             refuse_if_tabs_open: false,
             refuse_if_agent_running: false,
+            refuse_if_working: false,
         };
         DeleteSession => OwnedDelete => |c| ControlMsg::DeleteSession {
             force_damaged_records: false,

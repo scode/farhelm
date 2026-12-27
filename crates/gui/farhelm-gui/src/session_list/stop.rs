@@ -6,9 +6,8 @@
 //! (`status.rs`), the row's Stop question and `.stop-progress` (`list/row.rs`), and `stop_session` (`api.rs`) at the
 //! reference commit. Here's the TLDR of the rules:
 //!
-//! - **Ask only about tabs.** The row asks only when it lists terminal tabs, and never just because the agent is alive:
-//!   a live agent with no tabs stops on the first click, as in the old app. Skip session confirmations skips the
-//!   question too. "Agent ended" changes the wording and a precondition, not whether it asks.
+//! - **Ask about work and tabs.** [`asks`] and [`guard`] use the same row and Skip setting. In a batch,
+//!   confirming one session's work must never authorize stopping another's (R-94YRK, R-9BG71).
 //! - **The preconditions are what the row showed.** The request refuses a tab the click did not show
 //!   (`refuse_if_tabs_open` when the row listed none) and an agent that is alive again after the row showed it ended
 //!   (`refuse_if_agent_running`). For a directly integrated agent showing Error whose agent is not shown ended, it
@@ -44,7 +43,7 @@ use super::bulk::BulkStatement;
 use super::environment;
 use super::{SessionList, menu, outcome};
 use crate::components::{HoverHelp, Tier};
-use crate::environment_ui::{ProviderUi, STOP_UNRESOLVED_IN_QUESTION};
+use crate::environment_ui::{ProviderUi, STOP_UNRESOLVED_IN_QUESTION, StopTarget};
 use crate::focus::Mark;
 use crate::host_text::{HostSentence, HostText};
 use crate::operations::{Command, NotStarted, OpKey, Outcome, Settled, Work};
@@ -102,10 +101,14 @@ pub(crate) const PROGRESS_LABEL: &str = "Stopping…";
 /// refused rather than closed. `refuse_if_agent_running` is set when the row showed the agent ended, so an agent alive
 /// again is refused. A direct agent's Error requires its own run even if that row lacked a run id. In that case
 /// the explicit unknown guard makes the supervisor refuse (R-5939G).
-pub(crate) fn guard(row: &SessionRow) -> SessionStopRequest {
+///
+/// A question about tabs alone doesn't authorize stopping an agent that got busy after the click. Neither
+/// does a batch question about a different session. With Skip on the user already authorized stopping work.
+pub(crate) fn guard(row: &SessionRow, skipped: bool) -> SessionStopRequest {
     SessionStopRequest {
         refuse_if_tabs_open: row.info.tabs.is_empty(),
         refuse_if_agent_running: shows_agent_ended(row),
+        refuse_if_working: !skipped && !work_at_risk(row),
         failed_run: row.info.failed_run_guard(),
     }
 }
@@ -135,10 +138,27 @@ pub(crate) fn may_run_after_error(row: &SessionRow) -> bool {
     }
 }
 
-/// Whether Stop of `row` asks first: only when the row lists terminal tabs, and not when confirmations are skipped
-/// (`skipped`).
+/// Read the same underlying work status as Restart. A blocked mark can make a busy agent look like it's
+/// waiting. For a shell, even an idle prompt can have jobs running behind it. Until we know
+/// the shell exited, a missing status offers no assurance those jobs are safe.
+fn work_at_risk(row: &SessionRow) -> bool {
+    row.info.reports_work() || (row.info.launch.is_shell() && !shows_agent_ended(row))
+}
+
+/// What the single Stop and Stop and suspend questions say about the program the user is about to end.
+pub(super) fn work_warning(row: &SessionRow) -> Option<&'static str> {
+    work_at_risk(row).then(|| {
+        if row.info.launch.is_shell() {
+            "Stopping ends any work running in the shell."
+        } else {
+            "Stopping ends the agent's current work."
+        }
+    })
+}
+
+/// The Stop reasons to ask, independent of a host-wide activity or selection warning.
 pub(crate) fn asks(row: &SessionRow, skipped: bool) -> bool {
-    !row.info.tabs.is_empty() && !skipped
+    !skipped && (work_at_risk(row) || !row.info.tabs.is_empty())
 }
 
 /// Name what Stop ends in the user's session. The existing agent wording
@@ -151,9 +171,7 @@ pub(crate) fn program_word(row: &SessionRow) -> &'static str {
     }
 }
 
-/// Only single Stop asks this question. [`begin`] requires tabs and freezes their count, so the
-/// zero-tab cases are fallbacks for callers building a question directly. Both bulk actions
-/// use [`bulk_consequence`] even when there's only one target.
+/// Only single Stop asks this question. Both bulk actions use [`bulk_consequence`] even for one target.
 pub(crate) fn consequence(row: &SessionRow) -> String {
     let ended = shows_agent_ended(row);
     let program = program_word(row);
@@ -196,6 +214,9 @@ pub(super) fn bulk_consequence(row: &SessionRow) -> BulkStatement {
         farhelm_proto::SessionStatus::Unknown => {
             format!("The {program} may still be running. Stopping ends it and its processes")
         }
+        _ if row.info.reports_work() && !row.info.launch.is_shell() => {
+            "The agent is working. Stopping ends the agent and its processes".to_owned()
+        }
         _ => format!("Stopping ends the {program} and its processes"),
     };
     if tabs > 0 {
@@ -217,8 +238,8 @@ pub(crate) struct Frozen {
     pub(crate) guard: SessionStopRequest,
 }
 
-/// The row's Stop question for `row`, filed under `key`, asked with `guard`: the consequence, then the title quoted on
-/// a line of its own, as the old row's question had them. Its answer is "Confirm stop" in the danger tier, and its
+/// A Stop question names what ends, warns about work at risk, then quotes the session title on
+/// a line of its own. Its answer is "Confirm stop" in the danger tier, and its
 /// Cancel says in its help what Cancel keeps, as the old row's did. For an environment session that permits plain Stop
 /// (`environment`, its provider's words and its host's id) the consequence goes on to say what plain Stop leaves
 /// running, and the question offers Stop and suspend between Cancel and Confirm stop, sending it at once with the
@@ -231,33 +252,28 @@ pub(crate) fn question(
     environment: Option<(ProviderUi, i64)>,
 ) -> Question<Frozen> {
     let title = HostText::from_host(row.info.title.as_str());
-    let program = program_word(row);
-    let running_program = (!shows_agent_ended(row)).then_some(program);
-    // Each answer and the environment note use the program state the question was drawn from.
-    let (confirm_help, cancel_help) = if running_program.is_none() {
-        (
-            "Close this session's terminal tabs".to_owned(),
-            "Cancel: leave the terminal tabs open".to_owned(),
-        )
-    } else {
-        (
-            format!("Stop this session's {program} and close its terminal tabs"),
-            format!("Cancel: keep the {program} and terminal tabs running"),
-        )
+    let stop = environment::stop_target(row);
+    let cancel_help = match stop {
+        StopTarget::ProgramWithoutTabs(program) => format!("Keep the {program} running"),
+        StopTarget::ProgramWithTabs(program, 1) => {
+            format!("Keep the {program} and terminal tab running")
+        }
+        StopTarget::ProgramWithTabs(program, _) => {
+            format!("Keep the {program} and terminal tabs running")
+        }
+        StopTarget::Tabs(1) => "Leave the terminal tab open".to_owned(),
+        StopTarget::Tabs(_) => "Leave the terminal tabs open".to_owned(),
+        StopTarget::EndedWithoutTabs => "Leave background jobs running".to_owned(),
     };
     let consequence = match environment {
-        Some((ui, _)) => format!(
-            "{} {}",
-            consequence(row),
-            environment::stop_note(ui, running_program)
-        ),
+        Some((ui, _)) => format!("{} {}", consequence(row), environment::stop_note(ui, stop)),
         None => consequence(row),
     };
     let question = Question::new(
         "Stop session",
         Answer::new(
             "Confirm stop",
-            HoverHelp::tooltip(confirm_help),
+            HoverHelp::tooltip(stop.action()),
             Tier::Danger,
         ),
         Frozen {
@@ -266,36 +282,39 @@ pub(crate) fn question(
             guard,
         },
     )
-    .line(consequence)
-    .line(
-        HostSentence::new(SharedString::from(format!("session-stop-title-{key}")))
-            .text("\"")
-            .host(&title)
-            .text("\""),
-    )
-    .cancel_answer(Answer::new(
-        "Cancel",
-        HoverHelp::tooltip(cancel_help),
-        Tier::Neutral,
-    ))
-    .keeps_focus_on_empty_click();
+    .line(consequence);
+    let question = match work_warning(row) {
+        Some(warning) => question.line(warning),
+        None => question,
+    };
+    let question = question
+        .line(
+            HostSentence::new(SharedString::from(format!("session-stop-title-{key}")))
+                .text("\"")
+                .host(&title)
+                .text("\""),
+        )
+        .cancel_answer(Answer::new(
+            "Cancel",
+            HoverHelp::tooltip(cancel_help),
+            Tier::Neutral,
+        ))
+        .keeps_focus_on_empty_click();
     match environment {
-        Some((_, host)) => question.alternative(
-            environment::stop_and_suspend_answer(running_program, host),
+        Some((ui, host)) => question.alternative(
+            environment::stop_and_suspend_answer(stop, host, ui),
             move |frozen, _, cx| environment::stop_and_suspend(&frozen.key, host, frozen.guard, cx),
         ),
         None => question,
     }
 }
 
-/// The session's Stop, `POST /api/sessions/{id}/stop`, always spells out both booleans. An omitted body
-/// means "refuse if any tab is open" to the helm, which is right only for a click that showed no tabs.
+/// Send the complete guard even when no prompt appeared. Only the desktop knows which consequences it showed.
 pub(crate) fn command(session: &str, guard: SessionStopRequest) -> Result<Command, PathError> {
     Ok(Command::new(
         Work::Stop,
         Method::Post,
         ApiPath::api(&["sessions", session, "stop"])?,
-        // Both booleans and the optional run string always encode.
         Some(json!(guard)),
         "POST /api/sessions/[session]/stop",
     ))
@@ -304,8 +323,7 @@ pub(crate) fn command(session: &str, guard: SessionStopRequest) -> Result<Comman
 // ---- Starting a Stop -------------------------------------------------------------------------------------------------
 
 impl SessionList {
-    /// Stop `target`'s row at `mark`: stop it at once when the row lists no tabs or
-    /// confirmations are skipped, and otherwise ask, beside the row's menu button while the row is in the list's view
+    /// Stop `target`'s row at `mark`. Ask beside the menu button while the row is in view
     /// and centered when it is not. The menu checks that the live session accepts a new action before calling this.
     ///
     /// The question beside the row closes with the row, so a refusal is always seen on the row it leaves its note on.
@@ -345,7 +363,7 @@ pub(crate) fn begin<'a>(
     {
         return None;
     }
-    let guard = guard(row);
+    let guard = guard(row, target.skips_questions);
     if !asks(row, target.skips_questions) {
         // No question is open to show a refusal in: its note on the session says it.
         let _ = send(
@@ -528,7 +546,7 @@ mod tests {
                 0,
                 false,
                 "Stop the agent?",
-                "Stopping ends the agent and its processes.",
+                "The agent is working. Stopping ends the agent and its processes.",
             ),
             (
                 0,
@@ -540,7 +558,7 @@ mod tests {
                 1,
                 false,
                 "Stop the agent and close 1 terminal tab?",
-                "Stopping ends the agent and its processes and closes 1 terminal tab.",
+                "The agent is working. Stopping ends the agent and its processes and closes 1 terminal tab.",
             ),
             (
                 1,
@@ -552,7 +570,7 @@ mod tests {
                 3,
                 false,
                 "Stop the agent and close 3 terminal tabs?",
-                "Stopping ends the agent and its processes and closes 3 terminal tabs.",
+                "The agent is working. Stopping ends the agent and its processes and closes 3 terminal tabs.",
             ),
             (
                 3,

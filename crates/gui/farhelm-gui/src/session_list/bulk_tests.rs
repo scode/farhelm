@@ -27,7 +27,8 @@ use super::delete_notice::{BAND_ID, KEPT_ID};
 use super::delete_notice_tests::band_notices;
 use super::environment_delete_tests::{SLOW_DELETE, assert_slow_delete, slow_delete};
 use super::environment_tests::{
-    Provider, connected, deleting, environment_host, push_host, registry, suspended_at,
+    Provider, bash_session, connected, deleting, environment_host, idle, push_host, registry,
+    suspended_at,
 };
 use super::groups_tests::group;
 use super::host_rail::tests::{filtered, hover_help};
@@ -170,11 +171,16 @@ fn stop(key: &str) -> (Method, String) {
     (Method::Post, format!("/api/sessions/{key}/stop"))
 }
 
-/// A Stop's body with these preconditions.
-fn stop_body(refuse_if_tabs_open: bool, refuse_if_agent_running: bool) -> Value {
+/// The three independent refusals carried by a marked Stop. A warning for one row must never relax another's guard.
+fn stop_body(
+    refuse_if_tabs_open: bool,
+    refuse_if_agent_running: bool,
+    refuse_if_working: bool,
+) -> Value {
     json!({
         "refuse_if_tabs_open": refuse_if_tabs_open,
         "refuse_if_agent_running": refuse_if_agent_running,
+        "refuse_if_working": refuse_if_working,
     })
 }
 
@@ -272,7 +278,7 @@ fn mark(cx: &mut VisualTestContext, rows: &[&'static str]) {
 /// rows "do not prevent opening sessions, marking other rows, Clear"; the old spec's "Stop paces nine rows on
 /// one host while another progresses". A burst would trip the supervisor's management limit, and a batch that held up
 /// everything after it would freeze the list. Specified: with a, b and c on one host and d and e on another, all marked
-/// and listing no tabs, Stop asks nothing and sends a's and d's Stops only, each refusing a tab opened since; the bar's
+/// idle and listing no tabs, Stop asks nothing and sends a's and d's Stops only, each refusing new work or tabs; the bar's
 /// Stop is the old toolbar's 26 pixels high; Clear empties the bar, and f marked then stopped sends f's Stop at once
 /// beside a's; each answer then sends that host's next row in the order drawn (b after a, e after d, c after b), and
 /// f's batch, finished first, clears f's mark.
@@ -283,12 +289,12 @@ fn a_batch_sends_one_request_per_host_and_a_second_batch_keeps_its_own_pace(
     let (mut fake, list, cx) = open_list(
         cx,
         rows(vec![
-            session("a"),
-            session("b"),
-            session("c"),
-            session("d").host(3),
-            session("e").host(3),
-            session("f"),
+            idle("a"),
+            idle("b"),
+            idle("c"),
+            idle("d").host(3),
+            idle("e").host(3),
+            idle("f"),
         ]),
     );
     requests(&mut fake);
@@ -310,14 +316,11 @@ fn a_batch_sends_one_request_per_host_and_a_second_batch_keeps_its_own_pace(
 
     test_support::click(cx, STOP_ID);
     test_support::settle(cx);
-    assert!(
-        !drawn(cx, "prompt"),
-        "no target lists a tab, so nothing asks"
-    );
+    assert!(!drawn(cx, "prompt"), "all targets are idle and tabless");
     let first = fake.commands();
     assert_eq!(owned(&first), [stop("a"), stop("d")]);
     for command in &first {
-        assert_eq!(command.body, Some(stop_body(true, false)));
+        assert_eq!(command.body, Some(stop_body(true, false, true)));
     }
 
     test_support::click(cx, CLEAR_ID);
@@ -364,7 +367,7 @@ fn a_batch_sends_one_request_per_host_and_a_second_batch_keeps_its_own_pace(
 /// no mark is left, and both lines stay.
 #[gpui::test]
 fn a_refused_row_keeps_its_line_and_its_siblings_go_on(cx: &mut TestAppContext) {
-    let (mut fake, list, cx) = open_list(cx, fleet(&["a", "b", "c"]));
+    let (mut fake, list, cx) = open_list(cx, rows(vec![idle("a"), idle("b"), idle("c")]));
     requests(&mut fake);
     start_rename("b", cx);
     let rename = fake.commands();
@@ -514,7 +517,7 @@ fn a_reset_drops_the_queued_rows(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_queued_row_is_pending_until_its_turn_and_free_after_it(cx: &mut TestAppContext) {
     // After the queue drains, only a known host can accept the row's own plain Stop.
-    let mut state = fleet(&["a", "b"]);
+    let mut state = rows(vec![idle("a"), idle("b")]);
     state.push(super::menu_tests::plain_hosts());
     let (mut fake, _list, cx) = open_list(cx, state);
     requests(&mut fake);
@@ -559,7 +562,7 @@ fn a_queued_row_is_pending_until_its_turn_and_free_after_it(cx: &mut TestAppCont
 #[gpui::test]
 fn a_hidden_bulk_stop_learns_its_baseline_when_the_row_returns(cx: &mut TestAppContext) {
     for failed in [false, true] {
-        let mut state = fleet(&["a", "b"]);
+        let mut state = rows(vec![idle("a"), idle("b")]);
         state.push(CollectionState {
             collection: Collection::Notices,
             meta: test_support::meta(&[]),
@@ -667,7 +670,7 @@ fn a_skipped_bulk_stop_keeps_the_waiting_line(cx: &mut TestAppContext) {
 /// the bar's Stop closes the question, sends a's Stop, and then b's once a's is answered; b has no not-started line.
 #[gpui::test]
 fn a_press_on_the_bar_closes_a_rows_own_question_and_takes_the_row(cx: &mut TestAppContext) {
-    let (mut fake, _list, cx) = open_list(cx, fleet(&["a", "b"]));
+    let (mut fake, _list, cx) = open_list(cx, rows(vec![idle("a"), idle("b")]));
     requests(&mut fake);
     mark(cx, &["session-row-a", "session-row-b"]);
     test_support::click(cx, "session-menu-b");
@@ -704,12 +707,12 @@ enum Later {
     SameQuestion,
 }
 
-/// The old spec's "completion preserves a later intent" case for `later`: a's Stop (no tabs, so unasked) is held, the
-/// user makes the `later` choice, then the helm refuses the Stop. The refusal shows on a's row, and the marks, the menu
+/// Hold the Stop of idle, tabless a. The user makes the `later` choice, then the helm refuses
+/// the Stop. The refusal shows on a's row, and the marks, the menu
 /// or the question the later choice left are untouched by the batch's completion. The question over a then still sends
 /// a's Delete with the guard it drew (a live agent and no tabs).
 fn completion_preserves(later: Later, cx: &mut TestAppContext) {
-    let (mut fake, list, cx) = open_list(cx, fleet(&["a", "b", "c"]));
+    let (mut fake, list, cx) = open_list(cx, rows(vec![idle("a"), session("b"), session("c")]));
     requests(&mut fake);
     mark(cx, &["session-row-a"]);
     test_support::click(cx, STOP_ID);
@@ -1083,7 +1086,7 @@ fn a_launch_beside_a_session_being_deleted_opens_nothing_by_itself(cx: &mut Test
 /// b stopping on one host (a's in flight, b's queued), a complete listing without a opens another session at once.
 #[gpui::test]
 fn a_stop_batch_holds_no_automatic_selection_back(cx: &mut TestAppContext) {
-    let (mut fake, _list, cx) = open_list(cx, fleet(&["a", "b", "c"]));
+    let (mut fake, _list, cx) = open_list(cx, rows(vec![idle("a"), idle("b"), idle("c")]));
     requests(&mut fake);
     assert_eq!(selected(cx).as_deref(), Some("a"), "the premise: a is open");
     mark(cx, &["session-row-a", "session-row-b"]);
@@ -1107,27 +1110,76 @@ fn a_stop_batch_holds_no_automatic_selection_back(cx: &mut TestAppContext) {
 
 // ---- The question ----------------------------------------------------------------------------------------------------
 
-/// Why this matters: R-BTHWQ: bulk Stop and Delete "ask once when any target would need its ordinary confirmation", a
-/// row's Stop asks only about tabs, and R-X4PSX: "Stop names the agent and terminal tabs it ends, with a separate
-/// no-tabs precondition for every target whose displayed state showed no tabs"; after confirming, focus returns to the
-/// marked count (R-WDCMN). Specified: Stop of a lone tabless a asks nothing; Stop of a, b (two tabs) and c (ended, no
-/// tabs) asks "Stop 3 sessions?" with focus on its Confirm and each row's own consequence; Confirm sends a's Stop
-/// refusing a new tab, then b's with no precondition, then c's refusing a new tab and a running agent, with focus on "N
-/// marked" meanwhile and in the terminal once the batch has cleared the marks and the bar.
+/// Each risk alone must bring up the question. A blocked mark can hide work, and even
+/// an idle shell can own a job. Confirming either must leave the idle sibling protected
+/// if it starts working while the first request is outstanding. A refusal ends that Stop.
+#[gpui::test]
+fn a_tabless_bulk_stop_asks_once_and_keeps_the_idle_rows_guard(cx: &mut TestAppContext) {
+    for (target, consequence) in [
+        (
+            session("a").blocked(),
+            "The agent is working. Stopping ends the agent and its processes.",
+        ),
+        (
+            bash_session("a").status(json!({"state":"idle"})),
+            "Stopping ends the shell and its processes.",
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let (mut fake, _list, cx) = open_list(&mut app, rows(vec![target, idle("b")]));
+        requests(&mut fake);
+        mark(cx, &["session-row-a", "session-row-b"]);
+        test_support::click(cx, STOP_ID);
+        test_support::settle(cx);
+        assert_eq!(question_rows(cx), ["a", "b"]);
+        assert_eq!(
+            label_of(cx, "bulk-target-consequence-a").as_deref(),
+            Some(consequence)
+        );
+        assert_eq!(
+            label_of(cx, "bulk-target-consequence-b").as_deref(),
+            Some("Stopping ends the agent and its processes.")
+        );
+        assert!(fake.commands().is_empty());
+        test_support::click(cx, "prompt-confirm");
+        test_support::settle(cx);
+        let first = fake.commands();
+        assert_eq!(owned(&first), [stop("a")]);
+        assert_eq!(first[0].body, Some(stop_body(true, false, false)));
+
+        // The next request must carry the consent from the question, even after a new listing.
+        push(&mut fake, &["a", "b"], &[(session("b"), 0)], cx);
+        done(&mut fake, &first[0]);
+        test_support::settle(cx);
+        let second = fake.commands();
+        assert_eq!(owned(&second), [stop("b")]);
+        assert_eq!(second[0].body, Some(stop_body(true, false, true)));
+        fake.reply(second[0].id, 409, Some(json!("the agent started working")));
+        test_support::settle(cx);
+        assert_eq!(
+            label_of(cx, "session-outcome-b").as_deref(),
+            Some("Stop: the agent started working")
+        );
+        assert!(!drawn(cx, "prompt"));
+        assert!(fake.commands().is_empty());
+    }
+}
+
+/// Stopping one row with tabs brings the other rows into the same question. An answer there
+/// allows closing those tabs, but every idle agent still needs its own check for new work.
+/// A program shown as ended also needs the independent exit check. The answer returns focus
+/// to the marked count until the bar goes away, then to the terminal.
 #[gpui::test]
 fn a_bulk_stop_asks_about_tabs_and_freezes_each_rows_preconditions(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(
         cx,
-        snapshot(
-            &[(session("a"), 0), (session("b"), 2), (ended("c"), 0)],
-            false,
-        ),
+        snapshot(&[(idle("a"), 0), (idle("b"), 2), (ended("c"), 0)], false),
     );
     requests(&mut fake);
     mark(cx, &["session-row-a"]);
     test_support::click(cx, STOP_ID);
     test_support::settle(cx);
-    assert!(!drawn(cx, "prompt"), "a lists no tab");
+    assert!(!drawn(cx, "prompt"), "a is idle and lists no tab");
     let alone = fake.commands();
     assert_eq!(owned(&alone), [stop("a")]);
     done(&mut fake, &alone[0]);
@@ -1169,9 +1221,9 @@ fn a_bulk_stop_asks_about_tabs_and_freezes_each_rows_preconditions(cx: &mut Test
     assert_eq!(
         bodies,
         [
-            Some(stop_body(true, false)),
-            Some(stop_body(false, false)),
-            Some(stop_body(true, true)),
+            Some(stop_body(true, false, true)),
+            Some(stop_body(false, false, true)),
+            Some(stop_body(true, true, true)),
         ]
     );
     assert_eq!(count(cx), None, "the batch cleared its targets");
@@ -1186,7 +1238,7 @@ fn a_bulk_stop_asks_about_tabs_and_freezes_each_rows_preconditions(cx: &mut Test
 /// open with its terminal focused.
 #[gpui::test]
 fn a_finished_stop_batch_leaves_the_open_sessions_terminal_focused(cx: &mut TestAppContext) {
-    let (mut fake, _list, cx) = open_list(cx, fleet(&["c", "a"]));
+    let (mut fake, _list, cx) = open_list(cx, rows(vec![idle("c"), idle("a")]));
     cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
     requests(&mut fake);
     test_support::settle(cx);
@@ -1340,7 +1392,7 @@ fn skip_session_confirmations_runs_bulk_stop_and_delete_unasked(cx: &mut TestApp
     assert!(!drawn(cx, "prompt"));
     let a = fake.commands();
     assert_eq!(owned(&a), [stop("a")]);
-    assert_eq!(a[0].body, Some(stop_body(false, false)));
+    assert_eq!(a[0].body, Some(stop_body(false, false, false)));
     done(&mut fake, &a[0]);
     test_support::settle(cx);
     let b = fake.commands();
@@ -1727,7 +1779,7 @@ fn marked_stop_sends_the_drawn_no_tabs_guard(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "prompt"));
     let (commands, _) = lifecycle(fake.commands());
     assert_eq!(owned(&commands), [stop("a")]);
-    assert_eq!(commands[0].body, Some(stop_body(true, false)));
+    assert_eq!(commands[0].body, Some(stop_body(true, false, false)));
 }
 
 /// Skipping the bulk question leaves the last presented bar as the only source of consent. A live tab appearing
@@ -1775,7 +1827,7 @@ fn marked_stop_refuses_a_drawn_but_unpresented_action(cx: &mut TestAppContext) {
     test_support::click(cx, STOP_ID);
     let (commands, _) = lifecycle(fake.commands());
     assert_eq!(owned(&commands), [stop("a")]);
-    assert_eq!(commands[0].body, Some(stop_body(false, false)));
+    assert_eq!(commands[0].body, Some(stop_body(false, false, false)));
 }
 
 /// Whether to ask comes from the bar the user saw, like the rest of the press's consent (R-MSEN9). A tab that closes
@@ -2224,8 +2276,7 @@ fn each_action_that_skips_sessions_shows_its_own_notice(cx: &mut TestAppContext)
 /// that is on screen sends nothing and leaves the question open; the next click sends a's Stop, the batch's first.
 #[gpui::test]
 fn a_click_held_while_a_target_changes_stops_nothing(cx: &mut TestAppContext) {
-    let (mut fake, _list, cx) =
-        open_list(cx, snapshot(&[(session("a"), 0), (session("b"), 2)], false));
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(idle("a"), 0), (idle("b"), 2)], false));
     requests(&mut fake);
     mark(cx, &["session-row-a", "session-row-b"]);
     test_support::click(cx, STOP_ID);
@@ -2235,7 +2286,7 @@ fn a_click_held_while_a_target_changes_stops_nothing(cx: &mut TestAppContext) {
 
     let at = test_support::center(cx, "prompt-confirm");
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    push(&mut fake, &["a", "b"], &[(session("b"), 1)], cx);
+    push(&mut fake, &["a", "b"], &[(idle("b"), 1)], cx);
     show_next_frame(cx);
     let shown = texts(cx);
     assert!(
@@ -2585,20 +2636,20 @@ fn a_reword_keeps_focus_where_the_user_put_it_in_the_question(cx: &mut TestAppCo
 
 /// Why this matters: R-6BR2C: such a session supports Delete only, and the helm refuses its Stop, so a bulk Stop that
 /// sent one would only leave a refusal behind; the old bar left it out of Stop without a word and kept its mark, since
-/// it was never the batch's; its Delete took every mark. Specified: with ordinary o open and retired r and ordinary b
+/// it was never the batch's; its Delete took every mark. Specified: with ordinary o open and retired r and idle b
 /// marked, Stop asks nothing and sends b's Stop alone, r gets no line, and once b's Stop is answered b's mark is gone
 /// and r's stays ("1 marked"); with b marked again, Delete asks about r and b, and its Confirm sends r's Delete and
 /// then b's.
 #[gpui::test]
 fn a_bulk_stop_leaves_a_retired_session_out_and_delete_takes_it(cx: &mut TestAppContext) {
-    let (mut fake, list, cx) = open_list(cx, rows(vec![session("o"), retired("r"), session("b")]));
+    let (mut fake, list, cx) = open_list(cx, rows(vec![session("o"), retired("r"), idle("b")]));
     requests(&mut fake);
     mark(cx, &["session-row-r", "session-row-b"]);
     assert_eq!(count(cx).as_deref(), Some("2 marked"), "the premise");
 
     test_support::click(cx, STOP_ID);
     test_support::settle(cx);
-    assert!(!drawn(cx, "prompt"), "neither lists a tab");
+    assert!(!drawn(cx, "prompt"), "b is idle and tabless");
     let sent = fake.commands();
     assert_eq!(owned(&sent), [stop("b")]);
     assert_eq!(label_of(cx, "session-outcome-r"), None);
@@ -3530,7 +3581,7 @@ fn bulk_stop_keeps_a_slow_delete_on_an_excluded_session(cx: &mut TestAppContext)
 #[gpui::test]
 fn a_bulk_stop_of_an_environment_session_says_what_keeps_running(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Container, connected());
-    let (mut fake, cx) = open_environment(cx, &[(session("a"), 1)], false, &host);
+    let (mut fake, cx) = open_environment(cx, &[(idle("a"), 1)], false, &host);
     toggle(cx, &["session-row-a"]);
     test_support::click(cx, STOP_ID);
     test_support::settle(cx);

@@ -3482,12 +3482,7 @@ pub(crate) async fn do_stop_session(
         )));
     }
     let outcome = client
-        .stop_session_guarded(
-            &key.session_id,
-            request.refuse_if_tabs_open,
-            request.refuse_if_agent_running,
-            request.failed_run,
-        )
+        .stop_session_with_request(&key.session_id, request)
         .await?;
     let tabs_closed = outcome.notice.is_none();
     record_change(state, &claim, &key.session_id, |session| {

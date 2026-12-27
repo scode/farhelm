@@ -2258,8 +2258,8 @@ async fn plain_stop_requires_a_known_provider_on_a_session_owned_host() {
     assert!(crate::environment::plain_stop_refusal(&row).is_some());
 }
 
-/// Bodyless and empty-object HTTP Stop requests retain agent-stop authority
-/// but cannot authorize the new tab closure. Pin both defaults at the wire
+/// Bodyless and empty-object HTTP Stop requests retain authority to stop
+/// even a busy agent but cannot authorize closing tabs. Pin the defaults at the wire
 /// boundary, including an empty JSON-content-type body; a completed Stop
 /// still returns an empty object when there is no cleanup notice.
 /// A Stop carrying an approval for a different connection refuses before
@@ -2287,6 +2287,7 @@ async fn stop_session_happy_path_returns_200_with_empty_object_body() {
                 session_id,
                 refuse_if_tabs_open,
                 refuse_if_agent_running,
+                refuse_if_working: false,
                 failed_run: None,
             } = request
             else {
@@ -2380,9 +2381,8 @@ async fn stop_session_happy_path_returns_200_with_empty_object_body() {
     }
 }
 
-/// The HTTP edge must preserve both consent dimensions and partial cleanup
-/// notices. Explicit tab consent permits closing tabs, while the separate
-/// ended-agent guard must still reach the supervisor unchanged.
+/// The HTTP edge must preserve partial cleanup notices. Permission to close
+/// tabs must leave both the exit and the work check intact at the supervisor.
 #[farhelm_testtrace::test]
 async fn stop_session_forwards_tab_guard_and_cleanup_notice() {
     use farhelm_proto::ControlMsg;
@@ -2403,6 +2403,7 @@ async fn stop_session_forwards_tab_guard_and_cleanup_notice() {
             session_id,
             refuse_if_tabs_open,
             refuse_if_agent_running,
+            refuse_if_working: true,
             failed_run: None,
         } = request
         else {
@@ -2427,7 +2428,7 @@ async fn stop_session_forwards_tab_guard_and_cleanup_notice() {
         .header("host", "127.0.0.1:7433")
         .header("content-type", "application/json")
         .body(axum::body::Body::from(
-            r#"{"refuse_if_tabs_open":false,"refuse_if_agent_running":true}"#,
+            r#"{"refuse_if_tabs_open":false,"refuse_if_agent_running":true,"refuse_if_working":true}"#,
         ))
         .unwrap();
     let response = app.oneshot(request).await.unwrap();
@@ -2551,8 +2552,8 @@ async fn a_late_stop_that_closed_every_tab_adds_nothing_to_the_feed() {
 }
 
 /// A failed protocol session may have left a live agent. Stop must
-/// preserve its identity alongside a no-tabs condition. Mixing it with
-/// an ended-agent check is an invalid request and must send no Stop.
+/// preserve its identity alongside the no-tabs and work checks. Mixing the
+/// run check with an ended-agent check is invalid and must send no Stop.
 #[farhelm_testtrace::test]
 async fn stop_forwards_the_failed_run_and_the_tab_guard_together() {
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
@@ -2573,6 +2574,7 @@ async fn stop_forwards_the_failed_run_and_the_tab_guard_together() {
             session_id,
             refuse_if_tabs_open: true,
             refuse_if_agent_running: false,
+            refuse_if_working: true,
             failed_run: Some(expected),
         } = request
         else {
@@ -2603,7 +2605,7 @@ async fn stop_forwards_the_failed_run_and_the_tab_guard_together() {
         &h,
         &path,
         serde_json::json!({
-            "failed_run": run, "refuse_if_tabs_open": true
+            "failed_run": run, "refuse_if_tabs_open": true, "refuse_if_working": true
         }),
     )
     .await;

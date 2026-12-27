@@ -1186,6 +1186,7 @@ async fn a_recorded_direct_launch_error_remains_deletable_after_its_host_is_gone
             failed_run: shown.failed_run_guard(),
             refuse_if_tabs_open: true,
             refuse_if_agent_running: shown.agent_known_ended(),
+            refuse_if_working: false,
         },
     )
     .await;
@@ -3118,6 +3119,7 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
                 failed_run: shown.failed_run_guard(),
                 refuse_if_tabs_open: true,
                 refuse_if_agent_running: false,
+                refuse_if_working: false,
             },
         )
         .await;
@@ -3447,6 +3449,7 @@ async fn a_reload_leaves_a_direct_agent_unavailable_while_its_socket_directory_i
             failed_run: None,
             refuse_if_tabs_open: false,
             refuse_if_agent_running: false,
+            refuse_if_working: false,
         },
     )
     .await;
@@ -6363,6 +6366,61 @@ async fn background_changes_refresh_a_waiting_session() {
     assert!(!disconnected.has_background_work);
 }
 
+/// The parent's status stays Waiting while a child starts work. Stop
+/// must see the new background activity even when neither the old nor
+/// the new listing says Running. Refusal must leave the runtime open.
+#[farhelm_testtrace::test]
+async fn unconfirmed_stop_rechecks_direct_background_work() {
+    use crate::direct_agent::{DirectStatus, runtime::Link};
+    use crate::service::status::entry_info;
+
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    let mut core = idle_core_status();
+    core.waiting = true;
+    let mut status = DirectStatus {
+        link: Link::Connected,
+        core: Some(core),
+        refused_before: false,
+    };
+    let runtime = DirectAgentHandle::reporting(status.clone());
+    let mut entry = entry_with(None, LastOutcome::Running);
+    entry.direct = Some(runtime.clone());
+    entry.info.agent_kind = AgentKind::CodexDirect;
+    entry.snapshot.kind = entry.info.agent_kind;
+    let entry = Arc::new(entry);
+    let shown = entry_info(&entry);
+    assert_eq!(shown.status, SessionStatus::Waiting);
+    assert!(!shown.has_background_work);
+    sup.sessions
+        .lock()
+        .await
+        .insert(shown.id.clone(), Arc::clone(&entry));
+    let stop = ControlMsg::StopSession {
+        req_id: 1,
+        session_id: shown.id,
+        failed_run: None,
+        refuse_if_tabs_open: true,
+        refuse_if_agent_running: false,
+        refuse_if_working: true,
+    };
+
+    status.core.as_mut().unwrap().has_background_work = true;
+    runtime.report(status);
+    let now = entry_info(&entry);
+    assert_eq!(now.status, SessionStatus::Waiting);
+    assert!(now.has_background_work);
+    let reply = super::host_terminals::control_reply(&sup, stop).await;
+    assert!(
+        matches!(&reply, ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
+            if message.contains("working")),
+        "{reply:?}"
+    );
+    assert!(!runtime.is_closed());
+}
+
 /// A child can start working after the user clicked Restart while
 /// the parent was waiting. The check at close must refuse that stop
 /// until consent arrives. A gap alone doesn't count as known work.
@@ -8534,6 +8592,7 @@ async fn an_ended_agents_stop_needs_proof_that_a_chat_agent_ended() {
                     failed_run: None,
                     refuse_if_tabs_open: false,
                     refuse_if_agent_running: guarded,
+                    refuse_if_working: false,
                 },
             )
             .await;
@@ -9456,6 +9515,7 @@ async fn a_failed_run_guard_sent_before_its_agent_ended_still_matches_that_run()
         failed_run: Some(failed_run),
         refuse_if_tabs_open: true,
         refuse_if_agent_running: false,
+        refuse_if_working: false,
     };
     let different = |reply: &ControlMsg| {
         matches!(
@@ -11330,6 +11390,7 @@ async fn stop_an_exited_direct_agent(stored: &StoredDirect) -> LastOutcome {
             failed_run: None,
             refuse_if_tabs_open: false,
             refuse_if_agent_running: false,
+            refuse_if_working: false,
         },
     )
     .await;
@@ -11594,6 +11655,7 @@ async fn stop_reaps_a_direct_agents_unmarked_tree_from_its_pinned_child() {
                 failed_run: None,
                 refuse_if_tabs_open: false,
                 refuse_if_agent_running: false,
+                refuse_if_working: false,
             },
         )
         .await;

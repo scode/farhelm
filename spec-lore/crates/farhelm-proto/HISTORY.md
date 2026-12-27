@@ -14,6 +14,9 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 
 ## Protocol changelog
 
+- 2026-12-27 (R-399SH, R-BHMV9) Protocol 128 adds `StopSession.refuse_if_working`. An older supervisor could silently
+  ignore it and stop an agent that started working after the user saw it idle. Source is the `confirm-stop-work` plan.
+
 - 2026-12-26 (R-PSX9S, R-48MNQ) Protocol 126 adds `input_failed`. An older peer cannot decode it. Matching the reason's
   wording would silently lose warnings when the message changes. Source is the `terminal-lost-input-warnings` plan.
 

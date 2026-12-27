@@ -908,11 +908,25 @@ async fn handle_stop_session(
         // A runtime that stopped retrying its host will not recover by
         // waiting, so its refusal names the cause's way out instead of
         // "try again".
-        let direct_running = match entry.direct.as_ref() {
+        let (direct_running, needs_consent) = match entry.direct.as_ref() {
             Some(direct) => {
-                let status = direct.status();
+                // A child may have started work while the parent still reads Waiting.
+                // Use a single observation of the core for liveness and both work signals.
+                let status = if guard.refuse_if_working {
+                    direct.status_for_stop()
+                } else {
+                    direct.status()
+                };
                 match status.agent_running() {
-                    Some(running) => running,
+                    Some(running) => (
+                        running,
+                        super::core::stop_needs_consent(
+                            running,
+                            !guard.refuse_if_working,
+                            &status.session_status(),
+                            status.has_background_work(),
+                        ),
+                    ),
                     None => {
                         let message =
                             super::core::unreadable_direct_stop_refusal(&status, direct.socket());
@@ -921,7 +935,17 @@ async fn handle_stop_session(
                     }
                 }
             }
-            None => false,
+            // Terminal activity is meaningful only while the probed program is alive.
+            None => (
+                false,
+                alive_pid.is_some()
+                    && super::core::stop_needs_consent(
+                        true,
+                        !guard.refuse_if_working,
+                        &super::status::live_status(&entry),
+                        false,
+                    ),
+            ),
         };
         // An unreadable host can leave the failed run unidentified.
         // Give its specific refusal above priority over a generic one.
@@ -954,6 +978,17 @@ async fn handle_stop_session(
         if guard.refuse_if_agent_running
             && let Some(message) = super::core::unproven_end_stop_refusal(&entry)
         {
+            reply_error(&tx, req_id, ErrorKind::Conflict, message).await;
+            return;
+        }
+        // Consent to close tabs never authorizes interrupting work that started after the
+        // click. Preserve the more specific refusals above and leave every tab untouched.
+        if needs_consent {
+            let message = if entry.info.launch.is_shell() {
+                "Work is running in the shell. Nothing was stopped. Check the session and try again."
+            } else {
+                "The agent is working. Nothing was stopped. Check the session and try again."
+            };
             reply_error(&tx, req_id, ErrorKind::Conflict, message).await;
             return;
         }
@@ -3417,6 +3452,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
             session_id,
             refuse_if_tabs_open,
             refuse_if_agent_running,
+            refuse_if_working,
             failed_run,
         } => {
             handle_stop_session(
@@ -3428,6 +3464,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
                 farhelm_proto::SessionStopRequest {
                     refuse_if_tabs_open,
                     refuse_if_agent_running,
+                    refuse_if_working,
                     failed_run,
                 },
             )
@@ -4846,6 +4883,7 @@ mod tests {
                     session_id,
                     refuse_if_tabs_open: false,
                     refuse_if_agent_running,
+                    refuse_if_working: false,
                 },
             )
             .await;
@@ -4900,6 +4938,7 @@ mod tests {
                 session_id: "panic-stop".to_string(),
                 refuse_if_tabs_open: false,
                 refuse_if_agent_running: false,
+                refuse_if_working: false,
             },
         )
         .await;
@@ -5449,6 +5488,7 @@ mod tests {
                 session_id: session_id.to_string(),
                 refuse_if_tabs_open: false,
                 refuse_if_agent_running: false,
+                refuse_if_working: false,
             },
             ConnectionCtx {
                 panics: &mpsc::channel(1).0,
@@ -5544,6 +5584,7 @@ mod tests {
                 session_id: session_id.to_string(),
                 refuse_if_tabs_open: false,
                 refuse_if_agent_running: false,
+                refuse_if_working: false,
             },
             ConnectionCtx {
                 panics: &mpsc::channel(1).0,
@@ -11374,6 +11415,7 @@ mod tests {
                     session_id: BUSY_STOP_TARGET.into(),
                     refuse_if_tabs_open: false,
                     refuse_if_agent_running: false,
+                    refuse_if_working: false,
                 })
                 .await;
             }
@@ -12199,6 +12241,7 @@ mod tests {
             session_id: "another-session".to_string(),
             refuse_if_tabs_open: false,
             refuse_if_agent_running: false,
+            refuse_if_working: false,
         })
         .await;
         host.type_and_see_received("typed-after-the-stop").await;

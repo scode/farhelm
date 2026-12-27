@@ -4884,6 +4884,26 @@ impl DirectAgentHandle {
         result
     }
 
+    /// Stop needs Restart's view of work already accepted by the core, even if its status
+    /// hasn't been published yet. It leaves the runtime in place to serve the final transcript.
+    pub(crate) fn status_for_stop(&self) -> DirectStatus {
+        let state = self.shared.state.lock().expect("direct agent state lock");
+        self.status_under_lock(&state)
+    }
+
+    /// A caller that also closes the runtime must keep the lock until it has done both.
+    /// Once the host is gone, the published status holds the last core's reading.
+    fn status_under_lock(&self, state: &SharedState) -> DirectStatus {
+        let mut status = self.status();
+        if state.closed {
+            status.link = status.link.closed();
+        }
+        if let Some(core) = &state.core {
+            status.core = Some(core.status());
+        }
+        status
+    }
+
     /// Close the runtime as [`Self::close`] does, but only if `may_close`
     /// allows it on the run as it stands at that very moment; otherwise
     /// leave it running, viewers attached, and return what was judged.
@@ -4924,14 +4944,9 @@ impl DirectAgentHandle {
     ) -> Result<(), Box<ClosingReading>> {
         let mut guard = self.shared.state.lock().expect("direct agent state lock");
         let state = &mut *guard;
-        let mut status = self.status();
-        if state.closed {
-            status.link = status.link.closed();
-        }
-        if let Some(core) = &state.core {
-            status.core = Some(core.status());
-        }
-        let reading = ClosingReading { status };
+        let reading = ClosingReading {
+            status: self.status_under_lock(state),
+        };
         if !may_close(&reading) {
             return Err(Box::new(reading));
         }

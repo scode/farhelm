@@ -953,8 +953,8 @@ systemd or SSH substrate ran.
   reaches the program and comes back echoed; on two sessions of its own, the quick switcher's chord from one's focused
   terminal opens the switcher, and part of the other's title and Enter make the helm record the other as last selected
   and focus its terminal; and on another session of its own, the wheel scrolls a terminal back to lines that scrolled
-  off and a typed key returns it to the live screen; and on sessions of its own, the menu's Stop on a session without
-  tabs reaches the helm's listing as exited, and the menu's Replace, once confirmed, lists the title under a new id and
+  off and a typed key returns it to the live screen; and the row menu's Stop asks about a working agent without tabs,
+  listed as running before confirmation and exited after, and Replace keeps a second session's title under a new id and
   not the old one; and on a session of its own, a click on the local host's avatar in the host rail narrows the list to
   that host through the helm's channel query (the chip names the host and the count reads "N of N"), and a click on the
   chip widens it again and focuses the rail's All; and on a session of its own, left unopened and idle, the menu's Mark

@@ -260,7 +260,7 @@ reason = "the rules on confirmed cleanup, in the summary wording the maintainer 
 [[allowance]]
 file = "CONTRACT/destructive-consent.md"
 kind = "summary"
-reason = "the expanded consent rules including R-9BG71 and R-BTHWQ take the part 2638 bytes past the 5.0 KB summary cap"
+reason = "the expanded consent rules including R-9BG71 and R-BTHWQ take the part 3268 bytes past the 5.0 KB summary cap"
 
 [[allowance]]
 file = "CONTRACT/sessions-restart.md"

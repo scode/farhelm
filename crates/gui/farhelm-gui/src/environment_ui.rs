@@ -716,14 +716,50 @@ impl ProviderUi {
 pub(crate) enum StopTarget {
     /// The main program has ended and there are no open tabs. Stop can still clean up its remaining processes.
     EndedWithoutTabs,
-    /// The session's main program has already ended. Open terminal tabs would close.
-    Tabs,
+    /// The session's main program has already ended. Name the number of tabs the user saw.
+    Tabs(usize),
     /// The main program, named by the word, is running and the session has no open terminal tabs. Stop ends the
     /// program alone.
     ProgramWithoutTabs(&'static str),
     /// The main program, named by the word, is running and the session has open terminal tabs. Stop ends the program
     /// and closes the tabs.
-    ProgramWithTabs(&'static str),
+    ProgramWithTabs(&'static str, usize),
+}
+
+impl StopTarget {
+    /// Both ways to choose Stop and suspend explain what Resume cannot bring back.
+    /// The leading space belongs to the extra sentence so an empty note adds nothing.
+    pub(super) fn resume_note(self) -> String {
+        match self {
+            Self::ProgramWithoutTabs(program) => {
+                format!(" The stopped {program} does not continue.")
+            }
+            Self::ProgramWithTabs(program, count) => {
+                let tabs = if count == 1 { "tab" } else { "tabs" };
+                format!(" The stopped {program} and closed {tabs} do not continue.")
+            }
+            Self::Tabs(1) => " The closed tab stays closed.".into(),
+            Self::Tabs(_) => " The closed tabs stay closed.".into(),
+            Self::EndedWithoutTabs => String::new(),
+        }
+    }
+
+    /// The primary Stop and the two ways to choose Stop and suspend all end the same program
+    /// and tabs. Share their button help so none of them claims it closes tabs the user didn't see.
+    pub(crate) fn action(self) -> String {
+        match self {
+            Self::ProgramWithoutTabs(program) => format!("Stop this session's {program}"),
+            Self::ProgramWithTabs(program, 1) => {
+                format!("Stop this session's {program} and close its terminal tab")
+            }
+            Self::ProgramWithTabs(program, _) => {
+                format!("Stop this session's {program} and close its terminal tabs")
+            }
+            Self::Tabs(1) => "Close this session's terminal tab".into(),
+            Self::Tabs(_) => "Close this session's terminal tabs".into(),
+            Self::EndedWithoutTabs => "Finish stopping this session".into(),
+        }
+    }
 }
 
 /// The place row of an agent's environment-launch card, as [`ProviderUi::agent_launch_place`] words it.
@@ -2066,18 +2102,28 @@ impl ProviderUi {
     /// continue.
     pub(crate) fn suspend_question(self, stops: Option<StopTarget>) -> String {
         let noun = self.noun();
+        let note = stops.map(StopTarget::resume_note).unwrap_or_default();
+        let tabs = |count| {
+            if count == 1 {
+                "1 terminal tab".to_owned()
+            } else {
+                format!("{count} terminal tabs")
+            }
+        };
         match stops {
             Some(StopTarget::ProgramWithoutTabs(program)) => format!(
                 "Stop this session's {program}, then suspend the whole {noun}? Every other process freezes and \
-                 continues on Resume. The stopped {program} does not continue. "
+                 continues on Resume.{note} "
             ),
-            Some(StopTarget::ProgramWithTabs(program)) => format!(
-                "Stop this session's {program} and close its terminal tabs, then suspend the whole {noun}? Every other \
-                 process freezes and continues on Resume. The stopped {program} and closed tabs do not continue. "
+            Some(StopTarget::ProgramWithTabs(program, count)) => format!(
+                "Stop this session's {program} and close {}, then suspend the whole {noun}? Every other \
+                 process freezes and continues on Resume.{note} ",
+                tabs(count)
             ),
-            Some(StopTarget::Tabs) => format!(
-                "Close this session's terminal tabs, then suspend the whole {noun}? The remaining processes freeze and \
-                 continue on Resume. The closed tabs stay closed. "
+            Some(StopTarget::Tabs(count)) => format!(
+                "Close {}, then suspend the whole {noun}? The remaining processes freeze and \
+                 continue on Resume.{note} ",
+                tabs(count)
             ),
             Some(StopTarget::EndedWithoutTabs) => format!(
                 "Finish stopping this session, then suspend the whole {noun}? The remaining processes freeze and \
@@ -2105,11 +2151,19 @@ impl ProviderUi {
             Some(StopTarget::ProgramWithoutTabs(program)) => {
                 format!("Keep the {program} and {} running", self.noun())
             }
-            Some(StopTarget::ProgramWithTabs(program)) => format!(
+            Some(StopTarget::ProgramWithTabs(program, 1)) => format!(
+                "Keep the {program}, its terminal tab, and {} running",
+                self.noun()
+            ),
+            Some(StopTarget::ProgramWithTabs(program, _)) => format!(
                 "Keep the {program}, its terminal tabs, and {} running",
                 self.noun()
             ),
-            Some(StopTarget::Tabs) => format!(
+            Some(StopTarget::Tabs(1)) => format!(
+                "Leave the terminal tab open and keep the {} running",
+                self.noun()
+            ),
+            Some(StopTarget::Tabs(_)) => format!(
                 "Leave the terminal tabs open and keep the {} running",
                 self.noun()
             ),
@@ -2131,20 +2185,9 @@ impl ProviderUi {
     /// environment, listed or not.
     pub(crate) fn suspend_action(self, stops: Option<StopTarget>) -> String {
         match stops {
-            Some(StopTarget::ProgramWithoutTabs(program)) => format!(
-                "Stop this session's {program}, then suspend the whole {}",
-                self.noun()
-            ),
-            Some(StopTarget::ProgramWithTabs(program)) => format!(
-                "Stop this session's {program} and close its terminal tabs, then suspend the whole {}",
-                self.noun()
-            ),
-            Some(StopTarget::Tabs) => format!(
-                "Close this session's terminal tabs, then suspend the whole {}",
-                self.noun()
-            ),
-            Some(StopTarget::EndedWithoutTabs) => format!(
-                "Finish stopping this session, then suspend the whole {}",
+            Some(target) => format!(
+                "{}, then suspend the whole {}",
+                target.action(),
                 self.noun()
             ),
             None => format!(
@@ -2274,9 +2317,9 @@ pub(crate) fn skip_session_confirmations_help() -> &'static str {
              When a shell exits on its own and reveals another shell tab, Farhelm asks once before closing it \
              if your next input is ⌘W on a Mac or Ctrl+Shift+W on Linux. You can still close several tabs in a row \
              with the shortcut or close button without being asked. \
-             Stop and suspend skips only the warning about open tabs. Farhelm still asks before suspending if work \
-             may be active or sessions will be skipped. Other prompts (YOLO mode, hosts, trash, and config imports) \
-             aren't affected."
+             Stop and suspend skips warnings about busy agents, live shells, and tabs. \
+             It still asks if work may be active or sessions will be skipped. \
+             Other prompts (YOLO mode, hosts, trash, and config imports) aren't affected."
         }
     }
 }

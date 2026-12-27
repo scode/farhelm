@@ -47,10 +47,10 @@ fn left(cx: &mut gpui::VisualTestContext, id: &str) -> f32 {
 
 // ---- The header ----------------------------------------------------------------------------------------------------
 
-/// Only the clicked agent is working. The header's combined action should stop it without
-/// asking and keep the spinner on the action that owns the request.
+/// The host has no other activity to warn about. Stopping the selected agent still needs
+/// consent. Only after that answer may the header send the combined action and show its spinner.
 #[gpui::test]
-fn tabless_stop_and_suspend_ignores_only_its_own_work(cx: &mut TestAppContext) {
+fn tabless_stop_and_suspend_asks_about_its_own_work(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());
     let running = session("a").status(json!({"state": "running"}));
     let (mut fake, cx) = open(cx, &[(running.clone(), 0)], false, &host);
@@ -61,10 +61,13 @@ fn tabless_stop_and_suspend_ignores_only_its_own_work(cx: &mut TestAppContext) {
     let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
     fake.reply(read, 200, Some(listing(&[running], false)));
     test_support::settle(cx);
+    assert!(drawn(cx, "prompt-confirm"));
+    assert!(pending(&mut fake).is_empty());
+    test_support::click(cx, "prompt-confirm");
     let (_, body) = one(&mut fake, Method::Post, "/api/sessions/a/stop-and-suspend");
     assert_eq!(
         body,
-        json!({"refuse_if_tabs_open": true, "refuse_if_agent_running": false})
+        json!({"refuse_if_tabs_open": true, "refuse_if_agent_running": false, "refuse_if_working": false})
     );
     assert_eq!(label_of(cx, stop).as_deref(), Some("Stopping…"));
     assert_eq!(label_of(cx, ENVIRONMENT_ID).as_deref(), Some("Suspend"));

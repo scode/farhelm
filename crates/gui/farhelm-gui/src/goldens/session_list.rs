@@ -683,7 +683,7 @@ pub(super) fn tab_only_stop_confirmation_setup(
     let question = crate::session_list::stop::question(
         "a",
         &row,
-        crate::session_list::stop::guard(&row),
+        crate::session_list::stop::guard(&row, false),
         None,
     );
     let mark = Mark::take(cx);
@@ -742,7 +742,7 @@ pub(super) fn environment_tab_only_stop_confirmation_setup(
     let question = crate::session_list::stop::question(
         "a",
         &row,
-        crate::session_list::stop::guard(&row),
+        crate::session_list::stop::guard(&row, false),
         Some((
             crate::environment_ui::ProviderUi(farhelm_proto::ProviderKind::Podman),
             host.id,
@@ -979,7 +979,7 @@ fn show_stop_while_launching(
     let question = crate::session_list::stop::question(
         "a",
         &row,
-        crate::session_list::stop::guard(&row),
+        crate::session_list::stop::guard(&row, false),
         Some((
             crate::environment_ui::ProviderUi(farhelm_proto::ProviderKind::Podman),
             2,

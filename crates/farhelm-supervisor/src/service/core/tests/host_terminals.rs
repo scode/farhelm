@@ -1508,20 +1508,13 @@ async fn bulk_replace_takes_a_session_whose_report_lost_its_terminal() {
     assert!(sup.store.session("s1").await.unwrap().is_none());
 }
 
-/// The replacement already exists by the time Delete runs. Closing the
-/// tab shown at admission must not strand the source beside it. A tab
-/// the user didn't agree to stop must still block that same Delete.
-#[farhelm_testtrace::test(flavor = "multi_thread")]
-async fn bulk_replace_finishes_when_the_last_tab_closed_after_admission() {
-    use crate::service::status::entry_info;
-    use farhelm_proto::DeleteGuard;
-
-    // A real host can confirm its own shutdown. The stand-in hosts used
-    // for the refusal cases have this test runner's process identity.
-    let state = StateDir::new();
+/// A live main terminal for tests that stop it and close real tabs. A real
+/// host can confirm its own shutdown. The stand-ins have the test runner's
+/// process identity.
+async fn session_for_stop(state: &StateDir) -> (Arc<Supervisor>, String, HostTerminal) {
     let sup = Supervisor::new_with_seams(
         state.path(),
-        long_lived_launcher(&state),
+        long_lived_launcher(state),
         SupervisorTimeouts::default(),
         scopeless_seams(),
     )
@@ -1541,6 +1534,19 @@ async fn bulk_replace_finishes_when_the_last_tab_closed_after_admission() {
     let id = session.id;
     let host = own_agent_host(&sup, &id, 0).await;
     assert!(matches!(host.liveness(), Liveness::Running { .. }));
+    (sup, id, host)
+}
+
+/// The replacement already exists by the time Delete runs. Closing the
+/// tab shown at admission must not strand the source beside it. A tab
+/// the user didn't agree to stop must still block that same Delete.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn bulk_replace_finishes_when_the_last_tab_closed_after_admission() {
+    use crate::service::status::entry_info;
+    use farhelm_proto::DeleteGuard;
+
+    let state = StateDir::new();
+    let (sup, id, host) = session_for_stop(&state).await;
     let stopped = control_reply(
         &sup,
         ControlMsg::StopSession {
@@ -1549,6 +1555,7 @@ async fn bulk_replace_finishes_when_the_last_tab_closed_after_admission() {
             session_id: id.clone(),
             refuse_if_tabs_open: true,
             refuse_if_agent_running: false,
+            refuse_if_working: false,
         },
     )
     .await;
@@ -1604,6 +1611,80 @@ async fn bulk_replace_finishes_when_the_last_tab_closed_after_admission() {
     );
     assert!(sup.store.session(&id).await.unwrap().is_none());
     assert!(!sup.sessions.lock().await.contains_key(&id));
+}
+
+/// A Stop sent from an idle row can reach the host after the agent starts
+/// working. Refuse before recording intent or signalling it, even when
+/// closing tabs was authorized. The working check is independent of that
+/// consent and of the stricter check for an agent shown as ended. Once
+/// idle, the same request must stop the agent and close the tab.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn unconfirmed_stop_rechecks_terminal_work() {
+    use crate::agent_kind::screen_reader::ScreenState;
+    use crate::service::status::entry_info;
+
+    let state = StateDir::new();
+    let (sup, id, host) = session_for_stop(&state).await;
+    let entry = sup.sessions.lock().await[&id].clone();
+    let tab = sup.open_tab(&id).await.unwrap();
+    let shell = sup.tab_host_for_test(&id, &tab.id).await.unwrap();
+    assert!(matches!(shell.liveness(), Liveness::Running { .. }));
+    // No sampler runs in this fixture. Supply the settled screen reading
+    // the user saw, then the one the host sees when Stop arrives.
+    {
+        let mut activity = entry.run.activity.lock().unwrap();
+        activity.startup_provisional = false;
+        activity.reading.state = ScreenState::Idle;
+    }
+    let shown = entry_info(&entry);
+    assert_eq!(shown.status, SessionStatus::Idle);
+    assert!(shown.tabs.iter().any(|shown| shown.id == tab.id));
+    let stop = |req_id| ControlMsg::StopSession {
+        req_id,
+        session_id: shown.id.clone(),
+        failed_run: None,
+        refuse_if_tabs_open: false,
+        refuse_if_agent_running: false,
+        refuse_if_working: true,
+    };
+
+    entry.run.activity.lock().unwrap().reading.state = ScreenState::Working;
+    assert_eq!(entry_info(&entry).status, SessionStatus::Running);
+    let reply = control_reply(&sup, stop(1)).await;
+    assert!(
+        matches!(&reply, ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
+            if message.contains("working")),
+        "{reply:?}"
+    );
+    assert!(matches!(host.liveness(), Liveness::Running { .. }));
+    assert!(matches!(shell.liveness(), Liveness::Running { .. }));
+    assert!(
+        entry_info(&entry)
+            .tabs
+            .iter()
+            .any(|shown| shown.id == tab.id)
+    );
+    assert_eq!(
+        sup.store.session(&id).await.unwrap().unwrap().outcome,
+        LastOutcome::Running,
+        "no stop intent was recorded"
+    );
+
+    entry.run.activity.lock().unwrap().reading.state = ScreenState::Idle;
+    assert_eq!(entry_info(&entry).status, SessionStatus::Idle);
+    let reply = control_reply(&sup, stop(2)).await;
+    assert!(
+        matches!(reply, ControlMsg::SessionStopped { notice: None, .. }),
+        "{reply:?}"
+    );
+    wait_for(&host, "the agent exit", |host| {
+        matches!(host.liveness(), Liveness::Exited { .. })
+    })
+    .await;
+    assert!(entry_info(&entry).tabs.is_empty());
+    // Stop retains the main host to serve its last screen.
+    let ended = host.shutdown().await;
+    assert!(ended.as_ref().is_ok_and(|report| report.ended), "{ended:?}");
 }
 
 /// An idle agent can be restarted individually without a question. If it
@@ -1864,6 +1945,7 @@ async fn a_stop_before_the_exit_record_records_no_launch_failure() {
             session_id: "s1".to_string(),
             refuse_if_tabs_open: false,
             refuse_if_agent_running: false,
+            refuse_if_working: false,
         },
     )
     .await;
@@ -1936,6 +2018,7 @@ async fn a_stop_classifies_a_host_launch_from_its_exit_record() {
                     session_id: "s1".to_string(),
                     refuse_if_tabs_open: false,
                     refuse_if_agent_running: false,
+                    refuse_if_working: false,
                 },
             )
             .await
@@ -2052,6 +2135,7 @@ async fn a_stop_before_the_exit_record_still_records_the_shims_report() {
             session_id: "s1".to_string(),
             refuse_if_tabs_open: false,
             refuse_if_agent_running: false,
+            refuse_if_working: false,
         },
     )
     .await;
@@ -8276,6 +8360,7 @@ pub(super) async fn assert_shows_unread_launch(
                 session_id: stored.id.clone(),
                 refuse_if_tabs_open: true,
                 refuse_if_agent_running: false,
+                refuse_if_working: false,
             },
         )
         .await,
@@ -9116,6 +9201,7 @@ async fn closing_a_gone_placeholder_needs_tab_consent_before_stop() {
             failed_run: None,
             refuse_if_tabs_open: true,
             refuse_if_agent_running: false,
+            refuse_if_working: false,
         },
     )
     .await;
@@ -9736,6 +9822,7 @@ async fn launch_directory_recovery_moves_only_the_unknown_terminal() {
                 failed_run: None,
                 refuse_if_tabs_open: true,
                 refuse_if_agent_running: false,
+                refuse_if_working: false,
             },
         )
     };
@@ -9862,6 +9949,7 @@ async fn unread_tabs_keep_a_stopped_agent_unknown_until_checked() {
             failed_run: None,
             refuse_if_tabs_open: false,
             refuse_if_agent_running: false,
+            refuse_if_working: false,
         },
     )
     .await;
@@ -9980,6 +10068,7 @@ async fn unread_tabs_preserve_opens_and_closes_across_busy_retries() {
                 failed_run: None,
                 refuse_if_tabs_open: true,
                 refuse_if_agent_running: false,
+                refuse_if_working: false,
             },
         )
         .await;

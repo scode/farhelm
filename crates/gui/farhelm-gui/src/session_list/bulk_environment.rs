@@ -48,7 +48,7 @@ pub(super) struct DrawnEnvAction {
     pub(super) verb: Verb,
     store: EntityId,
     rows: Vec<Row>,
-    skip_tabs: bool,
+    skip_questions: bool,
 }
 
 /// Keep excluded rows here too. Otherwise the question couldn't tell the user which marks will stay.
@@ -60,6 +60,8 @@ struct Row {
     title: HostText,
     status: Status,
     guard: SessionStopRequest,
+    /// A Stop warning is independent of what the later host activity check finds.
+    stop_asks: bool,
     /// Only Stop and suspend shows this. Plain Stop's note about leaving the host running
     /// would be wrong here because the batch also asks to suspend it.
     consequence: bulk::BulkStatement,
@@ -126,6 +128,7 @@ impl Row {
         key: &str,
         row: &SessionRow,
         collections: &Collections,
+        skipped: bool,
         cx: &App,
     ) -> Self {
         let eligibility = if retired::is(row) {
@@ -142,7 +145,8 @@ impl Row {
             host_name: bulk::host_name(row, collections),
             title: HostText::from_host(row.info.title.as_str()),
             status: Status::of(row, super::seen::pending(row, cx)),
-            guard: stop::guard(row),
+            guard: stop::guard(row, skipped),
+            stop_asks: verb == Verb::StopAndSuspend && stop::asks(row, skipped),
             consequence: stop::bulk_consequence(row),
             eligibility,
         }
@@ -158,6 +162,7 @@ impl DrawnEnvAction {
         collections: &Collections,
         cx: &App,
     ) -> Self {
+        let skip_questions = menu::skips_questions(collections);
         let rows = shown
             .iter()
             .filter_map(|key| {
@@ -166,6 +171,7 @@ impl DrawnEnvAction {
                     key,
                     collections.get::<SessionRow>(key)?,
                     collections,
+                    skip_questions,
                     cx,
                 ))
             })
@@ -174,7 +180,7 @@ impl DrawnEnvAction {
             verb,
             store,
             rows,
-            skip_tabs: menu::skips_questions(collections),
+            skip_questions,
         }
     }
 
@@ -256,7 +262,14 @@ impl DrawnEnvAction {
                 && matches!(stage, Stage::Question)
                 && live.host == original
             {
-                *row = Row::capture(self.verb, &row.key, live, collections, cx);
+                *row = Row::capture(
+                    self.verb,
+                    &row.key,
+                    live,
+                    collections,
+                    self.skip_questions,
+                    cx,
+                );
             }
             row.eligibility = if live.is_some_and(|live| live.host != original) {
                 Err("This session changed hosts. Select it again.")
@@ -358,11 +371,11 @@ struct Group<'a> {
 }
 
 impl Group<'_> {
-    /// A guarded Stop that must refuse a live agent cannot exempt that agent's Running status.
+    /// A Stop that must refuse a live or newly working agent can't discount its activity.
     fn exclusions(&self, verb: Verb) -> HashSet<String> {
         self.rows
             .iter()
-            .filter(|row| verb == Verb::StopAndSuspend && !row.guard.refuse_if_agent_running)
+            .filter(|row| verb == Verb::StopAndSuspend && environment::can_stop_work(&row.guard))
             .map(|row| row.key.clone())
             .collect()
     }
@@ -615,15 +628,14 @@ impl SessionList {
             action.explain(None, cx);
             return;
         }
-        let asks = action.rows.iter().any(|row| {
-            row.eligibility.is_err()
-                || (action.verb == Verb::StopAndSuspend
-                    && !action.skip_tabs
-                    && !row.guard.refuse_if_tabs_open)
-        }) || action
-            .groups()
+        let asks = action
+            .rows
             .iter()
-            .any(|group| activity[&group.id].asks(&group.exclusions(action.verb), cx));
+            .any(|row| row.eligibility.is_err() || row.stop_asks)
+            || action
+                .groups()
+                .iter()
+                .any(|group| activity[&group.id].asks(&group.exclusions(action.verb), cx));
         if !asks {
             if self.marking.environment_focused(action.verb, window) {
                 focus::focus_control(self.marking.count_focus(), &mark, window, cx);

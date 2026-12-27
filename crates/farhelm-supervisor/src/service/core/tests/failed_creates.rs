@@ -1331,6 +1331,7 @@ async fn a_session_kept_after_a_lost_agent_host_start_deletes_its_agent() {
                     failed_run: shown.failed_run_guard(),
                     refuse_if_tabs_open: true,
                     refuse_if_agent_running: false,
+                    refuse_if_working: false,
                 })
                 .await;
             assert!(
@@ -1731,6 +1732,7 @@ async fn a_kept_sessions_next_operation_reaps_the_agent_its_create_had_pinned() 
                             failed_run: shown.failed_run_guard(),
                             refuse_if_tabs_open: true,
                             refuse_if_agent_running: shown.agent_known_ended(),
+                            refuse_if_working: false,
                         })
                         .await;
                     assert!(

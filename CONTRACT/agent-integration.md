@@ -24,9 +24,10 @@ conversations are captured and resumed is the sessions-restart part.
 - R-FN3KM: OMP and Grok use generic activity only; their and Antigravity (TUI)'s approval prompts show running/idle,
   never waiting, by settled decision.
 - R-GK71Z: A status reader never creates lifecycle state.
-- R-4MQ7F: Status never gates or delays the user's own typing. It affects Restart, Suspend, Delete and Replace prompts
-  (R-4ANQM, R-0AT2H, R-CR7XB), agent-requested prompt delivery (R-6Z7RJ), terminal dictation delivery (R-D30DP), whether
-  an uploaded file's path is typed (R-FSQB0) and idle auto-suspend of billed environments (R-AM9XZ).
+- R-4MQ7F: Status never gates or delays the user's own typing. It affects Stop (including Stop and suspend), Restart,
+  Suspend, Delete and Replace prompts (R-94YRK, R-9BG71, R-4ANQM, R-0AT2H, R-CR7XB), agent-requested prompt delivery
+  (R-6Z7RJ), terminal dictation delivery (R-D30DP), whether an uploaded file's path is typed (R-FSQB0) and idle
+  auto-suspend of billed environments (R-AM9XZ).
 - R-6Z7RJ: For agent-requested prompt delivery, the supervisor refuses a target reading waiting or unknown; this never
   gates the user's own typing.
 - R-4ANQM: Status and confirmed background work decide whether Restart and Restart with ask before stopping a live
@@ -206,17 +207,18 @@ enforced_by: review
 
 ### R-4MQ7F: Where status affects behavior
 
-For Restart and Suspend, count confirmed background work even while a directly integrated agent is waiting. Suspend also
-considers whether Farhelm can account for all child activity (R-AM9XZ, R-0QQ0X).
+For Stop (including Stop and suspend), Restart and Suspend, count confirmed background work even while a directly
+integrated agent is waiting. Suspend also considers whether Farhelm can account for all child activity (R-AM9XZ,
+R-0QQ0X).
 
 The user's own terminal input resets the idle clock independently of the detected status. A wrong status can affect
-whether Restart, Suspend, Delete or Replace asks, whether the supervisor delivers an agent-requested prompt, whether an
-uploaded file's path is typed or only shown, and whether an environment freezes after the idle timeout. When a voice
-upload finishes, a terminal agent reading waiting or ended gets neither paste nor Enter, and one reading unknown gets no
-automatic Enter (R-D30DP). When an ordinary upload finishes while a terminal agent reads waiting, the path is shown and
-nothing is typed (R-FSQB0). Running, idle and unknown don't withhold it. A question that Farhelm doesn't recognize, or
-that its agent never reports as waiting (R-FN3KM), still gets the path. None of those decisions is on the path of the
-user's own typing.
+whether Stop (including Stop and suspend), Restart, Suspend, Delete or Replace asks, whether the supervisor delivers an
+agent-requested prompt, whether an uploaded file's path is typed or only shown, and whether an environment freezes after
+the idle timeout. When a voice upload finishes, a terminal agent reading waiting or ended gets neither paste nor Enter,
+and one reading unknown gets no automatic Enter (R-D30DP). When an ordinary upload finishes while a terminal agent reads
+waiting, the path is shown and nothing is typed (R-FSQB0). Running, idle and unknown don't withhold it. A question that
+Farhelm doesn't recognize, or that its agent never reports as waiting (R-FN3KM), still gets the path. None of those
+decisions is on the path of the user's own typing.
 
 For dictation and for an uploaded file's path the desktop app uses the status the session row carries, ignoring the
 blocked mark (R-3N5WK). After a supervisor restart the helm keeps the last known status, if it has one, while the

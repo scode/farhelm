@@ -651,6 +651,7 @@ impl AgentRequestHandler for HelmAgentRequests {
                         farhelm_proto::SessionStopRequest {
                             refuse_if_tabs_open: false,
                             refuse_if_agent_running: false,
+                            refuse_if_working: false,
                             failed_run: None,
                         },
                         Some(client.connection_id()),
@@ -8913,6 +8914,7 @@ mod tests {
                 session_id,
                 refuse_if_tabs_open,
                 refuse_if_agent_running,
+                refuse_if_working: false,
                 failed_run: None,
             } = parse_control(&frame).expect("decode")
             else {
@@ -22284,6 +22286,7 @@ mod tests {
                                     session_id,
                                     refuse_if_tabs_open,
                                     refuse_if_agent_running,
+                                    refuse_if_working: false,
                                     ..
                                 },
                                 AgentOutcome::Ok {

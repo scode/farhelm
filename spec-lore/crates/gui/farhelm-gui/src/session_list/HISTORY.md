@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Rows
 
+- 2026-12-26 (R-5939G): The maintainer chose a second check on the host. Consent to close tabs alone doesn't cover work
+  begun since the click. Skipping Stop confirmations permits ending that work but keeps the other checks.
+
 - 2026-11-14 (R-WA74T): measured on the test Mac: with every row built, 200 rows idled at about 12% of a core, against
   about 2% for five; the list was virtualized after this; source: I0086.1
 
