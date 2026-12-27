@@ -90,3 +90,57 @@ remaining test comment with a reference to the deletion guard and verified that 
 Gemini 4 Neon reviewed the wording across both drafts. I clarified what to do in Hosts and how Farhelm describes a
 failed connection. I kept the warning about individual Delete and made the advice in older error messages conditional on
 what Hosts says now. I verified the final wording and matching test changes locally.
+
+### Landing
+
+A session that needs repair now explains why waiting won't help. Farhelm recommends deleting the host when the provider
+confirms the saved sandbox or container is gone. The reconnect advice gives no new permission to delete anything.
+
+This was the only plan in the round. Since it was based, Stop gained a check for work that starts after a click. I kept
+both entries in the decision history. The independent interaction review caught a build failure in the new Stop test.
+Its simulated supervisor reply lacked the new field that marks an attach refusal as lasting. I set it to false for that
+Stop reply. The optional hint leaves protocol 128 and the Stop checks intact.
+
+The full six-part spec review caught a loss of detail in chat. Farhelm could report that the agent was unreachable even
+when it had answered. The reconnect message now explains if Farhelm could not verify that the agent is running, found a
+different run or tab, or found no saved conversation. It keeps private diagnostics out of the message. These
+distinctions leave retries and the checks on Delete intact.
+
+Independent reviewers checked the fixes and caught two misleading explanations. A saved chat can still answer after its
+agent exits, so a failed connection now says nothing about whether the agent is running. Reading chat history can also
+fail. The message names that problem without exposing internal process details. A second independent review cleared both
+changes. I applied or adapted the five Gemini 4 Neon wording suggestions and checked the last three text edits locally.
+
+An upload fix also reached main while the checks ran. It lets an upload refusal interrupt a wait to send data. The new
+reconnect hint applies only to attempts to open a session. The rebase preserved both patches unchanged.
+
+On the arm64 test worker, the first build failed before tests ran (`3e4986d8-763c-4b89-ae4c-bd71ce340718`). The first
+Markdown check flagged three files for line wrapping.
+
+```sh
+python3 scripts/record-test-run.py --kind development --runner nextest <selection-and-concurrency> -- \
+  cargo nextest run --locked -p farhelm-supervisor -p farhelm-helm -p farhelm-proto -p farhelm-gui \
+  -p farhelm-helm-client --lib -E <Stop-and-reconnection-filter>
+python3 scripts/record-test-run.py --kind development --runner nextest <selection-and-concurrency> -- \
+  cargo nextest run --locked -p farhelm-supervisor --lib -E <chat-recovery-filter>
+python3 scripts/record-test-run.py --kind development --runner nextest <selection-and-concurrency> -- \
+  cargo nextest run --locked -p farhelm-helm --lib -E <upload-and-attach-filter>
+python3 -B scripts/spec-for check
+python3 scripts/check-agents-md.py
+python3 releasing/check-changelog.py format
+python -B scripts/check-test-sleeps.py
+git diff --check <base> <tip>
+dprint check <changed-Markdown>
+rustfmt --edition 2024 --config skip_children=true --check <changed-Rust>
+```
+
+After the fix I expanded the selection to include missing environments and unverified agents. All 2,700 tests passed at
+`951686b4` (`91d26a6b-730e-45e3-9f94-5f2f8b90806c`). The final changes affected only chat explanations and their tests.
+Formatting, whitespace, changelog, test delay and instruction checks passed. All 119 selected chat recovery tests passed
+at `dca66b53` (`130aa11d-5293-4069-8821-bc5e4c87637d`). The final spec check at `13ecda99` reported 374 warnings and no
+errors.
+
+I reused the executor's screenshot comparisons at `750f07d8` and `76b58362` for the scenes listed above because the
+landing edits left those scenes unchanged. I skipped the full suite and live accounts because the selected tests
+exercise refusal, repair, Stop and provider responses with controlled inputs. All 18 upload and attach tests passed at
+`13ecda99` (`e384de87-0ce3-4663-b611-0305bab8b97d`).
