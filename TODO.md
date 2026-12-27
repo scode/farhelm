@@ -66,6 +66,20 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
+- **Remember maximizing immediately on first launch.** Seed the ordinary frame from the opening size or the safe default
+  if already maximized. Preserve the one-second animation delay and restore maximized on subsequent launches under
+  R-PQG7D. From plan `rules-hosts-and-app`. Plan: `plans/queue/remember-initial-window-size.md`.
+
+- **Exit normally when a reader closes desktop license output.** Match farhelm licenses for a broken pipe on
+  farhelm-desktop --licenses. Report other write errors. Retire only the desktop portion of
+  closed-output-crashes-listings-and-desktop-licenses.md. From plan `agent-commands-answer-cleanly`. Plan:
+  `plans/queue/handle-closed-license-output.md`.
+
+- **Protect unrelated commands in Mac uninstall advice.** Qualify all three remaining lock refusals so users remove the
+  command only if it belongs to this installation. Preserve other links and wrappers. Add no ownership probe on lockless
+  volumes. From plan `host-setup-update-and-uninstall-follow-ups`. Plan:
+  `plans/queue/qualify-uninstall-link-removal.md`.
+
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to
