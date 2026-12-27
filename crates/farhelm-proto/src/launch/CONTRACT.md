@@ -219,13 +219,12 @@ stored selection wherever its own work needs it (for example the custom program,
 per-launch profile, R-46AQ9), and no client supplies it as compiler input.
 
 `codex` continues to mean terminal Codex. Both the launch harness and the session kind reserve `codex-direct` for Codex
-(Farhelm), an experimental direct agent. Keep it out of the offered choices and refuse starts and restarts until the
-integration is available. Its structured launch carries the protocol choices. There is no command declaration, CLI
-resume template or Custom permission mode. A configured Farhelm Codex endpoint precludes using this integration because
-it uses the host's own sign-in.
+(Farhelm), an experimental direct agent offered alongside terminal Codex. Its structured launch carries the protocol
+choices. There is no command declaration, CLI resume template or Custom permission mode. A configured Farhelm Codex
+endpoint precludes using this integration because it uses the host's own sign-in.
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::old_shape_session_info_rows_decode_with_defaulted_new_fields,
-test:crates/farhelm-proto/src/session_launch.rs::codex_direct_has_a_separate_unoffered_identity,
+test:crates/farhelm-proto/src/session_launch.rs::codex_direct_has_a_separate_launch_identity,
 test:crates/farhelm-proto/src/session_launch.rs::command_launches_refuse_direct_agents, review
 
 ### R-1JE66: The snapshot is kept so old peers refuse
@@ -334,7 +333,7 @@ available decision. Reject an explicit reviewer on any other harness or permissi
 harnesses. Templates and the remembered permission do not supply it.
 
 enforced_by: test:crates/farhelm-proto/src/session_launch.rs::guarded_reviewer_is_specific_to_direct_codex,
-test:crates/farhelm-proto/src/session_launch.rs::codex_direct_has_a_separate_unoffered_identity, review
+test:crates/farhelm-proto/src/session_launch.rs::codex_direct_has_a_separate_launch_identity, review
 
 ### R-EQTSB: Permission flags precede the resume selector
 

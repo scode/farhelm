@@ -57,9 +57,10 @@ leftover-sandbox list (each read of that list is a round, R-KB023 in `tensorlake
   configuration import that may have committed or a UI-session reset. Keep the busy button focusable. If the focused
   button disappears or becomes disabled, prefer Settings search for recovery. Each status names the host for assistive
   technology.
-- R-8WHZV: Both Codex launch types share one switch. The Codex hint is terminal-only. Trust and dismissal saves share
-  the preference row's operation key and refuse a concurrent save. Settings and the hint band read dismissals from the
-  pushed row. Only the band's own Don't show again hides it before the save succeeds.
+- R-8WHZV: Codex (Farhelm) links to the shared folder trust switch on the Codex page. Both pages warn that Codex
+  (Farhelm) can save trust even with the switch off (R-ZED3J). The Codex hint is terminal-only. Trust and dismissal
+  saves share the preference row's operation key and refuse a concurrent save. Settings and the hint band read
+  dismissals from the pushed row. Only the band's own Don't show again hides it before the save succeeds.
 
 **Tensorlake key and leftover-sandbox list**
 
@@ -290,9 +291,10 @@ test:checkouts.rs::clear_cache_started_during_a_closing_save_keeps_settings_open
 
 ### R-8WHZV: How agent trust and its hint dismissal save
 
-Settings → Agents → Codex owns the switch for both terminal Codex and Codex (Farhelm). Only terminal Codex can show the
-hint, so its dismissal stays specific to the terminal. With the switch off, Codex (Farhelm) can still save trust for a
-project without a recorded choice (R-ZED3J).
+Settings → Agents → Codex owns the switch for both terminal Codex and Codex (Farhelm). The Codex (Farhelm) page links to
+the same switch and uses the search result's focus handoff while the read is pending. Only terminal Codex can show the
+hint, so its dismissal stays specific to the terminal. Both pages explain that even with the switch off, Codex can save
+trust for a project without a recorded choice before the first message (R-ZED3J).
 
 The trust switches are helm configuration behind their own routes. Whether a hint was dismissed is a field of the pushed
 preference row, which the session pane's hint band reads too, so the dismissal switches are ordinary Settings switches.
@@ -306,7 +308,7 @@ back (R-0G3BT; `agent_trust.rs` and `crates/gui/farhelm-gui/src/session_pane/tru
 Why: the helm answers these saves within milliseconds, so a collision is rare enough that a refusal the user retries is
 accepted instead of a queue.
 
-enforced_by:
+enforced_by: test:tests.rs::codex_direct_links_to_the_one_folder_trust_switch,
 test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::the_band_follows_only_the_stored_dismissal,
 test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::dont_show_again_stores_the_shared_dismissal, review
 

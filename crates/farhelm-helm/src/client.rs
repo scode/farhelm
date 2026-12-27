@@ -3947,6 +3947,34 @@ impl SupervisorClient {
         }
     }
 
+    /// The drift case sets no goal and has nobody to answer a goal question.
+    /// Send the inactive observation back unchanged so the supervisor can
+    /// detect a change between inspection and Restart.
+    #[cfg(feature = "test-seams")]
+    pub async fn restart_with_inactive_goal_for_drift(
+        &self,
+        id: &str,
+    ) -> anyhow::Result<SessionInfo> {
+        let inspection = self
+            .inspect_resume_goal(Some(id.to_owned()), None, None, None, false)
+            .await?;
+        if inspection.goal.requires_consent() {
+            bail!("Drift test cannot restart a conversation with an active or unknown goal");
+        }
+        self.restart_session_with_hook_setup(
+            id,
+            false,
+            true,
+            None,
+            None,
+            None,
+            Some(inspection),
+            Default::default(),
+            None,
+        )
+        .await
+    }
+
     /// Restart with a resolved one-time selector without changing stored choices.
     pub async fn restart_session_named(
         &self,

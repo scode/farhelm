@@ -100,8 +100,8 @@ here add the command-line surface on top of them. Agents are taught this surface
   stays 8.
 - R-59EY3: Host rows carry an additive `tailscale` flag (schema stays 8); the table shows it as a last `TAILSCALE`
   column (`yes` or `no`), and `KIND` stays the host's kind.
-- R-7XYR0: A listed session's `agent` is its agent type's word (`antigravity-acp` included) or `custom`, never a profile
-  name. Unified Grok uses `grok-build`. Old Grok retains `grok`, which new launches refuse.
+- R-7XYR0: A listed session's `agent` is its agent type's word (including `codex-direct` and `antigravity-acp`) or
+  `custom`, never a profile name. Unified Grok uses `grok-build`. Old Grok retains `grok`, which new launches refuse.
 - R-NW1CY: A session row's `OFFER` is `resume` or the reason Restart cannot resume (spellings in detail), and never
   discloses the template, the captured conversation locator or a live-stop recommendation.
 - R-Q21HW: The sessions listing's restart offer has no `fresh_only` or `fallback_template` value; `resume` keeps its
@@ -173,8 +173,8 @@ here add the command-line surface on top of them. Agents are taught this surface
 - R-5D35T: The help of a verb that also takes a positional (rename, template writes, host add and edit) names the `=`
   form for hyphen-leading option values.
 - R-RH61W: `--permissions` has a closed set of values; `--agent` accepts built-in agent names (the experimental
-  `antigravity-acp` included) and registered custom-agent IDs (except one a built-in type's word took over, R-8TTK1),
-  which start with a lowercase letter or digit.
+  `antigravity-acp` and `codex-direct` included) and registered custom-agent IDs (except one a built-in type's word took
+  over, R-8TTK1), which start with a lowercase letter or digit.
 
 **Refused flags and commands**
 
@@ -309,8 +309,8 @@ test:crates/farhelm/tests/agent_cli.rs::hosts_json_has_the_exact_discovery_envel
 
 ### R-7XYR0: A session's agent label
 
-Antigravity (Farhelm)'s agent kind and launch harness share the word `antigravity-acp`, so the label is one `--agent`
-accepts.
+The direct agents' session labels are the same words `--agent` accepts, `antigravity-acp` for Antigravity (Farhelm) and
+`codex-direct` for Codex (Farhelm). Terminal Codex retains `codex`.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_sessions_agent_is_its_agent_kind_or_custom,
 test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::grok_generations_survive_adoption_without_permitting_old_launches,
@@ -584,12 +584,13 @@ enforced_by: review
 ### R-RH61W: Closed and well-formed launch choices
 
 Neither can begin with `-`, so R-T5BK9 need not cover them. A built-in name never becomes a new custom agent ID:
-registration refuses any ID the built-in decoder accepts, hyphenated `antigravity-acp` included. A registration saved
-before its ID became a built-in word keeps its sessions and templates, but `--agent` with that word selects the built-in
-type (R-8TTK1, R-7K330).
+registration refuses any ID the built-in decoder accepts, including `antigravity-acp` and `codex-direct`. A registration
+saved before its ID became a built-in word keeps its sessions and templates, but `--agent` with that word selects the
+built-in type (R-8TTK1, R-7K330).
 
 enforced_by: test:crates/farhelm/src/main.rs::an_unknown_launch_choice_lists_the_choices,
-test:crates/farhelm/src/main.rs::antigravity_acp_is_a_built_in_agent_word,
+test:crates/farhelm/src/main.rs::direct_agents_have_built_in_words,
+test:crates/farhelm-proto/src/launcher.rs::a_reserved_custom_id_in_a_template_still_selects_the_registration,
 test:crates/farhelm-proto/src/launch.rs::antigravity_acp_has_its_hyphenated_wire_word, review
 
 ### R-YM73E: No agent-confirmed YOLO

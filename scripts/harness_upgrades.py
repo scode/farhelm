@@ -57,11 +57,13 @@ class Recipe(NamedTuple):
 
 
 AGY_RECIPE = Recipe("agy", ("agy", "update"))
+CODEX_RECIPE = Recipe("codex", ("codex", "update"))
 
-# Keyed by drift harness name. Both Antigravity integrations launch the same installation.
+# Each direct integration uses the same installation as its terminal counterpart.
 RECIPES: dict[str, Recipe] = {
     "claude": Recipe("claude", ("claude", "update")),
-    "codex": Recipe("codex", ("codex", "update")),
+    "codex": CODEX_RECIPE,
+    "codex_direct": CODEX_RECIPE,
     "antigravity": AGY_RECIPE,
     "antigravity_acp": AGY_RECIPE,
     # CONFIGURE=false stops the installer from running `goose configure`, which reads its answers from /dev/tty.

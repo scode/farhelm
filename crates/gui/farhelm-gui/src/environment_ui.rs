@@ -2247,15 +2247,17 @@ pub(crate) fn idle_option_help(minutes: u32, label: &str) -> String {
 
 /// Settings' help under Skip session confirmations: what the switch skips, and the confirmations that still ask
 /// (R-0CP42, from R-CR7XB's list). "Permanently" is there to keep a session that is only waiting for its first status
-/// out of the exceptions. The sentence names every provider's sessions at once, so it is
-/// chosen here rather than in the settings code (AGENTS.md, "Code rules"): its one arm lists every provider, and a new
-/// provider fails to compile here until someone adds it to the arm, which is the moment to make the sentence name that
-/// provider's sessions too.
+/// out of the exceptions. Name the goal risk without naming the agent. Settings indexes this help before the
+/// Agents pages, so naming Codex would send a search for Codex here first.
+///
+/// The deletion exception names every provider's sessions. Keep it here so adding a provider forces a
+/// review of that list when the exhaustive match stops compiling (AGENTS.md, "Code rules").
 pub(crate) fn skip_session_confirmations_help() -> &'static str {
     // The scrutinee only gives the match a value; what matters is the arm's pattern, which must name every provider.
     match ProviderKind::Tensorlake {
         ProviderKind::Tensorlake | ProviderKind::Podman => {
-            "Stop, delete, replace, restart, and close terminal tabs on the first click. Deleting or replacing a \
+            "Stop, delete, replace, restart, and close terminal tabs on the first click. \
+             Restart still asks if a goal is active or Farhelm can't tell whether it is. Deleting or replacing a \
              session with open terminal tabs or a session whose status Farhelm has permanently lost still asks to \
              confirm. So does deleting any sandbox or container session, or replacing a \
              session with an unsent draft. Farhelm still warns before deleting a stuck session when it can't \

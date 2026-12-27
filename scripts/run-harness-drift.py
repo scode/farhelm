@@ -148,6 +148,9 @@ DEFAULT_CASE_BUDGET = 1000
 CATEGORY_BUDGETS = {
     # Allow a fresh handshake and a Restart handshake, each with a turn and a wait for its result.
     "acp_base": 1200,
+    # Two startups, four turn waits (first start, command heartbeat and both replies), three writes and a steer
+    # acknowledgement take up to 1020 s before cleanup.
+    "codex_direct": 1200,
     # Two sessions. Allow each a startup, three turn waits (start, handoff, finish), input writes and cleanup.
     "acp_mid_turn_prompt": 1800,
     # Claude: the startup and seed, its startup capture, then one `/clear` rotation: a settle, the command's two

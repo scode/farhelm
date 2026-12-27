@@ -1195,8 +1195,8 @@ def plan_scenario(document, directory: Path, user: str | None, source: str) -> d
 # permissions on purpose: it needs its own flags, which a scenario has no field for. The `custom` harness is left out
 # for the same reason: it needs a registered custom agent's ID. Retired agents still decode on the wire, but
 # their setups never appear in the launcher, so a scenario cannot stage them as recent choices.
-LAUNCH_HARNESSES = ("codex", "claude", "muse", "goose", "pi", "omp", "open_code", "grok-build", "antigravity",
-                    "antigravity-acp", "bash", "zsh")
+LAUNCH_HARNESSES = ("codex", "codex-direct", "claude", "muse", "goose", "pi", "omp", "open_code", "grok-build",
+                    "antigravity", "antigravity-acp", "bash", "zsh")
 LAUNCH_EFFORTS = ("off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 LAUNCH_PERMISSIONS = ("guarded", "yolo", "approve", "smart_approve", "chat")
 

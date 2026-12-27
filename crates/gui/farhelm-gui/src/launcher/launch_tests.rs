@@ -287,6 +287,32 @@ fn notice_posted(cx: &mut VisualTestContext) -> bool {
     cx.update(|_, cx| notices::waiting_launch(cx).is_some())
 }
 
+/// A quick launch can start without showing the agent picker. The marked template must choose
+/// Codex (Farhelm) and its permissions without a second choice.
+#[gpui::test]
+fn a_quick_launch_keeps_the_marked_templates_direct_codex(cx: &mut gpui::TestAppContext) {
+    use farhelm_proto::launcher::TemplateFields;
+    use farhelm_proto::{LaunchHarness, LaunchPermission};
+
+    let fields = TemplateFields {
+        agent: Some(LaunchHarness::CodexDirect),
+        host: Some("identity9".into()),
+        permissions: Some(Some(LaunchPermission::Guarded)),
+        ..Default::default()
+    };
+    let (mut helm, cx) =
+        super::replace_with_tests::window_with_marked_template(cx, session("a"), fields);
+    cx.update(crate::templates::quick_launch);
+    let [create] = &creates(&mut helm, cx)[..] else {
+        panic!("expected one quick launch");
+    };
+    assert!(!any_open(cx));
+    let body = create.body.as_ref().unwrap();
+    assert_eq!(body["launch"]["harness"], "codex-direct");
+    assert_eq!(body["launch"]["permissions"], "guarded");
+    assert!(body["conversation"].is_null());
+}
+
 /// R-VQ08N: one intended create "yields one session or a clear error", and R-S5F31: "A submitted launch hides the
 /// launcher while pending". This is the submit path every New and Clone goes through, so its body is the contract with
 /// the helm's create route. Specified: a press of Launch on a complete Command tab draft sends one `POST /api/sessions`

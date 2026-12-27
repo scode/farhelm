@@ -1,15 +1,14 @@
 +++
 kind = "area"
-scope = "Experimental directly integrated agents (Antigravity (Farhelm) first): experimental marking (prominent in the launcher, quiet in open sessions), the terminal-styled direct-agent surface and its ask bar, startup and readiness, prompt queue and copy, escaping, host-side durability, the bounded journal and its gap notice, the transcript after exit, shell tabs beside it"
+scope = "Experimental directly integrated agents (Antigravity (Farhelm) and Codex (Farhelm)): experimental marking (prominent in the launcher, quiet in open sessions), the terminal-styled direct-agent surface and its ask bar, startup and readiness, prompt queue and copy, escaping, host-side durability, the bounded journal and its gap notice, the transcript after exit, shell tabs beside it"
 +++
 
 # Directly integrated agents
 
-An experimental way to run an agent: instead of showing the agent's own terminal program, Farhelm speaks the agent's
-protocol and draws the session itself, as a terminal-styled transcript with a local prompt editor. Antigravity (Farhelm)
-is the first such agent; its launch choices are in the harness-antigravity part. Raw terminal mode stays the primary way
-to run every agent, unchanged (R-B9WN9). Launching one is in the launch-agent-options, session-creation and
-agent-cli-launch parts; its alerts are in notifications-alerts.
+For Antigravity (Farhelm) and Codex (Farhelm), Farhelm speaks the agent's protocol and draws a terminal-styled
+transcript with a local prompt editor. Both are experimental. Their launch choices are in the harness-antigravity and
+harness-codex parts. Raw terminal mode stays the primary way to run every agent (R-B9WN9). The launch-agent-options,
+session-creation and agent-cli-launch parts cover launching them. Their alerts are in notifications-alerts.
 
 ## Summary
 
@@ -211,10 +210,12 @@ it is a note rather than an alert, since it says nothing new after it appears, a
 words name no agent, since what is experimental comes from the agent type alone (R-48XTJ).
 
 In an open session the marking stays quiet: it costs no steady-state height in the session view (R-HD5JQ) and keeps its
-top row's fit (R-57121). The empty-fleet Welcome pane leaves experimental agents out (R-TSY1J). The agent CLI says so
-only through the agent's display name (`Antigravity (Farhelm)`); its listing gains no field (R-WF3TF).
+top row's fit (R-57121). The empty-fleet Welcome pane leaves experimental agents out (R-TSY1J). The agent CLI identifies
+these integrations by display name alone (`Antigravity (Farhelm)` or `Codex (Farhelm)`). Its listing gains no field
+(R-WF3TF).
 
 enforced_by: test:crates/farhelm-proto/src/launch.rs::antigravity_acp_borrows_antigravity_models_and_is_experimental,
+test:crates/farhelm-proto/src/session_launch.rs::codex_direct_has_a_separate_launch_identity,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agents_main_surface_is_its_transcript_and_its_tabs_stay_terminals,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_experimental_agents_tab_help_names_no_agent,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::an_experimental_agent_is_badged_and_warned_right_under_the_agent_choices,

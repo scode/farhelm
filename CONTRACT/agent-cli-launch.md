@@ -100,8 +100,8 @@ parts; the GUI launcher's own rules are the launcher parts.
   recent setups never resend it; templates supply theirs each create. The desktop can keep a failed start's first
   message in memory for copying only (R-P62NG).
 - R-83CE3: Command launches and inherited spawns refuse prompt flags.
-- R-26DT9: Initial prompts work for Claude, Antigravity (TUI), Antigravity (Farhelm), Codex, Grok, Muse, OMP and
-  OpenCode. Goose, Pi and custom agents refuse them (Muse limit in detail).
+- R-26DT9: Initial prompts work for Claude, Antigravity (TUI), Antigravity (Farhelm), Codex, Codex (Farhelm), Grok,
+  Muse, OMP and OpenCode. Goose, Pi and custom agents refuse them (Muse limit in detail).
 - R-2Q33Z: A create's or template's approval card shows the full escaped prompt in a scrollable block, and a launch that
   sends one says so in its heading.
 - R-1K3Z6: Prompt-bearing create cards and template cards use a kind or fields an older UI cannot decode, so it cannot
@@ -269,7 +269,8 @@ test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::retired_cursor_sessio
 ### R-CYK8Y: A model can choose the agent type
 
 The model ID may come from a template or `--model`. Antigravity (Farhelm) offers Antigravity (TUI)'s catalog without
-owning it, so `--model gemini-4-neon` alone still picks Antigravity (TUI) (R-GXK7M).
+owning it, so `--model gemini-4-neon` alone still picks Antigravity (TUI) (R-GXK7M). Likewise a model owned by Codex
+alone selects terminal Codex. Use `--agent codex-direct` to choose Codex (Farhelm) explicitly (R-JQ5EK).
 
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::a_direct_variant_shares_its_drivers_models_without_owning_them,
 review
@@ -430,7 +431,8 @@ enforced_by: review
 
 ### R-26DT9: Which agents take an initial prompt
 
-Muse refuses a named conversation together with a prompt.
+Muse refuses a named conversation together with a prompt. Codex (Farhelm) takes its initial prompt over the protocol,
+including on a named start subject to the capture and goal checks (R-93YG7, R-D5TWK).
 
 enforced_by: test:crates/farhelm-proto/src/launch.rs::initial_prompt_arguments_preserve_literal_text_for_each_harness,
 review

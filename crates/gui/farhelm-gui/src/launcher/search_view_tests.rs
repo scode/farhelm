@@ -433,11 +433,15 @@ fn arrows_move_the_highlight_and_enter_or_a_click_takes_a_row(cx: &mut TestAppCo
     type_in(cx, "c");
     assert_eq!(
         option_name(cx, 1).as_deref(),
-        Some("Harness: Claude"),
-        "the premise: Claude is the second row"
+        Some("Harness: Codex (Farhelm) · Experimental"),
+        "the direct choice follows terminal Codex and announces its badge"
     );
     keys(cx, "down enter");
-    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Claude));
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::CodexDirect));
+    assert_eq!(
+        name_of(cx, "launcher-experimental-note").as_deref(),
+        Some(super::words::EXPERIMENTAL_NOTE)
+    );
     type_in(cx, "c");
     let rows = read(cx, |launcher, _, cx| launcher.search_results(cx).rows);
     assert_eq!(

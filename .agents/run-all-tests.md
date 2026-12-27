@@ -159,9 +159,9 @@ second clippy run on floating stable is needed.
   swap, using stand-ins with zero vendor turns)
 - `python3 -B scripts/test-run-harness-drift.py` (runner stand-ins verify category selection, refusal of unmatched named
   harnesses, removal of inherited `BROWSER` and session markers, Grok Build's 2.x prerequisite, upgrade recipes matching
-  the live cases, one upgrade per binary, HTTPS installer downloads, timeouts, cancellation and verdict retention
-  without vendor turns, and each updater's transient user scope stopping detached workers. The upgrade tests need a
-  systemd user manager and print `SKIPPED` without one.)
+  the live cases, one upgrade per binary across both Codex and both Antigravity integrations, HTTPS installer downloads,
+  timeouts, cancellation and verdict retention without vendor turns, and each updater's transient user scope stopping
+  detached workers. The upgrade tests need a systemd user manager and print `SKIPPED` without one.)
 - `deno test -A scripts/serve-page.ts` (legacy standalone server; agent pages use the `interactive-artifact` skill)
 - `deno check scripts/spec-review-cost.ts` and `deno test -A scripts/spec-review-cost.ts` (review accounting, cache
   reads, context resets, repeated tool output, incomplete evidence and overlapping reviewers, with no live agents). Run
@@ -215,10 +215,11 @@ second clippy run on floating stable is needed.
   review requests. The GUI unit tests cover the native highlight and resize calculations, and the render budget that
   fails a scene whose fixture redraws forever.)
 - `python3 -B scripts/gui-goldens.py --self-test` (fetching and publishing the golden references)
-- `python3 -B scripts/test-gui-agent.py` (including shared launch program wrappers, refusal of Cursor and old Grok in
-  staged history, startup dialog override, bounded automatic parking report and retained rejection frames), and one
-  end-to-end run of the GPUI app harness from `.agents/validation.md` (`scripts/gui-agent.py <run dir> start`, a
-  `snapshot` and a `screenshot`, then `stop`), which needs `mutter` and lavapipe
+- `python3 -B scripts/test-gui-agent.py` (including shared launch program wrappers, both Codex wire names, refusal of
+  Cursor and old Grok in staged history, startup dialog override, bounded automatic parking report and retained
+  rejection frames), and one end-to-end run of the GPUI app harness from `.agents/validation.md`
+  (`scripts/gui-agent.py <run dir> start`, a `snapshot` and a `screenshot`, then `stop`), which needs `mutter` and
+  lavapipe
 - `python3 -B scripts/test-gui-screenshot-batch.py` (the screenshot batch page)
 - `python3 -B scripts/test-docs-shots.py` (repeatable page and shot selection, draft output boundaries, frozen release
   shots and launcher recapture controls, crop geometry, and cleanup after a release shot's steps fail against a stand-in
@@ -328,19 +329,20 @@ The `acp_mid_turn_prompt` category uses two Antigravity (Farhelm) YOLO sessions 
 background command survives the second prompt and that cancelling the new turn stops it.
 
 Run `python3 -B scripts/run-harness-drift.py --category all` on Linux as part of this explicitly requested flow, before
-the sweep. That selects every drift category, including `model_selection`, `acp_base`, `browser_opener` and
-`credential_delivery`. The latter two run in private homes with no login or vendor turns (`browser_opener` checks Codex
-and Claude Code login URLs; `credential_delivery` checks custom-endpoint auth headers against a local HTTP server). The
-bare command runs only the terminal agents' `base` cases. Antigravity (Farhelm) checks the handshake, a real turn and
-Restart. Both Antigravity integrations share one `agy` update. The runner upgrades each CLI in the live cases to its
-vendor's latest release before running them (`docs/harness-drift-tests.md`, "Upgrading the agents first"). The `base`,
-`wrapper_prefix` and `declared_command` cases each spend two turns per tracked terminal agent to check Restart. Record
-PASSED, COULD NOT RUN and FAILED separately with the version each ran against and the recorder run IDs, and report any
-UPGRADE FAILED line. Grok cases require Grok Build 2.x. If the version probe can't confirm that, they report COULD NOT
-RUN without a recorder run ID. Leave the channel alone. Missing credentials leave coverage unknown for that agent; never
-sign in to get past them, and never write an agent's real hook files (the cases set hooks up in a private copy of its
-configuration). A FAILED case is handled like any other failure under the ground rules: fixed when the fix is
-straightforward, otherwise recorded in `TODO.md` with its evidence (it is drift in a vendor's CLI, not a flake), and
+the sweep. That selects every drift category, including `model_selection`, `acp_base`, `codex_direct`, `browser_opener`
+and `credential_delivery`. The latter two run in private homes with no login or vendor turns (`browser_opener` checks
+Codex and Claude Code login URLs; `credential_delivery` checks custom-endpoint auth headers against a local HTTP
+server). The bare command runs only the terminal agents' `base` cases. Antigravity (Farhelm) checks the handshake, a
+real turn and Restart. Codex (Farhelm) checks trust before thread creation, steering and recall across Restart in two
+turns. The direct and terminal integrations share one update per CLI (`agy` or `codex`). The runner upgrades each CLI to
+its vendor's latest release before running the cases (`docs/harness-drift-tests.md`, "Upgrading the agents first"). The
+`base`, `wrapper_prefix` and `declared_command` cases each spend two turns per tracked terminal agent to check Restart.
+Record PASSED, COULD NOT RUN and FAILED separately with the version each ran against and the recorder run IDs, and
+report any UPGRADE FAILED line. Grok cases require Grok Build 2.x. If the version probe can't confirm that, they report
+COULD NOT RUN without a recorder run ID. Leave the channel alone. Missing credentials leave coverage unknown for that
+agent; never sign in to get past them, and never write an agent's real hook files (the cases set hooks up in a private
+copy of its configuration). A FAILED case is handled like any other failure under the ground rules: fixed when the fix
+is straightforward, otherwise recorded in `TODO.md` with its evidence (it is drift in a vendor's CLI, not a flake), and
 either way it does not hold back the sweep or the release gate. Keep going through the rest of this flow and preserve
 the evidence for any failures.
 

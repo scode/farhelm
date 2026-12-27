@@ -24,13 +24,14 @@ python3 -B scripts/run-harness-drift.py --no-upgrade --category browser_opener
 python3 -B scripts/run-harness-drift.py --no-upgrade --category wrapper_prefix
 python3 -B scripts/run-harness-drift.py --no-upgrade --category declared_command
 python3 -B scripts/run-harness-drift.py --no-upgrade --category acp_base --category acp_mid_turn_prompt
+python3 -B scripts/run-harness-drift.py --no-upgrade --category codex_direct
 python3 -B scripts/run-harness-drift.py --upgrade-only
 ```
 
 With no selection the runner upgrades and checks every harness in the `base` category. Use `--category <name>` to select
 a category, repeat it to select several, or pass `--category all` to run every discovered category. Combine it with
 `--harness <name>` to narrow the selection. Each named harness must have a case in at least one selected category. Each
-selected binary upgrades once, even when both Antigravity integrations use it.
+selected binary upgrades once, even when you select both the terminal and direct integrations for Codex or Antigravity.
 
 The default `base` checks agents that run in a terminal. For Antigravity (Farhelm), select `--harness antigravity_acp`
 with either ACP category or `--category all`. Both cases run the installed `agy acp` through Farhelm's supervisor and
@@ -46,6 +47,12 @@ refusal before the first successful turn gives COULD NOT RUN. After a successful
   turn as overtaken before that reply arrives, so the test watches both directions of the protocol. In the first session
   it releases the command and checks that the agent reports the code the command printed. In the second it cancels the
   new turn and checks that the same command process exits before the test deletes the session.
+
+For Codex (Farhelm), use `--category codex_direct`. This runs the installed Codex app server with your existing sign-in
+and Guarded permissions in a temporary workspace. It checks that Codex sees the workspace as trusted before starting the
+thread. While a shell command waits for the test to release it, the test sends a random label into the running turn.
+Codex must reply with the label after release, then recall it after Restart into the same thread. This spends two turns.
+The runner's harness name is `codex_direct`, and it shares the `codex` upgrade with terminal Codex.
 
 Use `--harness grok` for Grok Build 2.x. This is the drift runner's name. Farhelm's launch choice is
 `--agent grok-build`. To check all Grok cases on the installed version, run
@@ -113,11 +120,11 @@ terminal. Without a systemd user manager to contain the private server, the case
 server's scope ends itself when the case reaches 1800 seconds, the runner's time limit for this case, counted from the
 case's start rather than the server's, so a run cut short by that limit leaves it running for seconds at most, and one
 cut short by Ctrl-C leaves it for no longer than the rest of that time. Each case has up to 1000 seconds, including
-startup, checks and cleanup, except where its steps need more: `acp_base` gets 1200 and `acp_mid_turn_prompt` 1800. The
-Codex base case gets 1800, Antigravity's `permission_modes` case 1500, and the `conversation_rotation`,
-`subagent_rejection`, `named_conversation`, `initial_prompt`, `prompt_delivery`, `screen_status` and
-`capture_timing_hooks` categories between 1080 and 3720 (`scripts/run-harness-drift.py` lists each case's limit and how
-it was counted).
+startup, checks and cleanup, except where its steps need more. Both `acp_base` and `codex_direct` get 1200 seconds, and
+`acp_mid_turn_prompt` gets 1800. The Codex base case gets 1800, Antigravity's `permission_modes` case 1500, and the
+`conversation_rotation`, `subagent_rejection`, `named_conversation`, `initial_prompt`, `prompt_delivery`,
+`screen_status` and `capture_timing_hooks` categories between 1080 and 3720 (`scripts/run-harness-drift.py` lists each
+case's limit and how it was counted).
 
 The `browser_opener` category checks what happens to a login link in a remote session. It runs `codex login` and
 `claude auth login` in private, empty homes. Neither case spends a model turn or completes the login. The test enables
@@ -371,10 +378,11 @@ drift case runs that same setup, because it is part of what users get, but never
 `farhelm` that wrote them, which in a drift run is the build under test, and every session of that agent on the machine
 runs them, inside your installed Farhelm or not.
 
-Codex's conversation hooks are not such files. They ride in the temporary per-session profile Farhelm writes for each
-launch ([the Codex page](../website/src/content/docs/docs/agents/codex.md#the-profile-farhelm-writes) describes it), so
-the cases that run your logged-in Codex, `workspace_trust` among them, get that profile in your real Codex configuration
-directory while their session runs. Delete removes it; a run cut short can leave a
+Codex (Farhelm) gets the conversation ID from the app server and needs no hook profile. Terminal Codex's conversation
+hooks ride in the temporary per-session profile Farhelm writes for each launch
+([the Codex page](../website/src/content/docs/docs/agents/codex.md#the-profile-farhelm-writes) describes it), so the
+cases that run your logged-in terminal Codex, `workspace_trust` among them, get that profile in your real Codex
+configuration directory while their session runs. Delete removes it; a run cut short can leave a
 `farhelm-<session>-<generation>.config.toml` behind, which is safe to delete. The `declared_command` case uses the login
 shell's Codex home and leaves `CODEX_HOME` alone. For a structured launch, before writing the profile Farhelm runs the
 installed `codex` once more as `codex app-server --listen stdio://` to ask where its configuration directory is, which

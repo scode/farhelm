@@ -360,15 +360,17 @@ drift_cases! {
     drift_pi => Pi,
 }
 
-/// Any new built-in trust setting needs a deliberate check and composer evidence.
+/// Every trust setting needs a live check. A direct agent has no terminal
+/// composer, so the Codex app-server case reads the effective configuration.
 #[farhelm_testtrace::test]
 fn workspace_trust_cases_cover_the_harnesses_that_offer_the_setting() {
     for &harness in LaunchHarness::BUILT_INS {
         assert_eq!(
-            HARNESSES.iter().filter(|&&case| case == harness).count(),
+            HARNESSES.iter().filter(|&&case| case == harness).count()
+                + usize::from(codex_direct::covers(harness)),
             usize::from(harness.offers_workspace_trust())
         );
-        if harness.offers_workspace_trust() {
+        if harness.offers_workspace_trust() && drifts_in_a_terminal(harness) {
             assert!(!composer_cues(harness).is_empty());
         }
     }

@@ -133,8 +133,8 @@ inside a sandbox or container in agent-cli-environments.
   or Unknown for a launch predating classification.
 - R-6FZ3Q: A command launch's Asserted YOLO or Asserted not YOLO is shown as the agent's unchecked claim, never as
   Farhelm's verdict.
-- R-HMFAM: Workspace trust has its own Trusted workspace or Not trusted chip, and trusted launch and Restart cards
-  explain the trust and its consequences.
+- R-HMFAM: Workspace trust has its own Trusted workspace or Not trusted chip. For Codex (Farhelm) without an override
+  the chip says Codex decides. Explain trust and the consequences of letting Codex decide on launch and Restart cards.
 - R-KFTC9: Permission flags stay a separate, fully wrapped fact; prompt cards use the permission chip.
 - R-2SP52: Template cards show the permission field when present (a reset resolved to the agent's default when the
   template names an agent), keep explicit mode names, mark a mode the named agent does not offer, and keep YOLO
@@ -618,9 +618,9 @@ that resumes over its protocol) without another YOLO check, because the user app
 
 Every approval for a launch naming a conversation, including one with an initial prompt or an agent-supplied wrapper
 prefix, shows the full, labelled, escaped conversation ID. A window unable to show that target cannot approve the launch
-(R-Q6W9B). The conversation ID gets its own label even when it also appears in the command. For Antigravity (Farhelm),
-the command is the same for a fresh start and a named start (R-JE2Q9). The ID tells you which conversation will receive
-the first message, if any (R-2Q33Z).
+(R-Q6W9B). The conversation ID gets its own label even when it also appears in the command. For Antigravity (Farhelm)
+and Codex (Farhelm), the command is the same for a fresh start and a named start (R-JE2Q9, R-93YG7). The ID tells you
+which conversation will receive the first message, if any (R-2Q33Z).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::a_command_launch_card_shows_both_commands_and_its_claim,
@@ -694,11 +694,13 @@ test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::a_command_launch_card_
 
 A trusted launch card names the agent's Settings switch and automatic trust in a session's own sandbox or container. A
 trusted Restart card says the choice was saved with the session's launch. Both say repository hooks, settings and
-commands can run without asking. Both Codex agents use the Codex switch. Its off position means Farhelm supplies no
-trust override. For Codex (Farhelm), Codex itself can save trust (R-ZED3J).
+commands can run without asking. Both Codex agents use the Codex switch. On hosts that follow Settings, off means
+Farhelm supplies no trust override. On a Codex (Farhelm) launch or Restart with no override, show **Codex decides** and
+explain that Codex can save trust before the first message and affect later sessions (R-ZED3J).
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::launch_and_restart_cards_explain_stored_workspace_trust
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::launch_and_restart_cards_explain_stored_workspace_trust,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::codex_direct_warns_before_starting_without_a_trust_override
 
 ### R-KFTC9: Permission flags and prompt cards
 

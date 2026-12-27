@@ -6767,8 +6767,21 @@ mod tests {
     /// launches) read as `env`.
     #[farhelm_testtrace::test]
     fn a_sessions_agent_is_its_agent_kind_or_custom() {
+        use farhelm_proto::AgentKind;
+
         let raw = session_row(session_info("s1", SessionStatus::Running), "this machine");
         assert_eq!(projected(&raw, 1, "s1").agent, "claude");
+        // Both Codex integrations run the same executable. Only the
+        // recorded kind tells a caller which --agent word to reuse.
+        for (kind, word) in [
+            (AgentKind::Codex, "codex"),
+            (AgentKind::CodexDirect, "codex-direct"),
+        ] {
+            let mut info = session_info("s1", SessionStatus::Running);
+            info.agent_kind = kind;
+            let row = session_row(info, "this machine");
+            assert_eq!(projected(&row, 1, "s1").agent, word);
+        }
 
         let mut leading_secret = session_info(
             "s2",
@@ -13729,6 +13742,255 @@ mod tests {
                 .unwrap()
                 .contains("--literal")
         );
+    }
+
+    /// A goal inspection starts a program, potentially through a wrapper.
+    /// An unprivileged request from another host must get no such execution
+    /// if nobody can answer or if the user declines. Once authorized, only
+    /// an inactive goal can go straight to dispatch.
+    #[farhelm_testtrace::test]
+    async fn cross_host_goal_inspection_waits_for_authority() {
+        use axum::http::StatusCode;
+        use farhelm_proto::launcher::{TemplateDestination, TemplateFields};
+        use farhelm_proto::{ControlMsg, LaunchHarness, LaunchPermission, ResumeGoal};
+
+        for restart in [false, true] {
+            for goal in [
+                ResumeGoal::Inactive,
+                ResumeGoal::Unknown,
+                ResumeGoal::Active([3; 32]),
+            ] {
+                // The saved wrapper is what Restart must show. For a named
+                // create only the newly resolved command is authorized.
+                let mut selection = crate::approvals::tests::goal_launch()
+                    .agent_selection()
+                    .unwrap()
+                    .clone();
+                selection.wrapper_prefix = Some(vec!["saved-wrapper".into()]);
+                let saved = crate::launches::recompose(selection).unwrap();
+                let target = SessionInfo {
+                    launch: saved.clone(),
+                    invocation: saved.display_command(),
+                    agent_kind: saved.agent_kind(),
+                    restart_offer: RestartOffer::Resume,
+                    cwd: "/work".into(),
+                    ..session_info("target", SessionStatus::Exited { exit_code: Some(0) })
+                };
+                let (client, peer) = tokio::io::duplex(64 * 1024);
+                let (observed, stop, responder) = matrix_peer_with_goal(peer, target.clone(), goal);
+                let (h, local, remote) =
+                    own_host_matrix_fleet(client, target, session("source", 3)).await;
+                let wrapped = !restart && goal == ResumeGoal::Unknown;
+                // Even a fleet grant cannot approve an agent-chosen wrapper
+                // on a destination that asks before YOLO.
+                h.store
+                    .set_commands_without_asking(local, wrapped)
+                    .await
+                    .unwrap();
+                h.store
+                    .set_yolo_without_asking(remote, false)
+                    .await
+                    .unwrap();
+                let row = host_row(&h, local).await.unwrap();
+                assert_eq!(row.commands_without_asking, wrapped);
+                assert!(!row.own_sessions_without_asking);
+                assert!(!host_row(&h, remote).await.unwrap().yolo_without_asking);
+                assert_eq!(
+                    cached_launch(&h.state, &SessionKey::new(remote, "target")).await,
+                    Some(saved.clone())
+                );
+                let request = if restart {
+                    AgentVerb::Restart {
+                        session_id: Some(full_id(&h, remote, "target")),
+                        stop_if_running: true,
+                    }
+                } else {
+                    AgentVerb::Create {
+                        conversation: Some("thread".into()),
+                        host: Some("user@builder".into()),
+                        templates: vec![],
+                        edits: TemplateFields {
+                            agent: Some(LaunchHarness::CodexDirect),
+                            permissions: Some(Some(LaunchPermission::Guarded)),
+                            wrapper_prefix: wrapped.then(|| Some(vec!["new-wrapper".into()])),
+                            prompt: Some("review".into()),
+                            destination: Some(TemplateDestination::Folder("/work".into())),
+                            ..Default::default()
+                        },
+                        intent_key: None,
+                        confirm_yolo: false,
+                        spawn: None,
+                    }
+                };
+                let origin = origin_of(&h, local);
+                let send = || {
+                    let handler = HelmAgentRequests::for_state(&h.state);
+                    let request = request.clone();
+                    tokio::spawn(async move { handler.handle(origin, "asker", request).await })
+                };
+                let no_gui = tokio::time::timeout(RESPONDER_JOIN_BUDGET, send())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    matches!(&no_gui, AgentOutcome::Err { kind: ErrorKind::Unavailable, message } if message == crate::approvals::NO_GUI_REFUSAL),
+                    "{no_gui:?}"
+                );
+                assert!(observed.lock().unwrap().is_empty());
+
+                let _gui = h.manager.ui_seat().hold();
+                let mut denied = send();
+                let first = await_card_or_outcome(&h, &mut denied).await;
+                assert_eq!(first.action.requires_direct_allow(), wrapped);
+                assert!(observed.lock().unwrap().is_empty());
+                assert_eq!(answer_card(&h, "deny").await, StatusCode::NO_CONTENT);
+                let refused = tokio::time::timeout(RESPONDER_JOIN_BUDGET, denied)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    matches!(&refused, AgentOutcome::Err { kind: ErrorKind::Unauthorized, message } if message.contains("declined")),
+                    "{refused:?}"
+                );
+                assert!(observed.lock().unwrap().is_empty());
+
+                let mut task = send();
+                let command = await_card_or_outcome(&h, &mut task).await;
+                assert_eq!(first.action, command.action);
+                let launch = match &command.action {
+                    ApprovalAction::Restart {
+                        launch: Some(launch),
+                        stop_if_running: true,
+                        ..
+                    } if restart => {
+                        assert_eq!(launch, &saved);
+                        launch
+                    }
+                    ApprovalAction::LaunchWithConversation {
+                        launch,
+                        conversation,
+                        agent_wrapper,
+                        prompt: Some(prompt),
+                        ..
+                    } if !restart => {
+                        assert_eq!(conversation, "thread");
+                        assert_eq!(prompt, "review");
+                        assert_eq!(*agent_wrapper, wrapped);
+                        assert_ne!(launch, &saved);
+                        launch
+                    }
+                    other => panic!("unexpected command card {other:?}"),
+                };
+                let answer = if wrapped { "allow" } else { "always_allow" };
+                assert_eq!(answer_card(&h, answer).await, StatusCode::NO_CONTENT);
+                if goal.requires_consent() {
+                    let card = await_card_or_outcome(&h, &mut task).await;
+                    assert_ne!(card.id, command.id);
+                    assert_eq!(card.expires_at_ms, command.expires_at_ms);
+                    assert!(!card.own_host_session_action);
+                    assert!(card.action.requires_direct_allow());
+                    assert!(host_row(&h, local).await.unwrap().commands_without_asking);
+                    match &card.action {
+                        ApprovalAction::RestartWithGoal {
+                            goal: shown,
+                            conversation,
+                            launch: Some(actual),
+                            stop_if_running: true,
+                            ..
+                        } if restart => {
+                            assert_eq!(
+                                (*shown, conversation.as_str(), actual),
+                                (goal, "thread", launch)
+                            );
+                        }
+                        ApprovalAction::LaunchWithGoal {
+                            goal: shown,
+                            conversation,
+                            launch: actual,
+                            agent_wrapper,
+                            prompt: Some(prompt),
+                            ..
+                        } if !restart => {
+                            assert_eq!(
+                                (*shown, conversation.as_str(), actual),
+                                (goal, "thread", launch)
+                            );
+                            assert_eq!(*agent_wrapper, wrapped);
+                            assert_eq!(prompt, "review");
+                        }
+                        other => panic!("unexpected goal card {other:?}"),
+                    }
+                    assert_eq!(observed.lock().unwrap().len(), 1);
+                    let answer = if goal == ResumeGoal::Unknown {
+                        "deny"
+                    } else {
+                        "allow"
+                    };
+                    assert_eq!(answer_card(&h, answer).await, StatusCode::NO_CONTENT);
+                }
+                let outcome = tokio::time::timeout(RESPONDER_JOIN_BUDGET, task)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                stop.send(())
+                    .expect("peer remained connected through the final answer");
+                join_responder(responder, &outcome).await;
+                let wire = observed.lock().unwrap();
+                let [
+                    ControlMsg::InspectResumeGoal {
+                        use_authorized_launch: true,
+                        with: Some(inspected),
+                        ..
+                    },
+                    tail @ ..,
+                ] = wire.as_slice()
+                else {
+                    panic!("expected the authorized inspection, got {wire:?}");
+                };
+                assert_eq!(inspected, launch);
+                if goal == ResumeGoal::Unknown {
+                    assert!(tail.is_empty());
+                    let effect = if restart {
+                        "not restarted"
+                    } else {
+                        "not started"
+                    };
+                    assert!(
+                        matches!(&outcome, AgentOutcome::Err { kind: ErrorKind::Unauthorized, message } if message.contains(effect) && message.contains("declined")),
+                        "{outcome:?}"
+                    );
+                    continue;
+                }
+                assert!(matches!(outcome, AgentOutcome::Ok { .. }), "{outcome:?}");
+                let consent = match tail {
+                    [
+                        ControlMsg::RestartSession {
+                            goal_consent: Some(consent),
+                            expected_launch: Some(actual),
+                            ..
+                        },
+                    ] if restart => {
+                        assert_eq!(actual, launch);
+                        consent
+                    }
+                    [
+                        ControlMsg::CreateSession {
+                            goal_consent: Some(consent),
+                            launch: Some(actual),
+                            ..
+                        },
+                    ] if !restart => {
+                        assert_eq!(actual, launch);
+                        consent
+                    }
+                    other => panic!("unexpected dispatch {other:?}"),
+                };
+                assert_eq!(consent.goal, goal);
+                assert_eq!(consent.thread_id, "thread");
+                assert_eq!(&consent.launch, launch);
+                assert_eq!(consent.expected_launch.as_ref(), restart.then_some(launch));
+            }
+        }
     }
 
     /// An agent's named spawn has to ask even on its own host with both

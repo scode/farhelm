@@ -465,8 +465,7 @@ impl SessionLaunch {
     pub fn integration_display_name(&self) -> Option<&'static str> {
         match self.compatibility() {
             LaunchCompatibility::OldGrok => Some(LaunchHarness::Grok.display_name()),
-            LaunchCompatibility::Unavailable
-            | LaunchCompatibility::Ordinary
+            LaunchCompatibility::Ordinary
             | LaunchCompatibility::Retired
             | LaunchCompatibility::UnifiedGrok => self.agent_kind().display_name(),
         }
@@ -478,7 +477,6 @@ impl SessionLaunch {
     #[warn(clippy::wildcard_enum_match_arm)]
     pub fn require_start_supported(&self) -> Result<(), String> {
         match self.compatibility() {
-            LaunchCompatibility::Unavailable => LaunchHarness::CodexDirect.require_offered(),
             LaunchCompatibility::OldGrok => LaunchHarness::Grok.require_offered(),
             LaunchCompatibility::Ordinary
             | LaunchCompatibility::Retired
@@ -493,9 +491,6 @@ impl SessionLaunch {
     #[warn(clippy::wildcard_enum_match_arm)]
     pub fn restart_compatibility_refusal(&self) -> Option<&'static str> {
         match self.compatibility() {
-            LaunchCompatibility::Unavailable => {
-                Some("Restart unavailable. Choose a different agent type.")
-            }
             LaunchCompatibility::OldGrok if !self.has_resume() => {
                 Some("Restart unavailable. This session has no stored resume command.")
             }
@@ -512,8 +507,7 @@ impl SessionLaunch {
     pub fn reports_before_records(&self) -> bool {
         match self.compatibility() {
             LaunchCompatibility::UnifiedGrok => true,
-            LaunchCompatibility::Unavailable
-            | LaunchCompatibility::Ordinary
+            LaunchCompatibility::Ordinary
             | LaunchCompatibility::Retired
             | LaunchCompatibility::OldGrok => false,
         }
@@ -1907,8 +1901,9 @@ mod tests {
 
     /// The terminal launch is part of existing create fingerprints. Its exact bytes must keep decoding
     /// as terminal Codex, even though the direct launch borrows its models and folder-trust switch.
+    /// The new selector must independently pass both launch and Restart admission.
     #[test]
-    fn codex_direct_has_a_separate_unoffered_identity() {
+    fn codex_direct_has_a_separate_launch_identity() {
         let terminal = r#"{"harness":"codex","model":null,"effort":null,"permissions":"guarded"}"#;
         let selection: LaunchSelection = serde_json::from_str(terminal).unwrap();
         assert_eq!(selection.harness.agent_kind(), AgentKind::Codex);
@@ -1917,8 +1912,8 @@ mod tests {
         assert_eq!(AgentKind::Codex.validate_codex_endpoint(true), Ok(()));
 
         let direct = LaunchHarness::CodexDirect;
-        assert!(direct.require_offered().is_err());
-        assert!(!LaunchHarness::BUILT_INS.contains(&direct));
+        assert_eq!(direct.require_offered(), Ok(()));
+        assert!(LaunchHarness::BUILT_INS.contains(&direct));
         assert!(direct.offers_workspace_trust());
         assert!(direct.guarded_flags().is_empty());
         assert_eq!(direct.agent_kind(), AgentKind::CodexDirect);
@@ -1934,8 +1929,8 @@ mod tests {
         );
         let launch = direct_codex_launch(direct_selection);
         assert_eq!(launch.validate_new(), Ok(()));
-        assert_eq!(launch.require_start_supported(), direct.require_offered());
-        assert!(launch.restart_compatibility_refusal().is_some());
+        assert_eq!(launch.require_start_supported(), Ok(()));
+        assert_eq!(launch.restart_compatibility_refusal(), None);
     }
 
     /// A reviewer cannot follow a switch to another agent. A forged selection must fail admission

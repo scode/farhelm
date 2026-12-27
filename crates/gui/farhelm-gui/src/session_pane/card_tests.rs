@@ -668,18 +668,27 @@ fn a_restart_mark_lasts_until_terminal_presence_changes(cx: &mut TestAppContext)
     assert_eq!(streams(&main), [FakePhase::Closed]);
 }
 
-/// The public launch choice is still unavailable. Drive the shared handler directly on an interrupted row.
-/// Keep Skip enabled so only the independent goal question can require an answer.
-fn interrupted_codex(cx: &mut TestAppContext) -> (MainWindow<'_>, SessionRow) {
-    let fixture = interrupted("a").agent_kind("codex-direct").launch(json!({
-        "kind": "agent",
-        "selection": {"harness": "codex-direct", "permissions": "guarded"},
-        "start": ["codex", "--no-daemon", "app-server", "--listen", "stdio://"],
-        "resume": null
-    }));
+/// Give either Restart surface the same captured conversation. Skip stays enabled so only the
+/// independent goal question can require an answer.
+fn resumable_codex(cx: &mut TestAppContext, fixture: Fixture) -> (MainWindow<'_>, SessionRow) {
+    let fixture = fixture
+        .restart_offer("resume")
+        .agent_kind("codex-direct")
+        .launch(json!({
+            "kind": "agent",
+            "selection": {"harness": "codex-direct", "permissions": "guarded"},
+            "start": ["codex", "--no-daemon", "app-server", "--listen", "stdio://"],
+            "resume": null
+        }));
     let row: SessionRow = serde_json::from_value(fixture.entry().value).unwrap();
     let mut main = open_main(cx, snapshot(&[(fixture, 0)], true));
     lifecycle(&mut main.helm);
+    (main, row)
+}
+
+/// The interrupted session has no run to stop. Its card takes over progress and refusals from the header.
+fn interrupted_codex(cx: &mut TestAppContext) -> (MainWindow<'_>, SessionRow) {
+    let (main, row) = resumable_codex(cx, interrupted("a"));
     assert_eq!(
         listed_status(main.cx, "a"),
         Some(SessionStatus::Interrupted)
@@ -687,17 +696,9 @@ fn interrupted_codex(cx: &mut TestAppContext) -> (MainWindow<'_>, SessionRow) {
     (main, row)
 }
 
-/// Require exactly the preview of the intended restart, with neither spending nor stop consent.
-fn preview_restart(main: &mut MainWindow, row: &SessionRow) -> u64 {
-    main.cx.update(|window, cx| {
-        crate::session_list::restart::resume(
-            "a",
-            row,
-            crate::session_list::restart::Origin::InterruptedCard,
-            window,
-            cx,
-        )
-    });
+/// Both Restart buttons must send the same inspection, with neither spending nor stop consent.
+fn preview_restart(main: &mut MainWindow, button: &'static str) -> u64 {
+    test_support::click(main.cx, button);
     test_support::settle(main.cx);
     let [(id, path, body)] = &lifecycle(&mut main.helm)[..] else {
         panic!("expected just an inspection")
@@ -731,12 +732,12 @@ fn inspected(row: &SessionRow, goal: farhelm_proto::ResumeGoal) -> Value {
 #[gpui::test]
 fn only_a_verified_inactive_goal_resumes_immediately(cx: &mut TestAppContext) {
     let (mut main, row) = interrupted_codex(cx);
-    let id = preview_restart(&mut main, &row);
+    let id = preview_restart(&mut main, "session-card-restart");
     main.helm.reply(id, 200, Some(json!({})));
     test_support::settle(main.cx);
     assert!(sent(&mut main.helm).is_empty());
     assert!(!drawn(main.cx, "prompt-confirm"));
-    let id = preview_restart(&mut main, &row);
+    let id = preview_restart(&mut main, "session-card-restart");
     let answer = inspected(&row, farhelm_proto::ResumeGoal::Inactive);
     main.helm.reply(id, 200, Some(answer.clone()));
     test_support::settle(main.cx);
@@ -744,6 +745,105 @@ fn only_a_verified_inactive_goal_resumes_immediately(cx: &mut TestAppContext) {
     expected.1["goal_consent"] = answer;
     assert_eq!(sent(&mut main.helm), [expected]);
     assert!(!drawn(main.cx, "prompt-confirm"));
+}
+
+/// The user waits once when no goal question intervenes. A short inspection must count toward the
+/// two-second threshold. A longer one must leave the same status on screen when Restart takes over,
+/// preserving the node a screen reader sees. Only the pane's copy has the status role.
+#[gpui::test]
+fn an_inactive_goal_keeps_plain_restart_progress(cx: &mut TestAppContext) {
+    use std::time::Duration;
+
+    for (button, status) in [
+        (
+            "session-header-restart",
+            "session-header-restart-progress-a",
+        ),
+        ("session-card-restart", "session-card-restart-progress-a"),
+    ] {
+        for (millis, elapsed) in [(1100, 2), (2100, 3)] {
+            let mut app = cx.new_app();
+            let (mut main, row) = if button == "session-card-restart" {
+                interrupted_codex(&mut app)
+            } else {
+                resumable_codex(&mut app, session("a").status(json!({"state": "idle"})))
+            };
+            main.cx.simulate_accessibility_activation();
+            test_support::redraw(main.cx);
+            let id = preview_restart(&mut main, button);
+            test_support::advance(main.cx, Duration::from_millis(millis));
+            let before = test_support::accessible_node(main.cx, status);
+            assert_eq!(before.is_some(), millis > 2000, "{button}, {millis} ms");
+
+            let answer = inspected(&row, farhelm_proto::ResumeGoal::Inactive);
+            main.helm.reply(id, 200, Some(answer.clone()));
+            test_support::settle(main.cx);
+            let [(restart_id, path, body)] = &lifecycle(&mut main.helm)[..] else {
+                panic!("expected one Restart after inspection")
+            };
+            let mut expected = restart("a");
+            expected.1["goal_consent"] = answer;
+            assert_eq!((path, body), (&expected.0, &expected.1));
+            assert_eq!(test_support::accessible_node(main.cx, status), before);
+
+            test_support::advance(main.cx, Duration::from_secs(1));
+            let nodes = frame(main.cx);
+            let line = |id: &str| {
+                nodes
+                    .iter()
+                    .find(|node| node.element_id.as_deref() == Some(id))
+            };
+            let progress = line(status).expect("the pane shows the wait");
+            assert_eq!(progress.role, Some(gpui::Role::Status));
+            assert_eq!(
+                test_support::spoken(progress),
+                Some("Restarting on buildbox…")
+            );
+            assert_eq!(
+                line("session-restart-progress-a")
+                    .expect("the row shows its copy")
+                    .role,
+                None
+            );
+            assert_eq!(
+                main.cx.update(|_, cx| outcome::waited_seconds(
+                    "a",
+                    crate::operations::Work::Restart,
+                    cx
+                )),
+                Some(elapsed),
+            );
+            assert!(painted(&nodes).contains(&format!("{elapsed} s")));
+            main.helm.reply(*restart_id, 409, Some(json!("refused")));
+            test_support::settle(main.cx);
+            assert_eq!(test_support::accessible_node(main.cx, status), None);
+            assert!(!drawn(main.cx, "session-restart-progress"));
+        }
+    }
+}
+
+/// Reading a warning is the user's time. Even if the inspection already showed a wait, the
+/// question must clear it and clicking Resume must get a fresh two seconds before showing it again.
+#[gpui::test]
+fn a_goal_answer_starts_a_fresh_restart_wait(cx: &mut TestAppContext) {
+    const LINE: &str = "session-card-restart-progress";
+    let (mut main, row) = interrupted_codex(cx);
+    let id = preview_restart(&mut main, "session-card-restart");
+    test_support::advance(main.cx, PROGRESS_SHOWS_AFTER);
+    assert!(drawn(main.cx, LINE));
+    let answer = inspected(&row, farhelm_proto::ResumeGoal::Unknown);
+    main.helm.reply(id, 200, Some(answer.clone()));
+    test_support::settle(main.cx);
+    assert_eq!(focused_id(main.cx).as_deref(), Some("prompt-cancel"));
+    assert!(!drawn(main.cx, LINE));
+    test_support::click(main.cx, "prompt-confirm");
+    let mut expected = restart("a");
+    expected.1["goal_consent"] = answer;
+    assert_eq!(sent(&mut main.helm), [expected]);
+    assert!(!drawn(main.cx, LINE));
+    test_support::advance(main.cx, PROGRESS_SHOWS_AFTER);
+    assert!(drawn(main.cx, LINE));
+    assert!(painted(&frame(main.cx)).iter().any(|text| text == "2 s"));
 }
 
 /// The recovery card never grants stop permission. Even with Skip enabled, resuming a goal needs an explicit
@@ -756,7 +856,7 @@ fn an_interrupted_goal_waits_for_consent_and_never_gets_stop_permission(cx: &mut
         (ResumeGoal::Active([3; 32]), "prompt-cancel"),
         (ResumeGoal::Unknown, "prompt-confirm"),
     ] {
-        let id = preview_restart(&mut main, &row);
+        let id = preview_restart(&mut main, "session-card-restart");
         let answer = inspected(&row, goal);
         main.helm.reply(id, 200, Some(answer.clone()));
         test_support::settle(main.cx);
@@ -768,6 +868,44 @@ fn an_interrupted_goal_waits_for_consent_and_never_gets_stop_permission(cx: &mut
         expected.1["goal_consent"] = answer;
         let expected = (action == "prompt-confirm").then_some(expected);
         assert_eq!(sent(&mut main.helm), expected.as_slice());
+    }
+}
+
+/// The two Restart buttons share the goal warning, but only the header takes Escape home (R-M8STH).
+/// A Mac click on the card's Restart leaves its button unfocused, so the card itself takes focus
+/// (R-ED8A6). That would make the two outcomes indistinguishable. Have a screen reader focus the
+/// filter during inspection instead. This takes no key or click that would suppress the prompt
+/// (R-8E0C9), and puts focus away from home just before the question opens (R-DK175).
+#[gpui::test]
+fn escape_from_the_goal_warning_goes_home_only_for_the_header(cx: &mut TestAppContext) {
+    let (mut main, row) = interrupted_codex(cx);
+    const FILTER: &str = "session-status-All";
+    for _ in 0..40 {
+        if focused_id(main.cx).as_deref() == Some(FILTER) {
+            break;
+        }
+        test_support::keys(main.cx, "tab");
+    }
+    assert_eq!(focused_id(main.cx).as_deref(), Some(FILTER));
+    let filter = test_support::focused_handle(main.cx);
+    for (button, destination) in [
+        ("session-card-restart", FILTER),
+        ("session-header-restart", CARD),
+    ] {
+        let id = preview_restart(&mut main, button);
+        test_support::request_focus(main.cx, &filter);
+        assert_eq!(focused_id(main.cx).as_deref(), Some(FILTER), "{button}");
+        let answer = inspected(&row, farhelm_proto::ResumeGoal::Active([3; 32]));
+        main.helm.reply(id, 200, Some(answer));
+        test_support::settle(main.cx);
+        assert_eq!(focused_id(main.cx).as_deref(), Some("prompt-cancel"));
+        test_support::keys(main.cx, "escape");
+        assert_eq!(
+            focused_id(main.cx).as_deref(),
+            Some(destination),
+            "{button}"
+        );
+        assert!(sent(&mut main.helm).is_empty());
     }
 }
 

@@ -2393,7 +2393,7 @@ fn many_efforts_are_a_select(cx: &mut TestAppContext) {
 
 /// Enter on a harness chip chooses it and then presses Launch (R-YPHS5: "Enter on one applies that choice and then
 /// launches"). Specified, with no host chosen so the press is refused and says why: Tab from the focused Codex chip
-/// reaches Claude, and Enter there chooses Claude and shows the refusal.
+/// reaches Codex (Farhelm), and Enter there chooses the experimental agent and shows the refusal.
 #[gpui::test]
 fn enter_on_a_harness_chip_chooses_it_and_presses_launch(cx: &mut TestAppContext) {
     let (_helm, cx) = launcher_on(cx, LaunchDraft::new(None, "~".into(), None));
@@ -2404,10 +2404,15 @@ fn enter_on_a_harness_chip_chooses_it_and_presses_launch(cx: &mut TestAppContext
         "the premise: the click focused the chip"
     );
     keys(cx, "tab");
-    assert_eq!(focused_id(cx).as_deref(), Some("launcher-harness-Claude"));
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("launcher-harness-Codex (Farhelm)")
+    );
     assert_eq!(shown_refusal(cx), None, "nothing said before the press");
     keys(cx, "enter");
-    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Claude));
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::CodexDirect));
+    assert!(has_node(cx, "launcher-experimental-note"));
+    assert!(!has_node(cx, "launcher-permissions-Custom"));
     assert!(
         shown_refusal(cx).is_some(),
         "the press said why nothing launched"
@@ -3682,6 +3687,17 @@ fn leaving_the_model_field_closes_its_list(cx: &mut TestAppContext) {
 /// Click the control itself after scrolling it clear of the pinned footer. Field rows also cover their labels and
 /// notes, so their center is no longer a reliable target for focusing the input.
 pub(crate) fn click_in_body(cx: &mut VisualTestContext, selector: &'static str) {
+    let target = target_in_body(cx, selector);
+    cx.simulate_click(target, gpui::Modifiers::none());
+    test_support::check(cx);
+}
+
+/// Scroll first so a test that splits a click across frames can use the same point for both events.
+/// Recomputing the point on release would hide a control moving out from under the pointer.
+pub(super) fn target_in_body(
+    cx: &mut VisualTestContext,
+    selector: &'static str,
+) -> gpui::Point<gpui::Pixels> {
     let bounds = |cx: &mut VisualTestContext| {
         test_support::frame(cx)
             .into_iter()
@@ -3699,8 +3715,7 @@ pub(crate) fn click_in_body(cx: &mut VisualTestContext, selector: &'static str) 
         body.contains(&target),
         "the premise: {selector} is visible in the launcher body"
     );
-    cx.simulate_click(target, gpui::Modifiers::none());
-    test_support::check(cx);
+    target
 }
 
 /// The contract every field shown escaped keeps (`view::stored`): the field in row `field` shows `shown`; a click and

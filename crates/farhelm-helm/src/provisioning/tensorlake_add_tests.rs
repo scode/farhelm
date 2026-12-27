@@ -792,6 +792,62 @@ async fn recipe_session_consent_refuses_stale_size_before_allocating() {
     assert!(f.backend_events().is_empty(), "no setup ran");
 }
 
+/// The recipe is the only place to check the endpoint before there's a host.
+/// Even a confirmed launch must fail without registration or a billed sandbox.
+#[farhelm_testtrace::test]
+async fn codex_direct_refuses_a_recipe_endpoint_before_registration() {
+    let mut f = fixture(false).await;
+    f.bind_session_launch().await;
+    let store = &f.harness.store;
+    let mut edit = crate::environment::recipes::tests_support::save();
+    edit.base = store
+        .tensorlake_recipe_row("test-recipe")
+        .await
+        .unwrap()
+        .unwrap()
+        .0
+        .base;
+    edit.codex = Some(farhelm_proto::tensorlake::recipes::EndpointSave {
+        base_url: "https://codex.example/v1".into(),
+        token_credential: None,
+    });
+    store
+        .update_tensorlake_recipe("test-recipe".into(), edit)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        store
+            .tensorlake_recipe_row("test-recipe")
+            .await
+            .unwrap()
+            .unwrap()
+            .0
+            .codex
+            .is_some()
+    );
+    let size = f.recipe_size().await;
+    let before = store.list_hosts().await.unwrap().len();
+    let response = f.session_launch_request(serde_json::json!({
+        "recipe": "test-recipe", "place": farhelm_proto::Place::TensorlakeAccount,
+        "confirmed": true, "confirmed_size": size, "confirmed_scope": Fixture::session_scope(size),
+        "request": {"cwd": "~", "launch": {"harness": "codex-direct", "permissions": "guarded"}},
+    })).await;
+    let status = response.status();
+    let reason = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST, "{reason:?}");
+    assert!(
+        String::from_utf8_lossy(&reason).contains("Codex API endpoint"),
+        "{reason:?}"
+    );
+    assert_eq!(store.list_hosts().await.unwrap().len(), before);
+    assert!(f.service.runs().await.runs.is_empty());
+    assert!(!f.root.path().join("api/events.jsonl").exists());
+    assert!(f.backend_events().is_empty());
+}
+
 /// A current answer cannot make a retained snapshot fit after a disk
 /// shrink. Refuse both the answer and a permitted skip before registration
 /// so the user gets the remedy immediately, without a failed setup run.

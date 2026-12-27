@@ -516,8 +516,8 @@ test:crates/farhelm-helm/src/launches.rs::an_older_astra_keeps_its_efforts_and_c
 An explicit harness uses its own row when it has one. A foreign latest model (another harness's latest) reserves its
 spelling, while a foreign older entry allows the same explicit custom spelling the harness accepted before that model
 was recognized. The GUI and the helm compiler apply the same rule to typed models and launches. An agent type that
-borrows another's rows (Antigravity (Farhelm) reads Antigravity (TUI)'s) is folded as the lender: those rows are its own
-models, not foreign ones, and they never reserve a spelling against the lender.
+borrows another's rows treats those models as its own without reserving them against the lender. Codex (Farhelm) borrows
+terminal Codex's rows and Antigravity (Farhelm) borrows Antigravity (TUI)'s. A model alone still selects the lender.
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::an_older_astra_keeps_its_efforts_and_custom_claude_spelling,
 test:crates/farhelm-helm/src/launches.rs::shared_models_keep_owner_and_goose_modes_do_not_cross_harnesses,

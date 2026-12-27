@@ -2084,6 +2084,7 @@ mod acp_mid_turn_prompt;
 mod base;
 mod browser_opener;
 mod capture_timing_hooks;
+mod codex_direct;
 mod conversation_rotation;
 mod credential_delivery;
 mod declared_command;

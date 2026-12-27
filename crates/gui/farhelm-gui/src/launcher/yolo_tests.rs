@@ -698,7 +698,7 @@ fn a_permanent_answer_with_save_as_template_open_shows_the_launch_refusal(
     assert!(helm.commands().iter().all(|sent| {
         sent.path != "/api/hosts/1/yolo-without-asking" && sent.path != "/api/sessions"
     }));
-    test_support::click(cx, "save-template-cancel");
+    click_in_body(cx, "save-template-cancel");
     assert!(
         !read(cx, |launcher, _, _| launcher.save_panel_open()),
         "the premise: Cancel closed Save as template"

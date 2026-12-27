@@ -1,6 +1,6 @@
-//! Each agent's Settings page holds its opt-in for answering workspace-trust questions on installed and persistent
-//! hosts. Disposable session hosts grant supported trust during launch composition. Agents with a discovery hint
-//! have a separate switch that restores or dismisses it.
+//! Trust switches govern installed and persistent hosts. Codex (Farhelm) links to terminal Codex's switch so
+//! the two pages never hold separate drafts for the same choice. Disposable session hosts grant supported trust
+//! during launch composition. Agents with a discovery hint have a separate switch that restores or dismisses it.
 //!
 //! `CONTRACT/launch-agent-options.md` (workspace trust and its hints). Ported from the old app's `ClaudeTrustSettings`
 //! (`claude_trust.rs`) and `WorkspaceTrustSettings` (`workspace_trust.rs`) at reference commit `24bc0580`, with their
@@ -147,7 +147,8 @@ impl TrustAgent {
     pub(super) const fn page_description(self) -> &'static str {
         match self {
             Self::Pi => "Approving project settings and extensions",
-            Self::Claude | Self::Codex | Self::Muse | Self::Antigravity => {
+            Self::Codex => "Folder trust for terminal Codex and Codex (Farhelm)",
+            Self::Claude | Self::Muse | Self::Antigravity => {
                 "Answering the agent's folder-trust questions"
             }
         }
@@ -203,7 +204,7 @@ impl TrustAgent {
     pub(super) fn label(self) -> &'static str {
         match self {
             TrustAgent::Claude => "Answer Claude's \"trust this folder?\"",
-            TrustAgent::Codex => "Answer Codex's folder-trust question",
+            TrustAgent::Codex => "Trust folders automatically in Codex",
             TrustAgent::Muse => "Answer Muse's workspace-trust question",
             TrustAgent::Pi => "Approve Pi project resources",
             TrustAgent::Antigravity => "Skip Antigravity's workspace trust question",
@@ -252,8 +253,8 @@ impl TrustAgent {
                  because trusting them would trust everything inside them, so Claude may still ask there."
             }
             TrustAgent::Codex => {
-                "Farhelm passes Codex the trust answer in a temporary per-session profile in its configuration \
-                 folder. Your own config.toml stays as it is."
+                "When this is on, Farhelm tells terminal Codex to trust the folder through a temporary profile \
+                 and Codex (Farhelm) through a launch option. Farhelm leaves your config.toml alone."
             }
             TrustAgent::Muse => {
                 "Farhelm passes Muse a per-launch trust option. Muse keeps its saved configuration."
@@ -280,9 +281,8 @@ impl TrustAgent {
         paragraphs
     }
 
-    /// A last help paragraph for an agent whose option has a consequence the mechanism sentence does not cover:
-    /// Antigravity's option replaces its saved trust list for the launch. The helm checks Custom flags on a
-    /// best-effort basis so it can leave a user's own settings in effect.
+    /// A trust choice can have effects even when Farhelm makes no persistent edit. Codex can save trust
+    /// itself and Antigravity's launch option replaces its saved list for that session.
     fn caveat(self) -> Option<&'static str> {
         match self {
             TrustAgent::Antigravity => Some(
@@ -290,13 +290,14 @@ impl TrustAgent {
                  trusted folders for that session. If you pass your own --settings flag in Custom permission flags, \
                  Farhelm tries to detect it and leaves yours alone.",
             ),
-            TrustAgent::Claude | TrustAgent::Codex | TrustAgent::Muse | TrustAgent::Pi => None,
+            TrustAgent::Codex => Some(crate::harness::CODEX_TRUST_WARNING),
+            TrustAgent::Claude | TrustAgent::Muse | TrustAgent::Pi => None,
         }
     }
 
     /// Whether the block carries the caution box under its help: only Claude's, whose trust is an edit of Claude's own
     /// settings file, with the risks that brings (R-RBSN0: "The caution explains ..."). The others pass a per-launch
-    /// answer (a command-line option, or Codex's per-session profile), whose risk their help states in one sentence.
+    /// answer (a command-line option or a temporary profile) and state the risks under the switch.
     pub(super) fn has_caution(self) -> bool {
         match self {
             TrustAgent::Claude => true,

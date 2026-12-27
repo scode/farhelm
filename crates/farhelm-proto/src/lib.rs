@@ -2281,9 +2281,9 @@ impl AgentKind {
     pub(crate) const fn legacy_compatibility(self) -> launch::LaunchCompatibility {
         match self {
             Self::Grok => launch::LaunchCompatibility::OldGrok,
-            Self::CodexDirect => launch::LaunchCompatibility::Unavailable,
             Self::Claude
             | Self::Codex
+            | Self::CodexDirect
             | Self::Goose
             | Self::Pi
             | Self::Omp

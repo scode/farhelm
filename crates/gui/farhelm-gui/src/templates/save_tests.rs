@@ -945,11 +945,11 @@ fn save_as_template_uses_a_catalog_received_while_open(cx: &mut TestAppContext) 
         helm.reply(sent.id, 200, body);
     }
     settle(cx);
-    click(cx, "save-template-save");
+    crate::launcher::view_tests::click_in_body(cx, "save-template-save");
     assert!(painted(cx).contains("Switch to Claude"), "{}", painted(cx));
     assert!(helm.commands().is_empty());
     click(cx, "save-template-field-agent");
-    click(cx, "save-template-save");
+    crate::launcher::view_tests::click_in_body(cx, "save-template-save");
     let (_, method, path, body) = one(&mut helm);
     assert_eq!(method, Method::Put);
     assert_eq!(path, "/api/templates/partial");
@@ -973,7 +973,7 @@ fn save_as_template_checks_the_selected_model_and_folder(cx: &mut TestAppContext
     assert!(painted(cx).contains("Switch to Claude"), "{}", painted(cx));
     assert!(helm.commands().is_empty());
     click(cx, "save-template-field-agent");
-    click(cx, "save-template-save");
+    crate::launcher::view_tests::click_in_body(cx, "save-template-save");
     assert!(
         painted(cx).contains("start the folder path with / or ~/"),
         "{}",
@@ -981,7 +981,7 @@ fn save_as_template_checks_the_selected_model_and_folder(cx: &mut TestAppContext
     );
     assert!(helm.commands().is_empty());
     click(cx, "save-template-field-destination");
-    click(cx, "save-template-save");
+    crate::launcher::view_tests::click_in_body(cx, "save-template-save");
     let (_, method, path, body) = one(&mut helm);
     assert_eq!(method, Method::Put);
     assert_eq!(path, "/api/templates/partial");
@@ -999,7 +999,7 @@ fn save_as_template_refuses_model_whitespace_even_without_an_agent(cx: &mut Test
     assert!(panel_name_focused(cx));
     cx.simulate_input("partial");
     click(cx, "save-template-field-agent");
-    click(cx, "save-template-save");
+    crate::launcher::view_tests::click_in_body(cx, "save-template-save");
     assert!(
         painted(cx).contains("enter a model ID without spaces"),
         "{}",
@@ -1007,7 +1007,7 @@ fn save_as_template_refuses_model_whitespace_even_without_an_agent(cx: &mut Test
     );
     assert!(helm.commands().is_empty());
     click(cx, "save-template-field-model");
-    click(cx, "save-template-save");
+    crate::launcher::view_tests::click_in_body(cx, "save-template-save");
     let (_, method, path, body) = one(&mut helm);
     assert_eq!(method, Method::Put);
     assert_eq!(path, "/api/templates/partial");
@@ -1138,7 +1138,7 @@ fn a_moved_folder_saves_only_apart_from_its_host(cx: &mut TestAppContext) {
         test_support::show_next_frame(cx);
         assert!(!drawn(cx, "save-template-folder-warning"));
         assert!(!drawn(cx, "save-template-error"));
-        click(cx, "save-template-save");
+        crate::launcher::view_tests::click_in_body(cx, "save-template-save");
         let (_, method, path, body) = one(&mut helm);
         assert_eq!(
             (method, path.as_str()),
