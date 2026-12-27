@@ -267,23 +267,40 @@ pub(crate) fn build_placement_controls(
     controls.recipe = Some(recipe.compact());
 
     if let Some(chosen) = target.place().container_host() {
-        let help = HoverHelp::tooltip("The host where Podman will create and run this container.");
-        let options = container_hosts.into_iter().map(|(host, reason)| {
+        let words = "The host where Podman will create and run this container.";
+        let help = HoverHelp::tooltip(words);
+        let mut chosen_help = help.clone();
+        let mut options = Vec::with_capacity(container_hosts.len());
+        for (host, reason) in container_hosts {
             let mut label = HostSentence::new(format!("{prefix}-container-host-option"))
                 .host(&display_name(host));
             if let (PlacementMode::Authoring, Some(reason)) = (&mode, &reason) {
                 label = label.text(" · ").line(reason);
             }
-            let option = SelectOption::sentence(host.id.to_string(), label, help.clone());
-            match (&mode, reason) {
+            // The menu can truncate a probe's explanation. Keep the full reason in paragraph help (R-VVCRW).
+            let option_help = match &reason {
+                Some(reason) => HoverHelp::paragraphs([
+                    HostSentence::new(format!("{prefix}-host-reason-{}", host.id))
+                        .host(&display_name(host))
+                        .text(" · ")
+                        .line(reason),
+                    HostSentence::new(format!("{prefix}-host-help-{}", host.id)).text(words),
+                ]),
+                None => help.clone(),
+            };
+            if authoring && host.id == chosen {
+                chosen_help = option_help.clone();
+            }
+            let option = SelectOption::sentence(host.id.to_string(), label, option_help);
+            options.push(match (&mode, reason) {
                 (PlacementMode::Launch { .. }, Some(reason)) => option.unavailable(reason),
                 _ => option,
-            }
-        });
+            });
+        }
         let mut host = Select::new(
             format!("{prefix}-container-host"),
             "Container host",
-            help.clone(),
+            chosen_help,
             Role::ComboBox,
         )
         .options(options)

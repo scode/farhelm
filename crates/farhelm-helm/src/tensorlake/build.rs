@@ -2553,7 +2553,10 @@ impl RecipeBuilds {
             return Err(prepare_failed(
                 step,
                 format!(
-                    "Snapshot preparation needs {} GB of disk, above the {} GB limit. Increase the recipe's disk size or rebuild its snapshot.",
+                    "The snapshot needs {0} GB of disk, above the {1} GB limit for this preparation. \
+                     For a new sandbox, make sure the recipe's disk is at least {0} GB. \
+                     An existing host's disk can't grow, so if the snapshot is too large for it, \
+                     rebuild the snapshot to fit",
                     source.disk_gb, ctx.size.disk_gb
                 ),
             ));

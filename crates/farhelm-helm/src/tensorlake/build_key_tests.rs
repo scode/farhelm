@@ -573,7 +573,10 @@ async fn deleting_a_recipe_offers_everything_unconfirmed_at_once() {
             Some(OTHER),
             "The saved Tensorlake API key can't see this recipe's sandboxes and snapshots",
         ),
-        (Some(REVOKED), "Tensorlake rejected the API key (HTTP 403)"),
+        (
+            Some(REVOKED),
+            "Tensorlake rejected the API key saved in Settings → Tensorlake (HTTP 403)",
+        ),
         (None, "No Tensorlake API key is saved"),
     ] {
         let helm = Helm::new().await;

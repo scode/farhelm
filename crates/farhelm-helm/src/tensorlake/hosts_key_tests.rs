@@ -203,7 +203,7 @@ async fn a_deletion_no_saved_key_can_confirm_keeps_the_host() {
         ),
         (
             Some(REVOKED),
-            "Tensorlake rejected the API key (HTTP 403)".into(),
+            "Tensorlake rejected the API key saved in Settings → Tensorlake (HTTP 403)".into(),
         ),
         (None, "No Tensorlake API key is saved".into()),
     ] {
@@ -257,7 +257,7 @@ fn a_quoted_reason_joins_the_next_sentence_with_one_period() {
             what: format!("Tensorlake terminated this sandbox: {reason}"),
             next: "Delete this host and add a new one",
         };
-        let quoted = "Tensorlake rejected the API key (HTTP 401): Key revoked.";
+        let quoted = "Tensorlake rejected the API key saved in Settings → Tensorlake (HTTP 401): Key revoked.";
         for (message, expected) in [
             (
                 terminated().to_string(),
@@ -750,7 +750,8 @@ async fn a_late_unconfirmed_sandbox_deletion_points_back_to_hosts() {
     };
     assert_eq!(*provider, farhelm_proto::ProviderKind::Tensorlake);
     assert!(
-        detail.contains("Tensorlake rejected the API key (HTTP 403)"),
+        detail
+            .contains("Tensorlake rejected the API key saved in Settings → Tensorlake (HTTP 403)"),
         "{detail}"
     );
     assert!(detail.ends_with(ELSEWHERE), "{detail}");

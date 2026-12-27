@@ -42,7 +42,7 @@ else
     printf '%s\n' farhelm-identity-tools-missing
 fi
 "#;
-const IDENTITY_TOOLS_MISSING: &str = "This container host needs sha256sum and tr to verify its machine and account. Make these commands available on the host, then press Refresh.";
+const IDENTITY_TOOLS_MISSING: &str = "This container host needs sha256sum and tr to verify its machine and account. Make these commands available on the host, then press Refresh in Settings → Containers.";
 /// The command sees a single shell and a single SSH login. It runs only
 /// after the place proves itself, in two steps with digests in separate
 /// domains (`place_digest`), both keyed by a per-invocation nonce so a
@@ -114,7 +114,7 @@ fn container_host_unanswered(
         format!("Farhelm could not reach this container host ({status}): {detail}")
     }
 }
-const IDENTITY_UNREADABLE: &str = "Farhelm could not verify this container host's machine and account. Check its SSH destination and press Refresh.";
+const IDENTITY_UNREADABLE: &str = "Farhelm could not verify this container host's machine and account. Check its SSH destination and press Refresh in Settings → Containers.";
 const PROXY_VARIABLES: [&str; 10] = [
     "http_proxy",
     "https_proxy",
@@ -2146,7 +2146,7 @@ impl PodmanPlaces {
                     Ok(Some(PlaceClaim::Changed)) => (Some(CHANGED_PLACE.into()), None),
                     Ok(None) => return,
                     Err(_) => (
-                        Some("Farhelm could not record this container host's machine and account. Press Refresh to try again.".into()),
+                        Some("Farhelm could not record this container host's machine and account. Press Refresh in Settings → Containers to try again.".into()),
                         None,
                     ),
                 },
@@ -2212,8 +2212,9 @@ fn lingering_mismatch(host: HostId) -> anyhow::Error {
     ).into()
 }
 
-const CHANGED_PLACE: &str = "This container host now reaches a different machine or account. Its SSH destination may have changed outside Farhelm. Restore it and press Refresh before starting containers.";
-const CLAIM_NEEDS_REFRESH: &str = "This container host needs a fresh Podman check. Press Refresh.";
+const CHANGED_PLACE: &str = "This container host now reaches a different machine or account. Its SSH destination may have changed outside Farhelm. Restore it and press Refresh in Settings → Containers before starting containers.";
+const CLAIM_NEEDS_REFRESH: &str =
+    "This container host needs a fresh Podman check. Press Refresh in Settings → Containers.";
 
 fn ordinary_identity_refusal(state: &HostState) -> Option<&'static str> {
     match state {
@@ -2234,7 +2235,7 @@ fn ordinary_identity_refusal(state: &HostState) -> Option<&'static str> {
 /// one Podman store, including the common case of a copied machine.
 fn twin_refusal(name: &str) -> String {
     format!(
-        "This host reaches the same machine and account as {name}, so new containers go through {name}. If these are different machines, a copied machine may still have the original machine ID. Give the copy a new machine ID and press Refresh. Otherwise, remove one entry or change its destination."
+        "This host reaches the same machine and account as {name}, so new containers go through {name}. If these are different machines, a copied machine may still have the original machine ID. Give the copy a new machine ID and press Refresh in Settings → Containers. Otherwise, remove one entry or change its destination."
     )
 }
 

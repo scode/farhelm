@@ -148,10 +148,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   to the 13 reports named in the plan and their small presentation fixes. Effort: `efforts/user-experience-tweaks.md`.
   Plan: `plans/queue/agent-command-guidance.md`.
 
-- **Containers and sandboxes.** Explain container and sandbox setup, deletion and Resume. Limit work to the 9 reports
-  named in the plan and their small presentation fixes. Effort: `efforts/user-experience-tweaks.md`. Plan:
-  `plans/queue/container-sandbox-guidance.md`.
-
 - **Conversations, credentials and files.** Clarify chat status, credential settings and file errors. Limit work to the
   10 reports named in the plan and their small presentation fixes. Effort: `efforts/user-experience-tweaks.md`. Plan:
   `plans/queue/chat-and-file-guidance.md`.

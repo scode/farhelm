@@ -994,7 +994,7 @@ pub(super) const STOP_WARNINGS: &str = "This action can stop background jobs eve
 ///
 /// Specified: on a sandbox Clone is described by its line, which says that the clone gets a new environment, and then
 /// its help; on the local host by the help alone. On a stopped container Resume says "Start this container again"
-/// before the text about starting, which alone would sound as if it were under way. While the container is being
+/// once, before explaining what happens to its sessions. While the container is being
 /// deleted, Stop and suspend gives the reason once, in full. When available, both kinds of Stop read out
 /// the background-job and shared tmux server warnings that the visible line omits.
 #[gpui::test]
@@ -1031,7 +1031,7 @@ fn a_screen_reader_hears_what_only_a_commands_line_says(cx: &mut TestAppContext)
     );
     let resume = spoken("session-menu-a", "Resume", cx);
     assert!(
-        resume.starts_with("Start this container again. Starting the container again. "),
+        resume.starts_with("Start this container again. Previously running sessions "),
         "{resume}"
     );
     push_host(

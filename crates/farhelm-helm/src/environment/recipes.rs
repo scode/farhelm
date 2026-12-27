@@ -805,7 +805,7 @@ impl HelmStore {
                     if let Some(claim) = claim {
                         anyhow::ensure!(
                             crate::store::has_podman_place_claim(&tx, &place, &claim)?,
-                            "This container host lost its place claim before the build started. Press Refresh and try again."
+                            "This container host needs a fresh Podman check before the build can start. Press Refresh in Settings → Containers and try again."
                         );
                     }
                 }
