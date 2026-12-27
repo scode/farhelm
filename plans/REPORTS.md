@@ -130,3 +130,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`shell-tab-numbers-guard-and-wording`](reports/shell-tab-numbers-guard-and-wording.report.md) landed 2026-12-27 in #6952, #6957, #6962: Stable shell tab numbers, post-exit close prompt, and tab-close/recovery-card/tooltip wording.
 - [`confirm-retry-replace`](reports/confirm-retry-replace.report.md) landed 2026-12-27 in #6964: Ask again when retrying would replace a session.
 - [`failed-first-message`](reports/failed-first-message.report.md) landed 2026-12-27 in #6968: Recover the first message after a failed start.
+- [`confirm-interrupted`](reports/confirm-interrupted.report.md) landed 2026-12-27 in #6969: Ask before deleting interrupted sessions.

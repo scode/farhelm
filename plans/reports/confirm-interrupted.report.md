@@ -44,3 +44,39 @@ question. Skipped live agents and the wider suite because only the desktop confi
 Opus High caught the old test expectation and the offscreen risk. The fixes also put the whole-environment warning first
 and cover interrupted sessions sharing a sandbox. I applied both wording edits from Gemini 4 Neon High to make the
 resume warnings more direct. Spec review deferred to landing (#6855).
+
+### Landing
+
+The full landing review found that the extra warning could leave too little room to read the session name in a small
+window. I shortened it for sandbox and container sessions and checked both kinds of deletion with a 20,000-character
+title at the minimum window size. The warning about deleting the whole environment still comes first. I also aligned the
+rule summaries with the approved requirement to name interrupted sessions and explain the loss of Resume. Both
+independent reviewers cleared the changes on a second pass. I then applied the wording review’s suggestion to name
+Farhelm in the short warning and verified that wording locally.
+
+The first-message recovery work in this round (#6968) offers Copy separately on the same pane. The retry change already
+on main asks about replacements independently of Delete. The review instructions, council records, sign-in and file
+transfer clarifications, template and switcher notes and queue changes had no effect on either action. I kept both sets
+of changes to the shared records.
+
+I ran the following on the aarch64 Linux test worker through the recorder with four slots and no retries. The combined
+selection covers both plans and the interactions between the launcher, list, drafts and session pane.
+
+- `cargo nextest run --locked -p farhelm-gui --lib` with
+  `-E 'test(/^(session_list|session_pane|launcher|drafts)::|first_message/)'` passed 2,421 tests at `1166a66f`
+  (`cef696da-3779-4b51-9599-b11c69a0e5a9`), 2,423 at `948c49dc` (`7f68bd14-7cec-4372-bbef-53aa7ea96618`), 2,424 at
+  `0bffbfeb` (`3abeeb57-5297-4a5c-b404-0ab1c225fa65`) and 2,425 at `182a88c0` (`3c6b1a86-2143-4212-8ee7-22bb2e85d81c`).
+  No runtime skips.
+- During the repairs, the same command with
+  `-E 'test(/a_failed_session_read|a_huge_title_leaves_an_environment|interrupted|first_message/)'` passed 33 tests
+  (`8288991d-200c-4931-b0bd-bb08434313bb`).
+
+I reused the 2,425-test run at `182a88c0` for unchanged code after documentation and queue updates. Rust formatting,
+test delay, instruction, changelog, whitespace and structural spec checks passed. The spec checker reported 384
+warnings. The first Markdown check found a wrapping issue in the parity guide and differences in the triage archive. I
+corrected the guide and checked the two appended entries against dprint separately because reformatting the whole
+archive would rewrite unrelated history. Other changed Markdown passed.
+
+I skipped the wider suite and live agents because the behavior under test is in the desktop and the tests supply the
+host replies. No reference screenshot shows either recovery state or the new question. I didn't repeat the full lint run
+given the pre-existing unnecessary clone in a test for agent action notes. CI runs on request.
