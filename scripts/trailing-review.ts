@@ -254,12 +254,16 @@ function brief(
   const paths = [...new Set(parts.flatMap((p) => p.paths))];
   return `# Reviewer brief: ${g.name}
 
-You are one persistent reviewer in an adversarial code review of changes that already landed on Farhelm's main branch.
-Charter: find real defects, with emphasis on security and correctness: loss of user data, credentials, processes or other
-user-owned work; actions applied to the wrong target or without the consent the spec requires; races, stale state and
-failure handling; spec text that is unsound, contradictory or not met by the code; tests that cannot fail for the reason
-they claim. Do not report style. Farhelm runs and supervises coding-agent sessions; this is authorized defensive review
-of the maintainer's own project. Source inspection only: no exploit or payload construction, no network experiments.
+You are reviewing changes that already landed on Farhelm's main branch. Farhelm runs and supervises coding-agent sessions.
+
+Check whether each change does what it promises and preserves existing behavior users rely on. Follow the operation
+through its callers. If state changes while an action is pending, does it still act on the target the user confirmed?
+If the operation fails partway through, what happens to the user's work? Check for contradictions in the spec and
+whether tests would catch the failures they claim to cover.
+
+These questions are examples. Report other defects you find even when the spec is silent. Describe the consequences,
+including any security impact, and use the usual priority buckets. Skip style issues.
+Source inspection only: no exploit or payload construction, no network experiments.
 
 ## Scope
 
@@ -358,7 +362,7 @@ context was compacted, reread this brief.
 /** What each kind of turn asks for. `record` is a continuation that only asks for missing log entries. */
 const TURNS = {
   initial: `Start your review. This is the initial turn: read the brief and the reading it names, read all of the
-mandatory text through the evidence command, and review it adversarially against the surrounding code and the spec.
+mandatory text through the evidence command, and review it against the surrounding code and the spec.
 Synthesis across the group and a further discovery pass follow in later turns, so record leads you do not finish.`,
   synthesis: `Delivery of your mandatory text is verified complete. This is the synthesis turn. Your brief stands.
 

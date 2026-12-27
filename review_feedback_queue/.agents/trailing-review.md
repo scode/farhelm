@@ -6,19 +6,22 @@ the range to the review-result PR. It belongs to the "Trailing code review" read
 
 ## Trigger and default reviewer
 
-"Perform trailing code review", or similar wording around "trailing code review", means adversarially review the
-in-scope changes in every commit after the last trailing-reviewed commit through the current tip of `main`, then feed
-the findings into this queue's existing recording flow. "Review scope" below defines which changes are in scope. The
-saved checkpoint is in `review_feedback_queue/TRAILING_REVIEW.md`; the procedure is
-`review_feedback_queue/.agents/trailing-review.md`, "Procedure".
+"Perform trailing code review", or similar wording around "trailing code review", means review the in-scope changes in
+every commit after the last trailing-reviewed commit through the current tip of `main`, then feed the findings into this
+queue's existing recording flow. "Review scope" below defines which changes are in scope. The saved checkpoint is in
+`review_feedback_queue/TRAILING_REVIEW.md`; the procedure is `review_feedback_queue/.agents/trailing-review.md`,
+"Procedure".
 
-Use the `persistent-review` skill for the primary review of the pinned range, with an adversarial charter emphasizing
-security and correctness. Only the primary review runs under the skill; the independent drop check
-(`review_feedback_queue/.agents/recording.md`, "Independent drop check") does not. Default to the current agent's
-backend, model and reasoning effort. Honor any requested backend, agents, models, effort or review emphasis, subject to
-the skill's supported backends and observable-delegation requirements. Do not ask the user to choose a reviewer when
-they have not specified one. If the requested or default configuration cannot meet the skill's requirements, report the
-limitation and leave the review incomplete rather than silently substituting.
+Use the `persistent-review` skill for the primary review of the pinned range. Check whether each change does what it
+promises, preserves existing behavior users rely on and handles failures without losing user work. Report defects even
+when the spec is silent. The consequences of a defect determine its priority, including any security impact.
+
+Only the primary review runs under the skill; the independent drop check (`review_feedback_queue/.agents/recording.md`,
+"Independent drop check") does not. Default to the current agent's backend, model and reasoning effort. Honor any
+requested backend, agents, models, effort or review emphasis, subject to the skill's supported backends and
+observable-delegation requirements. Do not ask the user to choose a reviewer when they have not specified one. If the
+requested or default configuration cannot meet the skill's requirements, report the limitation and leave the review
+incomplete rather than silently substituting.
 
 ## Unattended by default
 
