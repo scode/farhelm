@@ -2432,8 +2432,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// Exercise consent with an already resolved launch, independently of
-    /// whether the launcher offers the experimental agent in this build.
+    /// Exercise consent on a resolved launch without going through launch composition.
     pub(crate) fn goal_launch() -> farhelm_proto::SessionLaunch {
         use farhelm_proto::{LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch};
         SessionLaunch::Agent {

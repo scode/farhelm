@@ -2,8 +2,8 @@
 //!
 //! These port the old app's card tests at the reference commit (re-expressed for the model, which the drawing only lays
 //! out) and add one card per request kind with every fact and answer it must carry. They matter because a card is the
-//! only thing the user sees before an agent acts: a fact left out, a value shown as the app's own words, or an Always
-//! allow offered where R-KWAT6 forbids it would let an approval cover something the user never saw.
+//! basis for the user's decision before an agent acts. A fact left out, a value shown as the app's own words, or an
+//! Always allow offered where R-KWAT6 forbids it would let an approval cover something the user never saw.
 
 use farhelm_proto::approvals::{
     ApprovalAction, ApprovalAnswer, ApprovalLaunchKind, ApprovalSession, HostFieldChange,
@@ -493,8 +493,9 @@ fn an_agent_launch_names_its_permission_in_one_line() {
     assert_eq!(unclassified.description(), ChipKind::Yolo.description());
 }
 
-/// Launch and Restart cards explain stored workspace trust on its own chip, and only when the launch records one, so
-/// the user never has to read trust out of command flags and an unset choice makes no trust claim.
+/// Launch and Restart cards explain trust without making the user interpret command flags. Only Codex (Farhelm)
+/// needs the same warning for false and unset, since either can let Codex save folder trust.
+/// Restart must explain the original launch even if the current switch has changed.
 #[test]
 fn launch_and_restart_cards_explain_stored_workspace_trust() {
     for &harness in LaunchHarness::ALL {
@@ -511,8 +512,18 @@ fn launch_and_restart_cards_explain_stored_workspace_trust() {
                 },
                 &["agent"],
             );
-            for (action, explanation) in [
-                (create(launch.clone()), TRUSTED_WORKSPACE),
+            for (action, explanation, codex_warning) in [
+                (
+                    create(launch.clone()),
+                    if crate::harness::codex_can_save_trust(harness) {
+                        super::model::CODEX_TRUSTED_WORKSPACE
+                    } else {
+                        TRUSTED_WORKSPACE
+                    },
+                    "Farhelm leaves folder trust to Codex for this session. If the project has no saved trust choice, \
+                     Codex (Farhelm) can save trust automatically before your first message when it has write access. \
+                     Later Codex sessions can then load the project's settings.",
+                ),
                 (
                     ApprovalAction::Restart {
                         target: unknown("s"),
@@ -520,6 +531,9 @@ fn launch_and_restart_cards_explain_stored_workspace_trust() {
                         launch: Some(launch.clone()),
                     },
                     "Saved when this session was started. Repository hooks, settings, and commands can run without asking.",
+                    "Farhelm left folder trust to Codex when this session started. If the project has no saved trust choice, \
+                     Codex (Farhelm) can save trust automatically before your first message when it has write access. \
+                     Later Codex sessions can then load the project's settings.",
                 ),
             ] {
                 let trust: Vec<_> = chips(&facts(&action))
@@ -529,14 +543,15 @@ fn launch_and_restart_cards_explain_stored_workspace_trust() {
                 if harness.is_shell() {
                     assert!(trust.is_empty(), "shells have no permissions row");
                 } else {
-                    assert_eq!(
-                        trust,
-                        vec![(
-                            workspace_trust,
-                            (workspace_trust == Some(true)).then_some(explanation)
-                        )],
-                        "{harness:?}"
-                    );
+                    let expected = match workspace_trust {
+                        Some(true) => (Some("Trusted workspace"), Some(explanation)),
+                        Some(false) | None if crate::harness::codex_can_save_trust(harness) => {
+                            (Some("Codex decides"), Some(codex_warning))
+                        }
+                        Some(false) => (Some("Not trusted"), None),
+                        None => (None, None),
+                    };
+                    assert_eq!(trust, vec![expected], "{harness:?}");
                 }
             }
         }
@@ -546,6 +561,33 @@ fn launch_and_restart_cards_explain_stored_workspace_trust() {
             "Enabled in Settings, or automatically for sandbox and container sessions."
         )
     );
+}
+
+/// An ordinary Codex launch leaves the choice to the terminal. Only its direct counterpart can save the choice
+/// automatically before a prompt, so its approval must disclose the risk even with no override on the command.
+#[test]
+fn codex_direct_warns_before_starting_without_a_trust_override() {
+    for (harness, expected) in [
+        (LaunchHarness::Codex, None),
+        (LaunchHarness::CodexDirect, Some("Codex decides")),
+    ] {
+        let launch = agent(
+            LaunchSelection {
+                permissions: Some(LaunchPermission::Guarded),
+                ..selection(harness)
+            },
+            &["codex"],
+        );
+        let rows = facts(&create(launch));
+        let chip = chips(&rows)[0];
+        assert!(chip.guarded.is_some());
+        assert_eq!(chip.trust, expected);
+        assert_eq!(
+            chip.trust_description()
+                .is_some_and(|s| s.contains("before your first message")),
+            expected.is_some()
+        );
+    }
 }
 
 // ---- Launch cards ---------------------------------------------------------------------------------------------------
@@ -740,13 +782,9 @@ fn named_launch_card_shows(conversation: &str) {
     }
 }
 
-/// Goal consent covers a particular history, even when a wrapper or a first
-/// message also needs review. A stale own-host flag cannot offer a standing grant.
-#[test]
-fn resuming_a_goal_warns_before_the_commands_and_only_offers_direct_allow() {
-    use farhelm_proto::ResumeGoal;
-    let id = "review<U+0020>(draft)";
-    let launch = agent(
+/// Both approval steps must show the wrapper that runs even for the goal check.
+fn wrapped_codex_launch() -> SessionLaunch {
+    agent(
         LaunchSelection {
             wrapper_prefix: Some(vec!["wrap".into()]),
             permissions: Some(LaunchPermission::Guarded),
@@ -760,7 +798,80 @@ fn resuming_a_goal_warns_before_the_commands_and_only_offers_direct_allow() {
             "--listen",
             "stdio://",
         ],
+    )
+}
+
+/// The first decision can run a wrapper even if the user later refuses to resume.
+/// Explain when that decision suffices and keep the ordinary command grants
+/// available unless the wrapper itself requires a direct Allow.
+#[test]
+fn command_cards_explain_what_runs_before_goal_consent() {
+    let launch = wrapped_codex_launch();
+    let named = |agent_wrapper| ApprovalAction::LaunchWithConversation {
+        verb: LaunchVerb::Create,
+        host_name: "box".into(),
+        cwd: "/w".into(),
+        repo: None,
+        title: None,
+        launch: launch.clone(),
+        source: None,
+        conversation: "review".into(),
+        agent_wrapper,
+        prompt: Some("first message".into()),
+    };
+    let restart = ApprovalAction::Restart {
+        target: unknown(&reference("target")),
+        stop_if_running: false,
+        launch: Some(launch.clone()),
+    };
+    for action in [named(true), named(false), restart] {
+        let approval = request("r", "source", action);
+        let card = Card::of(&approval, TunnelOffer::NotOffered);
+        assert!(matches!(card.facts[0], Fact::Words("goal check", words)
+            if words.contains("runs the command below, including any wrapper")
+                && words.contains("If no goal is active, this approval lets Farhelm resume")
+                && words.contains("active or its status is unknown")
+                && words.contains("asks again before resuming")));
+        assert!(
+            card.boxes
+                .contains(&boxed("command", &launch.display_command()))
+        );
+        assert_eq!(chips(&card.facts)[0].trust, Some("Codex decides"));
+        if let ApprovalAction::LaunchWithConversation { agent_wrapper, .. } = approval.action {
+            assert!(
+                card.boxes
+                    .contains(&boxed("initial prompt", "first message"))
+            );
+            assert!(
+                card.facts
+                    .contains(&Fact::Value("conversation", HostText::identity("review")))
+            );
+            if agent_wrapper {
+                assert_eq!(card.notes, old_notes("launch_with_agent_wrapper"));
+                assert!(
+                    card.boxes
+                        .contains(&boxed("agent-supplied wrapper", "wrap"))
+                );
+                assert_eq!(offered(&card), DIRECT);
+                continue;
+            }
+        }
+        assert_eq!(offered(&card), ORDINARY);
+    }
+    assert!(
+        !facts(&create(launch))
+            .iter()
+            .any(|fact| fact.key() == "goal check")
     );
+}
+
+/// Goal consent covers a particular history, even when a wrapper or a first
+/// message also needs review. A stale own-host flag cannot offer a standing grant.
+#[test]
+fn resuming_a_goal_warns_before_the_commands_and_only_offers_direct_allow() {
+    use farhelm_proto::ResumeGoal;
+    let id = "review<U+0020>(draft)";
+    let launch = wrapped_codex_launch();
     for (action, state) in [
         (
             ApprovalAction::LaunchWithGoal {
@@ -794,6 +905,7 @@ fn resuming_a_goal_warns_before_the_commands_and_only_offers_direct_allow() {
         let card = Card::of(&approval, TunnelOffer::NotOffered);
         assert_eq!(offered(&card), DIRECT);
         assert_eq!(card.facts[0], Fact::Words("goal", state));
+        assert!(!card.facts.iter().any(|fact| fact.key() == "goal check"));
         assert!(matches!(card.facts[1], Fact::Words("risk", words)
             if words.contains("work on its own") && words.contains("spend money before")));
         assert!(

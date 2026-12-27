@@ -487,10 +487,9 @@ mod tests {
         assert!(h.store.custom_agents().await.unwrap().is_empty());
     }
 
-    /// Why: `antigravity-acp` was a valid custom agent ID until it became a built-in agent type's word, and every
-    /// later built-in type reserves its word the same way. A user who registered such an ID must still be able to edit
-    /// that registration; refusing the save would leave delete-and-recreate as the only fix, and the recreate is
-    /// refused too (R-7K330).
+    /// Both direct agents' words were valid custom agent IDs before the respective built-ins existed.
+    /// A user who registered such an ID must still be able to edit that registration. Deleting and recreating
+    /// it would fail because new registrations cannot take the reserved word (R-7K330).
     ///
     /// Specified: a registration stored under a now-reserved ID is listed, and a PUT that edits it succeeds and is what
     /// the catalog then holds; a POST of that ID is refused as an invalid request both while the row exists (before the
@@ -498,6 +497,7 @@ mod tests {
     #[farhelm_testtrace::test]
     async fn a_registration_whose_id_became_a_built_in_word_stays_editable() {
         check_reserved_registration("antigravity-acp", "Antigravity (Farhelm)").await;
+        check_reserved_registration("codex-direct", "Codex (Farhelm)").await;
     }
 
     /// The old Grok selector stays reserved. The new selector can collide

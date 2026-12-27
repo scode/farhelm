@@ -21,7 +21,7 @@ drift_cases! {
 fn every_direct_agent_has_a_base_case() {
     for &harness in LaunchHarness::BUILT_INS {
         assert_eq!(
-            HARNESSES.contains(&harness),
+            HARNESSES.contains(&harness) || codex_direct::covers(harness),
             !drifts_in_a_terminal(harness),
             "{harness:?}"
         );
@@ -324,7 +324,7 @@ pub(super) async fn with_acp(
 pub(super) fn failure(viewer: &DirectViewer, turned: bool, reason: &str) -> DriftError {
     let text = viewer.text(1).to_lowercase();
     println!(
-        "ACP phase={:?}, finished={}, detached={:?}",
+        "direct agent phase={:?}, finished={}, detached={:?}",
         phase(viewer),
         viewer.turns_finished(1),
         viewer.detached
@@ -367,7 +367,7 @@ pub(super) async fn attach(
     loop {
         if left().is_zero() {
             return Err(anyhow::anyhow!(
-                "the ACP attachment kept being replaced for {START_LIMIT:?} without becoming ready"
+                "the attachment kept being replaced for {START_LIMIT:?} without becoming ready"
             )
             .into());
         }
@@ -382,7 +382,7 @@ pub(super) async fn attach(
             return Err(failure(&viewer, turned, &in_all(error)));
         }
         viewer
-            .try_until("ACP startup", left(), |v| {
+            .try_until("direct agent startup", left(), |v| {
                 phase(v) != Some(Phase::Starting) || v.detached.contains_key(&1)
             })
             .await
@@ -392,7 +392,7 @@ pub(super) async fn attach(
             continue;
         }
         if phase(&viewer) != Some(Phase::Ready) {
-            return Err(failure(&viewer, turned, "ACP setup failed"));
+            return Err(failure(&viewer, turned, "direct agent setup failed"));
         }
         return Ok(viewer);
     }
@@ -427,7 +427,7 @@ pub(super) async fn finish(
     turned: bool,
 ) -> DriftResult {
     viewer
-        .try_until("ACP turn completion", TURN_LIMIT, |v| {
+        .try_until("direct agent turn completion", TURN_LIMIT, |v| {
             v.turns_finished(1) >= count
                 || v.detached.contains_key(&1)
                 || matches!(
@@ -460,7 +460,7 @@ pub(super) async fn finish(
         return Err(failure(
             viewer,
             turned,
-            "ACP turn did not finish with the expected reply",
+            "the turn did not finish with the expected reply",
         ));
     }
     Ok(())

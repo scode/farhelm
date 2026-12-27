@@ -4098,7 +4098,7 @@ mod tests {
         let agent = create(&["--agent", "Not An ID"]);
         assert!(
             agent.contains("is not an agent type")
-                && agent.contains("codex, claude")
+                && agent.contains("codex, codex-direct, claude")
                 && agent.contains("farhelm agent agents")
                 && !agent.contains("custom,")
                 && !agent.contains(", custom;"),
@@ -4118,43 +4118,44 @@ mod tests {
         );
     }
 
-    /// Why: the experimental Antigravity (Farhelm) agent type is reached from the command line only by its hyphenated
-    /// word (R-RH61W); if the word fell through to the custom-agent branch, a create would ask the helm for a
-    /// registration that cannot exist. Specified: `--agent antigravity-acp` on create becomes the Antigravity (Farhelm)
-    /// agent edit with no custom ID, alongside `--prompt` and `--conversation`, and the refusal for an unknown agent
-    /// names `antigravity-acp` among the built-in types.
+    /// A direct agent's hyphenated word takes precedence over an older custom registration.
+    /// Create sends the built-in choice even with a prompt and a conversation selector.
     #[farhelm_testtrace::test]
-    fn antigravity_acp_is_a_built_in_agent_word() {
-        let cli = Cli::try_parse_from([
-            "farhelm",
-            "agent",
-            "create",
-            "--host",
-            "h",
-            "--cwd",
-            "/w",
-            "--agent",
-            "antigravity-acp",
-            "--prompt",
-            "hello",
-            "--conversation",
-            "c-1",
-        ])
-        .expect("antigravity-acp parses as a built-in agent type");
-        let Cmd::Agent { command } = cli.command else {
-            panic!("an agent command");
-        };
-        let Some(farhelm_proto::AgentVerb::Create { edits, .. }) = command.verb() else {
-            panic!("a create verb");
-        };
-        assert_eq!(
-            edits.agent,
-            Some(farhelm_proto::LaunchHarness::AntigravityAcp)
-        );
-        assert_eq!(edits.custom_agent, None);
+    fn direct_agents_have_built_in_words() {
+        use farhelm_proto::LaunchHarness;
+        for (word, expected) in [
+            ("antigravity-acp", LaunchHarness::AntigravityAcp),
+            ("codex-direct", LaunchHarness::CodexDirect),
+            ("codex", LaunchHarness::Codex),
+        ] {
+            let cli = Cli::try_parse_from([
+                "farhelm",
+                "agent",
+                "create",
+                "--host",
+                "h",
+                "--cwd",
+                "/w",
+                "--agent",
+                word,
+                "--prompt",
+                "hello",
+                "--conversation",
+                "c-1",
+            ])
+            .expect("a built-in agent type");
+            let Cmd::Agent { command } = cli.command else {
+                panic!("an agent command");
+            };
+            let Some(farhelm_proto::AgentVerb::Create { edits, .. }) = command.verb() else {
+                panic!("a create verb");
+            };
+            assert_eq!(edits.agent, Some(expected));
+            assert_eq!(edits.custom_agent, None);
 
-        let refusal = parse_agent_type("Not An ID").expect_err("a display name is not an ID");
-        assert!(refusal.contains("antigravity-acp"), "{refusal}");
+            let refusal = parse_agent_type("Not An ID").expect_err("a display name is not an ID");
+            assert!(refusal.contains(word), "{refusal}");
+        }
     }
 
     /// Both Grok words have the shape of custom IDs. Keep sending each as

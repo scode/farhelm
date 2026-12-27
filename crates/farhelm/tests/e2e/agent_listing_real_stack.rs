@@ -1424,6 +1424,7 @@ while read -r ignored; do :; done
         ids,
         [
             "codex",
+            "codex-direct",
             "claude",
             "muse",
             "goose",
@@ -1442,11 +1443,16 @@ while read -r ignored; do :; done
     assert!(built_ins.iter().all(|agent| agent["kind"] == "built_in"));
     assert_eq!(built_ins[0]["supports_named_conversation"], true);
     assert_eq!(built_ins[0]["supports_initial_prompt"], true);
-    assert_eq!(built_ins[7]["display_name"], "Grok Build 2.x");
-    assert_eq!(built_ins[7]["supports_named_conversation"], true);
-    assert_eq!(built_ins[7]["supports_initial_prompt"], true);
-    assert_eq!(built_ins[7]["supports_model"], false);
-    assert_eq!(built_ins[7]["supports_effort"], false);
+    assert_eq!(built_ins[1]["display_name"], "Codex (Farhelm)");
+    assert_eq!(built_ins[1]["supports_named_conversation"], true);
+    assert_eq!(built_ins[1]["supports_initial_prompt"], true);
+    assert_eq!(built_ins[1]["supports_model"], true);
+    assert_eq!(built_ins[1]["supports_effort"], true);
+    assert_eq!(built_ins[8]["display_name"], "Grok Build 2.x");
+    assert_eq!(built_ins[8]["supports_named_conversation"], true);
+    assert_eq!(built_ins[8]["supports_initial_prompt"], true);
+    assert_eq!(built_ins[8]["supports_model"], false);
+    assert_eq!(built_ins[8]["supports_effort"], false);
     assert_eq!(
         custom,
         &serde_json::json!({

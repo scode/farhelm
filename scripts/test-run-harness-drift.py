@@ -779,6 +779,8 @@ class UpgradePhaseTests(unittest.TestCase):
                     ("base", "newcomer"): "case-newcomer",
                     ("base", "antigravity"): "case-terminal",
                     ("acp_base", "antigravity_acp"): "case-acp",
+                    ("base", "codex"): "case-codex",
+                    ("codex_direct", "codex_direct"): "case-app-server",
                 },
                 "recorded_case": lambda binary, test, name, env, budget: calls.append(("case", name)) or runner["Result"]("passed", "ok"),
             }),
@@ -805,6 +807,20 @@ class UpgradePhaseTests(unittest.TestCase):
             self.assertRegex(output, r"PASSED +base +antigravity +1\.0")
             if failure:
                 self.assertIn("UPGRADE FAILED for antigravity_acp, antigravity.", output)
+
+    def test_codex_direct_shares_the_terminal_update_but_gets_its_own_verdict(self):
+        """A separate app-server case must run on the same CLI version even if the shared update failed."""
+        self.assertEqual(harness_upgrades.RECIPES["codex_direct"], harness_upgrades.RECIPES["codex"])
+        both = ["--harness", "codex", "--harness", "codex_direct", "--category", "all"]
+        failed = harness_upgrades.Upgrade("failed", "1.0", "1.0", "offline")
+        code, output, calls = self.run_main(both, failed)
+        self.assertEqual(code, 1)
+        self.assertEqual(calls, [
+            ("build",), ("upgrade", "codex"), ("case", "base/codex"), ("case", "codex_direct/codex_direct"),
+        ])
+        self.assertRegex(output, r"PASSED +base +codex +1\.0")
+        self.assertRegex(output, r"PASSED +codex_direct +codex_direct +1\.0")
+        self.assertIn("UPGRADE FAILED for codex, codex_direct.", output)
 
     def test_cases_run_after_their_upgrade_and_a_failed_upgrade_fails_the_run(self):
         """A pass on a CLI that could not be upgraded is not the evidence the suite exists to give."""

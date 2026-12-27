@@ -37,6 +37,7 @@ pub(super) enum Target {
     Choice(Choice),
     IdleAutoSuspend,
     Trust(TrustAgent),
+    CodexTrustLink,
     HookSetup(HookAgent),
     AppUpdates,
     AppCheck,
@@ -207,7 +208,9 @@ impl Entry {
                 Section::Agent(_),
                 Target::HookSetup(_) | Target::Choice(Choice::ShowHookSetupHint(_)),
             ) => "hooks restart conversation resume",
-            (Section::Agent(_), Target::Trust(_) | Target::Choice(_)) => "agent trust",
+            (Section::Agent(_), Target::Trust(_) | Target::Choice(_) | Target::CodexTrustLink) => {
+                "agent trust"
+            }
             (Section::Agent(_), Target::Top) if self.id == agent_trust::CAUTION_ID => "agent trust",
             (Section::Notifications, Target::Choice(Choice::CheckAnnouncements)) => "news",
             (Section::Notifications, Target::Choice(_)) => "sound bell",
@@ -516,7 +519,14 @@ fn catalog(platform: Platform) -> Vec<Entry> {
                     ));
                     entries.push(Entry::choice(Choice::ShowHookSetupHint(agent)));
                 }
-                if trust.is_none() && hooks.is_none() {
+                if crate::harness::codex_can_save_trust(*harness) {
+                    entries.push(add(
+                        super::CODEX_TRUST_LINK_ID,
+                        super::CODEX_TRUST_LINK,
+                        &[super::CODEX_TRUST_HELP, crate::harness::CODEX_TRUST_WARNING],
+                        Target::CodexTrustLink,
+                    ));
+                } else if trust.is_none() && hooks.is_none() {
                     entries.push(add(
                         NO_AGENT_SETTINGS_ID,
                         NO_AGENT_SETTINGS,

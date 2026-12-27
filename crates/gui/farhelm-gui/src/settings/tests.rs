@@ -1790,6 +1790,7 @@ fn the_dialog_lists_only_the_sections_this_build_has(cx: &mut TestAppContext) {
             ("Tensorlake".to_string(), Some(Toggled::False)),
             ("Agents".to_string(), None),
             ("Codex".to_string(), Some(Toggled::False)),
+            ("Codex (Farhelm)".to_string(), Some(Toggled::False)),
             ("Claude Code".to_string(), Some(Toggled::False)),
             ("Muse Code".to_string(), Some(Toggled::False)),
             ("Goose".to_string(), Some(Toggled::False)),
@@ -1839,6 +1840,7 @@ fn app_is_listed_under_general_while_the_desktop_updater_runs(cx: &mut TestAppCo
             "Recipes",
             "Tensorlake",
             "Codex",
+            "Codex (Farhelm)",
             "Claude Code",
             "Muse Code",
             "Goose",
@@ -4148,6 +4150,32 @@ fn show_agent_trust(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> Vec<(u64
     click_section(cx, Section::Agent(LaunchHarness::Claude));
     assert_eq!(heading(cx).as_deref(), Some("Claude Code"));
     sent_reads(helm)
+}
+
+/// The direct page must warn even before opening the shared switch. Following the link reads the terminal page's
+/// choice once, focuses it when it loads and never grants trust by navigating there.
+#[gpui::test]
+fn codex_direct_links_to_the_one_folder_trust_switch(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    open_settings(cx);
+    click_section(cx, Section::Agent(LaunchHarness::CodexDirect));
+    assert_eq!(heading(cx).as_deref(), Some("Codex (Farhelm)"));
+    assert!(accessible_help_contains(cx, "Experimental."));
+    assert!(accessible_help_contains(cx, "before your first message"));
+    assert!(!drawn(cx, TrustAgent::Codex.id()));
+    assert!(sent(&mut helm).is_empty());
+    click(cx, super::CODEX_TRUST_LINK_ID);
+    assert_eq!(heading(cx).as_deref(), Some("Codex"));
+    let reads = sent_reads(&mut helm);
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0].1, TRUST_PATHS[1]);
+    answer_trust(&mut helm, &reads, false, cx);
+    let agent = TrustAgent::Codex;
+    assert_eq!(focused_id(cx).as_deref(), Some(agent.id()));
+    assert_eq!(switch_on(cx, agent.id()), Some(false));
+    assert!(agent.switch_description().contains("Later Codex sessions"));
+    assert!(accessible_help_contains(cx, "before your first message"));
+    assert!(sent(&mut helm).is_empty());
 }
 
 /// Each agent page reads only its own choice on the first visit. A pending read keeps its switch unavailable. Claude's

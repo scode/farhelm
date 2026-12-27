@@ -15,8 +15,8 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 
 **What an agent launch carries**
 
-- R-GGZXH: Agent launches for the ten built-in agent types (list in detail, one experimental) carry the agent type plus
-  supported model, effort and permission choices and an optional wrapper prefix.
+- R-GGZXH: Agent launches for the eleven built-in agent types (list in detail, two experimental) carry the agent type
+  plus supported model, effort and permission choices and an optional wrapper prefix.
 - R-65SFS: Model is optional for every harness and omitted models and efforts leave their flags out. OpenCode and Grok
   offer no effort choice, and Grok accepts no model choice.
 - R-EGCND: A requested effort may be clamped or rejected by the provider's capabilities (known gap; stated for Goose, Pi
@@ -48,8 +48,8 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
   sandbox or asking); YOLO means no such check.
 - R-53A55: Guarded is the default permission for every agent type that supports it when none is chosen; this does not
   change when defaults apply or override a remembered choice.
-- R-ANTM3: Guarded compiles to a per-harness flag set or a protocol mode, plus for Codex Guarded's settings in its
-  per-session profile (list and Codex's exceptions in detail), and every supported resume keeps it.
+- R-ANTM3: Guarded uses flags or a protocol mode. Terminal Codex also gets settings in a per-session profile (exceptions
+  in detail). Codex (Farhelm) uses automatic review over its protocol. Every supported resume keeps Guarded.
 - R-BFYED: Pi, OpenCode and Goose default to YOLO.
 - R-QTED7: Custom (for Claude, Antigravity (TUI), Codex, Grok, Muse and OMP) takes user permission flags, split into
   literal previewed words with no expansion. Empty lists and incomplete quotes are refused, and so are harness-reserved
@@ -205,9 +205,9 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 
 ### R-GGZXH: What an agent launch carries
 
-The ten built-in agent types are Codex, Claude, Antigravity (TUI), the experimental Antigravity (Farhelm) (part
-`direct-agents`), Muse, Grok Build 2.x, Goose, Pi, OpenCode and OMP. Model, effort and permission are carried where that
-agent type supports them.
+The built-in agent types are Codex, Claude, Antigravity (TUI), Muse, Grok Build 2.x, Goose, Pi, OpenCode, OMP and the
+two experimental direct integrations, Codex (Farhelm) and Antigravity (Farhelm) (R-X7A0R). Model, effort and permission
+are carried where that agent type supports them.
 
 enforced_by: test:crates/farhelm-proto/src/launch.rs::each_harness_offers_exactly_its_permissions, review
 
@@ -300,22 +300,28 @@ test:crates/farhelm-helm/src/launches.rs::request_defaults_compile_to_guarded_fl
 
 ### R-ANTM3: Guarded flags per harness
 
-Claude uses `--permission-mode auto`, Grok uses the unified CLI's Guarded flags (R-1HHAJ), Codex `--approve-for-me` plus
-Guarded's settings in its per-session profile (below), Muse `--permission-profile :auto-review`, Antigravity (TUI)
-`--mode auto`, and OMP `--approval-mode write`. Antigravity (Farhelm)'s Guarded is a protocol mode the supervisor sets
-once the agent starts, with no flag (R-X38P6).
+Claude uses `--permission-mode auto`, Grok uses the unified CLI's Guarded flags (R-1HHAJ), terminal Codex
+`--approve-for-me` plus Guarded's settings in its per-session profile (below), Muse `--permission-profile :auto-review`,
+Antigravity (TUI) `--mode auto`, and OMP `--approval-mode write`. Antigravity (Farhelm)'s Guarded is a protocol mode the
+supervisor sets once the agent starts, with no flag (R-X38P6).
 
-Codex's `--approve-for-me` applies only to the conversation the launch opens or resumes. A Guarded Codex launch's
-per-session profile (R-T7RS3) therefore also carries on-request approvals, the workspace-write sandbox and Codex's
-automatic reviewer, so a later conversation in the same Codex process (`/new`, `/clear`) stays Guarded too, except where
-a trusted project's own `<project>/.codex/config.toml` overrides the profile or Codex reads a home the profile did not
-go to (both in R-T7RS3). A launch saved before `--approve-for-me` keeps its old Guarded flags, which hold for the whole
-process: `-a on-request -s workspace-write`, which the newest of them follow with `-c approvals_reviewer="auto_review"`,
-the same settings as the profile. Where the reviewer flag is missing, the profile gives the launch Codex's automatic
-reviewer from its next Restart or Replace, so the reviewer approves eligible actions Codex would otherwise ask the user
-about (the maintainer's call, `spec-lore/HISTORY.md`).
+Guarded Codex (Farhelm) requests workspace write, on-request approvals and automatic review (`auto_review`) on the
+stable protocol (`experimentalApi: false`). The permission help explains who reviews requests outside the sandbox and
+why human review is unavailable. Farhelm cannot verify that Codex shows the full grant (R-072SE, R-ADNGT).
+
+Terminal Codex's `--approve-for-me` applies only to the conversation the launch opens or resumes. A Guarded terminal
+Codex launch's per-session profile (R-T7RS3) therefore also carries on-request approvals, the workspace-write sandbox
+and Codex's automatic reviewer, so a later conversation in the same Codex process (`/new`, `/clear`) stays Guarded too,
+except where a trusted project's own `<project>/.codex/config.toml` overrides the profile or Codex reads a home the
+profile did not go to (both in R-T7RS3). A launch saved before `--approve-for-me` keeps its old Guarded flags, which
+hold for the whole process: `-a on-request -s workspace-write`, which the newest of them follow with
+`-c approvals_reviewer="auto_review"`, the same settings as the profile. Where the reviewer flag is missing, the profile
+gives the launch Codex's automatic reviewer from its next Restart or Replace, so the reviewer approves eligible actions
+Codex would otherwise ask the user about (the maintainer's call, `spec-lore/HISTORY.md`).
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::request_defaults_compile_to_guarded_flags,
+test:crates/gui/farhelm-gui/src/permission/words.rs::codex_direct_explains_automatic_review,
+test:crates/farhelm-supervisor/src/direct_agent/codex/policy.rs::guarded_checks_the_entire_sandbox_at_open_and_on_updates,
 test:crates/farhelm-helm/src/launches.rs::guarded_modes_pin_fresh_and_resume_argv,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_guarded_profile_carries_exactly_its_three_settings,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::only_a_guarded_codex_selection_carries_guarded_settings,

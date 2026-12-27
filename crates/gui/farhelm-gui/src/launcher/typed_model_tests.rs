@@ -811,16 +811,15 @@ fn a_new_reason_does_not_move_the_control_being_clicked(cx: &mut TestAppContext)
 fn an_answered_reason_does_not_move_the_control_being_clicked(cx: &mut TestAppContext) {
     let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
     test_support::click(cx, "launcher-harness-Claude");
-    // Shown and hidden again, which scrolls the body to where More options can be clicked.
-    click_in_body(cx, "launcher-more-options");
-    click_in_body(cx, "launcher-more-options");
     assert!(!has_node(cx, "launcher-wrapper"), "the premise: closed");
     type_model(cx, "sonnet");
     click_beside_the_field(cx);
     answer_catalog(&mut helm, cx, Some(model_catalog()));
     assert_eq!(reason(cx).as_deref(), Some(LIST_ARRIVED), "the premise");
+    // The reason can push More options behind the pinned footer. Scroll after the list arrives so
+    // the down and up below go to the button even when the harness chips wrap differently.
+    let at = super::view_tests::target_in_body(cx, "launcher-more-options");
     let before = test_support::bounds(cx, "launcher-more-options");
-    let at = before.center();
     cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
     cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
     settle(cx);

@@ -7626,6 +7626,57 @@ async fn plain_replace_of_a_legacy_session_is_refused_with_its_remedy() {
     peer.await.unwrap();
 }
 
+/// Even without a token, ignoring the endpoint could bill the host's own
+/// Codex account. Reject the create before contacting the supervisor.
+#[farhelm_testtrace::test]
+async fn codex_direct_refuses_a_host_endpoint_before_dispatch() {
+    use serde_json::json;
+    let (client, peer) = tokio::io::duplex(64 * 1024);
+    let (observe, responder) = silent_supervisor(peer);
+    let (builder, host) = rest_harness::FleetBuilder::new()
+        .await
+        .ssh(
+            "user@build.example",
+            rest_harness::HostScript {
+                identity: Some("build".into()),
+                peer: Some(client),
+                ..Default::default()
+            },
+        )
+        .await;
+    let h = builder.start().await;
+    h.await_refreshed(host).await;
+    let credentials = json!({"codex": {"base_url": "https://codex.example/v1"}});
+    h.store
+        .save_host_credentials(
+            host,
+            serde_json::from_value(credentials).unwrap(),
+            Some("build".into()),
+        )
+        .await
+        .unwrap();
+    assert!(
+        crate::hosts::codex_endpoint_configured(&h.state, host)
+            .await
+            .unwrap()
+    );
+    let (status, text) = post_text(
+        &h,
+        "/api/sessions",
+        json!({
+            "host": host, "cwd": "~",
+            "launch": {"harness": "codex-direct", "permissions": "guarded"}
+        }),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST, "{text}");
+    assert!(text.contains("Codex API endpoint"), "{text}");
+    observe
+        .send(())
+        .expect("observe no dispatched work after refusal");
+    responder.await.unwrap();
+}
+
 /// An old client can still select or declare Cursor. Both requests must fail
 /// before environment registration, a create, or a restart that could stop
 /// the source. Plain Replace copies the saved launch without compiling it,

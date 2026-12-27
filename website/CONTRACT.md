@@ -26,7 +26,7 @@ parts = ["harness-claude","launch-agent-options","sessions-restart"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/codex.md"
-parts = ["harness-codex","launch-agent-options","sessions-restart","sessions-lifecycle","session-status-row","agent-integration"]
+parts = ["harness-codex","direct-agents","launch-agent-options","sessions-restart","sessions-lifecycle","session-status-row","agent-integration"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/containerized-sessions.md"
@@ -138,11 +138,11 @@ parts = ["feedback-announcements-help"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/session-list.mdx"
-parts = ["hosts-ui","sessions-lifecycle","sessions-delete","destructive-consent","checkouts-trash","session-list","session-status-row","notifications-alerts","notifications-notices","terminal-links","desktop-chrome-and-ui","templates-quick-launch","direct-agents","harness-antigravity","harness-cursor","harness-grok","agent-integration"]
+parts = ["hosts-ui","sessions-lifecycle","sessions-delete","destructive-consent","checkouts-trash","session-list","session-status-row","notifications-alerts","notifications-notices","terminal-links","desktop-chrome-and-ui","templates-quick-launch","direct-agents","harness-codex","harness-antigravity","harness-cursor","harness-grok","agent-integration"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/settings.md"
-parts = ["hosts-provisioning","tensorlake-hosts","environments-recipes","environments-credentials","environments-containers","app-updates","destructive-consent","sessions-delete","checkouts","notifications-alerts","terminal-links","file-links","desktop-chrome-and-ui","settings-and-preferences","direct-agents","harness-antigravity","harness-grok","agent-integration","open-url-and-tunnels","durability-and-upgrades","security","keyboard-focus","launcher-flow","launch-agent-options","voice-dictation"]
+parts = ["hosts-provisioning","tensorlake-hosts","environments-recipes","environments-credentials","environments-containers","app-updates","destructive-consent","sessions-delete","checkouts","notifications-alerts","terminal-links","file-links","desktop-chrome-and-ui","settings-and-preferences","direct-agents","harness-codex","harness-antigravity","harness-grok","agent-integration","open-url-and-tunnels","durability-and-upgrades","security","keyboard-focus","launcher-flow","launch-agent-options","voice-dictation"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/start-a-session.mdx"
@@ -150,7 +150,7 @@ parts = ["launcher-composer","launcher-flow","launch-agent-options","session-cre
 
 [[docs]]
 page = "website/src/content/docs/docs/using/stop-restart-resume.mdx"
-parts = ["environments-sandbox-sessions","durability-and-upgrades","sessions-lifecycle","session-list","sessions-restart","sessions-delete","destructive-consent","process-cleanup","environments-containers","terminal-tabs","direct-agents","session-view","harness-cursor","harness-grok"]
+parts = ["environments-sandbox-sessions","durability-and-upgrades","sessions-lifecycle","session-list","sessions-restart","sessions-delete","destructive-consent","process-cleanup","environments-containers","terminal-tabs","direct-agents","harness-codex","session-view","harness-cursor","harness-grok"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/tensorlake-sandboxes.md"
@@ -162,7 +162,7 @@ parts = ["install-local","app-updates"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/work-in-a-session.mdx"
-parts = ["session-view","terminal-core","terminal-tabs","keyboard-focus","terminal-links","file-links","open-url-and-tunnels","attachments","helm-connection","sessions-delete","destructive-consent","direct-agents","harness-antigravity","checkouts","voice-dictation"]
+parts = ["session-view","terminal-core","terminal-tabs","keyboard-focus","terminal-links","file-links","open-url-and-tunnels","attachments","helm-connection","sessions-delete","destructive-consent","direct-agents","harness-codex","harness-antigravity","checkouts","voice-dictation"]
 
 [[bookkeeping]]
 path = "website/docs-notes.d/"

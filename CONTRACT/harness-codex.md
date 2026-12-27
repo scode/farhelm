@@ -56,12 +56,12 @@ Only the terminal agent uses the profile, home probe, screen recognition and hoo
 **Workspace trust**
 
 - R-83YSA: The Codex, Muse and Pi Settings pages each offer their own off-by-default trust switch for hosts that follow
-  Settings.
+  Settings. Codex (Farhelm) links to the same switch as terminal Codex.
 - R-ZED3J: Granting trust to Muse or Pi leaves the agent's saved configuration unchanged. For terminal Codex, Farhelm
   writes only its temporary profile. Codex (Farhelm) shares the switch and uses a launch override for trust. With the
   switch off, Codex itself can save trust for a new project before the first message (detail).
 - R-C8CGS: The Codex, Muse and Pi trust help explains that the repository's hooks, settings and commands may run as if
-  the user had approved them.
+  the user had approved them. Both Codex pages warn that Codex (Farhelm) can save trust even with the switch off.
 
 **Hooks on injected launches**
 
@@ -206,7 +206,9 @@ Check for a configured Codex API endpoint both at helm admission and on the supe
 endpoint or a GitHub token alone does not prevent the launch. This restriction covers recipes, agent requests, clones
 and changes made after a launch was saved.
 
-enforced_by: test:crates/farhelm-proto/src/session_launch.rs::codex_direct_has_a_separate_unoffered_identity,
+enforced_by: test:crates/farhelm-proto/src/session_launch.rs::codex_direct_has_a_separate_launch_identity,
+test:crates/farhelm-helm/src/sessions_tests.rs::codex_direct_refuses_a_host_endpoint_before_dispatch,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::codex_direct_refuses_a_recipe_endpoint_before_registration,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::codex_direct_refuses_a_managed_endpoint_before_stopping,
 review
 
@@ -491,7 +493,11 @@ enforced_by: review
 
 ### R-83YSA: Codex, Muse and Pi trust switches
 
-enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::trust_agents_are_listed_at_their_own_numbers, review
+Keep the shared switch under **Agents → Codex**. The link from **Codex (Farhelm)** focuses that switch once available
+without changing it. The two pages share one saved choice.
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::trust_agents_are_listed_at_their_own_numbers,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::codex_direct_links_to_the_one_folder_trust_switch, review
 
 ### R-ZED3J: Trust per launch
 
@@ -509,7 +515,13 @@ review
 
 ### R-C8CGS: The trust switches' help
 
-enforced_by: review
+On both Codex pages, explain what can happen with the switch off. For a project without a saved trust choice, Codex
+(Farhelm) with write access can save trust automatically before the first message. Later Codex sessions can then load
+the project's settings (R-ZED3J). The switch's help also distinguishes the temporary profile for terminal Codex from the
+launch option for Codex (Farhelm).
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::codex_direct_links_to_the_one_folder_trust_switch,
+review
 
 ### R-V4SDY: The costs of injected Codex hooks
 

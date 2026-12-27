@@ -19,6 +19,36 @@ use crate::assets::Icon;
 use crate::marks::HarnessGlyph;
 use crate::theme::{Palette, Token};
 
+/// The Settings link and approval card must agree about what an omitted trust choice means. Only the app
+/// server can save a new trust decision this way, even though both Codex launches use the same switch.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) const fn codex_can_save_trust(harness: LaunchHarness) -> bool {
+    match harness {
+        LaunchHarness::CodexDirect => true,
+        LaunchHarness::Codex
+        | LaunchHarness::Claude
+        | LaunchHarness::Antigravity
+        | LaunchHarness::AntigravityAcp
+        | LaunchHarness::Muse
+        | LaunchHarness::Cursor
+        | LaunchHarness::Goose
+        | LaunchHarness::Pi
+        | LaunchHarness::Omp
+        | LaunchHarness::Grok
+        | LaunchHarness::GrokBuild
+        | LaunchHarness::OpenCode
+        | LaunchHarness::Bash
+        | LaunchHarness::Zsh
+        | LaunchHarness::Custom => false,
+    }
+}
+
+/// Both Settings pages explain the switch. Approval dialogs describe the choice for one launch instead.
+pub(crate) const CODEX_TRUST_WARNING: &str = "When folder trust is off, Farhelm leaves the choice to Codex on hosts \
+    that use this setting. If the project has no saved trust choice, Codex (Farhelm) can save \
+    trust automatically before your first message when it has write access. Later Codex sessions can then load \
+    the project's settings.";
+
 /// Both command editors show this advice as soon as the user declares the agent. Only the supervisor checks
 /// for a clash at launch (R-ESR6G), so the hint applies even while the command is still blank.
 #[warn(clippy::wildcard_enum_match_arm)]

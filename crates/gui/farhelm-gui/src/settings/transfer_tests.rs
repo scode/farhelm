@@ -1972,13 +1972,20 @@ fn searching_for_a_locked_opt_in_shows_it_without_moving_focus_later(cx: &mut Te
 /// session still waiting for its first status asks too. Specified: in both states the switch's help names config
 /// imports and says that deleting or replacing a session with open terminal tabs still asks, without limiting that to a
 /// single session. Permanently lost status, Replace with an unsent draft and Cmd+W after a tab closes also
-/// need a warning here so users know when to expect a question.
+/// need a warning here so users know when to expect a question. The help must cover both active and
+/// unknown goals because either can start new work on Restart.
 /// Closing consecutive tabs deliberately must be distinct from pressing the shortcut after a shell exits
 /// (R-0CP42). Searching the import words finds the switch.
 #[gpui::test]
 fn the_skip_confirmations_help_names_configuration_import(cx: &mut TestAppContext) {
     for on in [false, true] {
         let help = Choice::SkipSessionConfirmations.help(on);
+        assert!(
+            help.contains("Restart still asks")
+                && help.contains("goal is active")
+                && help.contains("can't tell"),
+            "help with the switch {on}: {help}"
+        );
         assert!(
             help.contains("config imports"),
             "help with the switch {on}: {help}"

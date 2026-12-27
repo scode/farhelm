@@ -2282,7 +2282,7 @@ mod tests {
                 wrapper_prefix: Some(vec!["with-proxy".into(), "--".into()]),
                 ..selection(LaunchHarness::CodexDirect)
             };
-            let launch = super::compile_direct(draft.clone());
+            let launch = super::compile(draft.clone()).unwrap();
             let mut words = vec![
                 "with-proxy",
                 "--",
@@ -2295,10 +2295,11 @@ mod tests {
             assert_eq!(launch.start_argv().unwrap(), words);
             assert_eq!(launch.resume_argv().unwrap(), None);
             assert_eq!(launch.agent_selection(), Some(&draft));
-            let off = super::compile_direct(LaunchSelection {
+            let off = super::compile(LaunchSelection {
                 workspace_trust: Some(false),
                 ..draft
-            });
+            })
+            .unwrap();
             assert_eq!(off.start_argv().unwrap(), words);
             let trusted = super::with_workspace_trust(launch.clone(), Some(true)).unwrap();
             words.extend(["-c", "{codex:trusted-cwd}"]);
@@ -2335,12 +2336,7 @@ mod tests {
             .add_ssh_host("user@build.example", None, None)
             .await
             .unwrap();
-        // Compose below the offer check so these admission rules can be
-        // tested while the app server is still unavailable in the launcher.
-        let direct = super::compile_direct(LaunchSelection {
-            permissions: Some(LaunchPermission::Guarded),
-            ..selection(LaunchHarness::CodexDirect)
-        });
+        let direct = super::compile(selection(LaunchHarness::CodexDirect)).unwrap();
         let terminal = super::compile(selection(LaunchHarness::Codex)).unwrap();
         for configured in [false, true, false] {
             let choices = serde_json::json!({

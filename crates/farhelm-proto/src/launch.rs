@@ -42,10 +42,10 @@ crate::enum_with_all! {
         /// Earlier sessions and templates retain the original Grok choice. A stored
         /// `grok` must never silently select the unified CLI.
         Grok,
+        Codex,
         /// The app-server integration has its own wire identity. A stored `codex` always opens a terminal.
         #[serde(rename = "codex-direct")]
         CodexDirect,
-        Codex,
         Claude,
         Muse,
         /// Goose's OpenRouter-backed terminal session command.
@@ -90,8 +90,6 @@ crate::enum_with_all! {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum LaunchCompatibility {
     Ordinary,
-    /// Reserve the wire word without permitting a new launch or starting a saved one.
-    Unavailable,
     /// Hidden from new launches, but an already composed request can still start.
     Retired,
     /// A completed request can replay. Starting the old command is unsafe.
@@ -106,7 +104,7 @@ impl LaunchCompatibility {
     pub(crate) const fn is_old_grok(self) -> bool {
         match self {
             Self::OldGrok => true,
-            Self::Unavailable | Self::Ordinary | Self::Retired | Self::UnifiedGrok => false,
+            Self::Ordinary | Self::Retired | Self::UnifiedGrok => false,
         }
     }
 
@@ -114,7 +112,7 @@ impl LaunchCompatibility {
     pub(crate) const fn is_grok_build(self) -> bool {
         match self {
             Self::UnifiedGrok => true,
-            Self::Unavailable | Self::Ordinary | Self::Retired | Self::OldGrok => false,
+            Self::Ordinary | Self::Retired | Self::OldGrok => false,
         }
     }
 
@@ -123,7 +121,7 @@ impl LaunchCompatibility {
     const fn replacement_flag_value(self) -> Option<&'static str> {
         match self {
             Self::OldGrok => Some("grok-build"),
-            Self::Unavailable | Self::Ordinary | Self::Retired | Self::UnifiedGrok => None,
+            Self::Ordinary | Self::Retired | Self::UnifiedGrok => None,
         }
     }
 }
@@ -141,16 +139,10 @@ pub enum NamedConversationCapture {
 
 #[warn(clippy::wildcard_enum_match_arm)]
 impl LaunchHarness {
-    /// The fixed choices for new launches, including the shells. Keep them together in declaration
-    /// order so the picker checks still catch a missing harness when one is added.
+    /// The fixed choices for new launches, including the shells. Declaration order also determines
+    /// discovery order. Keep the two Codex choices adjacent with terminal Codex first.
     pub const BUILT_INS: &'static [Self] = match Self::ALL {
-        [
-            Self::Cursor,
-            Self::Grok,
-            Self::CodexDirect,
-            built_ins @ ..,
-            Self::Custom,
-        ] => built_ins,
+        [Self::Cursor, Self::Grok, built_ins @ .., Self::Custom] => built_ins,
         _ => panic!(
             "the built-in choices must sit between unavailable types and the custom catalog marker"
         ),
@@ -162,9 +154,9 @@ impl LaunchHarness {
         match self {
             Self::Cursor => LaunchCompatibility::Retired,
             Self::Grok => LaunchCompatibility::OldGrok,
-            Self::CodexDirect => LaunchCompatibility::Unavailable,
             Self::GrokBuild => LaunchCompatibility::UnifiedGrok,
             Self::Codex
+            | Self::CodexDirect
             | Self::Claude
             | Self::Muse
             | Self::Goose
@@ -179,14 +171,11 @@ impl LaunchHarness {
         }
     }
 
-    /// Covers both retired choices and a reserved choice that is not yet available.
     /// The helm refuses this agent type on a new launch, including a command declaration.
     /// Recovering an existing result still needs the original shape and permissions.
     pub const fn is_retired(self) -> bool {
         match self.compatibility() {
-            LaunchCompatibility::Unavailable
-            | LaunchCompatibility::Retired
-            | LaunchCompatibility::OldGrok => true,
+            LaunchCompatibility::Retired | LaunchCompatibility::OldGrok => true,
             LaunchCompatibility::Ordinary | LaunchCompatibility::UnifiedGrok => false,
         }
     }
@@ -196,8 +185,7 @@ impl LaunchHarness {
     pub const fn requires_unified_version_check(self) -> bool {
         match self.compatibility() {
             LaunchCompatibility::UnifiedGrok => true,
-            LaunchCompatibility::Unavailable
-            | LaunchCompatibility::Ordinary
+            LaunchCompatibility::Ordinary
             | LaunchCompatibility::Retired
             | LaunchCompatibility::OldGrok => false,
         }
@@ -214,14 +202,9 @@ impl LaunchHarness {
     }
 
     /// A refusal without advice, for callers that know which field to change.
-    /// An agent reserved for a future launch has no previous release to refer to.
     pub fn unoffered_reason(self) -> Option<String> {
-        let reason = match self.compatibility() {
-            LaunchCompatibility::Ordinary | LaunchCompatibility::UnifiedGrok => return None,
-            LaunchCompatibility::Unavailable => "is unavailable",
-            LaunchCompatibility::Retired | LaunchCompatibility::OldGrok => "is no longer offered",
-        };
-        Some(format!("{} {reason}", self.display_name()))
+        self.is_retired()
+            .then(|| format!("{} is no longer offered", self.display_name()))
     }
 
     /// The same refusal applies to a new agent choice and to a declaration on an authored

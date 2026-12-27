@@ -180,13 +180,24 @@ fn render(agent: &Command) -> String {
          commands without asking. A wrapper from a named template is already user-approved.\n\
          Do not put secrets in a wrapper: its words appear in process listings and templates.\n\
          Guarded permissions select the agent's automatic safety mode. It can still refuse an action or ask the user.\n\
-         New Guarded Codex launches use --approve-for-me: automatic review of approval requests\n\
-         in the workspace-write sandbox, for the conversation the launch opens. Farhelm puts the\n\
-         same settings in the session's Codex profile for later conversations, where a trusted\n\
+         New Guarded terminal Codex launches use --approve-for-me: automatic review of\n\
+         approval requests in the workspace-write sandbox, for the conversation the\n\
+         launch opens. Farhelm puts the same settings in the session's Codex profile\n\
+         for later conversations, where a trusted\n\
          project's own Codex settings can override them. Guarded overrides a personal preference\n\
          for manual review and can use extra model calls. Managed policy can restrict review.\n\
          Plain restart reuses the saved command. For current flags, use create, or use spawn\n\
          without --inherit-agent.\n\
+         --agent codex-direct starts Codex (Farhelm), an experimental chat using the\n\
+         target host's existing Codex sign-in. A Codex API endpoint set in Farhelm on\n\
+         the host or recipe rules it out, even without a token. Guarded requests automatic\n\
+         review in the workspace-write sandbox. Human review and Custom are unavailable.\n\
+         Use --conversation only for a root conversation Farhelm captured for this agent\n\
+         on the same host, in a compatible folder, with no live owner. If the goal is\n\
+         active or its state is unknown, the user must explicitly approve resuming,\n\
+         even on a host that skips other approvals. Work and spending can start\n\
+         before the first prompt. Even with folder trust off, Codex can save\n\
+         trust for a project with no recorded choice when the thread starts.\n\
          Grok Build 2.x uses auto-review for Guarded and skips approval checks for YOLO.\n\
          Claude uses auto mode, Muse uses its auto-review profile,\n\
          Antigravity requests its auto mode (its default mode where auto mode is unavailable), and\n\
@@ -199,9 +210,9 @@ fn render(agent: &Command) -> String {
          the answer. Use --yolo if either command bypasses human, classifier, AI reviewer\n\
          and sandbox safety checks. Farhelm never inspects the commands to decide this.\n\
          On a command launch --agent TYPE declares\n\
-         the agent type the command runs. Bash and Zsh are shell types and cannot be\n\
-         declared there, and neither can antigravity-acp, which runs only as an agent\n\
-         launch. The command must then contain {farhelm_args} as one\n\
+         the agent type the command runs. You cannot declare bash, zsh, antigravity-acp\n\
+         or codex-direct on a command launch.\n\
+         When you declare an agent, the command must contain {farhelm_args} as one\n\
          argument where Farhelm adds its own. --resume-command (needs --agent) is the command\n\
          that resumes a conversation, with {conversation} and {farhelm_args}; without one the\n\
          session cannot be restarted (--no-resume-command drops one a template set). An\n\
@@ -270,8 +281,9 @@ fn render(agent: &Command) -> String {
          mutually exclusive. The message is sent once, when the agent starts; Restart,\n\
          Clone and Replace do not send it again. Templates can set a prompt for every\n\
          launch using them, including template create/edit through these shared flags.\n\
-         Antigravity, Antigravity (Farhelm), Claude, Codex, Grok Build 2.x, Muse, OMP and\n\
-         OpenCode accept initial prompts. Goose, Pi, custom agents and command launches do not.\n\
+         Antigravity, Antigravity (Farhelm), Claude, Codex, Codex (Farhelm), Grok Build 2.x,\n\
+         Muse, OMP and OpenCode accept initial prompts. Goose, Pi, custom agents and\n\
+         command launches do not.\n\
          Muse cannot combine one with a named conversation. --inherit-agent refuses prompt\n\
          flags. Use an ordinary spawn.\n\
          Newlines and tabs are allowed; other control characters are refused. The prompt\n\
@@ -664,8 +676,7 @@ mod tests {
     ///
     /// Why: an agent that sees `not_captured` should know whether it is a
     /// normal wait (a Codex session nobody has prompted yet) before telling
-    /// the user anything. A launch that isn't available yet must stay out
-    /// of the manual even if its reporting time is already known.
+    /// the user anything.
     #[farhelm_testtrace::test]
     fn the_restart_paragraph_says_when_each_agent_captures() {
         let text = text();
@@ -682,8 +693,10 @@ mod tests {
                 "{kind:?} missing from:\n{text}"
             );
         }
-        assert!(!flowing.contains("Codex (Farhelm)"), "{text}");
-        assert!(!flowing.contains("codex-direct"), "{text}");
+        assert!(
+            flowing.contains("--agent codex-direct starts Codex (Farhelm)"),
+            "{text}"
+        );
         assert!(
             flowing.contains("once the user submits the first prompt"),
             "{text}"

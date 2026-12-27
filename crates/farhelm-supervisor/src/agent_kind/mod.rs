@@ -172,7 +172,7 @@
 //!   may start a direct agent with that endpoint,
 //!   [`direct_driver`] for the protocol driver and adapter a directly
 //!   integrated agent runs with (`crate::direct_agent`, whose
-//!   `antigravity.rs` holds Antigravity (Farhelm)'s adapter),
+//!   `antigravity.rs` holds the ACP adapter and `codex.rs` the Codex app-server driver),
 //!   [`AgentIntegration`] impl per kind (record parsing, hook argv,
 //!   [`AgentIntegration::farhelm_args`] for what an integrated launch's
 //!   `{farhelm_args}` expands to on start and on resume, including any
@@ -417,7 +417,7 @@ pub fn types_prompts_for_test(kind: AgentKind) -> bool {
 mod prompt_delivery_tests {
     /// A single submit key per kind must cover idle and busy composers;
     /// selecting Enter for busy Codex would steer its current turn instead.
-    /// Antigravity (Farhelm) takes prompts as protocol turns. Every other kind
+    /// Direct agents take prompts as protocol turns. Every other kind
     /// is checked to have no route, so a kind added to `AgentKind` cannot gain
     /// prompt delivery without this test naming it.
     #[test]

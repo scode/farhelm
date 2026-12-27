@@ -147,7 +147,8 @@ const fn guarded_mode(harness: LaunchHarness) -> Option<&'static str> {
         ),
         LaunchHarness::CodexDirect => Some(
             "Guarded · Codex workspace sandbox\nCodex can write in the workspace and automatically reviews \
-             requests to act outside its sandbox.",
+             requests to act outside its sandbox. Human review is unavailable because Farhelm can't verify \
+             that Codex shows all the permissions you'd grant.",
         ),
         LaunchHarness::Grok => Some(
             "Guarded · Grok auto-review\nGrok's auto-review classifier approves or blocks actions instead of asking \
@@ -199,6 +200,19 @@ mod tests {
     use farhelm_proto::{LaunchHarness, LaunchPermission};
 
     use super::permission_help;
+
+    /// A user choosing Guarded needs to know who reviews requests outside the sandbox and why they can't
+    /// take over that review. Codex (Farhelm) gets its policy over the protocol, so there are no flags to show.
+    #[test]
+    fn codex_direct_explains_automatic_review() {
+        let help = permission_help(LaunchHarness::CodexDirect, Some(LaunchPermission::Guarded));
+        assert!(help.contains("automatically reviews"), "{help}");
+        assert!(
+            help.contains("Human review is unavailable because"),
+            "{help}"
+        );
+        assert!(!help.contains("Flags:"), "{help}");
+    }
 
     /// Why: Antigravity (Farhelm) is put in Guarded over its protocol rather than by flags, and its Guarded help used
     /// to carry an empty "Flags:" line in the launcher's hover and the session row's shield description, as if Farhelm

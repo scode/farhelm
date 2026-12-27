@@ -2131,8 +2131,8 @@ fn a_second_pick_that_settles_the_model_keeps_the_first(cx: &mut TestAppContext)
 fn enter_on_the_choice_already_made_keeps_a_waiting_template(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("partial"));
     open_with_the_catalog_out(&mut helm, cx, codex_draft(), &json!({}));
-    launcher::view_tests::click_in_body(cx, "launcher-harness-Claude");
-    keys(cx, "shift-tab space");
+    launcher::view_tests::click_in_body(cx, "launcher-harness-Codex");
+    keys(cx, "space");
     assert_eq!(focused_id(cx).as_deref(), Some("launcher-harness-Codex"));
     assert_eq!(
         launcher::view_tests::draft(cx).agent.harness,
@@ -2207,8 +2207,8 @@ fn a_folder_filled_in_during_the_wait_keeps_a_waiting_template(cx: &mut TestAppC
     let history = history.expect("the premise: New reads the host's history");
     settle(cx);
     launcher::view_tests::click_in_body(cx, "launcher-catalog-retry");
-    launcher::view_tests::click_in_body(cx, "launcher-harness-Claude");
-    keys(cx, "shift-tab space");
+    launcher::view_tests::click_in_body(cx, "launcher-harness-Codex");
+    keys(cx, "space");
     assert_eq!(focused_id(cx).as_deref(), Some("launcher-harness-Codex"));
     chord(cx);
     helm.reply(
@@ -2450,8 +2450,8 @@ fn a_click_held_while_a_template_appears_launches_nothing(cx: &mut TestAppContex
 fn enter_before_the_template_shows_launches_nothing(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("partial"));
     open_with_the_catalog_read(&mut helm, cx, codex_draft(), &json!({}));
-    launcher::view_tests::click_in_body(cx, "launcher-harness-Claude");
-    keys(cx, "shift-tab space");
+    launcher::view_tests::click_in_body(cx, "launcher-harness-Codex");
+    keys(cx, "space");
     assert_eq!(focused_id(cx).as_deref(), Some("launcher-harness-Codex"));
     assert!(
         creates(&mut helm, cx).is_empty(),

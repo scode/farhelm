@@ -175,6 +175,94 @@ fn answer_yolo_during_suspension(cx: &mut TestAppContext, mode: Mode) {
 /// The host settings' own "start YOLO sessions without asking" command, which the permanent answer sends.
 const STOP_ASKING: &str = "/api/hosts/12/yolo-without-asking";
 
+/// Hold every step that can affect this retry, including the read that can return the form before
+/// a create. Answer incidental reads (like launch history after reconnect) as usual.
+fn retry_step(helm: &mut FakeHelm, cx: &mut VisualTestContext, path: &str) -> FakeCommand {
+    let sent = answer_except(helm, cx, |command| {
+        matches!(
+            command.path.as_str(),
+            RESUME | STOP_ASKING | "/api/inspect-resume-goal" | "/api/sessions"
+        )
+    });
+    let [step]: [FakeCommand; 1] = sent
+        .try_into()
+        .unwrap_or_else(|sent| panic!("expected only {path}, got {sent:?}"));
+    assert_eq!(step.path, path);
+    step
+}
+
+/// Stop asking takes effect before the second goal inspection. If that read fails, the returned
+/// launcher must report both the failure and the lasting change, even if the retry first woke the host.
+#[gpui::test]
+fn stop_asking_survives_a_failed_goal_recheck(cx: &mut TestAppContext) {
+    use farhelm_proto::{LaunchHarness, LaunchPermission};
+    const CHECK: &str = "/api/inspect-resume-goal";
+    for wake in [false, true] {
+        let mut app = cx.new_app();
+        let mut hosts = fixture_hosts(&[0, 11]);
+        let mut host: HostView = serde_json::from_value(hosts.entries[1].value.clone()).unwrap();
+        host.state = connected_as(&host);
+        hosts.entries[1].value = json!(host);
+        let mut draft = super::draft::LaunchDraft::new(Some(host.id), "~".into(), None);
+        let _ = draft.choose_harness(LaunchHarness::CodexDirect, None, None);
+        draft.choose_permissions(Some(LaunchPermission::Yolo));
+        draft.edit_folder("/work".into());
+        draft.edit_conversation("thread".into());
+        let (mut helm, cx) = launcher_with_hosts(&mut app, draft, hosts);
+        assert_published_host(cx, &host);
+        click(cx, "launcher-launch");
+        let first = retry_step(&mut helm, cx, CHECK);
+        let request = &first.body.unwrap()["request"];
+        assert_eq!(request["conversation"], "thread");
+        assert_eq!(request["launch"]["harness"], "codex-direct");
+        assert_eq!(request["launch"]["permissions"], "yolo");
+        let inactive = json!({
+            "host": host.id, "identity": host.identity, "incarnation": host.incarnation, "entry_uuid": "entry",
+            "inspection": {
+                "thread_id": "thread", "goal": "inactive",
+                "launch": {"kind": "agent", "selection": request["launch"],
+                    "start": ["codex", "--no-daemon", "app-server", "--listen", "stdio://"], "resume": null}
+            }
+        });
+        helm.reply(first.id, 200, Some(inactive));
+        let create = retry_step(&mut helm, cx, "/api/sessions");
+        refuse_for_yolo(&mut helm, cx, create.id);
+        if wake {
+            push(&mut helm, cx, &mut host, suspended_at(100));
+            assert_published_host(cx, &host);
+        }
+        let permanent = "prompt-alternative-1";
+        assert_eq!(
+            label(cx, permanent).as_deref(),
+            Some("Start, and don't ask again on this host")
+        );
+        click(cx, permanent);
+        let write = retry_step(&mut helm, cx, STOP_ASKING);
+        assert_eq!(write.body, Some(json!({"yolo_without_asking": true})));
+        helm.reply(write.id, 200, Some(json!({})));
+        if wake {
+            let resume = retry_step(&mut helm, cx, RESUME);
+            helm.reply(resume.id, 200, None);
+            settle(cx);
+            let connection = connected_as(&host);
+            push(&mut helm, cx, &mut host, connection);
+            assert_published_host(cx, &host);
+        }
+        let retry = retry_step(&mut helm, cx, CHECK);
+        assert_eq!(retry.body.unwrap()["request"]["confirm_yolo"], true);
+        helm.reply(retry.id, 409, Some(json!("Cannot inspect this thread")));
+        settle(cx);
+        assert!(wake_commands(&mut helm, cx).is_empty());
+        assert!(
+            shown_refusal(cx)
+                .unwrap()
+                .contains("Cannot inspect this thread")
+        );
+        assert!(name_of(cx, "launcher-yolo-setting-saved")
+            .is_some_and(|words| words.contains("will now start YOLO sessions without asking.")));
+    }
+}
+
 /// Drive the permanent answer, "Start, and don't ask again on this host", with a suspended target. It used to close
 /// with "The launch changed" and do nothing, because it could start only a compiled request and a sleeping host has no
 /// connection to compile one against, while the one-time answer beside it woke the host and launched (R-M95NG). The

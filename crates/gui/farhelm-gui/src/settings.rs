@@ -664,13 +664,13 @@ fn preferences(collections: &farhelm_helm_client::Collections) -> Option<&Prefer
 const NO_AGENT_SETTINGS: &str = "This agent has no settings.";
 const NO_AGENT_SETTINGS_ID: &str = "settings-agent-empty";
 
-/// What an experimental integration's own Agents page says (R-X7A0R: "their own Settings → Agents page"): that it is
-/// experimental, what that means for the session, and why it needs none of the hook or workspace-trust setup the
-/// terminal agents' pages offer. Farhelm drives it through its protocol, so there is no terminal program to trust a
-/// folder in or to install a hook for.
+/// Direct integrations don't need hooks for conversation tracking. Folder trust depends on the agent.
 const EXPERIMENTAL_AGENT: &str = "Experimental. Farhelm draws these sessions itself with a transcript and prompt \
-     editor instead of the agent's terminal UI. Because Farhelm talks to the agent directly, no hook or folder-trust \
-     setup is needed. Details may still change.";
+     editor instead of the agent's terminal UI. No hook setup is needed. Details may still change.";
+const CODEX_TRUST_LINK_ID: &str = "settings-open-codex-trust";
+const CODEX_TRUST_LINK: &str = "Open Codex folder trust";
+const CODEX_TRUST_HELP: &str = "Codex (Farhelm) uses your existing Codex sign-in on the session host. \
+    Codex handles your credentials. Terminal Codex and Codex (Farhelm) share the folder trust switch under Agents → Codex.";
 /// The element id of the [`EXPERIMENTAL_AGENT`] note, which settings search jumps to.
 const EXPERIMENTAL_AGENT_ID: &str = "settings-agent-experimental";
 /// The name settings search lists the [`EXPERIMENTAL_AGENT`] note under; the note itself draws no heading.
@@ -925,6 +925,8 @@ pub(crate) struct SettingsDialog {
     tunnels: TunnelConsent,
     /// Trust switches, in [`TrustAgent::ALL`]'s order. Each page reads its own switch the first time it is shown.
     trust: Vec<Trust>,
+    /// The link lives on the direct agent's page. The switch's own handle belongs to the destination page.
+    codex_trust_link: FocusHandle,
     /// Configuration switches are read on demand by the two agent pages.
     hooks: [hook_settings::HookSwitch; 2],
     /// Checkouts' two explicitly saved fields, made the first time the section is shown in this opening, which is when
@@ -1049,6 +1051,7 @@ impl SettingsDialog {
             link_click: Draft::load(LinkClick::Intercept),
             link_click_entry: Rc::default(),
             tunnels: TunnelConsent::new(cx),
+            codex_trust_link: cx.focus_handle().tab_stop(true),
             trust: TrustAgent::ALL
                 .iter()
                 .map(|&agent| Trust {
@@ -1291,6 +1294,7 @@ impl SettingsDialog {
             Target::Top => None,
             Target::Choice(choice) => Some(self.switches[Self::index(choice)].focus.clone()),
             Target::IdleAutoSuspend => Some(self.idle_focus.clone()),
+            Target::CodexTrustLink => Some(self.codex_trust_link.clone()),
             Target::Trust(agent) => {
                 let trust = &self.trust[agent.index()];
                 trust.state.available().then(|| trust.focus.clone())
@@ -1997,7 +2001,46 @@ impl SettingsDialog {
                         .into_any_element(),
                     );
                 }
-                // An experimental integration's page says so first, and why it asks for no setup (R-X7A0R, R-AP3N5):
+                if crate::harness::codex_can_save_trust(harness) {
+                    // Navigate as a trust search result would. This reuses the one pending read and waits for
+                    // the switch to become focusable only while the user stays put.
+                    let weak = cx.weak_entity();
+                    let link = Button::new(
+                        CODEX_TRUST_LINK_ID,
+                        CODEX_TRUST_LINK,
+                        HoverHelp::tooltip(
+                            "Go to the shared folder trust switch under Agents → Codex",
+                        ),
+                        Role::Link,
+                    )
+                    .tier(Tier::Link)
+                    .focus(&self.codex_trust_link)
+                    .on_click(move |_, window, cx| {
+                        let _ = weak.update(cx, |dialog, cx| {
+                            let agent = TrustAgent::Codex;
+                            dialog.open_search_target(
+                                Section::Agent(agent.harness()),
+                                Target::Trust(agent),
+                                window,
+                                cx,
+                            );
+                        });
+                    });
+                    panels.push(
+                        card::help("settings-codex-sign-in", CODEX_TRUST_HELP, cx)
+                            .into_any_element(),
+                    );
+                    panels.push(
+                        card::help(
+                            "settings-codex-auto-trust",
+                            crate::harness::CODEX_TRUST_WARNING,
+                            cx,
+                        )
+                        .into_any_element(),
+                    );
+                    panels.push(div().flex().child(link).into_any_element());
+                }
+                // An experimental integration's page says so first (R-X7A0R, R-AP3N5):
                 // the marking comes from `LaunchHarness::is_experimental`, never from naming the harness. Whether the
                 // page has settings of its own is decided before that note goes in, since the note is not one.
                 let empty = panels.is_empty();

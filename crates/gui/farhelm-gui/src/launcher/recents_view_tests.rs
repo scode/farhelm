@@ -665,6 +665,35 @@ fn a_click_fills_and_enter_launches(cx: &mut TestAppContext) {
     assert_eq!(body["launch"]["permissions"], json!("yolo"));
 }
 
+/// Two otherwise identical Codex setups must remain separate. The row marked Experimental must launch
+/// the integration the user chose, even when the terminal setup is newer.
+#[gpui::test]
+fn a_direct_codex_recent_keeps_its_integration(cx: &mut TestAppContext) {
+    let setup = |agent| {
+        launched(
+            "/tmp",
+            &chosen(agent, None, None, Some(LaunchPermission::Guarded)),
+        )
+    };
+    let setups = history(vec![
+        setup(LaunchHarness::Codex),
+        setup(LaunchHarness::CodexDirect),
+    ]);
+    let (mut helm, cx) = new_in_tmp(cx, &setups);
+    assert!(recent_name(cx, 1).is_some(), "both setups are listed");
+    let row = row_naming(cx, "launcher-recent-", "Codex (Farhelm) · Experimental")
+        .expect("the direct setup names its integration");
+    test_support::click(cx, row);
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::CodexDirect));
+    test_support::click(cx, "launcher-launch");
+    let [create] = &creates(&mut helm, cx)[..] else {
+        panic!("expected a single create");
+    };
+    let launch = &create.body.as_ref().unwrap()["launch"];
+    assert_eq!(launch["harness"], "codex-direct");
+    assert_eq!(launch["permissions"], "guarded");
+}
+
 /// A replacement installation can have the same recent setup. The old highlight cannot launch that setup.
 #[gpui::test]
 fn enter_on_a_withdrawn_empty_pane_recent_cannot_launch(cx: &mut TestAppContext) {

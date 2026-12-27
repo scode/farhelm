@@ -20,7 +20,7 @@ drift_cases! {
 fn every_mid_turn_adapter_has_a_case() {
     for &harness in LaunchHarness::BUILT_INS {
         assert_eq!(
-            HARNESSES.contains(&harness),
+            HARNESSES.contains(&harness) || codex_direct::covers(harness),
             !drifts_in_a_terminal(harness)
                 && farhelm_supervisor::takes_prompt_mid_turn_for_test(harness.agent_kind()),
             "{harness:?}"

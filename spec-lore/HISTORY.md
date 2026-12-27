@@ -9,6 +9,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-27 (R-GGZXH, R-X7A0R, R-ANTM3, R-CYK8Y, R-26DT9, R-E7RV8, R-0QJFB, R-AP3N5, R-83YSA, R-C8CGS, R-HMFAM) In plan
+  `direct-agent-codex` the maintainer chose a separate experimental Codex (Farhelm) launch so existing Codex choices and
+  model inference still open the terminal. The two share one folder trust setting. Both Settings pages and the approval
+  card explain why leaving the choice to Codex can affect later sessions (R-ZED3J).
+
 - 2026-12-27 (R-ZHVGQ, R-9BG71, R-2AHS7, R-6S5D7, R-V600X, R-CRBR1, R-AM9XZ, R-0QQ0X, R-N0VYH, R-HXPNJ) In decision 3 of
   plan `direct-agent-codex` the maintainer chose to keep Waiting visible while protecting confirmed work behind the
   question. Restart asks when a subagent or a command that outlived its turn is known to be working. A gap in reports

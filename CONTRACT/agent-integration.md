@@ -545,8 +545,9 @@ enforced_by: test:crates/farhelm/src/hook.rs::antigravity_hook_response_ignores_
 The switch decides whether the agents Farhelm starts are asked to run `farhelm agent notify` instead of stopping
 silently (R-WZ1M0), and names those agents. While the **What counts as blocked** field is empty, Farhelm's own wording
 is shown read-only under it; **Reset to default** appears once the user has typed their own. It works with or without
-ntfy: a blocked session shows as waiting in the session list either way. The named agents include Antigravity (Farhelm),
-whose instruction rides its system prompt (R-ANJE2).
+ntfy. A blocked session shows as waiting in the session list either way. The list names both direct integrations.
+Antigravity (Farhelm) gets the instruction in its system prompt. Codex (Farhelm) gets it when Farhelm can append to the
+effective developer instructions (R-ANJE2).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::the_blocked_criteria_field_shows_the_default_and_resets_to_it,

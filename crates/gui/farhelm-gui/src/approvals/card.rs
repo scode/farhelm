@@ -731,13 +731,7 @@ fn chip(content: impl IntoElement, warning: bool, palette: &Palette) -> AnyEleme
 /// screen reader can read everything the card says about consent before the answers.
 fn permission(id: SharedString, label: &str, chips: &Chips, palette: &Palette) -> AnyElement {
     let trust_description = chips.trust_description();
-    let trust = chips.trust.map(|trusted| {
-        if trusted {
-            "Trusted workspace"
-        } else {
-            "Not trusted"
-        }
-    });
+    let trust = chips.trust;
     let mut accessible_text = format!("{label}. {}. {}.", chips.kind.label(), chips.description());
     if let Some(trust) = trust {
         accessible_text.push(' ');

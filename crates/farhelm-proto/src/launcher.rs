@@ -2503,20 +2503,24 @@ mod tests {
         }
     }
 
-    /// The new CLI word reserves future IDs. A template that already names a
+    /// A new CLI word reserves future IDs. A template that already names a
     /// custom registration separately must keep launching that registration.
     #[test]
-    fn a_custom_grok_build_template_still_selects_the_registration() {
-        let saved = template(
-            "saved",
-            serde_json::from_str(r#"{"agent":"custom","custom_agent":"grok-build"}"#).unwrap(),
-        );
-        check_template_shape(&saved).unwrap();
-        assert!(quick_launch_eligible(&saved.fields));
-        let applied =
-            apply_template(&LauncherState::default(), &saved, &context(&[], &[], false)).unwrap();
-        assert_eq!(applied.harness, Some(LaunchHarness::Custom));
-        assert_eq!(applied.custom_agent.as_deref(), Some("grok-build"));
+    fn a_reserved_custom_id_in_a_template_still_selects_the_registration() {
+        for id in ["grok-build", "codex-direct"] {
+            let saved = template(
+                "saved",
+                serde_json::from_value(serde_json::json!({"agent":"custom","custom_agent":id}))
+                    .unwrap(),
+            );
+            check_template_shape(&saved).unwrap();
+            assert!(quick_launch_eligible(&saved.fields));
+            let applied =
+                apply_template(&LauncherState::default(), &saved, &context(&[], &[], false))
+                    .unwrap();
+            assert_eq!(applied.harness, Some(LaunchHarness::Custom));
+            assert_eq!(applied.custom_agent.as_deref(), Some(id));
+        }
     }
 
     /// Even an old catalog must neither infer Cursor nor reserve its model IDs against
@@ -3738,62 +3742,66 @@ mod tests {
         assert_eq!(applied.command, "echo 'first\nsecond'");
     }
 
-    /// Why: Antigravity (Farhelm) offers exactly Antigravity's models and efforts without becoming a second owner of
-    /// them (R-TZYXB, R-CYK8Y). If its rows were checked against its own name, every Antigravity model would read as
-    /// another agent's and be cleared when switching between the two; if it owned rows, a bare Gemini model would
-    /// stop picking Antigravity. Specified: switching from Antigravity to Antigravity (Farhelm) keeps the model and its
-    /// effort, Antigravity (Farhelm) offers that model's efforts, and a model-only template with no agent chosen still
-    /// picks Antigravity.
+    /// A direct integration borrows the terminal agent's catalog (R-TZYXB, R-CYK8Y).
+    /// Switching to it keeps the model and effort. A saved template with just
+    /// that model must still launch the terminal agent without ambiguity.
     #[test]
     fn a_direct_variant_shares_its_drivers_models_without_owning_them() {
-        let catalog = vec![LaunchCatalogModel {
-            id: "gemini-4-neon".into(),
-            family: "neon".into(),
-            latest: true,
-            harness: LaunchHarness::Antigravity,
-            efforts: vec![LaunchEffort::Low, LaunchEffort::High],
-        }];
-        assert_eq!(
-            compatible_efforts(
+        for (terminal, direct, model, family) in [
+            (
+                LaunchHarness::Antigravity,
                 LaunchHarness::AntigravityAcp,
-                Some("gemini-4-neon"),
-                &catalog
+                "gemini-4-neon",
+                "neon",
             ),
-            vec![LaunchEffort::Low, LaunchEffort::High]
-        );
-        let tui = LaunchSelection {
-            harness: LaunchHarness::Antigravity,
-            model: Some("gemini-4-neon".into()),
-            effort: Some(LaunchEffort::High.into()),
-            permissions: None,
-            guarded_reviewer: None,
-            permission_flags: None,
-            wrapper_prefix: None,
-            container: None,
-            custom_agent: None,
-            workspace_trust: None,
-        };
-        let (acp, owner) = reconcile_harness_selection(
-            tui,
-            Some(LaunchHarness::Antigravity),
-            LaunchHarness::AntigravityAcp,
-            &catalog,
-        );
-        assert_eq!(acp.harness, LaunchHarness::AntigravityAcp);
-        assert_eq!(acp.model.as_deref(), Some("gemini-4-neon"));
-        assert_eq!(acp.effort, Some(LaunchEffort::High.into()));
-        assert_eq!(owner, Some(LaunchHarness::AntigravityAcp));
+            (
+                LaunchHarness::Codex,
+                LaunchHarness::CodexDirect,
+                "gpt-6-luna",
+                "luna",
+            ),
+        ] {
+            let catalog = vec![LaunchCatalogModel {
+                id: model.into(),
+                family: family.into(),
+                latest: true,
+                harness: terminal,
+                efforts: vec![LaunchEffort::Low, LaunchEffort::High],
+            }];
+            assert_eq!(
+                compatible_efforts(direct, Some(model), &catalog),
+                vec![LaunchEffort::Low, LaunchEffort::High]
+            );
+            let tui = LaunchSelection {
+                harness: terminal,
+                model: Some(model.into()),
+                effort: Some(LaunchEffort::High.into()),
+                permissions: None,
+                guarded_reviewer: None,
+                permission_flags: None,
+                wrapper_prefix: None,
+                container: None,
+                custom_agent: None,
+                workspace_trust: None,
+            };
+            let (selected, owner) =
+                reconcile_harness_selection(tui, Some(terminal), direct, &catalog);
+            assert_eq!(selected.harness, direct);
+            assert_eq!(selected.model.as_deref(), Some(model));
+            assert_eq!(selected.effort, Some(LaunchEffort::High.into()));
+            assert_eq!(owner, Some(direct));
 
-        let ctx = context(&catalog, &[], false);
-        let neon = template(
-            "neon",
-            TemplateFields {
-                model: Some(Some("gemini-4-neon".into())),
-                ..TemplateFields::default()
-            },
-        );
-        let applied = apply_template(&LauncherState::default(), &neon, &ctx).unwrap();
-        assert_eq!(applied.harness, Some(LaunchHarness::Antigravity));
+            let ctx = context(&catalog, &[], false);
+            let saved = template(
+                family,
+                TemplateFields {
+                    model: Some(Some(model.into())),
+                    ..TemplateFields::default()
+                },
+            );
+            let applied = apply_template(&LauncherState::default(), &saved, &ctx).unwrap();
+            assert_eq!(applied.harness, Some(terminal));
+        }
     }
 
     /// Why: R-TZYXB says a model survives a switch between an agent type that borrows a catalog and its lender

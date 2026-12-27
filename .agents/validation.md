@@ -889,7 +889,8 @@ systemd or SSH substrate ran.
   a logged-in GUI session of the same user on a Mac. Run the tests when the script changes, and an end-to-end run when
   the script, the bridge's wiring in `farhelm-gui` or `farhelm-desktop`, or the app's startup changes. Rejected images
   stay in the run directory under unique names that later captures cannot overwrite. The scenario tests check that
-  staged history accepts Grok Build and refuses Cursor and old Grok.
+  staged history accepts Grok Build and refuses Cursor and old Grok. The wire name check covers both `codex` and
+  `codex-direct`.
 - `python3 -B scripts/test-gui-screenshot-batch.py` — the page `scripts/gui-screenshot-batch.py` builds to compare the
   GPUI app with the old app's reference pictures (`docs/gpui/screenshot-batch.md`): unported reference scenes say "not
   yet ported" and pictures the batch did not take say "not captured in this batch", mockups are labelled, a capture sits
@@ -1330,28 +1331,30 @@ systemd or SSH substrate ran.
   selection, refusal when any named harness has no matching case, removal of inherited `BROWSER` and session markers,
   timeouts, verdicts and evidence against stand-ins, including cancellation without a failing drift verdict. A Grok case
   needs a leading 2.x version in the final probe before the runner starts it. The tests also check the once-per-binary
-  upgrade step (`scripts/harness_upgrades.py`), including one shared result for both Antigravity integrations, recipes
-  for exactly the harnesses registered across all categories, versions around each updater, stdin closed, the fallback
-  installer only after a failed updater, HTTPS throughout the download, and a failed upgrade failing the run; and each
-  updater's transient user scope against stand-ins whose workers detach with `setsid` (a worker that finishes after the
-  updater exits waited for, one still running at the deadline or behind an overrunning updater stopped with it, SIGTERM
-  stopping the scope before the cancellation ends the run, a signal as the updater starts, no user manager failing
-  without running anything, a scope that cannot be confirmed stopped ending the run). The scope tests and the stand-in
-  updater tests (versions around each updater, stdin closed, installer order) need a systemd user manager and print
-  `SKIPPED` without one, which is missing coverage. Run it when the runner or upgrade recipes change. Seconds and zero
-  vendor turns. The non-ignored e2e tests in `real_agent_capture::drift::tests` check the reply and recall lines, fresh
-  accepted hook evidence, matching resume arguments, captured conversation selectors, and cleanup after a panicking
-  check without starting a vendor CLI. The base module checks that only offered terminal agents have live profiles. The
-  `acp_base` guard checks coverage of directly integrated agents. The supervisor's status-line fixtures still exercise
-  retired agents' permission warnings. Tests in `real_agent_capture::drift::private_config::tests` check the private
-  copy of a vendor's configuration (hook files and the directories above them private, everything else linked, rewritten
-  files copied back only over an unchanged original, unconfirmed teardown skips write-back, and a failed replacement
-  leaves later copies eligible but fails the case) and guard that every agent with global hook files has a drift profile
-  and hook paths that copy can hold. The `browser_opener` tests check harness coverage, URL matching and independence
-  from an inherited `BROWSER`. The `credential_delivery` tests check endpoint coverage, clean-shell isolation and the
-  local HTTP capture stub. The `wrapper_prefix` tests check coverage of tracked terminal agents, the full start and
-  resume commands behind the wrapper and OMP's single `env` with both assignments. The `declared_command` tests check
-  the same agent coverage, command validation, the `{conversation}` slot and private configuration paths. Run them with
+  upgrade step (`scripts/harness_upgrades.py`), including one result per CLI shared by the terminal and direct
+  integrations for Codex and Antigravity, recipes for exactly the harnesses registered across all categories, versions
+  around each updater, stdin closed, the fallback installer only after a failed updater, HTTPS throughout the download,
+  and a failed upgrade failing the run; and each updater's transient user scope against stand-ins whose workers detach
+  with `setsid` (a worker that finishes after the updater exits waited for, one still running at the deadline or behind
+  an overrunning updater stopped with it, SIGTERM stopping the scope before the cancellation ends the run, a signal as
+  the updater starts, no user manager failing without running anything, a scope that cannot be confirmed stopped ending
+  the run). The scope tests and the stand-in updater tests (versions around each updater, stdin closed, installer order)
+  need a systemd user manager and print `SKIPPED` without one, which is missing coverage. Run it when the runner or
+  upgrade recipes change. Seconds and zero vendor turns. The non-ignored e2e tests in `real_agent_capture::drift::tests`
+  check the reply and recall lines, fresh accepted hook evidence, matching resume arguments, captured conversation
+  selectors, and cleanup after a panicking check without starting a vendor CLI. The base module checks that only offered
+  terminal agents have live profiles. The `acp_base` guard checks coverage of directly integrated agents across
+  `acp_base` and `codex_direct`. The latter also checks that the trust evidence predates thread creation and that
+  Restart names the original root. The supervisor's status-line fixtures still exercise retired agents' permission
+  warnings. Tests in `real_agent_capture::drift::private_config::tests` check the private copy of a vendor's
+  configuration (hook files and the directories above them private, everything else linked, rewritten files copied back
+  only over an unchanged original, unconfirmed teardown skips write-back, and a failed replacement leaves later copies
+  eligible but fails the case) and guard that every agent with global hook files has a drift profile and hook paths that
+  copy can hold. The `browser_opener` tests check harness coverage, URL matching and independence from an inherited
+  `BROWSER`. The `credential_delivery` tests check endpoint coverage, clean-shell isolation and the local HTTP capture
+  stub. The `wrapper_prefix` tests check coverage of tracked terminal agents, the full start and resume commands behind
+  the wrapper and OMP's single `env` with both assignments. The `declared_command` tests check the same agent coverage,
+  command validation, the `{conversation}` slot and private configuration paths. Run them with
   `cargo nextest run -p farhelm --test e2e -E 'test(/^real_agent_capture::drift::/)'` when the drift test or persistent
   hook setup changes.
 - `python3 -B scripts/run-harness-drift.py` — manual, opt-in Linux checks. The default `base` category checks agent
@@ -1366,6 +1369,9 @@ systemd or SSH substrate ran.
   Restart through `env` and `bash -c` for all eight tracked terminal agents. Each case spends two vendor turns.
 - `python3 -B scripts/run-harness-drift.py --no-upgrade --category declared_command` — check explicit start and resume
   commands, placeholder expansion and conversation recall. Each tracked terminal agent spends two vendor turns.
+- `python3 -B scripts/run-harness-drift.py --no-upgrade --category codex_direct` — check workspace trust before thread
+  creation, steering during a command and recall after Restart in Codex (Farhelm). Spends two real vendor turns using
+  the existing sign-in. The harness name is `codex_direct`.
 - `python3 -B scripts/run-harness-drift.py --no-upgrade --category acp_base` — check the installed Antigravity (Farhelm)
   handshake and recall across Restart. Spends two real vendor turns using the existing login. The harness name is
   `antigravity_acp`.

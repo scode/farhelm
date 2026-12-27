@@ -54,7 +54,9 @@ error rule and its full list of best-effort exceptions are in the global part.
 **The Settings dialog**
 
 - R-AP3N5: The rail's gear opens Settings, whose sidebar has General, Where sessions run, Agents and Custom agents
-  groups (list in detail); App shows only with an active updater.
+  groups (list in detail). App shows only with an active updater. The Codex (Farhelm) page marks the integration
+  experimental, explains that Codex handles sign-in on the session host, links to the shared trust switch and warns that
+  Codex can save trust even with the switch off.
 - R-N04HD: Settings section icons sit on blue, teal or orchid tiles by group; the selected row uses the solid selection
   fill; page headings stay above the scroll (heading contents and Notifications' sub-headings in detail).
 - R-4YYYY: Settings keeps one height capped by the window, fixed header, footer and search; at 620px wide or less it
@@ -311,10 +313,15 @@ appears only in a desktop app whose updater is active. **Where sessions run** ho
 controls has a page that says so. Bash and Zsh are shell choices, not agent pages. **Custom agents** has a page for each
 registered custom agent and **+ Add custom agent**.
 
+The **Codex (Farhelm)** page marks the integration experimental and explains that Codex handles sign-in on the session
+host. It links to the shared folder trust switch under **Codex** and warns about automatic trust even with that switch
+off (R-83YSA, R-C8CGS).
+
 Why: an agent without controls still has a page so users looking for that agent can find it and know they have reached
 the right place.
 
 enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::the_dialog_lists_only_the_sections_this_build_has,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::codex_direct_links_to_the_one_folder_trust_switch,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::app_is_listed_under_general_while_the_desktop_updater_runs, review
 
 ### R-N04HD: The Settings sidebar and page heading

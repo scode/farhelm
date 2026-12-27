@@ -1152,9 +1152,9 @@ pub struct Chips {
     /// The agent's own name for its guarded mode ("Guarded · Claude auto mode"), on a launch or restart card whose
     /// stored permission is Guarded.
     pub guarded: Option<&'static str>,
-    /// The stored workspace trust, when the launch records one.
-    pub trust: Option<bool>,
-    /// The explanation on a trusted chip. Its source is the newly resolved launch or the session's saved launch.
+    /// The trust chip describes what the launch allows. An omitted override may still let Codex save trust.
+    pub trust: Option<&'static str>,
+    /// Explain both an explicit grant and the consequence of letting Codex decide.
     trust_description: Option<&'static str>,
 }
 
@@ -1183,7 +1183,18 @@ enum Detail {
 
 /// The chip explains what the recorded trust choice allows. Directory scope depends on the harness.
 pub const TRUSTED_WORKSPACE: &str = "Enabled in Settings, or automatically for sandbox and container sessions. Repository hooks, settings, and commands can run without asking.";
+/// The direct agent has its own Settings page but the switch lives on terminal Codex's page.
+pub(super) const CODEX_TRUSTED_WORKSPACE: &str = "Enabled in Settings → Agents → Codex, or automatically in the \
+    session's own sandbox or container. Repository hooks, settings, and commands can run without asking.";
 const STORED_TRUSTED_WORKSPACE: &str = "Saved when this session was started. Repository hooks, settings, and commands can run without asking.";
+/// The approval covers a particular launch. The switch in Settings may have changed since the request.
+const CODEX_START_TRUST_WARNING: &str = "Farhelm leaves folder trust to Codex for this session. If the project \
+    has no saved trust choice, Codex (Farhelm) can save trust automatically before your first message when it has \
+    write access. Later Codex sessions can then load the project's settings.";
+/// Restart keeps the original launch's choice even if the user has since turned on automatic trust.
+const CODEX_RESTART_TRUST_WARNING: &str = "Farhelm left folder trust to Codex when this session started. If the project \
+    has no saved trust choice, Codex (Farhelm) can save trust automatically before your first message when it has \
+    write access. Later Codex sessions can then load the project's settings.";
 
 impl Chips {
     /// The card has a Permissions row only for launches with a shield.
@@ -1193,11 +1204,30 @@ impl Chips {
         let selection = launch
             .agent_selection()
             .filter(|_| matches!(detail, Detail::Launch(_)));
-        let trust = selection.and_then(|selection| selection.workspace_trust);
-        let trust_description = match (trust, detail) {
-            (Some(true), Detail::Launch(Runs::Start)) => Some(TRUSTED_WORKSPACE),
-            (Some(true), Detail::Launch(Runs::Restart)) => Some(STORED_TRUSTED_WORKSPACE),
-            _ => None,
+        let (trust, trust_description) = match (selection, detail) {
+            (Some(selection), Detail::Launch(runs)) => match selection.workspace_trust {
+                Some(true) => (
+                    Some("Trusted workspace"),
+                    Some(match runs {
+                        Runs::Start if crate::harness::codex_can_save_trust(selection.harness) => {
+                            CODEX_TRUSTED_WORKSPACE
+                        }
+                        Runs::Start => TRUSTED_WORKSPACE,
+                        Runs::Restart => STORED_TRUSTED_WORKSPACE,
+                    }),
+                ),
+                // Neither value forces an untrusted folder in Codex (Farhelm).
+                Some(false) | None if crate::harness::codex_can_save_trust(selection.harness) => (
+                    Some("Codex decides"),
+                    Some(match runs {
+                        Runs::Start => CODEX_START_TRUST_WARNING,
+                        Runs::Restart => CODEX_RESTART_TRUST_WARNING,
+                    }),
+                ),
+                Some(false) => (Some("Not trusted"), None),
+                None => (None, None),
+            },
+            _ => (None, None),
         };
         let action_description = match (kind, detail) {
             (ChipKind::Yolo, Detail::Launch(Runs::Restart)) => {

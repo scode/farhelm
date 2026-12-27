@@ -231,6 +231,23 @@ fn exact_family_words_preselect_current_models_without_reordering() {
     assert_eq!(result.rows[result.default], current);
 }
 
+/// Picking a Codex model alone must never opt the user into the experiment. Once they pick Codex (Farhelm),
+/// the very same catalog entry must keep that choice.
+#[test]
+fn codex_model_search_preserves_an_explicit_direct_choice() {
+    for chosen in [
+        None,
+        Some(LaunchHarness::Codex),
+        Some(LaunchHarness::CodexDirect),
+    ] {
+        let result = Draft::agent(chosen).search("gpt-fast");
+        assert_eq!(
+            result.rows[result.default],
+            model("gpt-fast", chosen.unwrap_or(LaunchHarness::Codex))
+        );
+    }
+}
+
 /// R-5N5HH: Antigravity (Farhelm) borrows Antigravity (TUI)'s models, so both agents offer the one Neon model, and the
 /// experimental agent must never be picked for a user who only named the model. Specified: with one Neon model in the
 /// catalog, listed for Antigravity (TUI), searching `neon` preselects it for that agent with no agent chosen and with
@@ -674,7 +691,10 @@ fn only_unmatched_unlabelled_text_falls_back_to_a_name() {
     }
     assert_eq!(
         draft.rows("codex"),
-        vec![Row::Harness(LaunchHarness::Codex)],
+        vec![
+            Row::Harness(LaunchHarness::Codex),
+            Row::Harness(LaunchHarness::CodexDirect)
+        ],
         "a match leaves no fallback"
     );
 }
@@ -1382,20 +1402,20 @@ fn a_bare_label_lists_its_whole_kind() {
     assert!(draft.rows("gh:/a").is_empty());
 }
 
-/// Farhelm's own agent says who draws its interface in parentheses, and people keep Farhelm's own checkouts in folders
+/// Direct agents say who draws their interface in parentheses, and people keep Farhelm's own checkouts in folders
 /// named after it (R-EYQVX). Specified: `helm` preselects a matching saved folder, or a recent setup where no folder
-/// matches, and lists the agent after both. `h` lists it after both too, although Bash and Zsh, which have a group of
-/// their own, match by name. With neither, `farhelm` preselects the agent. `harness:` keeps its order: `harness:farhelm`
-/// preselects the agent, and `harness:h` lists it before the shells.
+/// matches, and lists both agents last. `h` lists them last too, even though Bash and Zsh match by name in their
+/// own group. Without a folder or setup, `farhelm` picks the first direct agent, as `harness:farhelm` always does.
 #[test]
 fn an_agent_found_only_in_parentheses_ranks_below_folders_and_setups() {
-    let agent = Row::Harness(LaunchHarness::AntigravityAcp);
+    let agent = Row::Harness(LaunchHarness::CodexDirect);
+    let other = Row::Harness(LaunchHarness::AntigravityAcp);
     assert_eq!(
         agent
             .words("w", &Default::default())
             .accessible_name()
             .as_ref(),
-        "Harness: Antigravity (Farhelm)",
+        "Harness: Codex (Farhelm)",
         "the premise"
     );
     let entry = launch("/home/dev/farhelm", LaunchHarness::Codex, None);
@@ -1405,7 +1425,12 @@ fn an_agent_found_only_in_parentheses_ranks_below_folders_and_setups() {
     assert_eq!(both.default, 0);
     assert_eq!(
         both.rows,
-        vec![saved.clone(), recent(entry.clone()), agent.clone()]
+        vec![
+            saved.clone(),
+            recent(entry.clone()),
+            agent.clone(),
+            other.clone()
+        ]
     );
 
     assert_eq!(
@@ -1416,6 +1441,7 @@ fn an_agent_found_only_in_parentheses_ranks_below_folders_and_setups() {
             saved,
             recent(entry.clone()),
             agent.clone(),
+            other.clone(),
         ]
     );
 
@@ -1431,6 +1457,7 @@ fn an_agent_found_only_in_parentheses_ranks_below_folders_and_setups() {
         draft.rows("harness:h"),
         [
             agent.clone(),
+            other,
             Row::Harness(LaunchHarness::Bash),
             Row::Harness(LaunchHarness::Zsh),
         ]

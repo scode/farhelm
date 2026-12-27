@@ -127,6 +127,10 @@ const HEADING_SEGMENT_HEIGHT: f32 = 20.;
 /// Compact enough for the harness picker to wrap with the form's width.
 const CHIP_MIN_HEIGHT: f32 = 26.;
 const CHIP_PAD_X: f32 = 8.;
+/// Give the launcher room for both Experimental badges without shrinking the marks, text, focus rings
+/// or space between targets. Only chips with a harness mark use this tighter spacing.
+const MARKED_CHIP_PAD_X: f32 = 4.;
+const MARKED_CHIP_GAP: f32 = 3.;
 const CHIP_EDGE: f32 = 1.;
 const CHIP_GAP: f32 = 6.;
 /// A form's harness chip uses the sidebar mark's drawing size.
@@ -1059,6 +1063,11 @@ impl OptionState {
         option: &RadioOption<V>,
         palette: &Palette,
     ) -> gpui::Stateful<gpui::Div> {
+        let (pad, gap) = if option.glyph.is_some_and(|glyph| glyph.mark_ink.is_some()) {
+            (MARKED_CHIP_PAD_X, MARKED_CHIP_GAP)
+        } else {
+            (CHIP_PAD_X, GLYPH_GAP)
+        };
         let fill = if self.chosen {
             palette.accent_fill
         } else {
@@ -1091,9 +1100,9 @@ impl OptionState {
                 chip.min_w_0().max_w_full()
             })
             .items_center()
-            .gap(px(GLYPH_GAP))
+            .gap(px(gap))
             .min_h(px(CHIP_MIN_HEIGHT))
-            .px(px(CHIP_PAD_X))
+            .px(px(pad))
             .border(px(CHIP_EDGE))
             .border_color(theme::color(edge))
             .rounded(metrics::RADIUS_SM)

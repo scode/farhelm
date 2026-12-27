@@ -2429,16 +2429,181 @@ pub(super) fn direct_launch() -> Value {
 /// The helm lists `a` idle (so Restart with asks no consent) as a directly integrated agent's session of
 /// [`direct_launch`] whose Restart offer is `offer`, in the helm's wire form, keeping its recorded install.
 fn a_runs_a_direct_agent(helm: &mut FakeHelm, cx: &mut VisualTestContext, offer: &str) {
-    let a = session("a")
+    a_runs_integration(
+        helm,
+        cx,
+        offer,
+        session("a"),
+        "antigravity-acp",
+        direct_launch(),
+    );
+}
+
+/// Keep the session's install and conversation offer independent of which integration owns it.
+fn a_runs_integration(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    offer: &str,
+    source: crate::session_list::tests::Fixture,
+    kind: &'static str,
+    launch: Value,
+) {
+    let a = source
         .host(9)
         .status(json!({"state": "idle"}))
-        .agent_kind("antigravity-acp")
-        .launch(direct_launch());
+        .agent_kind(kind)
+        .launch(launch);
     let mut changes = change(listing_meta(&["a", "b", "c", "d"], 5, false), &[a], &[]);
     changes.upsert[0].value["host_identity"] = json!("identity9");
     changes.upsert[0].value["restart_offer"] = json!(offer);
     helm.push(changes);
     settle(cx);
+}
+
+/// A captured Codex (Farhelm) thread gives the two fresh starts and the restart different consent rules.
+fn captured_codex(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    a_runs_integration(
+        &mut helm,
+        cx,
+        "resume",
+        // A managed checkout would wait for a separate folder preview before Clone could launch.
+        session("a").unmanaged().not_launched_as_checkout(),
+        "codex-direct",
+        json!({
+            "kind": "agent",
+            "selection": {"harness": "codex-direct", "model": "gpt-5", "permissions": "guarded", "effort": "high"},
+            "start": ["codex", "--no-daemon", "app-server", "--listen", "stdio://"],
+            "resume": null
+        }),
+    );
+    (helm, cx)
+}
+
+/// Clone and Replace with reuse the integration and its permissions, but starting a fresh thread must
+/// neither resume the source's autonomous work nor silently switch to terminal Codex.
+#[gpui::test]
+fn clone_and_replace_with_keep_direct_codex_without_its_thread(cx: &mut TestAppContext) {
+    use super::entry::{open_clone, open_replace_with};
+    for replace in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = captured_codex(&mut app);
+        let open = if replace {
+            open_replace_with
+        } else {
+            open_clone
+        };
+        assert!(cx.update(|window, cx| open("a", window, cx)));
+        settle(cx);
+        assert!(has_node(cx, "launcher-experimental-note"));
+        let body = if replace {
+            super::replace_with_tests::pressed(&mut helm, cx)
+                .body
+                .unwrap()["with"]
+                .clone()
+        } else {
+            answer_catalog(&mut helm, cx, None);
+            super::launch_tests::press(&mut helm, cx, "/api/sessions")
+                .body
+                .unwrap()
+        };
+        assert_eq!(body["launch"]["harness"], "codex-direct");
+        assert_eq!(body["launch"]["permissions"], "guarded");
+        assert!(body["conversation"].is_null());
+        assert!(body["goal_consent"].is_null());
+    }
+}
+
+/// Leave the inspection unanswered so the test controls how much of the wait precedes dispatch.
+fn checking_captured_codex(
+    cx: &mut TestAppContext,
+) -> (FakeHelm, &mut VisualTestContext, FakeCommand) {
+    let (mut helm, cx) = captured_codex(cx);
+    assert!(restart_with(cx, "a"));
+    edit_effort(cx);
+    assert!(restarts(&mut helm, cx).is_empty());
+    test_support::click(cx, "launcher-launch");
+    cx.run_until_parked();
+    let [inspection]: [FakeCommand; 1] = helm
+        .commands()
+        .try_into()
+        .expect("expected only the goal inspection");
+    assert_eq!(inspection.path, "/api/inspect-resume-goal");
+    (helm, cx, inspection)
+}
+
+/// A blank conversation in Restart with keeps the captured thread. Editing effort must inspect that
+/// thread before a restart can resume autonomous work, even though the user typed no conversation ID.
+#[gpui::test]
+fn restart_with_inspects_the_captured_direct_codex_thread(cx: &mut TestAppContext) {
+    let (_, _, inspection) = checking_captured_codex(cx);
+    let body = inspection.body.as_ref().unwrap();
+    assert_eq!(body["kind"], "restart");
+    assert_eq!(body["session_id"], "a");
+    let request = &body["request"];
+    assert_eq!(request["with"]["harness"], "codex-direct");
+    assert_eq!(request["with"]["effort"], "medium");
+    assert!(request["conversation"].is_null());
+    assert!(request["goal_consent"].is_null());
+}
+
+/// An inactive goal lets Restart with proceed without a second press. The same two-second deadline
+/// applies across both requests, and an already announced pill stays up counting from the original press.
+#[gpui::test]
+fn an_inactive_goal_keeps_restart_with_progress(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    const LABEL: &str = "launch-progress-label";
+    for already_shown in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx, inspection) = checking_captured_codex(&mut app);
+        // The inspection binds both the original high effort and the proposed medium effort.
+        let stored = cx.update(|_, cx| {
+            let store = crate::session::current_store(cx).unwrap();
+            let row = store.read(cx).collections().get::<SessionRow>("a").unwrap();
+            json!(row.info.launch)
+        });
+        let mut edited = stored.clone();
+        edited["selection"] = inspection.body.unwrap()["request"]["with"].clone();
+        let answer = json!({
+            "host": 9, "identity": "identity9", "incarnation": 4, "entry_uuid": "entry",
+            "inspection": {
+                "thread_id": "thread", "goal": "inactive",
+                "expected_launch": stored, "launch": edited,
+            }
+        });
+        test_support::advance(
+            cx,
+            Duration::from_millis(if already_shown { 2100 } else { 1100 }),
+        );
+        // Reading the announcement connects the screen reader that supplies the node IDs.
+        let status = test_support::announced(cx, LABEL);
+        assert_eq!(status.is_some(), already_shown);
+        let before = test_support::accessible_node(cx, LABEL);
+        assert_eq!(before.is_some(), already_shown);
+        helm.reply(inspection.id, 200, Some(answer.clone()));
+        let sent = restarts(&mut helm, cx);
+        let [restart] = &sent[..] else {
+            panic!("expected one restart after inspection, got {sent:?}");
+        };
+        assert_eq!(restart.body.as_ref().unwrap()["goal_consent"], answer);
+        assert_eq!(test_support::announced(cx, LABEL), status);
+        assert_eq!(test_support::accessible_node(cx, LABEL), before);
+        test_support::advance(cx, Duration::from_secs(1));
+        assert_eq!(
+            name_of(cx, "launch-progress").as_deref(),
+            Some("Restarting on host9…")
+        );
+        let elapsed = if already_shown { 3 } else { 2 };
+        assert_eq!(
+            cx.update(|_, cx| outcome::waited_seconds("a", Work::Restart, cx)),
+            Some(elapsed)
+        );
+        let lines = crate::session_list::tests::painted(&test_support::frame(cx));
+        assert!(lines.contains(&format!("{elapsed} s")), "{lines:?}");
+        helm.reply(restart.id, 200, None);
+        settle(cx);
+        assert_eq!(name_of(cx, "launch-progress"), None);
+    }
 }
 
 /// What the required conversation field says for a directly integrated agent (R-0B625: the field "explains why"). It

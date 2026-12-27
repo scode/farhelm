@@ -1462,9 +1462,9 @@ class ScenarioTest(unittest.TestCase):
     def test_the_launch_choices_are_the_wires(self):
         """The app reads staged history using the wire names from crates/farhelm-proto/src/launch.rs. A mismatch
         would break app startup. Include every `LaunchHarness` except `custom`, which needs a registered agent, and
-        the hidden choices (retired Cursor and Grok, unoffered direct Codex). Include every `LaunchEffort` and
-        `LaunchPermission` except `custom`, which needs flags a scenario cannot give. The wire uses snake_case unless
-        the variant has a `#[serde(rename = "...")]` (Antigravity (Farhelm)'s `antigravity-acp`)."""
+        the retired `cursor` and `grok`, whose setups are hidden. Include every `LaunchEffort` and `LaunchPermission` except
+        `custom`, which needs flags a scenario cannot give. The wire uses snake_case unless the variant has a
+        `#[serde(rename = "...")]` (Antigravity (Farhelm)'s `antigravity-acp`)."""
         source = (REPO / "crates/farhelm-proto/src/launch.rs").read_text()
 
         def variants(name: str) -> list[str]:
@@ -1484,7 +1484,7 @@ class ScenarioTest(unittest.TestCase):
                     rename = None
             return names
 
-        omitted = ("custom", "cursor", "grok", "codex-direct")
+        omitted = ("custom", "cursor", "grok")
         self.assertEqual(sorted(gui_agent.LAUNCH_HARNESSES + omitted), sorted(variants("LaunchHarness")))
         self.assertEqual(sorted(gui_agent.LAUNCH_EFFORTS), sorted(variants("LaunchEffort")))
         self.assertEqual(sorted(gui_agent.LAUNCH_PERMISSIONS + ("custom",)), sorted(variants("LaunchPermission")))
