@@ -446,7 +446,10 @@ launching. A new host already gone at the first look counts as no host left. Onl
 and the sweep confirmed (`crates/farhelm-supervisor/src/service/core/CONTRACT.md`, R-C0AHZ), restores the previous run,
 whose host goes back with a fresh runtime under the claimed generation, which the store keeps, so its transcript stays
 viewable and its writes land; that runtime, and a later supervisor's, adopts the host although its tag names the earlier
-generation (R-KMFRF). Otherwise the session stays on the new generation as launching, read through the new host when
+generation (R-KMFRF). When Restart carried the host of a launch later than the row's, undo leaves the row launching
+with no address so a later supervisor's Restart still reads that host
+(`crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md`, R-6EKEX).
+After an inconclusive failure the session stays on the new generation as launching, read through the new host when
 that host could not be ended, fenced or read (it is left running), and with no runtime when only the sweep could not be
 confirmed; the Restart's error names what could not be confirmed. If the failure is definitive but the store refuses to
 restore the previous run, the session stays on the claimed generation as launching, with the fresh runtime on the
@@ -462,6 +465,7 @@ for the next Restart or Delete (R-SQ6T4). The separator and the choice between r
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_rechecks_background_work_at_close,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_after_undo_recovers_the_later_transcript_on_reload,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_after_the_host_is_gone,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_the_surviving_host_never_saved,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_does_not_recover_the_previous_hosts_input,

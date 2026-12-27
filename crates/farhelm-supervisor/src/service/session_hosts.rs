@@ -529,6 +529,14 @@ pub(super) struct DeleteRecords {
     pub(super) damaged: Vec<PathBuf>,
 }
 
+/// One complete listing supplies both the hosts to settle and the numbers a
+/// replacement must avoid. A failed start can leave only a status or spec.
+#[derive(Default)]
+pub(super) struct LaunchFiles {
+    pub(super) records: Vec<PathBuf>,
+    pub(super) highest: Option<i64>,
+}
+
 impl Supervisor {
     /// Read without fencing a first stage or contacting a host. When the
     /// launch is unconfirmed, even fencing it can stop the very program
@@ -976,10 +984,18 @@ impl Supervisor {
     /// `settle_outstanding_launches` does: a tab record names a tab host,
     /// whose shell is not the agent's.
     pub(crate) async fn launch_records_of(&self, session_id: &str) -> anyhow::Result<Vec<PathBuf>> {
+        Ok(self.launch_files_of(session_id).await?.records)
+    }
+
+    /// Never allocate from a partial listing. A restored row can predate
+    /// any of these artifacts, including ones whose hosts have since gone.
+    pub(super) async fn launch_files_of(&self, session_id: &str) -> anyhow::Result<LaunchFiles> {
         let launch_dir = self.state_dir.join("launch");
         let mut entries = match tokio::fs::read_dir(&launch_dir).await {
             Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(LaunchFiles::default());
+            }
             Err(error) => {
                 return Err(anyhow::Error::new(error).context(format!(
                     "listing {} for launch records",
@@ -987,7 +1003,7 @@ impl Supervisor {
                 )));
             }
         };
-        let mut records = Vec::new();
+        let mut files = LaunchFiles::default();
         while let Some(entry) = entries
             .next_entry()
             .await
@@ -995,15 +1011,21 @@ impl Supervisor {
         {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name.ends_with(".host")
-                && crate::launch::parse_launch_file_name(&name)
-                    .is_some_and(|(id, _)| id == session_id)
-            {
-                records.push(entry.path());
+            let Some((id, owner)) = crate::launch::parse_launch_file_name(&name) else {
+                continue;
+            };
+            if id != session_id {
+                continue;
+            }
+            if let crate::launch::LaunchFileOf::Launch(generation) = owner {
+                files.highest = files.highest.max(Some(generation));
+            }
+            if name.ends_with(".host") {
+                files.records.push(entry.path());
             }
         }
-        records.sort();
-        Ok(records)
+        files.records.sort();
+        Ok(files)
     }
 
     /// Settle a terminal host for Delete or a tab close. The caller

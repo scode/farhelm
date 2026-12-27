@@ -216,8 +216,9 @@ test:crates/farhelm-supervisor/src/service/ticker.rs::boot_interrupted_launch_re
 ### R-P3SAJ: Boot-ended proof
 
 Schema 30 records the proof (`launch_boot_ended`) for all retained launches in the boot-change transaction, without
-altering already-ended outcomes, and restores it on later same-boot supervisor reloads. A definitively aborted restart
-restores it with the prior external run's facts under the advanced generation.
+altering already-ended outcomes, and restores it on later same-boot supervisor reloads. A definitively aborted Restart
+restores it under the advanced generation unless it kept a later launch's host. Then it leaves the proof clear
+(R-N0C8H).
 
 Accepted gap: a reboot that an older supervisor already consumed cannot be reconstructed, so older rows default to
 unknown.

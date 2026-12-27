@@ -181,6 +181,11 @@ pub(super) struct RestartSeed {
 /// A gone current host's record still distinguishes an unresolved launch from one that never started.
 #[derive(Default)]
 pub(super) struct SettledAgentLaunches {
+    /// Includes artifacts of hosts retired during settlement.
+    pub(super) highest: Option<i64>,
+    /// An undo must leave this host discoverable even though the new
+    /// generation will move past it.
+    pub(super) kept_later: bool,
     pub(super) roots: Vec<(u32, u64)>,
     pub(super) gone_current_records: Vec<PathBuf>,
 }
@@ -587,8 +592,12 @@ impl Supervisor {
             ),
             None => (None, None),
         };
-        let mut settled = SettledAgentLaunches::default();
-        for path in self.launch_records_of(session_id).await? {
+        let files = self.launch_files_of(session_id).await?;
+        let mut settled = SettledAgentLaunches {
+            highest: files.highest,
+            ..Default::default()
+        };
+        for path in files.records {
             // Only the agent's launches after the held host's. An earlier one
             // belongs to a host a confirmed later launch replaced, whose
             // program the Restart that replaced it stopped, and which is ended
@@ -657,6 +666,9 @@ impl Supervisor {
                     info,
                 } => match crate::hosts::HostTag::decode(&info.tag) {
                     Ok(tag) if tag.session_id == session_id => {
+                        if let crate::hosts::HostRole::Agent { generation } = tag.role {
+                            settled.kept_later |= generation > entry.generation;
+                        }
                         let (child, info) = crate::hosts::terminal::pin_child(&mut *connection)
                             .await
                             .map_err(|error| refused(error.to_string()))?;
@@ -2228,6 +2240,8 @@ mod tests {
                 &entry,
                 &snapshot,
                 RelaunchPlan {
+                    highest: None,
+                    kept_later: false,
                     extra_instructions: None,
                     setup_persistent_hooks: false,
                     clear_capture: false,
@@ -2352,6 +2366,8 @@ mod tests {
                 &entry,
                 &snapshot,
                 RelaunchPlan {
+                    highest: None,
+                    kept_later: false,
                     extra_instructions: None,
                     setup_persistent_hooks: false,
                     clear_capture: false,

@@ -34,6 +34,8 @@ CONTRACT.
 
 **Restart's sequence**
 
+- R-5P8S9: In the claim transaction, without moving the row first, Restart takes one more than the highest of the stored
+  number and all agent launch numbers seen during settlement, even those retired then. Refuse overflow.
 - R-R68CG: A terminal host's Restart leaves launch records of generations at or before the held host's alone in its
   settle: earlier ones are left to a later start and to Delete, so a wedged one never holds a Restart up, and the held
   host's own is R-5S878's (a directly integrated agent's settle is R-BQ832's).
@@ -58,7 +60,8 @@ CONTRACT.
   waypoint removal tried (failures reported with the launch error), its tree swept; its host record stays until the
   sweep and scope are settled.
 - R-H47Y8: Beyond R-KZ016, a definitive unwind tries to restore the previous outcome, `terminal_address` and old host as
-  the session's terminal; once an orderly stop has gathered the terminals, a placeholder goes back instead.
+  the session's terminal. Once an orderly stop has gathered the terminals, a placeholder goes back instead. If Restart
+  kept a host from a launch later than the row's, the row stays launching with no address (R-6EKEX).
 - R-ZWW0Y: Beyond R-KZ016, if the replacement's end, scope or tree cleanup cannot be confirmed, the new generation keeps
   its launching row and record; the old host stays reachable by its record.
 - R-XKDVE: A retry that finds the current generation's recorded host gone keeps the launch record until sweep and scope
@@ -225,6 +228,20 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_placeholder_retries_only_an_unconfirmed_end,
 test:crates/farhelm/tests/e2e/host_tabs.rs::an_exited_host_tab_is_reaped_on_its_hosts_exit, review
 
+### R-5P8S9: Restart reserves the next unused launch
+
+Settlement lists the launch directory in full. Every recognized agent artifact for this session counts, even if
+settlement retires it. Tab records do not count. The generation transaction takes one more than the larger of the
+stored generation and the highest number seen, refusing overflow. No preliminary move of the row is needed. A restored
+backup can leave files of a later launch, including a failure sentinel which would otherwise apply to the new run
+(R-HWJTJ). Recovery orders launches by these numbers and running hosts carry them in their tags (R-HQJ57, R-PJ6RK).
+
+enforced_by:
+test:crates/farhelm/tests/e2e/host_relaunches.rs::undo_after_restore_keeps_the_surviving_later_terminal,
+test:crates/farhelm/tests/e2e/host_relaunches.rs::a_terminal_restart_steps_past_a_later_status_file,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_skips_every_kind_of_launch_artifact,
+test:crates/farhelm-supervisor/src/store.rs::a_relaunch_generation_cannot_wrap_or_move_the_row_on_overflow
+
 ### R-R68CG: Earlier records are not Restart's
 
 Records of generations earlier than the held host's belong to hosts a confirmed later launch replaced, whose programs
@@ -326,12 +343,15 @@ test:crates/farhelm/tests/e2e/host_relaunches.rs::an_unusable_replacement_host_i
 Beyond R-KZ016 (a failed start Farhelm confirms has ended keeps the previous terminal): after a definitive unwind the
 supervisor tries to restore the previous outcome, the row's `terminal_address`, and the old host as the session's
 terminal. The generation stays advanced, so the row's `terminal_address` then names a host tagged with an earlier
-generation, which reload takes as the row's own. The restored terminal, like a published one, goes back only before an
+generation, which reload takes as the row's own. If Restart kept a host of a launch later than the row's, undo leaves
+the outcome launching and the address empty (R-6EKEX). The next start then takes that newer host instead of ending it
+as superseded (R-SC37A). The restored terminal, like a published one, goes back only before an
 orderly stop gathers the host terminals; otherwise a placeholder goes back, with its runtime stopped. A runtime the
 restored entry does not hold is stopped.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_refused_replacement_keeps_the_previous_host_for_this_and_the_next_supervisor,
+test:crates/farhelm/tests/e2e/host_relaunches.rs::undo_after_restore_keeps_the_surviving_later_terminal,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_failed_host_restart_after_a_stop_began_restores_a_placeholder
 
 ### R-ZWW0Y: An ambiguous replacement keeps its launching row

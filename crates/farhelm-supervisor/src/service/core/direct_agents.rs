@@ -1491,6 +1491,8 @@ pub(super) fn retrying_host_refusal_for(
 /// ([`Supervisor::settle_earlier_agent_hosts`]).
 #[derive(Default)]
 pub(crate) struct EarlierLaunches {
+    /// Every agent artifact reserves its number, even without a host record.
+    highest: Option<i64>,
     /// The launches whose hosts were settled, with their files: the Restart
     /// sweeps their scopes, then removes their records.
     pub(crate) settled: Vec<(i64, LaunchArtifacts)>,
@@ -2847,8 +2849,12 @@ impl Supervisor {
                 format!("{why}. {status}, so nothing was restarted. Try again."),
             ))
         };
-        let mut earlier = EarlierLaunches::default();
-        for path in self.launch_records_of(id).await? {
+        let files = self.launch_files_of(id).await?;
+        let mut earlier = EarlierLaunches {
+            highest: files.highest,
+            ..Default::default()
+        };
+        for path in files.records {
             // Tab records name tab hosts, whose shells are not the agent's.
             let generation = match path
                 .file_name()
@@ -4403,25 +4409,6 @@ impl Supervisor {
             return Err(error
                 .context("The previous run ended, but Farhelm could not resume the conversation"));
         }
-        // A carried host of a launch later than the row's exists only after an
-        // older database was put back and the start could not read it
-        // (`RunCells::later_launch_unread`). Its record stays until the new
-        // host is published, so the new launch must not take its generation,
-        // which is the next one after the row's. Moving the row to the launch
-        // first, as the start does for one it can read, puts the new launch
-        // past it; the saved model and effort stay for the claim below. A row
-        // no longer at the entry's generation was moved by an earlier attempt
-        // that then failed to claim.
-        if let Some(carried) = &earlier.carried
-            && carried.generation > entry.generation
-            && let Err(error) = self
-                .store
-                .adopt_later_launch(&id, entry.generation, carried.generation, scoped, true)
-                .await
-        {
-            self.reopen_previous_runtime(entry, None).await;
-            return Err(error.context("recording the launch this restart replaces"));
-        }
         // Even submitting the identical launch clears the saved choices.
         let claim = self
             .store
@@ -4435,9 +4422,10 @@ impl Supervisor {
                 false,
                 Some(crate::store::TerminalKind::AgentHost),
                 restart_with.as_ref(),
+                earlier.highest,
             )
             .await;
-        let claim = match claim {
+        let mut claim = match claim {
             Ok(crate::store::RelaunchDecision::Claimed(claim)) => claim,
             Err(error) => {
                 self.reopen_previous_runtime(entry, None).await;
@@ -4461,6 +4449,13 @@ impl Supervisor {
                 .into());
             }
         };
+        if earlier
+            .carried
+            .as_ref()
+            .is_some_and(|host| host.generation > entry.generation)
+        {
+            claim.prior.keep_later_host();
+        }
         let generation = claim.generation;
         let scope = super::launch_scope_unit(&id, generation, claim.scoped);
         self.detach_for_restart(&id).await;

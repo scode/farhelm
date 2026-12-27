@@ -2,6 +2,13 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## Restart after restoring an older database
+
+- 2026-12-27 (R-5P8S9, R-N0C8H, R-ZRWZT) The move described on 2026-12-24 could change the row even if Restart never
+  claimed the replacement. Restart now takes the highest launch number directly into its claim. This preserves saved
+  choices without a special adoption mode. Undo keeps the higher number, so when a later host survived, the row must
+  stay open to recovery or the next startup could discard that host as obsolete.
+
 ## Terminal kind and the tmux columns (schemas 32 to 34)
 
 - undated (R-VMF9S, R-HSF8C, R-FBJMY, R-D2PVJ): supervisor schema 32 added the session column `terminal_kind` with

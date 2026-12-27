@@ -831,13 +831,14 @@ async fn a_fresh_start_that_goes_wrong_still_names_the_conversation() {
             }
             _ => Ok(()),
         }));
+        let collision = obstruct_next_spec(&mut seams);
         let session =
             claude_session_with(&state, Transcript::Missing, Launch::Agent, None, seams).await;
         let (sup, id) = (&session.sup, &session.id);
         let nothing_starts = matches!(wrong, Wrong::AbortFails | Wrong::AbortRestoresNothing);
         if nothing_starts {
             let obstruction = crate::launch::spec_path_for_launch(state.path(), id, 1);
-            drop(std::fs::File::create_new(obstruction).expect("occupy the next launch spec"));
+            *collision.lock().unwrap() = Some(obstruction);
         }
         let error = restart(&session, Launch::Agent, How::Plain)
             .await
@@ -939,7 +940,10 @@ async fn a_client_that_disconnects_still_gets_the_dropped_conversations_notice()
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_fresh_start_that_fails_before_spawning_keeps_the_old_capture() {
     let state = StateDir::new();
-    let session = claude_session(&state, Transcript::Missing, Launch::Command, None).await;
+    let mut seams = host_seams();
+    let collision = obstruct_next_spec(&mut seams);
+    let session =
+        claude_session_with(&state, Transcript::Missing, Launch::Command, None, seams).await;
     let (sup, id) = (&session.sup, &session.id);
     let before = sup.store.session(id).await.unwrap().unwrap();
     assert!(
@@ -949,7 +953,7 @@ async fn a_fresh_start_that_fails_before_spawning_keeps_the_old_capture() {
     // A launch-spec collision fails the relaunch after the generation transaction cleared the capture and before the
     // new terminal can start: the definitive pre-spawn failure whose abort restores what the transaction cleared.
     let obstruction = crate::launch::spec_path_for_launch(state.path(), id, before.generation + 1);
-    drop(std::fs::File::create_new(&obstruction).expect("occupy the next launch spec"));
+    *collision.lock().unwrap() = Some(obstruction.clone());
     let error = restart(&session, Launch::Command, How::Plain)
         .await
         .expect_err("the launch-spec collision aborts the Restart");

@@ -395,8 +395,9 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::restart_with_claude_yolo_u
 
 ### R-C0AHZ: Which launch survives a failed Restart with
 
-A definitive relaunch failure restores the previous launch with the rest of the previous run. Every other outcome keeps
-the replacement, because its process has started or may have: a relaunch that published its new process and then hit a
+A definitive relaunch failure restores the previous launch with the rest of the previous run, except the outcome and
+address when Restart kept the host of a launch later than the row's (R-6EKEX). Every other outcome keeps the
+replacement, because its process has started or may have: a relaunch that published its new process and then hit a
 cleanup or reply error, an ambiguous failure left for reload to reconcile, and a crash after the generation opened. A
 definitive failure whose undo the database refuses also keeps the replacement as launching; a directly integrated
 agent's session then still reads its previous host (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
@@ -405,6 +406,8 @@ launch.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_whose_undo_cannot_be_saved_leaves_the_session_usable,
+test:crates/farhelm/tests/e2e/host_relaunches.rs::undo_after_restore_keeps_the_surviving_later_terminal,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_after_undo_recovers_the_later_transcript_on_reload,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unsaved_undo_leaves_the_replacement_launchs_model_alone,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_refused_restart_with_keeps_the_previous_launch,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::an_interrupted_restart_with_keeps_its_launch_through_the_next_start,
