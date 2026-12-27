@@ -192,7 +192,8 @@ pub(crate) async fn get_agent_trust(
     }
 }
 
-/// An explicit boolean changes only the selected harness's global opt-in.
+/// An explicit boolean changes one global opt-in. Terminal Codex and
+/// Codex (Farhelm) share the Codex setting.
 /// The legacy Claude route remains available with exactly the same grammar.
 /// Persistence and invalidation share ownership: SQLite can finish after a
 /// disconnected caller drops its waiter, and that write must still be announced.
@@ -221,7 +222,7 @@ pub(crate) async fn put_agent_trust(
 fn trust_column(harness: LaunchHarness) -> anyhow::Result<&'static str> {
     match harness {
         LaunchHarness::Claude => Ok("claude_trust"),
-        LaunchHarness::Codex => Ok("codex_trust"),
+        LaunchHarness::Codex | LaunchHarness::CodexDirect => Ok("codex_trust"),
         LaunchHarness::Muse => Ok("muse_trust"),
         LaunchHarness::Pi => Ok("pi_trust"),
         LaunchHarness::Antigravity => Ok("antigravity_trust"),
@@ -253,7 +254,9 @@ fn agent_trust_state(
             snapshot.claude_trust,
             preferences.claude_trust_hint_dismissed,
         ),
-        LaunchHarness::Codex => (snapshot.codex_trust, preferences.codex_trust_hint_dismissed),
+        LaunchHarness::Codex | LaunchHarness::CodexDirect => {
+            (snapshot.codex_trust, preferences.codex_trust_hint_dismissed)
+        }
         LaunchHarness::Muse => (snapshot.muse_trust, preferences.muse_trust_hint_dismissed),
         LaunchHarness::Pi => (snapshot.pi_trust, preferences.pi_trust_hint_dismissed),
         LaunchHarness::Antigravity => (
@@ -922,8 +925,8 @@ mod claude_trust_tests {
             .unwrap()
     }
 
-    /// Each route names exactly one switch. The old Claude route and the
-    /// generic Claude route must see the same state, without broadening PUT.
+    /// Both Codex routes see the same switch and dismissal. The old Claude
+    /// route and the generic Claude route must agree without broadening PUT.
     #[farhelm_testtrace::test]
     async fn agent_trust_routes_are_independent_and_keep_claude_compatibility() {
         let harness = rest_harness::idle_helm().await;
@@ -986,6 +989,7 @@ mod claude_trust_tests {
         for (agent, dismissed) in [
             ("claude", false),
             ("codex", true),
+            ("codex-direct", true),
             ("muse", false),
             ("pi", true),
             ("antigravity", true),
@@ -4266,6 +4270,7 @@ mod tests {
             entry.creation_seq = Some(sequence as u64);
             entry.launch = crate::launches::test_agent_launch(farhelm_proto::LaunchSelection {
                 custom_agent: None,
+                guarded_reviewer: None,
                 permission_flags: None,
                 harness: farhelm_proto::LaunchHarness::Codex,
                 model: Some(format!("model-{sequence}")),
@@ -4285,6 +4290,7 @@ mod tests {
             creation_seq: Some(9_999),
             launch: crate::launches::test_agent_launch(farhelm_proto::LaunchSelection {
                 custom_agent: None,
+                guarded_reviewer: None,
                 permission_flags: None,
                 harness: farhelm_proto::LaunchHarness::Codex,
                 model: Some("gpt-6-astra".into()),

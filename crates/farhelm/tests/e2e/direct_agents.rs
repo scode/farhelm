@@ -109,6 +109,7 @@ impl FakeAcp {
                 model: None,
                 effort: None,
                 permissions: Some(LaunchPermission::Guarded),
+                guarded_reviewer: None,
                 permission_flags: None,
                 wrapper_prefix: None,
                 workspace_trust: None,

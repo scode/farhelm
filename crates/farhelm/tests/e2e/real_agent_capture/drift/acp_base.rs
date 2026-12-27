@@ -308,6 +308,7 @@ pub(super) async fn with_acp(
         custom_agent: None,
         model: None,
         effort: None,
+        guarded_reviewer: None,
         permission_flags: None,
         wrapper_prefix: None,
         container: None,

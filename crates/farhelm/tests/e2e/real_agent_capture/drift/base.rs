@@ -46,6 +46,7 @@ async fn base_session(kind: LaunchHarness, profile: &Harness) -> DriftResult {
             .hook_witness
             .is_none()
             .then_some(LaunchPermission::Yolo),
+        guarded_reviewer: None,
         permission_flags: None,
         wrapper_prefix: None,
         container: None,
@@ -130,7 +131,7 @@ fn command_probe(kind: LaunchHarness) -> Option<CommandProbe> {
         Codex => Some(CommandProbe::Codex),
         OpenCode => Some(CommandProbe::OpenCode),
         Claude | Antigravity | Goose | GrokBuild | Grok | Muse | Pi | Omp | Cursor | Bash | Zsh
-        | Custom | AntigravityAcp => None,
+        | Custom | AntigravityAcp | CodexDirect => None,
     }
 }
 
@@ -301,6 +302,7 @@ fn codex_probe_selection(kind: LaunchHarness) -> LaunchSelection {
         model: None,
         effort: None,
         permissions: None,
+        guarded_reviewer: None,
         permission_flags: None,
         wrapper_prefix: None,
         container: None,
@@ -908,7 +910,7 @@ drift_cases! {
 }
 
 /// The base category is the default, so every built-in agent this suite can drive in a terminal must have a case there.
-/// Shells have no agent to check. Direct agents use `acp_base` because they have no terminal screen to read.
+/// Shells have no agent to check. Direct agents have no terminal screen to read.
 #[farhelm_testtrace::test]
 fn base_covers_all_builtin_agent_harnesses() {
     let mut kinds = HARNESSES.to_vec();

@@ -18,6 +18,7 @@ fn launch(container: Option<ContainerConfig>) -> SessionLaunch {
             model: None,
             effort: None,
             permissions: None,
+            guarded_reviewer: None,
             permission_flags: None,
             wrapper_prefix: None,
             container,

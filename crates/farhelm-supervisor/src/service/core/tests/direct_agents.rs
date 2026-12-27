@@ -1796,6 +1796,205 @@ async fn a_direct_restart_resumes_no_conversation_its_kind_refuses() {
     assert!(!runtime.is_closed(), "nothing was stopped");
 }
 
+/// The helm supplies the trust marker, but only the supervisor knows the
+/// final directory. Exercise that split below the admission check while
+/// the integration is still unavailable for new sessions.
+fn codex_direct_launch(trust: Option<bool>) -> SessionLaunch {
+    let mut launch = direct_row("s1", 1).launch;
+    let SessionLaunch::Agent {
+        selection, start, ..
+    } = &mut launch
+    else {
+        unreachable!()
+    };
+    selection.harness = farhelm_proto::LaunchHarness::CodexDirect;
+    selection.workspace_trust = trust;
+    *start = ["codex", "--no-daemon", "app-server", "--listen", "stdio://"]
+        .map(String::from)
+        .to_vec();
+    if trust == Some(true) {
+        start.extend([
+            "-c".into(),
+            crate::agent_kind::CODEX_TRUSTED_CWD_PLACEHOLDER.into(),
+        ]);
+    }
+    launch
+}
+
+/// The app server takes the same project key as terminal Codex but none
+/// of its profile or hook setup. Off leaves Codex's own trust policy in
+/// effect, including any trust Codex saves when it opens the thread.
+#[farhelm_testtrace::test]
+async fn codex_direct_trust_uses_only_the_launch_directory() {
+    use crate::agent_kind::LaunchPhase;
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    let dir = state.path().join("a \"quoted\" directory");
+    std::fs::create_dir(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let cwd = dir.to_str().unwrap();
+    for (id, trust) in [("on", Some(true)), ("off", None)] {
+        let launch = codex_direct_launch(trust);
+        let prepared = sup
+            .prepare_launch(
+                id,
+                "credential",
+                0,
+                launch.start_argv().unwrap(),
+                ShellSource::of(&launch, LaunchPhase::Start),
+                &IntegrationSnapshot::of(&launch),
+                FarhelmArgsMode::of(&launch, LaunchPhase::Start),
+                cwd,
+                None,
+                None,
+                None,
+                false,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let spec: crate::launch::LaunchSpec =
+            serde_json::from_slice(&std::fs::read(prepared.artifacts.spec()).unwrap()).unwrap();
+        assert_eq!(spec.profile, None);
+        assert_eq!(
+            spec.argv[..5],
+            ["codex", "--no-daemon", "app-server", "--listen", "stdio://"]
+        );
+        if trust == Some(true) {
+            assert_eq!(spec.argv.len(), 7);
+            assert_eq!(spec.argv[5], "-c");
+            let config: toml::Value = spec.argv[6].parse().unwrap();
+            assert_eq!(
+                config["projects"][cwd]["trust_level"].as_str(),
+                Some("trusted")
+            );
+        } else {
+            assert_eq!(spec.argv.len(), 5);
+        }
+    }
+}
+
+/// A credential sync can add an endpoint after the helm checked the
+/// launch. Even a tokenless endpoint must refuse Restart while the old
+/// runtime is still connected. Claude credentials alone are fine.
+#[farhelm_testtrace::test]
+async fn codex_direct_refuses_a_managed_endpoint_before_stopping() {
+    use crate::direct_agent::DirectStatus;
+    use crate::direct_agent::runtime::Link;
+    use crate::recipe_credentials::{
+        CODEX_ENDPOINT_TOKEN_ENV, CodexEndpoint, RecipeCredentials, host_file,
+    };
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    let runtime = DirectAgentHandle::reporting(DirectStatus {
+        link: Link::Connected,
+        core: Some(idle_core_status()),
+        refused_before: false,
+    });
+    let mut entry = entry_with(None, LastOutcome::Running);
+    entry.info.launch = codex_direct_launch(None);
+    entry.snapshot = IntegrationSnapshot::of(&entry.info.launch);
+    entry.direct = Some(runtime.clone());
+    let entry = Arc::new(entry);
+    let snapshot = SessionSnapshot {
+        kind: AgentKind::CodexDirect,
+        launch_kind: LaunchKind::Agent,
+        resume_template: None,
+        captured_conversation: Some("s1".into()),
+        generation: 1,
+        restart_offer: RestartOffer::Resume,
+        persistent_hook_setup: Default::default(),
+        resume_argv: None,
+        capture_ownership_version: 0,
+        canonical_cwd: None,
+    };
+    let path = host_file(state.path());
+    let mut credentials = RecipeCredentials::default();
+    credentials
+        .env
+        .insert("ANTHROPIC_AUTH_TOKEN".into(), "fixture".into());
+    std::fs::write(&path, serde_json::to_vec(&credentials).unwrap()).unwrap();
+    let checked = sup.direct_credentials(snapshot.kind).await.unwrap();
+    assert_eq!(checked.env, credentials.env);
+    // An inherited token is independent of the saved endpoint. Only the
+    // direct Codex child must lose it. Keep credentials for other tools.
+    let mut env = vec![
+        (CODEX_ENDPOINT_TOKEN_ENV.into(), "inherited".into()),
+        ("GH_TOKEN".into(), "github".into()),
+    ];
+    super::super::direct_agents::inject_direct_credentials(snapshot.kind, checked, &mut env);
+    assert_eq!(env.len(), 2);
+    assert!(env.contains(&("GH_TOKEN".into(), "github".into())));
+    assert!(env.contains(&("ANTHROPIC_AUTH_TOKEN".into(), "fixture".into())));
+    for has_token in [false, true] {
+        credentials.codex_endpoint = Some(CodexEndpoint {
+            base_url: "https://example.invalid/v1".into(),
+            has_token,
+        });
+        if has_token {
+            credentials
+                .env
+                .insert(CODEX_ENDPOINT_TOKEN_ENV.into(), "fixture".into());
+        }
+        std::fs::write(&path, serde_json::to_vec(&credentials).unwrap()).unwrap();
+        let checked = sup
+            .direct_credentials(AgentKind::AntigravityAcp)
+            .await
+            .unwrap();
+        assert_eq!(checked.codex_endpoint.unwrap().has_token, has_token);
+        // A create must fail before it writes a spec, even if the helm
+        // admitted the launch before credential delivery reached the host.
+        let launch = &entry.info.launch;
+        let result = sup
+            .start_direct_create(
+                "new",
+                "credential",
+                0,
+                launch.start_argv().unwrap(),
+                ShellSource::of(launch, crate::agent_kind::LaunchPhase::Start),
+                &entry.snapshot,
+                FarhelmArgsMode::of(launch, crate::agent_kind::LaunchPhase::Start),
+                state.path().to_str().unwrap(),
+                None,
+                None,
+                DirectStart {
+                    config_overrides: None,
+                    conversation: None,
+                    initial_prompt: None,
+                    extra_instructions: None,
+                    carried: Default::default(),
+                    restart: false,
+                },
+            )
+            .await
+            .unwrap();
+        let Err(FailedStart::Spec(error)) = result else {
+            panic!("expected a pre-spawn refusal");
+        };
+        assert_eq!(
+            error.downcast_ref::<RequestError>().unwrap().message,
+            snapshot.kind.validate_codex_endpoint(true).unwrap_err()
+        );
+        assert!(!runtime.is_closed());
+        let error = sup
+            .restart_direct_session(&entry, &snapshot, true, None, None, None)
+            .await
+            .expect_err("Restart must refuse the configured Codex endpoint");
+        let error = error.downcast_ref::<RequestError>().unwrap();
+        assert_eq!(error.kind, ErrorKind::Conflict);
+        assert_eq!(
+            error.message,
+            snapshot.kind.validate_codex_endpoint(true).unwrap_err()
+        );
+        assert!(!runtime.is_closed(), "nothing was stopped");
+    }
+}
+
 // ---- Stored sessions -------------------------------------------------------------
 
 /// A direct-agent session as a supervisor finds it at startup, for tests
@@ -1831,6 +2030,7 @@ pub(super) fn direct_row(id: &str, generation: i64) -> crate::store::StoredSessi
         // command, since it resumes over its protocol.
         launch: SessionLaunch::Agent {
             selection: farhelm_proto::LaunchSelection {
+                guarded_reviewer: None,
                 harness: farhelm_proto::LaunchHarness::AntigravityAcp,
                 custom_agent: None,
                 model: None,

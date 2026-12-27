@@ -493,6 +493,7 @@ export ANTHROPIC_BASE_URL='{SHELL_URL}'
             model: None,
             effort: None,
             permissions: None,
+            guarded_reviewer: None,
             permission_flags: None,
             wrapper_prefix: None,
             container: None,
@@ -730,6 +731,7 @@ async fn codex_recipe_endpoint_follows_start_and_resume_without_serializing_the_
             model: None,
             effort: None,
             permissions: None,
+            guarded_reviewer: None,
             permission_flags: None,
             wrapper_prefix: None,
             container: None,
@@ -1303,6 +1305,7 @@ async fn a_wrapper_launch_runs_its_wrapper_in_the_host() {
     .await;
     let selection = farhelm_proto::LaunchSelection {
         custom_agent: None,
+        guarded_reviewer: None,
         permission_flags: None,
         harness: farhelm_proto::LaunchHarness::Claude,
         model: None,
@@ -2334,6 +2337,7 @@ fn unexecutable_agent(program: &Path) -> farhelm_proto::SessionLaunch {
             model: None,
             effort: None,
             permissions: None,
+            guarded_reviewer: None,
             permission_flags: None,
             wrapper_prefix: None,
             container: None,

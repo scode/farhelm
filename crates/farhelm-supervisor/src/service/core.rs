@@ -4066,6 +4066,7 @@ mod container_restart_validation_tests {
         let launch = farhelm_proto::SessionLaunch::Agent {
             custom_reporting: None,
             selection: farhelm_proto::LaunchSelection {
+                guarded_reviewer: None,
                 custom_agent: None,
                 harness: farhelm_proto::LaunchHarness::Claude,
                 model: None,
@@ -8566,6 +8567,7 @@ impl Supervisor {
             | AgentKind::Pi
             | AgentKind::Grok
             | AgentKind::Antigravity
+            | AgentKind::CodexDirect
             | AgentKind::AntigravityAcp
             | AgentKind::Muse
             | AgentKind::Custom
@@ -8604,6 +8606,7 @@ impl Supervisor {
             | AgentKind::Goose
             | AgentKind::Muse
             | AgentKind::Antigravity
+            | AgentKind::CodexDirect
             | AgentKind::AntigravityAcp
             | AgentKind::Custom
             | AgentKind::Generic => {}
@@ -18056,7 +18059,7 @@ impl Supervisor {
             )),
             // A directly integrated agent's identity arrives over its
             // protocol; a hook report claiming one is never admitted.
-            AgentKind::AntigravityAcp => Err(RequestError::new(
+            AgentKind::CodexDirect | AgentKind::AntigravityAcp => Err(RequestError::new(
                 ErrorKind::Conflict,
                 "a directly integrated agent reports its conversation over its protocol, not \
                  through a hook",
@@ -19348,6 +19351,7 @@ pub(crate) mod tests {
             SessionLaunch::Agent {
                 custom_reporting: None,
                 selection: farhelm_proto::LaunchSelection {
+                    guarded_reviewer: None,
                     custom_agent: None,
                     harness: LaunchHarness::Codex,
                     model: None,
@@ -19489,6 +19493,7 @@ pub(crate) mod tests {
             advice: String::new(),
         };
         let selection = farhelm_proto::LaunchSelection {
+            guarded_reviewer: None,
             custom_agent: None,
             harness: LaunchHarness::Codex,
             model: None,
@@ -19856,6 +19861,7 @@ pub(crate) mod tests {
         SessionLaunch::Agent {
             custom_reporting: None,
             selection: farhelm_proto::LaunchSelection {
+                guarded_reviewer: None,
                 custom_agent: None,
                 harness: LaunchHarness::Claude,
                 model: None,
@@ -20915,6 +20921,7 @@ pub(crate) mod tests {
         let agent = SessionLaunch::Agent {
             custom_reporting: None,
             selection: farhelm_proto::LaunchSelection {
+                guarded_reviewer: None,
                 custom_agent: None,
                 permission_flags: None,
                 harness: LaunchHarness::Claude,
@@ -21416,6 +21423,7 @@ pub(crate) mod tests {
         restart_ambiguous_create(SessionLaunch::Agent {
             custom_reporting: None,
             selection: farhelm_proto::LaunchSelection {
+                guarded_reviewer: None,
                 custom_agent: None,
                 harness: LaunchHarness::Claude,
                 model: None,
@@ -23918,6 +23926,7 @@ pub(crate) mod tests {
         let launch = |reporting: bool| SessionLaunch::Agent {
             custom_reporting: Some(reporting),
             selection: farhelm_proto::LaunchSelection {
+                guarded_reviewer: None,
                 custom_agent: Some("stand-in".into()),
                 harness: LaunchHarness::Custom,
                 model: None,
@@ -24157,6 +24166,7 @@ pub(crate) mod tests {
         let launch = SessionLaunch::Agent {
             custom_reporting: None,
             selection: farhelm_proto::LaunchSelection {
+                guarded_reviewer: None,
                 custom_agent: None,
                 harness,
                 model: None,
@@ -27920,6 +27930,7 @@ await new Promise(() => {});
         let launch = SessionLaunch::Agent {
             custom_reporting: None,
             selection: farhelm_proto::LaunchSelection {
+                guarded_reviewer: None,
                 custom_agent: None,
                 permission_flags: None,
                 harness: LaunchHarness::Omp,
@@ -30633,6 +30644,7 @@ exit 1
         let agent = SessionLaunch::Agent {
             custom_reporting: None,
             selection: farhelm_proto::LaunchSelection {
+                guarded_reviewer: None,
                 custom_agent: None,
                 permission_flags: None,
                 harness: LaunchHarness::Claude,
@@ -30845,6 +30857,7 @@ exit 1
                 &SessionLaunch::Agent {
                     custom_reporting: None,
                     selection: farhelm_proto::LaunchSelection {
+                        guarded_reviewer: None,
                         custom_agent: None,
                         permission_flags: None,
                         harness: LaunchHarness::Codex,
@@ -30876,6 +30889,7 @@ exit 1
         let named_launch = SessionLaunch::Agent {
             custom_reporting: None,
             selection: farhelm_proto::LaunchSelection {
+                guarded_reviewer: None,
                 custom_agent: None,
                 permission_flags: None,
                 harness: LaunchHarness::Codex,
@@ -30928,6 +30942,7 @@ exit 1
         use farhelm_proto::{LaunchPermission, LaunchSelection};
 
         let selection = LaunchSelection {
+            guarded_reviewer: None,
             custom_agent: None,
             harness: LaunchHarness::Codex,
             model: None,
@@ -31287,6 +31302,7 @@ exit 1
         assert_eq!(
             selection,
             &farhelm_proto::LaunchSelection {
+                guarded_reviewer: None,
                 custom_agent: None,
                 permission_flags: None,
                 harness: farhelm_proto::LaunchHarness::Omp,
@@ -35305,11 +35321,9 @@ exit 1
     /// shape a real session has rather than a resume-less fixture that
     /// would pass silently.
     ///
-    /// Antigravity (Farhelm) is the exception that has no bare program to look
-    /// up: it shares the `agy` binary with the Antigravity terminal agent,
-    /// whose snapshot `program_snapshot("agy")` returns, yet a directly
-    /// integrated agent resumes through its protocol and carries no resume
-    /// command at all (R-CWSC0), so its snapshot is built here. Muse,
+    /// Looking up `agy` or `codex` by program would give a directly integrated
+    /// agent its terminal counterpart's resume command. A direct agent resumes
+    /// through its protocol and carries no resume command (R-CWSC0). Muse,
     /// Custom and Generic have no entry in [`program_snapshot`] and get its
     /// generic snapshot.
     fn hook_snapshot(kind: AgentKind) -> IntegrationSnapshot {
@@ -35321,11 +35335,11 @@ exit 1
             AgentKind::Omp => "omp",
             AgentKind::Grok => "grok",
             AgentKind::Antigravity => "agy",
-            AgentKind::AntigravityAcp => {
+            AgentKind::CodexDirect | AgentKind::AntigravityAcp => {
                 return IntegrationSnapshot {
                     custom_reporting: None,
                     restart_compatibility_refusal: None,
-                    kind: AgentKind::AntigravityAcp,
+                    kind,
                     wrapper_prefix_words: 0,
                     resume_template: None,
                 };
@@ -36016,6 +36030,7 @@ exit 1
         let launch = SessionLaunch::Agent {
             custom_reporting: None,
             selection: farhelm_proto::LaunchSelection {
+                guarded_reviewer: None,
                 custom_agent: None,
                 harness: LaunchHarness::Codex,
                 model: None,
@@ -38284,6 +38299,7 @@ exit 1
         let agent = |model: Option<&str>| SessionLaunch::Agent {
             custom_reporting: None,
             selection: farhelm_proto::LaunchSelection {
+                guarded_reviewer: None,
                 custom_agent: None,
                 permission_flags: None,
                 harness: LaunchHarness::Codex,
@@ -38678,6 +38694,7 @@ exit 1
         let launch = SessionLaunch::Agent {
             custom_reporting: None,
             selection: farhelm_proto::LaunchSelection {
+                guarded_reviewer: None,
                 custom_agent: None,
                 harness: LaunchHarness::Codex,
                 model: None,

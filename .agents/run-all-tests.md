@@ -215,7 +215,7 @@ second clippy run on floating stable is needed.
   review requests. The GUI unit tests cover the native highlight and resize calculations, and the render budget that
   fails a scene whose fixture redraws forever.)
 - `python3 -B scripts/gui-goldens.py --self-test` (fetching and publishing the golden references)
-- `python3 -B scripts/test-gui-agent.py` (including the launch program wrappers, refusal of Cursor and old Grok in
+- `python3 -B scripts/test-gui-agent.py` (including shared launch program wrappers, refusal of Cursor and old Grok in
   staged history, startup dialog override, bounded automatic parking report and retained rejection frames), and one
   end-to-end run of the GPUI app harness from `.agents/validation.md` (`scripts/gui-agent.py <run dir> start`, a
   `snapshot` and a `screenshot`, then `stop`), which needs `mutter` and lavapipe

@@ -1810,6 +1810,21 @@ pub(crate) async fn registry_row(state: &AppState, host: HostId) -> anyhow::Resu
         .ok_or_else(|| anyhow::Error::new(HostStoreError::HostNotFound(host)))
 }
 
+/// Check the host's current selection for launch admission. Delivery can
+/// lag a save, so the supervisor checks its own snapshot again at spawn.
+pub(crate) async fn codex_endpoint_configured(
+    state: &AppState,
+    host: HostId,
+) -> anyhow::Result<bool> {
+    let row = registry_row(state, host).await?;
+    state
+        .provisioning
+        .credential_delivery()
+        .codex_endpoint_configured(&row)
+        .await
+        .map_err(anyhow::Error::msg)
+}
+
 /// `DELETE /api/hosts/{id}` — forget a registered host.
 ///
 /// R-NJ35R's remove-merely-forgets contract: the row and its cached

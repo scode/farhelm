@@ -50,8 +50,8 @@ conversations are captured and resumed is the sessions-restart part.
 **Vendor configuration and hook setup**
 
 - R-VPWKV: Farhelm-supplied integration must not make vendor configuration a condition of launching an agent, except
-  that choosing an OpenCode model requires OPENCODE_CONFIG_CONTENT to be unset after any wrapper, and a Codex launch
-  carrying non-empty Farhelm profile overrides (effort, workspace trust, Guarded, hooks, or custom API endpoint)
+  that choosing an OpenCode model requires OPENCODE_CONFIG_CONTENT to be unset after any wrapper, and a terminal Codex
+  launch carrying non-empty Farhelm profile overrides (effort, workspace trust, Guarded, hooks, or custom API endpoint)
   requires, for a structured launch, Codex to answer when asked for its home and that home to be writable, and for a
   command launch declared as Codex (hooks or custom API endpoint), a usable, writable login-shell Codex home (valid
   UTF-8 `$CODEX_HOME`, or when unset or empty a valid UTF-8 absolute `HOME`). Leaving Model blank, or a plain Codex
@@ -284,9 +284,9 @@ enforced_by: review
 
 ### R-VPWKV: Agents launch without Farhelm's configuration changes
 
-The Codex condition comes from its per-session profile (R-T7RS3), written into the home Codex reports when asked for a
-structured launch, or the login shell's `$CODEX_HOME` (`$HOME/.codex` when unset or empty) for a command launch declared
-as Codex.
+The terminal Codex condition comes from its per-session profile (R-T7RS3), written into the home Codex reports when
+asked for a structured launch, or the login shell's `$CODEX_HOME` (`$HOME/.codex` when unset or empty) for a command
+launch declared as Codex.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/persistent_hooks.rs::persistent_hook_install_failure_preserves_the_launch,

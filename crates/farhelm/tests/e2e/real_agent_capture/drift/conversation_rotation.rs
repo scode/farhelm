@@ -343,8 +343,10 @@ fn rotation_spec(harness: LaunchHarness) -> Option<RotationSpec> {
         Goose => return None,
         // Retired choices have no live case. OpenCode reports no conversation to rotate.
         Cursor | Grok | OpenCode => return None,
-        // Shells and custom agents have no vendor command; a custom agent's own reporter owns its timing.
-        Bash | Zsh | Custom | AntigravityAcp => return None,
+        // Shells and custom agents have no vendor command. A custom agent's own reporter owns its timing.
+        Bash | Zsh | Custom => return None,
+        // The protocol handles conversation changes for direct agents. There's no terminal menu to drive.
+        AntigravityAcp | CodexDirect => return None,
     })
 }
 
@@ -1372,6 +1374,7 @@ async fn execute(harness: LaunchHarness) -> DriftResult {
         model: profile.model.map(str::to_owned),
         effort: profile.effort.map(Into::into),
         permissions: None,
+        guarded_reviewer: None,
         permission_flags: None,
         wrapper_prefix: None,
         container: None,

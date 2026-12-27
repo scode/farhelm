@@ -62,7 +62,7 @@ fn trust_policy(kind: LaunchHarness) -> TrustPolicy<'static> {
             extra_prompt: workspace_trust::extra_trust_prompt(kind),
         },
         Claude | Antigravity | GrokBuild | Muse | Goose | Omp | Pi => TrustPolicy::AutoAnswer,
-        AntigravityAcp | Cursor | Grok | OpenCode | Custom | Bash | Zsh => {
+        AntigravityAcp | CodexDirect | Cursor | Grok | OpenCode | Custom | Bash | Zsh => {
             unreachable!("no tracked terminal")
         }
     }
@@ -107,7 +107,7 @@ fn declared_launch(
         Goose => ("env GOOSE_MODE=auto goose session", "--resume --session-id"),
         Pi => ("pi --thinking low", "--session"),
         Omp => ("omp --thinking low", "--resume"),
-        AntigravityAcp | Cursor | Grok | OpenCode | Custom | Bash | Zsh => {
+        AntigravityAcp | CodexDirect | Cursor | Grok | OpenCode | Custom | Bash | Zsh => {
             anyhow::bail!("no tracked terminal for {kind:?}")
         }
     };
@@ -117,7 +117,8 @@ fn declared_launch(
             Codex => "-m",
             Claude | Antigravity | Muse => "--model",
             Pi | Omp | Goose => "--provider openrouter --model",
-            GrokBuild | AntigravityAcp | Cursor | Grok | OpenCode | Custom | Bash | Zsh => {
+            GrokBuild | AntigravityAcp | CodexDirect | Cursor | Grok | OpenCode | Custom | Bash
+            | Zsh => {
                 unreachable!("no drift model")
             }
         };
@@ -169,7 +170,7 @@ fn marker(kind: LaunchHarness, resumed: bool) -> Marker {
         Goose if resumed => Marker::Empty,
         Claude | Codex | Muse | Pi | Goose => Marker::NonEmpty,
         Omp => Marker::None,
-        AntigravityAcp | Cursor | Grok | OpenCode | Custom | Bash | Zsh => {
+        AntigravityAcp | CodexDirect | Cursor | Grok | OpenCode | Custom | Bash | Zsh => {
             unreachable!("no tracked terminal")
         }
     }
@@ -280,7 +281,7 @@ fn commands_validate_and_keep_their_launch_constraints() {
                         .any(|w| w == ["env", "GOOSE_MODE=auto", "goose", "session"])
                 ),
                 Claude | Muse | Pi => {}
-                AntigravityAcp | Cursor | Grok | OpenCode | Custom | Bash | Zsh => {
+                AntigravityAcp | CodexDirect | Cursor | Grok | OpenCode | Custom | Bash | Zsh => {
                     unreachable!("no tracked terminal")
                 }
             }

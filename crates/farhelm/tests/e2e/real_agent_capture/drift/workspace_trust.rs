@@ -35,6 +35,7 @@ async fn check_launch(harness: LaunchHarness, profile: &Harness, trusted: bool) 
         model: profile.model.map(str::to_owned),
         effort: None,
         permissions: None,
+        guarded_reviewer: None,
         permission_flags: None,
         wrapper_prefix: None,
         container: None,
@@ -133,7 +134,7 @@ fn trust_evidence(harness: LaunchHarness) -> TrustEvidence {
         Pi => TrustEvidence::PiExtension,
         Claude => TrustEvidence::ClaudeConfig,
         Antigravity | Muse | Goose | Omp | GrokBuild | Grok | Cursor | OpenCode | Bash | Zsh
-        | Custom | AntigravityAcp => TrustEvidence::ComposerOnly,
+        | Custom | AntigravityAcp | CodexDirect => TrustEvidence::ComposerOnly,
     }
 }
 
@@ -149,7 +150,7 @@ pub(super) fn composer_cues(harness: LaunchHarness) -> &'static [&'static str] {
         Muse => &["\n❯"],
         Pi => &["%/", "?/"],
         Cursor | OpenCode | Goose | GrokBuild | Grok | Omp | Bash | Zsh | Custom
-        | AntigravityAcp => &[],
+        | AntigravityAcp | CodexDirect => &[],
     }
 }
 
@@ -161,7 +162,7 @@ pub(super) fn extra_trust_prompt(harness: LaunchHarness) -> Option<fn(&str) -> b
         Codex => Some(codex_open_restricted),
         Pi => Some(|screen| screen.contains(PI_TRUST_QUESTION)),
         Claude | Antigravity | Muse | Cursor | OpenCode | Goose | GrokBuild | Grok | Omp | Bash
-        | Zsh | Custom | AntigravityAcp => None,
+        | Zsh | Custom | AntigravityAcp | CodexDirect => None,
     }
 }
 

@@ -48,9 +48,9 @@
 //! - **Naming the agents.** `farhelm-proto` declares both enums with a
 //!   generated `ALL`: `LaunchHarness` (what the user picked; `launch.rs`) and
 //!   `AgentKind` (the integration that runs; the crate root). `LaunchHarness::ALL`
-//!   includes retired choices so saved launches remain readable. Use
+//!   includes retired choices and integrations not offered yet. Use
 //!   `LaunchHarness::BUILT_INS` for the choices Farhelm offers and
-//!   `LaunchHarness::is_retired` to check new requests. Existing Cursor
+//!   `LaunchHarness::require_offered` to check new requests. Existing Cursor
 //!   sessions, OpenCode, Bash and Zsh all run as `AgentKind::Generic`.
 //!   Grok Build 2.x and old Grok share `AgentKind::Grok`. The stored
 //!   launch distinguishes the two for report admission, Restart and the
@@ -168,6 +168,8 @@
 //!   [`prompt_delivery`] strategy for supported running-agent prompts (today
 //!   bracketed paste plus a kind-specific submit key),
 //!   [`IntegrationSnapshot::stage_endpoint`] for the selected API endpoint at spawn,
+//!   `AgentKind::validate_codex_endpoint` in proto for whether the helm and supervisor
+//!   may start a direct agent with that endpoint,
 //!   [`direct_driver`] for the protocol driver and adapter a directly
 //!   integrated agent runs with (`crate::direct_agent`, whose
 //!   `antigravity.rs` holds Antigravity (Farhelm)'s adapter),
@@ -320,15 +322,19 @@ pub(crate) enum PromptDelivery {
 pub(crate) enum DirectDriver {
     /// The Agent Client Protocol with Antigravity's adapter.
     AntigravityAcp,
+    /// Reserved for Codex's app server. No run can start or adopt a
+    /// checkpoint under this identity until it has its own driver.
+    CodexDirect,
 }
 
-/// The direct agent driver for `kind`, or `None` for a kind that runs in a
-/// terminal. Agrees with [`AgentKind::stream_kind`]: exactly the kinds that
-/// stream as direct agents have one (a test pins it).
+/// The driver identity for each direct stream, including reserved kinds.
+/// [`crate::direct_agent::new_driver`] decides which ones can actually run.
+/// Terminal agents have none.
 #[warn(clippy::wildcard_enum_match_arm)]
 pub(crate) fn direct_driver(kind: AgentKind) -> Option<DirectDriver> {
     match kind {
         AgentKind::AntigravityAcp => Some(DirectDriver::AntigravityAcp),
+        AgentKind::CodexDirect => Some(DirectDriver::CodexDirect),
         AgentKind::Claude
         | AgentKind::Codex
         | AgentKind::Goose
@@ -379,7 +385,7 @@ pub(crate) fn prompt_delivery(kind: AgentKind) -> Option<PromptDelivery> {
     match kind {
         AgentKind::Claude => Some(PromptDelivery::Typed { submit: b"\r" }),
         AgentKind::Codex => Some(PromptDelivery::Typed { submit: b"\t" }),
-        AgentKind::AntigravityAcp => Some(PromptDelivery::Direct),
+        AgentKind::CodexDirect | AgentKind::AntigravityAcp => Some(PromptDelivery::Direct),
         AgentKind::Goose
         | AgentKind::Pi
         | AgentKind::Omp
@@ -421,7 +427,7 @@ mod prompt_delivery_tests {
             let expected = match kind {
                 AgentKind::Claude => Some(PromptDelivery::Typed { submit: b"\r" }),
                 AgentKind::Codex => Some(PromptDelivery::Typed { submit: b"\t" }),
-                AgentKind::AntigravityAcp => Some(PromptDelivery::Direct),
+                AgentKind::CodexDirect | AgentKind::AntigravityAcp => Some(PromptDelivery::Direct),
                 _ => None,
             };
             assert_eq!(prompt_delivery(kind), expected, "{kind:?}");
@@ -816,6 +822,7 @@ impl FarhelmArgs {
                 ..Self::none()
             },
             LaunchHarness::Antigravity
+            | LaunchHarness::CodexDirect
             | LaunchHarness::AntigravityAcp
             | LaunchHarness::Bash
             | LaunchHarness::Claude
@@ -863,6 +870,7 @@ pub(crate) fn settings_flag_conflict(kind: AgentKind, argv: &[String]) -> Option
     match kind {
         AgentKind::Claude => claude::hook_refusal(argv),
         AgentKind::Antigravity
+        | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Codex
         | AgentKind::Custom
@@ -884,6 +892,7 @@ pub(crate) fn custom_command_hook_advice(kind: AgentKind) -> &'static str {
             "check that it passes on {farhelm_args} and doesn’t include its own --settings"
         }
         AgentKind::Antigravity
+        | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Codex
         | AgentKind::Custom
@@ -1080,6 +1089,7 @@ pub(crate) fn config_overrides(
         // No other harness has a per-launch configuration file, so none carries effort, trust or Guarded settings in
         // one. Their Guarded is a command-line flag set or a protocol mode alone (R-ANTM3).
         LaunchHarness::Antigravity
+        | LaunchHarness::CodexDirect
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Bash
         | LaunchHarness::Claude
@@ -1302,7 +1312,7 @@ pub fn integration_for(kind: AgentKind) -> Option<&'static dyn AgentIntegration>
         AgentKind::Omp => Some(&OmpIntegration),
         AgentKind::Grok => Some(&GrokIntegration),
         AgentKind::Antigravity => Some(&AntigravityIntegration),
-        AgentKind::AntigravityAcp => Some(&DirectAgentIntegration),
+        AgentKind::CodexDirect | AgentKind::AntigravityAcp => Some(&DirectAgentIntegration),
         AgentKind::Muse => Some(&MuseIntegration),
         AgentKind::Custom => Some(&CustomIntegration),
         AgentKind::Generic => None,
@@ -2430,6 +2440,7 @@ pub(crate) fn edits_config_for_workspace_trust(harness: LaunchHarness) -> bool {
     match harness {
         LaunchHarness::Claude => true,
         LaunchHarness::Antigravity
+        | LaunchHarness::CodexDirect
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Bash
         | LaunchHarness::Codex
@@ -2503,6 +2514,7 @@ impl IntegrationSnapshot {
                 .as_ref()
                 .map(LaunchEndpoint::Codex),
             AgentKind::Antigravity
+            | AgentKind::CodexDirect
             | AgentKind::AntigravityAcp
             | AgentKind::Goose
             | AgentKind::Grok
@@ -2639,6 +2651,7 @@ impl IntegrationSnapshot {
             AgentKind::Goose
             | AgentKind::Muse
             | AgentKind::Antigravity
+            | AgentKind::CodexDirect
             | AgentKind::AntigravityAcp
             | AgentKind::Custom
             | AgentKind::Generic => self.plain_id_offer(captured),
@@ -2727,6 +2740,7 @@ impl IntegrationSnapshot {
             AgentKind::Goose
             | AgentKind::Muse
             | AgentKind::Antigravity
+            | AgentKind::CodexDirect
             | AgentKind::AntigravityAcp
             | AgentKind::Custom
             | AgentKind::Generic => {
@@ -2793,6 +2807,7 @@ pub fn ownership_proof_implemented(kind: AgentKind) -> bool {
         AgentKind::Claude | AgentKind::Goose | AgentKind::Pi => false,
         AgentKind::Muse
         | AgentKind::Antigravity
+        | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Custom
         | AgentKind::Generic => false,
@@ -2816,6 +2831,7 @@ fn accepts_unversioned_ownership(kind: AgentKind) -> bool {
         | AgentKind::Omp
         | AgentKind::Grok
         | AgentKind::Antigravity
+        | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Muse
         | AgentKind::Custom
@@ -2843,6 +2859,7 @@ pub fn locator_vendor(kind: AgentKind) -> Option<LocatorVendor> {
         | AgentKind::Goose
         | AgentKind::Grok
         | AgentKind::Antigravity
+        | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Muse
         | AgentKind::Custom
@@ -2881,6 +2898,7 @@ pub fn unsaved_conversation_check(
         | AgentKind::Omp
         | AgentKind::Grok
         | AgentKind::Antigravity
+        | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Muse
         | AgentKind::Custom
@@ -2910,6 +2928,7 @@ pub fn restates_conversation(kind: AgentKind, was: Option<&str>, now: Option<&st
         | AgentKind::Omp
         | AgentKind::Grok
         | AgentKind::Antigravity
+        | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Muse
         | AgentKind::Custom
@@ -2947,6 +2966,7 @@ pub fn verifies_resume_target(kind: AgentKind) -> bool {
         | AgentKind::Goose
         | AgentKind::Muse
         | AgentKind::Antigravity
+        | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Custom
         | AgentKind::Generic => false,
@@ -2972,6 +2992,7 @@ pub fn unverified_resume_refusal(kind: AgentKind) -> Option<&'static str> {
         | AgentKind::Omp
         | AgentKind::Grok
         | AgentKind::Antigravity
+        | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Muse
         | AgentKind::Custom
@@ -3092,6 +3113,7 @@ pub fn accepts_stored_conversation(kind: AgentKind, value: &str) -> bool {
         | AgentKind::Goose
         | AgentKind::Muse
         | AgentKind::Antigravity
+        | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Custom
         | AgentKind::Generic => accepts_reported_conversation(kind, value),
@@ -3111,6 +3133,7 @@ pub fn accepts_reported_conversation(kind: AgentKind, value: &str) -> bool {
         | AgentKind::Goose
         | AgentKind::Muse
         | AgentKind::Antigravity
+        | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Custom => {
             !is_reserved_locator_token(value) && is_plausible_conversation_id(value)
@@ -3230,6 +3253,7 @@ fn antigravity_trust_slot(
         | LaunchHarness::Omp
         | LaunchHarness::OpenCode
         | LaunchHarness::Pi
+        | LaunchHarness::CodexDirect
         | LaunchHarness::AntigravityAcp
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
@@ -3461,6 +3485,7 @@ impl AgentHooks {
             | AgentKind::Muse => !self.allows(kind),
             AgentKind::Grok
             | AgentKind::Antigravity
+            | AgentKind::CodexDirect
             | AgentKind::AntigravityAcp
             | AgentKind::Custom
             | AgentKind::Generic => false,
@@ -3627,7 +3652,7 @@ pub fn parse_agent_instructions(value: &str) -> AgentInstructions {
 pub fn executable_basename(kind: AgentKind) -> Option<&'static str> {
     match kind {
         AgentKind::Claude => Some("claude"),
-        AgentKind::Codex => Some("codex"),
+        AgentKind::Codex | AgentKind::CodexDirect => Some("codex"),
         AgentKind::Goose => Some("goose"),
         AgentKind::Pi => Some("pi"),
         AgentKind::Omp => Some("omp"),
@@ -3764,6 +3789,7 @@ mod tests {
                 AgentKind::Claude
                 | AgentKind::Goose
                 | AgentKind::Antigravity
+                | AgentKind::CodexDirect
                 | AgentKind::AntigravityAcp
                 | AgentKind::Muse
                 | AgentKind::Custom
@@ -4125,6 +4151,7 @@ mod tests {
         let cwd = alias.to_str().unwrap();
         let resolved = real.canonicalize().unwrap().to_str().unwrap().to_string();
         let mut selection = farhelm_proto::LaunchSelection {
+            guarded_reviewer: None,
             custom_agent: None,
             harness: LaunchHarness::Codex,
             model: None,
@@ -4187,6 +4214,7 @@ mod tests {
         use farhelm_proto::LaunchPermission;
         let cwd = "/";
         let selection = |harness, permissions| farhelm_proto::LaunchSelection {
+            guarded_reviewer: None,
             custom_agent: None,
             harness,
             model: None,
@@ -4542,6 +4570,7 @@ mod tests {
         assert_ne!(alias, canonical);
         let cwd = alias.to_str().unwrap();
         let mut selection = farhelm_proto::LaunchSelection {
+            guarded_reviewer: None,
             custom_agent: None,
             harness: LaunchHarness::Antigravity,
             model: None,
@@ -5749,6 +5778,7 @@ mod tests {
             SessionLaunch::Agent {
                 custom_reporting: None,
                 selection: farhelm_proto::LaunchSelection {
+                    guarded_reviewer: None,
                     custom_agent: None,
                     harness,
                     model: None,

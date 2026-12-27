@@ -3180,6 +3180,7 @@ mod tests {
                 entry.info.launch = farhelm_proto::SessionLaunch::Agent {
                     custom_reporting: None,
                     selection: farhelm_proto::LaunchSelection {
+                        guarded_reviewer: None,
                         custom_agent: None,
                         harness: farhelm_proto::LaunchHarness::Codex,
                         model: None,

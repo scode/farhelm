@@ -89,6 +89,7 @@ mod captured_create_history {
             accept_result: None,
             explicit_selection: Some(LaunchSelection {
                 custom_agent: None,
+                guarded_reviewer: None,
                 permission_flags: None,
                 harness: LaunchHarness::Codex,
                 model: Some(recipe.into()),
@@ -977,6 +978,7 @@ async fn composer_catalog_and_history_routes_serve_helm_owned_choices() {
         creation_seq: Some(9),
         launch: crate::launches::test_agent_launch(farhelm_proto::LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: farhelm_proto::LaunchHarness::Codex,
             model: Some("gpt-6-astra".to_string()),
@@ -1483,6 +1485,7 @@ async fn structured_tilde_create_replay_keeps_all_three_path_facts_distinct() {
                         launch: crate::launches::test_agent_launch(
                             farhelm_proto::LaunchSelection {
                                 custom_agent: None,
+                                guarded_reviewer: None,
                                 permission_flags: None,
                                 harness: farhelm_proto::LaunchHarness::Codex,
                                 model: Some("gpt-6-astra".into()),
@@ -1729,6 +1732,7 @@ async fn a_successful_structured_launch_remembers_its_permissions_choice() {
                 "yolo-launch",
                 Some(LaunchSelection {
                     custom_agent: None,
+                    guarded_reviewer: None,
                     permission_flags: None,
                     harness: farhelm_proto::LaunchHarness::Codex,
                     model: None,
@@ -1744,6 +1748,7 @@ async fn a_successful_structured_launch_remembers_its_permissions_choice() {
                 "default-launch",
                 Some(LaunchSelection {
                     custom_agent: None,
+                    guarded_reviewer: None,
                     permission_flags: None,
                     harness: farhelm_proto::LaunchHarness::Codex,
                     model: None,
@@ -1758,6 +1763,7 @@ async fn a_successful_structured_launch_remembers_its_permissions_choice() {
                 "goose-default-launch",
                 Some(LaunchSelection {
                     custom_agent: None,
+                    guarded_reviewer: None,
                     permission_flags: None,
                     harness: farhelm_proto::LaunchHarness::Goose,
                     model: None,
@@ -1929,6 +1935,7 @@ async fn remembered_defaults_follow_the_submitted_launch_not_the_reply() {
             session.creation_seq = Some(index as u64 + 1);
             session.launch = crate::launches::test_agent_launch(LaunchSelection {
                 custom_agent: None,
+                guarded_reviewer: None,
                 permission_flags: None,
                 harness: farhelm_proto::LaunchHarness::Codex,
                 model: None,
@@ -6527,6 +6534,7 @@ async fn a_plain_replace_records_no_launch_choices_from_the_listed_row() {
 
     let yolo = LaunchSelection {
         custom_agent: None,
+        guarded_reviewer: None,
         permission_flags: None,
         harness: farhelm_proto::LaunchHarness::Codex,
         model: None,
@@ -6631,6 +6639,7 @@ async fn remembered_after_replace_with(
 
     let selection = LaunchSelection {
         custom_agent: None,
+        guarded_reviewer: None,
         permission_flags: None,
         harness: farhelm_proto::LaunchHarness::Codex,
         model: None,
@@ -7853,6 +7862,7 @@ async fn replace_of_an_agent_launch_copies_its_stored_launch() {
 
     let selection = LaunchSelection {
         custom_agent: None,
+        guarded_reviewer: None,
         permission_flags: None,
         harness: LaunchHarness::Claude,
         model: Some("claude-opus-4-6".to_string()),
@@ -8013,6 +8023,7 @@ async fn plain_replace_retains_stored_workspace_trust_and_historical_words() {
             model: None,
             effort: Some(LaunchEffort::High.into()),
             permissions: Some(LaunchPermission::Guarded),
+            guarded_reviewer: None,
             permission_flags: None,
             wrapper_prefix: None,
             container: None,
@@ -8040,6 +8051,7 @@ async fn plain_replace_retains_stored_workspace_trust_and_historical_words() {
             model: None,
             effort: None,
             permissions: Some(LaunchPermission::Yolo),
+            guarded_reviewer: None,
             permission_flags: None,
             wrapper_prefix: None,
             container: None,
@@ -10934,6 +10946,7 @@ async fn assert_workspace_trust_dispatch(
             model: None,
             effort: None,
             permissions: Some(LaunchPermission::Guarded),
+            guarded_reviewer: None,
             permission_flags: None,
             wrapper_prefix: None,
             container: None,
@@ -16627,6 +16640,7 @@ async fn fresh_local_refusal_recovers_a_concurrent_winner_after_settings_change(
             model: None,
             effort: None,
             permissions: Some(farhelm_proto::LaunchPermission::Guarded),
+            guarded_reviewer: None,
             permission_flags: None,
             wrapper_prefix: None,
             container: None,
@@ -18150,6 +18164,7 @@ mod client_bodies {
             model: Some("gpt-6-luna".into()),
             effort: Some(LaunchEffort::High.into()),
             permissions: Some(LaunchPermission::Custom),
+            guarded_reviewer: None,
             permission_flags: Some(vec!["--sandbox".into(), "danger full".into()]),
             workspace_trust: None,
             wrapper_prefix: Some(vec!["nice".into(), "-n".into(), "5".into()]),
@@ -18476,6 +18491,7 @@ mod client_bodies {
         };
         let selection = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::Codex,
             model: Some("gpt-5".into()),

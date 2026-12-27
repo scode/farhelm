@@ -1924,6 +1924,7 @@ fn generic_agent_name(selection: &LaunchSelection) -> Option<&'static str> {
             .then(|| harness_label(selection.harness)),
         LaunchHarness::Cursor
         | LaunchHarness::Codex
+        | LaunchHarness::CodexDirect
         | LaunchHarness::Claude
         | LaunchHarness::Muse
         | LaunchHarness::Goose

@@ -19,11 +19,11 @@ until the harness crate exists.
 - R-89EZQ: Codex's `--no-daemon` precedes the hook flags in its `{farhelm_args}` and is absent from `hook_argv` and the
   frozen legacy injection (known gap in detail).
 - R-Z5CJW: Launch composition sees only the Codex endpoint descriptor or an instruction to restore Claude Code's
-  endpoint. Codex Start and Resume select the `farhelm` provider even with hooks off, using `env_key` only when a bearer
-  is present.
-- R-3E2NR: A structured Codex launch's profile comes with a home probe of the launch's own program and wrapper prefix
-  running only `app-server --listen stdio://`, never the agent's flags, prompt or `{farhelm_args}`; a command launch
-  declared as Codex carries no probe and uses login-shell home resolution (R-T7RS3).
+  endpoint. Terminal Codex selects the `farhelm` provider even with hooks off, using `env_key` only with a bearer. Codex
+  (Farhelm) refuses a configured Codex endpoint.
+- R-3E2NR: A structured terminal Codex launch's profile comes with a home probe of the launch's own program and wrapper
+  prefix running only `app-server --listen stdio://`, never the agent's flags, prompt or `{farhelm_args}`; a command
+  launch declared as Codex carries no probe and uses login-shell home resolution (R-T7RS3).
 
 **The Claude workspace-trust edit**
 
@@ -124,8 +124,8 @@ until the harness crate exists.
 
 **Hook injection**
 
-- R-YD5T9: Hook injection shapes: Claude `--settings`, Codex's trust bypass and `--enable hooks` after `--no-daemon`
-  with its hooks in the per-launch profile, Muse `-c hooks=<JSON>` (list in detail).
+- R-YD5T9: Hook injection shapes: Claude `--settings`, terminal Codex's trust bypass and `--enable hooks` after
+  `--no-daemon` with its hooks in the per-launch profile, Muse `-c hooks=<JSON>` (list in detail).
 - R-KRQ5X: Legacy sessions from before launch kinds keep the old appended injection and skip it, with a logged reason,
   for conflicting argv shapes (list in detail).
 - R-TNYV2: The per-launch hook-trust bypass is accepted only until hook installation becomes an explicit, user-accepted
@@ -219,13 +219,16 @@ enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_no_daem
 
 ### R-Z5CJW: The Codex endpoint in launch composition
 
-Codex Start and Resume select the `farhelm` provider in their per-launch profile (R-46AQ9) even when session hooks are
-disabled. The profile names the token's environment variable and never holds the token.
+Terminal Codex Start and Resume select the `farhelm` provider in their per-launch profile (R-46AQ9) even when session
+hooks are disabled. The profile names the token's environment variable and never holds the token. Codex (Farhelm)
+refuses the endpoint before launch preparation (R-ZVWEX).
 
 enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_recipe_endpoint_is_independent_of_hooks,
 test:crates/farhelm/tests/e2e/host_creates.rs::codex_recipe_endpoint_follows_start_and_resume_without_serializing_the_bearer
 
 ### R-3E2NR: Codex's home probe
+
+This probe belongs to terminal Codex. Codex (Farhelm) runs the app server itself and has no profile to place.
 
 Beyond R-T7RS3 (the profile goes into the home Codex reports when asked) and R-JNRYZ in the launch module (how the shim
 runs a probe): `CodexIntegration::farhelm_args` returns, beside a non-empty profile, the recipe `codex::home_probe` (the
@@ -643,10 +646,11 @@ test:crates/farhelm-supervisor/src/agent_kind/grok.rs::event_time_is_canonical_a
 ### R-YD5T9: Injection shapes
 
 - Claude takes `SessionStart` and `Stop` entries in `--settings <json>`, each with a 60-second timeout.
-- Codex takes `--dangerously-bypass-hook-trust --enable hooks`, after the independent `--no-daemon` argument (R-ZW5KV),
-  and `hooks.SessionStart` and `hooks.Stop` entries, each with a 60-second timeout, in its per-launch profile (R-46AQ9).
-  A legacy session's injection keeps
+- Terminal Codex takes `--dangerously-bypass-hook-trust --enable hooks`, after the independent `--no-daemon` argument
+  (R-ZW5KV), and `hooks.SessionStart` and `hooks.Stop` entries, each with a 60-second timeout, in its per-launch profile
+  (R-46AQ9). A legacy session's injection keeps
   `--dangerously-bypass-hook-trust -c features.hooks=true -c hooks.SessionStart=… -c hooks.Stop=…` (R-K84W7).
+- Codex (Farhelm) gets no hooks or hook trust bypass.
 - Muse takes `-c hooks=<JSON>` with Claude-shaped command arrays for `SessionStart` and `Stop`, each with a 60-second
   timeout.
 

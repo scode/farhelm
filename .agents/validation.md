@@ -855,10 +855,10 @@ systemd or SSH substrate ran.
   shallow enough for the deepest socket's path limit), a staged run's safety (every harness's program resolving to the
   run's wrapper through its private PATH and the machine's own login bash, whatever the caller's PATH and profile say;
   no credential or caller configuration left; the scripted backend forced on at every launch, a relaunch included; the
-  wrapped names matching the helm's launch programs), its remote supervisors against a stand-in `farhelm` (started
-  staged, recorded before any wait, stopped with their terminal hosts, a stranger's pid never claimed), its private sshd
-  against the machine's real `sshd` and `ssh` (both staged spellings of this machine logging in through the shim with
-  the run's own key, known_hosts and no agent, every other destination refused, and `stop` leaving neither the sshd, its
+  wrappers covering even shared agent executables), its remote supervisors against a stand-in `farhelm` (started staged,
+  recorded before any wait, stopped with their terminal hosts, a stranger's pid never claimed), its private sshd against
+  the machine's real `sshd` and `ssh` (both staged spellings of this machine logging in through the shim with the run's
+  own key, known_hosts and no agent, every other destination refused, and `stop` leaving neither the sshd, its
   connections nor a detached shared connection running; skipped, which is missing coverage, without OpenSSH), the app's
   environment (nothing of the caller's display, bus, bridge or `FARHELM_*` variables; on Linux the run's own compositor
   and lavapipe; the run's state directory and supervisor program, the window size, appearance and payload directory a

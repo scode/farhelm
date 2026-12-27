@@ -6303,6 +6303,7 @@ printf 'AGENT-RAN\n'
     #[farhelm_testtrace::test]
     fn grok_version_checks_only_unwrapped_structured_launches() {
         let mut selection = farhelm_proto::LaunchSelection {
+            guarded_reviewer: None,
             harness: farhelm_proto::LaunchHarness::GrokBuild,
             custom_agent: None,
             model: None,

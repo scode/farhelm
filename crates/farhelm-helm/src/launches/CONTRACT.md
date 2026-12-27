@@ -113,11 +113,11 @@ R-..." adds only what this module promises on top of that product rule.
 **Agent trust and hook-setup switches**
 
 - R-P8B0C: The Codex, Muse, Pi and Antigravity (TUI) trust switches are independent checkout settings that default off
-  and leave the path-preview revision unchanged.
+  and leave the path-preview revision unchanged. Both Codex variants use the same switch.
 - R-FTYYM: `GET /api/checkout-claude-trust` returns `enabled` and `hint_dismissed`; its PUT takes only an `enabled`
   bool.
 - R-F6ZGS: Protected `GET`/`PUT /api/checkout-agent-trust/{harness}` exposes one harness's switch and its dismissal; the
-  original Claude route keeps its exact request body and reply.
+  Codex variants share both. The original Claude route keeps its exact request body and reply.
 - R-VX02Y: `GET`/`PUT /api/checkout-spare` exposes only an explicit `enabled` boolean through the protected
   owned-mutation router. Writes announce invalidation and keep the path-preview revision. Turning it off starts a
   best-effort discard on connected hosts without delaying the reply (parallel sends, recheck on re-enable and failure
@@ -316,7 +316,7 @@ test:crates/farhelm-helm/src/store/repository_history.rs::github_repo_history_ev
 Beyond R-83YSA (the Codex, Muse and Pi Settings pages each offer their own off-by-default trust switch): the helm stores
 independent `codex_trust`, `muse_trust`, `pi_trust` and `antigravity_trust` checkout settings (Antigravity (TUI) also
 has a nullable hint dismissal) beside the existing per-agent preferences. Each defaults off, and changing one leaves the
-path-preview revision unchanged.
+path-preview revision unchanged. Terminal Codex and Codex (Farhelm) both read `codex_trust`.
 
 enforced_by:
 test:crates/farhelm-helm/src/checkout_config.rs::agent_trust_routes_are_independent_and_keep_claude_compatibility,
@@ -329,6 +329,8 @@ The route is protected.
 enforced_by: test:crates/farhelm-helm/src/checkout_config.rs::claude_trust_http_setting_and_shared_hint_contract
 
 ### R-F6ZGS: The per-harness trust route
+
+`codex` and `codex-direct` address the same setting and hint dismissal. Only terminal Codex shows the hint.
 
 enforced_by:
 test:crates/farhelm-helm/src/checkout_config.rs::agent_trust_routes_are_independent_and_keep_claude_compatibility
@@ -413,9 +415,9 @@ review
 ### R-DHX8N: Composed start and resume commands
 
 Each harness's resume selector is R-Q5K2X's: OMP's resume command, for example, is the start command's choices followed
-by `--resume <verified-absolute-file>`. A directly integrated agent (Antigravity (Farhelm)) speaks its protocol on its
-standard streams, so its start command has no `{farhelm_args}` and it has no resume command: Farhelm's arguments and the
-conversation to resume reach it over the protocol (R-TW6AZ).
+by `--resume <verified-absolute-file>`. Antigravity (Farhelm) and Codex (Farhelm) speak their protocols on their
+standard streams. Their start commands have no `{farhelm_args}`, and neither has a resume command. Farhelm sends
+instructions and the conversation to resume over the protocol (R-TW6AZ, R-ZH1FF).
 
 Accepted: words after a bare `--` in Custom flags, such as a standing first instruction, are part of the launch, so
 every Restart passes them to the agent again, normally together with the conversation it resumes. The agent may take
@@ -424,7 +426,8 @@ interpreting them. A session's initial prompt is separate and never repeated (R-
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::every_agent_type_composes_start_and_resume_with_farhelm_args,
 test:crates/farhelm-helm/src/launches.rs::custom_delimiter_keeps_every_farhelm_argument_in_options,
-test:crates/farhelm-helm/src/launches.rs::antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data
+test:crates/farhelm-helm/src/launches.rs::antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data,
+test:crates/farhelm-helm/src/launches.rs::codex_direct_compiles_and_replaces_only_the_trust_override
 
 ### R-KXBBT: Where Farhelm's arguments go
 

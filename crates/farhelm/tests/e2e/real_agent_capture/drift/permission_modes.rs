@@ -53,7 +53,8 @@ fn modes(harness: LaunchHarness) -> Vec<Mode> {
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
         | LaunchHarness::Custom
-        | LaunchHarness::AntigravityAcp => return Vec::new(),
+        | LaunchHarness::AntigravityAcp
+        | LaunchHarness::CodexDirect => return Vec::new(),
     };
     if reads_non_yolo_footer(harness) && harness.offers_permission(Guarded) {
         modes.push(choice(Guarded, harness.guarded_flags()));
@@ -74,7 +75,8 @@ fn modes(harness: LaunchHarness) -> Vec<Mode> {
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom
-            | LaunchHarness::AntigravityAcp => {
+            | LaunchHarness::AntigravityAcp
+            | LaunchHarness::CodexDirect => {
                 unreachable!("a permission drift case must have explicit Custom words")
             }
         };
@@ -149,6 +151,7 @@ async fn check_mode(profile: &Harness, harness: LaunchHarness, mode: &Mode) -> D
         model: profile.model.map(str::to_owned),
         effort: profile.effort.map(Into::into),
         permissions: Some(mode.permission),
+        guarded_reviewer: None,
         permission_flags: custom
             .then(|| mode.words.iter().map(|word| (*word).to_owned()).collect()),
         wrapper_prefix: None,
@@ -238,7 +241,7 @@ fn delimited_custom(harness: LaunchHarness) -> Option<DelimitedCustom> {
             selector: "--conversation",
         }),
         Claude | Codex | Muse | GrokBuild | Grok | Omp | Goose | Cursor | Pi | OpenCode | Bash
-        | Zsh | Custom | AntigravityAcp => None,
+        | Zsh | Custom | AntigravityAcp | CodexDirect => None,
     }
 }
 

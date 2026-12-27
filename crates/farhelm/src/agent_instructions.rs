@@ -395,17 +395,24 @@ fn render(agent: &Command) -> String {
     out
 }
 
-/// One indented line per agent type that reports conversations, saying when
+/// One indented line per offered agent kind with a known reporting time, saying when
 /// its `not_captured` offer normally turns into `resume`, generated from the
 /// one source of those facts (`AgentKind::restart_readiness`) so the manual
 /// cannot drift from the app and the supervisor's refusal. Wrapped to the
-/// manual's width, continuation lines indented under the clause. Kinds that
-/// report nothing (generic) get no line: their offer is never not_captured
-/// in practice.
+/// manual's width, continuation lines indented under the clause. Keep the
+/// kind order and print each kind only once, even when several launch
+/// choices share it. Knowing a kind on the wire doesn't mean we offer it.
 fn readiness_lines() -> String {
     const WIDTH: usize = 88;
     let mut out = String::new();
+    let offered: Vec<_> = farhelm_proto::LaunchHarness::BUILT_INS
+        .iter()
+        .map(|harness| harness.agent_kind())
+        .collect();
     for &kind in farhelm_proto::AgentKind::ALL {
+        if !offered.contains(&kind) {
+            continue;
+        }
         let (Some(name), Some(readiness)) = (kind.display_name(), kind.restart_readiness()) else {
             continue;
         };
@@ -647,21 +654,20 @@ mod tests {
         }
     }
 
-    /// Spec: the restart paragraph lists, for every agent type that reports
-    /// conversations, when its `not_captured` offer normally turns into
-    /// `resume`, worded for a reader who is not the user, in lines no wider
-    /// than the rest of the manual; it still tells the agent not to restart
-    /// such a session.
+    /// The restart paragraph says when each offered agent's `not_captured`
+    /// normally turns into `resume`. It addresses the agent, fits the manual's
+    /// line width and tells the agent to leave the session alone in the meantime.
     ///
     /// Why: an agent that sees `not_captured` should know whether it is a
     /// normal wait (a Codex session nobody has prompted yet) before telling
-    /// the user anything, and these lines are generated from the facts the
-    /// app and the supervisor use, so a kind missing here is missing there.
+    /// the user anything. A launch that isn't available yet must stay out
+    /// of the manual even if its reporting time is already known.
     #[farhelm_testtrace::test]
     fn the_restart_paragraph_says_when_each_agent_captures() {
         let text = text();
         let flowing = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        for &kind in farhelm_proto::AgentKind::ALL {
+        for harness in farhelm_proto::LaunchHarness::BUILT_INS {
+            let kind = harness.agent_kind();
             let (Some(name), Some(readiness)) = (kind.display_name(), kind.restart_readiness())
             else {
                 continue;
@@ -672,6 +678,8 @@ mod tests {
                 "{kind:?} missing from:\n{text}"
             );
         }
+        assert!(!flowing.contains("Codex (Farhelm)"), "{text}");
+        assert!(!flowing.contains("codex-direct"), "{text}");
         assert!(
             flowing.contains("once the user submits the first prompt"),
             "{text}"

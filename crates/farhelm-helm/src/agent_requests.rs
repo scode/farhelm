@@ -775,6 +775,11 @@ impl AgentRequestHandler for HelmAgentRequests {
                 ) {
                     return outcome_of(Err(error), mutating);
                 }
+                if let Err(error) =
+                    crate::sessions::check_launch_endpoint(&state, target.host, &shown).await
+                {
+                    return outcome_of(Err(error), mutating);
+                }
                 let action = ApprovalAction::Restart {
                     target: crate::approvals::describe_session(
                         &state,
@@ -2559,6 +2564,7 @@ async fn create_checkout_for_agent(
                 .await?
                 .wrapper_approved;
             }
+            crate::sessions::check_launch_endpoint(state, claim.host, &recovery.launch).await?;
             crate::yolo_guard::check_agent_approved(
                 state,
                 claim.host,
@@ -2889,6 +2895,7 @@ async fn approve_launch(
     approval: LaunchApproval,
     named_start: Option<&farhelm_proto::NamedConversationStart>,
 ) -> anyhow::Result<ApprovedLaunch> {
+    crate::sessions::check_launch_endpoint(state, approval.host, &approval.launch).await?;
     let wrapper_card = matches!(
         crate::yolo_guard::check_agent_wrapper(
             state,
@@ -3695,14 +3702,13 @@ async fn write_template_for_agent(
     // while it keeps `{farhelm_args}` or a resume command, since both need a
     // declared agent type (R-4Y697, R-2XND9).
     if let Some(agent) = template.fields.agent
-        && agent.is_retired()
+        && let Some(reason) = agent.unoffered_reason()
     {
         return Err(crate::sessions::invalid_request(format!(
-            "{} is no longer offered. Choose another --agent for an Agent template. \
+            "{reason}. Choose another --agent for an Agent template. \
              For a command, omit --agent on create or remove the saved agent type in the Templates dialog. \
              If that command will run on its own without an agent type, also remove {{farhelm_args}} and any \
-             resume command; a template meant only for stacking can keep them.",
-            agent.display_name()
+             resume command; a template meant only for stacking can keep them."
         )));
     }
     // Shape stops at its first error, which can itself be a model or
@@ -5117,6 +5123,7 @@ async fn launch_environment_for_agent(
         plan.repo.clone(),
     )?;
     request.prepare_sandbox_launch(&state.store).await?;
+    request.check_environment_endpoint(definition.codex.is_some())?;
     // What only a session's launch needs at this place, a local SSH key for
     // one. It comes after the recipe and request checks, so a launch the
     // agent itself has to correct says that first.
@@ -5565,6 +5572,7 @@ fn agent_label(info: &farhelm_proto::SessionInfo) -> String {
                 | LaunchHarness::Omp
                 | LaunchHarness::Antigravity
                 | LaunchHarness::AntigravityAcp
+                | LaunchHarness::CodexDirect
                 | LaunchHarness::Bash
                 | LaunchHarness::Zsh
                 | LaunchHarness::Custom,
@@ -5577,6 +5585,7 @@ fn agent_label(info: &farhelm_proto::SessionInfo) -> String {
         | AgentKind::Omp
         | AgentKind::Antigravity
         | AgentKind::AntigravityAcp
+        | AgentKind::CodexDirect
         | AgentKind::Muse
         | AgentKind::Custom => info.agent_kind.word(),
     };
@@ -10856,6 +10865,7 @@ mod tests {
     fn copied_wrapped_claude_launch() -> farhelm_proto::SessionLaunch {
         let launch = crate::launches::compile(farhelm_proto::LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: farhelm_proto::LaunchHarness::Claude,
             model: None,
@@ -10895,6 +10905,7 @@ mod tests {
             custom_reporting: None,
             selection: farhelm_proto::LaunchSelection {
                 custom_agent: None,
+                guarded_reviewer: None,
                 permission_flags: None,
                 harness: farhelm_proto::LaunchHarness::GrokBuild,
                 model: None,
@@ -11122,6 +11133,7 @@ mod tests {
                 model: None,
                 effort: None,
                 permissions: Some(LaunchPermission::Guarded),
+                guarded_reviewer: None,
                 permission_flags: None,
                 wrapper_prefix: None,
                 container: None,
@@ -11213,6 +11225,7 @@ mod tests {
             model: None,
             effort: None,
             permissions: Some(LaunchPermission::Guarded),
+            guarded_reviewer: None,
             permission_flags: None,
             wrapper_prefix: None,
             container: None,
@@ -11328,6 +11341,7 @@ mod tests {
             model: None,
             effort: None,
             permissions: Some(LaunchPermission::Guarded),
+            guarded_reviewer: None,
             permission_flags: None,
             wrapper_prefix: None,
             container: None,
@@ -12813,6 +12827,7 @@ mod tests {
                     model: None,
                     effort: None,
                     permissions: Some(LaunchPermission::Guarded),
+                    guarded_reviewer: None,
                     permission_flags: None,
                     wrapper_prefix: None,
                     container: None,
@@ -13197,6 +13212,7 @@ mod tests {
                 model: None,
                 effort: None,
                 permissions: Some(LaunchPermission::Guarded),
+                guarded_reviewer: None,
                 permission_flags: None,
                 wrapper_prefix: None,
                 container: None,
@@ -14837,6 +14853,7 @@ mod tests {
                     // Pi offers only YOLO; the other harnesses exercise the
                     // guarded path. The fixture host permits Pi's offered mode.
                     permissions: harness.request_permission(Some(LaunchPermission::Guarded)),
+                    guarded_reviewer: None,
                     permission_flags: None,
                     wrapper_prefix: None,
                     container: None,
@@ -14972,6 +14989,7 @@ mod tests {
             model: None,
             effort: None,
             permissions: Some(LaunchPermission::Guarded),
+            guarded_reviewer: None,
             permission_flags: None,
             wrapper_prefix: None,
             container: None,
@@ -15067,6 +15085,7 @@ mod tests {
             custom_reporting: None,
             selection: farhelm_proto::LaunchSelection {
                 custom_agent: None,
+                guarded_reviewer: None,
                 permission_flags: None,
                 harness: farhelm_proto::LaunchHarness::Claude,
                 model: None,
@@ -20000,6 +20019,7 @@ mod tests {
             model: Some("gpt-6.2-astra".into()),
             effort: Some(farhelm_proto::LaunchEffort::High.into()),
             permissions: None,
+            guarded_reviewer: None,
             permission_flags: None,
             wrapper_prefix: None,
             container: None,

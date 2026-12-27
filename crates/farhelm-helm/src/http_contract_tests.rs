@@ -45,6 +45,7 @@ fn session_list_body() -> SessionListBody {
     // and `invocation` is what the listing derives from them.
     let launch = crate::launches::compile(LaunchSelection {
         custom_agent: None,
+        guarded_reviewer: None,
         permission_flags: None,
         harness: LaunchHarness::Codex,
         model: Some("gpt-5".to_string()),

@@ -1291,6 +1291,21 @@ impl CreateReq {
         Ok(named_start)
     }
 
+    /// Check the exact command prepared for the new environment. Before
+    /// registration there is no host row to consult, only the recipe.
+    pub(crate) fn check_environment_endpoint(&self, configured: bool) -> anyhow::Result<()> {
+        let launch = self
+            .agent
+            .as_ref()
+            .map(|agent| agent.launch.as_launch())
+            .or_else(|| self.prepared_user_launch.as_ref().map(|(launch, _)| launch))
+            .ok_or_else(|| invalid_request("missing prepared environment launch".into()))?;
+        launch
+            .agent_kind()
+            .validate_codex_endpoint(configured)
+            .map_err(invalid_request)
+    }
+
     /// Refuse an environment launch whose first create would exceed the 64 KiB
     /// combined create bound (R-34SJ0), before anything is registered, billed
     /// or put on an approval card.
@@ -2161,6 +2176,7 @@ async fn do_create_session_with_environment(
     mode.as_launch()
         .validate_initial_prompt(prompt.as_deref(), named_start.is_some())
         .map_err(invalid_request)?;
+    check_launch_endpoint(state, claim.host, mode.as_launch()).await?;
     // Before any bookkeeping or dispatch: a YOLO launch on a host that asks before YOLO
     // launches is refused unless the caller confirmed it (see `yolo_guard`). An agent's
     // create has no confirmation to give and is held to the agent rule instead, here at
@@ -2605,6 +2621,22 @@ pub(crate) enum CreateOrigin {
 pub(crate) type CreatedSessionCheck =
     Box<dyn Fn(&farhelm_proto::SessionInfo) -> anyhow::Result<()> + Send>;
 
+/// Check before an approval and again at dispatch, since the host or
+/// recipe can change while the user is deciding. Other agents can run
+/// regardless of the Codex endpoint, even if its settings are unreadable.
+pub(crate) async fn check_launch_endpoint(
+    state: &AppState,
+    host: store::HostId,
+    launch: &SessionLaunch,
+) -> anyhow::Result<()> {
+    let kind = launch.agent_kind();
+    if kind.refuses_codex_endpoint() {
+        kind.validate_codex_endpoint(crate::hosts::codex_endpoint_configured(state, host).await?)
+            .map_err(invalid_request)?;
+    }
+    Ok(())
+}
+
 /// Explain an old Grok session's Restart offer before showing a card or
 /// dispatching an edit. A missing command takes precedence over compatibility,
 /// including for a legacy row with no declaration for the retirement check.
@@ -2625,12 +2657,9 @@ pub(crate) fn require_restartable_launch(
 /// session or recovering an accepted checkout needs no such check.
 pub(crate) fn require_reusable_launch(launch: &SessionLaunch, remedy: &str) -> anyhow::Result<()> {
     if let Some(harness) = launch.agent_type()
-        && harness.is_retired()
+        && let Some(reason) = harness.unoffered_reason()
     {
-        return Err(invalid_request(format!(
-            "{} is no longer offered. Instead, {remedy}.",
-            harness.display_name()
-        )));
+        return Err(invalid_request(format!("{reason}. Instead, {remedy}.")));
     }
     Ok(())
 }
@@ -2738,6 +2767,11 @@ async fn create_fresh_session_resolved(
     // here could race with another accepted request and launch a different
     // snapshot after the card. The keyed create below compares the complete
     // fingerprint under supervisor admission instead.
+    //
+    // A user's accepted checkout must reconcile before reading current
+    // settings (R-58387), even if the host's endpoint changed. If either
+    // reconciliation here resumes a pending launch, the supervisor checks
+    // the credentials on the host before starting Codex (Farhelm).
     if origin == CreateOrigin::User
         && let Some(key) = &intent_key
         && let Some(session) = client
@@ -3101,6 +3135,7 @@ mod workspace_trust_tests {
             model: None,
             effort: None,
             permissions: None,
+            guarded_reviewer: None,
             permission_flags: None,
             wrapper_prefix: None,
             container: None,
@@ -3218,6 +3253,7 @@ mod workspace_trust_tests {
                     model: None,
                     effort: None,
                     permissions: None,
+                    guarded_reviewer: None,
                     permission_flags: None,
                     wrapper_prefix: None,
                     container: None,
@@ -3258,6 +3294,7 @@ mod workspace_trust_tests {
                     model: None,
                     effort: None,
                     permissions: None,
+                    guarded_reviewer: None,
                     permission_flags: None,
                     wrapper_prefix: None,
                     container: None,
@@ -3289,8 +3326,8 @@ mod workspace_trust_tests {
         }
     }
 
-    /// The switches have different vendor mechanisms and caveats. Enabling
-    /// one must not authorize another harness through a shared trust bit.
+    /// Only the two Codex launches share a switch. Enabling it must leave
+    /// every other agent's trust unchanged.
     #[test]
     fn workspace_trust_settings_remain_independent() {
         for enabled_harness in [
@@ -3314,7 +3351,9 @@ mod workspace_trust_tests {
             for harness in LaunchHarness::ALL.iter().copied() {
                 assert_eq!(
                     launches::workspace_trust_enabled(harness, &config),
-                    harness == enabled_harness,
+                    harness == enabled_harness
+                        || (harness, enabled_harness)
+                            == (LaunchHarness::CodexDirect, LaunchHarness::Codex),
                     "{enabled_harness:?} enabled, composing {harness:?}",
                 );
             }
@@ -3892,6 +3931,13 @@ async fn resolve_and_restart_session(
     let (claim, client) = route_session(state, key).await?;
     let source = cached_active_launch(state, key).await?;
     crate::precondition::incarnation_holds(&claim, expected_incarnation)?;
+    if let Some(launch) = with
+        .as_ref()
+        .or(expected_launch.as_ref())
+        .or(source.as_ref())
+    {
+        check_launch_endpoint(state, claim.host, launch).await?;
+    }
     // Even a valid edit cannot change the agent type on Restart with.
     // If the cache lacks the row, the supervisor still enforces that rule
     // and requires a resumable launch for plain Restart.

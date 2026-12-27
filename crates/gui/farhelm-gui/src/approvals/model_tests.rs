@@ -114,6 +114,7 @@ fn selection(harness: LaunchHarness) -> LaunchSelection {
         permission_flags: None,
         wrapper_prefix: None,
         container: None,
+        guarded_reviewer: None,
         workspace_trust: None,
     }
 }

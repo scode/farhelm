@@ -8,14 +8,15 @@ scope = "Codex: flags, per-session profile, report pinning and ancestor correcti
 Codex's launch behavior, credentials, workspace trust and the Codex-specific rules of conversation tracking. Farhelm
 supplies Codex only API endpoint credentials, never a subscription login (R-RCF9H in the global part). Codex's Guarded
 flags are listed with every harness's in R-ANTM3 (the launch-agent-options part). R-83YSA, R-ZED3J and R-C8CGS cover the
-Muse and Pi trust switches too.
+Muse and Pi trust switches too. Unless a rule names Codex (Farhelm) or covers both, Codex here means the terminal agent.
+Only the terminal agent uses the profile, home probe, screen recognition and hook reports below.
 
 ## Summary
 
 **Launch**
 
-- R-RA9ED: Farhelm-launched Codex sessions run without Codex's shared background server, even with hooks off, so their
-  commands keep the session's environment and process ownership (exceptions in detail).
+- R-RA9ED: Both terminal Codex and Codex (Farhelm) run without Codex's shared background server, even with hooks off, so
+  their commands keep the session's environment and process ownership (exceptions in detail).
 - R-07Q6M: A Codex command launch gets `--no-daemon` through `{farhelm_args}` even with hooks off.
 - R-SDCTZ: Custom Codex commands that put `{farhelm_args}` after `exec`, pass `--remote`, or run `codex agents` or
   `codex queue` fail; Farhelm neither detects them nor parses commands to make the flag fit.
@@ -44,7 +45,7 @@ Muse and Pi trust switches too.
   session, including Restart and opening a saved conversation by ID (precedence, unreached-profile and older-launch
   exceptions in detail).
 - R-QRTWV: The Codex endpoint's optional bearer is kept in the private state file with Claude's credentials and goes
-  into the environment of new sessions and terminal tabs.
+  into the environment of new sessions and terminal tabs except Codex (Farhelm) processes (R-JQ5EK).
 - R-0CBN3: A Codex command the user types into a tab uses the shell's ordinary Codex configuration, not Farhelm's
   endpoint provider.
 - R-XM628: On upgrade, a stamp from an earlier Farhelm endpoint authorizes one cleanup of Farhelm's entries in
@@ -56,9 +57,9 @@ Muse and Pi trust switches too.
 
 - R-83YSA: The Codex, Muse and Pi Settings pages each offer their own off-by-default trust switch for hosts that follow
   Settings.
-- R-ZED3J: Granting trust to Muse or Pi leaves the agent's saved configuration unchanged; granting trust to Codex writes
-  only to Farhelm's temporary per-session profile file in `$CODEX_HOME` and leaves the user's own
-  `$CODEX_HOME/config.toml` unchanged.
+- R-ZED3J: Granting trust to Muse or Pi leaves the agent's saved configuration unchanged. For terminal Codex, Farhelm
+  writes only its temporary profile. Codex (Farhelm) shares the switch and uses a launch override for trust. With the
+  switch off, Codex itself can save trust for a new project before the first message (detail).
 - R-C8CGS: The Codex, Muse and Pi trust help explains that the repository's hooks, settings and commands may run as if
   the user had approved them.
 
@@ -104,7 +105,38 @@ Muse and Pi trust switches too.
 - R-BBB1K: Missing or changed Codex transcript evidence refuses Resume rather than launching fresh or selecting a
   different historical conversation.
 
+**Codex (Farhelm)**
+
+- R-JQ5EK: Codex (Farhelm) is a separate experimental structured agent using the destination's Codex installation and
+  sign-in over stdio. Refuse Custom permission flags, Command declarations and any Farhelm Codex API endpoint, even one
+  without a token. Never send it the endpoint token.
+- R-04E0J: On each Codex (Farhelm) app-server connection, opt into explicit gateway authentication and complete the
+  gateway check before authenticated requests. Farhelm never signs the user in.
+
 ## Rules
+
+### R-JQ5EK: Codex (Farhelm) launches
+
+The agent ID is `codex-direct`. It shares the terminal Codex model catalog. Run
+`codex --no-daemon app-server --listen stdio://` in the session's agent host, with any wrapper and workspace trust
+arguments (R-ZED3J). The app server owns the connection to the provider. Farhelm neither imports sign-in credentials nor
+forwards them from another machine (R-RCF9H).
+
+Check for a configured Codex API endpoint both at helm admission and on the supervisor at start and Restart. A Claude
+endpoint or a GitHub token alone does not prevent the launch. This restriction covers recipes, agent requests, clones
+and changes made after a launch was saved.
+
+enforced_by: test:crates/farhelm-proto/src/session_launch.rs::codex_direct_has_a_separate_unoffered_identity,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::codex_direct_refuses_a_managed_endpoint_before_stopping,
+review
+
+### R-04E0J: Check the gateway on each connection
+
+Set `capabilities.explicitGatewayOauth` to true on `initialize`. Require a successful `account/gatewayOAuth/read` before
+any authenticated request, including `model/list`. Never call a login method. Use only the documented app-server
+interface (R-K9N6P).
+
+enforced_by: review
 
 ### R-RA9ED: No shared background server
 
@@ -268,8 +300,15 @@ enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::trust_agents_are
 
 ### R-ZED3J: Trust per launch
 
+Terminal Codex keeps its own `$CODEX_HOME/config.toml` unchanged (R-T7RS3). For Codex (Farhelm), Farhelm passes the
+trusted directory with `-c` on a trusted launch. Otherwise it omits the override. It never edits the user's
+configuration. When starting a thread with a working directory and write access, the app server can save trust for a
+project that has no recorded choice. Later sessions can then load the project's settings. Leave explicit saved choices
+alone. A session's own sandbox or container always gets the override (R-WCNA4).
+
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_profile_carries_each_override_only_when_present,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::codex_direct_trust_uses_only_the_launch_directory,
 test:crates/farhelm/tests/e2e/structured_launches.rs::a_codex_launch_carries_its_overrides_in_a_per_session_profile,
 review
 

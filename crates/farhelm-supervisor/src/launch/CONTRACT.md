@@ -127,7 +127,8 @@ the environment a launch hands the agent, and checkout preparation in the sessio
 - R-ANBTV: Goose, Pi and OMP reporter controls ride in `LaunchSpec.env`, set on the agent process alone; a legacy
   session gets them as an `env NAME=value` argv prefix.
 - R-ZVWEX: The supervisor injects Farhelm-managed launch credentials (Claude and Codex API endpoints, chosen by a recipe
-  or an ordinary SSH host) from its private state file on every spawn, terminal tabs and Restart included.
+  or an ordinary SSH host) from its private state file on every spawn, terminal tabs and Restart included. Codex
+  (Farhelm) refuses a configured Codex endpoint.
 - R-SQYV8: The supervisor reads one agent-credentials snapshot per host-terminal agent, agent-host or tab spawn; Restart
   uses the agent path.
 - R-FXQYA: A missing credentials snapshot leaves the composed environment unchanged; an unreadable one refuses the spawn
@@ -536,7 +537,13 @@ test:crates/farhelm-supervisor/src/service/core.rs::goose_injection_is_exact_for
 
 This holds for supervisors from protocol 85 on, for each credential the file format they read carries (R-WPGZ2).
 
-enforced_by: review
+For Codex (Farhelm), refuse a managed Codex endpoint even without a bearer. Restart checks before stopping the old agent
+and uses the same snapshot for the spawn (R-SQYV8). Strip any inherited `FARHELM_CODEX_ENDPOINT_TOKEN` from the child
+environment. A Claude endpoint or GitHub token alone does not prevent launch.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::codex_direct_refuses_a_managed_endpoint_before_stopping,
+review
 
 ### R-SQYV8: One credentials snapshot per spawn
 

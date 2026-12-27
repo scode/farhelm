@@ -609,7 +609,7 @@ pub(crate) fn recompose(selection: LaunchSelection) -> Result<SessionLaunch, Str
             | LaunchHarness::Custom => {
                 unreachable!("selection validated without a supported model")
             }
-            LaunchHarness::AntigravityAcp => {
+            LaunchHarness::AntigravityAcp | LaunchHarness::CodexDirect => {
                 unreachable!("a directly integrated agent composes in compile_direct")
             }
         }
@@ -643,7 +643,7 @@ pub(crate) fn recompose(selection: LaunchSelection) -> Result<SessionLaunch, Str
             | LaunchHarness::Custom => {
                 unreachable!("selection validated without a supported effort")
             }
-            LaunchHarness::AntigravityAcp => {
+            LaunchHarness::AntigravityAcp | LaunchHarness::CodexDirect => {
                 unreachable!("a directly integrated agent composes in compile_direct")
             }
         }
@@ -719,16 +719,16 @@ pub(crate) fn recompose(selection: LaunchSelection) -> Result<SessionLaunch, Str
     })
 }
 
-/// Compose a directly integrated agent's launch: its program, its protocol
-/// subcommand and, for YOLO, its bypass flag, after any wrapper prefix.
+/// Compose the command that speaks the agent's protocol. Only startup
+/// options belong here, including folder trust for the Codex app server.
 ///
 /// Everything else the user chose travels as launch data rather than argv:
 /// the model and effort, Guarded's agent mode, an initial prompt and a named
 /// conversation are what the supervisor sends the agent in protocol messages
 /// once it starts (direct-agents). There is no `{farhelm_args}` and no resume
 /// command either: the protocol carries Farhelm's instructions, reporting and
-/// resume ([`SessionLaunch::resumable_without_cli_template`]). Guarded adds
-/// no flag, since the agent's protocol default asks before risky tools.
+/// resume ([`SessionLaunch::resumable_without_cli_template`]). Codex takes
+/// both permission modes over the protocol. Antigravity needs a flag for YOLO.
 fn compile_direct(selection: LaunchSelection) -> SessionLaunch {
     let mut start = selection.wrapper_prefix.clone().unwrap_or_default();
     start.push(program(selection.harness).to_string());
@@ -742,6 +742,11 @@ fn compile_direct(selection: LaunchSelection) -> SessionLaunch {
     {
         start.push(flag.to_string());
     }
+    start.extend(
+        workspace_trust_arguments(selection.harness, selection.workspace_trust)
+            .iter()
+            .map(|word| (*word).to_owned()),
+    );
     SessionLaunch::Agent {
         custom_reporting: None,
         selection,
@@ -761,6 +766,7 @@ fn program_arguments(harness: LaunchHarness) -> &'static [&'static str] {
         LaunchHarness::GrokBuild => &["--no-leader"],
         LaunchHarness::Goose => &["session"],
         LaunchHarness::AntigravityAcp => &["acp"],
+        LaunchHarness::CodexDirect => &["--no-daemon", "app-server", "--listen", "stdio://"],
         LaunchHarness::Codex
         | LaunchHarness::Claude
         | LaunchHarness::Muse
@@ -887,6 +893,7 @@ fn validate_custom_options(harness: LaunchHarness, words: &[String]) -> Result<(
         | LaunchHarness::Grok
         | LaunchHarness::Antigravity
         | LaunchHarness::AntigravityAcp
+        | LaunchHarness::CodexDirect
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
         | LaunchHarness::Custom => {}
@@ -908,6 +915,7 @@ fn yolo_flag(harness: LaunchHarness) -> Option<&'static str> {
         LaunchHarness::OpenCode => Some("--auto"),
         LaunchHarness::GrokBuild => Some("--always-approve"),
         LaunchHarness::Cursor
+        | LaunchHarness::CodexDirect
         | LaunchHarness::Grok
         | LaunchHarness::Goose
         | LaunchHarness::Pi
@@ -936,6 +944,7 @@ pub(crate) fn compile_custom(
     // A saved registration, not a catalog write: one whose ID a later release reserved still launches.
     agent.validate_saved()?;
     let mut selection = normalize_selection(selection);
+    selection.validate_guarded_reviewer()?;
     if selection.permissions != Some(LaunchPermission::Yolo) {
         return Err("custom agents use YOLO permissions".into());
     }
@@ -1002,7 +1011,7 @@ pub(crate) fn workspace_trust_enabled(
 ) -> bool {
     match harness {
         LaunchHarness::Claude => config.claude_trust,
-        LaunchHarness::Codex => config.codex_trust,
+        LaunchHarness::Codex | LaunchHarness::CodexDirect => config.codex_trust,
         LaunchHarness::Muse => config.muse_trust,
         LaunchHarness::Pi => config.pi_trust,
         LaunchHarness::Antigravity => config.antigravity_trust,
@@ -1025,6 +1034,7 @@ pub(crate) fn workspace_trust_pins_approval_cwd(harness: LaunchHarness) -> bool 
     match harness {
         LaunchHarness::Claude
         | LaunchHarness::Codex
+        | LaunchHarness::CodexDirect
         | LaunchHarness::Muse
         | LaunchHarness::Pi
         | LaunchHarness::Antigravity => true,
@@ -1073,6 +1083,7 @@ pub(crate) fn workspace_trust_blocked_by_selection(selection: &LaunchSelection) 
         }
         LaunchHarness::Claude
         | LaunchHarness::AntigravityAcp
+        | LaunchHarness::CodexDirect
         | LaunchHarness::Cursor
         | LaunchHarness::Goose
         | LaunchHarness::Grok
@@ -1141,10 +1152,11 @@ fn custom_positional_tail(selection: &LaunchSelection) -> &[String] {
 /// Compiler-owned trust words, independent of tool permissions.
 /// False remains supported because stored launches must still recompose.
 ///
-/// Codex has none: its trust stays in the selection, and the supervisor
+/// Terminal Codex has none. Its trust stays in the selection, and the supervisor
 /// writes it into the launch's per-session profile for the directory it
 /// resolves on the target host (R-46AQ9). The words an earlier helm compiled
-/// for Codex are [`legacy_workspace_trust_arguments`].
+/// for terminal Codex are [`legacy_workspace_trust_arguments`]. The app
+/// server takes that same override directly, without a profile.
 #[warn(clippy::wildcard_enum_match_arm)]
 fn workspace_trust_arguments(
     harness: LaunchHarness,
@@ -1152,6 +1164,12 @@ fn workspace_trust_arguments(
 ) -> &'static [&'static str] {
     match harness {
         LaunchHarness::Codex => &[],
+        LaunchHarness::CodexDirect => match trust {
+            Some(true) => CODEX_TRUSTED_CWD,
+            // Turning the switch off leaves saved trust choices to Codex.
+            // Only old terminal commands can force an untrusted folder.
+            Some(false) | None => &[],
+        },
         LaunchHarness::Muse => match trust {
             Some(true) => &["--trust-workspace"],
             Some(false) | None => &[],
@@ -1182,6 +1200,14 @@ fn workspace_trust_arguments(
     }
 }
 
+/// The target host fills the whole argument once it knows the canonical
+/// cwd. Omission leaves Codex's own trust behavior intact. The app server
+/// can then save a previously unset choice before the first message.
+const CODEX_TRUSTED_CWD: &[&str] = &[
+    "-c",
+    farhelm_proto::session_launch::CODEX_TRUSTED_CWD_PLACEHOLDER,
+];
+
 /// The trust words an earlier helm compiled that today's compiler no longer
 /// does, which a stored launch may still carry at its trust boundary, or
 /// `None` where nothing changed.
@@ -1191,7 +1217,7 @@ fn workspace_trust_arguments(
 /// supervisor still fills (R-B4ZCE). [`with_workspace_trust`] recognizes them
 /// only to remove them when a copy's trust changes: a `-c` override outranks
 /// the per-session profile, so a marker left in place would keep handing Codex
-/// the old answer over the new one. Nothing composes them anew.
+/// the old answer over the new one. New terminal launches omit them.
 #[warn(clippy::wildcard_enum_match_arm)]
 fn legacy_workspace_trust_arguments(
     harness: LaunchHarness,
@@ -1199,10 +1225,7 @@ fn legacy_workspace_trust_arguments(
 ) -> Option<&'static [&'static str]> {
     match harness {
         LaunchHarness::Codex => match trust {
-            Some(true) => Some(&[
-                "-c",
-                farhelm_proto::session_launch::CODEX_TRUSTED_CWD_PLACEHOLDER,
-            ]),
+            Some(true) => Some(CODEX_TRUSTED_CWD),
             Some(false) => Some(&[
                 "-c",
                 farhelm_proto::session_launch::CODEX_UNTRUSTED_CWD_PLACEHOLDER,
@@ -1211,6 +1234,7 @@ fn legacy_workspace_trust_arguments(
         },
         LaunchHarness::Claude
         | LaunchHarness::AntigravityAcp
+        | LaunchHarness::CodexDirect
         | LaunchHarness::Antigravity
         | LaunchHarness::Cursor
         | LaunchHarness::Grok
@@ -1231,7 +1255,8 @@ fn legacy_workspace_trust_arguments(
 /// Clones and inherited spawns keep the source's other words, including
 /// permission omissions and models no longer offered by today's catalog.
 ///
-/// The segment ends at `{farhelm_args}` or, in some commands saved by an
+/// Direct launches have one fixed layout with no argument slot. For
+/// terminal launches the segment ends at `{farhelm_args}` or, in some commands saved by an
 /// earlier helm, right before a Custom `--` tail that the placeholder follows.
 /// Start alone tells which (the comment at `trust_end` has the rule). Resume
 /// has its segment at the same index, whatever comes after it: the selector
@@ -1268,6 +1293,19 @@ pub(crate) fn with_workspace_trust(
     };
     if !selection.harness.offers_workspace_trust() || selection.workspace_trust == trust {
         return Ok(launch);
+    }
+    if selection.harness.agent_kind().stream_kind() == StreamKind::DirectAgent {
+        // With no slot or user option tail the entire command is reproducible.
+        // Refuse an unknown layout rather than silently dropping saved words.
+        let mut updated = selection.clone();
+        if compile_direct(updated.clone()) != launch {
+            return Err(
+                "cannot change folder trust because the saved launch does not match its settings"
+                    .into(),
+            );
+        }
+        updated.workspace_trust = trust;
+        return Ok(compile_direct(updated));
     }
     let old_words = workspace_trust_arguments(selection.harness, selection.workspace_trust);
     let new_words = workspace_trust_arguments(selection.harness, trust);
@@ -1377,6 +1415,7 @@ fn resume_arguments(harness: LaunchHarness) -> Option<&'static [&'static str]> {
         LaunchHarness::Cursor
         | LaunchHarness::Grok
         | LaunchHarness::AntigravityAcp
+        | LaunchHarness::CodexDirect
         | LaunchHarness::OpenCode
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
@@ -1432,6 +1471,7 @@ pub(crate) fn named_start(
             | LaunchHarness::GrokBuild
             | LaunchHarness::Antigravity
             | LaunchHarness::AntigravityAcp
+            | LaunchHarness::CodexDirect
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom => {
@@ -1479,7 +1519,7 @@ pub(crate) fn test_agent_launch(selection: LaunchSelection) -> SessionLaunch {
 /// ordinary program lookup, including when a launcher wrapper is present.
 fn program(harness: LaunchHarness) -> &'static str {
     match harness {
-        LaunchHarness::Codex => "codex",
+        LaunchHarness::Codex | LaunchHarness::CodexDirect => "codex",
         LaunchHarness::Claude => "claude",
         LaunchHarness::Muse => "muse",
         LaunchHarness::Cursor | LaunchHarness::Grok => {
@@ -1504,6 +1544,7 @@ fn program(harness: LaunchHarness) -> &'static str {
 /// harness when it starts.
 fn validate_selection(selection: &LaunchSelection) -> Result<(), String> {
     selection.harness.require_offered()?;
+    selection.validate_guarded_reviewer()?;
     if selection.harness.uses_custom_catalog() || selection.custom_agent.is_some() {
         return Err("a custom agent needs a helm catalog entry".into());
     }
@@ -1665,7 +1706,7 @@ fn validate_model_id(model: &str) -> Result<(), String> {
 
 fn harness_efforts(harness: LaunchHarness) -> &'static [LaunchEffort] {
     match harness {
-        LaunchHarness::Codex => CODEX_EFFORTS,
+        LaunchHarness::Codex | LaunchHarness::CodexDirect => CODEX_EFFORTS,
         LaunchHarness::Claude => CLAUDE_EFFORTS,
         LaunchHarness::Muse => MUSE_EFFORTS,
         LaunchHarness::Cursor | LaunchHarness::Grok => &[],
@@ -2212,7 +2253,9 @@ mod tests {
                     unreachable!("retired agent in the built-in choices")
                 }
                 LaunchHarness::OpenCode | LaunchHarness::Bash | LaunchHarness::Zsh => None,
-                LaunchHarness::AntigravityAcp => unreachable!("direct agents are skipped above"),
+                LaunchHarness::AntigravityAcp | LaunchHarness::CodexDirect => {
+                    unreachable!("direct agents are skipped above")
+                }
                 LaunchHarness::Custom => unreachable!("only built-in choices are in this matrix"),
             };
             let expected = suffix.map(|suffix| {
@@ -2223,6 +2266,114 @@ mod tests {
                 resume
             });
             assert_eq!(resume, &expected, "{harness:?}");
+        }
+    }
+
+    /// The app server takes both permission modes over the protocol. Only
+    /// the trust override belongs in argv, and a copied session must gain
+    /// or lose it without a terminal argument slot or a resume command.
+    #[farhelm_testtrace::test]
+    fn codex_direct_compiles_and_replaces_only_the_trust_override() {
+        for permission in [LaunchPermission::Guarded, LaunchPermission::Yolo] {
+            let draft = LaunchSelection {
+                model: Some("gpt-6-astra".into()),
+                effort: Some(LaunchEffort::High.into()),
+                permissions: Some(permission),
+                wrapper_prefix: Some(vec!["with-proxy".into(), "--".into()]),
+                ..selection(LaunchHarness::CodexDirect)
+            };
+            let launch = super::compile_direct(draft.clone());
+            let mut words = vec![
+                "with-proxy",
+                "--",
+                "codex",
+                "--no-daemon",
+                "app-server",
+                "--listen",
+                "stdio://",
+            ];
+            assert_eq!(launch.start_argv().unwrap(), words);
+            assert_eq!(launch.resume_argv().unwrap(), None);
+            assert_eq!(launch.agent_selection(), Some(&draft));
+            let off = super::compile_direct(LaunchSelection {
+                workspace_trust: Some(false),
+                ..draft
+            });
+            assert_eq!(off.start_argv().unwrap(), words);
+            let trusted = super::with_workspace_trust(launch.clone(), Some(true)).unwrap();
+            words.extend(["-c", "{codex:trusted-cwd}"]);
+            assert_eq!(trusted.start_argv().unwrap(), words);
+            assert_eq!(
+                trusted.agent_selection().unwrap().workspace_trust,
+                Some(true)
+            );
+            assert_eq!(
+                super::with_workspace_trust(trusted.clone(), None).unwrap(),
+                launch
+            );
+
+            // A future compiler might add options we don't know how to keep.
+            let mut unknown = trusted;
+            let SessionLaunch::Agent { start, .. } = &mut unknown else {
+                unreachable!()
+            };
+            start.push("--future-option".into());
+            assert!(super::with_workspace_trust(unknown, None).is_err());
+        }
+    }
+
+    /// A tokenless endpoint still changes which account pays for the launch.
+    /// Both installed-host admission and a new environment's prepared launch
+    /// must refuse it for Codex (Farhelm) while terminal Codex remains usable.
+    #[farhelm_testtrace::test]
+    async fn codex_endpoint_admission_checks_host_and_prepared_environment_launch() {
+        use crate::workspace_trust::{TrustDestination, normalize_launch_workspace_trust};
+
+        let helm = crate::rest_harness::idle_helm().await;
+        let host = helm
+            .store
+            .add_ssh_host("user@build.example", None, None)
+            .await
+            .unwrap();
+        // Compose below the offer check so these admission rules can be
+        // tested while the app server is still unavailable in the launcher.
+        let direct = super::compile_direct(LaunchSelection {
+            permissions: Some(LaunchPermission::Guarded),
+            ..selection(LaunchHarness::CodexDirect)
+        });
+        let terminal = super::compile(selection(LaunchHarness::Codex)).unwrap();
+        for configured in [false, true, false] {
+            let choices = serde_json::json!({
+                "codex": configured.then(|| serde_json::json!({"base_url": "https://codex.example/v1"})),
+            });
+            helm.store
+                .save_host_credentials(host, serde_json::from_value(choices).unwrap(), None)
+                .await
+                .unwrap();
+            for (launch, refuse) in [(&direct, configured), (&terminal, false)] {
+                let approved = normalize_launch_workspace_trust(
+                    &helm.state,
+                    launch.clone(),
+                    TrustDestination::Disposable,
+                )
+                .await
+                .unwrap();
+                let request = crate::sessions::CreateReq::for_agent_environment(
+                    approved, false, None, None, None,
+                )
+                .unwrap();
+                for result in [
+                    crate::sessions::check_launch_endpoint(&helm.state, host, launch).await,
+                    request.check_environment_endpoint(configured),
+                ] {
+                    if refuse {
+                        let error = result.unwrap_err();
+                        assert!(error.to_string().contains("Codex API endpoint"), "{error}");
+                    } else {
+                        result.unwrap();
+                    }
+                }
+            }
         }
     }
 
@@ -2389,6 +2540,7 @@ mod tests {
     fn selection(harness: LaunchHarness) -> LaunchSelection {
         LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness,
             model: None,
@@ -2403,7 +2555,7 @@ mod tests {
     /// The trust words a saved launch carries for `trust` when an earlier helm
     /// composed it. Codex's are the `-c` markers helms before protocol 106
     /// compiled, written out here because no production code composes them any
-    /// more; every other harness still composes the same words today.
+    /// more for terminal launches. Every other harness still composes the same words today.
     fn historical_trust_words(harness: LaunchHarness, trust: Option<bool>) -> Vec<String> {
         let words: &[&str] = match (harness, trust) {
             (LaunchHarness::Codex, Some(true)) => &["-c", "{codex:trusted-cwd}"],
@@ -2747,6 +2899,7 @@ mod tests {
     fn explicit_choices_use_each_harnesses_documented_flags() {
         let codex = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::Codex,
             model: Some("gpt-6.2-sol".to_string()),
@@ -2767,6 +2920,7 @@ mod tests {
 
         let claude = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::Claude,
             model: Some("claude-fable-5".to_string()),
@@ -2790,6 +2944,7 @@ mod tests {
 
         let muse = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::Muse,
             model: Some("muse-ember-1.1".to_string()),
@@ -2813,6 +2968,7 @@ mod tests {
 
         let opencode = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::OpenCode,
             model: Some("opencode/grok-4.6".to_string()),
@@ -2870,6 +3026,7 @@ mod tests {
 
         let bare = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::OpenCode,
             model: Some("private-zen-model".to_string()),
@@ -2968,6 +3125,7 @@ mod tests {
             for typed in [bare.to_string(), format!("opencode/{bare}")] {
                 let opencode = LaunchSelection {
                     custom_agent: None,
+                    guarded_reviewer: None,
                     permission_flags: None,
                     harness: LaunchHarness::OpenCode,
                     model: Some(typed.clone()),
@@ -3031,6 +3189,7 @@ mod tests {
     fn opencode_refuses_an_unsupported_effort() {
         let selection = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::OpenCode,
             model: Some("opencode/glm-5.3".to_string()),
@@ -3252,6 +3411,7 @@ mod tests {
     fn goose_and_pi_compile_their_native_openrouter_contracts() {
         let goose = compile(LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::Goose,
             model: Some("x-ai/grok-4.6".into()),
@@ -3279,6 +3439,7 @@ mod tests {
 
         let pi = compile(LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::Pi,
             model: Some("x-ai/grok-4.6".into()),
@@ -3311,6 +3472,7 @@ mod tests {
     fn goose_maps_every_permission_without_unsolicited_overrides() {
         let base = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::Goose,
             model: Some("z-ai/glm-5.3".into()),
@@ -3370,6 +3532,7 @@ mod tests {
     fn pi_accepts_only_its_yolo_label_without_an_approve_flag() {
         let base = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::Pi,
             model: Some("z-ai/glm-5.3".into()),
@@ -3422,6 +3585,7 @@ mod tests {
         // Every optional flag at once, with the OMP-specific Approve mode.
         let full = compile(LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::Omp,
             model: Some("x-ai/grok-4.6".into()),
@@ -3451,6 +3615,7 @@ mod tests {
         // YOLO carries its own approval-mode value, never a bare flag.
         let yolo = compile(LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::Omp,
             model: Some("z-ai/glm-5.3".into()),
@@ -3479,6 +3644,7 @@ mod tests {
         // An omitted OMP permission is Farhelm's explicit Guarded default.
         let omitted = compile(LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::Omp,
             model: Some("z-ai/glm-5.3".into()),
@@ -3531,6 +3697,7 @@ mod tests {
         // A custom id stays one literal argv element under OMP's contract.
         let custom = compile(LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::Omp,
             model: Some("release/candidate'42;$literal".to_string()),
@@ -3566,6 +3733,7 @@ mod tests {
             assert!(
                 compile(LaunchSelection {
                     custom_agent: None,
+                    guarded_reviewer: None,
                     permission_flags: None,
                     harness: LaunchHarness::Omp,
                     model: Some("z-ai/glm-5.3".into()),
@@ -3582,6 +3750,7 @@ mod tests {
         assert!(
             compile(LaunchSelection {
                 custom_agent: None,
+                guarded_reviewer: None,
                 permission_flags: None,
                 harness: LaunchHarness::Omp,
                 model: Some("z-ai/glm-5.3".into()),
@@ -3600,6 +3769,7 @@ mod tests {
             assert!(
                 compile(LaunchSelection {
                     custom_agent: None,
+                    guarded_reviewer: None,
                     permission_flags: None,
                     harness: LaunchHarness::Omp,
                     model: Some("z-ai/glm-5.3".into()),
@@ -3659,6 +3829,7 @@ mod tests {
 
         let permissive = compile(LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::GrokBuild,
             model: None,
@@ -4030,6 +4201,7 @@ mod tests {
             assert!(
                 compile(LaunchSelection {
                     custom_agent: None,
+                    guarded_reviewer: None,
                     permission_flags: None,
                     harness,
                     model: Some("z-ai/glm-5.3".into()),
@@ -4045,6 +4217,7 @@ mod tests {
         assert!(
             compile(LaunchSelection {
                 custom_agent: None,
+                guarded_reviewer: None,
                 permission_flags: None,
                 harness: LaunchHarness::Pi,
                 model: Some("z-ai/glm-5.3".into()),
@@ -4271,6 +4444,7 @@ mod tests {
                     model: Some(model.into()),
                     effort: Some(LaunchEffort::High.into()),
                     permissions,
+                    guarded_reviewer: None,
                     permission_flags: None,
                     wrapper_prefix: None,
                     container: None,

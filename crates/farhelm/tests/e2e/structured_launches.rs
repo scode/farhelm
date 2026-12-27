@@ -249,7 +249,8 @@ printf '%s\n' 'grok 1.0.106'
                     | LaunchHarness::Bash
                     | LaunchHarness::Zsh
                     | LaunchHarness::Custom
-                    | LaunchHarness::AntigravityAcp => {
+                    | LaunchHarness::AntigravityAcp
+                    | LaunchHarness::CodexDirect => {
                         unreachable!("the vendor fixture covers built-in agent executables")
                     }
                 })
@@ -285,7 +286,8 @@ printf '%s\n' 'grok 1.0.106'
                 | LaunchHarness::Bash
                 | LaunchHarness::Zsh
                 | LaunchHarness::Custom
-                | LaunchHarness::AntigravityAcp => {
+                | LaunchHarness::AntigravityAcp
+                | LaunchHarness::CodexDirect => {
                     unreachable!("the fixture has no model flag for this launch type")
                 }
             }
@@ -318,7 +320,8 @@ printf '%s\n' 'grok 1.0.106'
                 | LaunchHarness::Bash
                 | LaunchHarness::Zsh
                 | LaunchHarness::Custom
-                | LaunchHarness::AntigravityAcp => {
+                | LaunchHarness::AntigravityAcp
+                | LaunchHarness::CodexDirect => {
                     unreachable!("the fixture has no effort flag for this launch type")
                 }
             }
@@ -339,7 +342,8 @@ printf '%s\n' 'grok 1.0.106'
                 | LaunchHarness::Bash
                 | LaunchHarness::Zsh
                 | LaunchHarness::Custom
-                | LaunchHarness::AntigravityAcp => None,
+                | LaunchHarness::AntigravityAcp
+                | LaunchHarness::CodexDirect => None,
             };
             if let Some(flag) = flag {
                 argv.push(flag.to_string());
@@ -536,7 +540,8 @@ pub(crate) fn fake_agent_launch(
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
         | LaunchHarness::Custom
-        | LaunchHarness::AntigravityAcp => None,
+        | LaunchHarness::AntigravityAcp
+        | LaunchHarness::CodexDirect => None,
     };
     let resume = suffix.map(|suffix| {
         let mut resume = argv.clone();
@@ -855,7 +860,8 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom
-            | LaunchHarness::AntigravityAcp => {
+            | LaunchHarness::AntigravityAcp
+            | LaunchHarness::CodexDirect => {
                 unreachable!("the fixture has no model flag for this launch type")
             }
         };
@@ -887,7 +893,8 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom
-            | LaunchHarness::AntigravityAcp => {
+            | LaunchHarness::AntigravityAcp
+            | LaunchHarness::CodexDirect => {
                 unreachable!("the fixture has no effort flag for this launch type")
             }
         };
@@ -912,7 +919,8 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom
-            | LaunchHarness::AntigravityAcp => return,
+            | LaunchHarness::AntigravityAcp
+            | LaunchHarness::CodexDirect => return,
         };
         assert!(
             words.iter().any(|word| word == flag),
@@ -963,6 +971,7 @@ async fn the_grok_version_seam_answers_only_for_a_launch_farhelm_checks() {
     .await;
     let selection = LaunchSelection {
         custom_agent: None,
+        guarded_reviewer: None,
         permission_flags: None,
         harness: LaunchHarness::GrokBuild,
         model: None,
@@ -1099,6 +1108,7 @@ async fn structured_launches_forward_choices_and_refuse_restart_without_a_conver
     for harness in defaults {
         let selection = LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness,
             model: None,
@@ -1140,6 +1150,7 @@ async fn structured_launches_forward_choices_and_refuse_restart_without_a_conver
     let explicit = [
         LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::GrokBuild,
             model: None,
@@ -1151,6 +1162,7 @@ async fn structured_launches_forward_choices_and_refuse_restart_without_a_conver
         },
         LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::Antigravity,
             model: Some("gemini-4-neon".into()),
@@ -1162,6 +1174,7 @@ async fn structured_launches_forward_choices_and_refuse_restart_without_a_conver
         },
         LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::Codex,
             model: Some("release/candidate'42;$literal".to_string()),
@@ -1173,6 +1186,7 @@ async fn structured_launches_forward_choices_and_refuse_restart_without_a_conver
         },
         LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::Claude,
             model: Some("claude-fable-5".to_string()),
@@ -1184,6 +1198,7 @@ async fn structured_launches_forward_choices_and_refuse_restart_without_a_conver
         },
         LaunchSelection {
             custom_agent: None,
+            guarded_reviewer: None,
             permission_flags: None,
             harness: LaunchHarness::Muse,
             model: Some("muse-ember-1.1".to_string()),
@@ -1447,6 +1462,7 @@ async fn a_codex_launch_carries_its_overrides_in_a_per_session_profile() {
     std::fs::write(&config, user_config).expect("write the user's config.toml");
     let selection = LaunchSelection {
         custom_agent: None,
+        guarded_reviewer: None,
         permission_flags: None,
         harness: LaunchHarness::Codex,
         model: None,
@@ -1544,6 +1560,7 @@ async fn a_codex_launch_with_nothing_to_override_names_and_writes_no_profile() {
     // settings the profile would carry.
     let selection = LaunchSelection {
         custom_agent: None,
+        guarded_reviewer: None,
         permission_flags: None,
         harness: LaunchHarness::Codex,
         model: None,
@@ -1612,6 +1629,7 @@ async fn a_wrapper_prefix_that_moves_codex_home_gets_the_profile_there() {
         .expect("the wrapper's Codex home is UTF-8");
     let selection = LaunchSelection {
         custom_agent: None,
+        guarded_reviewer: None,
         permission_flags: None,
         harness: LaunchHarness::Codex,
         model: None,
@@ -1682,6 +1700,7 @@ async fn a_codex_that_cannot_be_asked_fails_to_start_and_says_why() {
     .await;
     let selection = LaunchSelection {
         custom_agent: None,
+        guarded_reviewer: None,
         permission_flags: None,
         harness: LaunchHarness::Codex,
         model: None,
@@ -1936,6 +1955,7 @@ async fn a_guarded_codex_launch_carries_approve_for_me_and_its_settings_in_the_p
     let codex_home = private_codex_home(h.state.path());
     let selection = LaunchSelection {
         custom_agent: None,
+        guarded_reviewer: None,
         permission_flags: None,
         harness: LaunchHarness::Codex,
         model: None,
@@ -2172,6 +2192,7 @@ async fn launch_opencode(
 ) -> SessionInfo {
     let selection = LaunchSelection {
         custom_agent: None,
+        guarded_reviewer: None,
         permission_flags: None,
         harness: LaunchHarness::OpenCode,
         model: model.map(str::to_owned),
@@ -2380,6 +2401,7 @@ async fn explicit_spawn_inheritance_relays_the_parents_stored_launch() {
     .await;
     let selection = LaunchSelection {
         custom_agent: None,
+        guarded_reviewer: None,
         permission_flags: None,
         harness: LaunchHarness::Codex,
         model: Some("gpt-6-astra".to_string()),
@@ -2488,6 +2510,7 @@ async fn restricted_raw_data_is_refused() {
     .await;
     let selection = LaunchSelection {
         custom_agent: None,
+        guarded_reviewer: None,
         permission_flags: None,
         harness: LaunchHarness::Codex,
         model: Some("gpt-6-astra".to_string()),
@@ -2590,6 +2613,7 @@ async fn a_stored_direct_agent_session_without_a_conversation_refuses_a_plain_re
             model: None,
             effort: None,
             permissions: None,
+            guarded_reviewer: None,
             permission_flags: None,
             wrapper_prefix: None,
             workspace_trust: None,

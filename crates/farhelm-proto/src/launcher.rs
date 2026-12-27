@@ -164,6 +164,10 @@ pub fn reconcile_harness_selection(
     catalog: &[LaunchCatalogModel],
 ) -> (LaunchSelection, Option<LaunchHarness>) {
     let source = selection.harness;
+    if source != harness {
+        // Even when both agents offer Guarded, the reviewer belongs to the original agent alone.
+        selection.guarded_reviewer = None;
+    }
     if source != harness && selection.permissions == Some(LaunchPermission::Custom) {
         // Permission words belong to the source agent's CLI, even when the
         // destination also offers custom. Never carry them across agents.
@@ -1147,6 +1151,7 @@ pub fn apply_template(
         match kind {
             LauncherKind::Agent => {
                 let selection = LaunchSelection {
+                    guarded_reviewer: None,
                     permission_flags: next.permission_flags.clone(),
                     wrapper_prefix: next.wrapper_prefix.clone(),
                     container: next.container.clone(),
@@ -1234,13 +1239,10 @@ pub fn apply_template(
         // (R-YPHS5), so the prompt would reach the new agent unseen.
         // Judging the selection after the agent fields above lets a
         // template that switches to an offered agent still set a prompt.
-        if let Some(harness) = next.harness.filter(|harness| harness.is_retired()) {
+        if let Some(reason) = next.harness.and_then(LaunchHarness::unoffered_reason) {
             return Err(refuse(
                 "initial prompt",
-                format!(
-                    "cannot go to {}, which Farhelm no longer offers. Choose another agent type first.",
-                    harness.display_name()
-                ),
+                format!("cannot be applied because {reason}. Choose another agent type first."),
             ));
         }
         if next
@@ -1316,6 +1318,7 @@ pub fn apply_template(
                     // runs: an effort the new model does not offer goes.
                     let (selection, owner) = reconcile_harness_selection(
                         LaunchSelection {
+                            guarded_reviewer: None,
                             permission_flags: next.permission_flags.clone(),
                             wrapper_prefix: next.wrapper_prefix.clone(),
                             container: next.container.clone(),
@@ -1940,6 +1943,7 @@ mod tests {
             model: None,
             effort: None,
             permissions: Some(crate::LaunchPermission::Custom),
+            guarded_reviewer: None,
             permission_flags: Some(words),
             wrapper_prefix: None,
             container: None,
@@ -1985,6 +1989,7 @@ mod tests {
                 model: None,
                 effort: None,
                 permissions: Some(crate::LaunchPermission::Yolo),
+                guarded_reviewer: None,
                 permission_flags: None,
                 wrapper_prefix: None,
                 container: None,
@@ -2023,6 +2028,7 @@ mod tests {
                 model: None,
                 effort: None,
                 permissions: Some(crate::LaunchPermission::Guarded),
+                guarded_reviewer: None,
                 permission_flags: None,
                 wrapper_prefix: None,
                 container: None,
@@ -3760,6 +3766,7 @@ mod tests {
             model: Some("gemini-4-neon".into()),
             effort: Some(LaunchEffort::High.into()),
             permissions: None,
+            guarded_reviewer: None,
             permission_flags: None,
             wrapper_prefix: None,
             container: None,
@@ -3808,6 +3815,7 @@ mod tests {
             model: Some("gemini-preview-x".into()),
             effort: None,
             permissions: None,
+            guarded_reviewer: None,
             permission_flags: None,
             wrapper_prefix: None,
             container: None,

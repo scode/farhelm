@@ -132,6 +132,7 @@ fn moved_place(kind: AgentKind, grok_home: Option<&Path>) -> Option<PathBuf> {
         | AgentKind::Pi
         | AgentKind::Omp
         | AgentKind::Muse
+        | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Custom
         | AgentKind::Generic => None,
@@ -165,6 +166,7 @@ async fn planned_files(
         | AgentKind::Pi
         | AgentKind::Omp
         | AgentKind::Muse
+        | AgentKind::CodexDirect
         | AgentKind::AntigravityAcp
         | AgentKind::Custom
         | AgentKind::Generic => anyhow::bail!("this agent has no persistent conversation hooks"),

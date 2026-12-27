@@ -72,6 +72,7 @@ fn claude_launch(launch: Launch) -> SessionLaunch {
         Launch::Agent => SessionLaunch::Agent {
             custom_reporting: None,
             selection: farhelm_proto::LaunchSelection {
+                guarded_reviewer: None,
                 custom_agent: None,
                 harness: LaunchHarness::Claude,
                 model: None,

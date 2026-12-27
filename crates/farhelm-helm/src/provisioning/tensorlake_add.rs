@@ -461,6 +461,7 @@ impl ProvisioningService {
             .tensorlake_recipe_row(&recipe)
             .await?
             .ok_or_else(|| refused("the recipe no longer exists"))?;
+        request.check_environment_endpoint(definition.codex.is_some())?;
         let expected =
             CreationScope::new(&recipe, place, CreationOwnership::Session, definition.size);
         let provider = self

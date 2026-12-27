@@ -18,6 +18,7 @@ fn unexecutable_agent(program: &std::path::Path) -> farhelm_proto::SessionLaunch
             model: None,
             effort: None,
             permissions: None,
+            guarded_reviewer: None,
             permission_flags: None,
             wrapper_prefix: None,
             container: None,

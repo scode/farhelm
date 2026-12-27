@@ -75,3 +75,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   `template-validation-and-stacking` plan. The shared fold knows which earlier commands a template left in place.
   Declaring a custom agent still supplies YOLO without changing the explicit answer. Giving a command without an answer
   drops an earlier "not YOLO" even under that declaration, so switching back to a built-in agent cannot bring it back.
+- 2026-12-27 (R-0HJQN, R-CDEEH, R-50PZM, R-TZYXB, R-NW17G): the `direct-agent-codex` plan reserved a separate identity
+  for Codex (Farhelm) so existing Codex launches keep their terminal. The two share models and the folder trust switch.
+  The maintainer accepted that with the switch off, Codex itself can save trust for a previously undecided project when
+  it starts a writable thread. Forcing an untrusted override would also suppress settings in projects the user had
+  already trusted.

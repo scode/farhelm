@@ -206,11 +206,12 @@ pub mod time;
 /// Build classification shared by the GUI's wording and native release decisions.
 pub mod version;
 pub use launch::{
-    ContainerConfig, ContainerEngine, LaunchEffort, LaunchEffortValue, LaunchHarness,
-    LaunchPermission, LaunchSelection, NamedConversationCapture, NamedConversationStart,
-    RETIRED_CONTAINER_REASON, WRAPPER_PREFIX_MAX_BYTES, WRAPPER_PREFIX_MAX_WORDS,
-    check_permission_flags, check_wrapper_prefix, check_wrapper_prefix_shape,
-    join_permission_flags, split_permission_flags, split_wrapper_prefix,
+    ContainerConfig, ContainerEngine, GuardedReviewer, LaunchEffort, LaunchEffortValue,
+    LaunchHarness, LaunchPermission, LaunchSelection, NamedConversationCapture,
+    NamedConversationStart, RETIRED_CONTAINER_REASON, WRAPPER_PREFIX_MAX_BYTES,
+    WRAPPER_PREFIX_MAX_WORDS, check_permission_flags, check_wrapper_prefix,
+    check_wrapper_prefix_shape, join_permission_flags, split_permission_flags,
+    split_wrapper_prefix,
 };
 pub use version::{UPGRADE_FLOOR, below_upgrade_floor, is_development_build};
 /// Bash placeholder admission and original-source rendering.
@@ -1229,6 +1230,7 @@ impl PersistentHookOptIns {
             AgentKind::Grok => self.grok,
             AgentKind::Antigravity => self.antigravity,
             AgentKind::AntigravityAcp
+            | AgentKind::CodexDirect
             | AgentKind::Claude
             | AgentKind::Codex
             | AgentKind::Goose
@@ -2120,6 +2122,9 @@ crate::enum_with_all! {
     pub enum AgentKind {
         Claude,
         Codex,
+        /// Codex driven over its app server. It shares neither terminal hooks nor their resume locators.
+        #[serde(rename = "codex-direct")]
+        CodexDirect,
         /// Goose reports its durable session identifier through a persisted,
         /// credential-free MCP extension; Farhelm never searches Goose state.
         Goose,
@@ -2180,12 +2185,45 @@ pub struct PersistentHookPlace {
 }
 
 impl AgentKind {
+    /// The helm needs to look up the destination's Codex endpoint only for agents that would refuse it.
+    /// The supervisor also uses this when preparing the child's environment.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub const fn refuses_codex_endpoint(self) -> bool {
+        match self {
+            Self::CodexDirect => true,
+            Self::Claude
+            | Self::Codex
+            | Self::Goose
+            | Self::Pi
+            | Self::Omp
+            | Self::Grok
+            | Self::Antigravity
+            | Self::AntigravityAcp
+            | Self::Muse
+            | Self::Custom
+            | Self::Generic => false,
+        }
+    }
+
+    /// Check both the helm's selection and, at spawn, the credentials actually delivered to the supervisor.
+    /// Silently ignoring an endpoint could bill the host's own account instead.
+    pub fn validate_codex_endpoint(self, configured: bool) -> Result<(), String> {
+        if configured && self.refuses_codex_endpoint() {
+            return Err(
+                "Codex (Farhelm) needs the host's own Codex sign-in. Choose terminal Codex or remove the \
+                 Codex API endpoint from the host or recipe.".into(),
+            );
+        }
+        Ok(())
+    }
+
     /// A legacy session predates the unified Grok choice. Its recorded kind is
     /// all we have, and a generic kind cannot identify a particular program.
     #[warn(clippy::wildcard_enum_match_arm)]
     pub(crate) const fn legacy_compatibility(self) -> launch::LaunchCompatibility {
         match self {
             Self::Grok => launch::LaunchCompatibility::OldGrok,
+            Self::CodexDirect => launch::LaunchCompatibility::Unavailable,
             Self::Claude
             | Self::Codex
             | Self::Goose
@@ -2231,6 +2269,7 @@ impl AgentKind {
             | Self::Pi
             | Self::Omp
             | Self::Muse
+            | Self::CodexDirect
             | Self::AntigravityAcp
             | Self::Custom
             | Self::Generic => None,
@@ -2267,6 +2306,7 @@ impl AgentKind {
             | Self::Pi
             | Self::Omp
             | Self::Muse
+            | Self::CodexDirect
             | Self::AntigravityAcp => true,
             Self::Grok | Self::Antigravity | Self::Custom | Self::Generic => false,
         }
@@ -2289,6 +2329,7 @@ impl AgentKind {
             | Self::Muse
             | Self::Grok
             | Self::Antigravity
+            | Self::CodexDirect
             | Self::AntigravityAcp
             | Self::Custom
             | Self::Generic => false,
@@ -2301,9 +2342,8 @@ impl AgentKind {
     #[warn(clippy::wildcard_enum_match_arm)]
     pub const fn waiting_alert_support(self) -> WaitingAlertSupport {
         match self {
-            // Antigravity (Farhelm)'s waits are the protocol's own permission requests and forms, read exactly rather
-            // than from its screen.
-            Self::Claude | Self::Codex | Self::Muse | Self::AntigravityAcp => {
+            // Direct agents report waiting requests over their protocol.
+            Self::Claude | Self::Codex | Self::Muse | Self::CodexDirect | Self::AntigravityAcp => {
                 WaitingAlertSupport::QuestionsAndApprovals
             }
             Self::Antigravity => WaitingAlertSupport::WorkspaceTrustOnly,
@@ -2333,6 +2373,7 @@ impl AgentKind {
         match self {
             AgentKind::Claude => Some("Claude"),
             AgentKind::Codex => Some("Codex"),
+            AgentKind::CodexDirect => Some(LaunchHarness::CodexDirect.display_name()),
             AgentKind::Goose => Some("Goose"),
             AgentKind::Pi => Some("Pi"),
             AgentKind::Omp => Some("OMP"),
@@ -2369,9 +2410,11 @@ impl AgentKind {
             AgentKind::Claude => Some(RestartReadiness::ShortlyAfterStart),
             // Its MCP reporter extension reports as Goose loads it.
             AgentKind::Goose => Some(RestartReadiness::AtStart),
-            // Codex and Muse fire SessionStart at first prompt submission, not at
-            // process start; a session never prompted never reports.
-            AgentKind::Codex | AgentKind::Muse => Some(RestartReadiness::FirstPrompt),
+            // Terminal Codex and Muse fire SessionStart at first prompt submission. The app server
+            // can name a thread earlier, before it has a turn worth resuming.
+            AgentKind::Codex | AgentKind::CodexDirect | AgentKind::Muse => {
+                Some(RestartReadiness::FirstPrompt)
+            }
             // The first reply is the normal save point for Pi and OMP.
             // OMP can also save a new conversation immediately on /new.
             AgentKind::Pi | AgentKind::Omp => Some(RestartReadiness::FirstReply),
@@ -2392,6 +2435,7 @@ impl AgentKind {
         match self {
             AgentKind::Claude => "claude",
             AgentKind::Codex => "codex",
+            AgentKind::CodexDirect => "codex-direct",
             AgentKind::Goose => "goose",
             AgentKind::Pi => "pi",
             AgentKind::Omp => "omp",
@@ -2414,7 +2458,7 @@ impl AgentKind {
     #[warn(clippy::wildcard_enum_match_arm)]
     pub const fn stream_kind(self) -> StreamKind {
         match self {
-            AgentKind::AntigravityAcp => StreamKind::DirectAgent,
+            AgentKind::CodexDirect | AgentKind::AntigravityAcp => StreamKind::DirectAgent,
             AgentKind::Claude
             | AgentKind::Codex
             | AgentKind::Goose
@@ -7451,6 +7495,7 @@ mod tests {
                     | AgentKind::Grok
                     | AgentKind::Antigravity
                     | AgentKind::AntigravityAcp
+                    | AgentKind::CodexDirect
                     | AgentKind::Muse => {
                         panic!("reporting kind {kind:?} must declare its readiness")
                     }
@@ -10387,19 +10432,7 @@ mod tests {
     /// there is no separate golden list left to forget populating.
     #[farhelm_testtrace::test]
     fn agent_kind_restart_and_terminal_selector_vocabulary_json_shapes_are_pinned() {
-        for kind in [
-            AgentKind::Claude,
-            AgentKind::Codex,
-            AgentKind::Goose,
-            AgentKind::Pi,
-            AgentKind::Omp,
-            AgentKind::Grok,
-            AgentKind::Antigravity,
-            AgentKind::AntigravityAcp,
-            AgentKind::Muse,
-            AgentKind::Custom,
-            AgentKind::Generic,
-        ] {
+        for &kind in AgentKind::ALL {
             let expected = match kind {
                 AgentKind::Claude => "claude",
                 AgentKind::Codex => "codex",
@@ -10409,6 +10442,7 @@ mod tests {
                 AgentKind::Grok => "grok",
                 AgentKind::Antigravity => "antigravity",
                 AgentKind::AntigravityAcp => "antigravity-acp",
+                AgentKind::CodexDirect => "codex-direct",
                 AgentKind::Muse => "muse",
                 AgentKind::Custom => "custom",
                 AgentKind::Generic => "generic",
@@ -10419,6 +10453,10 @@ mod tests {
             );
             // The sessions listing prints `word()` (R-7XYR0), so it must be the serde spelling too.
             assert_eq!(kind.word(), expected);
+            assert_eq!(
+                serde_json::from_value::<AgentKind>(serde_json::json!(expected)).unwrap(),
+                kind
+            );
         }
 
         // `resume` keeps its earlier spelling on purpose: agents in running
@@ -10488,6 +10526,7 @@ mod tests {
                 custom_reporting: None,
                 selection: crate::LaunchSelection {
                     custom_agent: None,
+                    guarded_reviewer: None,
                     permission_flags: None,
                     harness: crate::LaunchHarness::Claude,
                     model: Some("opus".to_string()),
@@ -12724,12 +12763,12 @@ mod tests {
     /// Why: the stream kind decides which surface a session gets and which runtime the supervisor runs it under, so
     /// a terminal agent that streamed as a direct agent would lose its real terminal (R-B9WN9 keeps raw terminal mode
     /// primary), and a direct agent that streamed as a grid would show nothing. Specified: exactly the directly
-    /// integrated kinds, today only Antigravity (Farhelm), stream as direct agents, every other kind streams as a grid,
+    /// integrated kinds stream as direct agents, every other kind streams as a grid,
     /// and the wire words are `grid` and `direct_agent`. The direct kinds are named here rather than derived from
     /// another property (such as being experimental), so that adding one is a deliberate edit of this list.
     #[test]
     fn only_directly_integrated_kinds_stream_as_direct_agents() {
-        const DIRECT: &[AgentKind] = &[AgentKind::AntigravityAcp];
+        const DIRECT: &[AgentKind] = &[AgentKind::AntigravityAcp, AgentKind::CodexDirect];
         for &kind in AgentKind::ALL {
             let expected = if DIRECT.contains(&kind) {
                 StreamKind::DirectAgent
