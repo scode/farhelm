@@ -102,10 +102,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Near term
 
-- **Conversations, credentials and files.** Clarify chat status, credential settings and file errors. Limit work to the
-  10 reports named in the plan and their small presentation fixes. Effort: `efforts/user-experience-tweaks.md`. Plan:
-  `plans/queue/chat-and-file-guidance.md`.
-
 - **Hosts, installation and updates.** Clarify host controls, installation and uninstall messages. Limit work to the 12
   reports named in the plan and their small presentation fixes. Effort: `efforts/user-experience-tweaks.md`. Plan:
   `plans/queue/host-install-guidance.md`.
