@@ -133,6 +133,7 @@ second clippy run on floating stable is needed.
 - `python3 releasing/check-changelog.py format` and `python3 releasing/check-changelog.py --self-test` (release-note
   format, including the v0.40.0 policy section, optional `General release commentary`, folded PR coverage and headlines
   in finalized highlights, and fragment and announcement checks)
+- `python3 -B releasing/test-payloads.py`
 - `python3 releasing/finalize-release-notes.py --self-test`
 - `python3 releasing/notes-review-page.py --self-test` (legacy standalone page; includes link attribute escaping and
   HTTP(S)/relative-only targets)
