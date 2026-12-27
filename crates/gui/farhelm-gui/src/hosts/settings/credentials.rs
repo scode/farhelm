@@ -92,10 +92,11 @@ const INTRO: &str = "Assign credentials from Settings → Credentials to this ho
 /// The help under the GitHub token picker. It says that the token replaces the user's own credential helpers, because an
 /// SSH host may have one set up that then stops answering for github.com (R-AJ5AV). Unlike the recipe editor's help, it
 /// can promise that Git's configuration files stay as they are: Farhelm edits one on an environment host (R-2DMB9) and
-/// none here.
+/// none here. Removing the assignment leaves the token in running processes' environments (R-GGTZ5).
 const GITHUB_HELP: &str = "Sessions and terminals on this host get this token as GH_TOKEN, and Git in them uses it for \
                            github.com over HTTPS instead of your own credential helpers. Farhelm does not edit Git's \
-                           configuration files.";
+                           configuration files. Running programs keep the old token even if you choose None. Once the \
+                           host receives the change, restart agent sessions and open new terminal tabs.";
 
 /// One of the two agents whose endpoint the host chooses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

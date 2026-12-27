@@ -859,11 +859,18 @@ pub fn check_base_url(url: &str) -> Result<(), &'static str> {
 /// Refuse a replacement token that is not 1 to [`TOKEN_CAP`] visible ASCII
 /// bytes. An empty token is not a token; callers treat it as "clear".
 pub fn check_token(token: &str) -> Result<(), &'static str> {
-    if token.is_empty()
-        || token.len() > TOKEN_CAP
-        || !token.bytes().all(|b| (0x21..=0x7e).contains(&b))
-    {
+    if token.is_empty() {
+        return Err("a token is required");
+    }
+    if token.len() > TOKEN_CAP {
         return Err("a token can contain at most 4096 visible ASCII characters");
+    }
+    // A masked field hides a stray space from the user. Explain the problem without quoting the secret.
+    if token.contains(char::is_whitespace) {
+        return Err("a token can't contain spaces, tabs or line breaks. Paste only the token.");
+    }
+    if !token.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
+        return Err("a token can contain only visible ASCII characters");
     }
     Ok(())
 }

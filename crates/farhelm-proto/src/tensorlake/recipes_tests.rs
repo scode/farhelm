@@ -3,6 +3,27 @@
 
 use super::*;
 
+/// A masked field hides a paste error. Distinguish it from a length error without revealing the input.
+#[test]
+fn token_errors_explain_the_limit_without_quoting_the_token() {
+    assert_eq!(check_token(&"x".repeat(TOKEN_CAP)), Ok(()));
+    assert_eq!(check_token(""), Err("a token is required"));
+    assert_eq!(
+        check_token(&"x".repeat(TOKEN_CAP + 1)),
+        Err("a token can contain at most 4096 visible ASCII characters")
+    );
+    for token in ["Bearer abc", "abc\ndef", "abc\tdef"] {
+        assert_eq!(
+            check_token(token),
+            Err("a token can't contain spaces, tabs or line breaks. Paste only the token.")
+        );
+    }
+    assert_eq!(
+        check_token("abcé"),
+        Err("a token can contain only visible ASCII characters")
+    );
+}
+
 /// Renaming Rust variants must preserve recipe, template and snapshot JSON.
 /// The compatibility import names the same type, so old callers can read the
 /// shared catalog without a second model or translation step.
