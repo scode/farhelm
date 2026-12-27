@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`restart-to-update-drops-unsent-prompts.md`](restart-to-update-drops-unsent-prompts.md) — Restart to update says
-  'Your sessions keep running' and quits at once. Prompts typed but not sent to agents Farhelm runs directly,
-  half-filled answers to their questions and open tunnels are gone, with no question or mention.
-
 - [`stop-ends-working-agent-without-question.md`](stop-ends-working-agent-without-question.md) — With no terminal tabs
   open, one click on Stop ends a working agent and everything it started, such as a build, without asking. Restart of
   the same agent, which resumes the conversation, asks first.

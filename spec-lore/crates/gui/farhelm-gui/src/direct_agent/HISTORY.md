@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-F8PMQ) The maintainer chose to warn before quitting with drafts or partial answers in any session.
+  Looking only at open editors would miss drafts kept across session switches and answers on forms the user put away.
+  See R-WP6AH in the root history.
+
 - 2026-12-26 (R-F20D9, R-P8XKC, R-K1HWE, R-DBDAA) The permission request keeps priority on the activity line while the
   form keeps the user's input. With both visible the same Enter could mean submit or grant permission, so only the
   focused one gets the key and each needs its own presentation. See R-N40W8 in the root history.

@@ -295,6 +295,12 @@ fn keep_unidentified(launcher: &Entity<Launcher>, text: String, cx: &mut App) {
     });
 }
 
+/// These first messages also disappear on quit. The exit question can count them without reading their contents
+/// or guessing which session a launch reached.
+pub(crate) fn unidentified_count(cx: &App) -> usize {
+    unidentified(cx).len()
+}
+
 /// New is the way back after closing a returned form. Clone and Replace with show only their own
 /// submissions.
 pub(super) fn unidentified(cx: &App) -> &[Unidentified] {

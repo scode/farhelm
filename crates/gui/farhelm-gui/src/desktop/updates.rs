@@ -162,18 +162,19 @@ pub fn check_now(cx: &App) {
     }
 }
 
-/// Restart to update: start reopening the app, then quit it the ordinary way. When the restart cannot start, the app
-/// stays open and the updater's readout says why.
-pub fn restart_to_update(cx: &mut App) {
-    restart_with(|cx| cx.quit(), cx);
+/// Keep the relaunch helper behind the same consent as Quit. Once it starts it expects the app to exit.
+pub fn restart_to_update(window: &mut gpui::Window, cx: &mut App) {
+    super::quit::restart(window, cx);
 }
 
-/// [`restart_to_update`] with the quit passed in, because GPUI's test platform ignores a real quit.
-fn restart_with(quit: impl FnOnce(&mut App), cx: &mut App) {
+/// Only a successful handoff permits closing the confirmation. The updater reports
+/// failure in its readout too, including when there was no question to keep open.
+pub(super) fn restart_with(quit: impl FnOnce(&mut App), cx: &mut App) -> bool {
     let started = entity(cx).is_some_and(|updater| (updater.read(cx).restart_to_update)());
     if started {
         quit(cx);
     }
+    started
 }
 
 /// Whether automatic updates are on; `None` when no updater runs, so Settings → App shows no switch. Cheap enough to

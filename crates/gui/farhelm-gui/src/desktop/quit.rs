@@ -1,0 +1,235 @@
+//! User exits have to be intercepted while the main window still owns its drafts. A platform close can be
+//! vetoed only synchronously, whereas the answer comes in a later frame. Veto it and finish through Quit after
+//! consent. The host's unattended shutdown and the cleanup after an actual close stay independent of this check.
+
+use farhelm_proto::ui_channel::SessionRow;
+use gpui::{App, Window};
+
+use super::{QuitWhenClosed, updates};
+use crate::components::{HoverHelp, Tier};
+use crate::focus::Mark;
+use crate::host_text::{HostSentence, HostText};
+use crate::prompt::{self, Answer, Question};
+use crate::{drafts, layers, session};
+
+/// The main window owns the question even when Quit came from the notices window. As with other menu
+/// commands, the caller defers this until after GPUI releases the window dispatching the action.
+pub(super) fn from_menu(cx: &mut App) {
+    let Some(main) = cx.try_global::<QuitWhenClosed>().map(|state| state.main) else {
+        // Startup has no main window yet and no drafts.
+        cx.quit();
+        return;
+    };
+    let _ = main.update(cx, |_, window, cx| {
+        if should_close(window, cx) {
+            finish(cx);
+        } else if !window.is_window_active() {
+            window.activate_window();
+        }
+    });
+}
+
+/// Both native and client-drawn close buttons need the same synchronous answer. A secondary window
+/// holds no draft and closing it never quits the app.
+pub(super) fn should_close(window: &mut Window, cx: &mut App) -> bool {
+    if !cx
+        .try_global::<QuitWhenClosed>()
+        .is_some_and(|state| state.main.window_id() == window.window_handle().window_id())
+    {
+        return true;
+    }
+    may_leave(Exit::Quit, window, cx)
+}
+
+/// An update that disappeared while the menu or confirmation was open must never become an ordinary quit.
+pub(super) fn restart(window: &mut Window, cx: &mut App) {
+    if ready(cx) && may_leave(Exit::Restart, window, cx) {
+        updates::restart_with(finish, cx);
+    }
+}
+
+/// A withdrawal warning can be about the running release. The menu's readiness flag
+/// already excludes a withdrawn replacement.
+fn ready(cx: &App) -> bool {
+    updates::readout(cx).is_some_and(|status| status.update_ready)
+}
+
+/// The ordinary quit path, also injectable on the simulated platform where a real quit has no effect.
+pub(super) fn finish(cx: &mut App) {
+    if let Some(state) = cx.try_global::<QuitWhenClosed>() {
+        (state.quit.clone())(cx);
+    } else {
+        cx.quit();
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Exit {
+    Quit,
+    Restart,
+}
+
+/// Keep only identities and display names. The dialog must never receive a draft or any part of a form answer.
+#[derive(Clone, PartialEq, Eq)]
+struct Loss {
+    sessions: Vec<Affected>,
+    unidentified: usize,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Affected {
+    key: String,
+    title: Option<HostText>,
+    host: Option<HostText>,
+}
+
+impl Loss {
+    /// A session can be missing from the current listing. Keep its full key as a fallback and to
+    /// disambiguate identical names, including two hosts running sessions with the same bare ID.
+    fn current(cx: &App) -> Self {
+        let store = session::current_store(cx);
+        let collections = store.as_ref().map(|store| store.read(cx).collections());
+        let sessions = drafts::unfinished(cx)
+            .into_iter()
+            .filter_map(|key| {
+                let row = collections.and_then(|rows| rows.get::<SessionRow>(&key));
+                if row.is_none()
+                    && (crate::session_list::delete::recorded_gone(&key, cx)
+                        || crate::session_list::delete::named_omission(cx) == Some(&key))
+                {
+                    return None;
+                }
+                Some(Affected {
+                    key,
+                    title: row.map(|row| HostText::from_host(row.info.title.as_str())),
+                    host: row
+                        .and_then(|row| crate::hosts::identity::row_host_name(row, collections)),
+                })
+            })
+            .collect();
+        Self {
+            sessions,
+            unidentified: crate::launcher::launch::unidentified_count(cx),
+        }
+    }
+
+    fn empty(&self) -> bool {
+        self.sessions.is_empty() && self.unidentified == 0
+    }
+
+    /// Recheck at the press as well as on store changes. An upload or failed send can add a session
+    /// while the user reads the question. Rewording resets the shared prompt's presentation guard.
+    fn question(self, exit: Exit) -> Question<Self> {
+        let (title, label, help) = match (exit, self.empty()) {
+            (Exit::Quit, true) => (
+                "Quit Farhelm?",
+                "Quit",
+                "Quit Farhelm. Sessions keep running.",
+            ),
+            (Exit::Restart, true) => (
+                "Restart Farhelm?",
+                "Restart to update",
+                "Reopen Farhelm on the new version",
+            ),
+            (Exit::Quit, false) => (
+                "Discard unfinished messages and quit?",
+                "Discard and quit",
+                "Quit Farhelm and discard these unfinished messages",
+            ),
+            (Exit::Restart, false) => (
+                "Discard unfinished messages and restart?",
+                "Discard and restart",
+                "Restart Farhelm to update and discard these unfinished messages",
+            ),
+        };
+        let tier = if self.empty() {
+            Tier::Primary
+        } else {
+            Tier::Danger
+        };
+        let answer = Answer::new(label, HoverHelp::tooltip(help), tier).disabled_while(move |cx| {
+            (exit == Exit::Restart && !ready(cx))
+                .then_some("This update is no longer ready. Cancel and check the version at the top of the sidebar for details.")
+        });
+        let mut question = Question::new(title, answer, self.clone())
+            .starts_on_cancel()
+            .keeps_focus_on_empty_click()
+            .scroll_stop("Affected sessions")
+            .refresh_on_change(move |shown, cx| {
+                let now = Self::current(cx);
+                (now != *shown).then(|| now.question(exit))
+            });
+        if self.empty() {
+            return question.line("There are no longer any unfinished messages.");
+        }
+        question = question.line("Sessions keep running. You'll lose drafts, partial answers to agent questions, and the only copies of failed or unconfirmed messages. Cancel to copy or finish them first.");
+        for target in &self.sessions {
+            let mut line = HostSentence::new(format!("unfinished-session-{}", target.key));
+            if let Some(title) = &target.title {
+                line = line.host(title).text(" · ");
+            }
+            if let Some(host) = &target.host {
+                line = line.host(host).text(" · ");
+            }
+            question = question.line(line.host(&HostText::identity(target.key.as_str())));
+        }
+        match self.unidentified {
+            0 => question,
+            1 => question
+                .line("Open the session launcher to copy a first message from an earlier launch."),
+            n => question.line(format!(
+                "Open the session launcher to copy {n} first messages from earlier launches."
+            )),
+        }
+    }
+}
+
+/// Repeated close gestures cannot stack questions, bypass one already open or change the requested action.
+fn may_leave(exit: Exit, window: &mut Window, cx: &mut App) -> bool {
+    if cx
+        .try_global::<QuitWhenClosed>()
+        .and_then(|state| state.question)
+        .is_some_and(|id| layers::is_open(id, window, cx))
+    {
+        return false;
+    }
+    let loss = Loss::current(cx);
+    if loss.empty() {
+        return true;
+    }
+    let ui = session::current_ui_session(cx);
+    let question = prompt::ask_fallible(
+        loss.question(exit),
+        None,
+        &Mark::take(cx),
+        move |_, attempt, _, cx| {
+            if session::current_ui_session(cx) != ui {
+                // This question belonged to an earlier connection. Dismiss it without acting.
+                attempt.succeeded(cx);
+                return;
+            }
+            match exit {
+                Exit::Quit => {
+                    attempt.succeeded(cx);
+                    finish(cx);
+                }
+                Exit::Restart => {
+                    if ready(cx) && updates::restart_with(finish, cx) {
+                        attempt.succeeded(cx);
+                    } else {
+                        attempt.failed(
+                            "Farhelm couldn't restart to update. Cancel and check the version at the top of the sidebar for details.",
+                            cx,
+                        );
+                    }
+                }
+            }
+        },
+        window,
+        cx,
+    );
+    if cx.has_global::<QuitWhenClosed>() {
+        cx.global_mut::<QuitWhenClosed>().question = question;
+    }
+    false
+}

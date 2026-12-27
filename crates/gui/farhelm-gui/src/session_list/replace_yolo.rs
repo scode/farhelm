@@ -39,7 +39,7 @@
 //!   guarded launch in the Replace-with body. All three answers keep a batch's eligibility check, even after
 //!   the batch has cleared its marks.
 //! - **It covers what the question showed, no more** (R-WCVME). If the source has left the listing, has another host
-//!   or launch, or acquired a draft since dispatch, nothing is sent and the session says so. The permanent answer
+//!   or launch, or would lose local text without warning, nothing is sent and the session says so. The permanent answer
 //!   checks before it writes the host's setting and again after, and the note then adds that the host no longer asks.
 //!   A host change already in flight does not stop that write. It holds back only the Replace, and the session's line
 //!   says both.
@@ -350,7 +350,7 @@ struct ShownSource {
 /// filter that leaves the open session's row out does not count as a change, since the helm still carries that
 /// session's entry (R-4J40Y). The one check behind every answer that starts a session (R-WCVME).
 fn as_asked<'a>(shown: &ShownSource, cx: &'a App) -> Option<&'a SessionRow> {
-    if !shown.had_draft && crate::drafts::has_prompt(&shown.key, cx) {
+    if !shown.had_draft && crate::drafts::replacement_loss(&shown.key, cx) {
         return None;
     }
     session::current_store(cx)?

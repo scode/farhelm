@@ -455,7 +455,7 @@ pub enum StaleAnswer {
     /// settings, as [`StaleAnswer::Launch`]'s do, because those can be as the user left them: the default folder can
     /// move by itself.
     Setup,
-    /// A draft appeared after the last warning the user agreed to.
+    /// A draft or recovery copy appeared after the last warning the user agreed to.
     Draft,
     /// The registered custom agents are not the ones listed then.
     CustomAgents,
@@ -486,7 +486,7 @@ impl StaleAnswer {
                 .text(button)
                 .text(" again."),
             StaleAnswer::Draft => HostSentence::new("launcher-source-draft-changed")
-                .text("This session now has an unsent draft. Press Replace again to discard it."),
+                .text("This session now has an unsent draft or the only copy of a failed or unconfirmed message. Press Replace again to discard it."),
             StaleAnswer::CustomAgents => HostSentence::new("launcher-setup-offer-agents-changed")
                 .text("The list of custom agents changed. Review your agent choice and press ")
                 .text(button)

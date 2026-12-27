@@ -434,3 +434,25 @@ fn without_client_decorations_the_content_area_is_the_whole_window(cx: &mut Test
     assert_eq!(area, gpui::Bounds::new(point(px(0.), px(0.)), viewport));
     assert_eq!(bar, px(0.));
 }
+
+/// Removing a window directly skips the native veto. Click the real client-side close button
+/// without the command recorder so this path has to leave the draft and window intact on Cancel.
+#[gpui::test]
+fn the_linux_close_button_checks_for_unfinished_input(cx: &mut TestAppContext) {
+    let (cx, _) = open_bar(cx, false);
+    let main = cx.update(|window, cx| {
+        cx.remove_global::<Commands>();
+        let mut draft = crate::drafts::PromptDraft::default();
+        draft.draft.text = "keep me".into();
+        crate::drafts::keep_prompt("one", draft, cx);
+        window.window_handle()
+    });
+    cx.cx
+        .update(|cx| crate::desktop::quit_when_closed(main, cx));
+    assert_eq!(cx.update(|_, cx| crate::drafts::unfinished(cx)), ["one"]);
+    test_support::click(cx, "title-bar-close");
+    test_support::settle(cx);
+    assert!(test_support::drawn(cx, "prompt-confirm"));
+    test_support::click(cx, "prompt-cancel");
+    assert_eq!(cx.update(|_, cx| crate::drafts::unfinished(cx)), ["one"]);
+}

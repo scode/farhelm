@@ -1971,7 +1971,7 @@ fn searching_for_a_locked_opt_in_shows_it_without_moving_focus_later(cx: &mut Te
 /// close their terminals unasked. A lost status (R-CR7XB) has to be named as permanent, or the help would claim that a
 /// session still waiting for its first status asks too. Specified: in both states the switch's help names config
 /// imports and says that deleting or replacing a session with open terminal tabs still asks, without limiting that to a
-/// single session. Permanently lost status, Replace with an unsent draft and Cmd+W after a tab closes also
+/// single session. Permanently lost status, losing a draft or recovery copy and Cmd+W after a tab closes also
 /// need a warning here so users know when to expect a question. The help must cover both active and
 /// unknown goals because either can start new work on Restart.
 /// Closing consecutive tabs deliberately must be distinct from pressing the shortcut after a shell exits
@@ -2000,8 +2000,8 @@ fn the_skip_confirmations_help_names_configuration_import(cx: &mut TestAppContex
         assert!(
             help.contains(
                 "Deleting or replacing a session with open terminal tabs or a session whose status Farhelm has \
-                 permanently lost still asks to confirm. So does deleting any sandbox or container session, \
-                 or replacing a session with an unsent draft."
+                 permanently lost still asks to confirm. So does deleting any sandbox or container session. \
+                 Replace still asks if you'd lose an unsent draft or the only copy of a failed or unconfirmed message."
             ),
             "help with the switch {on}: {help}"
         );

@@ -69,6 +69,8 @@
 use std::collections::HashMap;
 
 use farhelm_helm_client::PathError;
+use farhelm_proto::SessionStatus;
+use farhelm_proto::ui_channel::SessionRow;
 use gpui::{AnyWindowHandle, App, Context, EntityId, Global, Subscription, Window};
 
 use crate::components::{TextInputEvent, TextInputState};
@@ -754,14 +756,99 @@ pub(crate) fn prompt_text<'a>(session: &str, cx: &'a App) -> Option<&'a str> {
         .filter(|text| !text.is_empty())
 }
 
-/// Single, marked and launcher replacements all leave the draft behind (R-CR7XB).
-pub(crate) const DRAFT_LOSS_WARNING: &str = "You'll lose your unsent draft.";
+/// Single, marked and launcher replacements all strand the same local text (R-CR7XB).
+pub(crate) const DRAFT_LOSS_WARNING: &str =
+    "You'll lose any unsent draft or copies of failed or unconfirmed messages.";
 
-/// Whether replacing the session would lose text the user typed and never sent. Replace leaves the draft behind under
-/// the old session key. Attachments alone don't count: they are temporary copies, which go with their session without
-/// a warning (R-MSEN9). Sent prompts and history aren't editor drafts.
-pub(crate) fn has_prompt(session: &str, cx: &App) -> bool {
+/// Use the same evidence for the first-message Copy button and the loss warning.
+/// Capturing a terminal agent's conversation shows that it started. Keep the copy
+/// in case a later listing reports failure, but don't offer it on an ordinary exit.
+pub(crate) fn offers_first_message(row: &SessionRow) -> bool {
+    if row.info.agent_kind.stream_kind() == farhelm_proto::StreamKind::Grid
+        && row.info.restart_offer == farhelm_proto::RestartOffer::Resume
+        && matches!(row.info.status, SessionStatus::Exited { .. })
+    {
+        return false;
+    }
+    row.info.terminal_missing
+        || matches!(
+            row.info.status,
+            SessionStatus::Error { .. } | SessionStatus::Interrupted | SessionStatus::Exited { .. }
+        )
+}
+
+impl PromptDrafts {
+    /// A reboot makes even a saved queue uncertain. A running session's ordinary
+    /// queue and launch arguments aren't recovery messages. If a filter or failed
+    /// listing hides the row, we can't rule out losing the only copy.
+    fn recovery(&self, key: &str, cx: &App) -> bool {
+        if self
+            .outboxes
+            .get(key)
+            .is_some_and(|outbox| outbox.has_recovery())
+        {
+            return true;
+        }
+        let Some(waiting) = self.waiting.get(key) else {
+            return false;
+        };
+        let queue = waiting.borrow();
+        let store = session::current_store(cx);
+        let row = store
+            .as_ref()
+            .and_then(|store| store.read(cx).collections().get::<SessionRow>(key));
+        (queue.initial().is_some() && row.is_none_or(offers_first_message))
+            || (row.is_none_or(|row| row.info.status == SessionStatus::Interrupted)
+                && queue
+                    .messages
+                    .iter()
+                    .any(|message| !message.text.is_empty()))
+    }
+}
+
+/// Quit loses the entire editor, including attached files, and answers even to
+/// minimized forms. Look through all the current UI session's drafts, including
+/// those without a mounted view. Return only session keys, never the contents.
+pub(crate) fn unfinished(cx: &App) -> Vec<String> {
+    let Some(drafts) = cx
+        .try_global::<PromptDrafts>()
+        .filter(|drafts| drafts.ui == session::current_ui_session(cx))
+    else {
+        return Vec::new();
+    };
+    let mut keys: Vec<_> = drafts
+        .drafts
+        .keys()
+        .chain(drafts.questions.keys())
+        .chain(drafts.outboxes.keys())
+        .chain(drafts.waiting.keys())
+        .collect();
+    keys.sort_unstable();
+    keys.dedup();
+    keys.into_iter()
+        .filter(|key| {
+            !session::proven_gone(key, cx)
+                && (drafts.drafts.contains_key(*key)
+                    // The listing can still describe the previous run after Restart. Only the
+                    // conversation can retire its answers on withdrawal or exit (retain_questions).
+                    || drafts
+                        .questions
+                        .get(*key)
+                        .is_some_and(|forms| forms.iter().any(|draft| draft.form.has_input()))
+                    || drafts.recovery(key, cx))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Replace strands text under the old session key. Attachments alone are exempt
+/// (R-MSEN9), and an ended agent no longer has a form to answer.
+pub(crate) fn replacement_loss(session: &str, cx: &App) -> bool {
     prompt_text(session, cx).is_some()
+        || cx
+            .try_global::<PromptDrafts>()
+            .filter(|drafts| drafts.ui == session::current_ui_session(cx))
+            .is_some_and(|drafts| drafts.recovery(session, cx))
 }
 
 #[cfg(test)]

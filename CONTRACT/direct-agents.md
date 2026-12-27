@@ -101,7 +101,9 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   returns to the same field if still current, keeping newer edits. A choice with an independent optional text can send
   both. A write-in alternative replaces a listed choice. A form that could grant access requires explicit selection,
   review of the full scope and a separate Submit. Nothing is sent without an explicit action after R-N40W8's guard. One
-  row that opens keeps what was asked and answered. Chat stays chat (detail).
+  row that opens keeps what was asked and answered. Keep partial answers across session switches while the same form
+  waits. If quitting would discard those answers, name their sessions and allow cancellation (R-WP6AH). Chat stays chat
+  (detail).
 - R-ATSYP: The host refuses new prompts while 64 or more sent prompts have no sign of a read (R-ACCKR). Prompts typed in
   a connected session go straight to the host's single prompt queue, except while `/clear` opens a conversation. Then
   the app holds them for that conversation or gives them back (closing the app loses them). The host's queue survives
@@ -719,8 +721,9 @@ agent makes of either is its own business, and the turn goes on. Stop turn ends 
 An answer on its way locks the form until the host settles it. If the host refuses it, the form unlocks with the reason
 and everything entered, also when the user learns of it only on coming back to the session. If the connection drops
 first, the form says that the answer may not have arrived. The next snapshot settles that: the form is gone, or it still
-waits and can be sent again. What the user entered and didn't send is kept while that same form waits, also across a
-switch to another session, and is gone when the app quits or its connection to its helm resets (R-KD04V).
+waits and can be sent again. Keep unsent answers while that same form waits, including across session switches. They go
+on quit or a reset of the connection to the helm (R-KD04V). Before Quit, window close or restart for an update would
+lose them, name their sessions and offer cancellation (R-WP6AH).
 
 A settled form leaves one row outside the work groups: the question and its answer, or the answers alone when there are
 several, with its age (R-3WY57). Opened, it shows all that was asked and offered, and what was sent or skipped. A form

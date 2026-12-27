@@ -1496,24 +1496,10 @@ impl Render for SessionPane {
 /// The status tells us when to offer help, never whether the agent read its arguments. Even Error can
 /// describe a process that ran. Only a host prompt record can settle the message itself.
 fn first_message(key: &str, row: &SessionRow, cx: &App) -> Option<AnyElement> {
-    use farhelm_proto::SessionStatus;
     let slot = crate::drafts::last_queue(key, cx)?;
     let queue = slot.borrow();
     let (text, not_sent) = queue.initial()?;
-    if !row.info.terminal_missing
-        && !matches!(
-            row.info.status,
-            SessionStatus::Error { .. } | SessionStatus::Interrupted | SessionStatus::Exited { .. }
-        )
-    {
-        return None;
-    }
-    // Capturing a conversation shows the terminal agent started. It says nothing about delivery,
-    // so keep the copy if a later listing reports a failure instead of an ordinary exit.
-    if row.info.agent_kind.stream_kind() == StreamKind::Grid
-        && row.info.restart_offer == farhelm_proto::RestartOffer::Resume
-        && matches!(row.info.status, SessionStatus::Exited { .. })
-    {
+    if !crate::drafts::offers_first_message(row) {
         return None;
     }
     let (lead, help) = if not_sent {

@@ -9,6 +9,14 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-26 (R-WP6AH, R-YC4WY, R-R5MY8, R-CR7XB, R-0CP42, R-BTHWQ, R-9H18Q, R-2PHC8, R-3VXG8, R-4B1FS, R-HEN3Y)
+  Sessions keep running across an app update, but the desktop can hold the only copy of unfinished input. The maintainer
+  chose one cancellable warning naming the sessions before Quit, main-window close or Restart to update, keeping drafts
+  and partial answers in memory only. The warning covers failed or uncertain messages recoverable only in the app. This
+  extends the draft warning on Replace to those messages even with Skip on. The 2026-09-07 decision to interrupt
+  transfers promptly still applies once the user proceeds. See `restart-to-update-drops-unsent-prompts.md` in #6855 and
+  plan `quit-drafts`.
+
 - 2026-12-26 (R-N40W8, R-YC4WY, R-ATSYP) Saving a partial answer still interrupted the user if a permission request put
   the form away mid-sentence. The maintainer chose to leave the form in place and let the user Tab to the request.
   Escape there or answering returns to the same field if it still belongs to the active form. See

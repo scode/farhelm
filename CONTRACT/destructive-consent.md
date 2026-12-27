@@ -49,14 +49,15 @@ bulk bar and marks in the session-list part.
 
 - R-CR7XB: The off-by-default Skip session confirmations switch skips exactly the listed Stop, Delete, Replace, Restart
   and tab Close prompts, including the marked bar's replacement question, with the exceptions below. Replacing a session
-  with an unsent draft still asks.
+  with an open terminal tab, permanently lost status, an unsent draft or recovery text (R-WP6AH) still asks.
 - R-KZ5JW: Skip session confirmations never skips an environment session's Delete, in either form, including bulk
   Delete.
 - R-HXPNJ: Skip session confirmations never skips goal, YOLO, host, trash or configuration-import questions, the Restart
   with / Replace with launcher, or the activity and mixed-selection warnings for Suspend and Stop and suspend. Only Stop
   and suspend can exempt work confirmed by a fresh reading on the sessions it stops (R-N0VYH).
 - R-0CP42: Settings' Sessions section holds the switch, off by default; its help names what it skips and what it
-  excludes, including Replace when it would lose an unsent draft.
+  excludes, including Delete and Replace with open terminal tabs or permanently lost status and Replace when it would
+  lose an unsent draft or recovery text (R-WP6AH).
 - R-1PRZX: Turning the switch off restores confirmations only once the helm saves it; a refused save keeps them skipped,
   reports beside the switch, and keeps Settings open.
 
@@ -66,8 +67,8 @@ bulk bar and marks in the session-list part.
   asks once before any replacement. Unless skipped, Delete asks about interrupted targets even without Resume. Name them
   and explain the loss of any chance to resume them in Farhelm (R-PAD9D). Environment Delete and bulk Delete or Replace
   of any target with open terminal tabs or whose status is lost for good (R-CR7XB) always ask. So does replacing a
-  session with an unsent draft. Resume never asks. Suspend and Stop and suspend ask once for skips, activity,
-  uncertainty or unskipped tab warnings.
+  session with an unsent draft or recovery text (R-WP6AH). Resume never asks. Suspend and Stop and suspend ask once for
+  skips, activity, uncertainty or unskipped tab warnings.
 - R-MVW5B: The bulk question lists one row per target with status, name, full host and what the action will do,
   including Delete's conditional managed-checkout consequence and loss of the old session and output on Replace. Bulk
   Delete and Stop keep sidebar order and pin warnings above the scrolling list (whole-frame fallback per R-GN61V). Warn
@@ -302,13 +303,13 @@ Exceptions: an environment session's Delete (R-KZ5JW); any session Delete (singl
 terminal tab (R-PAD9D, the sessions-delete part); any session Delete (single or bulk) while a target's status is unknown
 because the supervisor refused its agent's host for good (R-N0Z5E, R-A2A3P) or cannot read a later launch's host
 (R-6EKEX); a Replace, single or bulk, of a session whose status is lost in either of those ways, or that would close an
-open terminal tab or strand a retained draft, including after the agent ended; the Mac's `Cmd+W` right after a shown
-terminal tab went and revealed the main tab (R-X3S14); the close-tab shortcut (`Cmd+W` on macOS, `Ctrl+Shift+W` on
-Linux) as the very next input after a shown shell tab disappeared on its own and revealed another shell tab (R-453WA);
-the override warnings after a refused Delete (R-SBZ3E) and the questions of R-HXPNJ. Closes after a close through this
-window's shortcut or close button, and clicks on a tab's close button, stay unasked. A retained draft means unsent text.
-Attachments alone do not count (R-80P3Q). For single and bulk Stop and suspend the switch skips only the open-tabs
-trigger.
+open terminal tab or strand a retained draft or recovery text (R-WP6AH), including after the agent ended; the Mac's
+`Cmd+W` right after a shown terminal tab went and revealed the main tab (R-X3S14); the close-tab shortcut (`Cmd+W` on
+macOS, `Ctrl+Shift+W` on Linux) as the very next input after a shown shell tab disappeared on its own and revealed
+another shell tab (R-453WA); the override warnings after a refused Delete (R-SBZ3E) and the questions of R-HXPNJ. Closes
+after a close through this window's shortcut or close button, and clicks on a tab's close button, stay unasked. A
+retained draft means unsent text. Attachments alone do not count (R-80P3Q). For single and bulk Stop and suspend the
+switch skips only the open-tabs trigger.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_header_and_shortcut_never_skip_a_delete_warning,
@@ -369,11 +370,11 @@ enforced_by: review
 Beyond R-CR7XB (what the switch skips): the switch is in Settings' Sessions section, off by default. Its help names
 Stop, Delete, Replace, Restart and tab Close and notes the exclusions: goal (R-D5TWK), YOLO, host, trash and
 configuration-import questions, deleting or replacing a session with open terminal tabs or whose status Farhelm has lost
-for good (R-PAD9D, R-CR7XB), replacing a session with a retained draft even after exit, deleting a sandbox or container
-session (R-KZ5JW), deleting a stuck session after Farhelm warns about it (R-SBZ3E), and the Mac's `Cmd+W` right after a
-shown terminal tab went and revealed the main tab (R-X3S14). On macOS and Linux the help distinguishes pressing the
-close-tab shortcut right after a shell exits on its own and reveals another shell tab from closing several tabs in a row
-through Farhelm, which stays unasked (R-453WA).
+for good (R-PAD9D, R-CR7XB), replacing a session with a retained draft or recovery text (R-WP6AH) even after exit,
+deleting a sandbox or container session (R-KZ5JW), deleting a stuck session after Farhelm warns about it (R-SBZ3E), and
+the Mac's `Cmd+W` right after a shown terminal tab went and revealed the main tab (R-X3S14). On macOS and Linux the help
+distinguishes pressing the close-tab shortcut right after a shell exits on its own and reveals another shell tab from
+closing several tabs in a row through Farhelm, which stays unasked (R-453WA).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::skip_session_confirmations_help_names_both_delete_warnings,
@@ -400,8 +401,8 @@ asks once before any replacement. For Delete, interrupted targets count with or 
 question and explain the loss of any opportunity to resume them in Farhelm (R-PAD9D). Even with Skip on, any environment
 Delete (R-KZ5JW) or any non-excluded bulk Delete target with an open terminal tab (R-PAD9D) forces a question. So does
 Restart/Replace when it would replace a session with an open terminal tab or whose status is lost for good, or strand a
-retained draft even after exit (R-4B1FS, R-CR7XB). A non-excluded bulk Delete target whose status is lost for good
-(R-CR7XB) forces one too.
+retained draft or recovery text (R-WP6AH) even after exit (R-4B1FS, R-CR7XB). A non-excluded bulk Delete target whose
+status is lost for good (R-CR7XB) forces one too.
 
 Resume immediately, explaining skips per row. For Suspend and Stop and suspend check eligible hosts in parallel
 (R-0QQ0X). Ask once only for skipped marks, active or uncertain hosts, or tabs Stop would close with the switch off. If

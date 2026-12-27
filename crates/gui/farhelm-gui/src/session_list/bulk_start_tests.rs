@@ -875,6 +875,58 @@ fn a_draft_on_a_replace_makes_the_whole_press_ask(cx: &mut TestAppContext) {
     cx.update(|_, cx| assert_eq!(crate::drafts::prompt_text("b", cx), Some("private prompt")));
 }
 
+/// The only copy of a message makes the whole batch ask even with Skip on. A Restart
+/// keeps its copy. A separate Replace with permanently lost status needs its own
+/// warning, and neither warning belongs on the other row.
+#[gpui::test]
+fn recovery_and_lost_status_warn_on_their_own_replacements(cx: &mut TestAppContext) {
+    let run = "ab".repeat(16);
+    let replace = session("a")
+        .ended_failed_direct(&run)
+        .restart_offer("not_captured");
+    let restart = session("b").ended_failed_direct(&run).host(3);
+    let lost = unresumable_running("c").status_lost().host(1);
+    let (mut fake, _list, cx) =
+        open_list(cx, snapshot(&[(replace, 0), (restart, 0), (lost, 0)], true));
+    requests(&mut fake);
+    cx.update(|_, cx| {
+        for key in ["a", "b"] {
+            crate::drafts::keep_initial(key, "private message".into(), cx);
+            assert!(crate::drafts::prompt_text(key, cx).is_none());
+            assert!(crate::drafts::replacement_loss(key, cx));
+        }
+    });
+    mark(cx, &["session-row-a", "session-row-b"]);
+    press(cx);
+    assert_asks(cx, "Restart 1 session and replace 1?");
+    let words = consequence(cx, "a");
+    assert!(words.contains("failed or unconfirmed messages") && !words.contains("private message"));
+    assert!(!consequence(cx, "b").contains("unconfirmed"));
+    assert!(settle_queries(&mut fake).is_empty());
+    test_support::click(cx, "prompt-cancel");
+    test_support::settle(cx);
+    assert!(settle_queries(&mut fake).is_empty());
+    mark(cx, &["session-row-c"]);
+    press(cx);
+    assert_asks(cx, "Restart 1 session and replace 2?");
+    assert_eq!(consequence(cx, "a"), words);
+    assert!(!words.contains("may still be running"));
+    assert!(!consequence(cx, "b").contains("unconfirmed"));
+    let lost = consequence(cx, "c");
+    assert!(lost.contains("may still be running") && !lost.contains("unconfirmed"));
+    assert!(settle_queries(&mut fake).is_empty());
+    confirm(cx);
+    let sent = settle_queries(&mut fake);
+    assert_eq!(
+        paths(&sent),
+        [
+            "/api/sessions/a/replace",
+            "/api/sessions/b/restart",
+            "/api/sessions/c/replace"
+        ]
+    );
+}
+
 /// A local draft can appear without a new listing. Reword the open question and keep
 /// the independent warning about the agent whose status was permanently lost.
 #[gpui::test]

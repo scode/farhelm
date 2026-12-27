@@ -1827,3 +1827,171 @@ fn each_second_launch_activates_the_main_window_with_its_token(cx: &mut TestAppC
     main.run_until_parked();
     assert_eq!(main.update(|_, cx| cx.active_window()), Some(handle));
 }
+
+/// Count both the request to quit and the irreversible handoff to the relaunch helper.
+/// The fake platform ignores a real quit, so the same window can exercise each route.
+fn exit_window(
+    cx: &mut TestAppContext,
+    restart_starts: bool,
+) -> (
+    &mut gpui::VisualTestContext,
+    Rc<Cell<u32>>,
+    Rc<super::updates::fake::Feed>,
+    Rc<super::updates::fake::Seen>,
+) {
+    use super::updates::fake::{Feed, Seen, fake_host};
+    use gpui::IntoElement as _;
+    let cx = test_support::open(cx, |_, _| div().into_any_element());
+    let main = cx.update(|window, _| window.window_handle());
+    let quits = Rc::new(Cell::new(0));
+    let counted = quits.clone();
+    let feed = Rc::new(Feed::default());
+    let seen = Rc::new(Seen::default());
+    cx.cx.update(|cx| {
+        super::quit_when_closed(main, cx);
+        cx.global_mut::<super::QuitWhenClosed>().quit =
+            Rc::new(move |_| counted.set(counted.get() + 1));
+        let mut host = fake_host(&feed, &seen, restart_starts);
+        host.first_readout.update_ready = true;
+        super::updates::keep(Some(host), cx);
+    });
+    (cx, quits, feed, seen)
+}
+
+/// Every route has to stop before destroying a view or starting the helper, even when the only
+/// input is a partial answer in another session. Repeating Quit cannot stack a second dialog.
+#[gpui::test]
+fn unfinished_input_guards_each_user_exit(cx: &mut TestAppContext) {
+    use crate::drafts::{self, PromptDraft, QuestionDraft};
+    use test_support::{click, drawn, focused_id, settle};
+    let (cx, quits, _feed, seen) = exit_window(cx, true);
+    assert!(cx.update(|_, cx| drafts::unfinished(cx).is_empty()));
+    assert!(cx.simulate_close(), "an empty window can close");
+    cx.dispatch_action(Quit);
+    settle(cx);
+    assert_eq!(quits.get(), 1);
+    cx.update(super::updates::restart_to_update);
+    assert_eq!((seen.restarts.get(), quits.get()), (1, 2));
+
+    for form in [false, true] {
+        cx.update(|_, cx| {
+            drafts::keep_prompt("one", PromptDraft::default(), cx);
+            if form {
+                drafts::keep_question(
+                    "one",
+                    QuestionDraft {
+                        form: crate::direct_agent::question::partial_answer(),
+                        open: false,
+                        said: None,
+                    },
+                    cx,
+                );
+            } else {
+                let mut draft = PromptDraft::default();
+                draft.draft.text = "private draft".into();
+                drafts::keep_prompt("one", draft, cx);
+            }
+            assert_eq!(drafts::unfinished(cx), ["one"]);
+        });
+        for route in ["menu", "close", "update"] {
+            let before = (seen.restarts.get(), quits.get());
+            let request = |cx: &mut gpui::VisualTestContext| {
+                match route {
+                    "menu" => cx.dispatch_action(Quit),
+                    "close" => assert!(!cx.simulate_close()),
+                    _ => cx.update(super::updates::restart_to_update),
+                }
+                settle(cx);
+                assert!(drawn(cx, "prompt-confirm"));
+                assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+            };
+            request(cx);
+            assert!(!cx.simulate_close());
+            click(cx, "prompt-cancel");
+            settle(cx);
+            assert!(!drawn(cx, "prompt-confirm"));
+            assert_eq!((seen.restarts.get(), quits.get()), before);
+            assert_eq!(cx.update(|_, cx| drafts::unfinished(cx)), ["one"]);
+            request(cx);
+            click(cx, "prompt-confirm");
+            settle(cx);
+            assert_eq!(quits.get(), before.1 + 1);
+            assert_eq!(seen.restarts.get(), before.0 + u32::from(route == "update"));
+        }
+    }
+}
+
+/// Starting the update can fail even after a final readiness check. Keep the warning open
+/// with a way back to the draft so the failed restart cannot look like a successful discard.
+#[gpui::test]
+fn a_failed_restart_keeps_the_warning_and_draft(cx: &mut TestAppContext) {
+    use test_support::{click, drawn, frame, settle};
+    let (cx, quits, _feed, seen) = exit_window(cx, false);
+    cx.update(|_, cx| {
+        let mut draft = crate::drafts::PromptDraft::default();
+        draft.draft.text = "keep this".into();
+        crate::drafts::keep_prompt("one", draft, cx);
+    });
+    cx.update(super::updates::restart_to_update);
+    settle(cx);
+    click(cx, "prompt-confirm");
+    settle(cx);
+    assert_eq!((seen.restarts.get(), quits.get()), (1, 0));
+    assert!(drawn(cx, "prompt-confirm"));
+    let words = crate::session_list::tests::painted(&frame(cx)).join(" ");
+    assert!(
+        words.contains("check the version at the top of the sidebar"),
+        "{words}"
+    );
+    click(cx, "prompt-cancel");
+    settle(cx);
+    assert!(!drawn(cx, "prompt-confirm"));
+    assert!(cx.update(|_, cx| crate::drafts::prompt_text("one", cx) == Some("keep this")));
+}
+
+/// A new session at risk invalidates a press, even when the store observer hasn't run. Once
+/// the update itself is withdrawn, consent can neither launch the helper nor fall back to Quit.
+#[gpui::test]
+fn restart_rechecks_sessions_and_update_before_relaunch(cx: &mut TestAppContext) {
+    use test_support::{click, drawn, frame, settle};
+    let (cx, quits, feed, seen) = exit_window(cx, true);
+    cx.update(|_, cx| crate::drafts::keep_initial("host-one", "private message".into(), cx));
+    cx.update(super::updates::restart_to_update);
+    settle(cx);
+    assert!(drawn(cx, "prompt-confirm"));
+    cx.update(|_, cx| crate::drafts::keep_initial("host-two", "private message".into(), cx));
+    click(cx, "prompt-confirm");
+    settle(cx);
+    assert_eq!((seen.restarts.get(), quits.get()), (0, 0));
+    let words = crate::session_list::tests::painted(&frame(cx)).join(" ");
+    assert!(
+        words.contains("host-one") && words.contains("host-two"),
+        "{words}"
+    );
+    assert!(!words.contains("private message"));
+    feed.publish(Some(super::updates::fake::readout_saying(
+        "no longer ready",
+    )));
+    settle(cx);
+    assert!(!cx.update(|_, cx| super::updates::readout(cx).unwrap().update_ready));
+    click(cx, "prompt-confirm");
+    assert_eq!((seen.restarts.get(), quits.get()), (0, 0));
+    click(cx, "prompt-cancel");
+}
+
+/// Quit applies to the app even from a second window. The main window owns both the draft
+/// and the confirmation, and must be brought forward so Cancel is reachable.
+#[gpui::test]
+fn quit_from_another_window_asks_in_the_main_window(cx: &mut TestAppContext) {
+    let (main, quits, _, _) = exit_window(cx, true);
+    main.update(|_, cx| crate::drafts::keep_initial("one", "private message".into(), cx));
+    let (_, mut other) = test_support::another_window(main, |_, _| Blank);
+    assert!(other.update(|window, _| window.is_window_active()));
+    other.dispatch_action(Quit);
+    main.run_until_parked();
+    assert_eq!(quits.get(), 0);
+    assert!(test_support::drawn(main, "prompt-confirm"));
+    assert!(main.update(|window, _| window.is_window_active()));
+    test_support::click(main, "prompt-cancel");
+    assert_eq!(quits.get(), 0);
+}

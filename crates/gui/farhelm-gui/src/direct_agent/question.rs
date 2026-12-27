@@ -124,6 +124,21 @@ impl Form {
         form
     }
 
+    /// Quit can lose even an invalid half-typed number. Compare the raw answers with
+    /// what the agent supplied, ignoring navigation, validation and untouched suggestions.
+    pub(crate) fn has_input(&self) -> bool {
+        self.entries
+            .iter()
+            .zip(&self.request.fields)
+            .any(|(entry, field)| {
+                let nonempty = match &entry.entered {
+                    Entered::Rows(rows) => !rows.is_empty(),
+                    Entered::Typed(text) => !text.is_empty(),
+                };
+                nonempty && entry.entered != Entry::declared(field).entered
+            })
+    }
+
     pub(crate) fn request(&self) -> &QuestionRequest {
         &self.request
     }
@@ -691,9 +706,39 @@ pub(super) fn value_text(field: &QuestionField, value: &QuestionValue) -> String
     }
 }
 
+/// A partially filled form for exit tests outside the agent surface. Only the first
+/// step has an answer, so a check for a submittable form would miss it.
+#[cfg(test)]
+pub(crate) fn partial_answer() -> Form {
+    let mut form = Form::new(tests::batch("unfinished"));
+    assert!(form.pick(0));
+    form
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// A suggested answer would be there again after reopening the app. A partial
+    /// number would be lost even though submitting it isn't possible yet.
+    #[test]
+    fn only_user_input_puts_an_answer_at_risk() {
+        let mut suggested = yes_no("show", "Show details?");
+        suggested.kind = QuestionFieldKind::Boolean {
+            default: Some(false),
+        };
+        let mut form = form(vec![suggested, whole("n", "How many?")]);
+        assert!(!form.has_input());
+        assert!(form.pick(0));
+        assert!(form.has_input());
+        assert!(form.pick(1));
+        assert!(!form.has_input());
+        form.set_typed(1, "-".into());
+        assert!(!form.valid(1));
+        assert!(form.has_input());
+        form.clear(1);
+        assert!(!form.has_input());
+    }
 
     // ---- Building forms, for the view's tests too --------------------------------------------------------------------
 

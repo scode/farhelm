@@ -41,10 +41,10 @@ part.
   stop background jobs even when the agent is idle or has exited, and leaves separate terminal tabs running.
 - R-2AHS7: The supervisor rechecks the agent and its background work before stopping. If work started after an
   unconfirmed click and is still in progress, the supervisor refuses Restart. Check the goal separately (R-D5TWK).
-- R-9H18Q: Replace keeps its confirmation unless session confirmations are skipped, the session shows no open terminal
-  tab, its status is not lost for good and no unsent draft would be stranded (R-CR7XB). The marked bar's Restart/Replace
-  asks once before any replacement unless confirmations are skipped. A replacement that would close open terminal tabs,
-  replace a session with permanently lost status or strand a draft always asks. Keep the exclusions in R-HEN3Y.
+- R-9H18Q: Replace asks unless session confirmations are skipped. The marked bar's Restart/Replace asks once before any
+  replacement under the same rule. Even with Skip on, always ask for a replacement that would close open terminal tabs,
+  replace a session with permanently lost status or strand an unsent draft or recovery text (R-WP6AH, R-CR7XB). Identify
+  the replacements and the losses in that question. Keep the exclusions in R-HEN3Y.
 
 **The terminal across Restart**
 
@@ -307,8 +307,8 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::restarting_a_working_sessi
 ### R-9H18Q: Replace and the marked bar
 
 The marked bar's question names the replacements and explains that each starts fresh and loses the prior session and
-output. Single and marked replacements identify any unsent drafts at risk in the same question. R-4B1FS governs the
-batch, including the exceptions to Skip session confirmations.
+output. Single and marked replacements identify any unsent drafts or recovery text (R-WP6AH) at risk in the same
+question. R-4B1FS governs the batch, including the exceptions to Skip session confirmations.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::with_confirmations_skipped_replace_still_asks_about_an_unsent_draft,

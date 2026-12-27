@@ -79,7 +79,7 @@
 //!   session that can resume is never started over. Each request carries the consent of a click that asked nothing
 //!   (the drawn row's Delete guard for Replace) and asks the host to check that the batch still offers that action.
 //! - **Ask once before any replacement** (R-4B1FS, R-CR7XB). Restart alone never makes the press ask.
-//!   Even with Skip on, a replacement asks about open tabs, a retained draft or permanently lost status.
+//!   Even with Skip on, a replacement asks about open tabs, drafts or recovery copies, or permanently lost status.
 //!   The question lists every session the press acts on, which ones restart and which are replaced, the tabs that
 //!   close, the drafts lost and any agent stopped. A session leaves it once its row stands for another run or can't be
 //!   started from here ([`Target::refrozen`]). An open bulk Stop or Delete follows a newer failed run instead
@@ -400,7 +400,8 @@ enum Guard {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Start {
     how: How,
-    /// A Replace strands a draft under the old key. Only its presence belongs in the question.
+    /// A Replace strands drafts and recovery copies under the old key. Warn about both
+    /// without putting any of the user's text in the question.
     loses_draft: bool,
     /// Skip session confirmations as the bar drew it, which [`How::of`] reads again whenever the row is checked.
     skipped: bool,
@@ -534,7 +535,7 @@ impl Target {
             // Even a session with no conversation to resume can have output worth keeping.
             How::Replace(_) => {
                 let loss = if start.loses_draft {
-                    "You lose the old session, its output, and your unsent draft."
+                    "You lose the old session, its output, and any unsent draft or copies of failed or unconfirmed messages."
                 } else {
                     "You lose the old session and its output."
                 };
@@ -665,9 +666,9 @@ impl Target {
         false
     }
 
-    /// A draft can appear while the question is open or the row waits behind another
+    /// A draft or recovery copy can appear while the question is open or the row waits behind another
     /// on its host. Even a filtered-out row needs this check at dispatch. The
-    /// supervisor has no way of knowing what drafts this window holds.
+    /// supervisor has no way of knowing what text this window holds.
     fn unwarned_draft(&self, cx: &App) -> bool {
         matches!(self.guard, Guard::Start(start) if !start.loses_draft && start.how.loses_draft(&self.key, cx))
     }
@@ -800,7 +801,7 @@ enum CannotStart {
 impl How {
     /// Restart keeps the same draft, even when a different row makes the batch ask.
     fn loses_draft(self, key: &str, cx: &App) -> bool {
-        matches!(self, How::Replace(_)) && crate::drafts::has_prompt(key, cx)
+        matches!(self, How::Replace(_)) && crate::drafts::replacement_loss(key, cx)
     }
 
     /// The name a Replace's not-started line leads with, also for a row that gets no Replace ([`StartTarget::target`]).

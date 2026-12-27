@@ -1,19 +1,5 @@
 # Triage outcomes
 
-## restart-to-update-drops-unsent-prompts.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed by code inspection. Quit, window close and updating can lose local drafts and partial answers.
-  The update says sessions keep running, which does not preserve desktop input. No live reproduction.
-- Decision: On 2026-12-26, “Should unfinished messages survive closing Farhelm or rebooting the host?” settled 4 items.
-  The maintainer chose “Keep it until you quit — Let you copy drafts and failed messages, mark uncertain delivery, and
-  warn before replacing a session or quitting with unfinished work. A crash can still lose text. Medium to large
-  change.” Give users a chance to keep unfinished input before leaving Farhelm. Update R-YC4WY, R-F8PMQ, R-WP6AH.
-- Completion criteria: Warn before Quit, closing the window or restarting for an update would discard drafts or partial
-  answers. Identify affected sessions and allow cancellation. Keep this in memory only. No new persistent storage or
-  automatic resend.
-- Execution: planned in `plans/queue/quit-drafts.md`
-
 ## stop-ends-working-agent-without-question.md
 
 - Outcome: `fix spec+code`
