@@ -72,16 +72,17 @@ impl FeedbackSubmission {
         if is_blank(&self.message) {
             return Err("the message is empty".to_string());
         }
-        if self.message.chars().count() > FEEDBACK_MESSAGE_MAX_CHARS {
+        let length = self.message.chars().count();
+        if length > FEEDBACK_MESSAGE_MAX_CHARS {
             return Err(format!(
-                "the message is longer than {FEEDBACK_MESSAGE_MAX_CHARS} characters"
+                "the message has {length} characters, over the limit of {FEEDBACK_MESSAGE_MAX_CHARS}"
             ));
         }
-        if let Some(contact) = &self.contact
-            && contact.chars().count() > FEEDBACK_CONTACT_MAX_CHARS
+        if let Some(length) = self.contact.as_ref().map(|contact| contact.chars().count())
+            && length > FEEDBACK_CONTACT_MAX_CHARS
         {
             return Err(format!(
-                "the contact is longer than {FEEDBACK_CONTACT_MAX_CHARS} characters"
+                "the contact has {length} characters, over the limit of {FEEDBACK_CONTACT_MAX_CHARS}"
             ));
         }
         if !is_machine_field(&self.version, FEEDBACK_VERSION_MAX_CHARS) {
@@ -211,7 +212,10 @@ mod tests {
             submission.validate().unwrap_err()
         };
         assert!(over(|s| s.message.push('x')).contains("message"));
-        assert!(over(|s| s.contact.as_mut().unwrap().push('x')).contains("contact"));
+        assert_eq!(
+            over(|s| s.contact.as_mut().unwrap().push('é')),
+            "the contact has 201 characters, over the limit of 200"
+        );
         assert!(over(|s| s.version.push('x')).contains("version"));
         assert!(over(|s| s.os.push('x')).contains("operating system"));
         assert!(over(|s| s.version.clear()).contains("version"));

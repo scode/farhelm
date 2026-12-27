@@ -865,7 +865,7 @@ fn metadata_writes_go_once_per_eligible_row_and_clear_the_marks(cx: &mut TestApp
     test_support::click(cx, MENU_TOGGLE_ID);
     assert!(drawn(cx, MENU_ID));
     let texts = painted(&frame(cx));
-    assert!(texts.iter().any(|text| text == "Session metadata"));
+    assert!(texts.iter().any(|text| text == "Session actions"));
     let items = [
         "session-marked-menu-pin",
         "session-marked-menu-unpin",

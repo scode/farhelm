@@ -1348,9 +1348,7 @@ fn the_card_words_the_remaining_host_states() {
         ),
         (
             owned,
-            // The product's name should be capitalized here. This is what the card says today, not what it should say,
-            // and the fix changes this line (`review_feedback_queue/unavailable-card-lowercases-farhelm.md`).
-            "Session unavailable — host managed by another farhelm",
+            "Session unavailable — host managed by another Farhelm",
             "Use Take over in Hosts to manage this host and its sessions from this Farhelm.",
             "buildbox: Helm cd34, connected now",
         ),

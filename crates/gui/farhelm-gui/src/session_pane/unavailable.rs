@@ -220,13 +220,16 @@ impl Notice {
         )
     }
 
-    /// The heading: the cause continues the sentence, so it is lowered (the old card's `to_ascii_lowercase`; every
-    /// cause is the app's own ASCII wording, never a host's). A suspended environment's reads "Session suspended".
+    /// The cause continues the sentence. Lower only its initial so names like Farhelm keep their capitalization.
     pub(crate) fn heading(&self) -> String {
         if self.suspended {
             return "Session suspended".to_owned();
         }
-        format!("Session unavailable — {}", self.cause.to_ascii_lowercase())
+        let mut cause = self.cause.to_owned();
+        if let Some(first) = cause.get_mut(..1) {
+            first.make_ascii_lowercase();
+        }
+        format!("Session unavailable — {cause}")
     }
 }
 

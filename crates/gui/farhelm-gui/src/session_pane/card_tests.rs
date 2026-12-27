@@ -1125,7 +1125,7 @@ fn the_cards_replace_asks_inline_and_sends_the_guard_it_froze(cx: &mut TestAppCo
     assert!(
         painted(&frame(main.cx)).iter().any(|text| text
             == "A host reboot or a Farhelm update ended the agent. Replacing discards the conversation. \
-                A fresh session with the same settings replaces this one.")
+                A fresh session with the same folder and settings replaces this one.")
     );
     assert_eq!(
         label_of(main.cx, "session-replace-title-a"),

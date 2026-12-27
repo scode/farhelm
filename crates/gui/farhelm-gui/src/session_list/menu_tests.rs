@@ -563,7 +563,7 @@ fn the_menu_and_its_commands_say_whose_they_are_and_what_each_does(cx: &mut Test
         (
             "session-menu-mute",
             "Mute",
-            "Don't mark routine activity as unread or bump this session to the top",
+            "Quiet routine updates. Keep waiting alerts and approval sounds",
         ),
         ("session-menu-clone", "Clone", "New session, keep this one"),
         (

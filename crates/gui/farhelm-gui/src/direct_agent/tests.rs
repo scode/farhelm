@@ -23017,7 +23017,7 @@ fn a_setting_the_agent_advertises_later_retires_the_note_that_it_was_missing(
     assert!(h.sent().is_empty(), "the premise: nothing was sent");
     assert_eq!(
         test_support::label(h.cx, REFUSAL_ID).as_deref(),
-        Some("This agent doesn't have an effort setting."),
+        Some("Effort is unavailable. Some models don't offer it."),
         "the premise: the missing-setting note"
     );
     keys(h.cx, "escape");
@@ -23063,7 +23063,7 @@ fn a_value_command_the_agent_does_not_offer_is_refused_with_a_note(cx: &mut Test
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/effort".into()));
     assert_eq!(
         test_support::label(h.cx, REFUSAL_ID).as_deref(),
-        Some("This agent doesn't have an effort setting.")
+        Some("Effort is unavailable. Some models don't offer it.")
     );
     h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
     keys(

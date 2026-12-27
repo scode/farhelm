@@ -70,7 +70,7 @@ pub(crate) fn menu_help(row: &SessionRow) -> &'static str {
 }
 
 /// In the row and header questions the quoted session title follows this clause.
-const SUCCESSOR: &str = "a fresh session with the same settings takes its place:";
+const SUCCESSOR: &str = "a fresh session with the same folder and settings takes its place:";
 
 // ---- What a Replace of a row asks and sends --------------------------------------------------------------------------
 
@@ -142,7 +142,7 @@ pub(super) fn bulk_consequence(row: &SessionRow) -> BulkStatement {
         "replacing",
         row.info.tabs.len(),
         &format!(
-            "{}. A fresh session with the same settings replaces this one.",
+            "{}. A fresh session with the same folder and settings replaces this one.",
             replaced_program(row)
         ),
     ))
@@ -662,26 +662,25 @@ mod tests {
         };
         assert_eq!(
             consequence(&row(0, json!({"state": "running"}))),
-            "Still running — replacing kills the agent and discards the conversation; a fresh session with the same \
-             settings takes its place:"
+            "Still running — replacing kills the agent and discards the conversation; a fresh session with the same folder and settings takes its place:"
         );
         assert_eq!(
             consequence(&row(1, json!({"state": "exited", "exit_code": 0}))),
             "1 terminal tab is still open — replacing closes it and anything running inside. Replacing discards the \
-             conversation and can stop background jobs; a fresh session with the same settings takes its place:"
+             conversation and can stop background jobs; a fresh session with the same folder and settings takes its place:"
         );
         assert_eq!(
             bulk_consequence(&row(1, json!({"state": "exited", "exit_code": 0})))
                 .text()
                 .as_ref(),
             "1 terminal tab is still open — replacing closes it and anything running inside. Replacing discards the \
-             conversation and can stop background jobs. A fresh session with the same settings replaces this one."
+             conversation and can stop background jobs. A fresh session with the same folder and settings replaces this one."
         );
         assert_eq!(
             consequence(&row(2, json!({"state": "unknown"}))),
             "2 terminal tabs are still open — replacing closes them and anything running inside. Status is unknown — \
              the agent may still be running and will be stopped, and the conversation will be discarded; a fresh \
-             session with the same settings takes its place:"
+             session with the same folder and settings takes its place:"
         );
     }
 

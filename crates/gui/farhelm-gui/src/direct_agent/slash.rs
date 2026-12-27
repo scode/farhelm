@@ -657,17 +657,13 @@ impl Refusal {
     /// direction override cannot reorder the app's words around it (R-67S0N).
     pub(crate) fn sentence(&self, id: &'static str) -> HostSentence {
         match self {
-            Refusal::NoOption(command) => {
-                let setting = command.setting();
-                let article = if setting.starts_with(['a', 'e', 'i', 'o', 'u']) {
-                    "an"
-                } else {
-                    "a"
-                };
-                HostSentence::new(id).text(format!(
-                    "This agent doesn't have {article} {setting} setting."
-                ))
+            Refusal::NoOption(Builtin::Effort) => {
+                HostSentence::new(id).text("Effort is unavailable. Some models don't offer it.")
             }
+            Refusal::NoOption(command) => HostSentence::new(id).text(format!(
+                "This agent doesn't have a {} setting.",
+                command.setting()
+            )),
             Refusal::EmptyChoices(command) => HostSentence::new(id).text(format!(
                 "This agent doesn't list any {} choices.",
                 command.setting(),

@@ -1024,7 +1024,7 @@ mod tests {
         assert_eq!(
             super::super::replace::consequence(&ended),
             "The agent failed, but replacing still discards any conversation the session could resume; \
-             a fresh session with the same settings takes its place:"
+             a fresh session with the same folder and settings takes its place:"
         );
         assert!(
             super::super::restart::menu_description(&ended)

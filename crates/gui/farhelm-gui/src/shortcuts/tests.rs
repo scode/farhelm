@@ -200,7 +200,11 @@ fn each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone() {
         ("Sessions", "New session", "⌘N"),
         ("Sessions", "Dictate a prompt", "Right Option"),
         ("Sessions", "Quick switcher", "⌘K"),
-        ("Sessions", "Delete session", "⌘W"),
+        (
+            "Sessions",
+            "Delete session unless viewing an extra terminal tab",
+            "⌘W",
+        ),
         ("Sessions", "Rename session", "⌘L"),
         ("Sessions", "Focus approval dialog", "⌘+Shift+A"),
         ("Sessions", "Keyboard shortcuts", "⌘/"),
@@ -220,7 +224,7 @@ fn each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone() {
         ("Launching", "In a sequence: launch", "Enter"),
         ("Launching", "In a sequence: cancel", "Escape"),
         ("Terminal", "New terminal tab", "⌘T"),
-        ("Terminal", "Close terminal tab", "⌘W"),
+        ("Terminal", "Close the visible extra terminal tab", "⌘W"),
         ("Terminal", "Smaller terminal text", "⌘+Shift+−"),
         ("Terminal", "Larger terminal text", "⌘+Shift++"),
         ("Terminal", "Previous terminal tab", "⌘+Shift+["),
@@ -291,12 +295,16 @@ fn runs(platform: Platform, name: &Name) -> Runs {
         Name::Words("New terminal tab") => action(&NewTerminalTab),
         // A Mac closes the shown shell tab with Delete's own chord, Cmd+W, which Delete's action handles by closing the
         // tab when one is shown (`main_view`'s `delete_or_close_tab`); Linux has a chord and an action of its own.
-        Name::Words("Close terminal tab") => match platform {
-            Platform::Mac => action(&DeleteSession),
-            Platform::Linux => action(&CloseTerminalTab),
-        },
+        Name::Words("Close terminal tab" | "Close the visible extra terminal tab") => {
+            match platform {
+                Platform::Mac => action(&DeleteSession),
+                Platform::Linux => action(&CloseTerminalTab),
+            }
+        }
         Name::Words("Quick switcher") => action(&QuickSwitcher),
-        Name::Words("Delete session") => action(&DeleteSession),
+        Name::Words("Delete session" | "Delete session unless viewing an extra terminal tab") => {
+            action(&DeleteSession)
+        }
         Name::Words("Rename session") => action(&RenameSession),
         Name::Words("Focus approval dialog") => action(&actions::FocusApprovalCard),
         Name::Words("Keyboard shortcuts") => action(&ShowKeyboardShortcuts),
@@ -525,9 +533,10 @@ fn every_chord_the_table_shows_runs_the_action_its_row_names(cx: &mut TestAppCon
                         check_chord(platform, chord, runs(platform, &row.name), &what, cx);
                         if platform == THIS_PLATFORM {
                             let hint = match row.name {
-                                Name::Words("Delete session") => {
-                                    Some(actions::DELETE_SESSION_SHORTCUT_NAME)
-                                }
+                                Name::Words(
+                                    "Delete session"
+                                    | "Delete session unless viewing an extra terminal tab",
+                                ) => Some(actions::DELETE_SESSION_SHORTCUT_NAME),
                                 Name::Words("Rename session") => {
                                     Some(actions::RENAME_SESSION_SHORTCUT_NAME)
                                 }

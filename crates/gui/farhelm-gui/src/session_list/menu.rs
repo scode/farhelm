@@ -1673,17 +1673,18 @@ impl RowMenu {
                 super::mute::send(&key, request, cx);
             }
         };
-        let (id, label, help) = if muted {
-            (
-                "session-menu-unmute",
-                "Unmute",
-                "End the mute and mark the session seen",
-            )
+        // Hover opens the duration menu, so the exception needs to be visible without a tooltip.
+        // Keep the full explanation off the row so Replace still fits in the smallest window.
+        let (id, label, description, help) = if muted {
+            let unmute = "End the mute and mark the session seen";
+            ("session-menu-unmute", "Unmute", unmute, unmute)
         } else {
             (
                 "session-menu-mute",
                 "Mute",
-                "Don't mark routine activity as unread or bump this session to the top",
+                "Quiet routine updates. Keep waiting alerts and approval sounds",
+                "Routine activity won't mark this session unread or move it up. \
+                 You can still hear waiting and approval sounds and get waiting alerts.",
             )
         };
         let item = MenuItem::new(
@@ -1693,8 +1694,9 @@ impl RowMenu {
             HoverHelp::tooltip(help),
             Role::MenuItem,
         )
-        .description(help)
+        .description(description)
         .disabled(busy)
+        .help_covers_line()
         .focus(&self.mute_focus);
         if muted {
             return item
