@@ -37,6 +37,184 @@ the experimental indication visible.
 Defer a general terminology pass until the Farhelm interface leaves experimental status. Revisit where to show
 **Terminal** then. This decision leaves defaults, CLI selectors and saved launches alone.
 
+## Codex model switches and startup notices
+
+**2026-12-27.** Plan one stack in the next sitting. The original Codex implementation has landed. This supersedes the
+separate “Next turn” line below and in the prompt design. Scope this to Codex (Farhelm). Leave terminal sessions, ACP,
+launcher defaults and the separate removal of `· exp` alone. If both prompt changes are planned together, land the
+suffix removal first to keep strip tests and screenshots in sync. Neither requires reopening the original plan.
+
+### What went wrong
+
+Two short prompts completed after two model picks. The strip kept the previous model on selection, then showed
+`Unknown`. Each reply carried an amber warning. The supervisor had no saved override. Codex reported the second model
+and Low effort on the stored conversation. That establishes the last configuration only. Neither the model serving each
+reply nor the original gray startup event was retained in the history we could read.
+
+I tested Codex 0.180.0 over stdio against a local simulated provider. Both changed models reached the provider. With
+Farhelm's stable initialization neither switch produced `thread/settings/updated`. With experimental APIs on, both did.
+On the stable API a metadata-only read returned each new pair both immediately after the start reply (before the
+simulated provider finished) and after completion. Two separate ephemeral starts with the host configuration each
+produced two root MCP `starting` events followed by two `ready` events. These were the only unhandled root updates
+before input. They explain the gray notice in the reproduction. The separate configuration warning had no root ID.
+
+Use the [app-server protocol](https://developers.openai.com/codex/app-server/) and the installed version's
+`codex app-server generate-ts` (stable `Thread`, `ThreadReadParams`, `ThreadSettings`,
+`McpServerStatusUpdatedNotification` and `WarningNotification`). Feature availability varies. Don't depend on a
+generated notification type being emitted. No rollout files, private APIs, transcript inference, dummy prompts or
+experimental opt-in.
+
+### PR 1. Confirm the settings on the accepted start
+
+In the supervisor's `direct_agent/codex/input.rs`, use the existing acceptance point for a local start (matching reply
+or echo, once). In `settings.rs` keep unsent, sent, reported and saved choices distinct. If a validated root report
+already settled the switch, do nothing. Otherwise, only for an accepted start carrying a switch, issue a `thread/read`
+with that root's `threadId` and `includeTurns: false`. No polling, history load, resume or extra request on ordinary
+prompts, steers, children or autonomous turns.
+
+- Add a dedicated pending call in `codex.rs`. Correlate by numeric request ID, root and local start identity. Don't
+  reuse the child or recovery handlers. Verify the returned thread ID, provider and root identity against the open
+  conversation. Parse `result.thread.model` and `reasoningEffort` with the opening pair rules. A missing field differs
+  from explicit null effort. Use the wire ID, never a display label. A thread setting describes the configured default.
+  Keep `model/rerouted` as a separate turn-only override.
+- Feed the complete pair through the existing comparison and persistence path. Require a match on every requested field.
+  Save the whole reported pair with the confirming reply's output offset once. On a valid mismatch show what Codex
+  reports, warn once and keep the last saved pair. A validated settings notification can win in either order with
+  acceptance. Retire a redundant read and ignore its late reply. Always validate subsequent permission updates. A newer
+  unsent pick survives settlement unless it now equals the reported pair.
+- Capture the verified pre-switch pair. If a first read issued before completion disagrees with the request but exactly
+  matches that old pair, it might be stale. Defer the mismatch and read once more at completion (immediately if already
+  finished). Settle the second answer even if unchanged. A valid settings report cancels the retry. Two reads maximum,
+  one outstanding. A first read issued after completion is already final. The retry guards against a possible delay
+  across versions. I didn't observe one.
+- Retire the turn, clock and reroute normally. Give each read the usual 60 s RPC deadline. Between a stale reply and
+  completion require the original live turn and no outstanding read. Once the turn has ended and a local start is
+  waiting, allow at most two more seconds. Arm this separate limit on either arrival order. Neither retraction nor retry
+  extends it. Persist both absolute deadlines. Replay journaled replies before firing timers on adoption. A correlated
+  answer processed before retirement wins. The first expiry retires the check as unverified.
+- Gate only the idle branch of `can_send`, covering intake and dequeue. Keep the clear guard. Explicitly call `release`
+  after settlement by reply, notification or expiry even on a silent stream. Respect other holds and recheck
+  attachments. Process deferred Stop first. Reserve three pending slots against child lookups (read, prompt or steer,
+  interrupt). Skip the check if it would use either of the last two. Budget the extra protocol write in `step_bound`,
+  including an echo that also releases a steer and schedules a child lookup.
+- A successor observed before settlement, including a goal continuation already known at acceptance, makes attribution
+  unsafe. Settle unverified before handing over. Keep an already confirmed pair. Accept the occasional missed switch
+  here to avoid saving the successor's settings for Restart. No read on its behalf.
+- A rejected start gets no read. For unsupported reads, missing evidence, ordinary RPC errors, no spare request slot or
+  timeout, retire the check, warn once and retain the last saved choice. Mark the whole pair unverified even for an
+  effort-only change. Retain the attempt for display only. Never drop a retry as redundant, infer media support or
+  silently carry stale effort into a new pick. For an effort-only retry on a previously known unchanged model, send that
+  model explicitly with the requested effort. Otherwise require a model pick first. Clear uses the saved pair or omits
+  overrides. Never resubmit a prompt. Ignore duplicate, stale and post-clear replies. Preserve protocol failure and
+  lost-output handling for invalid envelopes or gaps.
+- Cover the pending call in restore validation, reply dispatch, timeout, capacity reservations, failure cleanup and
+  checkpoint-before-send. Keep old checkpoints readable. On adoption preserve the original deadline and correlation,
+  never replay a start or issue a second check for one already in flight. Invalidate on a gap. Preserve the ordering of
+  saved overrides across replay and plain Restart. Don't backfill older sessions from a stored thread read.
+
+**Checkpoints (R-AE47K).** Allocate the next format (12 on this base) for the call, switch states, deadlines and
+pre-switch evidence. Add real-host adoption goldens alongside the frozen ones. Reject new values under old headers. On
+format 11 adoption an already accepted switch with no read settles unverified at the first admitted step after replay
+unless a report settled it. Never hold the queue for a nonexistent RPC. An unaccepted start follows normal acceptance.
+Require one matching pending ID per outstanding read or the live retry state above. Include PR 3's buffers in the new
+format, advancing again with new goldens if the earlier format has shipped by then. The desktop wire version is
+independent.
+
+Reconcile R-A6JEC, R-H7VBZ, R-ACCKR, R-ZRWZT and the checkpoint rules in the same change. Keep R-072SE and R-3CZP5. The
+stable read supplies **no proof of permissions**. Keep the opening checks, validation of every actual settings update,
+unrestricted latch and interrupt path. Preserve R-2G0T3's requirement for fresh permission evidence after lost output,
+including failure at its original deadline. Document that the stable connection cannot promise a notification for every
+change. A gap can therefore still end a session on this version. No human review, new grant or change to Guarded.
+
+### PR 2. Show the pick where the user made it
+
+Change R-QHC43 in `CONTRACT/direct-agents.md`, the R-H7VBZ summary and GUI R-51AQN together. In the GUI's
+`direct_agent/view.rs` and prompt strip, use the host-accepted selection as soon as the command succeeds. Never
+optimistically persist a menu highlight. Resolve labels through the same choices as today. Use one row of settings with
+the normal compact layout when narrow. Remove the duplicate white line and its height reservation.
+
+| State                                          | Strip example                                                 |
+| ---------------------------------------------- | ------------------------------------------------------------- |
+| Idle after a pick                              | Model **B** · Effort High · Permissions Guarded               |
+| A still running, B selected for the next start | Model **B** · Effort High · Next turn · Permissions Guarded   |
+| B sent, confirmation outstanding               | Model **B** · Effort High · Checking · Permissions Guarded    |
+| B confirmed                                    | Model **B** · Effort High · Permissions Guarded               |
+| B refused, A still confirmed                   | Model **A** · Effort Low · Permissions Guarded                |
+| Requested B, Codex reports C                   | Model **C** · Effort Low · Permissions Guarded                |
+| B accepted, verification failed                | Model **B** · Effort High · Unconfirmed · Permissions Guarded |
+
+Keep the model green. Use a muted qualifier beside the pair, also for effort-only changes. During work make the current
+reported pair available in the accessible description and menu. Mark the selection distinctly from the confirmed current
+value. A steer still addresses the running turn. A newer pick C takes display priority over B's check, including on B's
+refusal. Reverting an unsent choice, clear, rejection, mismatch and timeout redraw from the supervisor's state. Don't
+invent effort when the provider selects the default. Explain in the menu and accessible description that an idle pick
+applies to the next new turn and is discarded on Restart or successful clear. On verification failure say once that it
+may have applied and choosing again retries it.
+
+Today `ConfigOption.pending` merges an unsent pick and a sent switch. A busy flag can't distinguish them. Publish a
+shared optional selection phase (next start or checking) alongside the existing values in session metadata, including
+snapshots and live changes. Derive it from the same winning pair in `settings.rs`. Leave absent for other adapters. Use
+an additive, display-only field on `SessionMeta`. With pending values but no phase, show the pick with a neutral
+“Pending” qualifier. Old viewers can keep their old line. Test both directions and retained snapshots under R-GHG95 and
+R-BHMV9. No version bump for that shape. Never base permission, dispatch, media eligibility or persistence on the
+qualifier. Keep harness-specific decisions in the adapter. Preserve the existing fit priorities for queue count, context
+meter and shortcuts. Test the editor at minimum width and maximum zoom.
+
+Render a selection atomically. With a pending model but no pending effort omit the effort segment. Never borrow the
+previous model's effort. For unverified results use a separate optional display pair of bounded IDs on `SessionMeta`.
+Keep `current` unknown and `pending` empty unless there's a newer pick. Old viewers and reconnect acknowledgements
+mustn't mistake the attempted pair for a pending or confirmed selection. Prefer newer picks, then the unverified pair,
+then current. A fresh verified report clears the unverified display. If fitting sheds labels use the exact IDs. If it
+drops a selection drop its qualifier too.
+
+### PR 3. Handle startup notifications by meaning
+
+Update R-GB1W8 and the Codex notification dispatch. After root filtering, consume `mcpServer/startupStatus/updated` for
+`starting` and `ready` silently. Neither changes activity, consumes the unknown notice nor creates a work row. Ignore
+cancellation on teardown. Surface unexpected cancellation or failure once per server and startup attempt. Key by root,
+environment and server. Forget that key on `starting` or `ready`. Keep the last 64 failures, reset on a fresh
+conversation and preserve deduplication on adoption. Never use a truncated label as the key. Use a bounded plain-text
+server label and a safe reason. For `reauthenticationRequired` suggest signing in again. Otherwise suggest checking that
+server's configuration. Never echo raw errors. A failed optional server doesn't fail a healthy conversation.
+
+While awaiting start, resume or clear, buffer early failures by candidate thread using the same bounded keys and only
+safe display fields. Handle the current root normally during clear. Apply retries and ready events to the buffer. After
+committing the root and resetting deduplication publish only its remaining failures. Drop candidates on refusal.
+Checkpoint both sets, cap each at 64 entries with ID and label bounds and evict oldest first. Expect cancellation only
+during session shutdown, after protocol failure or for a retired root. Stopping one turn doesn't shut down a server.
+
+Handle root `warning` separately with a bounded, safe notice. Use a fixed fallback for untrusted free text that can't be
+safely presented. Keep unrelated, child and global notifications out of the root transcript. For genuinely unknown root
+updates retain the one compatibility notice and log the method through supervisor tracing with bounded frequency. Accept
+only short ASCII protocol identifiers for that field, substitute a fixed label otherwise. No parameters, messages,
+settings, paths, tokens or raw JSON in logs. Unknown startup states take the unknown path. Keep request refusal,
+malformed message handling and permission checks independent of notification suppression. Trace the first unknown method
+at the existing once-per-run notice site. Replay may repeat the diagnostic. Never log raw warning text.
+
+### Evidence to require before landing
+
+Keep the real-binary timing check as an optional recipe for version changes. Use an isolated Codex home and local
+simulated provider, delay the response until after the first metadata read and compare the provider request and the
+reads at acceptance and completion for two switches. Run with stable capabilities. Don't use a live account for this.
+
+- In the fake app-server suite reproduce two consecutive switches with no settings events. Assert the actual outbound
+  overrides, one read each, matching strip state, no warnings and the second saved pair on Restart. Include effort only,
+  null vs absent, mismatch, unsupported read, a newer pick, queued and retracted messages, echo before reply, finish
+  before reply, same-pair cancellation, delayed stale reads, reroute and rejected start. Exercise both orders of
+  notifications. Use a controlled clock for timeout and re-adopt on both sides of the confirming reply.
+- Prove a model read cannot satisfy recovery or mask a permission change. Exercise queue release on every terminal check
+  outcome, including read failure, and a waiting attachment whose eligibility changes. Test format 11 adoption with an
+  accepted switch and queued input, stale then current and stale twice, a slow read during a long turn, a silent host
+  after completion, a successor, and Low → High → failed verification → explicitly send Low again.
+- Replace the GUI assertion expecting the extra line. Check idle, busy, checking, confirmed and refused states, keyboard
+  and pointer picks, menu marks, accessibility, reconnect, narrow layout and no change in draft height. Compare light
+  and dark references with no regression to Antigravity.
+- Replay two interleaved MCP starts and two ready updates before the first prompt. Require zero notices, then one
+  actionable failure despite duplicates, a fresh failure after retry, an independent root warning and one unknown
+  notice. Include malformed and private strings, an unrelated thread and an unsupported request. Check logs too. Use
+  failures before the opening reply on start, resume and clear, including a rejected candidate. Use deterministic
+  fixtures. No paid turns needed.
+
 ## Remove the experimental mark from the prompt strip
 
 **2026-12-27.** The maintainer chose to remove `· exp` from the editor edge. Beside `Context 13%` it reads like another
@@ -1720,9 +1898,10 @@ choice that the provider rejects or replaces. Never guess capabilities from a mo
 Use `thread/start` or `thread/resume` for the model. There is no top-level effort field there. Test the documented
 configuration key `model_reasoning_effort` and check returned `reasoningEffort`. The supported turn overrides are
 `model` and `effort`. They set future defaults. Don't send them on a steer. Treat `/model` and `/effort` changes without
-a documented immediate settings RPC as explicit **next turn** choices. Show pending separately from active, retain
-through queueing, settle from confirmed thread settings, handle `model/rerouted` separately and don't persist an
-optimistic choice as accepted. If a change cannot be confirmed, show that and preserve the last settled state. Check
+a documented immediate settings RPC as explicit **next turn** choices. Follow
+[Codex model switches and startup notices](#codex-model-switches-and-startup-notices) for the strip and readback. Retain
+the pick through queueing, settle from confirmed thread settings, handle `model/rerouted` separately and don't persist
+an optimistic choice as accepted. If a change cannot be confirmed, show that and preserve the last settled state. Check
 what happens to a pending selection on rejection, restart, retraction and clear. Reconcile the timing of acceptance with
 R-A6JEC. Don't start a dummy turn just to change a setting.
 
