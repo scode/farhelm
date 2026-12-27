@@ -1,5 +1,6 @@
-//! Script the server one line at a time. Round-trip the driver between
-//! lines so that a lost correlation field shows up at its first use.
+//! Script the server one line at a time. Normally round-trip the driver
+//! between lines so a lost correlation field shows up at its first use.
+//! Recovery tests choose the adoption point because it discards pages.
 
 use super::*;
 use crate::direct_agent::checkpoint::tests::fixture_plan;
@@ -23,6 +24,12 @@ fn plan() -> LaunchPlan {
 /// against the actual serialized messages, including their newlines.
 fn step(driver: &mut CodexDriver, message: Value) -> Effects {
     *driver = CodexDriver::restore(driver.save()).unwrap();
+    live_step(driver, message)
+}
+
+/// Continue a single supervisor's stream, keeping any private history
+/// pages in memory until the scan completes.
+fn live_step(driver: &mut CodexDriver, message: Value) -> Effects {
     let mut out = Effects::observed(100);
     driver.on_line(
         &serde_json::to_vec(&message).unwrap(),
@@ -1463,7 +1470,18 @@ fn a_gap_retires_every_decision() {
     );
     assert!(driver.view().subagents.incomplete);
     assert_eq!(driver.view().subagents.background_count, 0);
-    assert!(out.outbound.iter().all(|m| m.kind == OutboundKind::Cancel));
+    assert_eq!(out.outbound.len(), 2);
+    assert_eq!(sent(&out, 0)["method"], "thread/turns/list");
+    assert_eq!(sent(&out, 1)["method"], "thread/read");
+    assert_eq!(
+        sent(&out, 1)["params"],
+        json!({"threadId":"worker","includeTurns":false})
+    );
+    assert!(
+        out.outbound
+            .iter()
+            .all(|m| m.kind == OutboundKind::Protocol)
+    );
 }
 
 /// Late metadata from the first lookup must not link the second
@@ -1594,4 +1612,286 @@ fn early_permission_reports_require_a_pending_opening_and_bounded_space() {
     assert!(
         matches!(driver.phase(), DriverPhase::Failed(reason) if reason.contains("too many permission changes"))
     );
+}
+
+// ---- Lost output on the same stream --------------------------------------
+
+/// Only a live settings report on the selected thread can reestablish
+/// containment after lost output. Neither history nor a child's identical
+/// settings can take its place.
+fn settings_update(thread: &str) -> Value {
+    let mut settings = opened();
+    settings["sandboxPolicy"] = settings["sandbox"].take();
+    settings["activePermissionProfile"] = Value::Null;
+    json!({"method":"thread/settings/updated","params":{"threadId":thread,"threadSettings":settings}})
+}
+
+/// The scan must address only the current root and must not send the
+/// outstanding submission again. The caller controls all reply IDs.
+fn start_scan(driver: &mut CodexDriver) -> Value {
+    let mut out = Effects::observed(100);
+    driver.on_gap(&[], &plan(), 100, &mut out);
+    assert!(!out.withdraw_unsent);
+    assert_eq!(out.outbound.len(), 1);
+    assert!(
+        out.events
+            .iter()
+            .any(|e| matches!(e, Event::TurnUncertain { turn: 1 }))
+    );
+    let read = sent(&out, 0);
+    assert_eq!(read["method"], "thread/turns/list");
+    assert_eq!(read["params"]["threadId"], "root");
+    assert_eq!(read["params"]["sortDirection"], "desc");
+    read["id"].clone()
+}
+
+/// Stop before the last read. Even a complete page of history can't
+/// authorize release of a queued message.
+fn history(driver: &mut CodexDriver, id: Value, status: &str, items: Value) -> Value {
+    let page = json!({"data":[{"id":"one","status":status}],"nextCursor":null});
+    let out = live_step(driver, json!({"id":id,"result":page}));
+    assert_eq!(out.outbound.len(), 1);
+    let read = sent(&out, 0);
+    assert_eq!(read["method"], "thread/items/list");
+    assert_eq!(read["params"]["threadId"], "root");
+    assert_eq!(read["params"]["turnId"], "one");
+    let out = live_step(
+        driver,
+        json!({"id":read["id"],"result":{"data":items,"nextCursor":null}}),
+    );
+    assert_eq!(out.outbound.len(), 1);
+    let check = sent(&out, 0);
+    assert_eq!(check["method"], "thread/read");
+    assert_eq!(
+        check["params"],
+        json!({"threadId":"root","includeTurns":false})
+    );
+    check["id"].clone()
+}
+
+/// A final metadata read checks current activity independently of the
+/// captured turn statuses. It carries no sandbox or reviewer.
+fn activity(driver: &mut CodexDriver, id: Value, status: Value) -> Effects {
+    let mut thread = opened()["thread"].take();
+    thread["status"] = status;
+    live_step(driver, json!({"id":id,"result":{"thread":thread}}))
+}
+
+/// Losing the steer reply is ambiguous. A matching client ID in the
+/// original turn proves delivery once. An older queue entry must wait
+/// through an adoption, the history merge and the final activity check.
+#[test]
+fn recovery_settles_a_steer_before_releasing_the_queue() {
+    let mut driver = running();
+    assert!(
+        send(&mut driver, "next", PromptIntent::Queue, None)
+            .outbound
+            .is_empty()
+    );
+    let steer = sent(&send(&mut driver, "now", PromptIntent::Default, Some(1)), 0);
+    assert_eq!(steer["method"], "turn/steer");
+    let first = start_scan(&mut driver);
+    let deadline = driver.next_deadline_ms();
+    let out = step(
+        &mut driver,
+        json!({"id":first,"result":{"data":[],"nextCursor":null}}),
+    );
+    let restarted = sent(&out, 0);
+    assert_eq!(restarted["method"], "thread/turns/list");
+    assert_ne!(restarted["id"], first);
+    assert_eq!(driver.next_deadline_ms(), deadline);
+    let item = json!({"turnId":"one","item":{"type":"userMessage","id":"u","clientId":steer["params"]["clientUserMessageId"]}});
+    let last = history(
+        &mut driver,
+        restarted["id"].clone(),
+        "completed",
+        json!([item]),
+    );
+    assert!(
+        live_step(&mut driver, settings_update("root"))
+            .outbound
+            .is_empty()
+    );
+    let out = activity(&mut driver, last, json!({"type":"idle"}));
+    assert_eq!(echoes(&out), ["now"]);
+    assert_eq!(out.read_prompts, ["now"]);
+    assert!(out.events.iter().any(|e| matches!(
+        e,
+        Event::TurnFinished {
+            turn: 1,
+            finished_at_ms: None,
+            ..
+        }
+    )));
+    assert_eq!(out.outbound.len(), 1);
+    assert_eq!(out.outbound[0].prompt_id.as_deref(), Some("next"));
+    assert_eq!(sent(&out, 0)["method"], "turn/start");
+    let late = step(
+        &mut driver,
+        json!({"id":steer["id"],"result":{"turnId":"one"}}),
+    );
+    assert!(echoes(&late).is_empty());
+    assert!(late.outbound.is_empty());
+}
+
+/// Permission uncertainty still permits recording evidence that the
+/// agent received a message. Without a root report the original timer
+/// must interrupt that work, even after adoption with no RPC pending.
+#[test]
+fn history_cannot_confirm_permissions() {
+    let (mut driver, start) = starting_turn();
+    let id = start_scan(&mut driver);
+    let deadline = driver.next_deadline_ms().unwrap();
+    assert!(
+        send(&mut driver, "next", PromptIntent::Queue, None)
+            .outbound
+            .is_empty()
+    );
+    live_step(&mut driver, settings_update("child"));
+    let item = json!({"turnId":"one","item":{"type":"userMessage","id":"u","clientId":start["params"]["clientUserMessageId"]}});
+    let last = history(&mut driver, id, "inProgress", json!([item]));
+    let out = activity(&mut driver, last, json!({"type":"active","activeFlags":[]}));
+    assert_eq!(echoes(&out), ["viewer-first"]);
+    assert!(out.outbound.is_empty());
+    assert!(!out.withdraw_unsent);
+    driver = CodexDriver::restore(driver.save()).unwrap();
+    assert_eq!(driver.next_deadline_ms(), Some(deadline));
+    let mut out = Effects::observed(deadline);
+    driver.on_deadline(deadline, &mut out);
+    assert!(out.withdraw_unsent);
+    assert_eq!(out.outbound.len(), 1);
+    assert_eq!(sent(&out, 0)["method"], "turn/interrupt");
+    assert_eq!(sent(&out, 0)["params"]["turnId"], "one");
+    assert!(
+        matches!(driver.phase(),DriverPhase::Failed(reason) if reason.contains("permission settings"))
+    );
+    assert!(CodexDriver::restore(driver.save()).unwrap().lost_session());
+}
+
+/// A settings notification can trail even a fast metadata reply. Keep
+/// the queue fenced across adoption until that exact root confirms.
+#[test]
+fn recovery_accepts_root_settings_after_history() {
+    let mut driver = running();
+    let id = start_scan(&mut driver);
+    let last = history(&mut driver, id, "completed", json!([]));
+    let out = activity(&mut driver, last, json!({"type":"idle"}));
+    assert!(out.outbound.is_empty());
+    assert!(
+        send(&mut driver, "next", PromptIntent::Queue, None)
+            .outbound
+            .is_empty()
+    );
+    let mut incomplete = driver.save();
+    incomplete["recovery"]["history_checked"] = json!(false);
+    assert!(CodexDriver::restore(incomplete).is_err());
+    assert!(
+        step(&mut driver, settings_update("child"))
+            .outbound
+            .is_empty()
+    );
+    let out = step(&mut driver, settings_update("root"));
+    assert_eq!(out.outbound.len(), 1);
+    assert_eq!(out.outbound[0].prompt_id.as_deref(), Some("next"));
+    assert_eq!(sent(&out, 0)["method"], "turn/start");
+}
+
+/// Waiting for evidence must never postpone containment of an actual
+/// widening, or allow a late report to outrun the deadline callback.
+#[test]
+fn recovery_rejects_unsafe_or_late_settings_after_history() {
+    for widening in [false, true] {
+        let mut driver = running();
+        let id = start_scan(&mut driver);
+        let last = history(&mut driver, id, "inProgress", json!([]));
+        let out = activity(&mut driver, last, json!({"type":"active","activeFlags":[]}));
+        assert!(out.outbound.is_empty());
+        let mut report = settings_update("root");
+        let deadline = driver.next_deadline_ms().unwrap();
+        let now = if widening {
+            report["params"]["threadSettings"]["sandboxPolicy"] =
+                json!({"type":"dangerFullAccess"});
+            deadline - 1
+        } else {
+            deadline
+        };
+        let mut out = Effects::observed(now);
+        driver.on_line(
+            &serde_json::to_vec(&report).unwrap(),
+            Some(&[]),
+            &plan(),
+            now,
+            &mut out,
+            200,
+        );
+        assert!(driver.lost_session());
+        assert_eq!(driver.view().yolo_latched, widening);
+        assert_eq!(out.outbound.len(), 1);
+        assert_eq!(sent(&out, 0)["method"], "turn/interrupt");
+    }
+}
+
+/// The same numeric RPC ID on either side of a gap can denote two
+/// different requests. Retire the old handle, preserve the fresh one
+/// and never authorize it from historical activity alone.
+#[test]
+fn recovery_preserves_only_a_fresh_live_decision() {
+    let mut driver = running();
+    let ask = access(json!(77), "root", "one");
+    step(&mut driver, ask.clone());
+    let old = driver.view().pending_permissions[0].request_id.clone();
+    let id = start_scan(&mut driver);
+    assert!(driver.view().pending_permissions.is_empty());
+    live_step(&mut driver, ask);
+    let fresh = driver.view().pending_permissions[0].request_id.clone();
+    assert_ne!(fresh, old);
+    let grant = |d: &mut CodexDriver, request_id: String| {
+        let mut out = Effects::observed(100);
+        let input = DirectAgentInput::RespondPermission {
+            request_id,
+            option_id: "all".into(),
+        };
+        let result = d.on_input(input, &plan(), 100, &mut out);
+        (result, out)
+    };
+    let (result, out) = grant(&mut driver, fresh.clone());
+    assert!(result.is_err());
+    assert!(out.outbound.is_empty());
+    let last = history(&mut driver, id, "inProgress", json!([]));
+    live_step(&mut driver, settings_update("root"));
+    let out = activity(
+        &mut driver,
+        last,
+        json!({"type":"active","activeFlags":["waitingOnApproval"]}),
+    );
+    assert!(out.outbound.is_empty());
+    assert_eq!(driver.phase(), DriverPhase::Ready);
+    assert!(driver.view().turn.unwrap().uncertain);
+    assert!(grant(&mut driver, old).0.is_err());
+    let (result, out) = grant(&mut driver, fresh);
+    result.unwrap();
+    assert_eq!(
+        sent(&out, 0),
+        json!({"id":77,"result":{"scope":"turn","permissions":{"network":{"enabled":true}}}})
+    );
+}
+
+/// If a user mutation is still in our hands, the runtime needs an
+/// immediate withdrawal. A later history read would leave a window for
+/// that mutation to reach Codex with unknown permissions.
+#[test]
+fn recovery_never_leaves_an_unsent_mutation_in_flight() {
+    for kind in [
+        OutboundKind::Prompt,
+        OutboundKind::PermissionAnswer,
+        OutboundKind::QuestionResponse,
+    ] {
+        let (mut driver, _) = starting_turn();
+        let mut out = Effects::observed(100);
+        driver.on_gap(&[kind], &plan(), 100, &mut out);
+        assert!(out.withdraw_unsent);
+        assert!(out.outbound.is_empty());
+        assert!(driver.lost_session());
+        assert_eq!(driver.next_deadline_ms(), None);
+    }
 }

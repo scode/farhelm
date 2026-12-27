@@ -25,8 +25,9 @@
 //!   so a later report of absence can show the recovery card again.
 //! - **The text** says what happened and what the card offers ([`text`]), from the same clauses as Restart's hover help
 //!   (`session_list::restart`), so the two cannot drift apart.
-//! - **Restart** is one click (R-A8JR4), even when the last status the helm kept still reads working. A missing
-//!   terminal alone doesn't prove the agent stopped (R-6EKEX). Restart appears only for a resumable conversation.
+//! - **Restart** asks only when a resumed goal might start work on its own (R-A8JR4). It never grants permission
+//!   to stop work. A missing terminal alone doesn't prove the agent stopped (R-6EKEX). Restart appears only for
+//!   a resumable conversation.
 //!   **Replace** shares `replace::begin` and `confirm` with the row and header. When it asks (R-CR7XB), it asks
 //!   inline in the card. A legacy launch (a session from before launch kinds) or a launch naming a retired
 //!   agent cannot be copied, so its card offers the launcher's
@@ -633,7 +634,7 @@ pub(crate) fn draw(
             .accessible_name(restart::offer_label(row))
             .busy(restart.is_focusable_wait())
             .disabled(!restart.is_available() && !restart.is_focusable_wait())
-            .on_click(move |_, _, cx| restart_from_card(captured.as_ref(), cx))
+            .on_click(move |_, window, cx| restart_from_card(captured.as_ref(), window, cx))
             .into_any_element(),
         );
     }
@@ -780,18 +781,29 @@ pub(crate) fn draw(
 
 // ---- Acting ----------------------------------------------------------------------------------------------------------
 
-/// The card sends Restart without stop consent. Its missing terminal gives the card no live process to ask about.
+/// The card never grants stop consent. Resuming can still start work on a saved goal, so keep the header's
+/// inspection and spending question even when no agent is running.
 /// The supervisor still checks for a live run, including a terminal published since the row was drawn.
 /// An agent still running in an earlier release's tmux server is invisible to that check
 /// (the accepted gap of R-A8JR4).
 /// The shown row supplies the guard while the current row still offers Restart on this card.
-fn restart_from_card(snapshot: Option<&ShownAction<menu::Actionable>>, cx: &mut App) {
+fn restart_from_card(
+    snapshot: Option<&ShownAction<menu::Actionable>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     if let Some(target) = snapshot.and_then(ShownAction::shown)
         && local_state::selected(cx).as_deref() == Some(target.key.as_str())
         && shows(&target.key, cx)
         && target.allows_action(SessionAction::Restart, cx)
     {
-        restart::send(&target.key, false, cx);
+        restart::resume(
+            &target.key,
+            &target.row,
+            restart::Origin::InterruptedCard,
+            window,
+            cx,
+        );
     }
 }
 

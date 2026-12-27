@@ -393,6 +393,8 @@ fn guarded_create(
     selection.workspace_trust = None;
     selection.container = None;
     Some(CreateSessionBody {
+        // A plain Replace, even after choosing guarded permissions, always starts a fresh conversation.
+        goal_consent: None,
         host: Some(row.host),
         expected_incarnation,
         cwd: row.info.cwd.clone(),

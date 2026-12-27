@@ -1015,7 +1015,8 @@ fn api_router(state: Arc<AppState>) -> Router {
             "/api/sessions/{id}/tunnels/open",
             axum::routing::post(tunnels::open_tunnel),
         )
-        // Read-only POSTs retain cancellable lookup/remote work. A started
+        // Read-only POSTs retain cancellable lookup/remote work. Reading
+        // a conversation's goal reserves no launch and grants no approval. A started
         // trash-notice commit owns its narrow guards through DB completion.
         // Browse may refine suggestion history atomically, but that is best effort and
         // repaired by the next browse/create, not an accepted mutation tail.
@@ -1026,6 +1027,10 @@ fn api_router(state: Arc<AppState>) -> Router {
         .route(
             "/api/browse-directory",
             axum::routing::post(sessions::browse_directory),
+        )
+        .route(
+            "/api/inspect-resume-goal",
+            axum::routing::post(sessions::inspect_resume_goal),
         )
         .route(
             "/api/github-checkout-preview",

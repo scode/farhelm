@@ -161,6 +161,20 @@ impl Requests {
         self.next == 0 && self.pending.is_empty() && self.proposals.is_empty()
     }
 
+    /// A status can describe a lost callback. Only a live one for this
+    /// root turn can account for that kind of wait.
+    pub(super) fn covers_wait(&self, root: &str, turn: &str, flag: &str) -> bool {
+        self.pending.iter().any(|wait| {
+            wait.item.thread == root
+                && wait.item.turn == turn
+                && wait.blocking()
+                && match &wait.action {
+                    Action::Form(_) => flag == "waitingOnUserInput",
+                    Action::Access(_) | Action::File { .. } => flag == "waitingOnApproval",
+                }
+        })
+    }
+
     /// Call for *all* requests, including unsupported ones and requests
     /// from unrelated threads. Even a negative reply under a reused ID
     /// could reach the wrong callback.

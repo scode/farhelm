@@ -13,9 +13,10 @@
 //! deadline. A program started through the user's login shell can instead get
 //! separate limits before and after a marker printed once the shell is ready
 //! ([`GroupChild::finish_after_marker`]). A program's stdin is the null device,
-//! except for [`run_until_answered`], which writes one request, keeps stdin
-//! open until stdout answers it, and only then closes it. Its diagnostic
-//! stderr alone may be truncated without failing the run.
+//! except for probes. [`run_until_answered`] writes one request and keeps
+//! stdin open until stdout answers it. Only diagnostic stderr may be
+//! truncated. `GroupChild::spawn_probe` gives a multi-step protocol the
+//! pipes so it can wait for one reply before sending the next request.
 
 use std::io::{self, Read as _};
 use std::os::fd::{AsFd as _, AsRawFd as _};
@@ -108,8 +109,40 @@ impl GroupChild {
         Self::spawn_with_stdin(command, caps, Stdio::null())
     }
 
-    /// [`Self::spawn`] with `stdin` as the program's standard input, for
-    /// [`run_until_answered`], which pipes it.
+    /// A probe whose requests depend on earlier replies. The caller owns
+    /// the deadline and framing, including rejecting a partial final line
+    /// at the byte limit. Discard stderr altogether so neither a flood nor
+    /// a diagnostic containing private data needs handling in the caller.
+    /// Close stdin and call [`Self::end_probe`] instead of `finish`.
+    pub(crate) fn spawn_probe(
+        command: &mut Command,
+        stdout_cap: usize,
+    ) -> io::Result<(Self, ChildStdin, tokio::io::Take<ChildStdout>)> {
+        let caps = OutputCaps {
+            stdout: stdout_cap,
+            stderr: None,
+        };
+        let mut group = Self::spawn_with_stdin(command, caps, Stdio::piped())?;
+        group.stdout_open = false;
+        let stdin = group.child.stdin.take().expect("piped probe stdin");
+        let stdout = group.child.stdout.take().expect("piped probe stdout");
+        Ok((group, stdin, stdout.take(stdout_cap as u64)))
+    }
+
+    /// Give the server until `settle` to shut down after EOF, then end the
+    /// whole group before reaping its leader, as for [`run_until_answered`].
+    /// Reserve the same two seconds after `settle` for the reap.
+    pub(crate) async fn end_probe(
+        mut self,
+        stdout: impl AsyncRead + Unpin,
+        settle: Instant,
+    ) -> io::Result<Option<ExitStatus>> {
+        let _ = tokio::time::timeout_at(settle, discard(stdout)).await;
+        self.stop(&Stop::PROBE).await
+    }
+
+    /// Both probe paths need a pipe that stays open until the answer.
+    /// Other commands start with null stdin.
     fn spawn_with_stdin(command: &mut Command, caps: OutputCaps, stdin: Stdio) -> io::Result<Self> {
         command
             .stdin(stdin)

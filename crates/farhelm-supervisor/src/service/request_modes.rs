@@ -218,6 +218,7 @@ declare_execution_classes! {
             prompt: None,
             req_id: c.req_id,
             named_start: None,
+            goal_consent: None,
             cwd: c.cwd.into(),
             launch: Some(c.launch.clone()),
             inherit_agent: false,
@@ -291,10 +292,15 @@ declare_execution_classes! {
             setup_persistent_hooks: Default::default(),
             req_id: c.req_id,
             named_start: None,
+            goal_consent: None,
             session_id: c.session_id.into(),
             stop_if_running: true,
             with: None,
             expected_launch: None,
+        };
+        InspectResumeGoal => OwnedMutation => |c| ControlMsg::InspectResumeGoal {
+            req_id: c.req_id, session_id: Some(c.session_id.into()), cwd: None, named_start: None, with: None,
+            use_authorized_launch: false,
         };
         PromptTargetInfo => AdmittedConnectionTask => |c| ControlMsg::PromptTargetInfo {
             req_id: c.req_id, session_id: c.session_id.into(),
@@ -372,6 +378,7 @@ declare_execution_classes! {
         ControlMsg::SessionDeleted { .. },
         ControlMsg::SessionDeletedOrSealed { .. },
         ControlMsg::SessionRestarted { .. },
+        ControlMsg::ResumeGoalInspected { .. },
         ControlMsg::PromptTarget { .. },
         ControlMsg::SessionPrompted { .. },
         ControlMsg::SessionRenamed { .. },

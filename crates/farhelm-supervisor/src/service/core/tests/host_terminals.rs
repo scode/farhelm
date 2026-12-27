@@ -1626,6 +1626,7 @@ async fn bulk_restart_refuses_a_live_idle_agent() {
             stop_if_running: false,
             with: None,
             named_start: None,
+            goal_consent: None,
             extra_instructions: None,
             expected_launch: None,
             setup_persistent_hooks: Default::default(),

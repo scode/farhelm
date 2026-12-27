@@ -92,7 +92,8 @@ sessions-lifecycle, and the main pane in session-view.
 - R-CH7N8: Restart/Replace gives each resumable session its ordinary Restart and otherwise uses ordinary Replace where
   available (R-2RVX3). Its hover help says "Restart when possible, Replace when not" and explains that Restart can stop
   background jobs even when the agent is idle or has exited. Separate terminal tabs survive Restart. Identify each
-  replacement in the batch question (R-4B1FS). Each press uses the current Resume offer, even after a refusal.
+  replacement in the batch question (R-4B1FS). Each press uses the current Resume offer, even after a refusal. Skip a
+  Codex (Farhelm) resume with an active or unknown goal and point to Restart on that session alone.
 - R-4B1FS: Before any work, Restart/Replace asks once if it would replace any session. Skip session confirmations waives
   the question unless a replacement would close an open terminal tab, its status is permanently lost or an unsent draft
   would be lost. Keep the exclusions in R-HEN3Y. Each request carries the same consent as an unasked click (Restart) or
@@ -625,6 +626,9 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::restart_replac
 
 ### R-CH7N8: Restart when possible, Replace when not
 
+When a goal could start work without a message, leave that session alone. Explain on its row that the user should choose
+Restart on that session alone. Never substitute Replace for a skipped Restart.
+
 A session that can resume is never started over. A later press uses the current Resume offer, including after a refused
 Restart. Identify each session that starts fresh in the question (R-4B1FS). The marked bar and menu give Restart's
 warning about background jobs (R-ZHVGQ) and distinguish the two actions. Both can stop background jobs (R-A4QZ1,
@@ -641,6 +645,10 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::cursor_bulk_re
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_batch_can_resume_a_legacy_session_but_never_copies_one
 
 ### R-4B1FS: When Restart/Replace asks
+
+No batch question authorizes resuming an active or unknown goal. Check each Codex (Farhelm) resume before dispatch and
+skip it unless the goal is known to be inactive (R-D5TWK). The supervisor must refuse a bulk resume that no longer meets
+that condition. Skip session confirmations changes neither check.
 
 A batch of restarts alone runs on click. Before starting any work in a batch that includes replacements, ask once,
 naming the replacements and explaining that each starts fresh and loses the prior session and output. Skip session

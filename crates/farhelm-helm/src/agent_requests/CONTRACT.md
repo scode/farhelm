@@ -2,7 +2,7 @@
 summary = "The helm's top of the agent relay: every verb an agent may ask, confinement of session-owned origins, idempotency keys and their digests, created-reference validation, clone and Restart verbs routed through the same session functions as REST, listing caps, agent create/spawn resolution through templates, environment verbs, host add/edit/remove verbs, notify."
 depends = ["crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/status","crates/farhelm/src/agent"]
-implements = ["agent-cli-core","agent-cli-launch","agent-cli-environments","agent-cli-approvals","destructive-consent","sessions-delete","sessions-restart","environments-sandbox-sessions","hosts-connection","templates","templates-quick-launch","open-url-and-tunnels","session-creation","session-identity","launcher-flow","launch-agent-options","notifications-alerts","session-status-row","harness-codex","harness-cursor","harness-grok","environments-containers"]
+implements = ["agent-cli-core","agent-cli-launch","agent-cli-environments","agent-cli-approvals","destructive-consent","sessions-delete","sessions-restart","environments-sandbox-sessions","hosts-connection","templates","templates-quick-launch","open-url-and-tunnels","session-creation","session-identity","launcher-flow","launch-agent-options","notifications-alerts","session-status-row","direct-agents","harness-codex","harness-cursor","harness-grok","environments-containers"]
 implements_rules = ["R-EY4Z6","R-7S8S4","R-MNKMN","R-XR5J9","R-ZKT83","R-06X43","R-W070H"]
 
 [[owns]]
@@ -114,7 +114,9 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
 - R-73PH3: For a managed-checkout agent create, approval and create carry the resolved title and accepted path; no such
   create is retried automatically, and the keyed request identity stays the original intent.
 - R-Q6W9B: A create with a prompt or named conversation uses a card kind that a window unable to show either supplied
-  choice cannot decode. This includes wrapper cards (R-H87KX), which still require a direct Allow.
+  choice cannot decode. For Codex (Farhelm), authorize the command before inspecting the goal. Wrapper cards still
+  require a direct Allow (R-H87KX). An active or unknown goal needs its own card kind and a separate direct Allow. Send
+  the same inspection with the operation, even for an inactive goal.
 
 **Keyed retries**
 
@@ -471,7 +473,15 @@ An older window could ignore a new field on a card it already understands. Even 
 (R-1K3Z6) could then let the user approve sending it without seeing the target conversation (R-PQBQ7). The same risk
 applies to spawn, which goes through the helm as a create (R-BE7NZ).
 
-enforced_by:
+Wrapper cards still require a direct Allow (R-H87KX). For Codex (Farhelm), authorize the command for Restart or a create
+or spawn with a named conversation before inspecting the goal (R-C5P91). Recheck the asking and destination connections
+across both waits. An active or unknown goal gets `LaunchWithGoal` or `RestartWithGoal` so a window unable to warn that
+work and spending may start before the first prompt cannot approve it. Keep the conversation ID and goal state on the
+card, along with any initial prompt and wrapper warning. The helm keeps the inspection across the wait and sends it with
+the operation. The asking agent supplies no part of the goal decision.
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::named_spawn_approval_keeps_the_inspected_goal,
+test:crates/farhelm-proto/src/approvals.rs::goal_cards_require_a_window_that_can_warn,
 test:crates/farhelm-helm/src/agent_requests.rs::initial_prompt_create_cards_show_and_dispatch_the_same_message,
 test:crates/farhelm-helm/src/agent_requests.rs::named_launch_cards_show_and_dispatch_the_same_conversation,
 test:crates/farhelm-proto/src/approvals.rs::initial_prompt_cards_fail_an_older_action_decoder

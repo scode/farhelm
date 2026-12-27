@@ -2,6 +2,10 @@
 
 ## Decisions
 
+- 2026-12-27 (R-81NH1, R-0N5E1) Decision 2 of `direct-agent-codex` bound permission to resume autonomous work to the
+  inspected launch. A YOLO answer can change that launch, and a draft can appear on the source while the question waits.
+  That is why a retry gets a new inspection and an answer still checks the source locally.
+
 - 2026-12-26 (R-EY9J7) The maintainer chose to let users copy the first message after a failed start. Acceptance can
   close the launcher before the agent ever sees the text. Keep it in desktop memory and warn when delivery is uncertain.
   See the triage decision for `undelivered-initial-prompt-lost.md` in #6855.

@@ -1149,16 +1149,17 @@ pub struct CommitFailure {
 /// The optional fields a `CreateSession` may carry beyond the four that
 /// describe the session itself.
 ///
-/// Grouped rather than added as separate parameters because they share a
-/// property that is easy to lose sight of: the create's request fields bear on
-/// its idempotency fingerprint (PLAN_M3.md item 6). The key and the
-/// checkout join the resolved fields that a retry must repeat,
+/// Keep the create's identity separate from the checks on this attempt
+/// (PLAN_M3.md item 6). The key and the checkout join the resolved fields that a retry must repeat,
 /// so changing any of them is a different request, refused as a key reuse
 /// rather than merged. `request_fingerprint`, when present, replaces those
 /// resolved fields as what a retry is compared by. `Default` is the pre-M3
 /// create in every respect.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CreateExtras {
+    /// One attempt's goal check. A retry needs its own check, even if the
+    /// same intent key ultimately returns an already-created session.
+    pub goal_consent: Option<farhelm_proto::ResumeGoalConsent>,
     /// A condition on admitting this create on behalf of a marked row.
     /// The new session never inherits its source's bulk action.
     pub bulk_replace: Option<farhelm_proto::BulkReplace>,
@@ -3391,6 +3392,7 @@ impl SupervisorClient {
             .request(
                 req_id,
                 ControlMsg::CreateSession {
+                    goal_consent: extras.goal_consent,
                     bulk_replace: extras.bulk_replace,
                     setup_persistent_hooks: extras.setup_persistent_hooks,
                     extra_instructions: extras.extra_instructions,
@@ -3884,13 +3886,8 @@ impl SupervisorClient {
     /// refresh the session and show that reason — never to retry the same
     /// request (see `ControlMsg::RestartSession`'s staleness contract).
     ///
-    /// `stop_if_running` carries the user's explicit consent to stop a
-    /// working agent first. Without it, a restart against an agent the
-    /// supervisor finds working is refused with the same `Conflict` shape,
-    /// which is what keeps a stale client-side "it looked idle" from
-    /// silently killing an agent in the middle of its work; an idle,
-    /// merely waiting, or unknown agent is stopped without it. Waiting
-    /// with confirmed background work counts as working.
+    /// Pass the caller's `stop_if_running` decision unchanged. The supervisor
+    /// applies R-ZHVGQ to the current row.
     pub async fn restart_session(
         &self,
         id: &str,
@@ -3917,6 +3914,39 @@ impl SupervisorClient {
             .await
     }
 
+    /// Read the goal without opening the conversation. A named create
+    /// supplies a directory and launch. Restart uses the session's own
+    /// directory and, unless edited, its stored launch and capture. When
+    /// `use_authorized_launch` is set, `with` must be the exact command
+    /// already authorized for this request, including on plain Restart.
+    pub(crate) async fn inspect_resume_goal(
+        &self,
+        session_id: Option<String>,
+        cwd: Option<String>,
+        named_start: Option<farhelm_proto::NamedConversationStart>,
+        with: Option<farhelm_proto::SessionLaunch>,
+        use_authorized_launch: bool,
+    ) -> anyhow::Result<farhelm_proto::ResumeGoalConsent> {
+        let req_id = self.req_id();
+        match self
+            .request(
+                req_id,
+                ControlMsg::InspectResumeGoal {
+                    req_id,
+                    session_id,
+                    cwd,
+                    named_start,
+                    with,
+                    use_authorized_launch,
+                },
+            )
+            .await?
+        {
+            ControlMsg::ResumeGoalInspected { inspection, .. } => Ok(inspection),
+            other => Err(wrong_reply("InspectResumeGoal", &other)),
+        }
+    }
+
     /// Restart with a resolved one-time selector without changing stored choices.
     pub async fn restart_session_named(
         &self,
@@ -3933,14 +3963,15 @@ impl SupervisorClient {
             with,
             expected_launch,
             named_start,
+            None,
             Default::default(),
             None,
         )
         .await
     }
 
-    /// Send the helm's current hook setup choice and extra instructions alongside the resolved launch. The ordinary
-    /// client helpers default both off.
+    /// Send the helm's hook setup choice, extra instructions and goal check alongside the resolved launch.
+    /// The ordinary client helpers supply none of these and cannot resume a thread that requires inspection.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn restart_session_with_hook_setup(
         &self,
@@ -3950,6 +3981,7 @@ impl SupervisorClient {
         with: Option<farhelm_proto::SessionLaunch>,
         expected_launch: Option<farhelm_proto::SessionLaunch>,
         named_start: Option<farhelm_proto::NamedConversationStart>,
+        goal_consent: Option<farhelm_proto::ResumeGoalConsent>,
         setup_persistent_hooks: farhelm_proto::PersistentHookOptIns,
         extra_instructions: Option<String>,
     ) -> anyhow::Result<SessionInfo> {
@@ -3958,6 +3990,7 @@ impl SupervisorClient {
             .request(
                 req_id,
                 ControlMsg::RestartSession {
+                    goal_consent,
                     bulk,
                     setup_persistent_hooks,
                     extra_instructions,
@@ -8099,6 +8132,7 @@ mod tests {
             .request(
                 7,
                 ControlMsg::RestartSession {
+                    goal_consent: None,
                     extra_instructions: None,
                     setup_persistent_hooks: Default::default(),
                     named_start: None,

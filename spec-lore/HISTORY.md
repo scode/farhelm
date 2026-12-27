@@ -21,6 +21,18 @@ where a later entry describes one of those decisions at more length, it repeats 
   for connector consent through the same form as an ordinary question, so the user has to choose and then submit after
   seeing the whole request. See decision 7 in plan `direct-agent-codex`.
 
+- 2026-12-27 (R-93YG7, R-D5TWK, R-9BG71, R-MSEN9, R-HXPNJ, R-ZHVGQ, R-2AHS7, R-W0R12, R-2DFP2, R-YNKQ8, R-4PAGG,
+  R-4B1FS, R-CH7N8, R-PQBQ7, R-KWAT6, R-M77NW, R-050NV) The one-click Restart decision for interrupted sessions assumed
+  there was no work to stop. Codex can start work and spend money on a saved goal before the user sends a message. The
+  maintainer chose a separate question for an active or unknown goal, even on the interrupted card, with confirmations
+  skipped or with standing command permissions. A batch leaves the session alone. See decision 2 in plan
+  `direct-agent-codex`.
+
+- 2026-12-27 (R-FWH6F, R-BPTZ2, R-QHC43, R-S249S) Codex can open a thread before saving it. The maintainer chose to
+  withhold Restart until the new root is confirmed so a reboot cannot reopen the old one. A background command such as a
+  development server can outlive the conversation. The maintainer chose to warn about it on `/clear` and leave it
+  running. See decisions 6 and 11 in plan `direct-agent-codex`.
+
 - 2026-12-27 (R-ATSYP, R-QHC43, R-H7VBZ) The maintainer chose Enter to steer Codex (Farhelm) without restarting the turn
   or its clock. Queue waits for a new turn. That distinction matters if the old turn ends before the message reaches
   Codex. A steer can come back even after a write. A pending model or effort change waits for a new turn too, since

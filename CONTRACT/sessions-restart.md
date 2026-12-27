@@ -20,7 +20,8 @@ part.
   `--settings` and R-Q6EV7's older launches with a bare `--` in Custom flags; evidence loss: R-XH7Z4).
 - R-3XDE5: Restart is offered only when Farhelm knows the agent type, has captured the conversation and can resume it;
   otherwise Restart is unavailable, never a fresh start or another command (only R-KFY26 runs a fresh command, see also
-  R-X7AK4 and R-Q6EV7's older launches). A new Codex (Farhelm) root needs confirmation (R-S249S).
+  R-X7AK4 and R-Q6EV7's older launches). Codex (Farhelm) needs a confirmed root (R-S249S) and checks it again on Restart
+  (R-93YG7).
 - R-KFY26: When the session's Claude conversation has no recorded finished turn and its reported transcript file is
   missing after stop, Restart runs the start command, clears the capture (R-XV9Y4) and notifies, naming the dropped
   conversation — the only case Restart runs a fresh command (see R-X7AK4; named/plain-ID/pre-stop exceptions in detail).
@@ -34,12 +35,12 @@ part.
 
 **Asking before Restart**
 
-- R-ZHVGQ: Restart asks before stopping work, including confirmed background work while Waiting. It stops and relaunches
-  an idle, merely waiting or unknown live agent unasked (exceptions in detail). Help for Restart, Restart with and bulk
-  Restart explains that Restart can stop background jobs even when the agent is idle or has exited, and leaves separate
-  terminal tabs running.
-- R-2AHS7: The supervisor rechecks the agent and its background work before stopping. Work that started after an
-  unconfirmed click and still in progress makes Restart refuse.
+- R-ZHVGQ: Restart asks before stopping work, including confirmed background work while Waiting. It needs no stop
+  confirmation for an idle, merely waiting or unknown live agent. Resuming an active or unknown Codex (Farhelm) goal
+  always needs separate consent (R-D5TWK). Help for Restart, Restart with and bulk Restart explains that Restart can
+  stop background jobs even when the agent is idle or has exited, and leaves separate terminal tabs running.
+- R-2AHS7: The supervisor rechecks the agent and its background work before stopping. If work started after an
+  unconfirmed click and is still in progress, the supervisor refuses Restart. Check the goal separately (R-D5TWK).
 - R-9H18Q: Replace keeps its confirmation unless session confirmations are skipped, the session shows no open terminal
   tab, its status is not lost for good and no unsent draft would be stranded (R-CR7XB). The marked bar's Restart/Replace
   asks once before any replacement unless confirmations are skipped. A replacement that would close open terminal tabs,
@@ -83,10 +84,10 @@ part.
 - R-BPTZ2: After a session or its conversation is replaced, Restart may resume the previous conversation within a brief
   window, and Farhelm may then keep following it (accepted). A change recorded while Restart runs can also make it
   refuse after the agent was stopped, sometimes with no Restart on offer afterwards (accepted, detail). For a directly
-  integrated agent, Restart can keep the matching conversation and transcript it selected if a clear completes after
-  that decision. It still refuses a mismatch already visible at the decision, even across a later start that hasn't
-  opened a conversation (detail). Prompts the clear still holds when the old run closes are kept as undelivered.
-  Stopping a working agent still needs consent (R-2AHS7).
+  integrated agent other than Codex (Farhelm), Restart can keep the matching conversation and transcript it selected if
+  a clear completes after that decision. It still refuses a mismatch already visible at the decision, even across a
+  later start that hasn't opened a conversation (detail). Prompts the clear still holds when the old run closes are kept
+  as undelivered. Stopping a working agent still needs consent (R-2AHS7).
 - R-Q6EV7: A new conversation Farhelm never learns of, leaving it undiscoverable long term, is a defect, except where an
   accepted gap names it (R-WB6GW, R-T7RS3, R-6HGQG's reports that can't be tied to their launch, R-6BT3F's OMP agents,
   R-AZTQ6's clock set back, R-ESR6G's visible or hidden Claude `--settings` and older launches with a bare `--` in
@@ -101,8 +102,8 @@ part.
 - R-3VMY2: For agents with conversation-identity integration, Restart resumes exactly the conversation captured for that
   session, even when sessions share a working directory (exceptions in R-KFY26, R-X7AK4 and R-Q6EV7's older launches).
 - R-4JAN2: Conversation-identity integration is required for Claude Code, Codex, Goose, Pi, Muse, Grok, Antigravity
-  (TUI) and the directly integrated harnesses (Antigravity (Farhelm)), subject to the accepted gaps in this part and the
-  harness parts.
+  (TUI) and the directly integrated harnesses (Antigravity (Farhelm) and Codex (Farhelm)), subject to the accepted gaps
+  in this part and the harness parts.
 - R-H4XZZ: Farhelm identifies an agent's conversation only from the harness's own explicit, accepted report, never by
   scanning vendor state or inference. A directly integrated harness reports the conversation over its protocol. For
   Codex (Farhelm) only the persistent root in the opening reply counts.
@@ -185,6 +186,9 @@ may resume an earlier conversation or none are R-BPTZ2, R-J0AV3, R-GC9N8, R-AZTQ
 R-ESR6G's Claude launches with hooks skipped or overridden by `--settings` and R-Q6EV7's older launches with a bare `--`
 in Custom flags. R-XH7Z4 only lets capture evidence go once the session cannot resume, bounded by R-0ASFV.
 
+Restart of Codex (Farhelm) can fail even after confirmation of the root. It never substitutes another conversation for
+the one the supervisor checked (R-93YG7).
+
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::a_restart_runs_the_filled_resume_command,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::an_interrupted_hook_reported_session_resumes_its_conversation
 
@@ -199,7 +203,8 @@ R-AZTQ6, R-6HGQG, R-WB6GW, R-T7RS3 and R-6BT3F name, R-ESR6G's Claude launches w
 Build 2.x may itself open a new conversation after a visible failure (R-X7AK4).
 
 For Codex (Farhelm), knowing the root thread ID alone does not establish that Codex can reopen it (R-S249S). A later
-failure to resume is visible. Never fall back to a fresh thread or a thread from before `/clear`.
+failure to resume is visible. Never fall back to a fresh thread or a thread from before `/clear`. Recheck the capture,
+the saved record and other live owners on the host (R-93YG7).
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::only_a_resume_offer_relaunches,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::the_restart_offer_reflects_exactly_what_could_honestly_be_run
@@ -255,7 +260,11 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::restart_with_refuses_a_lau
 
 enforced_by: review
 
-### R-ZHVGQ: Restart asks only about a working agent
+### R-ZHVGQ: When Restart asks
+
+The question about stopping work covers only the old run. A saved Codex (Farhelm) goal can start work on the new run
+before the first message. Check and ask separately under R-D5TWK, including on the interrupted card and in Restart with.
+Skip session confirmations never waives this question.
 
 A working agent's Restart confirms, stops the agent, then relaunches. Running counts as working. So does a directly
 integrated agent that reads Waiting while a subagent is running or a command continues past the end of a turn. A
@@ -284,6 +293,9 @@ review
 The supervisor applies R-ZHVGQ to its own reading. A session can start work without changing status, for example if a
 subagent starts while the parent still waits for an answer. Without consent the supervisor refuses that restart. The
 next attempt asks if work continues, unless session confirmations are skipped.
+
+Consent to resume a goal never grants permission to stop work. A changed goal can also prevent the relaunch after the
+old agent stops (R-D5TWK).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::unconfirmed_restart_is_refused_only_while_the_agent_is_working,
@@ -328,6 +340,11 @@ conversation. With no history to separate, the warnings stand alone. This covers
 after a successful load. Once `/clear` opens another conversation, the run's warnings stay with its transcript. A run
 with undelivered messages still carries its warnings below the separator. A run whose host is gone hands on only what it
 says about its prompts (R-KTME5).
+
+Codex (Farhelm) resumes without a replay. Keep this session's previous transcript above the separator even when Restart
+with names another captured root. The new run resumes only the named conversation. Recovering from missing output during
+a run is separate. Farhelm can repair gaps from a bounded read of that root's recent turns and items. Match them by ID,
+keep live decisions and never resend a message or answer on the strength of history.
 
 The new run's own warnings from before the replay, such as those naming messages the previous agent didn't get or may
 not have got, those carried from a run that never got the agent ready, or input lost while Farhelm recovered the run,
@@ -451,6 +468,10 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_repor
 test:crates/farhelm/tests/e2e/hook_identity.rs::a_report_made_while_no_supervisor_runs_is_applied_when_one_starts
 
 ### R-BPTZ2: A brief window after a replaced conversation
+
+The window below does not permit Codex (Farhelm) to resume a root retired by a committed clear. The switch itself
+withdraws the old capture before the new conversation appears (R-FWH6F). Restart can still race a clear. If the capture
+changes, refuse the stale Restart even if the old agent has already stopped.
 
 Replaced means by clicking, `/clear` in the agent, or similar. Farhelm then continues with the conversation Restart
 resumed instead of the one the agent had switched to.
@@ -614,13 +635,16 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_create_runs_once_and
 
 ### R-K9YVJ: A named Restart with keeps the old capture until reported
 
-The harnesses with an ordinary report path for a named start are Claude, Codex, Grok, Pi, Muse, OMP and Antigravity
-(TUI). Goose's named starts are in the harness-goose part. A directly integrated agent (Antigravity (Farhelm)) keeps the
-old capture the same way: its named Restart with hands the named conversation to the new run's protocol, which resumes
-or loads it (R-RG0ME), and the new run reports it there as soon as it opens it (R-H4XZZ).
+The harnesses with an ordinary report path for a named start are Claude, terminal Codex, Grok, Pi, Muse, OMP and
+Antigravity (TUI). Goose's named starts are in the harness-goose part. A directly integrated agent (Antigravity
+(Farhelm)) keeps the old capture the same way: its named Restart with hands the named conversation to the new run's
+protocol, which resumes or loads it (R-RG0ME), and the new run reports it there as soon as it opens it (R-H4XZZ).
 
-Accepted gap: Codex, Muse and Antigravity (TUI) report at the first prompt, so a plain Restart before then still enters
-the old conversation.
+Codex (Farhelm) requires a current capture even for the named target (R-93YG7). The new run must report that same root
+before Farhelm can follow it. A selector alone never replaces the saved capture.
+
+Accepted gap: terminal Codex, Muse and Antigravity (TUI) report at the first prompt, so a plain Restart before then
+still enters the old conversation.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_restart_with_uses_the_requested_target_and_only_reports_capture_it,

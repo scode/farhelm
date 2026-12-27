@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(doc)]
 use crate::AcceptedGithubPreview;
+use crate::ResumeGoalInspection;
 use crate::SessionLaunch;
 use crate::SessionStopRequest;
 use crate::launcher::TemplateNameKind;
@@ -51,6 +52,10 @@ use crate::{
 /// the helm refuses a body with both or neither rather than guessing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CreateSessionBody {
+    /// A named start may resume autonomous work before the first prompt.
+    /// The helm checks this answer separately from the YOLO answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal_consent: Option<Box<ResumeGoalInspection>>,
     /// The registry id of the host to create on. Absent means the helm's own
     /// host, which is also R-8X97J's fallback when no session is open.
     pub host: Option<i64>,
@@ -134,6 +139,10 @@ pub struct EnvironmentCreateBody {
 /// assertion); a plain Restart sets neither.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RestartSessionBody {
+    /// Consent to resume autonomous work, independent of consent to stop
+    /// the current agent. A marked restart cannot grant it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal_consent: Option<Box<ResumeGoalInspection>>,
     /// Identifies a Restart from the marked bar even when the queued row
     /// has since left the list (R-M429Y, R-3V5KZ).
     #[serde(skip_serializing_if = "std::ops::Not::not")]

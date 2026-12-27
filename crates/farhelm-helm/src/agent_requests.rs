@@ -90,13 +90,15 @@
 //! remove) is carried out only once the user has
 //! approved it on a card in the GUI, or the requesting host's "run farhelm
 //! commands from this host without asking" setting is on (R-M77NW).
-//! The setting never covers a host add, edit or remove,
-//! nor an agent-supplied wrapper: those always wait for the user's own Allow
-//! (`ApprovalAction::requires_direct_allow`). [`approved`] is that gate: it asks
+//! Host changes, wrappers that need approval and resuming a conversation
+//! whose goal is active or unknown always wait for the user's own Allow
+//! (`ApprovalAction::requires_direct_allow`). [`approved_until`] is that gate. It asks
 //! (`approvals::ask`) after the verb has resolved exactly what it would do,
 //! so the card shows that, and before any of it happens; it then rechecks
 //! that the request's connection is still the one serving its host, so an
-//! approval cannot carry over to whatever replaced it during the wait. New
+//! approval cannot carry over to whatever replaced it during the wait.
+//! A goal check can run the command, so it needs command approval first.
+//! The goal question, when needed, shares that request's deadline. New
 //! sessions also pass the agent YOLO rule ([`approve_launch`],
 //! `yolo_guard::check_agent_wrapper`) before the card and again after it. A
 //! lifecycle verb routes its target before asking, so a session no host
@@ -745,92 +747,7 @@ impl AgentRequestHandler for HelmAgentRequests {
                     Ok(target) => target,
                     Err(error) => return outcome_of(Err(error), mutating),
                 };
-                let (target_claim, _) =
-                    match crate::sessions::route_active_session(&state, &target).await {
-                        Ok(route) => route,
-                        Err(unroutable) => return outcome_of(Err(unroutable), mutating),
-                    };
-                // A plain restart resumes the session's own stored launch, so
-                // the YOLO rule does not apply (R-8TVE4); the card shows that
-                // launch, resume command included, as the cache knows it.
-                // Without the launch there is nothing to show on the card and
-                // nothing to hold the restart to, so the user would approve a
-                // restart of whatever the session holds by then: refused, to
-                // be retried once the helm has the session's details again.
-                let Some(shown) = cached_launch(&state, &target).await else {
-                    return outcome_of(
-                        Err(anyhow::Error::new(crate::SupervisorError::helm(
-                            ErrorKind::Unavailable,
-                            "Farhelm cannot read this session's launch right now, so \
-                                      it cannot show you what a restart would run; nothing was \
-                                      done, retry shortly"
-                                .to_string(),
-                        ))),
-                        mutating,
-                    );
-                };
-                if let Err(error) = crate::sessions::require_restartable_launch(
-                    &shown,
-                    "start a new session with another agent or command",
-                ) {
-                    return outcome_of(Err(error), mutating);
-                }
-                if let Err(error) =
-                    crate::sessions::check_launch_endpoint(&state, target.host, &shown).await
-                {
-                    return outcome_of(Err(error), mutating);
-                }
-                let action = ApprovalAction::Restart {
-                    target: crate::approvals::describe_session(
-                        &state,
-                        &target,
-                        &target_claim.entry_uuid,
-                    )
-                    .await,
-                    stop_if_running,
-                    launch: Some(shown.clone()),
-                };
-                // The card showed `shown`; a Restart with in the GUI during the
-                // wait would make the approved restart resume a different
-                // launch. A change the cache already saw is refused here with
-                // the clearer message; the supervisor then holds the restart
-                // to `shown` under its lifecycle claim, which catches one
-                // landing after this check (`expected_launch`).
-                let approval = match approved(
-                    &state,
-                    origin,
-                    session_id,
-                    target.host == origin.host,
-                    action,
-                )
-                .await
-                {
-                    Ok(()) if cached_launch(&state, &target).await.as_ref() != Some(&shown) => {
-                        Err(anyhow::Error::new(crate::SupervisorError::helm(
-                            ErrorKind::Conflict,
-                            "the session's launch changed while this restart waited \
-                                      for approval, so it was not restarted; retry to see the \
-                                      new launch on the card"
-                                .to_string(),
-                        )))
-                    }
-                    other => other,
-                };
-                match approval {
-                    Ok(()) => crate::sessions::do_restart_session(
-                        &state,
-                        &target,
-                        stop_if_running,
-                        None,
-                        false,
-                        Some(shown),
-                    )
-                    .await
-                    .map(|(claim, info)| {
-                        agent_restarted_reply(&state, &claim, info, origin.host, session_id)
-                    }),
-                    Err(refused) => Err(refused),
-                }
+                agent_restart(&state, origin, session_id, &target, stop_if_running).await
             }
             ParsedAgentVerb::Agents => {
                 crate::custom_agents::agent_listing(&state.store)
@@ -2295,7 +2212,28 @@ async fn create_for_agent(
             }
         });
     }
-    let mut composition_incarnation = None;
+    // A named goal check executes the launch too. Pin its connection before
+    // resolving trust, so the check cannot run on a replacement installation
+    // that the eventual create would refuse.
+    let mut composition_incarnation = if edits.conversation.is_some()
+        && resolved
+            .resolution
+            .launch
+            .agent_kind()
+            .requires_goal_inspection()
+    {
+        let (claim, _) = crate::sessions::host_client(state, resolved.host)?;
+        if let Some(error) = template_host_moved(
+            resolved.template_identity.as_deref(),
+            &claim,
+            &resolved.host_name,
+        ) {
+            return Err(error);
+        }
+        Some(claim.incarnation)
+    } else {
+        None
+    };
     // No-trust launches skip this original-wrapper check and target read.
     // Their first wrapper check remains in approve_launch, as before.
     let launch = match try_without_workspace_trust(resolved.resolution.launch) {
@@ -2323,6 +2261,7 @@ async fn create_for_agent(
             let launch = normalize_launch_workspace_trust(state, launch, destination).await?;
             if launch.pins_approval_cwd() {
                 let (claim, client) = crate::sessions::host_client(state, resolved.host)?;
+                crate::precondition::incarnation_holds(&claim, composition_incarnation)?;
                 composition_incarnation = Some(claim.incarnation);
                 launch
                     .pin_trusted_approval_cwd(&client, &mut resolved.resolution.cwd)
@@ -2384,7 +2323,10 @@ async fn create_for_agent(
             agent_wrapper_supplied,
             source: None,
         },
-        named_start.as_ref(),
+        named_start.as_ref().map(|start| NamedApproval {
+            start,
+            composition_incarnation,
+        }),
     )
     .await?;
     #[cfg(test)]
@@ -2395,6 +2337,7 @@ async fn create_for_agent(
         asking_session,
         resolved,
         AgentCreateDispatch {
+            goal_consent: approval.goal_consent,
             named_start,
             intent_key,
             spawned,
@@ -2851,6 +2794,7 @@ fn inherited_spawn_resolution(
 /// The resolved launch and its context for the approval card and YOLO rule.
 /// A named start travels separately so the guard checks the reusable command
 /// while the card shows exactly what this invocation runs.
+#[derive(Clone)]
 struct LaunchApproval {
     /// The exact message this card approves, separate from reusable commands.
     prompt: Option<String>,
@@ -2869,10 +2813,22 @@ struct LaunchApproval {
     source: Option<farhelm_proto::approvals::ApprovalSession>,
 }
 
-/// Retain the host connection observed at approval and any explicit wrapper consent through dispatch.
+/// Dispatch must honor the same host, goal state and wrapper decision the
+/// user approved, even if the target changed while the card waited.
 struct ApprovedLaunch {
+    /// A named start carries the inspection associated with this card through
+    /// dispatch. The asking agent never supplies or edits the goal decision.
+    goal_consent: Option<farhelm_proto::ResumeGoalInspection>,
     target_incarnation: Option<u64>,
     wrapper_approved: bool,
+}
+
+/// A named start can run a command during approval. Carry the same
+/// connection precondition that dispatch will apply to the eventual create.
+#[derive(Clone, Copy)]
+struct NamedApproval<'a> {
+    start: &'a farhelm_proto::NamedConversationStart,
+    composition_incarnation: Option<u64>,
 }
 
 /// The gate in front of every new session an agent asks for: the agent YOLO
@@ -2885,7 +2841,7 @@ struct ApprovedLaunch {
 /// the target host's own setting rules out (`yolo_guard::check_agent_wrapper`), and
 /// again after the approval, because the setting can change during the wait
 /// (R-KMZV5: the rule is applied again when the user approves). The origin
-/// recheck is [`approved`]'s. The wrapper bit is true only after the special
+/// recheck is [`approved_until`]'s. The wrapper bit is true only after the special
 /// wrapper card's Allow; the final dispatch needs it because a host's command
 /// shortcut can approve an ordinary card without ever showing one.
 async fn approve_launch(
@@ -2893,7 +2849,7 @@ async fn approve_launch(
     origin: AgentOrigin,
     asking_session: &str,
     approval: LaunchApproval,
-    named_start: Option<&farhelm_proto::NamedConversationStart>,
+    named_start: Option<NamedApproval<'_>>,
 ) -> anyhow::Result<ApprovedLaunch> {
     crate::sessions::check_launch_endpoint(state, approval.host, &approval.launch).await?;
     let wrapper_card = matches!(
@@ -2914,50 +2870,154 @@ async fn approve_launch(
     // row now. A row can be retargeted or adopt a new install while the user
     // takes their time, and the approval was for the machine on the card.
     let target_before = state.manager.status(host).map(|status| status.incarnation);
-    let LaunchApproval {
-        prompt,
-        verb,
-        host_name,
-        cwd,
-        repo,
-        title,
-        launch: mut approved_launch,
-        source,
-        ..
-    } = approval;
-    let action = if let Some(named) = named_start {
-        // Only the card gets the one-time argv in its launch. The supervisor
-        // gets the reusable launch and the named start separately. A direct
-        // agent gets the selector over its protocol, so argv alone can hide it.
-        if let farhelm_proto::SessionLaunch::Agent { start, .. } = &mut approved_launch {
-            start.clone_from(&named.argv);
+    // Looking up a goal can execute a wrapper. Authorize the exact launch
+    // first, then ask separately about work that can start without a prompt.
+    let deadline = state.approvals.deadline();
+    let authorize = async |action| {
+        approved_until(
+            state,
+            origin,
+            asking_session,
+            own_host_session_action,
+            action,
+            deadline,
+        )
+        .await?;
+        if state.manager.status(host).map(|status| status.incarnation) != target_before {
+            return Err(anyhow::Error::new(crate::SupervisorError::helm(
+                ErrorKind::Unavailable,
+                "the target host's connection changed while this request waited for \
+                 approval, so the session was not started. Retry"
+                    .into(),
+            )));
         }
-        ApprovalAction::LaunchWithConversation {
-            conversation: named.conversation.clone(),
-            agent_wrapper: wrapper_card,
-            prompt,
-            verb,
-            host_name,
-            cwd,
-            repo,
-            title,
-            launch: approved_launch,
-            source,
+        crate::sessions::check_launch_endpoint(state, host, &launch).await?;
+        crate::yolo_guard::check_agent_approved(
+            state,
+            host,
+            &launch,
+            agent_wrapper_supplied,
+            wrapper_card,
+        )
+        .await
+    };
+    let goal_consent = if let Some(NamedApproval {
+        start: named,
+        composition_incarnation,
+    }) = named_start
+        && launch.agent_kind().requires_goal_inspection()
+    {
+        let (claim, client) = crate::sessions::host_client(state, host)?;
+        crate::precondition::incarnation_holds(&claim, composition_incarnation)?;
+        crate::precondition::incarnation_holds(&claim, target_before)?;
+        authorize(
+            approval
+                .clone()
+                .into_action(Some(named), wrapper_card, None),
+        )
+        .await?;
+        let result = crate::sessions::inspect_authorized_resume_goal_on_host(
+            &claim,
+            &client,
+            None,
+            Some(approval.cwd.clone()),
+            Some(named.clone()),
+            Some(launch.clone()),
+        )
+        .await?;
+        crate::approvals::check_asking_session(
+            state,
+            origin,
+            asking_session,
+            "the session was not started",
+        )?;
+        let inspected = &result.inspection;
+        if inspected.launch != launch
+            || inspected.expected_launch.is_some()
+            || inspected.thread_id != named.conversation
+        {
+            return Err(crate::SupervisorError::helm(
+                ErrorKind::Conflict,
+                "The inspected launch or conversation differed from the request. \
+                 Retry to check the goal again."
+                    .into(),
+            )
+            .into());
         }
-    } else if wrapper_card {
-        ApprovalAction::LaunchWithAgentWrapper {
-            prompt,
-            verb,
-            host_name,
-            cwd,
-            repo,
-            title,
-            launch: approved_launch,
-            source,
+        if inspected.goal.requires_consent() {
+            authorize(approval.into_action(Some(named), wrapper_card, Some(inspected.goal)))
+                .await?;
         }
+        Some(result)
     } else {
-        match prompt {
-            Some(prompt) => ApprovalAction::LaunchWithPrompt {
+        authorize(approval.into_action(named_start.map(|named| named.start), wrapper_card, None))
+            .await?;
+        None
+    };
+    Ok(ApprovedLaunch {
+        goal_consent,
+        target_incarnation: target_before,
+        wrapper_approved: wrapper_card,
+    })
+}
+
+impl LaunchApproval {
+    /// Both cards describe the same resolution. A goal question adds the
+    /// inspected state without losing the prompt, selector or prefix warning.
+    fn into_action(
+        self,
+        named_start: Option<&farhelm_proto::NamedConversationStart>,
+        wrapper_card: bool,
+        goal: Option<farhelm_proto::ResumeGoal>,
+    ) -> ApprovalAction {
+        let LaunchApproval {
+            prompt,
+            verb,
+            host_name,
+            cwd,
+            repo,
+            title,
+            launch: mut approved_launch,
+            source,
+            ..
+        } = self;
+        if let Some(named) = named_start {
+            // Only the card gets the one-time argv in its launch. The supervisor
+            // gets the reusable launch and the named start separately. A direct
+            // agent gets the selector over its protocol, so argv alone can hide it.
+            if let farhelm_proto::SessionLaunch::Agent { start, .. } = &mut approved_launch {
+                start.clone_from(&named.argv);
+            }
+            if let Some(goal) = goal {
+                ApprovalAction::LaunchWithGoal {
+                    goal,
+                    conversation: named.conversation.clone(),
+                    agent_wrapper: wrapper_card,
+                    prompt,
+                    verb,
+                    host_name,
+                    cwd,
+                    repo,
+                    title,
+                    launch: approved_launch,
+                    source,
+                }
+            } else {
+                ApprovalAction::LaunchWithConversation {
+                    conversation: named.conversation.clone(),
+                    agent_wrapper: wrapper_card,
+                    prompt,
+                    verb,
+                    host_name,
+                    cwd,
+                    repo,
+                    title,
+                    launch: approved_launch,
+                    source,
+                }
+            }
+        } else if wrapper_card {
+            ApprovalAction::LaunchWithAgentWrapper {
                 prompt,
                 verb,
                 host_name,
@@ -2966,46 +3026,31 @@ async fn approve_launch(
                 title,
                 launch: approved_launch,
                 source,
-            },
-            None => ApprovalAction::Launch {
-                verb,
-                host_name,
-                cwd,
-                repo,
-                title,
-                launch: approved_launch,
-                source,
-            },
+            }
+        } else {
+            match prompt {
+                Some(prompt) => ApprovalAction::LaunchWithPrompt {
+                    prompt,
+                    verb,
+                    host_name,
+                    cwd,
+                    repo,
+                    title,
+                    launch: approved_launch,
+                    source,
+                },
+                None => ApprovalAction::Launch {
+                    verb,
+                    host_name,
+                    cwd,
+                    repo,
+                    title,
+                    launch: approved_launch,
+                    source,
+                },
+            }
         }
-    };
-    approved(
-        state,
-        origin,
-        asking_session,
-        own_host_session_action,
-        action,
-    )
-    .await?;
-    if state.manager.status(host).map(|status| status.incarnation) != target_before {
-        return Err(anyhow::Error::new(crate::SupervisorError::helm(
-            ErrorKind::Unavailable,
-            "the target host's connection changed while this request waited for \
-                      approval, so nothing was started; retry"
-                .to_string(),
-        )));
     }
-    crate::yolo_guard::check_agent_approved(
-        state,
-        host,
-        &launch,
-        agent_wrapper_supplied,
-        wrapper_card,
-    )
-    .await?;
-    Ok(ApprovedLaunch {
-        target_incarnation: target_before,
-        wrapper_approved: wrapper_card,
-    })
 }
 
 /// Approve a message using the target's current display facts and pinned owner.
@@ -3228,23 +3273,152 @@ async fn approved(
     own_host_session_action: bool,
     action: ApprovalAction,
 ) -> anyhow::Result<()> {
+    approved_until(
+        state,
+        origin,
+        asking_session,
+        own_host_session_action,
+        action,
+        state.approvals.deadline(),
+    )
+    .await
+}
+
+/// Check the same live origin on both answers and share the deadline (R-657YV).
+async fn approved_until(
+    state: &AppState,
+    origin: AgentOrigin,
+    asking_session: &str,
+    own_host_session_action: bool,
+    action: ApprovalAction,
+    deadline: crate::approvals::ApprovalDeadline,
+) -> anyhow::Result<()> {
+    let effect = crate::approvals::refusal_effect(&action);
     crate::approvals::ask(
         state,
         origin,
         asking_session,
         own_host_session_action,
         action,
+        deadline,
     )
     .await?;
     #[cfg(test)]
     state.approvals.hold_at_host_write_gate(origin.host).await;
-    if !origin_is_live(state, origin) {
-        return Err(anyhow::Error::new(crate::SupervisorError::helm(
+    crate::approvals::check_asking_session(state, origin, asking_session, effect)
+}
+
+/// A plain Restart can run only the stored command. It needs no new
+/// YOLO check (R-8TVE4), but the asking host still
+/// needs permission to run it, including for the goal check.
+async fn agent_restart(
+    state: &AppState,
+    origin: AgentOrigin,
+    asking: &str,
+    target: &SessionKey,
+    stop_if_running: bool,
+) -> anyhow::Result<AgentReply> {
+    let (claim, client) = crate::sessions::route_active_session(state, target).await?;
+    let shown = cached_launch(state, target).await.ok_or_else(|| {
+        crate::SupervisorError::helm(
             ErrorKind::Unavailable,
-            crate::approvals::ORIGIN_GONE_REFUSAL.to_string(),
-        )));
-    }
-    Ok(())
+            "Farhelm cannot read this session's launch right now, so it cannot show you \
+         what a restart would run. Nothing was done. Retry shortly."
+                .into(),
+        )
+    })?;
+    crate::sessions::require_restartable_launch(
+        &shown,
+        "start a new session with another agent or command",
+    )?;
+    crate::sessions::check_launch_endpoint(state, target.host, &shown).await?;
+    let description = crate::approvals::describe_session(state, target, &claim.entry_uuid).await;
+    let deadline = state.approvals.deadline();
+    let changed = || {
+        crate::SupervisorError::helm(
+            ErrorKind::Conflict,
+            "the session's launch settings changed, so Farhelm didn't restart it. \
+             Retry to use the new launch settings."
+                .into(),
+        )
+    };
+    let authorize = async |action| {
+        approved_until(
+            state,
+            origin,
+            asking,
+            target.host == origin.host,
+            action,
+            deadline,
+        )
+        .await?;
+        // Restart with can change the launch while either card waits.
+        // This cache check only improves the error (R-6HNVR).
+        if cached_launch(state, target).await.as_ref() != Some(&shown) {
+            return Err(anyhow::Error::new(changed()));
+        }
+        crate::sessions::check_launch_endpoint(state, target.host, &shown).await?;
+        let (current, _) = crate::sessions::host_client(state, target.host)?;
+        crate::precondition::incarnation_holds(&current, Some(claim.incarnation))
+    };
+    authorize(ApprovalAction::Restart {
+        target: description.clone(),
+        stop_if_running,
+        launch: Some(shown.clone()),
+    })
+    .await?;
+    let goal_consent = if shown.agent_kind().requires_goal_inspection() {
+        let result = crate::sessions::inspect_authorized_resume_goal_on_host(
+            &claim,
+            &client,
+            Some(target.session_id.clone()),
+            None,
+            None,
+            Some(shown.clone()),
+        )
+        .await?;
+        crate::approvals::check_asking_session(
+            state,
+            origin,
+            asking,
+            "the session was not restarted",
+        )?;
+        let inspected = &result.inspection;
+        if inspected.launch != shown || inspected.expected_launch.as_ref() != Some(&shown) {
+            return Err(changed().into());
+        }
+        if inspected.goal.requires_consent() {
+            authorize(ApprovalAction::RestartWithGoal {
+                target: description,
+                stop_if_running,
+                launch: Some(shown.clone()),
+                conversation: inspected.thread_id.clone(),
+                goal: inspected.goal,
+            })
+            .await?;
+        }
+        // Keep the inactive observation too, for the comparison in R-6HNVR.
+        Some(result)
+    } else {
+        None
+    };
+    let (claim, info) = crate::sessions::do_restart_session(
+        state,
+        target,
+        stop_if_running,
+        None,
+        false,
+        Some(shown),
+        goal_consent,
+    )
+    .await?;
+    Ok(agent_restarted_reply(
+        state,
+        &claim,
+        info,
+        origin.host,
+        asking,
+    ))
 }
 
 /// A session's stored launch as the helm's cache knows it, for a restart
@@ -3262,6 +3436,8 @@ async fn cached_launch(state: &AppState, key: &SessionKey) -> Option<farhelm_pro
 /// The per-attempt inputs of an agent create's dispatch, beside its
 /// resolution.
 struct AgentCreateDispatch {
+    /// Never recompute the goal after Allow. A changed goal needs a new card.
+    goal_consent: Option<farhelm_proto::ResumeGoalInspection>,
     /// Compiled after trust resolution so the displayed argv and the dispatched argv agree.
     named_start: Option<farhelm_proto::NamedConversationStart>,
     intent_key: Option<String>,
@@ -3343,6 +3519,7 @@ async fn dispatch_agent_create(
                 bulk_replace: None,
                 prompt: resolution.prompt,
                 named_start: dispatch.named_start,
+                goal_consent: dispatch.goal_consent,
                 cwd: resolution.cwd,
                 mode: resolution.launch,
                 title: resolution.title,
@@ -4593,6 +4770,7 @@ async fn clone_for_agent(
             &claim,
             &client,
             crate::sessions::CreateSpec {
+                goal_consent: None,
                 bulk_replace: None,
                 prompt: None,
                 named_start: None,
@@ -10444,6 +10622,7 @@ mod tests {
             }
         };
         let dispatch = || AgentCreateDispatch {
+            goal_consent: None,
             named_start: None,
             intent_key: None,
             spawned: false,
@@ -12700,9 +12879,9 @@ mod tests {
 
     /// Wait (bounded) for a card to be listed while `task` is still waiting,
     /// failing with the task's outcome if it ended without one.
-    async fn await_card(
+    async fn await_card<T>(
         h: &Harness,
-        task: &tokio::task::JoinHandle<AgentOutcome>,
+        task: &tokio::task::JoinHandle<T>,
     ) -> farhelm_proto::approvals::PendingApproval {
         let mut changes = h.state.manager.events().subscribe();
         let card = tokio::time::timeout(std::time::Duration::from_secs(20), async {
@@ -13021,6 +13200,7 @@ mod tests {
             "asker",
             resolved,
             AgentCreateDispatch {
+                goal_consent: None,
                 named_start: None,
                 intent_key: None,
                 spawned: false,
@@ -13549,6 +13729,97 @@ mod tests {
                 .unwrap()
                 .contains("--literal")
         );
+    }
+
+    /// An agent's named spawn has to ask even on its own host with both
+    /// permissions. The result handed to dispatch must carry exactly the
+    /// goal the host inspected before the card appeared.
+    #[farhelm_testtrace::test]
+    async fn named_spawn_approval_keeps_the_inspected_goal() {
+        use farhelm_proto::{ControlMsg, NamedConversationStart, ResumeGoal};
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        let target = session("target", 2);
+        let (observed, stop, responder) = own_host_matrix_peer(peer, target.clone());
+        let (h, _, host) = own_host_matrix_fleet(client, target, session("source", 3)).await;
+        h.store
+            .set_commands_without_asking(host, true)
+            .await
+            .unwrap();
+        h.store
+            .set_own_sessions_without_asking(host, true)
+            .await
+            .unwrap();
+        let row = host_row(&h, host).await.unwrap();
+        assert!(
+            row.commands_without_asking
+                && row.own_sessions_without_asking
+                && row.yolo_without_asking
+        );
+        let _gui = h.manager.ui_seat().hold();
+        let launch = crate::approvals::tests::goal_launch();
+        let named = NamedConversationStart {
+            conversation: "thread".into(),
+            argv: launch.start_argv().unwrap(),
+        };
+        let approval = LaunchApproval {
+            verb: LaunchVerb::Spawn,
+            prompt: Some("review".into()),
+            host,
+            source_on_origin_host: true,
+            host_name: "user@builder".into(),
+            cwd: "/work".into(),
+            repo: None,
+            title: None,
+            launch: launch.clone(),
+            agent_wrapper_supplied: false,
+            source: None,
+        };
+        let origin = origin_of(&h, host);
+        let state = Arc::clone(&h.state);
+        let task = tokio::spawn(async move {
+            approve_launch(
+                &state,
+                origin,
+                "asker",
+                approval,
+                Some(NamedApproval {
+                    start: &named,
+                    composition_incarnation: state.manager.status(host).map(|row| row.incarnation),
+                }),
+            )
+            .await
+        });
+        let card = await_card(&h, &task).await;
+        let goal = ResumeGoal::Active([7; 32]);
+        assert!(matches!(&card.action, ApprovalAction::LaunchWithGoal {
+            goal: shown, conversation, prompt: Some(prompt), agent_wrapper: false, ..
+        } if *shown == goal && conversation == "thread" && prompt == "review"));
+        assert!(!card.own_host_session_action);
+        assert!(matches!(observed.lock().unwrap().as_slice(), [
+            ControlMsg::InspectResumeGoal { use_authorized_launch: true, session_id: None, cwd: Some(cwd), named_start: Some(target), with: Some(proposed), .. }
+        ] if cwd == "/work" && target.conversation == "thread" && proposed == &launch));
+        assert_eq!(
+            answer_card(&h, "allow").await,
+            axum::http::StatusCode::NO_CONTENT
+        );
+        let approved = tokio::time::timeout(RESPONDER_JOIN_BUDGET, task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let answer = approved
+            .goal_consent
+            .expect("the goal the supervisor must recheck");
+        assert_eq!(Some(answer.incarnation), approved.target_incarnation);
+        assert_eq!(answer.host, host);
+        assert_eq!(answer.inspection.thread_id, "thread");
+        assert_eq!(answer.inspection.goal, goal);
+        assert_eq!(answer.inspection.launch, launch);
+        stop.send(()).expect("peer remained live through Allow");
+        tokio::time::timeout(RESPONDER_JOIN_BUDGET, responder)
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     /// An agent can send a first message into existing history even when the
@@ -21192,10 +21463,12 @@ mod tests {
         Delete,
     }
 
-    /// Answer mutations on one destination while retaining the actual wire
+    /// Answer goal inspections and mutations on one destination while retaining the actual wire
     /// requests. A successful handler reply then proves which operation crossed
     /// the supervisor boundary, rather than merely proving approval returned.
     ///
+    /// The default active goal lets tests compare its fingerprint with
+    /// the approval handed to dispatch.
     /// Listings and connection setup belong to the fleet splice. Directory
     /// membership is answered here because structured agent creates can ask it
     /// while composing their launch. The stop channel keeps the peer alive
@@ -21203,6 +21476,20 @@ mod tests {
     fn own_host_matrix_peer(
         peer: tokio::io::DuplexStream,
         target: SessionInfo,
+    ) -> (
+        Arc<std::sync::Mutex<Vec<farhelm_proto::ControlMsg>>>,
+        tokio::sync::oneshot::Sender<()>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        matrix_peer_with_goal(peer, target, farhelm_proto::ResumeGoal::Active([7; 32]))
+    }
+
+    /// Only an inspection that names the authorized launch may reach this
+    /// agent-request peer. Restart must also pin the stored launch.
+    fn matrix_peer_with_goal(
+        peer: tokio::io::DuplexStream,
+        target: SessionInfo,
+        goal: farhelm_proto::ResumeGoal,
     ) -> (
         Arc<std::sync::Mutex<Vec<farhelm_proto::ControlMsg>>>,
         tokio::sync::oneshot::Sender<()>,
@@ -21250,6 +21537,40 @@ mod tests {
                 }
                 recorded.lock().unwrap().push(request.clone());
                 let reply = match request {
+                    ControlMsg::InspectResumeGoal {
+                        req_id,
+                        use_authorized_launch: true,
+                        session_id: None,
+                        named_start: Some(named),
+                        with: Some(launch),
+                        ..
+                    } => ControlMsg::ResumeGoalInspected {
+                        req_id,
+                        inspection: farhelm_proto::ResumeGoalConsent {
+                            thread_id: named.conversation,
+                            goal,
+                            launch,
+                            expected_launch: None,
+                        },
+                    },
+                    ControlMsg::InspectResumeGoal {
+                        req_id,
+                        use_authorized_launch: true,
+                        session_id: Some(id),
+                        named_start: None,
+                        cwd: None,
+                        with: Some(launch),
+                    } if id == target.id && launch == target.launch => {
+                        ControlMsg::ResumeGoalInspected {
+                            req_id,
+                            inspection: farhelm_proto::ResumeGoalConsent {
+                                thread_id: "thread".into(),
+                                goal,
+                                expected_launch: Some(target.launch.clone()),
+                                launch,
+                            },
+                        }
+                    }
                     ControlMsg::CreateSession {
                         req_id,
                         cwd,

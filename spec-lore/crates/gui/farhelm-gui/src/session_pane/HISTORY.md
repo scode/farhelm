@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-27 (R-A8JR4) The one-click decision assumed the only risk was stopping work. A resumed Codex goal can start
+  spending before the user types anything, even after an interruption. Decision 2 of `direct-agent-codex` made that a
+  separate question and kept the card's refusal to grant stop permission.
+
 - 2026-12-08 (R-A8JR4): decided that Restart on the interrupted card starts on one click, with no confirmation, as
   Restart asks only about a working agent, settling the open question between P0432.6 (the agent restarts only when the
   user chooses and confirms) and I0431.2 (the card's Restart starts without confirmation); source: resolved on the

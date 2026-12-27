@@ -52,13 +52,16 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 
 - R-8P0EV: New, Clone and Replace with offer an optional one-time conversation selector under More options for agent
   launches; empty means a fresh start.
-- R-QD59H: The selector's label is per harness (conversation id, session id or session file, list in detail).
+- R-QD59H: The selector's label is per harness (conversation id, session id or session file, list in detail). For Codex
+  (Farhelm), explain that the conversation must be on this host in this folder and the user must stop any other session
+  using it (R-93YG7).
 - R-ZHT0B: Selecting a different agent type or a shell clears the conversation selector.
 - R-TGTSF: The selector is never saved in templates, recent setups, defaults or the session's stored launch, so a later
   Clone starts fresh.
 - R-EKYNT: Farhelm passes the selector literally as one argument without a shell, except for the quoted wrapper path and
   the explicit OpenCode model guard, which both preserve it as one literal argument. A directly integrated agent uses
-  its protocol's session resume or load. Farhelm never checks that the conversation exists.
+  its protocol's session resume or load. Only Codex (Farhelm) checks that the conversation exists before opening it
+  (R-93YG7).
 - R-Q5V18: Selector values with a leading dash, reserved locator tokens, placeholders, spaces, quotes, backslashes,
   control or non-ASCII characters, or over 128 bytes (4096 for a session file), are refused. The refusal names the rule
   that was broken: the length with its limit, a character that is not allowed (naming ASCII), or the other rule.
@@ -329,8 +332,11 @@ test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::prompt_and_conversation_
 
 ### R-QD59H: Selector labels
 
-Claude, Antigravity (TUI), Antigravity (Farhelm), Codex, Grok and Muse label it **conversation id**, Goose and OpenCode
-**session id**, Pi and OMP **session file**.
+Claude, Antigravity (TUI), Antigravity (Farhelm), Codex, Codex (Farhelm), Grok and Muse label it **conversation id**,
+Goose and OpenCode **session id**, Pi and OMP **session file**.
+
+For Codex (Farhelm), explain the host and folder restriction and the need to stop any other session using the ID
+(R-93YG7).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/request_tests.rs::restart_with_asks_for_what_the_agent_calls_its_conversation,
@@ -349,7 +355,8 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_create_runs_once_and
 ### R-EKYNT: Passed literally
 
 For a directly integrated agent the selector never becomes an argument: the supervisor asks the agent to resume or load
-that conversation over its protocol (R-JE2Q9).
+that conversation over its protocol (R-JE2Q9, R-93YG7). Codex (Farhelm) requires a current capture and the same goal
+check as Restart (R-D5TWK), including for Clone and Replace with.
 
 enforced_by: test:crates/farhelm/tests/e2e/structured_launches.rs::opencode_forwards_the_selected_model_and_named_start,
 review
@@ -596,15 +603,15 @@ review
 The resume selector Farhelm adds:
 
 - Claude `--resume <conversation-id>`;
-- Codex and Muse `resume <conversation-id>`;
+- Terminal Codex and Muse `resume <conversation-id>`;
 - Goose `session --resume --session-id <conversation-id>`;
 - Pi `--session <verified-absolute-file>`;
 - OMP `--resume <verified-absolute-file>`;
 - Grok uses the unified CLI's exact conversation selector with the verified UUID (R-VCH5M);
 - Antigravity (TUI) `--conversation <conversation-id>`.
 
-A directly integrated agent (Antigravity (Farhelm)) has no resume command and no `{conversation}`: its stored launch is
-its start command alone, and Restart resumes the captured conversation over the agent's protocol.
+A directly integrated agent (Antigravity (Farhelm) or Codex (Farhelm)) has no resume command and no `{conversation}`.
+Its stored launch has only a start command. Restart resumes the captured conversation over the agent's protocol.
 
 enforced_by: test:crates/farhelm-proto/src/session_launch.rs::direct_agent_launches_resume_over_their_protocol,
 test:crates/farhelm-helm/src/launches.rs::antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data, review

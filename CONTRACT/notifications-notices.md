@@ -29,8 +29,9 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 - R-4JYT3: A missing conversation report cannot take away Restart for a launch that already has Resume off.
 - R-MN1BR: A notification also covers a launch Farhelm could not add its conversation hook to, unless the user turned
   hooks off for that agent.
-- R-H13YT: A notification covers a Codex or Grok conversation record that Restart finds missing, which withdraws the
-  resume offer.
+- R-H13YT: A notification covers a terminal Codex or Grok conversation record that Restart finds missing, which
+  withdraws the resume offer. Also notify when Codex (Farhelm) refuses to read the session's saved thread on Restart,
+  without treating that alone as proof the record is gone.
 - R-VFKDN: A launch whose selected conversation is corrected by a recorded ancestor's report notifies, with per-agent
   wording (agents and wording in detail).
 - R-NEB0H: When Restart gives up a Claude conversation to run the start command (R-KFY26), a notification on the new
@@ -231,8 +232,14 @@ enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::hook_skips_noti
 
 ### R-H13YT: A missing Codex or Grok record found by Restart
 
+If Codex (Farhelm) rejects the metadata read of the session's own captured thread, tell the user to check that the
+conversation still exists before retrying. A missing record can cause this refusal, but so can other failures. Keep the
+capture. The warning records the refusal and stays unresolved (R-W6C2T). A failed goal lookup alone says nothing about
+the saved conversation (R-D5TWK).
+
 enforced_by:
-test:crates/farhelm-supervisor/src/service/core.rs::codex_record_restoration_resolves_and_reopens_its_notification
+test:crates/farhelm-supervisor/src/service/core.rs::codex_record_restoration_resolves_and_reopens_its_notification,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_thread_read_stays_visible_while_restart_is_offered
 
 ### R-VFKDN: A conversation corrected by a recorded ancestor
 

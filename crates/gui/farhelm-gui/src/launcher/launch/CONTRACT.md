@@ -1,8 +1,8 @@
 +++
-summary = "Launcher submission, wake, YOLO/sandbox/hook questions, escalation notice, and Replace with / Restart with dispatch."
+summary = "Launcher submission, wake, goal, YOLO, sandbox and hook questions, escalation notice, and Replace with / Restart with dispatch."
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher/model","crates/gui/farhelm-gui/src/launcher/recents","crates/gui/farhelm-gui/src/launcher/search","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates"]
 wire_depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/tensorlake","crates/farhelm-helm/src/ui_channel"]
-implements = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","environments-sandbox-sessions","environments-containers","sessions-restart","sessions-lifecycle","destructive-consent","keyboard-focus","desktop-chrome-and-ui","harness-custom","harness-grok","tensorlake-hosts","templates-quick-launch","agent-integration","direct-agents","session-view","helm-connection","session-identity"]
+implements = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","environments-sandbox-sessions","environments-containers","sessions-restart","sessions-lifecycle","destructive-consent","keyboard-focus","desktop-chrome-and-ui","harness-custom","harness-grok","harness-codex","tensorlake-hosts","templates-quick-launch","agent-integration","direct-agents","session-view","helm-connection","session-identity"]
 implements_rules = ["R-07RYQ","R-R541Y","R-3PHWN","R-1Q83D","R-9BKQW","R-ZAXXN","R-9VCZC","R-HPYP7","R-WQSFF","R-4VP47","R-7H7DZ","R-TNNA4","R-SD8RV"]
 
 [[owns]]
@@ -89,12 +89,14 @@ reason = "permission escalation notice view; belongs with launcher/launch"
 # Launcher dispatch and wake: contract
 
 What the helm and other GUI areas rely on when the launcher dispatches New, Clone, Replace with, Restart with, or quick
-launch: YOLO answer binding and what every create carries.
+launch. This covers what binds each answer and what every create carries.
 
 ## Summary
 
-**YOLO answers and their binding**
+**Goal and YOLO answers**
 
+- R-81NH1: Refuse named Codex (Farhelm) starts in new environments before provisioning. Inspect each resume and retry.
+  Ask separately for active or unknown goals. Echo the result unchanged.
 - R-2ZPSB: A launcher's YOLO question binds to the original New, Clone, Replace with or Restart with dispatch.
 - R-0AXBD: On a verified installation a YOLO answer survives a reconnect to that installation, can wake a suspended host
   or a stopped container, and can use a fresh connection to it once the launcher has seen it.
@@ -103,18 +105,16 @@ launch: YOLO answer binding and what every create carries.
   Restart with pins each dispatch, as Create and Replace with do.
 - R-WEMXD: After a wake, reconnect or installation change outside the answer's binding, a fresh launch needs its own
   confirmation.
-- R-JKVMN: All three YOLO approvals keep the original checkout path even across reconnects. Stop asking checks it before
-  saving and before launch, waiting for a current preview. Only an answer that starts a wake from a frame offering
-  allocation after wake may use another path.
+- R-JKVMN: All YOLO approvals keep the checkout path across reconnects. Stop asking checks the current preview before
+  saving and launching. Only a disclosed allocation after the answer's own wake can change it (detail).
 - R-397JH: Replace with and Restart with keep the same source warning and folder guards, and the one-time permission
   leaves with the launch that carries it.
 
 **What a create carries**
 
-- R-G1BPM: Create and launch carries the answered recipe, place, ownership, billed work and resources, including the
-  displayed sandbox CPU, memory and disk. The helm refuses missing or mismatched scope before registration or provider
-  work. A session answer permits conditional preparation within the disclosed resources and never a missing software
-  build.
+- R-G1BPM: Create and launch binds recipe, place, ownership, billed work and resources. The helm refuses missing or
+  mismatched scope before registration or provider work. Allow conditional preparation within scope, never a missing
+  software build (detail).
 - R-EPZTY: Unconfirmed container launches and launches that skip the sandbox question under the Tensorlake skip setting
   send no confirmed size; enabling that setting authorizes a skipped launch to create from the chosen recipe at its
   current saved size at admission without pinning a pre-press preview (detail).
@@ -126,6 +126,23 @@ launch: YOLO answer binding and what every create carries.
   intrinsic defaults and the ordered templates. In New the sequence edits the visible draft.
 
 ## Rules
+
+### R-81NH1: A goal answer applies to one submission
+
+Send the proposed request to `POST /api/inspect-resume-goal` before a Codex (Farhelm) Restart with, even when the user
+keeps the captured conversation. For a create, inspect only a named conversation. Replace with inspects its nested
+create. Refuse a named Codex (Farhelm) start in a new environment before provisioning it, since it has no saved roots.
+
+For an active goal or unknown goal state, ask about autonomous work and spending before the first prompt. Start on
+Cancel (R-4PAGG). Neither a YOLO answer nor permission to stop or replace the source can stand in for this answer. Send
+the inspection unchanged with the request it describes, including the host binding, thread, goal state and launch. An
+inactive goal follows the same rule without asking. Without a usable inspection, send nothing further.
+
+No answer carries over to another submission. In particular, retrying after a YOLO question can change permissions, so
+inspect again even when the host and conversation are unchanged.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/launch.rs::a_goal_answer_belongs_to_the_resuming_request_only,
+review
 
 ### R-2ZPSB: The YOLO answer's dispatch
 

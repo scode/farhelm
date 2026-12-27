@@ -65,6 +65,10 @@ together with the dormant helm path (R-H5FSH, R-JPYRV, R-4WWN3, R-04TZ5, R-VH0PT
 
 ## Decisions
 
+- 2026-12-27 (R-Q6W9B): The `direct-agent-codex` plan (decision 2) required a window that cannot show the spending
+  warning to refuse the card. Adding a field to the existing named launch or Restart card would have let an older window
+  ignore the warning.
+
 - 2026-12-08 (R-4M20R): decided on the maintainer's behalf that a clone of an environment session carries the source's
   repository intent and starts in the new environment's home or its own checkout, and that clone's existing-directory
   behavior covers ordinary hosts only, settling the open question between P0525.5, I0627.3 (the clone targets the

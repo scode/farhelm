@@ -8,6 +8,8 @@ the parent's `INTERNALS.md`.
 
 **Questions**
 
+- R-0N5E1: Goal inspection holds the launch slot and operation key. Recheck the submission and source warnings before
+  dispatch, including when the user answers from a returned form.
 - R-WG0N3: The launcher observes the launch slot as well as the store. When another launch stops being busy, an open
   YOLO or sandbox confirmation waits for a presented frame before its launch answers count (R-45WFZ, R-G9KB0).
 - R-ZZS4P: Hook-setup continues the launch only if available and the destination still matches; otherwise a successful
@@ -43,6 +45,20 @@ the parent's `INTERNALS.md`.
   uncertain/partial attempts as settled.
 
 ## Rules
+
+### R-0N5E1: Keep the submission through goal inspection
+
+Keep the draft hidden during inspection (R-81NH1). Reserve the operation key without telling the outbox the run is being
+replaced. A reset drops the wait. A failed check brings the form back with the refusal. A question brings it back with
+Cancel focused above the editable draft. If the user moved on, offer the form through the usual notice instead of moving
+focus (R-G2CDR).
+
+Check the host, connection, installation, stored launch, draft's request and source consent when the inspection arrives
+and again on confirmation. A new local draft on a session about to be replaced can change what the user would lose even
+when the helm would accept exactly the same request. On a mismatch require a fresh press. An inactive goal can proceed
+while hidden, keeping the original press as the point from which to judge later input.
+
+enforced_by: review
 
 ### R-WG0N3: A waiting confirmation becoming available
 

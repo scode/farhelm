@@ -58,6 +58,8 @@ pub use host_reclaim::ORPHAN_RECLAIM_BUDGET;
 /// runtime each running one holds, ending them, their Restart and the
 /// orphan reclaim of agent hosts (see its own docs).
 mod direct_agents;
+
+mod resume_goal;
 /// Delete's preflight (`service::session_hosts`) settles a direct agent's
 /// launch records through the same checked lookup a keyed retry uses, and
 /// Delete's tests plant such records beside a session.
@@ -128,6 +130,27 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Mutex;
 use tracing::{debug, error, info, warn};
+/// Only a verified persistent thread can conflict with a direct resume.
+/// A terminal's runtime session ID belongs to a different namespace.
+/// An exact-file recheck can disable resume while retaining that binding.
+#[warn(clippy::wildcard_enum_match_arm)]
+fn terminal_owns_thread(kind: AgentKind, value: &str, thread_id: &str) -> bool {
+    match kind {
+        AgentKind::Codex => crate::agent_kind::codex::CodexLocator::parse(value)
+            .is_ok_and(|locator| locator.thread_id.as_deref() == Some(thread_id)),
+        AgentKind::AntigravityAcp
+        | AgentKind::CodexDirect
+        | AgentKind::Claude
+        | AgentKind::Goose
+        | AgentKind::Pi
+        | AgentKind::Omp
+        | AgentKind::Grok
+        | AgentKind::Antigravity
+        | AgentKind::Muse
+        | AgentKind::Custom
+        | AgentKind::Generic => false,
+    }
+}
 
 /// A bounded, canonical view of one directory on the supervisor host.
 ///
@@ -2424,6 +2447,9 @@ pub(crate) struct KeyedGuard {
 /// same guards the shared launch path consumes, without reacquiring a
 /// non-reentrant lock.
 pub(crate) struct CreateGuards {
+    /// Applies only if this admission actually launches. A settled replay
+    /// returns its original answer even if the thread now has a new goal.
+    pub(crate) goal_consent: Option<farhelm_proto::ResumeGoalConsent>,
     _directory: tokio::sync::OwnedMutexGuard<()>,
     _intent: Option<KeyedGuard>,
 }
@@ -2722,15 +2748,13 @@ struct LaunchRequest {
     /// retry rebuilds it from the stored row rather than borrowing the
     /// request's literal string.
     cwd: String,
-    /// The directory this launch actually hands to its terminal host, which is NOT the
-    /// same question as what it records.
+    /// The directory the host enters, which can differ from the one we record.
     ///
-    /// For a create the two are identical: there is no prior identity to
-    /// check the path against, so substituting a resolved path would only
-    /// add a way for the launch to disagree with the request. (A create
-    /// into an existing directory still refuses when that directory cannot
-    /// be canonicalized, because the canonical spelling becomes the
-    /// identity later restarts check; a fresh checkout has none yet.)
+    /// Direct Codex checks the thread's directory verbatim on resume. Use
+    /// the same canonical spelling as Restart even for a brand new thread,
+    /// or a create through a symlink can leave a thread we can't resume.
+    /// Other creates use the caller's spelling. A fresh checkout gets its
+    /// launch directory when the supervisor allocates it.
     ///
     /// For a RETRY it is the canonical path [`ensure_cwd_identity`] just
     /// verified, and that is the whole point of the field. Checking that
@@ -2767,6 +2791,17 @@ struct LaunchRequest {
     /// What the session runs, recorded with it. Owned because an
     /// inherited launch belongs to a parent row read during validation.
     launch: SessionLaunch,
+}
+
+/// Give a new thread the same directory spelling its goal probe will
+/// check on Restart. Only a fresh checkout lacks a canonical path, and
+/// allocation replaces its planned path before launch.
+fn create_launch_cwd(kind: AgentKind, cwd: &str, canonical: Option<&str>) -> String {
+    if kind.requires_goal_inspection() {
+        canonical.unwrap_or(cwd).to_owned()
+    } else {
+        cwd.to_owned()
+    }
 }
 
 /// The launch inputs retained after a create's wire shape is fingerprinted.
@@ -5906,6 +5941,8 @@ pub struct Supervisor {
     /// acquires a lifecycle claim while holding `attachments` or
     /// `sessions`.
     pub(crate) lifecycle_locks: Arc<KeyedLocks>,
+    /// Two different sessions can try to open the same captured thread.
+    resume_locks: Arc<KeyedLocks>,
     /// One claim per ASKING session id, held for the whole of a MUTATING
     /// `AgentRequest` upcall — every verb
     /// [`farhelm_proto::AgentVerb::is_mutating`] answers `true` for, which
@@ -7119,6 +7156,7 @@ impl Supervisor {
             work_start_allocator: AtomicI64::new(work_start_seed),
             intent_locks: Arc::new(KeyedLocks::default()),
             lifecycle_locks: Arc::new(KeyedLocks::default()),
+            resume_locks: Arc::new(KeyedLocks::default()),
             agent_request_locks: Arc::new(KeyedLocks::default()),
             working_copy_operations: Arc::new(tokio::sync::Mutex::new(())),
             credential_files: super::credential_files::CredentialFileWrites::new(),
@@ -9529,6 +9567,7 @@ impl Supervisor {
             self.store.prune_expired_create_refusals(now_unix()).await?;
         }
         Ok(CreateGuards {
+            goal_consent: None,
             _directory: directory,
             _intent: intent,
         })
@@ -10309,7 +10348,7 @@ impl Supervisor {
         // contract (the directory is allocated here, not chosen by the
         // caller) and is REPLACED by the planned path the resolution
         // proves.
-        let (cwd, launch_cwd, destination) = match &github_checkout {
+        let (cwd, destination) = match &github_checkout {
             Some(resolved) => {
                 if !cwd.trim().is_empty() {
                     return Err(RequestError::new(
@@ -10323,17 +10362,13 @@ impl Supervisor {
                     .validate_destination(resolved, title.as_deref())
                     .await?;
                 let cwd = fresh.planned_cwd().to_string();
-                (cwd.clone(), cwd, fresh)
+                (cwd, fresh)
             }
             None => {
                 let cwd = expand_tilde_cwd(cwd, self.user_home.as_deref())?;
                 let cwd = cwd.as_ref();
                 ensure_cwd_usable(cwd).await?;
-                (
-                    cwd.to_string(),
-                    cwd.to_string(),
-                    DestinationResolution::Existing,
-                )
+                (cwd.to_string(), DestinationResolution::Existing)
             }
         };
         let cwd_path = PathBuf::from(&cwd);
@@ -10476,11 +10511,8 @@ impl Supervisor {
             named: named_start.is_some(),
             named_conversation: named_start.as_ref().map(|named| named.conversation.clone()),
             destination,
-            cwd: cwd.clone(),
-            // A create has no prior identity to have verified, so the
-            // caller's own spelling is what the host gets. See
-            // [`LaunchRequest::launch_cwd`].
-            launch_cwd: launch_cwd.clone(),
+            launch_cwd: create_launch_cwd(launch.agent_kind(), &cwd, canonical_cwd.as_deref()),
+            cwd,
             argv,
             title,
             cols,
@@ -11966,6 +11998,15 @@ impl Supervisor {
         reserved: Reserved,
         guards: &CreateGuards,
     ) -> anyhow::Result<SessionInfo> {
+        // Hold the thread across publication, including the interval before
+        // a newly launched runtime can report which thread it owns.
+        let _resume = match self
+            .check_named_create(&request, guards.goal_consent.as_ref())
+            .await
+        {
+            Ok(claim) => claim,
+            Err(error) => return self.record_refused_create(&reserved, error).await,
+        };
         let result = self.launch_reserved(request, &reserved, guards).await;
         // The last crash window item 6 names, and the one acceptance 7
         // describes directly: the session durably exists, but the intent
@@ -13692,6 +13733,7 @@ impl Supervisor {
         expected_launch: Option<SessionLaunch>,
     ) -> anyhow::Result<SessionInfo> {
         self.restart_session_named(
+            None,
             session_id,
             false,
             stop_if_running,
@@ -13711,6 +13753,7 @@ impl Supervisor {
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn restart_session_named(
         self: &Arc<Self>,
+        goal_consent: Option<farhelm_proto::ResumeGoalConsent>,
         session_id: &str,
         bulk: bool,
         stop_if_running: bool,
@@ -14016,6 +14059,8 @@ impl Supervisor {
             }
             return self
                 .restart_direct_session(
+                    bulk,
+                    goal_consent,
                     &entry,
                     &snapshot,
                     stop_if_running,
@@ -15341,6 +15386,14 @@ impl Supervisor {
                     "The original session has a conversation Farhelm hasn't saved, so it wasn't replaced. Try again, or use the session's own Replace to start over without it.",
                 ));
             }
+        }
+        // An unavailable Restart offer is not proof of an absent goal.
+        // Never let bulk Replace discard an uninspected direct capture.
+        if snapshot.kind.requires_goal_inspection() && snapshot.captured_conversation.is_some() {
+            return Err(RequestError::new(
+                ErrorKind::Conflict,
+                "The original session has a saved conversation. Use Restart on that session alone to check its goal.",
+            ));
         }
         let mut info = super::status::entry_info_with_direct(entry, reading.as_ref());
         // A missing terminal usually means an ended session. An
@@ -24065,6 +24118,7 @@ pub(crate) mod tests {
             let replacement = launch(after);
             async move {
                 sup.restart_session_named(
+                    None,
                     &id,
                     false,
                     true,
@@ -24327,6 +24381,7 @@ pub(crate) mod tests {
             // A healthy reporter keeps the prior capture until a report replaces
             // it. Establish the positive case before disabling this same asset.
             sup.restart_session_named(
+                None,
                 &created.id,
                 false,
                 true,
@@ -24397,6 +24452,7 @@ pub(crate) mod tests {
         drop(std::fs::File::create_new(&obstruction).expect("occupy next launch spec"));
         let error = sup
             .restart_session_named(
+                None,
                 &created.id,
                 false,
                 true,
@@ -24441,6 +24497,7 @@ pub(crate) mod tests {
 
         std::fs::remove_file(&obstruction).expect("remove the deliberate collision");
         sup.restart_session_named(
+            None,
             &created.id,
             false,
             true,
@@ -25976,6 +26033,7 @@ pub(crate) mod tests {
             ] {
                 let refusal = sup
                     .restart_session_named(
+                        None,
                         id,
                         false,
                         true,
@@ -30623,6 +30681,7 @@ exit 1
                 setup_persistent_hooks: false,
                 prompt: None,
                 named_start: None,
+                goal_consent: None,
                 req_id: 1,
                 inherit_agent: false,
                 cwd: "/".to_string(),
@@ -32341,6 +32400,7 @@ exit 1
             setup_persistent_hooks: false,
             prompt: None,
             named_start: None,
+            goal_consent: None,
             req_id,
             inherit_agent: false,
             cwd: "/".to_string(),
@@ -32723,6 +32783,7 @@ exit 1
                 setup_persistent_hooks: false,
                 prompt: None,
                 named_start: None,
+                goal_consent: None,
                 req_id,
                 inherit_agent: false,
                 cwd: "/".to_string(),
@@ -33431,6 +33492,7 @@ exit 1
                     setup_persistent_hooks: false,
                     prompt: None,
                     named_start: None,
+                    goal_consent: None,
                     req_id,
                     inherit_agent: false,
                     cwd: "/".to_string(),
@@ -33486,6 +33548,7 @@ exit 1
                 setup_persistent_hooks: false,
                 prompt: None,
                 named_start: None,
+                goal_consent: None,
                 req_id: 6,
                 inherit_agent: false,
                 cwd: "/".to_string(),
@@ -33552,6 +33615,7 @@ exit 1
                 setup_persistent_hooks: false,
                 prompt: None,
                 named_start: None,
+                goal_consent: None,
                 req_id: 1,
                 inherit_agent: false,
                 cwd: evil.to_str().expect("tempdir paths are UTF-8").to_string(),
@@ -33634,6 +33698,7 @@ exit 1
             setup_persistent_hooks: false,
             prompt: None,
             named_start: None,
+            goal_consent: None,
             req_id,
             inherit_agent: false,
             cwd: "/".to_string(),

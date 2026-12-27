@@ -72,7 +72,9 @@ use axum::http::HeaderValue;
 use axum::response::IntoResponse;
 use farhelm_proto::notices::{LateAction, LateOutcome, LateProblem};
 use farhelm_proto::ui_channel::HelmMarker;
-use farhelm_proto::{ErrorKind, LaunchRequest, SessionLaunch};
+use farhelm_proto::{
+    ErrorKind, LaunchRequest, ResumeGoalConsent, ResumeGoalInspection, SessionLaunch,
+};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tracing::warn;
@@ -824,6 +826,14 @@ pub(crate) async fn route_session(
     key: &store::SessionKey,
 ) -> anyhow::Result<(manager::SessionClaim, Arc<SupervisorClient>)> {
     let (host, status) = resolve_owner(state, key).await?;
+    connected_session(host, status)
+}
+
+/// Bind the client and claim to the same connection that established membership.
+fn connected_session(
+    host: store::HostId,
+    status: manager::HostStatus,
+) -> anyhow::Result<(manager::SessionClaim, Arc<SupervisorClient>)> {
     let identity = match &status.state {
         manager::HostState::Connected { identity, .. } => identity.clone(),
         _ => None,
@@ -842,6 +852,34 @@ pub(crate) async fn route_session(
         ))
     })?;
     Ok((claim, client))
+}
+
+/// Restart needs the saved launch both for endpoint checks and to decide
+/// whether to inspect a goal. A peer without an installation identity
+/// stores its sessions only in the live list. Read that exact snapshot
+/// so a reconnect cannot supply the launch for a different client.
+async fn restart_source(
+    state: &AppState,
+    key: &store::SessionKey,
+) -> anyhow::Result<(
+    manager::SessionClaim,
+    Arc<SupervisorClient>,
+    Option<SessionLaunch>,
+)> {
+    let (host, status) = resolve_owner(state, key).await?;
+    let live = status.live_sessions.clone();
+    let (claim, client) = connected_session(host, status)?;
+    let launch = if let Some(rows) = live {
+        let row = rows
+            .iter()
+            .find(|row| row.id == key.session_id)
+            .ok_or_else(no_such_session)?;
+        refuse_retired_source(row)?;
+        Some(row.launch.clone())
+    } else {
+        cached_active_launch(state, key).await?
+    };
+    Ok((claim, client, launch))
 }
 
 /// Find this pair's membership and its entry's coherent status, including stale rows.
@@ -999,6 +1037,9 @@ impl RetiredCreateFields {
 
 #[derive(Clone, Deserialize)]
 pub(crate) struct CreateReq {
+    /// Returned by the lookup for this named start only. Kept out of
+    /// launch history, templates and checkout request identity.
+    goal_consent: Option<ResumeGoalInspection>,
     /// Set only by protected environment admission; never accepted from JSON.
     /// It survives fresh-checkout reconciliation as trusted reusable intent.
     #[serde(skip)]
@@ -1155,6 +1196,7 @@ impl CreateReq {
             }
         };
         Ok(CreateReq {
+            goal_consent: None,
             environment_target: None,
             agent: Some(AgentEnvironmentCreate {
                 launch,
@@ -1276,6 +1318,15 @@ impl CreateReq {
             Some(agent) => (agent.launch.as_launch().clone(), None),
             None => create_mode(store, &mut self.clone()).await?,
         };
+        // A new host has never captured a conversation. Refuse before
+        // provisioning, even if a caller copied another host's answer.
+        if self.goal_consent.is_some()
+            || (self.conversation.is_some() && launch.agent_kind().requires_goal_inspection())
+        {
+            return Err(invalid_request(
+                "To resume this conversation, choose the host where Farhelm saved it.".into(),
+            ));
+        }
         launch
             .validate_initial_prompt(self.prompt.as_deref(), self.conversation.is_some())
             .map_err(invalid_request)?;
@@ -2064,6 +2115,7 @@ async fn create_session_request(
         &claim,
         &client,
         CreateSpec {
+            goal_consent: req.goal_consent,
             bulk_replace: None,
             prompt: req.prompt,
             named_start,
@@ -2155,6 +2207,7 @@ async fn do_create_session_with_environment(
     environment_target: Option<farhelm_proto::LaunchTarget>,
 ) -> anyhow::Result<farhelm_proto::SessionInfo> {
     let CreateSpec {
+        goal_consent,
         bulk_replace,
         prompt,
         named_start,
@@ -2177,6 +2230,14 @@ async fn do_create_session_with_environment(
         .validate_initial_prompt(prompt.as_deref(), named_start.is_some())
         .map_err(invalid_request)?;
     check_launch_endpoint(state, claim.host, mode.as_launch()).await?;
+    let goal_consent = check_goal_consent(
+        claim,
+        goal_consent,
+        None,
+        Some(mode.as_launch()),
+        named_start.as_ref(),
+        false,
+    )?;
     // Before any bookkeeping or dispatch: a YOLO launch on a host that asks before YOLO
     // launches is refused unless the caller confirmed it (see `yolo_guard`). An agent's
     // create has no confirmation to give and is held to the agent rule instead, here at
@@ -2253,6 +2314,7 @@ async fn do_create_session_with_environment(
             cols,
             rows,
             CreateExtras {
+                goal_consent,
                 bulk_replace,
                 setup_persistent_hooks,
                 extra_instructions,
@@ -2525,6 +2587,9 @@ async fn record_created_history(
 /// would be a second shape to keep in step with the supervisor's create
 /// message, which is the drift this function exists to prevent.
 pub(crate) struct CreateSpec {
+    /// The host and launch the user saw when asked about autonomous work.
+    /// A goal known to be inactive also travels here for the final recheck.
+    pub(crate) goal_consent: Option<ResumeGoalInspection>,
     /// Keep a marked session's Replace conditional on what its owner
     /// finds after draining pending conversation reports.
     pub(crate) bulk_replace: Option<farhelm_proto::BulkReplace>,
@@ -2851,6 +2916,7 @@ async fn create_fresh_session_resolved(
         claim,
         client,
         CreateSpec {
+            goal_consent: None,
             bulk_replace: None,
             prompt: req.prompt,
             named_start: None,
@@ -2949,6 +3015,7 @@ pub(crate) async fn create_agent_checkout(
 ) -> anyhow::Result<farhelm_proto::SessionInfo> {
     let _mutation = state.manager.activity().mutation(claim.host);
     let req = CreateReq {
+        goal_consent: None,
         environment_target: None,
         agent: None,
         prepared_user_launch: None,
@@ -3727,6 +3794,8 @@ pub(crate) async fn get_session(
 /// or hand-written body never kills a live agent by omission.
 #[derive(Deserialize)]
 pub(crate) struct RestartReq {
+    /// The matching inspection travels even if there was no active goal.
+    goal_consent: Option<ResumeGoalInspection>,
     /// A row the marked bar queued must still be eligible at its turn.
     #[serde(default)]
     bulk: bool,
@@ -3750,6 +3819,219 @@ pub(crate) struct RestartReq {
     /// [`CreateReq`]'s field of the same name.
     #[serde(default)]
     confirm_yolo: bool,
+}
+
+/// Mirror the two launcher bodies so inspection applies their normal
+/// decoding and cannot accept a precompiled command from a client.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum InspectResumeGoalReq {
+    Create {
+        request: Box<CreateReq>,
+    },
+    Restart {
+        session_id: String,
+        request: Box<RestartReq>,
+    },
+}
+
+/// The lookup is a cancellable read. Each mutation compiles again and
+/// checks that this is still the destination and launch the user saw.
+pub(crate) async fn inspect_resume_goal(
+    State(state): State<Arc<AppState>>,
+    axum::Json(req): axum::Json<InspectResumeGoalReq>,
+) -> impl IntoResponse {
+    match resolve_resume_goal(&state, req).await {
+        Ok(result) => axum::Json(result).into_response(),
+        Err(error) => http_error(error),
+    }
+}
+
+/// Resolve a named create (including the create half of Replace with)
+/// or route a Restart by its full session reference. A session-owned
+/// host can be inspected here because Replace with keeps its destination.
+/// Launch admission, including the YOLO question, still runs at dispatch.
+async fn resolve_resume_goal(
+    state: &AppState,
+    req: InspectResumeGoalReq,
+) -> anyhow::Result<ResumeGoalInspection> {
+    let (claim, client, session_id, cwd, launch, conversation) = match req {
+        InspectResumeGoalReq::Create { mut request } => {
+            if request.github_checkout.is_some() || request.conversation.is_none() {
+                return Err(invalid_request(
+                    "Choose a saved conversation in an existing folder.".into(),
+                ));
+            }
+            let (launch, _) = create_mode(&state.store, &mut request).await?;
+            let (claim, client) = host_client(state, create_host(state, request.host)?)?;
+            crate::precondition::incarnation_holds(&claim, request.expected_incarnation)?;
+            (
+                claim,
+                client,
+                None,
+                Some(request.cwd),
+                Some(launch),
+                request.conversation,
+            )
+        }
+        InspectResumeGoalReq::Restart {
+            session_id,
+            request,
+        } => {
+            let key = resolve_session_ref(state, &session_id).await?;
+            let edit = restart_edit(request.with, request.with_command)?;
+            let launch = resolve_restart_edit(state, edit, request.conversation.as_deref()).await?;
+            let (claim, client, source) = restart_source(state, &key).await?;
+            crate::precondition::incarnation_holds(&claim, request.expected_incarnation)?;
+            if let Some(source) = source.as_ref() {
+                require_restartable_launch(
+                    source,
+                    "use Replace with to choose another agent or command",
+                )?;
+                check_launch_endpoint(state, claim.host, source).await?;
+            }
+            (
+                claim,
+                client,
+                Some(key.session_id),
+                None,
+                launch,
+                request.conversation,
+            )
+        }
+    };
+    if let Some(launch) = &launch {
+        check_launch_endpoint(state, claim.host, launch).await?;
+    }
+    let (with, named_start) = resolve_resume_target(state, &claim, launch, conversation).await?;
+    inspect_resume_goal_on_host(
+        &claim,
+        &client,
+        session_id,
+        cwd,
+        named_start,
+        with.map(TrustResolvedLaunch::into_launch),
+    )
+    .await
+}
+
+/// Leave the inspection flag clear for launcher edits that may still
+/// need confirmation (R-6HNVR).
+async fn inspect_resume_goal_on_host(
+    claim: &manager::SessionClaim,
+    client: &SupervisorClient,
+    session_id: Option<String>,
+    cwd: Option<String>,
+    named_start: Option<farhelm_proto::NamedConversationStart>,
+    with: Option<SessionLaunch>,
+) -> anyhow::Result<ResumeGoalInspection> {
+    inspect_goal(claim, client, session_id, cwd, named_start, with, false).await
+}
+
+/// Pass the authorized launch in `with`, even on plain Restart (R-6HNVR).
+/// A different session that captured the same thread may use a different wrapper.
+pub(crate) async fn inspect_authorized_resume_goal_on_host(
+    claim: &manager::SessionClaim,
+    client: &SupervisorClient,
+    session_id: Option<String>,
+    cwd: Option<String>,
+    named_start: Option<farhelm_proto::NamedConversationStart>,
+    with: Option<SessionLaunch>,
+) -> anyhow::Result<ResumeGoalInspection> {
+    inspect_goal(claim, client, session_id, cwd, named_start, with, true).await
+}
+
+/// Bind the supervisor's answer to the connection that supplied it.
+/// A failed goal probe yields Unknown on that host. Without a reply we
+/// have no verified thread or launch to ask about, so refuse the attempt.
+async fn inspect_goal(
+    claim: &manager::SessionClaim,
+    client: &SupervisorClient,
+    session_id: Option<String>,
+    cwd: Option<String>,
+    named_start: Option<farhelm_proto::NamedConversationStart>,
+    with: Option<SessionLaunch>,
+    use_authorized_launch: bool,
+) -> anyhow::Result<ResumeGoalInspection> {
+    let inspection = within_host_read_bound(client.inspect_resume_goal(
+        session_id,
+        cwd,
+        named_start,
+        with,
+        use_authorized_launch,
+    ))
+    .await
+    .context(crate::agent_requests::ReadOnlyPhase(
+        "checking the conversation's goal",
+    ))?;
+    Ok(ResumeGoalInspection {
+        host: claim.host,
+        incarnation: claim.incarnation,
+        entry_uuid: claim.entry_uuid.clone(),
+        identity: claim.identity.clone(),
+        inspection,
+    })
+}
+
+/// Check the facts the helm owns before forwarding a goal decision. The
+/// supervisor checks the stored launch, capture and goal under its own
+/// lifecycle claim. The inspection never supplies a command to run.
+fn check_goal_consent(
+    claim: &manager::SessionClaim,
+    answer: Option<ResumeGoalInspection>,
+    expected_launch: Option<&SessionLaunch>,
+    proposed: Option<&SessionLaunch>,
+    named: Option<&farhelm_proto::NamedConversationStart>,
+    restart: bool,
+) -> anyhow::Result<Option<ResumeGoalConsent>> {
+    let changed = || {
+        SupervisorError::helm(
+            ErrorKind::Conflict,
+            "The host, launch or conversation changed. Check the goal again before resuming."
+                .into(),
+        )
+    };
+    let Some(answer) = answer else {
+        if (restart || named.is_some())
+            && proposed
+                .or(expected_launch)
+                .is_some_and(|launch| launch.agent_kind().requires_goal_inspection())
+        {
+            return Err(changed().into());
+        }
+        return Ok(None);
+    };
+    let inspected = answer.inspection;
+    if answer.host != claim.host
+        || answer.incarnation != claim.incarnation
+        || answer.entry_uuid != claim.entry_uuid
+        || answer.identity != claim.identity
+        || !inspected.launch.agent_kind().requires_goal_inspection()
+        || restart != inspected.expected_launch.is_some()
+        || (!restart && named.is_none())
+        || expected_launch
+            .is_some_and(|expected| Some(expected) != inspected.expected_launch.as_ref())
+        || proposed.or(inspected.expected_launch.as_ref()) != Some(&inspected.launch)
+        || named.is_some_and(|target| target.conversation != inspected.thread_id)
+    {
+        return Err(changed().into());
+    }
+    Ok(Some(inspected))
+}
+
+/// Both inspection and dispatch must reject ambiguous edits before contacting the host.
+fn restart_edit(
+    with: Option<farhelm_proto::LaunchSelection>,
+    command: Option<farhelm_proto::CommandLaunch>,
+) -> anyhow::Result<Option<LaunchRequest>> {
+    match (with, command) {
+        (None, None) => Ok(None),
+        (Some(selection), None) => Ok(Some(LaunchRequest::Agent { selection })),
+        (None, Some(command)) => Ok(Some(LaunchRequest::Command(command))),
+        (Some(_), Some(_)) => Err(invalid_request(
+            "a restart names at most one of with or with_command".into(),
+        )),
+    }
 }
 
 /// `POST /api/sessions/{id}/restart` — relaunch the session's agent
@@ -3778,15 +4060,9 @@ pub(crate) async fn restart_session(
         Ok(key) => key,
         Err(error) => return http_error(error),
     };
-    let with = match (req.with, req.with_command) {
-        (None, None) => None,
-        (Some(selection), None) => Some(LaunchRequest::Agent { selection }),
-        (None, Some(command)) => Some(LaunchRequest::Command(command)),
-        (Some(_), Some(_)) => {
-            return http_error(invalid_request(
-                "a restart names at most one of with or with_command".to_string(),
-            ));
-        }
+    let with = match restart_edit(req.with, req.with_command) {
+        Ok(edit) => edit,
+        Err(error) => return http_error(error),
     };
     await_session_action(Arc::clone(&state), LateAction::Restart, false, async move {
         let title = listed_title(&state, &key).await;
@@ -3794,6 +4070,7 @@ pub(crate) async fn restart_session(
             &state,
             RestartTarget {
                 key: &key,
+                goal_consent: req.goal_consent,
                 bulk: req.bulk,
                 expected_incarnation: req.expected_incarnation,
             },
@@ -3829,9 +4106,10 @@ pub(crate) async fn restart_session(
 /// `stop_if_running` deliberately reaches the supervisor unchanged:
 /// it alone can revalidate the current offer and liveness immediately before
 /// destructive work. So does `expected_launch`, the stored launch an agent's
-/// approval card showed (`None` from the GUI, whose Restart dialog states no
-/// launch): only the supervisor can compare it with the stored launch under
-/// the claim that keeps a Restart with from landing in between.
+/// approval card showed. The GUI sends its own launch precondition inside
+/// `goal_consent` when resuming can start autonomous work. Only the
+/// supervisor can compare either one with the stored launch under the
+/// claim that keeps a Restart with from landing in between.
 pub(crate) async fn do_restart_session(
     state: &AppState,
     key: &store::SessionKey,
@@ -3839,11 +4117,13 @@ pub(crate) async fn do_restart_session(
     with: Option<LaunchRequest>,
     confirm_yolo: bool,
     expected_launch: Option<farhelm_proto::SessionLaunch>,
+    goal_consent: Option<ResumeGoalInspection>,
 ) -> anyhow::Result<(manager::SessionClaim, farhelm_proto::SessionInfo)> {
     resolve_and_restart_session(
         state,
         RestartTarget {
             key,
+            goal_consent,
             bulk: false,
             expected_incarnation: None,
         },
@@ -3858,6 +4138,7 @@ pub(crate) async fn do_restart_session(
 
 /// A session key survives reconnects. An optional incarnation keeps a connection-scoped decision from doing so.
 struct RestartTarget<'a> {
+    goal_consent: Option<ResumeGoalInspection>,
     key: &'a store::SessionKey,
     bulk: bool,
     expected_incarnation: Option<u64>,
@@ -3904,34 +4185,15 @@ async fn resolve_and_restart_session(
 ) -> anyhow::Result<(manager::SessionClaim, farhelm_proto::SessionInfo)> {
     let RestartTarget {
         key,
+        goal_consent,
         bulk,
         expected_incarnation,
     } = target;
     // Both the GUI's edited restart and the agent's plain one enter here.
     let _mutation = state.manager.activity().mutation(key.host);
     let id = key.session_id.as_str();
-    // Resolved before routing: a malformed edit is the caller's to fix
-    // wherever the session lives.
-    // Restart with records no launch history or remembered settings, so the
-    // registration the edit was compiled from is not needed past this point.
-    let with = match with {
-        Some(request) => Some(
-            resolve_registered_launch(&state.store, request, || RestartRegistrationMissing.into())
-                .await?
-                .0,
-        ),
-        None => None,
-    };
-    if let Some(value) = conversation.as_ref() {
-        let launch = with.as_ref().ok_or_else(|| {
-            invalid_request("a named restart requires Restart with an agent launch".into())
-        })?;
-        // Preserve the local refusal precedence. The actual argv is built
-        // again below after Settings has supplied the final trust choice.
-        launches::named_start(launch, value.clone()).map_err(invalid_request)?;
-    }
-    let (claim, client) = route_session(state, key).await?;
-    let source = cached_active_launch(state, key).await?;
+    let with = resolve_restart_edit(state, with, conversation.as_deref()).await?;
+    let (claim, client, source) = restart_source(state, key).await?;
     crate::precondition::incarnation_holds(&claim, expected_incarnation)?;
     if let Some(launch) = with
         .as_ref()
@@ -3943,14 +4205,107 @@ async fn resolve_and_restart_session(
     // Even a valid edit cannot change the agent type on Restart with.
     // If the cache lacks the row, the supervisor still enforces that rule
     // and requires a resumable launch for plain Restart.
-    if let Some(source) = source {
+    if let Some(source) = source.as_ref() {
         require_restartable_launch(
-            &source,
+            source,
             "use Replace with to choose another agent or command",
         )?;
     }
-    // Restart with composes for the session's recorded directory. Plain
-    // Restart carries no replacement launch and replays the stored choice.
+    let (with, named_start) = resolve_resume_target(state, &claim, with, conversation).await?;
+    let needs_check = source
+        .as_ref()
+        .is_some_and(|launch| launch.agent_kind().requires_goal_inspection());
+    // A batch has no per-session answer. Inspect each marked row only
+    // when its turn arrives and forward only an inactive observation.
+    let goal_consent = if bulk && needs_check {
+        Some(inspect_bulk_restart(&claim, &client, id).await?)
+    } else {
+        goal_consent
+    };
+    let goal_consent = check_goal_consent(
+        &claim,
+        goal_consent,
+        expected_launch.as_ref().or(source.as_ref()),
+        with.as_ref().map(TrustResolvedLaunch::as_launch),
+        named_start.as_ref(),
+        true,
+    )?;
+    let session = do_restart_session_named(
+        state,
+        &claim,
+        &client,
+        id,
+        RestartSpec {
+            bulk,
+            stop_if_running,
+            with,
+            confirm_yolo,
+            expected_launch,
+            named_start,
+            goal_consent,
+        },
+    )
+    .await?;
+    Ok((claim, session))
+}
+
+/// An inconclusive probe and a lost reply both leave the session out of
+/// the batch. Only restarting this row individually can ask for consent.
+async fn inspect_bulk_restart(
+    claim: &manager::SessionClaim,
+    client: &SupervisorClient,
+    id: &str,
+) -> anyhow::Result<ResumeGoalInspection> {
+    let skipped = || {
+        SupervisorError::helm(
+            ErrorKind::Conflict,
+            "The conversation may have an active goal. Use Restart on this session alone.".into(),
+        )
+    };
+    let answer = inspect_resume_goal_on_host(claim, client, Some(id.to_owned()), None, None, None)
+        .await
+        .map_err(|_| skipped())?;
+    if answer.inspection.goal.requires_consent() {
+        return Err(skipped().into());
+    }
+    Ok(answer)
+}
+
+/// A malformed edit is the caller's to fix wherever the session lives.
+/// Validate before routing and build the final argv once trust is known.
+async fn resolve_restart_edit(
+    state: &AppState,
+    with: Option<LaunchRequest>,
+    conversation: Option<&str>,
+) -> anyhow::Result<Option<SessionLaunch>> {
+    let with = match with {
+        Some(request) => Some(
+            resolve_registered_launch(&state.store, request, || RestartRegistrationMissing.into())
+                .await?
+                .0,
+        ),
+        None => None,
+    };
+    if let Some(value) = conversation {
+        let launch = with.as_ref().ok_or_else(|| {
+            invalid_request("a named restart requires Restart with an agent launch".into())
+        })?;
+        launches::named_start(launch, value.to_owned()).map_err(invalid_request)?;
+    }
+    Ok(with)
+}
+
+/// Use the same destination trust for the inspection and the eventual
+/// launch. Plain Restart has no edit and retains its stored trust.
+async fn resolve_resume_target(
+    state: &AppState,
+    claim: &manager::SessionClaim,
+    with: Option<SessionLaunch>,
+    conversation: Option<String>,
+) -> anyhow::Result<(
+    Option<TrustResolvedLaunch>,
+    Option<farhelm_proto::NamedConversationStart>,
+)> {
     let with = match with {
         Some(launch) => Some(
             normalize_launch_workspace_trust(
@@ -3970,22 +4325,7 @@ async fn resolve_and_restart_session(
             launches::named_start(launch.as_launch(), value).map_err(invalid_request)
         })
         .transpose()?;
-    let session = do_restart_session_named(
-        state,
-        &claim,
-        &client,
-        id,
-        RestartSpec {
-            bulk,
-            stop_if_running,
-            with,
-            confirm_yolo,
-            expected_launch,
-            named_start,
-        },
-    )
-    .await?;
-    Ok((claim, session))
+    Ok((with, named_start))
 }
 
 /// Inputs whose local validation and workspace policy are fixed for dispatch.
@@ -3994,6 +4334,7 @@ async fn resolve_and_restart_session(
 /// is instead the stored launch shown on an agent's approval card: it remains
 /// raw because the supervisor compares it, rather than starting it as an edit.
 struct RestartSpec {
+    goal_consent: Option<ResumeGoalConsent>,
     bulk: bool,
     stop_if_running: bool,
     with: Option<TrustResolvedLaunch>,
@@ -4016,6 +4357,7 @@ async fn do_restart_session_named(
     spec: RestartSpec,
 ) -> anyhow::Result<farhelm_proto::SessionInfo> {
     let RestartSpec {
+        goal_consent,
         bulk,
         stop_if_running,
         with,
@@ -4040,6 +4382,7 @@ async fn do_restart_session_named(
             with.map(TrustResolvedLaunch::into_launch),
             expected_launch,
             named_start,
+            goal_consent,
             setup_persistent_hooks,
             extra_instructions,
         )
@@ -5939,6 +6282,7 @@ async fn replace_session_inner(
     // `settings_from_source` is a separate question: the guarded answer takes
     // the "replace with" arm although its settings were copied.
     let conversation = with.as_mut().and_then(|body| body.conversation.take());
+    let goal_consent = with.as_mut().and_then(|body| body.goal_consent.take());
     // An initial prompt is only ever the user's explicit entry in a "replace
     // with" body, sent in the same body an ordinary create sends
     // (R-2MM5W). A plain Replace has none: the
@@ -5991,6 +6335,7 @@ async fn replace_session_inner(
         &claim,
         &client,
         CreateSpec {
+            goal_consent,
             bulk_replace: bulk.then(|| farhelm_proto::BulkReplace {
                 session_id: id.to_owned(),
                 guard,

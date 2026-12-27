@@ -37,15 +37,16 @@ reclaim do with agent hosts.
 - R-1PMHJ: Only the state-directory owner contacts or adopts an `agent_host` run (using the confirmed socket, or a
   launch record under R-HQJ57 when the launch is unconfirmed or a later one is recorded) without repeating input;
   permanent refusal cannot establish liveness for Stop, Restart, or ended-agent Delete (detail).
-- R-BQ832: Restart (and Restart with) refuses unsafe runs. An unnamed Restart refuses an unconfirmed Codex root or a
-  mismatch with the conversation whose transcript it would carry, even for a clear no accepted checkpoint holds. It also
-  refuses a mismatch with the last conversation seen before the host went, even across attempts that have yet to open
-  one, except for a clear lost with that host. A clear finishing later keeps that matching pair (R-BPTZ2). Restart
-  settles all other recorded agent hosts (and current launch when no runtime), re-checks consent and state as the old
-  runtime closes (including confirmed background work while Waiting), sweeps pinned trees, starts a fresh host carrying
-  the prompt record and undelivered list, transcript (after an unconfirmed launch no runtime caught up with, the newest
-  settled host's), conversation and (on plain Restart) any persisted model/effort overrides, and ends the old host while
-  keeping shell tabs (Restart with clears the overrides, refusal and unwind matrix in detail).
+- R-BQ832: Restart (and Restart with) refuses unsafe runs. A Codex resume requires verified capture and a matching goal
+  decision. An unnamed Restart refuses an unconfirmed Codex root or a mismatch with the conversation whose transcript it
+  would carry, even for a clear no accepted checkpoint holds. It also refuses a mismatch with the last conversation seen
+  before the host went, even across attempts that have yet to open one, except for a clear lost with that host. Only ACP
+  can keep the matching pair when a clear finishes later. Refuse a Codex Restart whose capture changed (R-BPTZ2).
+  Restart settles all other recorded agent hosts (and current launch when no runtime), re-checks consent and state as
+  the old runtime closes (including confirmed background work while Waiting), sweeps pinned trees, starts a fresh host
+  carrying the prompt record and undelivered list, transcript (after an unconfirmed launch no runtime caught up with,
+  the newest settled host's), conversation and (on plain Restart) any persisted model/effort overrides, and ends the old
+  host while keeping shell tabs (Restart with clears the overrides, refusal and unwind matrix in detail).
 - R-BYFGV: Stop sweeps the pinned child tree and keeps the host for the final transcript; Delete preflights all recorded
   runs without displacing the active runtime, sweeps every verified child tree, and ends the runtime and verified hosts
   over kept connections, else by verified signal (an unanswering recorded host only on unconditional Delete; detail).
@@ -77,7 +78,8 @@ The driver gives the runtime its earliest outstanding deadline in Unix milliseco
 again under the runtime lock before handing over input, including on a busy stream. Wait for journal replay and room for
 a whole step first. A reply or exit may already be in the journal. Leave broken startup input to R-650Q4's grace period.
 Codex allows 30 minutes for initialization, which can wait on checkout preparation, and 60 seconds for each subsequent
-setup request. An expired request fails the exchange and asks for an immediate checkpoint. Adoption never renews a
+setup request. An expired mandatory setup request fails the exchange and asks for an immediate checkpoint. Expiry of a
+clear abandons the candidate. All history reads after a gap share one deadline (R-2G0T3). Adoption never renews a
 deadline.
 
 enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::exactly_the_direct_agent_kinds_have_a_driver,
@@ -103,8 +105,10 @@ earlier core can use the identity only if both agree. A transient loss, a refuse
 no identity. Identifying a launch says nothing about liveness (R-1PMHJ) and permits no input (R-HADPJ).
 
 Agent output deferred for lack of room (`CONTRACT.md`, R-PS4ZX) is read again the same way, keeping the runtime's state:
-a checkpoint is stored at the deferred offset, a new connection asks `Info`, and a `Read` from that offset starts with
-that checkpoint's own record, which the runtime passes over by its sequence number, and repeats the exit and the
+a checkpoint is stored at the deferred offset or, for an unfinished Codex reply, at the start of that line. The journal
+supplies the prefix on adoption so a checkpoint never needs raw configuration or history pages. Skip interleaved stderr
+already accounted for in the checkpoint. A new connection asks `Info`, and a `Read` from the checkpoint offset starts
+with that checkpoint's own record, which the runtime passes over by its sequence number, and repeats the exit and the
 streams' closing it had ignored. Input the old connection left in flight is settled from that `Info`, as on an adoption.
 Keeping the state is what keeps the viewers attached and the conversation reported through it; a re-adoption would
 rebuild the same state from that checkpoint, so the new connection seeing any other tag or checkpoint falls back to one.
@@ -172,15 +176,18 @@ snapshot would already show the queue without the removed prompts. Then the held
 queue update carrying the change (`CONTRACT.md`, R-ZE9PQ), unless the clear also replaced the transcript. Otherwise
 viewers keep their receivers until that answer and on a refusal.
 
-Hold events and refuse attachment during a change of root confirmation too (R-K32D7). A change in confirmation alone
-keeps existing viewers on the same channel.
+Hold events and refuse attachment during a change of root confirmation too (R-K32D7). On a Codex clear the old
+attachments become stale at acceptance of the candidate. Wait for durable withdrawal of the old capture before
+publishing the new root, even on adoption of the checkpoint containing the switch. A change in confirmation alone keeps
+existing viewers on the same channel.
 
 Returning a rejected prompt to its sender waits for a checkpoint like a retraction, even when it already left the queue.
 Remember the sending attachment only while the prompt is open. Forget it on takeover. A viewer settling its outbox from
 a snapshot gets the open turn number for each record entry that belongs to that turn, even when the transcript has lost
 the row (R-ACCKR).
 
-enforced_by: test:runtime/tests.rs::one_prompt_has_one_fate_with_steering,
+enforced_by: test:runtime/tests/codex.rs::a_candidate_and_its_first_prompt_survive_both_commit_boundaries,
+test:runtime/tests.rs::one_prompt_has_one_fate_with_steering,
 test:runtime/tests.rs::a_refusal_survives_a_full_or_closed_private_channel,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::interrupted_catchup_keeps_a_lost_clear_without_publishing_it,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_checkpoint_proves_a_clear_even_if_the_displaced_core_missed_the_ack,
@@ -263,9 +270,18 @@ that work both when deciding and under the input lock at close. A wait alone or 
 require that consent. A fresh host inherits neither outstanding decisions nor live worker state from its predecessor.
 Those survive adoption of the same host (R-AE47K).
 
+Apply R-KA324 to every Codex resume, including a named Restart with. Check the current durable capture, other possible
+owners and a fresh app server's metadata before stopping the agent. Require the decision for the same thread, launches
+and goal state, including explicit consent on the owning helm for an active or unknown goal. An unchecked thread cannot
+qualify even with consent. Repeat the checks before resuming. A failed check never substitutes a fresh start.
+
+A pending Codex clear alone leaves Restart available on the old root. Keep a copy of prompts held for the result as
+undelivered if Restart closes the runtime while they still wait. Once the candidate passes validation the old ID cannot
+satisfy a new Restart (R-K32D7).
+
 Plain Restart takes both selectors for `LaunchPlan` from the session's stored `direct_config_overrides` if present
 (exact IDs, R-A6JEC), otherwise from the launch. The decision-time commit (R-K32D7) is the cutoff. A switch while
-Restart settles earlier launches comes too late for this Restart, much as a later clear does for the conversation
+Restart settles earlier launches comes too late for this Restart, much as a later ACP clear does for the conversation
 decision (R-BPTZ2). After a host reboot the same stored pair works without a runtime or a transcript to carry. Restart
 with always uses the submitted launch and clears the pair when it opens the generation, even for an identical launch.
 Only a definitive failure restores it (R-C0AHZ).
@@ -307,22 +323,22 @@ name it and what is wrong with it instead; one that cannot be checked at all is 
 Restart that names no conversation is refused when the runtime's conversation is not the one it would resume, since the
 transcript it carries is the runtime's: one conversation would be resumed under another's transcript, and after a clear
 (R-BWGME) the one resumed would be the one the user left. The refusal is decided when Restart reads the conversation and
-the transcript together to choose what to carry (`DirectAgentHandle::restart_decision`). A clear the agent completes
-after that, while the earlier launches are settled with the runtime still open or as the old run closes and stops, does
-not reopen that choice: the run is read again once closed, and its later transcript is carried only while it is still
-the chosen conversation's, so Restart resumes the conversation it chose with that conversation's own transcript, from
-the decision if not from the close (R-BPTZ2). The exception is a clear whose unsaved conversation went with its host, as
-above: the close reads no conversation, and only the prompt record and list go on, with a warning for each prompt
-settled at the close (`CONTRACT.md`, R-ACCKR). Such a clear can still end the Restart through the later checks: a prompt
-it held that sets the agent working before the close is refused without consent (below), and a capture of its
-conversation before the new generation is claimed makes the relaunch's comparison with the recorded conversation refuse
-it, after the old agent was stopped (`CONTRACT/sessions-restart.md`, R-BPTZ2). While the run's host still answers, for a
-conversation the capture would record (a clear that finished after the decision-time capture, or one whose new
-conversation no checkpoint the host accepted holds yet, R-K32D7) the refusal says to try again shortly; for one it
-refuses, which can never be resumed, it says so and names the captured conversation as the one to name. One that has
-stopped retrying its host is refused with or without consent, sweeping nothing and leaving the host untouched (R-HADPJ),
-and the refusal names only what the user can do about the cause. Delete ends a recorded host when its tag reads as this
-session's or, on unconditional Delete, when the recorded host does not answer usefully
+the transcript together to choose what to carry (`DirectAgentHandle::restart_decision`). On ACP, a clear the agent
+completes after that, while the earlier launches are settled with the runtime still open or as the old run closes and
+stops, does not reopen that choice: the run is read again once closed, and its later transcript is carried only while it
+is still the chosen conversation's, so Restart resumes the conversation it chose with that conversation's own
+transcript, from the decision if not from the close (R-BPTZ2). The exception is a clear whose unsaved conversation went
+with its host, as above: the close reads no conversation, and only the prompt record and list go on, with a warning for
+each prompt settled at the close (`CONTRACT.md`, R-ACCKR). Such a clear can still end the Restart through the later
+checks: a prompt it held that sets the agent working before the close is refused without consent (below), and a capture
+of its conversation before the new generation is claimed makes the relaunch's comparison with the recorded conversation
+refuse it, after the old agent was stopped (`CONTRACT/sessions-restart.md`, R-BPTZ2). While the run's host still
+answers, for a conversation the capture would record (a clear that finished after the decision-time capture, or one
+whose new conversation no checkpoint the host accepted holds yet, R-K32D7) the refusal says to try again shortly; for
+one it refuses, which can never be resumed, it says so and names the captured conversation as the one to name. One that
+has stopped retrying its host is refused with or without consent, sweeping nothing and leaving the host untouched
+(R-HADPJ), and the refusal names only what the user can do about the cause. Delete ends a recorded host when its tag
+reads as this session's or, on unconditional Delete, when the recorded host does not answer usefully
 (`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`, R-FYA95, R-JTD92), and still refuses foreign or unreadable
 tags, so a refusal names Delete exactly then: for a checkpoint a newer Farhelm wrote, updating Farhelm on that machine
 or deleting the session; for a tag of a newer version, updating Farhelm only; for another session's tag or one this
@@ -491,6 +507,8 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_resumes_with_session_resume_keeping_the_carried_transcript,
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_falls_back_to_session_load_when_resume_is_not_advertised,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_shell_tab_runs_beside_a_direct_agent_and_survives_its_restart,
+test:runtime/tests/codex.rs::restart_during_a_candidate_keeps_a_copy_of_the_waiting_prompt,
+test:codex/probe.rs::metadata_must_prove_the_exact_root, test:codex/probe.rs::goal_consent_binds_the_objective,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_named_restart_with_resumes_the_named_conversation,
 test:crates/farhelm/tests/e2e/structured_launches.rs::a_stored_direct_agent_session_without_a_conversation_refuses_a_plain_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_refuses_a_host_the_runtime_stopped_retrying,
@@ -569,6 +587,11 @@ driver's checkpoint and out of the conversation report, including the last obser
 Before publishing the new root, require both a host checkpoint holding the switch and a synchronous withdrawal of any
 old capture in `supervisor.db` and its in-memory mirror. No Restart target is stored for an unconfirmed root. Neither an
 earlier launch's ID nor a stale ticker report can stand in for it.
+
+A resume already has independent evidence from the cold read (R-KA324). Only the matching, validated resume reply
+establishes its confirmed root. A clear on that same launch needs a new confirmation. Require an acknowledgement
+covering the switch itself before withdrawing the capture. An earlier checkpoint can finish while a later opening waits.
+Until withdrawal succeeds keep even checkpointed writes to the agent behind the switch (R-650Q4).
 
 Stop reporting the old ID before taking the capture claim. A writer already holding it can finish first. A later one
 must read the report again. Bind withdrawal to the session row's launch generation, even when the adopted host is older.
@@ -651,6 +674,7 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restar
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_retired_run_keeps_its_unsaved_model_choice,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_gap_and_another_adoption_keep_the_original_switch_position,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_saved_switch_cannot_be_ahead_of_its_checkpoint,
+test:runtime/tests/codex.rs::a_candidate_and_its_first_prompt_survive_both_commit_boundaries,
 test:crates/farhelm-supervisor/src/service/ticker.rs::a_tick_without_settled_choices_keeps_the_saved_pair_silently,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_tick_skips_a_claimed_session_and_retries_a_failed_model_write,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_retries_a_switch_accepted_just_before_a_clear,

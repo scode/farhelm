@@ -226,7 +226,13 @@ pub(crate) struct Effects {
     /// included, before this step's events, so they are the first of the
     /// new conversation's, and every viewer attaches again for a snapshot
     /// of it (`CONTRACT.md`, R-ZE9PQ). Set only once the agent named the
-    /// new conversation. A refused opening keeps the old transcript.
+    /// new conversation. A driver opening a candidate must validate
+    /// it before this step and keep the old root on refusal or Stop.
+    /// If the new root needs confirmation, report it through
+    /// [`DirectAgentDriver::unconfirmed_conversation`] in this same
+    /// step. The previous capture must be gone before either a
+    /// prompt for the new root or an unsubscribe for the old one
+    /// can leave the runtime.
     pub(crate) fresh_transcript: bool,
     /// The step took a prompt out of the queue at the user's request: a
     /// viewer took it back (R-HCKBW). The step's queue update says so live, but the removal

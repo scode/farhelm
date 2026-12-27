@@ -5,6 +5,10 @@ admission. Read before changing or removing a cited rule; nothing here is a curr
 
 ## Decisions
 
+- undated (R-KA324, R-RG0ME, R-K2W85) Codex can start spending on a goal before the next prompt. Checking by resuming
+  would already allow that work. The maintainer required a separate metadata read and consent for an active or unknown
+  goal. Consent still can't establish that a thread exists. Even a thread whose first turn was accepted can be missing
+  on disk. See decisions 2 and 6 of `direct-agent-codex`.
 - undated (R-F9K19, R-W5NN8, R-X4A5H) The maintainer chose to withdraw the old Restart target before anyone can see a
   new Codex (Farhelm) conversation. Codex can issue an ID for an empty thread it never saves. Accepting the first user
   turn suffices for capture even though Codex gives no flush guarantee. A later Restart can fail visibly. Falling back

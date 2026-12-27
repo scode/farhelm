@@ -1663,8 +1663,8 @@ fn saves_on_the_host_wait_for_each_other_without_locking_the_folder(cx: &mut Tes
 /// before managing sessions on this host, that Run farhelm commands without asking would cover it, and that agents must
 /// ask for commands. With YOLO and commands pushed on, it reads that YOLO sessions start without asking and no longer
 /// that Farhelm asks, and that agents manage sessions on any host. The own-sessions help then says that agents can
-/// already manage sessions on any host and that this setting takes effect if that is turned off, and nothing about
-/// asking or approvals for sessions, whichever way the switch stands. With own sessions pushed on and commands off, it
+/// already manage sessions on any host and that this setting takes effect if that is turned off.
+/// It still discloses the separate approval for a goal. With own sessions pushed on and commands off, it
 /// reads that agents act on this same host without asking and that other hosts still need an approval, and the commands
 /// help points at the own-sessions setting for this host.
 #[gpui::test]
@@ -1731,6 +1731,13 @@ fn each_permissions_help_follows_its_switch(cx: &mut TestAppContext) {
         for words in words {
             assert!(shown.contains(words), "state {n}: {words:?}");
         }
+        // Both switches must disclose the exception even when one masks the other.
+        assert_eq!(
+            shown
+                .matches("if a goal is active or Farhelm can't tell")
+                .count(),
+            if n == 0 { 0 } else { 2 }
+        );
         assert_eq!(
             shown.contains(ASKS),
             n == 0,

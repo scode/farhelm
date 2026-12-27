@@ -114,7 +114,12 @@ inside a sandbox or container in agent-cli-environments.
 - R-PQBQ7: A launch card shows target host, folder or previewed checkout, agent and its choices with its full start
   command and its full resume command or protocol-resume note (for a command launch, the full start and resume
   commands), and YOLO; every approval for a launch naming a conversation (initial-prompt and wrapper approvals included)
-  shows the full, labelled, escaped conversation ID, and a window unable to show it cannot approve (detail).
+  shows the full, labelled, escaped conversation ID, and a window unable to show it cannot approve (detail). Before
+  checking a Codex (Farhelm) goal, authorize the command and any wrapper under the ordinary rules. The command card
+  explains that the check runs that exact command and that only an inactive goal permits resume without another
+  question. Even on plain Restart or with a command grant, an active or unknown goal needs a separate Allow/Deny card
+  showing the goal state and warning that work and spending may start before the first message (R-D5TWK). Both questions
+  share one deadline (R-DKHMF).
 - R-Z7K9Q: A template write card shows the whole resulting template, command text included, and any ⚡ or number-key
   moves; a template delete card shows the template.
 - R-V4DS0: Text an agent controls is shown as labelled data, never so it could pass for Farhelm's own wording; link
@@ -181,7 +186,7 @@ inside a sandbox or container in agent-cli-environments.
   launch unchanged (exception in detail).
 - R-8TVE4: Plain restart, non-YOLO agent launches (as R-6HYAQ counts them) and Bash or Zsh launches pass the YOLO rule
   and get the ordinary card unless a command permission waives it; an agent-chosen wrapper prefix can still need its own
-  Allow (R-H87KX).
+  Allow (R-H87KX). Resuming an active or unknown Codex (Farhelm) goal always needs one (R-PQBQ7).
 - R-6HYAQ: On a host that asks before YOLO launches, a structured agent launch counts as non-YOLO only when its command
   lines are exactly what this version composes for its choices; otherwise it is refused like a command launch.
 - R-HB607: Agents have no YOLO override: the CLI refuses any `--confirm-yolo`, and the helm ignores one in any request
@@ -207,6 +212,8 @@ inside a sandbox or container in agent-cli-environments.
 ## Rules
 
 ### R-RS4TZ: Acting verbs ask first
+
+The command permissions below never waive the goal question on a Codex (Farhelm) restart, create or spawn (R-D5TWK).
 
 The acting verbs are `farhelm spawn` in every form, `farhelm agent create` (including `--recipe` new-environment
 launches, R-4DZPF), `clone`, `rename`, `stop`, `restart`, `delete`, `prompt` and `open-url`, the template writes, and
@@ -255,10 +262,11 @@ test:crates/farhelm/tests/e2e/agent_relay.rs::a_peer_may_not_ask_as_another_sess
 ### R-M77NW: The run-commands-without-asking setting
 
 The setting is per host, in that host's settings. Actions that require their own direct Allow still ask: host changes
-(R-M5KBT), agent-supplied wrapper prefixes and template writes that keep one (R-H87KX, R-XBBYS), and new environments
-(the agent-cli-environments part).
+(R-M5KBT), agent-supplied wrapper prefixes and template writes that keep one (R-H87KX, R-XBBYS), resuming an active or
+unknown goal (R-D5TWK), and new environments (the agent-cli-environments part).
 
-enforced_by: test:crates/farhelm-helm/src/approvals.rs::a_host_set_to_run_commands_without_asking_is_not_asked
+enforced_by: test:crates/farhelm-helm/src/approvals.rs::a_host_set_to_run_commands_without_asking_is_not_asked,
+test:crates/farhelm-helm/src/approvals.rs::goal_cards_cannot_be_waived_by_either_command_permission
 
 ### R-1CB8C: Link permissions and command authority are separate
 
@@ -375,7 +383,8 @@ enforced_by: review
 ### R-050NV: The same-host permission
 
 "Manage sessions on this host without asking" is a narrower, independent permission on the requesting host. Create
-counts with or without an initial prompt. Clone also requires its source session to be on that host.
+counts with or without an initial prompt. Clone also requires its source session to be on that host. Even on this host,
+a named start or Restart can need its own Allow for a goal (R-PQBQ7).
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::own_host_permission_covers_each_resolved_session_verb,
 test:crates/farhelm-helm/src/approvals.rs::own_session_permission_requires_both_scope_and_grant
@@ -385,6 +394,8 @@ test:crates/farhelm-helm/src/approvals.rs::own_session_permission_requires_both_
 enforced_by: test:crates/farhelm-helm/src/approvals.rs::own_session_permission_requires_both_scope_and_grant, review
 
 ### R-0HEFD: What the same-host permission never covers
+
+An active or unknown goal makes the request ineligible for this grant, even if every session named is on this host.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::own_host_permission_keeps_template_and_host_changes_carded,
 test:crates/farhelm-helm/src/agent_requests.rs::own_host_permission_does_not_authorize_agent_prompts,
@@ -585,6 +596,15 @@ test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::every_kind_shows_exact
 
 ### R-PQBQ7: The launch card
 
+Checking a Codex (Farhelm) goal runs a command on the destination host. Apply the ordinary command and wrapper approval
+rules before the check (R-8TVE4, R-BEJTJ). The command card explains that the shown launch checks the goal and can
+proceed without another question only if the goal is inactive. Both questions share the request's time limit (R-DKHMF).
+
+An agent request to resume a Codex (Farhelm) conversation with an active or unknown goal, even a plain Restart, needs a
+dedicated card with Allow and Deny only. Show the host, full escaped conversation ID, goal state and warning in R-D5TWK.
+Keep all ordinary launch disclosures, including any initial prompt and agent-supplied wrapper prefix. A window that
+cannot show this kind of card cannot approve the request.
+
 For a managed checkout the folder is the exact previewed directory and the source-qualified repository.
 
 An agent's card shows the agent and its choices (model, effort, custom agent, permission flags) with the full start
@@ -611,6 +631,8 @@ test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::direct_agent_cards_sho
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::an_agent_wrapper_card_names_the_agents_prefix,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::named_launch_cards_show_the_full_conversation_with_prompt_and_wrapper,
 test:crates/farhelm-helm/src/agent_requests.rs::named_launch_cards_show_and_dispatch_the_same_conversation,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::resuming_a_goal_warns_before_the_commands_and_only_offers_direct_allow,
+test:crates/farhelm-helm/src/agent_requests.rs::named_spawn_approval_keeps_the_inspected_goal,
 test:crates/farhelm-helm/src/agent_requests.rs::template_base_checkout_names_are_previewed_before_approval_and_replayed,
 review
 
@@ -697,7 +719,8 @@ review
 Exceptions:
 
 - direct-Allow cards (agent wrapper prefixes, template writes that keep a prefix, host add, edit and remove, environment
-  launches) offer no Always allow (R-H87KX, R-XBBYS, R-M5KBT, and the agent-cli-environments part);
+  launches, resuming an active or unknown goal) offer no Always allow (R-H87KX, R-XBBYS, R-M5KBT, R-PQBQ7 and the
+  agent-cli-environments part);
 - qualifying same-host session cards also offer Always allow on <host> only (R-M9ZA5).
 
 enforced_by:
@@ -828,7 +851,7 @@ test:crates/farhelm-helm/src/yolo_guard.rs::yolo_only_and_legacy_launches_need_d
 A plain restart re-runs the session's own stored launch, which the user approved or a host setting allowed when the
 session was created (sessions agents created before these approval cards existed included). An agent launch whose
 permission is not YOLO passes only under R-6HYAQ. Either applicable command permission (R-M77NW, R-050NV) can waive the
-ordinary card.
+ordinary card. Neither can waive the goal warning and direct Allow (R-PQBQ7).
 
 enforced_by: test:crates/farhelm-helm/src/yolo_guard.rs::shell_launches_do_not_require_yolo_confirmation,
 test:crates/farhelm-helm/src/agent_requests.rs::spawning_a_shell_needs_only_the_ordinary_approval,

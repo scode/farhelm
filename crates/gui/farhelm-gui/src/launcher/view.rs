@@ -280,6 +280,7 @@ pub(super) fn show(
     )?;
     launcher.update(cx, |launcher, cx| {
         launcher.layer = Some(layer);
+        launcher.ask_pending_goal(mark, window, cx);
         // A launch the helm refused for YOLO comes back with its question, asked now that it can open in place.
         launcher.ask_pending_yolo(mark, window, cx);
         // So does a launch that waits for "Create a sandbox for this session?", a quick launch's out of sight included.
@@ -850,14 +851,15 @@ pub(crate) struct Launcher {
     /// The YOLO question for a launch the helm refused because its host asks first, from the refusal until it is
     /// answered or the draft changes (`yolo_question`).
     yolo: Option<yolo_question::YoloState>,
+    /// A launch question can come back behind a notice, including from an unseen quick launch. Consume it
+    /// on the first opening so that Cancel and a new press can never reuse an old answer.
+    pub(super) pending_goal: Option<Box<(launch::Submission, farhelm_proto::ResumeGoalInspection)>>,
     /// The permanent answers' host writes still waiting for their reply. Kept apart from `yolo`, which an edit clears,
     /// so the launcher holds still until every write it started has said whether the host's setting changed
     /// (`yolo_question`, "The hold outlives the question").
     pub(in crate::launcher) yolo_writes_in_flight: usize,
-    /// What became of a permanent YOLO answer's host setting when the answer no longer had its question or its launch:
-    /// that the setting was saved, or why it was not (R-Y0FQK). It remains visible alongside newer questions or
-    /// refusals until the next edit or launch. The submit that continues after the answer's own wake keeps it if the
-    /// launcher refuses.
+    /// A host setting can outlive the launch that prompted it. Keep the result beside any later question
+    /// or refusal until the draft changes or a launch goes out (R-Y0FQK).
     yolo_setting_result: Option<(Box<LaunchDraft>, yolo_question::YoloSettingResult)>,
     /// A settings read or question for the agent picked in this launcher. Templates have their own launch path.
     hook_question: Option<hook_question::HookQuestion>,
@@ -1188,6 +1190,7 @@ impl Launcher {
             cancel_focus: cx.focus_handle().tab_stop(true),
             layer: None,
             yolo: None,
+            pending_goal: None,
             yolo_writes_in_flight: 0,
             yolo_setting_result: None,
             hook_question: None,
@@ -1794,7 +1797,11 @@ impl Launcher {
     /// The YOLO and sandbox questions get their inline controls only when the form is shown.
     pub(super) fn waiting_reason(&self, cx: &App) -> crate::notices::WaitingReason {
         use crate::notices::WaitingReason;
-        if self.yolo.is_some() || self.sandbox.is_some() || self.hook_inline(cx).is_some() {
+        if self.pending_goal.is_some()
+            || self.yolo.is_some()
+            || self.sandbox.is_some()
+            || self.hook_inline(cx).is_some()
+        {
             WaitingReason::Question
         } else if matches!(self.note, Some(Note::Banner(_))) {
             WaitingReason::MoreChoices
@@ -2080,11 +2087,16 @@ impl Launcher {
         self.model_field.forget_press();
         self.forget_draft_refusal();
         self.yolo = None;
-        self.yolo_setting_result = None;
         self.sandbox = None;
         self.hook_setup_saved = None;
         self.note = None;
         self.launch_canceled = false;
+    }
+
+    /// A wake or a goal inspection can still return the form without sending a launch. Only the
+    /// launch itself retires the setting notice on an unchanged draft.
+    pub(super) fn launch_sent(&mut self) {
+        self.yolo_setting_result = None;
     }
 
     /// The request a press would send now, with `confirm_yolo` as the user's answer to the YOLO question, or `None`
@@ -2162,13 +2174,7 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) {
         self.refresh_custom_capabilities(cx);
-        // A launch that continues after its own wake is no new press. If it is refused here, the form still has to say
-        // that the host setting was saved (R-Y0FQK).
-        let saved = launch::wake_holds_launcher(self.id, cx)
-            .then(|| self.yolo_setting_result.take())
-            .flatten();
         self.clear_press_result();
-        self.yolo_setting_result = saved;
         // A refused press carries default consent so the form can explain the actual refusal.
         // Check a launchable request even on the hidden continuation after a host wake.
         if self.unwarned_draft(source, cx) && self.refusal(cx).is_none() {
@@ -2230,10 +2236,74 @@ impl Launcher {
         }
         // Taken only here, where the launch goes out: a press that wakes the host launches on a later connection.
         self.launched_folder = self.check_key(cx);
-        if launch::start(cx.entity(), request, host, target, mark, window, cx) {
-            self.yolo_setting_result = None;
+        let submission = launch::Submission {
+            request,
+            host,
+            target,
+            source,
+            confirm_yolo: yolo_consent.is_some(),
+        };
+        if launch::start(self, submission, mark, window, cx) {
             self.hide(window, cx);
         }
+    }
+
+    /// A goal answer can't approve different launch settings or new losses on the source. The latter includes
+    /// local drafts which neither the helm nor the supervisor can see.
+    pub(super) fn still_applies(
+        &self,
+        submission: &launch::Submission,
+        answer: &farhelm_proto::ResumeGoalInspection,
+        cx: &App,
+    ) -> bool {
+        self.source_consent(cx) == submission.source
+            && self.live_launch(cx) == answer.inspection.expected_launch
+            && self.chosen_host(cx).is_some_and(|host| {
+                host.id == answer.host
+                    && host.incarnation == answer.incarnation
+                    && host.identity == answer.identity
+                    && submission
+                        .target
+                        .as_ref()
+                        .is_some_and(|target| target.applies_to(host))
+            })
+            && self
+                .request(submission.confirm_yolo, submission.source, cx)
+                .as_ref()
+                == Some(&submission.request)
+    }
+
+    /// Answer above the restored form so Cancel leaves the draft editable. Launch again always inspects again.
+    fn ask_pending_goal(&mut self, mark: &Mark, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending_goal.take() else {
+            return;
+        };
+        let (mut submission, inspection) = *pending;
+        let weak = cx.weak_entity();
+        let question = crate::session_list::restart::goal_question(&submission.host, inspection);
+        crate::prompt::ask(
+            question,
+            None,
+            mark,
+            move |answer, window, cx| {
+                let _ = weak.update(cx, |launcher, cx| {
+                    if !launcher.still_applies(&submission, &answer, cx) {
+                        launcher.launch_dropped(
+                            Note::StaleAnswer(yolo_question::StaleAnswer::Setup),
+                            cx,
+                        );
+                        return;
+                    }
+                    if submission.request.answer_goal(answer)
+                        && launch::start(launcher, submission, Mark::take(cx), window, cx)
+                    {
+                        launcher.hide(window, cx);
+                    }
+                });
+            },
+            window,
+            cx,
+        );
     }
 
     /// Both the preference write and final dispatch require the folder the user approved.

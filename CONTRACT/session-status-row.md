@@ -98,8 +98,8 @@ part; each harness's own status reading is in its harness part.
 - R-A2A3P: A session with no cached status stays unclassified during the post-restart gap (known gap). One whose status
   is lost for good (the supervisor refused its agent's host for good, or cannot read a later launch's host) also shows
   none, and its Delete and Replace always ask (blocked, Error and restart cases in detail).
-- R-CYAAA: An unclassified session restarts without asking, like any agent not reading working, even though its terminal
-  may be live.
+- R-CYAAA: Unclassified status alone triggers no stop question on Restart, even though the terminal may be live. A Codex
+  (Farhelm) goal can still require confirmation.
 
 **Drawing a status**
 
@@ -523,9 +523,9 @@ test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_lost_status_m
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_provisional_unknown_keeps_replace_unasked_with_confirmations_skipped,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::skipped_confirmations_do_not_ask_about_a_passing_unknown_or_an_error
 
-### R-CYAAA: An unclassified session restarts unasked
+### R-CYAAA: Unclassified status on Restart
 
-There is no Restart confirmation, as for any agent that does not read working (R-ZHVGQ).
+The status governs the stop question (R-ZHVGQ). Check the risk of resuming a goal separately (R-D5TWK).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/restart.rs::only_a_working_agent_asks_and_a_skipped_question_consents_only_for_it,

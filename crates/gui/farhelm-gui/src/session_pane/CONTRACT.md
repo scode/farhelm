@@ -23,10 +23,9 @@ The header, menus, cards and Delete shortcut share session action availability w
 
 **The interrupted card**
 
-- R-A8JR4: Restart on the interrupted card runs on the user's one click, with no confirmation; where an earlier
-  release's private tmux server still runs (its ending failed, or it outlived a host recovered from below the upgrade
-  floor), an agent there that the session's process markers and scopes do not reach keeps running beside the one Restart
-  starts (accepted gap).
+- R-A8JR4: Restart on the interrupted card grants no permission to stop work. One click suffices unless a Codex
+  (Farhelm) goal is active or its state is unknown. Then ask about work and spending with Cancel focused, even with Skip
+  on. An agent beyond Farhelm's reach in an old private tmux server can survive Restart (accepted gap).
 - R-CA47T: Replace on the interrupted card keeps its destructive confirmation inline and reuses the row's Replace; on
   success it opens the new session if the source is still the open one, and a refusal stays on the card, or shows under
   the top row while a shell tab is shown. An open Replace confirmation keeps its trigger visibly pressed.
@@ -50,9 +49,17 @@ The header, menus, cards and Delete shortcut share session action availability w
 
 ### R-A8JR4: The interrupted card's Restart
 
-Beyond R-2DFP2: Restart on the interrupted card is the user's own choice; nothing restarts the agent unattended. The
-click is that choice: the card's Restart starts without a confirmation, since an interrupted agent never reads working
-(R-W0R12, R-ZHVGQ).
+Beyond R-2DFP2, the user must choose Restart (R-W0R12). The card never asks to stop a working agent or gives permission
+to do so (R-ZHVGQ). This holds even if the user agrees to resume a goal.
+
+For Codex (Farhelm), use the header's goal check. An active goal or an unknown goal state requires a separate answer
+even with **Skip session confirmations** on (R-HXPNJ). Name the host and conversation, distinguish active from unknown
+and warn that Codex can start work and spend money before the user sends a message. Focus Cancel (R-4PAGG). If the user
+cancels or has moved on before the question can open, send no Restart. A new press checks again.
+
+An inactive goal needs no question. Send the inspection with Restart in that case too, so a goal that became active in
+the meantime can stop the restart. An unreadable reply or a mismatch with the host, installation or stored launch the
+user saw leaves no binding to confirm. Show the refusal and send no Restart.
 
 Accepted gap: on a host where an earlier release failed to end the private tmux server older releases ran their
 terminals in (it logged the failure, started anyway and marked those sessions interrupted), or where that server
@@ -61,7 +68,9 @@ session shows this card, and nothing ends that server except the user or a reboo
 carries the session's agent markers or runs in its recorded scope (R-KSHJ6); an agent there beyond those keeps running
 beside the new one, since the supervisor does not track it.
 
-enforced_by: test:card_tests.rs::the_cards_restart_is_one_click_and_its_wait_and_refusal_show_in_the_card, review
+enforced_by: test:card_tests.rs::the_cards_restart_is_one_click_and_its_wait_and_refusal_show_in_the_card,
+test:card_tests.rs::an_interrupted_goal_waits_for_consent_and_never_gets_stop_permission,
+test:card_tests.rs::only_a_verified_inactive_goal_resumes_immediately, review
 
 ### R-CA47T: The interrupted card's Replace
 

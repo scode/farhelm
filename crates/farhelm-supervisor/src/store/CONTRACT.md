@@ -81,7 +81,8 @@ durability-and-upgrades and session-creation parts; the rules for changing the s
 - R-ZRWZT: Schema 43 stores a direct agent's confirmed model and effort choice IDs separately from its launch. Writes
   check the generation and report order. Plain Restart keeps the pair, Restart with and reload's move of a row to a
   later launch (R-HQJ57) clear it, and only a definitive abort restores it. Existing rows get SQL `NULL`, distinct from
-  a pair with both choices absent.
+  a pair with both choices absent. For Codex (Farhelm), a mid-session pick needs both an accepted turn start carrying it
+  and a matching root settings update. Use the update's position even if it came first.
 - R-N0C8H: Schema 44 records in `sessions.failed_before_host` that a launch failed and left no host. It is set only when
   a refused create is retained, cleared when a relaunch opens a generation or the row moves to a later launch (R-PJ6RK,
   R-HQJ57, R-6EKEX), and restored only by a definitive abort. Existing rows get 0, which proves nothing.

@@ -38,6 +38,9 @@ retired: R-G369D
 
 ## Session notifications
 
+- undated (R-8CRM9) The cold read introduced for `direct-agent-codex` can fail even for a thread whose first turn was
+  accepted. Codex gives no persistence barrier there and a refused read doesn't establish deletion. This is why the
+  warning asks the user to check the saved conversation and the supervisor keeps the capture.
 - undated (R-JP0N2, R-9Q1JR): the old-terminal kind (`old_terminal`) was recorded by earlier releases while something in
   the session ran in an old terminal; source: I0558.11.
 - 2026-12-17 (R-JP0N2, R-9Q1JR, R-2Q321): the startup resolution of every `old_terminal` warning and the

@@ -54,9 +54,11 @@ the environment a launch hands the agent, and checkout preparation in the sessio
   markers and the working directory; rc files are not read again and ordinary aliases and unexported functions are not
   inherited.
 - R-V1J5W: That Bash still honors an inherited `BASH_ENV` and exported Bash functions; Farhelm does not suppress them.
-- R-9GVWJ: Only `LaunchSpec.argv` and a wrapped launch's profile home probe (R-JNRYZ) get `["bash", "-c", line]`; a
-  missing program inside the launch's own line is an ordinary Bash exit (usually 127), with no exit-code classification,
-  while one inside a probe's line leaves the probe unanswered and refuses the launch (R-JNRYZ).
+- R-9GVWJ: Only `LaunchSpec.argv` and two probes for wrapped launches use `["bash", "-c", line]`. The probes check the
+  profile home (R-JNRYZ) or a Codex (Farhelm) resume (R-KA324). A missing program in the launch line is an ordinary Bash
+  exit (usually 127). In a home probe it refuses launch. In a resume probe it leaves the thread unverified. Inspect with
+  the capture's wrapper for the GUI. For an agent request run only the authorized command and check the stored launch
+  before a Restart probe (R-KA324).
 - R-TP897: The shim runs that Bash vector in the session's environment, container sessions use the same path, and
   unwrapped agent launches and legacy snapshots keep direct exec.
 - R-XQKAZ: For an unwrapped Grok Build agent launch, require a bounded version check on the target host before exec and,
@@ -128,11 +130,13 @@ the environment a launch hands the agent, and checkout preparation in the sessio
   session gets them as an `env NAME=value` argv prefix.
 - R-ZVWEX: The supervisor injects Farhelm-managed launch credentials (Claude and Codex API endpoints, chosen by a recipe
   or an ordinary SSH host) from its private state file on every spawn, terminal tabs and Restart included. Codex
-  (Farhelm) refuses a configured Codex endpoint.
+  (Farhelm) refuses any configured Codex endpoint before launch or stopping the old agent. Use that same snapshot for
+  spawn and strip any inherited `FARHELM_CODEX_ENDPOINT_TOKEN`.
 - R-SQYV8: The supervisor reads one agent-credentials snapshot per host-terminal agent, agent-host or tab spawn; Restart
   uses the agent path.
-- R-FXQYA: A missing credentials snapshot leaves the composed environment unchanged; an unreadable one refuses the spawn
-  with the OS I/O error (never file contents), and a malformed one refuses with fixed diagnostics.
+- R-FXQYA: A missing credentials snapshot adds nothing to the composed environment. Codex (Farhelm) still drops the
+  inherited endpoint token (R-ZVWEX). An unreadable snapshot refuses the spawn with the OS I/O error (never file
+  contents), and a malformed one refuses with fixed diagnostics.
 
 **BROWSER forwarding**
 
@@ -218,8 +222,14 @@ test:crates/farhelm/tests/e2e/command_shell.rs::command_bash_honors_configured_s
 
 ### R-9GVWJ: Where `bash -c` applies
 
-Other consumers keep the literal word vector; the home probe runs the launch's own wrapper the way the launch will
-(R-JNRYZ). A missing Bash still produces the shim's exec sentinel (an **error** classification, R-HWJTJ).
+Other consumers keep the literal word vector. The home probe runs the launch's own wrapper (R-JNRYZ). For Codex
+(Farhelm), an agent-requested inspection runs only the command already authorized for that request, including its
+wrapper. A named Create can have a different wrapper from the session that captured the thread. Before an
+agent-requested Restart probe, verify that the stored launch still matches the authorized one. GUI inspection uses the
+capture's accepted launch, including its wrapper, even when the user proposes an edit. The mutation checks again with
+the launch it would run (R-KA324).
+
+A missing Bash at the shim still produces its exec sentinel (an **error** classification, R-HWJTJ).
 
 enforced_by:
 test:crates/farhelm/tests/e2e/command_shell.rs::a_missing_command_program_exits_127_without_an_exec_failure_sentinel

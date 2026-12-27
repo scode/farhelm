@@ -19,13 +19,15 @@ bulk bar and marks in the session-list part.
   warning or recovery promise (R-A24HN). A destructive confirmation otherwise authorizes only what the prompt on screen
   at the click said, and a skipped prompt authorizes only the state the screen showed. Both have exceptions (R-7KJS4,
   R-A4QZ1, R-M5PQW, verified unreachable leftover agent runs on Delete or Replace, R-9BG71, and accepted same-text
-  failed-run re-arming in R-G7ACS and R-2PHC8).
+  failed-run re-arming in R-G7ACS and R-2PHC8). Ask separately before each Codex (Farhelm) resume with an active or
+  unknown goal (R-D5TWK).
 - R-9BG71: Destructive requests carry the shown state as a precondition (verified no-tabs on Delete/Replace showing no
   tabs; same failed run on Stop/Delete/Replace for non-ended direct Errors), enforced in bulk and with confirmations
   skipped, except on a single session's Delete the user confirms again after an override warning (detail).
   Delete/Replace ended-agent and failed-run preconditions cover the displayed run (and unconfirmed launches) without
-  refusing verified unreachable leftover agent runs (warnings, an unanswering main terminal or covered tab, and the
-  Restart exception, in detail). Restart protects confirmed work even while Waiting.
+  refusing verified unreachable leftover agent runs (warnings, an unanswering main terminal or covered tab, and the the
+  Restart exception, in detail). Restart protects confirmed work even while Waiting. Recheck the thread, launch and goal
+  on every Codex (Farhelm) resume, including bulk Restart (R-D5TWK).
 - R-T55JR: A destructive prompt names the processes that are still running and says which ones the action would stop; a
   tab Close's question names the shell and everything it started as a whole. Session and tab help warns that a tmux
   server first started there can end with it, taking work added from other logins too.
@@ -50,9 +52,9 @@ bulk bar and marks in the session-list part.
   with an unsent draft still asks.
 - R-KZ5JW: Skip session confirmations never skips an environment session's Delete, in either form, including bulk
   Delete.
-- R-HXPNJ: Skip session confirmations never skips YOLO, host, trash or configuration-import questions, the Restart with
-  / Replace with launcher, or the activity and mixed-selection warnings for Suspend and Stop and suspend. Only Stop and
-  suspend can exempt work confirmed by a fresh reading on the sessions it stops (R-N0VYH).
+- R-HXPNJ: Skip session confirmations never skips goal, YOLO, host, trash or configuration-import questions, the Restart
+  with / Replace with launcher, or the activity and mixed-selection warnings for Suspend and Stop and suspend. Only Stop
+  and suspend can exempt work confirmed by a fresh reading on the sessions it stops (R-N0VYH).
 - R-0CP42: Settings' Sessions section holds the switch, off by default; its help names what it skips and what it
   excludes, including Replace when it would lose an unsent draft.
 - R-1PRZX: Turning the switch off restores confirmations only once the helm saves it; a refused save keeps them skipped,
@@ -117,6 +119,9 @@ too late to be counted where others were shown (R-7KJS4), leftover background jo
 verified unreachable leftover agent runs (earlier or half-started runs, or a run whose runtime was lost, not held by the
 displayed session) stopped by Delete or Replace (R-9BG71).
 
+Agreeing to stop the old run never authorizes Codex (Farhelm) to resume an active or unknown goal. That requires the
+separate, launch-specific answer in R-D5TWK.
+
 A promise to keep checkout files covers the checkout. The session's prompt attachments are temporary copies (R-80P3Q),
 so Delete and Replace need no separate warning or recovery offer for them. Undelivered recordings keep their separate
 protection (R-3J7J9).
@@ -128,6 +133,9 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_chord_refuses_a
 review
 
 ### R-9BG71: The supervisor refuses more than was shown
+
+On a Codex (Farhelm) resume the supervisor checks the thread, goal state and launch as well (R-D5TWK). Apply this check
+even to an ended session, a bulk request or a Restart that needs no permission to stop work.
 
 The request carries the precondition matching what was shown, and the supervisor refuses, at the moment it acts, when
 the session has more alive than that:
@@ -347,6 +355,9 @@ review
 
 ### R-HXPNJ: What the switch never skips
 
+Always ask about an active or unknown goal before resuming Codex (Farhelm), including from the interrupted card
+(R-D5TWK).
+
 Keep YOLO, host, trash and configuration-import questions and the Restart with and Replace with launchers. The Hosts
 switches govern setup and removal separately. Even when skipping tab questions, Suspend and Stop and suspend keep
 host-wide activity checks (R-N0VYH) and mixed-selection warnings (R-BTHWQ).
@@ -356,13 +367,13 @@ enforced_by: review
 ### R-0CP42: Where the switch lives
 
 Beyond R-CR7XB (what the switch skips): the switch is in Settings' Sessions section, off by default. Its help names
-Stop, Delete, Replace, Restart and tab Close and notes the exclusions: YOLO, host, trash and configuration-import
-questions, deleting or replacing a session with open terminal tabs or whose status Farhelm has lost for good (R-PAD9D,
-R-CR7XB), replacing a session with a retained draft even after exit, deleting a sandbox or container session (R-KZ5JW),
-deleting a stuck session after Farhelm warns about it (R-SBZ3E), and the Mac's `Cmd+W` right after a shown terminal tab
-went and revealed the main tab (R-X3S14). On macOS and Linux the help distinguishes pressing the close-tab shortcut
-right after a shell exits on its own and reveals another shell tab from closing several tabs in a row through Farhelm,
-which stays unasked (R-453WA).
+Stop, Delete, Replace, Restart and tab Close and notes the exclusions: goal (R-D5TWK), YOLO, host, trash and
+configuration-import questions, deleting or replacing a session with open terminal tabs or whose status Farhelm has lost
+for good (R-PAD9D, R-CR7XB), replacing a session with a retained draft even after exit, deleting a sandbox or container
+session (R-KZ5JW), deleting a stuck session after Farhelm warns about it (R-SBZ3E), and the Mac's `Cmd+W` right after a
+shown terminal tab went and revealed the main tab (R-X3S14). On macOS and Linux the help distinguishes pressing the
+close-tab shortcut right after a shell exits on its own and reveals another shell tab from closing several tabs in a row
+through Farhelm, which stays unasked (R-453WA).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::skip_session_confirmations_help_names_both_delete_warnings,

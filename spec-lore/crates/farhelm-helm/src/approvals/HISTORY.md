@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Maintainer decisions
 
+- 2026-12-27 (R-5V5T8, R-P5Y0N, R-QK3AE): The maintainer excluded resuming an active or unknown goal from both command
+  permissions. The launch on a Restart card can stay identical while the goal changes, so holding the request to that
+  launch alone would miss the change. See decision 2 of the `direct-agent-codex` plan.
+
 - 2026-12-26 (R-6CE4M): the Restart heading and waiting-list label now follow the 2026-12-24 decision that a card shows
   what its action leads to.
 

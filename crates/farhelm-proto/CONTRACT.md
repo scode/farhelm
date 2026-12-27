@@ -166,9 +166,16 @@ supervisor use the protocol; they live here because both ends must agree on them
 - R-BE18C: `DeleteSession.force_damaged_records` (false and omitted by default) requires an `unconditional` guard and
   skips only launch records that cannot be read or decoded. `DeleteNeedsUnconditional` and `DeleteNeedsForce` mark
   refusals that an ordinary Delete of one session can override.
+- R-6HNVR: Before resuming Codex (Farhelm), the owning helm gets the captured thread, goal state and launch from
+  `InspectResumeGoal`. For an agent request the helm first authorizes the command, including any wrapper, and sets
+  `use_authorized_launch` so inspection runs only that launch. On an agent Restart the supervisor refuses a stored
+  launch mismatch before inspection. For a user request inspection runs the launch that captured the thread. An active
+  or unknown goal requires explicit consent for that host and observation. For an agent request only a separate Allow
+  counts, even with a standing grant. The supervisor checks again before stopping or resuming.
 - R-M429Y: Marked Restart and both halves of marked Replace carry the batch precondition through YOLO answers, refusing
-  changed actions. Each half of Replace drains reports, refuses a source that can resume or can't be verified even where
-  Delete's guard allows stopping it, and enforces that guard (fields, unverifiable cases and version gate in detail).
+  changed actions and any resume with an active or unknown goal. Each half of Replace drains reports, refuses a source
+  that can resume or can't be verified even where Delete's guard allows stopping it, and enforces that guard (fields,
+  unverifiable cases and version gate in detail).
 - R-5T2HF: SessionInfo.last_activity_at is unix seconds of the last time the supervisor saw the agent working or
   starting to wait for the user (R-R1Z4Y); absent decodes to 0, meaning unknown, never 1970, and a receiver then falls
   back to `created_at` for the displayed age.
@@ -617,12 +624,39 @@ test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_reports_override_re
 test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_forwards_its_source_delete_precondition,
 test:crates/farhelm-helm/src/lib.rs::bare_delete_override_kinds_are_unmarked_conflicts, review
 
+### R-6HNVR: Consent to work before the first prompt
+
+`InspectResumeGoal` checks metadata without stopping a session or resuming a thread. For Restart the helm sends the bare
+session ID and any edited launch and named start. For a named create it sends the directory, resolved launch and named
+start. For an agent request the helm sets `use_authorized_launch` and supplies the command it authorized, including on
+plain Restart. The supervisor checks that launch against the stored one on Restart before running it. Otherwise
+inspection runs the capture's launch (R-KA324).
+
+The supervisor answers `ResumeGoalInspected` for a captured Codex (Farhelm) root on this host, with the thread ID, the
+proposed launch, the stored launch on Restart and the goal state. An active goal carries a fingerprint so one active
+goal cannot stand in for another. A failed goal read counts as unknown. No goal text travels here.
+
+The owning helm binds the observation to the destination entry, incarnation and installation identity. Only an inactive
+goal can proceed without the user's own answer. An agent's request for any other state requires Allow on
+`LaunchWithGoal` or `RestartWithGoal`, whose distinct tags prevent a window that cannot show the warning from approving.
+No standing permission substitutes.
+
+`CreateSession` and `RestartSession` carry the observation as `goal_consent`. Omission grants nothing. The supervisor
+checks the thread, launches and goal state again before stopping or resuming. A change refuses the request. No field in
+the observation supplies a command to execute. The hello excludes peers that would ignore this check (R-BHMV9).
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::resume_goal_inspection_roundtrips,
+test:crates/farhelm-proto/src/approvals.rs::goal_cards_require_a_window_that_can_warn, review
+
 ### R-M429Y: Restart/Replace on marked sessions
 
 For R-CH7N8 and R-T6SEX, `bulk` on the restart or replace body survives a YOLO answer, including a guarded Replace that
 supplies a new launch. The helm sets `RestartSession.bulk` for Restart. For Replace, `CreateSession.bulk_replace` names
 the source on that supervisor and carries its Delete guard. `DeleteSession.bulk_replace` asks for the eligibility check
 again alongside the ordinary guard on that source. Omission means an individual action.
+
+A batch cannot grant goal consent (R-6HNVR). The supervisor refuses a marked Restart with an active or unknown goal even
+if the request carries an answer. A row that needs an individual Restart never falls through to Replace.
 
 The supervisor checks the marked session is still eligible at dispatch. Before each half of Replace it drains pending
 conversation reports and refuses a resumable or unverifiable source. A directly integrated agent's session listed as

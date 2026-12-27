@@ -520,6 +520,12 @@ impl LaunchHarness {
         }
     }
 
+    /// A named start in the launcher has no session yet. Ask the same
+    /// question about autonomous work as Restart asks of a stored session.
+    pub fn requires_goal_inspection(self) -> bool {
+        self.agent_kind().requires_goal_inspection()
+    }
+
     /// The kind a structured row stored before launch kinds existed.
     ///
     /// Conversion validates historical data against its original vocabulary:

@@ -208,12 +208,14 @@ pub fn kind(action: &ApprovalAction) -> &'static str {
         ApprovalAction::LaunchWithPrompt { .. } => "launch_with_prompt",
         ApprovalAction::LaunchWithAgentWrapper { .. } => "launch_with_agent_wrapper",
         ApprovalAction::LaunchWithConversation { .. } => "launch_with_conversation",
+        ApprovalAction::LaunchWithGoal { .. } => "launch_with_goal",
         ApprovalAction::LaunchEnvironment { .. } => "launch_environment_v2",
         ApprovalAction::Rename { .. } => "rename",
         ApprovalAction::Stop { .. } => "stop",
         ApprovalAction::Prompt { .. } => "prompt",
         ApprovalAction::Delete { .. } => "delete",
         ApprovalAction::Restart { .. } => "restart",
+        ApprovalAction::RestartWithGoal { .. } => "restart_with_goal",
         ApprovalAction::TemplateWrite { .. } => "template_write",
         ApprovalAction::TemplateWriteWithShortcuts { .. } => "template_write_with_shortcuts",
         ApprovalAction::TemplateDelete { .. } => "template_delete",
@@ -253,6 +255,7 @@ fn first_message(action: &ApprovalAction) -> Option<&str> {
         ApprovalAction::LaunchWithPrompt { prompt, .. } => Some(prompt.as_str()),
         ApprovalAction::LaunchWithAgentWrapper { prompt, .. }
         | ApprovalAction::LaunchWithConversation { prompt, .. }
+        | ApprovalAction::LaunchWithGoal { prompt, .. }
         | ApprovalAction::LaunchEnvironment { prompt, .. } => prompt.as_deref(),
         ApprovalAction::Launch { .. }
         | ApprovalAction::OpenUrl { .. }
@@ -261,6 +264,7 @@ fn first_message(action: &ApprovalAction) -> Option<&str> {
         | ApprovalAction::Prompt { .. }
         | ApprovalAction::Delete { .. }
         | ApprovalAction::Restart { .. }
+        | ApprovalAction::RestartWithGoal { .. }
         | ApprovalAction::TemplateWrite { .. }
         | ApprovalAction::TemplateWriteWithShortcuts { .. }
         | ApprovalAction::TemplateDelete { .. }
@@ -276,7 +280,7 @@ fn action_words(action: &ApprovalAction) -> &'static str {
     match action {
         ApprovalAction::OpenUrl { .. } => "Open a link in your browser",
         // Only create and ordinary spawn accept a conversation ID (R-HQ0R3). Both start a new session.
-        ApprovalAction::LaunchWithConversation { .. } => {
+        ApprovalAction::LaunchWithConversation { .. } | ApprovalAction::LaunchWithGoal { .. } => {
             "Start a new session in an existing conversation"
         }
         ApprovalAction::Launch { verb, .. }
@@ -298,13 +302,15 @@ fn action_words(action: &ApprovalAction) -> &'static str {
         },
         ApprovalAction::Prompt { .. } => "Send a prompt to a session's agent",
         ApprovalAction::Delete { .. } => "Delete a session and its saved history",
-        ApprovalAction::Restart { launch, .. } => match launch {
-            None => "Restart a session",
-            Some(launch) if restart_can_start_fresh(launch) => {
-                "Restart a session, resuming if a conversation was saved"
+        ApprovalAction::Restart { launch, .. } | ApprovalAction::RestartWithGoal { launch, .. } => {
+            match launch {
+                None => "Restart a session",
+                Some(launch) if restart_can_start_fresh(launch) => {
+                    "Restart a session, resuming if a conversation was saved"
+                }
+                Some(_) => "Restart a session, resuming its conversation",
             }
-            Some(_) => "Restart a session, resuming its conversation",
-        },
+        }
         ApprovalAction::TemplateWrite {
             replaces_existing: false,
             ..
@@ -460,10 +466,42 @@ pub fn sentence_case(words: &str) -> String {
     shown
 }
 
-/// The facts describing the action. A named launch always identifies the conversation separately, including
-/// when the same card needs approval for a wrapper or shows an initial prompt.
+/// A named launch always identifies the conversation separately, including when the same card needs approval
+/// for a wrapper or shows an initial prompt. A command card explains the goal check before it runs. Only
+/// the separate goal card can ask to resume with an active or unknown goal.
 pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
     let mut facts = Vec::new();
+    // Long commands and first messages can push a closing note below the
+    // fold. Put the warning first, in rows that screen readers get too.
+    if let ApprovalAction::LaunchWithGoal { goal, .. }
+    | ApprovalAction::RestartWithGoal { goal, .. } = action
+    {
+        let state = match goal {
+            farhelm_proto::ResumeGoal::Active(_) => "active",
+            farhelm_proto::ResumeGoal::Unknown => "couldn't check whether a goal is active",
+            farhelm_proto::ResumeGoal::Inactive => "inactive",
+        };
+        facts.push(Fact::Words("goal", state));
+        facts.push(Fact::Words(
+            "risk",
+            crate::session_list::restart::GOAL_WARNING,
+        ));
+    } else if let ApprovalAction::LaunchWithConversation { launch, .. }
+    | ApprovalAction::Restart {
+        launch: Some(launch),
+        ..
+    } = action
+        && launch.agent_kind().requires_goal_inspection()
+    {
+        // The check itself runs the wrapper, even if the user later denies
+        // the resume. Explain that on the command card, before it can run.
+        facts.push(Fact::Words(
+            "goal check",
+            "Farhelm runs the command below, including any wrapper, to check the conversation's goal. \
+             If no goal is active, this approval lets Farhelm resume the conversation. If the goal is active \
+             or its status is unknown, Farhelm asks again before resuming.",
+        ));
+    }
     match action {
         ApprovalAction::OpenUrl { url, .. } => {
             // The site the browser will actually contact, parsed the way the browser parses it and spelled in ASCII:
@@ -504,6 +542,15 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
             source,
             ..
         }
+        | ApprovalAction::LaunchWithGoal {
+            host_name,
+            cwd,
+            repo,
+            title,
+            launch,
+            source,
+            ..
+        }
         | ApprovalAction::LaunchWithAgentWrapper {
             host_name,
             cwd,
@@ -530,7 +577,9 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
             );
             // The command may omit the ID or include it with shell quoting. Either way the card needs a
             // separate, labelled conversation ID (R-PQBQ7).
-            if let ApprovalAction::LaunchWithConversation { conversation, .. } = action {
+            if let ApprovalAction::LaunchWithConversation { conversation, .. }
+            | ApprovalAction::LaunchWithGoal { conversation, .. } = action
+            {
                 facts.push(Fact::Value(
                     "conversation",
                     HostText::identity(conversation.as_str()),
@@ -646,8 +695,20 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
             target,
             stop_if_running,
             launch,
+        }
+        | ApprovalAction::RestartWithGoal {
+            target,
+            stop_if_running,
+            launch,
+            ..
         } => {
             session_facts(Role::Target, target, &mut facts);
+            if let ApprovalAction::RestartWithGoal { conversation, .. } = action {
+                facts.push(Fact::Value(
+                    "conversation",
+                    HostText::identity(conversation.as_str()),
+                ));
+            }
             facts.push(Fact::Words(
                 "if busy",
                 if *stop_if_running {
@@ -1265,6 +1326,10 @@ fn has_agent_wrapper(action: &ApprovalAction) -> bool {
                 agent_wrapper: true,
                 ..
             }
+            | ApprovalAction::LaunchWithGoal {
+                agent_wrapper: true,
+                ..
+            }
     )
 }
 
@@ -1346,12 +1411,8 @@ pub const DENY_HELP: &str = "Decline this request and tell the agent";
 /// R-Q7TQ3 says the answer does.
 pub const TUNNEL_HELP: &str = "Open this remote port in your browser through a tunnel";
 
-/// The answer set R-KWAT6 gives the request, in the answer bar's order.
-///
-/// Always allow is offered only on a card whose action may be granted for good: never on a preapproved link, a link
-/// offering Tunnel and open, or a card that needs a direct Allow (host changes, an agent's wrapper prefix, a template
-/// write that leaves a prefix, a new environment). The narrower "on <host> only" is offered only when the helm marks
-/// the request eligible, before the fleet-wide one. A host add's Allow opens the add dialog rather than answering.
+/// Build the buttons in display order (R-KWAT6). Put an eligible host-only grant
+/// before the fleet-wide one. A host add's Allow opens the add dialog.
 fn answers(approval: &PendingApproval, tunnel_offered: bool) -> Vec<Answer> {
     let action = &approval.action;
     let preapproved = matches!(

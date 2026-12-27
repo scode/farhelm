@@ -57,8 +57,8 @@ container and sandbox specifics are in the environments parts.
 - R-2DFP2: An interrupted session shows a centered neutral card explaining that a reboot or update ended the agent, with
   no terminal. It offers Restart when resumable and Replace, otherwise only Replace with the reason (legacy, Cursor and
   old Grok exceptions in detail).
-- R-W0R12: Nothing respawns unattended: an agent restarts or is replaced only when the user chooses it; Restart asks
-  first only about a working agent, so the interrupted card's Restart runs on one click.
+- R-W0R12: Nothing respawns unattended. An agent restarts or is replaced only when the user chooses it. The interrupted
+  card's Restart runs on one click except for an active or unknown Codex (Farhelm) goal (R-D5TWK).
 - R-M2A6W: The system never presumes the original OS process survived a reboot.
 
 **The failure model**
@@ -310,7 +310,7 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::an_interrupted_session_res
 
 Opening an interrupted session shows a centered neutral card in the empty terminal area explaining that a host reboot or
 a Farhelm update ended the agent and that it needs an intentional restart. The terminal stays absent until the user
-restarts the session or confirms replacement (Restart needs no confirmation there, R-W0R12). The card offers Restart
+restarts the session or confirms replacement (Restart asks only about a possible goal, R-W0R12). The card offers Restart
 when the session can resume its conversation (R-3XDE5), and Replace, which starts a fresh session under the same
 settings and keeps its inline destructive confirmation. A session that cannot resume offers only Replace and says why.
 For any legacy session (R-EY4Z6, R-C6P0Z) or a session that selected or declared Cursor (R-HPYP7) or old Grok (R-FYFY9),
@@ -326,13 +326,13 @@ review
 ### R-W0R12: Nothing respawns unattended
 
 Nothing respawns unattended. An agent, especially one launched with permissive flags, restarts or is replaced only when
-the user chooses it. The user's click is that choice: Restart asks for confirmation only when the agent's own status
-reads working (R-ZHVGQ), and an interrupted agent is never working, so Restart on the interrupted card starts on one
-click (R-A8JR4). Replace keeps its destructive confirmation.
+the user chooses it. An interrupted agent has no work to stop (R-ZHVGQ). One click on Restart is enough (R-A8JR4) unless
+a goal could start work on its own. Then warn and ask, starting on Cancel even with Skip session confirmations on
+(R-4PAGG). Replace keeps its destructive confirmation.
 
-Why: a question shown on every Restart gets clicked through unread, so Restart asks only where it would cut off work.
-
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::an_interrupted_goal_waits_for_consent_and_never_gets_stop_permission,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::only_a_verified_inactive_goal_resumes_immediately, review
 
 ### R-M2A6W: No presumed survivors after a reboot
 
