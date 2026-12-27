@@ -757,3 +757,14 @@ cited rule; nothing here is a current rule.
 - 2026-12-27 (R-2G0T3, R-ZE9PQ): A Codex command can finish during another turn. Keep the turn-end cancellation rule
   specific to ACP. A patch reports an operation and its outcome, even on failure. Inventing file contents from it would
   misrepresent both what Codex proposed and what it changed. Source: plan `direct-agent-codex`.
+- 2026-12-27 (R-AE47K, R-PS4ZX, R-2G0T3, R-GB1W8): Codex can reuse a request ID or revise a patch while someone is
+  reading it. Keep the whole proposal and issue a new handle for each decision so an old answer can never grant the new
+  request. The stable API doesn't establish everything command approval could allow. The maintainer chose to leave human
+  review unavailable without that proof. Source: plan `direct-agent-codex`, decision 4.
+- 2026-12-27 (R-FW5K0, R-S4ME6, R-ACCKR, R-HCKBW): A form can ask for connector consent even if the caller looks like an
+  ordinary tool. Require an explicit answer. The maintainer chose to keep root input available while a child waits or a
+  nonblocking form is open. Source: plan `direct-agent-codex`, decision 7.
+- 2026-12-27 (R-N0Z5E, R-ZE9PQ, R-BQ832): One child can be waiting for permission while another is still working.
+  Neither Waiting nor the few rows that fit on screen tell Restart what it would stop. The maintainer chose to ask about
+  confirmed work and keep billed environments awake when tracking is incomplete. Source: plan `direct-agent-codex`,
+  decision 3.

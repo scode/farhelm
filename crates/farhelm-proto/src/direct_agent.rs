@@ -305,7 +305,7 @@ pub fn clear_refused(reason: &str) -> String {
 /// messages, then the ordinary `ReplayComplete` marker, then live events. Neither prompt records nor
 /// acknowledgements belong in the transcript. It also excludes snapshots
 /// and the live-only [`DirectAgentOutput::PhaseChanged`], [`DirectAgentOutput::QueueUpdated`],
-/// [`DirectAgentOutput::PendingChanged`], [`DirectAgentOutput::TurnUncertain`] and
+/// [`DirectAgentOutput::SubagentsUpdated`], [`DirectAgentOutput::PendingChanged`], [`DirectAgentOutput::TurnUncertain`] and
 /// [`DirectAgentOutput::QuestionRequested`]. It excludes [`DirectAgentOutput::PromptRefused`],
 /// [`DirectAgentOutput::QuestionResponseRefused`], [`DirectAgentOutput::ClearRefused`] and a notice of the kind
 /// [`NoticeKind::InputRefused`] too, which answer one viewer and are no part of the conversation.
@@ -353,7 +353,7 @@ pub enum DirectAgentOutput {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt_id: Option<String>,
     },
-    /// The prompt was refused, either before dispatch or by the agent explicitly rejecting a steer.
+    /// The prompt was refused before dispatch or the agent rejected the start or steer after dispatch.
     /// `text` is the reason, for the user. An input that has no ID to name is refused with a
     /// [`NoticeKind::InputRefused`] notice.
     ///
@@ -452,7 +452,7 @@ pub enum DirectAgentOutput {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resolved_at_ms: Option<u64>,
     },
-    /// The agent asks the user to fill in a form before it goes on. The viewer answers with
+    /// The agent asks the user to fill in a form, which can leave the conversation open to prompts. The viewer uses
     /// [`DirectAgentInput::RespondQuestion`] naming the form and its fields by the IDs given here.
     ///
     /// Live only: [`DirectAgentOutput::validate`] refuses it inside a snapshot's transcript, and a viewer that attaches
@@ -485,7 +485,8 @@ pub enum DirectAgentOutput {
         submission_id: String,
         text: String,
     },
-    /// A new turn, including one the agent started without a prompt.
+    /// A new turn, including one the agent started without a prompt. A viewer can target it
+    /// with Stop immediately, even while the agent has yet to accept a prompt.
     TurnStarted {
         /// Supervisor-minted, increasing within one agent run.
         turn: u64,
@@ -528,6 +529,8 @@ pub enum DirectAgentOutput {
     /// gave. Live only: it is never part of a transcript, so [`DirectAgentOutput::validate`] refuses it inside a
     /// snapshot's, and a viewer that attaches later reads the phase from the snapshot instead.
     PhaseChanged { phase: DirectAgentPhase },
+    /// Replace the whole pinned roster, including the count of work outside the root turn. Live only.
+    SubagentsUpdated(Subagents),
     /// The prompts the supervisor holds for the agent changed: `prompts` is the whole queue after the change, oldest
     /// first, and replaces the list the snapshot or an earlier update gave. The supervisor sends one whenever a prompt
     /// joins the queue, leaves it for the agent, is taken back with [`DirectAgentInput::Stop`] or is dropped
@@ -797,6 +800,70 @@ pub enum DirectAgentPhase {
     SessionLost,
 }
 
+/// Cap the space taken from the transcript and editor. The count of hidden rows travels separately.
+pub const DIRECT_AGENT_SUBAGENT_ROWS: usize = 3;
+
+/// Current observations only. A viewer gets no child conversation or address it could send input to.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Subagents {
+    pub rows: Vec<Subagent>,
+    pub overflow: u32,
+    /// Includes running children outside the visible rows and commands that outlived their turn.
+    /// A child waiting for a decision alone contributes nothing.
+    pub background_count: u32,
+    /// Lost output or a tracking limit means zero confirmed workers no longer establishes inactivity.
+    pub incomplete: bool,
+}
+
+/// The key follows one child across follow-ups within a run. The time belongs to its current interval
+/// alone. Both text fields are untrusted and need the same escaping as the rest of the conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Subagent {
+    pub key: u64,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignment: Option<String>,
+    pub state: SubagentState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at_ms: Option<u64>,
+}
+
+/// Idle and completed children leave the pinned list. Neither outcome proves success.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubagentState {
+    Running,
+    Waiting,
+    Unknown,
+    Interrupted,
+    Failed,
+}
+
+impl Subagents {
+    /// Empty rosters cost nothing on sessions without delegation or background work.
+    fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+
+    /// Apply the same bounds on attach and on each live replacement. Duplicate keys would make a
+    /// reused child indistinguishable from two children working at once.
+    fn validate(&self) -> Result<(), DirectAgentError> {
+        if self.rows.len() > DIRECT_AGENT_SUBAGENT_ROWS {
+            return Err(bound!("too many pinned subagents"));
+        }
+        for (index, row) in self.rows.iter().enumerate() {
+            if row.key == 0 || self.rows[..index].iter().any(|other| other.key == row.key) {
+                return Err(bound!("invalid or repeated subagent key"));
+            }
+            check_label("subagent", &row.label)?;
+            if let Some(assignment) = &row.assignment {
+                check_label("subagent assignment", assignment)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The state a fresh attach starts from: what the session looks like now, and the transcript that led here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DirectAgentSnapshot {
@@ -830,6 +897,9 @@ pub struct DirectAgentSnapshot {
     /// that is not here is over, whatever the transcript shows (R-6A50T).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_questions: Vec<QuestionRequest>,
+    /// The pinned rows as of attach. A later [`DirectAgentOutput::SubagentsUpdated`] replaces them all.
+    #[serde(default, skip_serializing_if = "Subagents::is_empty")]
+    pub subagents: Subagents,
     /// Prompts the supervisor still holds, oldest first. Every later change reaches a live viewer as a
     /// [`DirectAgentOutput::QueueUpdated`]. Settle a send from the record that follows this snapshot (R-6A50T).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1030,6 +1100,10 @@ pub enum PlanStatus {
 pub struct PermissionRequest {
     /// Supervisor-assigned, unique among the session's requests while it waits; echoed back in the answer.
     pub request_id: String,
+    /// A linked child is waiting for permission. The root can still take prompts while the child waits.
+    /// Changing who asks invalidates any choice the viewer carried over a reconnect.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub child: bool,
     /// The tool call the request is about, when it is about one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call: Option<String>,
@@ -1261,6 +1335,7 @@ impl DirectAgentOutput {
         match self {
             DirectAgentOutput::Snapshot(snapshot) => {
                 snapshot.meta.validate()?;
+                snapshot.subagents.validate()?;
                 validate_plan(&snapshot.plan)?;
                 check_list("pending permissions", snapshot.pending_permissions.len())?;
                 for request in &snapshot.pending_permissions {
@@ -1292,6 +1367,9 @@ impl DirectAgentOutput {
                         // stale phase over the snapshot's own.
                         DirectAgentOutput::PhaseChanged { .. } => {
                             return Err(bound!("a snapshot's transcript holds a phase change"));
+                        }
+                        DirectAgentOutput::SubagentsUpdated(_) => {
+                            return Err(bound!("a snapshot's transcript holds a subagent update"));
                         }
                         // The same for the queue: the snapshot's `queued_prompts` is the queue, and a replayed update
                         // would put back prompts that have since left it.
@@ -1443,6 +1521,7 @@ impl DirectAgentOutput {
                 text,
             } => question::validate_refusal(request_id, submission_id, text)?,
             DirectAgentOutput::SessionMetaUpdated(meta) => meta.validate()?,
+            DirectAgentOutput::SubagentsUpdated(roster) => roster.validate()?,
             DirectAgentOutput::Prompts {
                 ledger,
                 record,
@@ -1495,6 +1574,7 @@ impl PermissionRequest {
         // Keep this exhaustive so adding a field forces a decision about its effect on consent.
         let Self {
             request_id,
+            child,
             tool_call,
             title,
             locations,
@@ -1503,6 +1583,7 @@ impl PermissionRequest {
             requested_at_ms: _,
         } = self;
         request_id == &other.request_id
+            && child == &other.child
             && tool_call == &other.tool_call
             && title == &other.title
             && locations == &other.locations
@@ -1715,7 +1796,7 @@ pub enum DirectAgentInput {
     /// or waits ([`DirectAgentOutput::ClearRefused`]). See R-BWGME for the driver's rules and R-QHC43 for the editor's
     /// handling of `/clear`.
     NewConversation,
-    /// Submit, decline or cancel a waiting form, by the IDs it was given ([`QuestionRequest`]).
+    /// Submit a waiting form by its IDs, or decline or cancel it if [`QuestionRequest::submit_only`] is false.
     ///
     /// The supervisor takes at most one response per form. It answers this one with a
     /// [`DirectAgentOutput::QuestionResolved`] or, to this viewer alone, a

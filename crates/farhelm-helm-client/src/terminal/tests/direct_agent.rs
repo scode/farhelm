@@ -37,6 +37,7 @@ fn snapshot(reply: &str) -> DirectAgentOutput {
         turn: None,
         pending_permissions: Vec::new(),
         pending_questions: Vec::new(),
+        subagents: Default::default(),
         queued_prompts: Vec::new(),
         pending: None,
         transcript: vec![delta(reply)],

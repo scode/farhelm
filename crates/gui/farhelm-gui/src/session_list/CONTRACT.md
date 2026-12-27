@@ -82,7 +82,9 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   few beyond; every other row is reachable by scrolling.
 - R-12H9H: A blocked session reads as waiting through `SessionRow::effectively_waiting` on the status surfaces and
   attention-signal checks (list in detail); lifecycle guards (Restart's working question R-ZHVGQ, Replace, Delete,
-  Suspend) read the raw supervisor status, so a blocked mark never counts there.
+  Suspend) read the raw supervisor status and applicable background work flags, so a blocked mark never counts there.
+  Present Restart again if the background work flag changes. For Suspend use a fresh listing and ask on incomplete child
+  reports even for Stop targets (R-N0VYH).
 - R-B7W3Y: The `switch` signal is sent only from the user's own switch, only while the window is active, and only for a
   row that reads as waiting; it is best effort on the UI channel's unordered lane (accepted propagation gap in detail).
 - R-Y97EV: When a session's locality is unknown, its row's host-mark slot stays blank.
@@ -220,9 +222,14 @@ attention-signal checks:
   `session_pane.rs`).
 
 Lifecycle guards read the raw supervisor status, so a blocked agent that its supervisor reports working still gets
-Restart's question.
+Restart's question. A direct agent can report Waiting and still have confirmed background work. Count that work for
+Restart, including the consent given when skipping the question, and require a new presentation if the flag changes.
+Suspend checks the host's fresh listing and also asks on incomplete child reports, even for a Stop target (R-N0VYH).
 
 enforced_by: test:blocked_tests.rs::a_blocked_live_or_unclassified_row_draws_the_waiting_mark,
+test:menu_tests.rs::changed_session_consent_needs_a_new_frame,
+test:restart.rs::only_a_working_agent_asks_and_a_skipped_question_consents_only_for_it,
+test:environment_tests.rs::only_conclusive_fresh_statuses_let_suspend_go_ahead,
 test:blocked_tests.rs::a_muted_blocked_row_keeps_its_red_dot_with_the_bell_after_its_title,
 test:filters/tests.rs::a_blocked_row_shows_under_waiting_and_never_under_running_or_idle,
 test:groups_tests.rs::a_blocked_member_raises_its_collapsed_groups_mark_to_waiting, review

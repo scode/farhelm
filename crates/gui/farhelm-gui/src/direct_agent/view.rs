@@ -114,7 +114,7 @@
 //! to an idle one. Each press does one thing: puts an open form away, takes back the newest prompt the supervisor
 //! holds, or stops what runs or waits. A prompt taken back goes into the editor as above, or beside a draft into the
 //! prompt history. Ctrl+C with nothing selected clears a draft first (kept in the prompt history, so a slip loses
-//! nothing) and never takes back a prompt. In the empty editor it stops the turn, but not one that waits on a form.
+//! nothing) and never takes back a prompt. In the empty editor it stops the turn unless a blocking question waits.
 //!
 //! Both act only on what the frame on screen showed ([`Stoppable`]), and a stop names it, so a press that finds its
 //! target gone stops nothing else. That can be the turn of a prompt of ours still on its way, even before the view
@@ -209,8 +209,8 @@
 //! A form takes the prompt editor's place while it is open and is a line above the editor while it isn't. When it opens
 //! by itself, what the user has to do before a key is the form's, and how an answer is sent and settled are in
 //! `question_dock`. This module only gives way: it draws no editor while the user is in a form, holds Enter's prompt
-//! back while one waits, has Escape put the form away before anything else, and keeps Ctrl+C from stopping the turn
-//! under it (R-ATSYP).
+//! back only for a blocking question, and has Escape put the form away before anything else. Only a blocking
+//! question keeps Ctrl+C from stopping the turn (R-ATSYP).
 //!
 //! ## Attachments
 //!
@@ -318,11 +318,12 @@
 //! nothing in it can be selected, copied or counted. Every new line moves the earlier ones up with no scrolling to show
 //! for it, which matters to whoever keeps something under the pointer ([`Geometry::take_moved`]).
 //!
-//! The prompt area below it starts with the activity line (R-P2FZ3), which shows the agent's state with the open turn's
+//! The prompt area below it starts with the host's current subagents, when known. These can outlive a reply or
+//! even a turn. Below them the activity line (R-P2FZ3) shows the agent's state with the open turn's
 //! elapsed time right beside it, then the current operation and plan. A tool call that has been open for a while shows
-//! its own time after its title. Between turns there is no line and no room kept for one. It stands above the draft, so
-//! the draft stays put as it comes and goes, and it is outside the transcript, so it stays in view while the user reads
-//! earlier output. Nothing else in the pane shows the turn's status or clock.
+//! its own time after its title. An idle agent with no questions or background work takes no line. The draft stays
+//! put as the line comes and goes. Like the children, it stays in view while the user reads earlier output.
+//! Nothing else in the pane shows the turn's status or clock.
 //!
 //! The upload strip has its own space above the activity line. The recording controls and ask bar (R-N40W8) have theirs
 //! below it, so none of them covers the newest rows. The draft's chips are next, and then the prompt strip on the
@@ -412,6 +413,7 @@
 
 pub(crate) mod prompt_strip;
 pub(crate) mod question_dock;
+mod subagents;
 
 use super::action_notes::{Action, Actions, Chat, PromptLabel};
 pub(crate) use super::outbox::HandedBack;
@@ -601,7 +603,7 @@ enum ActivityStatus {
     /// It still hasn't after [`STOP_OVERDUE_AFTER`]. The line then names the way out ([`Exit`]).
     StillRunning(Exit),
     Working,
-    /// A permission request is waiting, inside a turn or between turns (R-S4ME6), or a form nobody has open.
+    /// A permission request is waiting, inside a turn or between turns (R-S4ME6), or a blocking form is minimized.
     Waiting,
     /// An open form that is one screen, one with several steps, and its review before it goes out.
     Question,
@@ -745,8 +747,7 @@ impl ActivityLine {
         }
     }
 
-    /// Whether the agent is ready with nothing to do and nothing to wait for, which the prompt's lit elbow says without
-    /// a line (R-0STE1).
+    /// The prompt's lit elbow says this without a line unless an optional question needs an Answer button.
     fn idle(&self) -> bool {
         self.status == ActivityStatus::State(ACTIVITY_READY.words)
     }
@@ -3486,8 +3487,9 @@ impl DirectAgentView {
         }
         // Even two transitions that cancel each other can leave a recording
         // addressing a different turn. Keep the chip for manual review.
+        // An optional question leaves both the editor and its destination alone.
         if self.steers()
-            && matches!(
+            && (matches!(
                 &output,
                 DirectAgentOutput::TurnStarted { .. }
                     | DirectAgentOutput::TurnFinished { .. }
@@ -3495,8 +3497,7 @@ impl DirectAgentView {
                     | DirectAgentOutput::UserPrompt { .. }
                     | DirectAgentOutput::Snapshot(_)
                     | DirectAgentOutput::PermissionRequested(_)
-                    | DirectAgentOutput::QuestionRequested(_)
-            )
+            ) || matches!(&output, DirectAgentOutput::QuestionRequested(form) if form.blocking))
         {
             self.voice_generation = self.voice_generation.wrapping_add(1);
         }
@@ -4041,7 +4042,7 @@ impl DirectAgentView {
     fn takes_at(&self, index: usize, intent: PromptIntent) -> bool {
         intent == PromptIntent::Default
             && self.ready()
-            && self.transcript.ask().is_none()
+            && !self.transcript.root_permission_waits()
             && !self
                 .unanswered
                 .as_ref()
@@ -4229,7 +4230,7 @@ impl DirectAgentView {
                     || slash::query(&draft.text)
                         .is_some_and(|query| !slash::entries(query, meta).is_empty()))
             {
-                if self.question_waits() {
+                if self.blocking_question() {
                     self.refusal = Some(ViewRefusal::Static(question_dock::QUESTION_FIRST_TEXT));
                 } else if !self.slash.is_open(window, cx) {
                     self.follow_slash(true, window, cx);
@@ -4302,8 +4303,9 @@ impl DirectAgentView {
             cx.notify();
             return;
         };
-        // The user may think they are answering. A prompt behind a permission is held as ever (R-ATSYP).
-        if self.question_waits() {
+        // The user may think they are answering a blocking question. A permission request goes through the
+        // host's separate queue checks, since one from a subagent needn't hold a prompt to the main agent.
+        if self.blocking_question() {
             self.refusal = Some(ViewRefusal::Static(question_dock::QUESTION_FIRST_TEXT));
             cx.notify();
             return;
@@ -4647,7 +4649,7 @@ impl DirectAgentView {
     }
 
     /// With nothing selected Ctrl+C clears the draft. In an empty editor it asks [`Self::stop_shown`] to stop the turn,
-    /// even before the turn shows up, leaving the queue alone (R-DBDAA). It doesn't while the agent waits on a form:
+    /// even before the turn shows up, leaving the queue alone (R-DBDAA). It doesn't while a blocking form waits:
     /// stopping would withdraw the question, which nobody means by the key that clears a draft (R-ATSYP). Escape gets
     /// there one visible step at a time.
     fn interrupt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -4668,7 +4670,7 @@ impl DirectAgentView {
             }
             // The field takes Ctrl+C with nothing selected either way (`TextInput::on_interrupt`), so whether a turn
             // was there to stop changes nothing here, unlike Escape's answer.
-            None if self.question_waits() => {}
+            None if self.blocking_question() => {}
             None => {
                 if let Some(shown) = self.stoppable() {
                     self.stop_shown(&shown, StopKey::CtrlC, cx);
@@ -5718,7 +5720,7 @@ impl DirectAgentView {
                 let reopen = self.slash.draft.reopen || self.slash.draft.kind.pick().is_some();
                 let offer_choices = reopen
                     && self.history.is_none()
-                    && !self.question_waits()
+                    && !self.blocking_question()
                     && !self.slash.lacks_room(window);
                 state.set_text_at_end(text.clone(), window, cx);
                 self.slash.draft = Kept {
@@ -5844,7 +5846,7 @@ impl DirectAgentView {
         let sending = self.sending_newest().is_some();
         if self.transcript.ask().is_some() {
             Some(ClearObstacle::Permission)
-        } else if self.question_waits() {
+        } else if self.blocking_question() {
             Some(ClearObstacle::Question)
         } else if self.transcript.turn().is_some()
             || self.transcript.starting().is_some()
@@ -6228,7 +6230,7 @@ impl DirectAgentView {
             && self.chips.len() == 1
             && self.attachments.read(cx).outstanding() == 0
             && self.transcript.ask().is_none()
-            && !self.question_waits();
+            && !self.blocking_question();
         state.set_text_at_end(self.slash.draft.text.clone(), window, cx);
         self.follow_slash(false, window, cx);
         if send {
@@ -8824,7 +8826,7 @@ impl DirectAgentView {
     /// the counts and the plan stay dim. Every glyph, the spinner's dots included, is one cell wide, so the words don't
     /// move as they change.
     ///
-    /// An idle agent that takes prompts gets no line, not even an empty one. The prompt's lit elbow says so, and the
+    /// Unless there's an optional form to open, an idle agent gets no line. The prompt's lit elbow says so, and the
     /// words are left for assistive technology on a label with no height (R-0STE1). The line stands above everything of
     /// the prompt, so the draft doesn't move as it comes and goes. The transcript's end does.
     ///
@@ -8845,7 +8847,9 @@ impl DirectAgentView {
                 .role(Role::Label)
                 .aria_label(name)
         };
-        if activity.idle() {
+        // A minimized optional form leaves the agent ready for prompts. Its Answer button
+        // still needs the line, including between turns.
+        if activity.idle() && !self.question_waits() {
             return label(ACTIVITY_READY.words.into())
                 .flex_none()
                 .w_full()
@@ -8983,16 +8987,16 @@ impl DirectAgentView {
     /// `Connecting…` comes first while an attach is under way. Then the reason the agent takes no more prompts, if
     /// there is one ([`DirectAgentView::closed`]), since that holds with or without a stream. `Not connected` follows,
     /// because everything after it describes work we can only know about from a live stream: `Starting…`, a waiting
-    /// request, the running turn, `Sending`, a change the agent hasn't answered, and `Ready` before and between turns,
-    /// which is not drawn. Only a running turn with nothing to answer, `Sending` and `Stopping` move, so motion always
-    /// means that the agent is busy or about to be.
+    /// request, the running turn, `Sending`, a change the agent hasn't answered, background work, then `Ready`.
+    /// Only ongoing work with nothing blocking it, `Sending` and `Stopping` move.
     ///
     /// A stop the user asked for comes ahead of all of that work, `Starting…` included, since a request or a long
     /// command could otherwise hide that the agent isn't stopping and what ends it (R-ATSYP). Only an unanswered change
     /// that the next Escape would reach comes before it ([`DirectAgentView::stop_reaches_unanswered`]).
     ///
-    /// A permission request or a form can wait with no turn open (R-S4ME6), so neither needs one to show here. Any
-    /// other operation does. The harness can announce a call before it starts executing. Use the drawer's action word
+    /// A permission request or a form can wait with no turn open (R-S4ME6). Children and background commands can
+    /// outlive one too. Only the host knows how many, including work outside the pinned rows.
+    /// The harness can announce a call before it starts executing. Use the drawer's action word
     /// and first line without claiming that any two calls are running in parallel.
     fn activity_state(&self) -> ActivityLine {
         let stopped = self.status_line().is_some();
@@ -9027,7 +9031,9 @@ impl DirectAgentView {
             ) => {}
         }
         let turn = self.transcript.turn();
-        if turn.is_none() && self.transcript.ask().is_none() && !self.question_waits() {
+        let question =
+            self.transcript.ask().is_none() && (self.blocking_question() || self.form_shown());
+        if turn.is_none() && self.transcript.ask().is_none() && !question {
             return if self.prompt_on_its_way() {
                 ActivityLine {
                     moves: true,
@@ -9035,6 +9041,16 @@ impl DirectAgentView {
                 }
             } else if let Some(line) = self.unanswered_line() {
                 line
+            } else if let count @ 1.. = self.transcript.subagents.background_count
+                && self.is_live()
+            {
+                ActivityLine {
+                    glyph: Some(STILL_MARK),
+                    moves: true,
+                    status: ActivityStatus::Working,
+                    more: format!(" · {count} in background"),
+                    ..ActivityLine::state(ACTIVITY_READY, Tone::Prompt)
+                }
             } else {
                 ActivityLine::state(ACTIVITY_READY, Tone::Dim)
             };
@@ -9045,7 +9061,6 @@ impl DirectAgentView {
         let mut tool_duration = None;
         let mut more = String::new();
         // A permission comes first here as it does under the line, since it can be holding up a command (R-N40W8).
-        let question = self.transcript.ask().is_none() && self.question_waits();
         let action = match self.transcript.operation() {
             _ if question => {
                 status = self.question_status();
@@ -9114,7 +9129,7 @@ impl DirectAgentView {
             let echoed = self.transcript.starting() == Some(id.as_str());
             let idle = open.is_none()
                 && self.transcript.ask().is_none()
-                && !self.question_waits()
+                && !self.blocking_question()
                 && self.transcript.held().is_empty();
             let coming = echoed
                 || self
@@ -9175,7 +9190,7 @@ impl DirectAgentView {
     fn stop_reaches_unanswered(&self) -> bool {
         self.transcript.turn().is_none()
             && self.transcript.ask().is_none()
-            && !self.question_waits()
+            && !self.blocking_question()
             && self.stopped_prompt.as_ref().is_some_and(|(id, _)| {
                 self.outbox
                     .borrow()
@@ -9856,8 +9871,8 @@ impl DirectAgentView {
         .into_any_element()
     }
 
-    /// Fit a long draft to the pane less any voice status and escaped copy. Basing the cap on the remaining transcript
-    /// height would make it depend on the editor's own height. Changing it when a warning arrives could grow
+    /// Fit a long draft to the pane less pinned children, voice, settings, steering and the escaped copy. Basing the cap on
+    /// transcript height would make it depend on the editor's own height. Changing it on a warning could grow
     /// the transcript and clamp a scrolled-up reader to the bottom (R-Q76YA).
     ///
     /// The prompt strip's height comes out of the same budget, in the shape this frame drew. A new width can call for
@@ -10093,7 +10108,7 @@ impl DirectAgentView {
         if self.busy_steer().is_none()
             || !self.conversation_uncovered()
             || self.closed().is_some()
-            || self.question_waits()
+            || self.blocking_question()
             || self.dock_open()
         {
             if self.queue_focus.is_focused(window) {
@@ -10875,8 +10890,10 @@ impl Render for DirectAgentView {
             .ask()
             .and_then(|ask| ask.requested_at_ms)
             .and_then(|ms| self.running_for(ms));
-        let mut cadence = (activity.counts() || wait.is_some() || self.line_waits_on_the_clock())
-            .then_some(Cadence::Seconds);
+        let (pins, pin_room, child_clock) = self.pinned_subagents();
+        let mut cadence =
+            (activity.counts() || wait.is_some() || child_clock || self.line_waits_on_the_clock())
+                .then_some(Cadence::Seconds);
         // As `Transcript::counted_rows` counts them.
         let row_count = self
             .cache
@@ -11379,6 +11396,7 @@ impl Render for DirectAgentView {
             .flex()
             .flex_col()
             .min_h_0()
+            .children(pins)
             .child(self.activity_line(activity, cx))
             .children(voice.map(|status| {
                 crate::voice::overlay::indicator(
@@ -11476,8 +11494,9 @@ impl Render for DirectAgentView {
                             showing,
                         };
                         if view.still_shown(&measured) {
-                            let height =
-                                bounds.size.height - px(voice_room + spelling_room + settings_room);
+                            let height = bounds.size.height
+                                - px(voice_room + spelling_room + settings_room)
+                                - pin_room;
                             view.fit_composer(bounds.size.width, height, window, cx);
                             cx.emit(measured);
                         }

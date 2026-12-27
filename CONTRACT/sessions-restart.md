@@ -34,12 +34,12 @@ part.
 
 **Asking before Restart**
 
-- R-ZHVGQ: Restart asks for confirmation only when the agent's own status reads working (a blocked mark showing waiting
-  does not count); an idle, waiting or unknown live agent is stopped and relaunched unasked (exceptions in detail). Help
-  for Restart, Restart with and bulk Restart explains that Restart can stop background jobs even when the agent is idle
-  or has exited, and leaves separate terminal tabs running.
-- R-2AHS7: The supervisor applies the same working rule from its own reading at the moment of the restart, so an agent
-  that began working after an unconfirmed click is refused, not stopped.
+- R-ZHVGQ: Restart asks before stopping work, including confirmed background work while Waiting. It stops and relaunches
+  an idle, merely waiting or unknown live agent unasked (exceptions in detail). Help for Restart, Restart with and bulk
+  Restart explains that Restart can stop background jobs even when the agent is idle or has exited, and leaves separate
+  terminal tabs running.
+- R-2AHS7: The supervisor rechecks the agent and its background work before stopping. Work that started after an
+  unconfirmed click and still in progress makes Restart refuse.
 - R-9H18Q: Replace keeps its confirmation unless session confirmations are skipped, the session shows no open terminal
   tab, its status is not lost for good and no unsent draft would be stranded (R-CR7XB). The marked bar's Restart/Replace
   asks once before any replacement unless confirmations are skipped. A replacement that would close open terminal tabs,
@@ -257,10 +257,11 @@ enforced_by: review
 
 ### R-ZHVGQ: Restart asks only about a working agent
 
-A working agent's Restart confirms, stops the agent, then relaunches. The status is the agent's own status, which
-lifecycle guards read: a blocked mark that makes a session read as waiting in the app does not make a working agent
-idle. With Skip session confirmations on, the Restart questions R-CR7XB lists are skipped (the destructive-consent
-part).
+A working agent's Restart confirms, stops the agent, then relaunches. Running counts as working. So does a directly
+integrated agent that reads Waiting while a subagent is running or a command continues past the end of a turn. A
+question alone or a gap in the reports about those children does not establish work. A blocked mark that makes the
+session read as waiting in the app never overrides the agent's own status. With Skip session confirmations on, the
+Restart questions R-CR7XB lists are skipped (the destructive-consent part).
 
 Use the existing help for Restart, the Restart with action and Restart/Replace for marked sessions (R-CH7N8). Explain
 that Restart can stop jobs the agent started (R-6EZDQ), even jobs that outlived it (R-KSHJ6). Separate terminal tabs
@@ -280,10 +281,13 @@ review
 
 ### R-2AHS7: The supervisor re-checks the working status
 
-The next attempt asks, unless session confirmations are skipped.
+The supervisor applies R-ZHVGQ to its own reading. A session can start work without changing status, for example if a
+subagent starts while the parent still waits for an answer. Without consent the supervisor refuses that restart. The
+next attempt asks if work continues, unless session confirmations are skipped.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::unconfirmed_restart_is_refused_only_while_the_agent_is_working,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_rechecks_background_work_at_close,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::restarting_a_working_session_without_consent_is_refused_and_kills_nothing
 
 ### R-9H18Q: Replace and the marked bar

@@ -144,6 +144,10 @@ pub fn retain_provisional_status(previous: &SessionInfo, incoming: &mut SessionI
     if incoming.has_provisional_unknown_status() {
         incoming.status.clone_from(&previous.status);
         incoming.restart_settling = previous.restart_settling;
+        // Waiting alone doesn't tell us whether Restart would stop work.
+        // Preserve the whole observation until a fresh listing replaces it.
+        incoming.has_background_work = previous.has_background_work;
+        incoming.background_work_unknown = previous.background_work_unknown;
     }
 }
 
@@ -272,6 +276,32 @@ mod tests {
             merge_cached_session(&previous, &mut incoming);
             assert_eq!(incoming.status, SessionStatus::Unknown);
             assert!(!incoming.restart_settling);
+        }
+    }
+
+    /// A provisional reply can't settle whether a waiting session still
+    /// has active children. A fresh listing can clear both observations.
+    #[farhelm_testtrace::test]
+    fn provisional_reply_preserves_background_work_and_gaps() {
+        let waiting = SessionInfo {
+            status: SessionStatus::Waiting,
+            has_background_work: true,
+            background_work_unknown: true,
+            ..crate::rest_harness::session("s1", 100)
+        };
+        for (status, authoritative, retained) in [
+            (SessionStatus::Unknown, false, true),
+            (SessionStatus::Unknown, true, false),
+            (SessionStatus::Waiting, false, false),
+        ] {
+            let mut reply = SessionInfo {
+                status,
+                unknown_authoritative: authoritative,
+                ..crate::rest_harness::session("s1", 100)
+            };
+            merge_cached_session(&waiting, &mut reply);
+            assert_eq!(reply.has_background_work, retained);
+            assert_eq!(reply.background_work_unknown, retained);
         }
     }
 

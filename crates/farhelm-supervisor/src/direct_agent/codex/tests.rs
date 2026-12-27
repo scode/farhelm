@@ -1178,6 +1178,330 @@ fn local_refusal_defers_the_next_write() {
     assert_eq!(sent(&out, 0)["method"], "turn/start");
 }
 
+// ---- Decisions and work outside the root turn -----------------------------
+
+/// Start a known turn, so a missing callback can't be explained by a
+/// pending start or a different active root.
+fn running() -> CodexDriver {
+    let (mut driver, start) = starting_turn();
+    let out = step(
+        &mut driver,
+        json!({"id":start["id"],"result":{"turn":{"id":"one"}}}),
+    );
+    assert_eq!(out.read_prompts, ["viewer-first"]);
+    driver
+}
+
+/// Include both documented spawn links. The preview and child text
+/// should never appear in a checkpoint or a root event.
+fn worker() -> Value {
+    json!({"id":"worker","parentThreadId":"root","agentNickname":"Reader",
+        "source":{"subAgent":{"thread_spawn":{"parent_thread_id":"root"}}},
+        "status":{"type":"active","activeFlags":[]},"preview":"private preview"})
+}
+
+/// A turn announcement may arrive before the relationship. Only the
+/// latter makes this an eligible origin for a permission request.
+fn link_worker(driver: &mut CodexDriver) {
+    step(
+        driver,
+        json!({"method":"turn/started","params":{"threadId":"worker","turn":{"id":"two"}}}),
+    );
+    assert!(driver.view().subagents.rows.is_empty());
+    let out = step(
+        driver,
+        json!({"method":"thread/started","params":{"thread":worker()}}),
+    );
+    assert_eq!(driver.view().subagents.background_count, 1);
+    assert!(
+        out.events
+            .iter()
+            .any(|e| matches!(e,Event::SubagentsUpdated(s) if s.background_count==1))
+    );
+}
+
+/// Ask for a known turn-scoped grant. Use identical item IDs across
+/// threads and let the caller choose an independently typed RPC ID.
+fn access(id: Value, thread: &str, turn: &str) -> Value {
+    json!({"method":"item/permissions/requestApproval","id":id,"params":{
+        "threadId":thread,"turnId":turn,"itemId":"tool","startedAtMs":3,
+        "environmentId":null,"cwd":"/project",
+        "permissions":{"network":{"enabled":true},"fileSystem":null}}})
+}
+
+/// A pending child permission means Waiting, even when the main
+/// conversation still accepts steers. A stop between turns has to
+/// answer exactly the chosen permission, never interrupt the child.
+#[test]
+fn a_child_wait_never_holds_the_root() {
+    let mut driver = running();
+    let out = step(&mut driver, access(json!("2"), "worker", "two"));
+    assert_eq!(sent(&out, 0)["result"]["permissions"], json!({}));
+    link_worker(&mut driver);
+    let out = step(&mut driver, access(json!("3"), "worker", "two"));
+    assert!(out.outbound.is_empty());
+    assert_eq!(driver.open_work().waiting, 1);
+    let view = driver.view();
+    assert!(view.pending_permissions[0].child);
+    assert_eq!(view.subagents.background_count, 0);
+    assert_eq!(
+        view.subagents.rows[0].state,
+        farhelm_proto::direct_agent::SubagentState::Waiting
+    );
+    let stop_child = StopTarget::Request {
+        request_id: view.pending_permissions[0].request_id.clone(),
+    };
+    assert!(stop(&mut driver, stop_child.clone()).is_empty());
+    let steer = sent(
+        &send(&mut driver, "steer", PromptIntent::Default, Some(1)),
+        0,
+    );
+    assert_eq!(steer["params"]["expectedTurnId"], "one");
+    step(
+        &mut driver,
+        json!({"id":steer["id"],"result":{"turnId":"one"}}),
+    );
+    step(
+        &mut driver,
+        json!({"method":"turn/completed","params":{"threadId":"root","turn":{"id":"one","status":"completed"}}}),
+    );
+    assert_eq!(driver.open_work().turn, None);
+    assert_eq!(driver.view().pending_permissions, view.pending_permissions);
+    let out = stop(&mut driver, stop_child);
+    assert_eq!(out.outbound.len(), 1);
+    assert_eq!(
+        sent(&out, 0),
+        json!({"id":"3","result":{"scope":"turn","permissions":{}}})
+    );
+    assert_eq!(driver.open_work().waiting, 0);
+    assert_eq!(driver.view().subagents.background_count, 1);
+}
+
+/// Two requests with the same printed ID belong to different turns.
+/// Stop must answer only the root callback. Even subsequent callbacks
+/// on the interrupted turn can't become grants.
+#[test]
+fn a_root_stop_cancels_its_requests_only() {
+    let mut driver = running();
+    link_worker(&mut driver);
+    step(&mut driver, access(json!(4), "root", "one"));
+    step(&mut driver, access(json!("4"), "worker", "two"));
+    assert_eq!(driver.open_work().waiting, 2);
+    let held = send(&mut driver, "held", PromptIntent::Default, Some(1));
+    assert!(held.outbound.is_empty() && driver.queued("held"));
+    let out = stop(&mut driver, StopTarget::Turn { turn: 1 });
+    assert_eq!(out.outbound.len(), 2);
+    assert_eq!(sent(&out, 0)["method"], "turn/interrupt");
+    assert_eq!(
+        sent(&out, 1),
+        json!({"id":4,"result":{"scope":"turn","permissions":{}}})
+    );
+    assert_eq!(driver.open_work().waiting, 1);
+    assert!(driver.view().pending_permissions[0].child);
+    let out = step(&mut driver, access(json!(5), "root", "one"));
+    assert_eq!(sent(&out, 0)["result"]["permissions"], json!({}));
+    let out = step(
+        &mut driver,
+        json!({"method":"turn/completed","params":{"threadId":"root","turn":{"id":"one","status":"interrupted"}}}),
+    );
+    assert_eq!(out.refused_prompts[0].prompt_id, "held");
+    assert_eq!(driver.open_work().waiting, 1);
+    step(
+        &mut driver,
+        json!({"method":"thread/status/changed","params":{"threadId":"worker","status":{"type":"idle"}}}),
+    );
+    assert_eq!(driver.open_work().waiting, 0);
+}
+
+/// An answer to the root's permission releases one held steer in the
+/// same admitted step. The answer precedes the prompt and neither can
+/// be reproduced by repeating the viewer's click.
+#[test]
+fn an_answer_releases_the_held_steer_once() {
+    let mut driver = running();
+    step(&mut driver, access(json!("server-id"), "root", "one"));
+    let request = driver.view().pending_permissions.remove(0);
+    assert!(
+        send(&mut driver, "held", PromptIntent::Default, Some(1))
+            .outbound
+            .is_empty()
+    );
+    let answer = DirectAgentInput::RespondPermission {
+        request_id: request.request_id,
+        option_id: "all".into(),
+    };
+    let mut out = Effects::observed(110);
+    driver
+        .on_input(answer.clone(), &plan(), 110, &mut out)
+        .unwrap();
+    assert_eq!(out.outbound.len(), 2);
+    assert_eq!(
+        sent(&out, 0),
+        json!({"id":"server-id","result":{"scope":"turn","permissions":{"network":{"enabled":true}}}})
+    );
+    assert_eq!(sent(&out, 1)["params"]["expectedTurnId"], "one");
+    assert_eq!(out.outbound[1].prompt_id.as_deref(), Some("held"));
+    let mut out = Effects::default();
+    assert!(driver.on_input(answer, &plan(), 110, &mut out).is_err());
+    assert!(out.is_empty());
+}
+
+/// A steer sent before the viewer sees a blocking form waits for
+/// resolution. A nonblocking form stays answerable without delaying
+/// the steer. Neither lets an unbound prompt join the current turn.
+#[test]
+fn only_blocking_forms_pause_input() {
+    for blocking in [false, true] {
+        let mut driver = running();
+        let out = step(
+            &mut driver,
+            json!({"method":"item/tool/requestUserInput","id":9,"params":{
+            "threadId":"root","turnId":"one","itemId":"question","isBlocking":blocking,"autoResolutionMs":null,
+            "questions":[{"id":"name","header":"Name","question":"Which name?","isSecret":false,"isOther":false,"options":null}]}}),
+        );
+        assert!(out.outbound.is_empty());
+        assert_eq!(driver.view().pending_questions[0].blocking, blocking);
+        assert_eq!(driver.open_work().waiting, usize::from(blocking));
+        let later = send(&mut driver, "later", PromptIntent::Default, None);
+        assert!(later.outbound.is_empty());
+        assert!(driver.queued("later"));
+        let immediate = send(&mut driver, "steer", PromptIntent::Default, Some(1));
+        assert_eq!(driver.queued("steer"), blocking);
+        if blocking {
+            assert!(immediate.outbound.is_empty());
+        }
+        assert_eq!(driver.view().pending_questions.len(), 1);
+        let resolved = step(
+            &mut driver,
+            json!({"method":"serverRequest/resolved","params":{"threadId":"root","requestId":9}}),
+        );
+        assert!(driver.view().pending_questions.is_empty());
+        let released = if blocking {
+            resolved
+        } else {
+            assert!(resolved.outbound.is_empty());
+            immediate
+        };
+        assert_eq!(released.outbound.len(), 1);
+        assert_eq!(released.outbound[0].prompt_id.as_deref(), Some("steer"));
+        let steer = sent(&released, 0);
+        assert_eq!(steer["method"], "turn/steer");
+        assert_eq!(steer["params"]["expectedTurnId"], "one");
+        let accepted = step(
+            &mut driver,
+            json!({"id":steer["id"],"result":{"turnId":"one"}}),
+        );
+        assert!(accepted.outbound.is_empty());
+        assert!(driver.queued("later"));
+        let next = step(
+            &mut driver,
+            json!({"method":"turn/completed","params":{"threadId":"root","turn":{"id":"one","status":"completed"}}}),
+        );
+        assert_eq!(next.outbound.len(), 1);
+        assert_eq!(next.outbound[0].prompt_id.as_deref(), Some("later"));
+        assert_eq!(sent(&next, 0)["method"], "turn/start");
+    }
+}
+
+/// Activity without a parent permits a single metadata read. A reply
+/// must match that lookup after adoption and cannot leak the preview,
+/// import child text, or claim a child under a different root.
+#[test]
+fn a_metadata_read_never_fetches_child_history() {
+    let mut driver = running();
+    let activity = json!({"method":"item/started","params":{"threadId":"root","turnId":"one",
+        "item":{"id":"activity","type":"subAgentActivity","agentThreadId":"worker","kind":"started"}}});
+    let out = step(&mut driver, activity.clone());
+    assert_eq!(out.outbound.len(), 1);
+    let read = sent(&out, 0);
+    assert_eq!(read["method"], "thread/read");
+    assert_eq!(
+        read["params"],
+        json!({"threadId":"worker","includeTurns":false})
+    );
+    assert!(step(&mut driver, activity).outbound.is_empty());
+    assert!(driver.view().subagents.rows.is_empty());
+    let mut bad = driver.save();
+    bad["child_read"] = json!("someone-else");
+    assert!(CodexDriver::restore(bad).is_err());
+    let out = step(
+        &mut driver,
+        json!({"id":read["id"],"result":{"thread":worker()}}),
+    );
+    assert_eq!(driver.view().subagents.rows[0].label, "Reader");
+    assert!(!json!(out.events).to_string().contains("private preview"));
+    let out = step(
+        &mut driver,
+        json!({"method":"item/completed","params":{"threadId":"worker","turnId":"two",
+        "item":{"id":"text","type":"agentMessage","text":"private text"}}}),
+    );
+    assert!(out.events.is_empty());
+    assert!(!driver.save().to_string().contains("private "));
+    let mut bad = driver.save();
+    bad["roster"]["children"][0]["parent"] = json!("someone-else");
+    assert!(CodexDriver::restore(bad).is_err());
+}
+
+/// A lost callback withdrawal can make even a previously safe grant
+/// reach the wrong request. Retire decisions and clocks together.
+#[test]
+fn a_gap_retires_every_decision() {
+    let mut driver = running();
+    link_worker(&mut driver);
+    step(&mut driver, access(json!(1), "worker", "two"));
+    step(&mut driver, access(json!(2), "root", "one"));
+    assert_eq!(driver.open_work().waiting, 2);
+    let mut out = Effects::default();
+    driver.on_gap(&[], &plan(), 110, &mut out);
+    assert_eq!(driver.open_work().waiting, 0);
+    assert_eq!(
+        out.events
+            .iter()
+            .filter(|e| matches!(e, Event::PermissionResolved { .. }))
+            .count(),
+        2
+    );
+    assert!(driver.view().subagents.incomplete);
+    assert_eq!(driver.view().subagents.background_count, 0);
+    assert!(out.outbound.iter().all(|m| m.kind == OutboundKind::Cancel));
+}
+
+/// Late metadata from the first lookup must not link the second
+/// child. Keep the root usable and avoid polling on repeated activity.
+#[test]
+fn child_metadata_timeouts_advance_without_polling() {
+    let mut driver = running();
+    let activity = |who: &str| {
+        json!({"method":"item/started","params":{
+        "threadId":"root","turnId":"one","item":{"id":who,"type":"subAgentActivity",
+        "agentThreadId":who,"kind":"started"}}})
+    };
+    let first = sent(&step(&mut driver, activity("worker")), 0);
+    assert_eq!(first["params"]["threadId"], "worker");
+    assert!(step(&mut driver, activity("second")).outbound.is_empty());
+    let deadline = driver.next_deadline_ms().unwrap();
+    let mut out = Effects::observed(deadline);
+    driver.on_deadline(deadline, &mut out);
+    let second = sent(&out, 0);
+    assert_eq!(second["params"]["threadId"], "second");
+    assert_ne!(first["id"], second["id"]);
+    let late = step(
+        &mut driver,
+        json!({"id":first["id"],"result":{"thread":worker()}}),
+    );
+    assert!(late.is_empty());
+    let out = step(
+        &mut driver,
+        json!({"id":second["id"],"result":{"thread":worker()}}),
+    );
+    assert!(out.outbound.is_empty());
+    assert!(driver.view().subagents.rows.is_empty());
+    assert!(driver.view().subagents.incomplete);
+    assert!(step(&mut driver, activity("worker")).outbound.is_empty());
+    assert_eq!(driver.next_deadline_ms(), None);
+    assert_eq!(driver.phase(), DriverPhase::Ready);
+}
+
 /// If an upload disappears after a goal started, rejecting the local
 /// start must preserve the goal's clock and keep Queue behind it.
 #[test]

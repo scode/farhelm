@@ -255,6 +255,8 @@ mod tests {
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
                 restart_settling: false,
+                has_background_work: false,
+                background_work_unknown: false,
                 status: farhelm_proto::SessionStatus::Waiting,
                 ..rest_harness::session("sess-1", 1_700_000_000)
             }];

@@ -9,6 +9,18 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-27 (R-ZHVGQ, R-9BG71, R-2AHS7, R-6S5D7, R-V600X, R-CRBR1, R-AM9XZ, R-0QQ0X, R-N0VYH, R-HXPNJ) In decision 3 of
+  plan `direct-agent-codex` the maintainer chose to keep Waiting visible while protecting confirmed work behind the
+  question. Restart asks when a subagent or a command that outlived its turn is known to be working. A gap in reports
+  alone doesn't warrant that question, but it does keep a billed sandbox from suspending automatically. Stop and suspend
+  can discount work it will stop. The activity check still asks about uncertainty.
+
+- 2026-12-27 (R-YC4WY, R-N40W8, R-ATSYP, R-QHC43, R-Y35VV, R-27FD6, R-E7RV8, R-ADNGT, R-D2MYX) A question can arrive
+  while Codex keeps working. The maintainer chose to leave the editor, dictation and alerts alone for a nonblocking
+  form. A linked child's permission request needs attention but doesn't hold messages to the main agent. Codex can ask
+  for connector consent through the same form as an ordinary question, so the user has to choose and then submit after
+  seeing the whole request. See decision 7 in plan `direct-agent-codex`.
+
 - 2026-12-27 (R-ATSYP, R-QHC43, R-H7VBZ) The maintainer chose Enter to steer Codex (Farhelm) without restarting the turn
   or its clock. Queue waits for a new turn. That distinction matters if the old turn ends before the message reaches
   Codex. A steer can come back even after a write. A pending model or effort change waits for a new turn too, since

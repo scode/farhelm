@@ -180,7 +180,7 @@ use crate::store::DirectConfigOverrides;
 
 mod elicitation;
 
-pub(crate) use elicitation::MAX_PENDING_QUESTIONS;
+pub(crate) use elicitation::{MAX_PENDING_QUESTIONS, names_a_credential};
 use elicitation::{QuestionWait, questions_fit, questions_inconsistent};
 
 /// The ACP protocol version this driver speaks.
@@ -6603,6 +6603,7 @@ impl DirectAgentDriver for AcpDriver {
                 .collect(),
             meta: self.state.meta.clone(),
             plan: self.state.plan.clone(),
+            subagents: Default::default(),
             yolo_latched: self.state.yolo && self.state.phase != Phase::Configuring,
             conversation: self
                 .state
@@ -7001,10 +7002,18 @@ fn refusal_only_notice(why: &str, wait: &PermissionWait) -> String {
 /// On refusal leave all existing waits alone. On success the driver
 /// saves the fitted list as-is, so re-checkpointing uses the same bound.
 fn fit_permissions<'a>(waits: impl Iterator<Item = &'a mut PermissionWait>) -> Result<(), usize> {
+    fit_permission_times(waits.map(|wait| (permission_request(wait), &mut wait.requested_at_ms)))
+}
+
+/// Charge both protocols for exactly what the snapshot carries. Each
+/// driver keeps its own callback data, so the only field this can change
+/// is the optional observation time paired with each request.
+pub(crate) fn fit_permission_times<'a>(
+    waits: impl Iterator<Item = (PermissionRequest, &'a mut Option<u64>)>,
+) -> Result<(), usize> {
     let mut exact = 0usize;
     let mut times = Vec::new();
-    for wait in waits {
-        let mut request = permission_request(wait);
+    for (mut request, time) in waits {
         let size = |request: &PermissionRequest| {
             serde_json::to_vec(request)
                 .expect("permission request encodes")
@@ -7013,7 +7022,7 @@ fn fit_permissions<'a>(waits: impl Iterator<Item = &'a mut PermissionWait>) -> R
         let bytes = size(&request);
         if request.requested_at_ms.take().is_some() {
             let without = size(&request);
-            times.push((wait, bytes - without));
+            times.push((time, bytes - without));
             exact += without;
         } else {
             exact += bytes;
@@ -7023,11 +7032,11 @@ fn fit_permissions<'a>(waits: impl Iterator<Item = &'a mut PermissionWait>) -> R
         return Err(exact);
     }
     let mut spare = MAX_PENDING_PERMISSION_BYTES - exact;
-    for (wait, bytes) in times {
+    for (time, bytes) in times {
         if bytes <= spare {
             spare -= bytes;
         } else {
-            wait.requested_at_ms = None;
+            *time = None;
         }
     }
     Ok(())
@@ -7050,6 +7059,7 @@ fn permission_request(wait: &PermissionWait) -> PermissionRequest {
     let refusal_only =
         details.is_none() && wait.options.iter().any(|option| !approves(&option.kind));
     PermissionRequest {
+        child: false,
         requested_at_ms: wait.requested_at_ms,
         request_id: wait.request_id.clone(),
         tool_call: wait.tool_call.clone(),

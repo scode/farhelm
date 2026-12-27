@@ -75,12 +75,14 @@ part's; how the surface keeps them is in `INTERNALS.md`.
 - R-P8XKC: Enter sends the prompt (completed attachments alone count), runs a picked row or a typed built-in, or answers
   a waiting request when empty. It runs the open menu's highlight only when R-51AQN's presentation and availability
   checks pass. A still-matching typed fragment reopens the menu on Enter only after a close without Escape, with room
-  and no form waiting. Shift+Enter breaks the line unless dictation takes it (R-6VHWT). The menu hint names Enter and
-  Tab only with a highlight, otherwise just Esc. While a form waits (R-YC4WY), Enter sends no prompt and the ordinary
-  send hint stays hidden. With the form open Enter is the form's. During a steerable turn, show and announce that Enter
-  steers and Ctrl+Enter queues, alongside a Queue button, even when settings fill the strip. With `Steer`, keep the
-  draft if the shown destination changed and require confirmed audio support before recording and again before
-  auto-send. Keep the recording for manual submission if the voice checks below fail.
+  and no blocking form waiting. Shift+Enter breaks the line unless dictation takes it (R-6VHWT). The menu hint names
+  Enter and Tab only with a highlight, otherwise just Esc. A blocking form (R-YC4WY) prevents prompt sends and hides the
+  send hint. A minimized optional form leaves both alone, including voice auto-send. With the form open Enter is the
+  form's. Require review and explicit Submit for consequential answers. During a steerable turn, show and announce that
+  Enter steers and Ctrl+Enter queues, alongside a Queue button, even when settings fill the strip. With `Steer`, keep
+  the draft if the shown destination changed and require confirmed audio support before recording and again before
+  auto-send. Keep the recording for manual submission if the voice checks below fail. A child permission request alone
+  blocks voice auto-send but leaves manual starts, steering and Queue available.
 - R-F20D9: Fold each uninterrupted stretch of thoughts and tool calls in a turn into one initially closed work-group row
   showing live counts (or `Thinking` / `Tool details`) and an inline amber failure count, settling on a matching normal
   turn end with a known duration to `Worked for <compact>` for a single uncut group or `Turn <compact>` on the last
@@ -107,17 +109,17 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   withdraws the item from every surface. Startup notices hide on ready/lost, and closed surfaces replace the editor with
   a calm status line and leave the draft available to copy. After a reboot show the last known waiting messages with
   Copy and mark uncertain delivery. While connected, the activity line above the editor shows what became of the user's
-  stop while the turn it was for still runs, else a ready agent's waiting request, else its waiting form, else a running
-  turn's current operation, else `Sending` for a prompt on its way to an idle agent, else a setting change or `/clear`
+  stop while the turn it was for still runs, else a ready agent's waiting request, else its blocking or open form, else
+  a turn's current operation, else `Sending` for a prompt on its way to an idle agent, else a setting change or `/clear`
   unanswered for a second, on one line, with the open turn's time beside its status and a selected tool call's time
   after five seconds (detail). For an idle, ready agent with none of these it is not drawn, and the lit elbow and an
   accessible `Ready` say so. The prompt strip fits its pane by moving labels above values, then cutting values after a
   picked command's name (detail). Fit context only in spare rule space, dropping its gauge first, then the whole reading
   (R-3VV6W). Shrink permission details before scrolling options to keep the draft visible. For R-3WY57's reply ages and
-  live and frozen turn, tool and approval times, use one shared clock at a time and expose values on demand (detail). A
-  waiting form (R-YC4WY) comes right after a waiting request, on the activity line and above the draft. Each undelivered
-  prompt's warning quotes its start where available, says whether it might have reached the agent and counts files to
-  add again.
+  live and frozen turn, tool, subagent and approval times, use one shared clock at a time and expose values on demand
+  (detail). Pin subagents above the line. Show confirmed background work on an otherwise idle agent. An optional form
+  keeps Answer on the line even between turns. Each undelivered prompt's warning quotes its start where available, says
+  whether it might have reached the agent and counts files to add again.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9/R-47Y29: on macOS, remote loopback links, tunnelable or not, require the remote-host
@@ -494,21 +496,21 @@ These keys reach the editor only when dictation has not taken them (R-6VHWT).
 
 With `Steer`, Enter on a message during a turn addresses the turn shown. Keep the draft if the destination changed
 before submission. Queue and Ctrl+Enter instead request a later turn. Only offer Queue during a turn, on a live
-uncovered composer with no form waiting. Give both shortcuts their own visible and accessible hint in place of the
-ordinary send hint, independent of settings and queue counts. The menu and permission answers retain their Enter keys.
-With `Split` or `Wait`, keep the ordinary send keys and hints.
+uncovered composer with no blocking or open form. Give both shortcuts their own visible and accessible hint in place of
+the ordinary send hint, independent of settings and queue counts. The menu and permission answers retain their Enter
+keys. With `Split` or `Wait`, keep the ordinary send keys and hints.
 
 The prompt editor is a text field, not a terminal: R-869QJ's ESC CR applies to the session's shell tabs, and here
 Shift+Enter inserts a line break while Enter sends the editor's text as one prompt (the host gives it to the agent at
 once or queues it, R-ATSYP; while the app is not connected Enter refuses it and keeps the draft). When no slash-command
 menu is drawn, the fallback hint on the prompt strip (there only while the strip has no setting, queued prompt or picked
-command to show, never on a closed or inert surface, and not while a form waits, minimized or open) says Enter sends,
-which holds for immediate send and queueing alike. When shown for a drawn menu, the hint says Esc closes it. Only with a
-highlight does it say what Enter and Tab do. Enter runs that row or holds back as R-51AQN says. On a typed part of a
-command whose menu went away without Escape it opens the menu again and does nothing else, where there is room. While a
-form waits it says so instead (R-YC4WY). Otherwise Enter goes by what the draft is (R-51AQN). A picked row runs. A
-message that came back or was dictated goes to the agent. Typed text that is one line and exactly `/clear`, or `/model`
-or `/effort` with or without a value (trailing spaces aside), runs that command. Send any other text as typed, even a
+command to show, never on a closed or inert surface, and not with a blocking or open form) says Enter sends, which holds
+for immediate send and queueing alike. When shown for a drawn menu, the hint says Esc closes it. Only with a highlight
+does it say what Enter and Tab do. Enter runs that row or holds back as R-51AQN says. On a typed part of a command whose
+menu went away without Escape it opens the menu again and does nothing else, where there is room. While a blocking form
+waits it says so instead (R-YC4WY). Otherwise Enter goes by what the draft is (R-51AQN). A picked row runs. A message
+that came back or was dictated goes to the agent. Typed text that is one line and exactly `/clear`, or `/model` or
+`/effort` with or without a value (trailing spaces aside), runs that command. Send any other text as typed, even a
 built-in's name with a line break (U+2028 and U+2029 included) or with spaces before its slash. Only with neither draft
 text nor completed attachments does Enter answer a waiting permission request with the option Up and Down picked
 (R-N40W8). A completed attachment alone is a prompt for Enter, sent as above.
@@ -516,18 +518,27 @@ text nor completed attachments does Enter answer a waiting permission request wi
 Farhelm inserts a voice preamble as literal prompt text (R-27FD6). When it supplies the first word the draft is a
 message (R-51AQN). Automatic submission bypasses the command menu entirely, even for `/clear`. With `Steer`, require
 confirmed audio support before recording and again for an immediate send. Keep the recording for manual submission if
-the editor or turn changed after Send, a prompt or request intervened, focus is elsewhere or the queue is occupied.
+the editor or turn changed after Send, a prompt, permission or blocking question intervened, focus is elsewhere or the
+queue is occupied. An optional question leaves that decision alone. A permission request from a child still prevents
+automatic voice submission, but by itself leaves manual starts, steering and Queue available. Count only permissions the
+main agent is waiting on when estimating which prompts will queue.
 
-While a form waits (R-YC4WY), Enter with a draft, an attachment or a chosen agent command keeps everything and says to
-answer the question first. `/clear` is refused the same way (R-QHC43). `/model` and `/effort` still go to the host,
-which refuses them. Over a form that opened by itself, Enter in the empty editor does nothing until the guard is over
-(R-K1HWE). Then it takes the form up and goes on with a choice as it stands, or only moves into a form that has none,
-since nothing on that screen shows what Enter would agree to. In the form it goes to the next step, or submits where the
-screen has a Submit. Shift+Enter breaks a line in a text field without a format. The fallback hint promises a send and a
-cancelled turn, so it is left out for as long as a form waits, unless the slash-command menu is drawn.
+While a blocking form waits (R-YC4WY), Enter with a draft, an attachment or a chosen agent command keeps everything and
+says to answer the question first. `/clear` is refused the same way (R-QHC43). `/model` and `/effort` still go to the
+host, which refuses them. Over a form that opened by itself, Enter in the empty editor does nothing until the guard is
+over (R-K1HWE). Then it takes the form up and goes on with a choice as it stands, or only moves into a form that has
+none, since nothing on that screen shows what Enter would agree to. In the form it goes to the next step, or submits
+where the screen has a Submit, except on a consequential review (R-K1HWE). Shift+Enter breaks a line in a plain text
+field or write-in. An optional question starts minimized. While it stays there, Enter, Queue, the slash menu and its
+shortcuts keep their ordinary meanings.
 
 enforced_by: test:tests/questions.rs::a_waiting_form_holds_back_a_prompt_and_a_clear,
-test:tests.rs::queue_is_a_busy_turn_action, test:tests.rs::a_saved_steer_can_come_back_beside_a_newer_draft,
+test:tests/questions.rs::an_optional_form_leaves_steering_and_queue_available,
+test:tests/questions.rs::voice_still_sends_with_an_optional_question,
+test:tests/questions.rs::a_withdrawn_blocking_question_keeps_voice_in_the_draft,
+test:tests.rs::a_child_permission_leaves_the_main_agent_available,
+test:transcript.rs::only_a_root_permission_holds_the_main_agents_prompts, test:tests.rs::queue_is_a_busy_turn_action,
+test:tests.rs::a_saved_steer_can_come_back_beside_a_newer_draft,
 test:tests.rs::a_recording_cannot_steer_a_turn_that_has_ended, test:tests.rs::a_steer_requires_audio_support_at_send,
 test:tests/questions.rs::a_batch_is_answered_by_keyboard_and_reviewed_before_it_goes,
 test:tests/slash_menu.rs::the_key_hint_offers_only_escape_without_a_highlight,
@@ -729,14 +740,15 @@ total number of files (R-ACCKR).
 Startup (R-0STE1): the activity line reads `Connecting…` while an attachment catches up, then `Ended` once the agent
 exits, and otherwise says what became of a stop (below), or follows the phase: `◐ Starting…` (even while a launch
 prompt's turn already runs), `✕ Setup failed`, or `✕ Agent connection lost`, and for a ready agent a waiting permission
-request, else a waiting form, else the turn's own activity while a turn runs, else `Sending`, else a change unanswered
-for a second (both below). Else the agent is idle and ready, before and after turns alike (a queued prompt does not
-change it): draw no line and leave no gap, but keep its status in the accessibility tree as `Ready`. The elbow is dim
-until the agent is ready. Without an editor in view there is none. The current run starts after the last Restart
-separator. Its checkout-preparation notices (R-20EX4) hide once the agent is ready or lost, and an earlier run's always
-do. While the stream is stopped on an error band, the activity line reads `Not connected`, with no operation, plan or
-count, except that an ended, failed or lost agent keeps its own words. Once it is attaching again it reads `Connecting…`
-for any agent.
+request, else a blocking or open form, else the turn's own activity while a turn runs, else `Sending`, else a change
+unanswered for a second (both below), else `Working · N in background` for confirmed background work. With no root turn
+there is no turn number or turn time. Otherwise the agent is idle and ready, before and after turns alike (a queued
+prompt does not change it). Keep `Ready` accessible. Draw that line only if an optional question needs its Answer
+button, otherwise leave no gap. The elbow is dim until the agent is ready. Without an editor in view there is none. The
+current run starts after the last Restart separator. Its checkout-preparation notices (R-20EX4) hide once the agent is
+ready or lost, and an earlier run's always do. While the stream is stopped on an error band, the activity line reads
+`Not connected`, with no operation, plan or count, except that an ended, failed or lost agent keeps its own words. Once
+it is attaching again it reads `Connecting…` for any agent.
 
 Once the user has asked to stop the open turn, or a prompt whose turn is about to start, show `Stopping`, ahead of the
 agent's start, of any request or form and of the operation (R-P2FZ3). A prompt that will only wait in the queue is no
@@ -749,12 +761,12 @@ with its turn, when its prompt turns out queued or refused, and with the attachm
 stop that named only a prompt still unsettled gives way to a change unanswered for a second (below), which the next
 Escape gives up.
 
-Otherwise, for a ready agent, show the operation on one line in this order (R-P2FZ3). Everything after the first item
-needs a running turn.
+Otherwise, for a ready agent, show the operation on one line in this order (R-P2FZ3). Only the permission request and
+the form can appear without a running turn.
 
 - A pending permission request takes precedence (`Waiting for your answer`).
-- A waiting form comes next (R-YC4WY): `Question`, `Questions` or `Review answers` while it is open,
-  `Waiting for your answer` while it is put away, each with the agent's name.
+- A blocking or open form comes next (R-YC4WY). Show `Question`, `Questions` or `Review answers` while it is open. Only
+  a blocking form says `Waiting for your answer` while put away. Each includes the agent's name.
 - Show the most recently reported unfinished tool's action and first title line. Consider the whole current run,
   including calls carried across a prompt (R-7SXR6). Take the latest report per stream ID before excluding finished
   calls, so a repeated start neither counts twice nor resurfaces after a finish. An output gap or other lost-continuity
@@ -769,7 +781,7 @@ needs a running turn.
 Draw a running turn's line from the left edge as status, turn time, action, tool time, `(+N more)` and `· plan n/m`,
 with `Working` before every action: `⠴ Working (1m 38s) · run cargo test (38s) (+2 more) · plan 3/7`. While a request
 waits it reads `◆ Waiting for your answer · turn 1m 42s · plan 3/7`, with ` · 2 waiting` at the end when several
-requests and forms do, and a form's line has the agent's name after the status:
+requests and blocking forms do, and a form's line has the agent's name after the status:
 `◆ Question · Antigravity (Farhelm) · turn 1m 42s`. Leave out what isn't known, with its parentheses or `· turn`, so an
 unlabeled tool time never takes the turn time's place (`Working · run cargo test (6s)`). The tool time is that of the
 call the line names (R-3WY57), from 6,000 ms on.
@@ -792,8 +804,8 @@ accessible name keeps the full words throughout. The status of a line about a st
 politely when it comes or changes, without the turn's number or the times (R-R6TZG, R-AMCX3). The line's other states
 are not announced, since they would talk over the transcript.
 
-With no turn and no waiting request or form, show `Sending` while a prompt sent on this attachment is on its way to the
-agent rather than its queue, or a prompt's echo has arrived without its turn. Go by the outbox for sends on this
+With no turn, permission or blocking or open form, show `Sending` while a prompt sent on this attachment is on its way
+to the agent rather than its queue, or a prompt's echo has arrived without its turn. Go by the outbox for sends on this
 attachment that have neither queued nor been refused or settled. Lost output alone says nothing about any such send.
 
 With none of these, show a change that the supervisor reports as pending (R-ZE9PQ) once this view has known of it for a
@@ -819,6 +831,13 @@ activity line, and `m:ss` or `h:mm:ss` everywhere else. Apply R-3WY57's omission
 endpoints, lost continuity and calls first seen complete. A trim matters only if it costs a needed observation. Ticks
 leave the highlighted answer and the 400 ms guard alone (R-K1HWE).
 
+Pin the supervisor's current subagents above the activity line, even between turns, only on a live, open surface. Show
+up to three in the supplied order with state and escaped name and assignment, a count of any others and a warning when
+coverage is incomplete. A narrow row shortens the name and assignment but exposes both in full to assistive technology.
+Running and waiting rows with a usable observation time show the elapsed time for this interval, independent of the root
+turn. Unknown, interrupted and failed rows have no running clock. The host's background count includes work without a
+visible row. Neither overflow nor incomplete coverage implies work.
+
 Hold one `ticker::Clock` for the view (R-6JJR1, R-S3PJN). Use `every_second` while showing any running count (a
 listening dictation's included, R-EF4P7) and while a pending change or a stop waits to show or to change its line,
 refreshing reply ages with it. A dated call on the activity line needs it from its start, before its time shows: with
@@ -831,7 +850,7 @@ with its kind and current value, including the exact local time alongside a repl
 (R-R6TZG).
 
 The activity line's dots step with the shared running pulse, four a second. Hold its handle only while the line of a
-live, drawn and not inert surface is working with no request or form waiting, shows `Sending`, or says that the agent is
+live, drawn and not inert surface shows work (including background work), shows `Sending`, or says that the agent is
 stopping (not once it says that it still runs). The reconnect card holds its spinner instead, never both at once. Drop
 either while the window is inactive. Under reduced motion draw a static `●`.
 
@@ -864,9 +883,10 @@ Closing (R-0HQSX): once the agent has ended, could not be set up to take prompts
 replaces the prompt editor and says which of the three happened, without blame and without promising a way back. Keep
 the unsent draft text available to copy from this session, including on the recovery card.
 
-While a form waits, `Stop turn` and `Answer →` or `Minimize` end the activity line, on a row of their own when the line
-would keep less than 180 px. Down to a 720×560 window and at every text size, an open form keeps its buttons and what is
-wrong in view and scrolls the rest, with part of the transcript above it.
+While a form waits, `Stop turn` (omitted for an optional form between turns) and `Answer →` or `Minimize` end the
+activity line, on a row of their own when the line would keep less than 180 px. Down to a 720×560 window and at every
+text size, an open form keeps its buttons and what is wrong in view and scrolls the rest, with part of the transcript
+above it.
 
 A settled form (R-YC4WY) starts folded to one line with its age: the question and its answer when there is one answer,
 the answers joined with `·` for several, or `Question declined`, `Question dismissed` or
@@ -874,6 +894,9 @@ the answers joined with `·` for several, or `Question declined`, `Question dism
 sent and what was skipped, and for a form nobody answered only its message.
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_survives_leaving_the_session,
+test:tests/pinned_time.rs::a_child_counts_time_across_the_end_of_the_turn,
+test:tests/pinned_time.rs::a_reattach_replaces_the_pinned_rows,
+test:tests/questions.rs::an_optional_question_between_turns_keeps_answer_in_reach,
 test:transcript.rs::a_revision_changes_only_the_named_item, test:transcript.rs::a_withdrawal_rejoins_work,
 test:transcript.rs::a_command_exposes_its_observed_exit_code,
 test:transcript.rs::a_patch_retains_its_paths_hunks_and_status,

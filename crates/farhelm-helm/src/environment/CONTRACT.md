@@ -201,9 +201,11 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   session on a session-owned host, plain HTTP Stop refuses the replacement policy or a missing binding (409).
 - R-0404Z: `ProviderKind::auto_suspend_when_idle` permits idle suspension for Tensorlake (both ownership models) and
   excludes Podman.
-- R-4EN7D: The helm times idle independently per host. Expiry requires a complete live listing under the provisioning
-  lock and local checks on both sides of that read. Recheck before withdrawing the connection. Failures back off and
-  never trigger Resume. See detail for timeout changes, resets and shutdown.
+- R-4EN7D: The helm times idle independently per host. Ordinary refresh and expiry both check the raw listing. Confirmed
+  background work blocks suspension even while Waiting, and incomplete child observations block it even when the parent
+  reads Idle. Expiry requires a complete live listing under the provisioning lock and local checks on both sides of that
+  read. Recheck before withdrawing the connection. Failures back off and never trigger Resume. See detail for timeout
+  changes, resets and shutdown.
 - R-JXX48: From Stopped, ProviderKind::on_stopped permits one automatic start for Podman, whose Stopped answer shows
   that the container host can be used, and requires manual Resume for Tensorlake. An environment the helm knows is
   sealed (marked for deletion) never starts automatically, rechecked under the host's provisioning lock. A start refused
@@ -847,8 +849,9 @@ The helm keeps a monotonic clock per eligible host in memory. The feed wakes the
 changes. Changing the timeout applies to elapsed idle time even during a check. Off discards it even when re-enabled
 before the timer wakes. Each new connection starts fresh, as does the end of any inhibitor in R-AM9XZ. Ordinary
 refreshes check the raw listing before the cache can carry status forward. Both that check and the live check at expiry
-use session status, including for shell sessions. Input in an extra shell tab resets the clock. A running command in
-that tab does not keep the host awake.
+use session status, including for shell sessions. Both checks block on confirmed background work while Waiting and on
+incomplete child observations even when the parent reads Idle (R-SCEC9). Input in an extra shell tab resets the clock. A
+running command in that tab does not keep the host awake.
 
 Each expired host has its own task, at most one at a time. Under the ordinary provisioning lock it checks the current
 preference, connection and refresh health, counted input, outstanding mutations and pending approvals before and after a
@@ -863,6 +866,7 @@ without the helm recording its cause (R-GF62C).
 enforced_by:
 test:crates/farhelm-helm/src/environment/auto_suspend.rs::an_idle_host_suspends_while_another_check_waits_until_shutdown,
 test:crates/farhelm-helm/src/environment/auto_suspend.rs::the_live_listing_decides_whether_to_freeze_the_host,
+test:crates/farhelm-helm/src/environment/auto_suspend.rs::background_work_and_gaps_each_veto_idle_suspend,
 test:crates/farhelm-helm/src/terminal.rs::term_ws_with_tab_and_lease_together_carries_both_on_one_attach,
 test:crates/farhelm-helm/src/environment/auto_suspend.rs::late_activity_or_disabling_cancels_a_clean_listing,
 test:crates/farhelm-helm/src/environment/auto_suspend.rs::activity_or_a_completed_save_still_cancels_during_validation,

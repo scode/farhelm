@@ -1,4 +1,5 @@
 //! The two live times on the activity line: the turn's beside its status, and the current tool call's after its title.
+//! A subagent's clock belongs to its row and can keep ticking after both times disappear.
 //!
 //! The line is read here the way a user reads it, from what a frame paints, on a clock that moves only as a test
 //! advances it. Where the line sits in the pane, when its spinner moves and what its states mean are tested with the
@@ -6,7 +7,8 @@
 
 use farhelm_proto::direct_agent::{
     ActiveTurn, DirectAgentOutput as Event, DirectAgentPhase, NoticeKind, PermissionOutcome,
-    PermissionRequest, PlanEntry, PlanStatus, ToolBody, ToolKind, ToolOutcome,
+    PermissionRequest, PlanEntry, PlanStatus, Subagent, SubagentState, Subagents, ToolBody,
+    ToolKind, ToolOutcome,
 };
 
 use super::super::view::{TOOL_TIME_ID, TURN_TIME_ID};
@@ -14,6 +16,148 @@ use super::*;
 
 /// The title in the approved frames.
 const COMMAND: &str = "cargo test";
+
+/// A child can outlive its parent turn. A live roster replacement must leave root timing,
+/// transcript layout and the user's focus alone. After the turn only the child's clock
+/// advances. A pending decision takes precedence over the background count.
+#[gpui::test]
+fn a_child_counts_time_across_the_end_of_the_turn(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let now = h.pin_timing();
+    h.attach(snapshot(
+        Vec::new(),
+        Some(turn_since(now, 20_000)),
+        Vec::new(),
+    ));
+    h.choose();
+    assert!(h.editor_focused());
+    h.reads("Working (20s)", [Some("20s"), None], "Turn 1 · Working");
+    let before = h.read(|view, _| view.transcript().generation());
+    let pins = Subagents {
+        rows: vec![Subagent {
+            key: 7,
+            label: "Review\u{202e}".into(),
+            assignment: Some("Check\nthe patch\u{1b}".into()),
+            state: SubagentState::Running,
+            started_at_ms: Some(now - 8_000),
+        }],
+        // A background command contributes to the count but has no pinned child row.
+        background_count: 2,
+        ..Default::default()
+    };
+    h.send(Event::SubagentsUpdated(pins));
+    assert_eq!(h.read(|view, _| view.transcript().generation()), before);
+    assert!(h.editor_focused());
+    h.reads("Working (20s)", [Some("20s"), None], "Turn 1 · Working");
+    h.check_times(&[("0:08", "Subagent elapsed 0:08")]);
+    assert_eq!(h.clock_handles(), (1, 0));
+    let row = "direct-agent-child-7";
+    let name = "Subagent · Running · Review<U+202E> · Check the patch<U+001B>";
+    assert_eq!(
+        h.exposed(row),
+        Some((Some(gpui::Role::Label), Some(name.into())))
+    );
+    let nodes = test_support::frame(h.cx);
+    assert!(node_bounds(&nodes, row).bottom() <= node_bounds(&nodes, ACTIVITY_LINE_ID).top());
+    let painted: String = crate::session_list::tests::texts_within(&nodes, row)
+        .into_iter()
+        .map(|text| text.text.to_string())
+        .collect();
+    assert!(crate::host_text::tests::paints_isolated(
+        &painted,
+        "Review<U+202E>"
+    ));
+
+    h.send(turn_one_done());
+    advance(h.cx, Duration::from_secs(3));
+    let background = "Working · 2 in background";
+    h.reads(background, [None, None], background);
+    h.check_times(&[("0:11", "Subagent elapsed 0:11")]);
+    h.send(Event::PermissionRequested(three_way_ask("p", None)));
+    h.reads(
+        "◆ Waiting for your answer",
+        [None, None],
+        "Waiting for your answer",
+    );
+    h.send(withdrawn("p"));
+    h.reads(background, [None, None], background);
+    h.send(Event::SubagentsUpdated(Subagents::default()));
+    assert!(h.idles());
+    assert_eq!(h.exposed(row), None);
+    assert_eq!(h.clock_handles(), (0, 0));
+}
+
+/// A reconnect can recover fewer observations than the viewer had before. Drop the old
+/// rows while disconnected and display exactly the new snapshot, including uncertainty
+/// and the overflow count. Neither is evidence that any work is still running.
+#[gpui::test]
+fn a_reattach_replaces_the_pinned_rows(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let now = h.pin_timing();
+    let worker = Subagent {
+        key: 1,
+        label: "Builder".into(),
+        assignment: None,
+        state: SubagentState::Running,
+        started_at_ms: Some(now - 50_000),
+    };
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.send(Event::SubagentsUpdated(Subagents {
+        rows: vec![worker],
+        background_count: 1,
+        ..Default::default()
+    }));
+    h.check_times(&[("0:50", "Subagent elapsed 0:50")]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    assert!(h.read(|view, _| view.reconnecting()));
+    assert_eq!(h.exposed("direct-agent-child-1"), None);
+    assert_eq!(h.clock_handles(), (0, 0));
+
+    let Event::Snapshot(mut attach) = snapshot(Vec::new(), None, Vec::new()) else {
+        unreachable!()
+    };
+    let child = |key, label: &str, state| Subagent {
+        key,
+        label: label.into(),
+        assignment: None,
+        state,
+        started_at_ms: None,
+    };
+    attach.subagents = Subagents {
+        rows: vec![
+            child(1, "Builder", SubagentState::Unknown),
+            child(3, "Reviewer", SubagentState::Failed),
+            child(5, "Tester", SubagentState::Interrupted),
+        ],
+        background_count: 0,
+        overflow: 4,
+        incomplete: true,
+    };
+    h.attach(Event::Snapshot(attach));
+    assert_eq!(
+        h.exposed("direct-agent-child-1").unwrap().1.as_deref(),
+        Some("Subagent · Unknown · Builder")
+    );
+    assert_eq!(
+        h.exposed("direct-agent-child-3").unwrap().1.as_deref(),
+        Some("Subagent · Failed · Reviewer")
+    );
+    assert_eq!(
+        h.exposed("direct-agent-child-5").unwrap().1.as_deref(),
+        Some("Subagent · Interrupted · Tester")
+    );
+    assert_eq!(
+        h.exposed("direct-agent-child-summary")
+            .unwrap()
+            .1
+            .as_deref(),
+        Some("+4 more subagents · list incomplete")
+    );
+    assert_eq!(h.clock_handles(), (0, 0));
+    assert!(h.idles());
+    assert!(h.rows().is_empty());
+}
 
 /// Turn 1, open for `ago` milliseconds at `now`.
 fn turn_since(now: u64, ago: u64) -> ActiveTurn {

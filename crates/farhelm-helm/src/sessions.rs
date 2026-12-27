@@ -3426,6 +3426,8 @@ pub(crate) async fn do_stop_session(
             session.status = farhelm_proto::SessionStatus::Exited { exit_code: None };
             session.restart_settling = false;
         }
+        session.has_background_work = false;
+        session.background_work_unknown = false;
         // With a notice some tabs remain (R-R9KTJ). It names them only in
         // words for the user, so the listing has to tell which.
         if tabs_closed {

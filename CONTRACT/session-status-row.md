@@ -79,8 +79,9 @@ part; each harness's own status reading is in its harness part.
 
 **Statuses**
 
-- R-NDD3T: A classified session's status is one of Running, Waiting, Idle, Exited, Interrupted or Error (definitions in
-  detail).
+- R-NDD3T: A classified session's status is one of Running, Waiting, Idle, Exited, Interrupted or Error. Confirmed
+  background work keeps a direct agent Running after its turn. A blocking question or approval takes priority as
+  Waiting. A nonblocking form alone never does (definitions in detail).
 - R-RSKP3: Exited sessions show their exit code when known; an exit during supervisor downtime shows it only if the
   terminal retains it, else an explicit unknown.
 - R-ZKTPS: A user stop yields Exited with an annotation, not a stopped status: "stopped before the agent finished
@@ -93,7 +94,7 @@ part; each harness's own status reading is in its harness part.
 
 - R-2FVZK: After a supervisor restart a live terminal keeps its cached status until real evidence; the first new screen
   alone does not make it running. A directly integrated agent's status comes back from its agent host's checkpoint and
-  journal.
+  journal, including the evidence of background work.
 - R-A2A3P: A session with no cached status stays unclassified during the post-restart gap (known gap). One whose status
   is lost for good (the supervisor refused its agent's host for good, or cannot read a later launch's host) also shows
   none, and its Delete and Replace always ask (blocked, Error and restart cases in detail).
@@ -439,9 +440,10 @@ enforced_by: review
 
 ### R-NDD3T: The statuses
 
-- **Running**: the agent is actively working.
-- **Waiting**: a detected pending question or approval directed at the user.
-- **Idle**: the agent is alive and at rest, with no pending ask.
+- **Running**: the agent is actively working. A directly integrated agent whose turn ended still reads Running while a
+  subagent or command is known to be working, unless the session reads Waiting.
+- **Waiting**: a detected blocking question or approval directed at the user. A nonblocking form alone does not count.
+- **Idle**: the agent is alive and at rest, with no blocking question or confirmed background work.
 - **Exited**: the process ended.
 - **Interrupted**: the host rebooted while the session was last known live (or an update ended the old tmux terminal its
   agent ran in, or the supervisor's schema 42 upgrade found it still recorded live there); an explicit lost-track state
@@ -454,6 +456,7 @@ A session nothing has classified yet shows no status (R-A2A3P).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_confirmation_with_an_unconfirmed_scope_keeps_its_session_until_its_delete,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::background_changes_refresh_a_waiting_session,
 review
 
 ### R-RSKP3: Exit codes
@@ -493,8 +496,9 @@ replaces the old answer as soon as it is observed.
 
 A directly integrated agent has no screen to sample. Its status is what its protocol said, so after a supervisor restart
 the new supervisor restores it from the agent host's last checkpoint and replays the agent's output from the host's
-journal: a turn in progress, or a pending permission request or form, is running or waiting again as soon as the session
-is reattached.
+journal. A turn in progress or confirmed background work counts as Running again when the session is reattached. A
+pending permission request or blocking form still takes priority. If a gap leaves child activity unknown, the
+uncertainty still counts for suspension (R-AM9XZ).
 
 enforced_by: test:crates/farhelm-supervisor/src/service/status.rs::a_reloaded_live_terminal_waits_for_status_evidence,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart,

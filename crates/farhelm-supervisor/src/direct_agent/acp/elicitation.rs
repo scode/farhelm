@@ -676,7 +676,7 @@ fn size(from: &Members, name: &str) -> Result<Option<u64>, Unusable> {
 /// question ("Which password rules should the form apply?"), and a question
 /// about passwords is ordinary work. So this misses a request for a secret
 /// that is worded as one, which is why the form also warns the user.
-fn names_a_credential(name: &str) -> bool {
+pub(crate) fn names_a_credential(name: &str) -> bool {
     let mut words: Vec<String> = Vec::new();
     let mut previous = ' ';
     for ch in name.chars() {
@@ -785,6 +785,9 @@ impl QuestionWait {
     /// in it as that.
     pub(super) fn request(&self) -> QuestionRequest {
         QuestionRequest {
+            blocking: true,
+            submit_only: false,
+            consequential: false,
             request_id: self.request_id.clone(),
             message: self.message.clone(),
             title: self.title.clone(),
@@ -835,6 +838,7 @@ impl WaitField {
                 default,
             },
             WaitFieldKind::Choice { options, default } => QuestionFieldKind::Choice {
+                other: false,
                 options: stream_options(options),
                 default,
             },

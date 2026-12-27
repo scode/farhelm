@@ -395,7 +395,8 @@ test:crates/farhelm/tests/agent_cli.rs::a_stop_confirmation_escapes_control_char
 ### R-K9R36: Restart's consent
 
 Beyond R-B9YFG (the supervisor revalidates resumability and status): the consent is `--stop-if-running`, and the CLI
-never infers it from discovery.
+never infers it from discovery. Explain in the flag's help and the agent manual that a waiting agent with a running
+subagent or command still counts as working. Waiting alone doesn't require the flag (R-CRBR1).
 
 enforced_by: test:crates/farhelm/src/main.rs::agent_restart_requires_its_explicit_target, review
 

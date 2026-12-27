@@ -1679,6 +1679,223 @@ fn a_dictated_prompt_stays_a_draft_while_a_form_waits(cx: &mut TestAppContext) {
     );
 }
 
+/// A single choice with its own alternative, as opposed to a second, independent text field. Its description
+/// carries the scope of the grant so the review can't get by with just the answer's label.
+fn access_question(blocking: bool) -> QuestionRequest {
+    let mut field = choice("access", "Allow access?", &["Allow", "Refuse"]);
+    let QuestionFieldKind::Choice { options, other, .. } = &mut field.kind else {
+        unreachable!();
+    };
+    *other = true;
+    options[0].description = Some("Read all shared calendars".into());
+    let mut form = request("access", vec![field]);
+    form.submit_only = true;
+    form.consequential = true;
+    form.blocking = blocking;
+    form
+}
+
+/// A consequential question may grant access. No option starts selected, no generic refusal is offered and even
+/// repeated fresh Enter presses can only get as far as a review showing the scope. Only Submit sends the answer.
+#[gpui::test]
+fn consent_requires_a_choice_and_an_explicit_submit(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask_open(access_question(true));
+    assert!(h.chosen().is_empty());
+    for act in ["cancel", "decline", "submit"] {
+        assert!(h.control(&Harness::act(act)).is_none());
+    }
+    keyboard(&mut h, "enter", false);
+    assert!(h.control(&Harness::act("submit")).is_none());
+    keyboard(&mut h, "1", false);
+    assert_eq!(h.chosen().len(), 1);
+    keyboard(&mut h, "enter", false);
+    h.present();
+    let submit = Harness::act("submit");
+    assert!(h.control(&submit).is_some());
+    let (_, labels) = h.painted();
+    assert!(
+        labels
+            .iter()
+            .any(|text| text == "Read all shared calendars"),
+        "{labels:?}"
+    );
+    advance(h.cx, ASK_GUARD);
+    keyboard(&mut h, "enter", false);
+    assert!(h.sent().is_empty());
+    h.click_control(&submit);
+    assert_eq!(
+        h.responses().0,
+        [submitted("access", vec![answer("access", chose(0))])]
+    );
+}
+
+/// The last edit wins within one choice. A stale text box must never override a later pick or resurrect a
+/// cleared option. A blocking form can take the dock in between without eating the write-in or submitting it.
+#[gpui::test]
+fn a_write_in_replaces_one_option_and_survives_a_blocking_question(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask(access_question(false));
+    assert!(!h.dock_drawn());
+    h.click_control(ANSWER_ID);
+    h.present();
+    keyboard(&mut h, "2", false);
+    assert_eq!(h.chosen(), ["Refuse"]);
+    h.tab_to_text_box();
+    h.type_in("private");
+    assert!(h.chosen().is_empty());
+    h.click_control(&format!("{DOCK_ROW_ID}-0-1"));
+    h.present();
+    assert_eq!(h.chosen(), ["Refuse"]);
+    h.tab_to_text_box();
+    h.type_in("work only");
+    assert!(h.chosen().is_empty());
+    h.click_control(MINIMIZE_ID);
+    assert!(h.sent().is_empty());
+    let blocking = coffee("urgent");
+    h.ask(blocking.clone());
+    if !h.dock_drawn() {
+        h.click_control(ANSWER_ID);
+    }
+    assert!(h.control(&Harness::act("decline")).is_some());
+    h.send(settled(&blocking, QuestionOutcome::Withdrawn));
+    h.present();
+    assert!(!h.dock_drawn());
+    h.click_control(ANSWER_ID);
+    h.present();
+    h.click_control(&format!("{DOCK_GO_ID}-next"));
+    h.present();
+    advance(h.cx, ASK_GUARD);
+    h.click_control(&Harness::act("submit"));
+    assert_eq!(
+        h.responses().0,
+        [submitted(
+            "access",
+            vec![answer("access", wrote("work only"))]
+        )]
+    );
+}
+
+/// Optional questions don't pause a running turn. Leave both destinations available in the editor and keep
+/// showing the question after each send so the user can still choose to answer.
+#[gpui::test]
+fn an_optional_form_leaves_steering_and_queue_available(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(steering_turn());
+    h.choose();
+    advance(h.cx, IDLE_AFTER);
+    h.ask(access_question(false));
+    assert!(h.editor_focused() && !h.dock_drawn());
+    assert!(h.status().contains("Working"), "{}", h.status());
+    assert!(h.control(ANSWER_ID).is_some());
+    assert!(h.has_element("direct-agent-queue"));
+    h.submit("guide");
+    assert!(matches!(
+        h.sent().as_slice(),
+        [(
+            DirectAgentInput::SendPrompt {
+                intent: PromptIntent::Default,
+                steer_turn: Some(1),
+                ..
+            },
+            true
+        )]
+    ));
+    h.type_in("later");
+    keys(h.cx, "ctrl-enter");
+    assert!(matches!(
+        h.sent().as_slice(),
+        [(
+            DirectAgentInput::SendPrompt {
+                intent: PromptIntent::Queue,
+                steer_turn: None,
+                ..
+            },
+            true
+        )]
+    ));
+    assert!(h.control(ANSWER_ID).is_some());
+}
+
+/// A nonblocking question between turns must stay reachable even though Ready normally occupies no space.
+/// Leave the prompt available and don't offer to stop a turn that isn't running.
+#[gpui::test]
+fn an_optional_question_between_turns_keeps_answer_in_reach(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(asking(
+        snapshot(vec![], None, vec![]),
+        vec![access_question(false)],
+    ));
+    h.choose();
+    h.present();
+    assert!(h.editor_focused() && !h.dock_drawn());
+    assert!(h.status().contains("Ready"), "{}", h.status());
+    assert!(h.control(STOP_TURN_ID).is_none());
+    h.click_control(ANSWER_ID);
+    assert!(h.dock_drawn());
+}
+
+/// Neither stop shortcut doubles as an answer. With an optional question on the strip they still target the
+/// visible turn, where a blocking question would suppress Ctrl+C.
+#[gpui::test]
+fn an_optional_question_leaves_stop_keys_alone(cx: &mut TestAppContext) {
+    for key in ["ctrl-c", "escape"] {
+        let mut app = cx.new_app();
+        let mut h = Harness::waiting(&mut app);
+        h.ask(access_question(false));
+        assert!(h.editor_focused() && !h.dock_drawn());
+        press_shown(h.cx, key, false);
+        assert_eq!(h.sent(), [stop(1)], "{key}");
+    }
+}
+
+/// The recording belongs to the prompt. An optional question arriving during upload must not turn an otherwise
+/// automatic send into a draft or interpret the words as a form answer.
+#[gpui::test]
+fn voice_still_sends_with_an_optional_question(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(steering_turn());
+    h.choose();
+    h.present();
+    assert!(h.has_element("direct-agent-queue"));
+    assert!(h.cx.update(|window, _| window.is_window_active()));
+    let upload = h.voice_upload("Listen");
+    h.ask(access_question(false));
+    assert!(h.editor_focused() && !h.dock_drawn());
+    upload.answer(Ok("/srv/voice.wav".into()));
+    h.present();
+    let mut expected = recorded_prompt("Listen", "/srv/voice.wav", Some(0..6));
+    let DirectAgentInput::SendPrompt { steer_turn, .. } = &mut expected.0 else {
+        unreachable!()
+    };
+    *steer_turn = Some(1);
+    assert_eq!(h.sent(), [expected]);
+}
+
+/// A blocking question that went away during upload still interrupted dictation. Losing its record
+/// before the WAV arrives mustn't restore permission to steer.
+#[gpui::test]
+fn a_withdrawn_blocking_question_keeps_voice_in_the_draft(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(steering_turn());
+    h.choose();
+    h.present();
+    assert!(h.has_element("direct-agent-queue"));
+    assert!(h.cx.update(|window, _| window.is_window_active()));
+    let upload = h.voice_upload("Listen");
+    let form = access_question(true);
+    h.ask(form.clone());
+    assert!(!h.has_element("direct-agent-queue"));
+    h.send(settled(&form, QuestionOutcome::Withdrawn));
+    h.present();
+    assert!(h.editor_focused() && h.has_element("direct-agent-queue"));
+    upload.answer(Ok("/srv/voice.wav".into()));
+    h.present();
+    assert!(h.sent().is_empty());
+    assert_eq!(h.draft_text(), "Listen");
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/voice.wav"]);
+}
+
 // ---- What the form shows --------------------------------------------------------------------------------------------
 
 /// Why: R-TVR0D and the secret rule. The agent's words may try to look like Farhelm's, and a form that asks for a

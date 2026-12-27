@@ -2103,6 +2103,12 @@ fn changed_session_consent_needs_a_new_frame(cx: &mut TestAppContext) {
     assert!(!skip.skips_questions);
     skip.skips_questions = true;
     cases.push(("skip", current(cx), skip));
+    // The question may stay open as a child starts working. The
+    // skipped Restart press may only consent for work already shown.
+    let waiting = session("a").status(json!({"state": "waiting"}));
+    let mut working = draw(cx, waiting.clone());
+    working.row.info.has_background_work = true;
+    cases.push(("background work", draw(cx, waiting), working));
     let mut unsaved = current(cx);
     unsaved.row.info.unsaved_conversation = Some("chat-123".to_owned());
     cases.push(("unsaved conversation", current(cx), unsaved));

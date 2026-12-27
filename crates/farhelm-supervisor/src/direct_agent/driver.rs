@@ -420,6 +420,8 @@ pub(crate) struct DriverView {
     pub(crate) pending_questions: Vec<QuestionRequest>,
     pub(crate) meta: SessionMeta,
     pub(crate) plan: Vec<PlanEntry>,
+    /// The roster replaces itself independently of the root transcript.
+    pub(crate) subagents: farhelm_proto::direct_agent::Subagents,
     /// The agent was switched to a mode that runs without asking
     /// (R-X3YRS/R-P951M): latched for the rest of the run, a lost
     /// connection and a refused Restart's reopened runtime included. Only

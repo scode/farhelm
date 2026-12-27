@@ -809,4 +809,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   turn could change after a snapshot cut, which used to cost it its fold choice. A command may now carry its exit code
   and an edit can supply a patch without whole-file contents.
 
+- 2026-12-27 (R-P8XKC, R-F20D9, R-DBDAA, R-7Q1B1, R-K1HWE, R-2TX7X): the direct-agent-codex plan distinguishes requests
+  that hold up the main agent from optional input and permissions a child needs. A child can still be at work after its
+  parent turn ends. An answer can grant access, so review shows the scope and a second Enter cannot submit it. A
+  write-in on a choice replaces that choice. Independent text fields keep their own answers.
+
 retired: R-89Q4W

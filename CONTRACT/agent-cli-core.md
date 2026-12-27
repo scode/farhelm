@@ -78,7 +78,7 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 - R-99JCN: Agent rename requires the title the caller observed; the owning supervisor compares and changes it
   atomically, and a mismatch changes nothing.
 - R-CRBR1: Agent restart needs an explicit `--session` target that can resume its conversation, and `--stop-if-running`
-  when the target is working.
+  when the target is working, including confirmed background work while Waiting.
 - R-B9YFG: Agent restart runs only the target's stored launch on its owning host; the supervisor revalidates
   resumability and status and refuses rather than launch anything else.
 - R-NBH5C: An explicit self restart warns before dispatch that it may cut off the CLI's acknowledgement, and never
@@ -446,8 +446,9 @@ test:crates/farhelm/tests/agent_cli.rs::rename_sends_the_title_and_named_target_
 
 ### R-CRBR1: What agent restart needs
 
-As in the GUI, there is no other kind of restart. An idle, waiting or unknown target is stopped without
-`--stop-if-running`, as in the GUI.
+The same rule applies as in the GUI (R-ZHVGQ). An idle agent, one only waiting for input or one whose status is unknown
+is stopped without `--stop-if-running`. A running subagent or a command still running after its turn requires the flag
+even if the parent waits for an answer.
 
 enforced_by: test:crates/farhelm/src/main.rs::agent_restart_requires_its_explicit_target,
 test:crates/farhelm-supervisor/src/service/core.rs::unconfirmed_restart_is_refused_only_while_the_agent_is_working

@@ -82,7 +82,7 @@ use farhelm_helm_client::{ApiPath, Collections, Method, PathError};
 use farhelm_proto::ui_channel::{
     HelmMarker, HostStateView, HostView, RefreshView, SessionList, SessionRow,
 };
-use farhelm_proto::{EnvironmentHostView, SessionOwnedStop, SessionStatus, SessionStopRequest};
+use farhelm_proto::{EnvironmentHostView, SessionOwnedStop, SessionStopRequest};
 use gpui::{AnyWindowHandle, App, BorrowAppContext as _, Global, Window};
 use serde_json::json;
 
@@ -309,18 +309,11 @@ pub(crate) fn of_key<'a>(key: &str, cx: &'a App) -> Option<Environment<'a>> {
     Environment::of(collections.get::<SessionRow>(key)?, collections)
 }
 
-/// Ordinary Suspend asks about both known work and inconclusive readings. Use the raw supervisor
-/// status here even if the user marked the agent blocked and its row shows Waiting (R-12H9H).
-pub(super) fn needs_confirmation(status: &SessionStatus, stale: bool) -> bool {
-    stale
-        || match status {
-            SessionStatus::Unknown | SessionStatus::Running => true,
-            SessionStatus::Waiting
-            | SessionStatus::Idle
-            | SessionStatus::Exited { .. }
-            | SessionStatus::Error { .. }
-            | SessionStatus::Interrupted => false,
-        }
+/// Only Stop and suspend can exempt known work. A stale reading or an incomplete
+/// child roster still asks, even when the user has agreed to stop the parent.
+/// Use the raw supervisor reading even if a blocked mark makes the row show Waiting.
+pub(super) fn needs_confirmation(row: &SessionRow, exempt: bool) -> bool {
+    row.stale || row.info.activity_uncertain() || (!exempt && row.info.reports_work())
 }
 
 /// What the quick switcher, a waiting line and Rename call the host of `row`: the label of the session's own
@@ -598,8 +591,8 @@ pub(crate) fn read_activity(
 
 /// A single host's answer, shared across revisions of a bulk question. Even idle sessions need
 /// naming when another host triggers the question. Keep the Stop targets too. If one drops out of
-/// an open question, the reworded question lists it among the sessions that freeze and its Running
-/// status counts again. If one drops out before that, its host is left alone (R-KS7NC).
+/// an open question, the reworded question lists it among the sessions that freeze and its work
+/// counts again. If one drops out before that, its host is left alone (R-KS7NC).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct HostActivity {
     pub(super) sessions: Rc<[SessionRow]>,
@@ -617,24 +610,23 @@ impl HostActivity {
         }
     }
 
-    /// Distinguish inconclusive evidence from known work in the bulk warning. Only a fresh
-    /// Running status is conclusive among the statuses that require confirmation.
+    /// Distinguish inconclusive evidence from known work in the bulk warning.
     pub(super) fn uncertain(&self, cx: &App) -> bool {
         !self.verified_host.is_some_and(|host| refreshed(host, cx))
-            || self.sessions.iter().any(|row| {
-                needs_confirmation(&row.info.status, row.stale)
-                    && (row.stale || !matches!(row.info.status, SessionStatus::Running))
-            })
+            || self
+                .sessions
+                .iter()
+                .any(|row| row.stale || row.info.activity_uncertain())
     }
 
-    /// Only Stop and suspend can exempt fresh Running statuses. In a group, pass just the
+    /// Only Stop and suspend can exempt known work. In a group, pass just the
     /// remaining Stop targets whose guards permit stopping a running agent.
     pub(super) fn asks(&self, exclude_running_for: &HashSet<String>, cx: &App) -> bool {
-        self.uncertain(cx)
+        !self.verified_host.is_some_and(|host| refreshed(host, cx))
             || self.sessions.iter().any(|row| {
-                matches!(row.info.status, SessionStatus::Running)
-                    && (Some(row.host) != self.verified_host
-                        || !exclude_running_for.contains(&row.info.id))
+                let exempt = Some(row.host) == self.verified_host
+                    && exclude_running_for.contains(&row.info.id);
+                needs_confirmation(row, exempt)
             })
     }
 }

@@ -64,7 +64,8 @@ the test in R-8E0C9.
   arms the half-second guard. A kept recording takes no keys. Apart from the approval-card shortcut, a waiting item
   takes none of a directly integrated agent's prompt editor's keys either. Its open slash-command menu and active
   dictation still take their keys, while its own ask bar takes answer keys only when uncovered (not while an approval
-  card waits, R-N40W8; R-QHC43, R-6VHWT). A form open in the editor's place takes the keys R-YC4WY names.
+  card waits, R-N40W8; R-QHC43, R-6VHWT). A form open in the editor's place takes the keys R-YC4WY names. A nonblocking
+  form takes no keys until opened. A choice that could grant access needs a separate Submit.
 - R-2A0B1: An SSH question from a host's first connection attempt at startup may open its popover on the answer field,
   only before the first key or click after opening Farhelm.
 - R-AMC9A: SSH questions from later connection attempts wait in the sidebar, except a sign-in the user just started and
@@ -462,10 +463,14 @@ surface's own permission request answers to its keys only as R-N40W8 says.
 A form open in the editor's place (R-YC4WY) has its own keys once the user takes it up, and Escape then leaves its text
 field or puts it away. Before that it takes only what can't be typing: the arrows, Enter, Tab, Escape, and Space and the
 numbers after R-N40W8's guard. Everything else goes to the editor and puts the form away. With the form put away the
-editor's keys work as R-ATSYP says for a waiting form.
+editor's keys work as R-ATSYP says for a blocking form. A nonblocking form leaves the editor's keys alone until the user
+opens it. When an answer could grant access, Enter can advance to review but cannot submit from the review body. The
+user must move to Submit answers to activate it by keyboard.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_prompt_begun_as_a_form_arrives_stays_that_prompt,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::consent_requires_a_choice_and_an_explicit_submit,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::an_optional_question_leaves_stop_keys_alone,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::approval_shortcut_from_terminal,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::approval_shortcut_from_prompt_editor,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_batch_is_answered_by_keyboard_and_reviewed_before_it_goes,

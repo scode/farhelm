@@ -1016,7 +1016,10 @@ impl DirectAgentView {
                     } else {
                         "Esc closes"
                     })
-                } else if self.question_waits() || self.busy_steer().is_some() {
+                } else if self.blocking_question()
+                    || self.dock_open()
+                    || self.busy_steer().is_some()
+                {
                     None
                 } else if self.transcript.turn().is_some() {
                     // Escape is offered only for a turn the transcript shows. The key can interrupt earlier (R-DBDAA).

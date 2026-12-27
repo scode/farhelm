@@ -69,6 +69,8 @@ maps them onto replies.
   renames, hints on change, and is an additive wire bool omitted when false.
 - R-A8HRH: `workspace_trust_prompt` is separate from the Claude-only flag: read through the harness seam independently
   of status, false by default in old cached snapshots, reset with the run, shared across renames.
+- R-4WW32: Take both background work flags from the same live direct runtime reading as the status. A change to either
+  alone owes a listing hint.
 - R-54KKX: `restart_settling` is true only for a restarted run reading Running. For a terminal it lasts until keyboard
   input or a completed non-empty paste reaches the input queue, or Farhelm first sees recognized work, a question or
   idle. For a direct agent it applies while starting with no open turn or pending question. Rename keeps it. Supervisor
@@ -358,6 +360,20 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_n
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_gone_host_names_an_unsaved_conversation_only_when_recordable,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_lost_clear_hides_the_old_id_but_still_blocks_bulk_replace,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_lost_conversation_appears_only_once_the_host_is_gone,
+review
+
+### R-4WW32: Background work can change without a status change
+
+Take `has_background_work` and `background_work_unknown` (R-SCEC9) from the runtime observation used for the row. Only a
+connected runtime with a live agent can report them. A core retained across a disconnect describes the past. Omit both
+on ended statuses, including Error, and on terminal sessions. A provisional Unknown can still leave the helm showing the
+previous reading (R-PR742).
+
+The direct status watch owes a `SessionsChanged` hint (R-MQYER) when either flag changes. A question can stay open
+through a child's entire run, changing the consent required for Restart without a transition out of Waiting.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::background_changes_refresh_a_waiting_session,
 review
 
 ### R-54KKX: When a restart is still settling

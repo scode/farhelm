@@ -370,9 +370,10 @@ enum AgentCmd {
         )]
         mode: Option<String>,
         /// Permit stopping the target's agent if it is working when the
-        /// owning supervisor handles this request; without it, a working
-        /// agent is refused, while an idle, waiting, or unknown-status one
-        /// is stopped and restarted anyway.
+        /// owning supervisor handles this request. A waiting agent with
+        /// running subagents or background commands counts as working.
+        /// Without this flag Restart refuses a working agent and stops
+        /// an idle, merely waiting, or unknown-status agent.
         #[arg(long)]
         stop_if_running: bool,
     },

@@ -120,6 +120,11 @@ Only the terminal agent uses the profile, home probe, screen recognition and hoo
 - R-H7VBZ: In Codex (Farhelm), Enter steers the running turn. Queue or Ctrl+Enter waits for a new turn. Never redirect a
   steer to another turn. Show pending model and effort separately and keep only confirmed choices across Restart. Native
   media requires a completed upload in this session and confirmed model support.
+- R-ADNGT: Codex (Farhelm) can ask for a specific edit or access for one turn. Refuse command approvals and unsupported
+  requests. Treat every supported Codex form as possible consent and require review before Submit.
+- R-D2MYX: Show linked Codex subagents without their chat history. A child's permission request needs attention but
+  leaves the main conversation usable. Count running children and commands that outlive their turn separately from
+  waits.
 
 ## Rules
 
@@ -210,6 +215,56 @@ test:crates/farhelm-supervisor/src/direct_agent/codex/input.rs::unsupported_reco
 test:crates/farhelm-supervisor/src/direct_agent/codex/settings.rs::either_order_needs_both_reports,
 test:crates/farhelm-supervisor/src/direct_agent/codex/settings.rs::steer_uses_this_turns_model_even_with_a_choice_waiting,
 review
+
+### R-ADNGT: What Codex (Farhelm) can ask the user to decide
+
+Only a live request for an identified turn in the main conversation or a linked child (R-D2MYX) can take an answer. Keep
+pending requests across reattachment independently of the transcript. Never reconstruct one from history or apply an old
+answer to a new request, even for the same action. Say when Farhelm refuses a request.
+
+For a file change show the complete matching patch in the ask bar (R-N40W8). Decline if it is missing, cut short or
+accompanied by a request to grant access to a directory. Changing the patch invalidates the pending decision. For access
+to the network or files, grant only the parts explicitly selected for this turn, with all their restrictions intact. An
+unsupported condition or a refusal grants nothing.
+
+Refuse command approvals, including writes to a running command's input and requests for network access tied to a
+command. Codex can omit additional permissions and available decisions on the stable connection. Respect any limits it
+does supply on how to refuse. Decline MCP requests for input. Farhelm doesn't run tools, attest to the client or refresh
+external credentials for Codex.
+
+For a structured question from the main conversation (`item/tool/requestUserInput`), require a supported request with an
+explicit blocking flag. Refuse secret, ambiguous or unsupported forms whole. Never enable experimental APIs to get
+questions. A connector can use the same request to ask for consent, so every such form requires explicit review
+(R-YC4WY). Send one answer per question, either the chosen label or the user's text where allowed (`isOther` permits a
+write-in instead of a listed option). Offer neither Decline nor Cancel question. Never answer on a timer, when the user
+minimizes the form or when Codex reports that the request is resolved.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/codex/requests/tests.rs::an_edit_is_bound_to_the_exact_patch,
+test:crates/farhelm-supervisor/src/direct_agent/codex/requests/tests.rs::a_restricted_grant_survives_adoption,
+test:crates/farhelm-supervisor/src/direct_agent/codex/requests/tests.rs::no_command_callback_can_expand_access,
+test:crates/farhelm-supervisor/src/direct_agent/codex/requests/tests.rs::unsupported_callbacks_get_their_own_negative_results,
+test:crates/farhelm-supervisor/src/direct_agent/codex/requests/tests.rs::explicit_submit_maps_choices_and_custom_answers,
+test:crates/farhelm-supervisor/src/direct_agent/codex/requests/tests.rs::secret_ambiguous_and_oversized_forms_are_refused_whole,
+review
+
+### R-D2MYX: Linked work in Codex (Farhelm)
+
+Require evidence that Codex spawned a child from the main conversation or an already linked child before showing its
+activity or accepting a request from it. An early status alone doesn't establish that link. Show the live rows above the
+activity line (R-P2FZ3). Never import the child's conversation history.
+
+A linked child's permission request puts the session in Waiting without holding up messages to the main agent (R-ATSYP).
+Waiting takes precedence even when another child is running. Count running children and commands that continue past the
+end of their turn, including work beyond the displayed rows. A child waiting for an answer doesn't by itself count as
+running. After missing output distinguish incomplete information from confirmed work. The former still prevents billed
+idle suspension (R-AM9XZ). Only confirmed work adds a Restart confirmation while Waiting (R-ZHVGQ).
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/codex/children.rs::early_activity_requires_ancestry_and_keeps_the_first_clock,
+test:crates/farhelm-supervisor/src/direct_agent/codex/children.rs::only_linked_children_compete_for_pins,
+test:crates/farhelm-supervisor/src/direct_agent/codex/children.rs::a_command_outlives_its_turn_and_the_root_switch,
+test:crates/farhelm-supervisor/src/direct_agent/codex/requests/tests.rs::a_child_does_not_hold_the_root, review
 
 ### R-RA9ED: No shared background server
 

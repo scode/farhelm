@@ -831,6 +831,12 @@ pub(super) fn entry_info_with_direct(
     info.workspace_trust_prompt &= info.status.is_live();
     // A launch failure or exit can outrank a still-starting runtime.
     info.restart_settling &= info.status == SessionStatus::Running;
+    // Derive both flags from the same reading as the status. A launch
+    // error can outrank the runtime's own reading.
+    info.has_background_work =
+        !info.status.has_ended() && direct.is_some_and(DirectStatus::has_background_work);
+    info.background_work_unknown =
+        !info.status.has_ended() && direct.is_some_and(DirectStatus::background_work_unknown);
     info
 }
 
@@ -1773,6 +1779,8 @@ mod tests {
                     yolo_latched: false,
                     ended_before_opening: false,
                     restart_settling: false,
+                    has_background_work: false,
+                    background_work_unknown: false,
                 }),
                 refused_before: false,
             })
@@ -1863,6 +1871,8 @@ mod tests {
             yolo_latched: false,
             ended_before_opening: false,
             restart_settling: false,
+            has_background_work: false,
+            background_work_unknown: false,
         };
         let refused = || Link::Unavailable {
             reason: "the host cannot be used".into(),
@@ -2021,6 +2031,8 @@ mod tests {
             yolo_latched: false,
             ended_before_opening,
             restart_settling: false,
+            has_background_work: false,
+            background_work_unknown: false,
         };
         let entry = |recorded: LastOutcome, link: &Link, core: Option<CoreStatus>| {
             let mut entry = entry_with(None, recorded);
@@ -2153,6 +2165,8 @@ mod tests {
                 yolo_latched: false,
                 ended_before_opening: false,
                 restart_settling: false,
+                has_background_work: false,
+                background_work_unknown: false,
             })
         };
         let retrying = Link::Unavailable {
@@ -2342,6 +2356,8 @@ mod tests {
                     yolo_latched: false,
                     ended_before_opening: error.starts_with(ENDED_BEFORE_OPENING),
                     restart_settling: false,
+                    has_background_work: false,
+                    background_work_unknown: false,
                 }),
                 refused_before: false,
             }));

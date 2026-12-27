@@ -17,9 +17,8 @@
 //!   conversation's reason states no timing: it says Farhelm has no conversation it can resume, then names Restart
 //!   with, and the Restart menu it is in, before Replace ([`not_captured_clause`], [`restart_with_pointer`]), since
 //!   naming the conversation there, with a launch whose agent can continue it, can be the way back to it.
-//! - **Ask only while the agent reads working.** A working agent (status Running) asks first, unless Skip session
-//!   confirmations is on; an idle, waiting or unknown agent is stopped and relaunched on the click, because a prompt
-//!   shown on every live agent gets clicked through unread.
+//! - **Ask only while the agent reads working.** Running and Waiting with known background work ask first,
+//!   unless Skip session confirmations is on. A question by itself doesn't mean a Restart interrupts work.
 //! - **The consent is what the user was shown.** The question opens only on a working agent and says it is stopped
 //!   first, so a confirmed question authorizes that; a click that asked nothing authorizes it only when Skip session
 //!   confirmations let a working agent go ahead unasked. The supervisor refuses a restart of a working agent without
@@ -419,17 +418,17 @@ pub(crate) fn feedback_note(info: &SessionInfo, ended: bool) -> &'static str {
 /// Whether Restart of `row` asks first: only while its agent reads working, and not when confirmations are skipped
 /// (`skipped`).
 fn asks(row: &SessionRow, skipped: bool) -> bool {
-    row.info.status == SessionStatus::Running && !skipped
+    row.info.reports_work() && !skipped
 }
 
 /// The consent a Restart that asked nothing carries: it stops a working agent only when the question was skipped by the
 /// preference and the click showed the agent working, as the old `direct_restart_stops_agent` decided. With
-/// confirmations on, a click that asked nothing showed an idle, waiting or unknown agent, which the supervisor stops
+/// confirmations on, a click that asked nothing showed an idle, waiting-only or unknown agent, which the supervisor stops
 /// without consent anyway. A bulk Restart/Replace of the marked sessions (`super::bulk`) sends each Restart this
 /// consent too, even when a Replace made the press ask (R-4B1FS). [`bulk_consequence`]
 /// says what this consent does to the row's agent.
 pub(super) fn direct_consent(row: &SessionRow, skipped: bool) -> bool {
-    skipped && row.info.status == SessionStatus::Running
+    skipped && row.info.reports_work()
 }
 
 /// Only a working agent opens this question. Spell out what survives so the user can tell Restart
@@ -446,7 +445,9 @@ pub(super) fn bulk_consequence(row: &SessionRow, stop_if_running: bool) -> BulkS
         return BulkStatement::new("Restarting resumes the conversation.");
     }
     BulkStatement::new(match row.info.status {
-        SessionStatus::Running if !stop_if_running => {
+        SessionStatus::Running | SessionStatus::Waiting
+            if !stop_if_running && row.info.reports_work() =>
+        {
             "The agent is working. If it's still working when Restart runs, Farhelm won't stop it or resume the conversation."
         }
         SessionStatus::Running | SessionStatus::Waiting | SessionStatus::Idle => {
@@ -956,10 +957,9 @@ mod tests {
         );
     }
 
-    /// R-ZHVGQ: a working agent's Restart confirms, and an idle, waiting or unknown one does not, "because a prompt
-    /// shown on every live agent gets clicked through unread"; and a skipped question carries consent only for what
-    /// the click showed working. Specified: only Running asks with confirmations on; nothing asks with them skipped;
-    /// a click that asked nothing consents only when skipped on a Running agent.
+    /// Skipping the question only grants consent for work known at the click.
+    /// In particular, an incomplete roster alone can't authorize stopping a
+    /// child that starts working between the click and the supervisor's check.
     #[test]
     fn only_a_working_agent_asks_and_a_skipped_question_consents_only_for_it() {
         for (status, working) in [
@@ -975,6 +975,15 @@ mod tests {
             assert!(!direct_consent(&row, false), "{status}: asked nothing");
             assert_eq!(direct_consent(&row, true), working, "{status}: skipped");
         }
+        let mut waiting = row(json!({"state": "waiting"}), "resume", "claude");
+        waiting.info.background_work_unknown = true;
+        assert!(!asks(&waiting, false));
+        assert!(!direct_consent(&waiting, true));
+        waiting.info.has_background_work = true;
+        assert!(asks(&waiting, false));
+        assert!(!asks(&waiting, true));
+        assert!(direct_consent(&waiting, true));
+        assert!(!direct_consent(&waiting, false));
     }
 
     /// A Restart goes to its session's own restart route as the Restart work. Specified: `Work::Restart` on

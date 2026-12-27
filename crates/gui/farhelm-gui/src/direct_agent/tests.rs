@@ -284,6 +284,7 @@ pub(crate) fn snapshot(
         pending_permissions: asks,
         pending_questions: Vec::new(),
         queued_prompts: Vec::new(),
+        subagents: Default::default(),
         pending: None,
         transcript,
         earlier_omitted: false,
@@ -938,6 +939,7 @@ fn the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed(
 ) {
     let mut h = harness(cx);
     let ask = PermissionRequest {
+        child: false,
         requested_at_ms: None,
         request_id: "r1".into(),
         tool_call: None,
@@ -1024,6 +1026,7 @@ fn a_double_click_never_answers_a_permission_request(cx: &mut TestAppContext) {
         let mut h = harness(&mut app);
         h.cx.update(|_, cx| crate::focus::set_click_focuses_controls(focuses, cx));
         let ask = PermissionRequest {
+            child: false,
             requested_at_ms: None,
             request_id: "r1".into(),
             tool_call: None,
@@ -1473,6 +1476,54 @@ fn a_pending_permission_request_holds_a_prompt_with_no_turn_running(cx: &mut Tes
     h.send_ours(queue_updated(&["after the answer"], 1));
     assert_eq!(h.held(), ["after the answer"]);
     assert!(h.in_flight().is_empty());
+}
+
+/// A permission request from a child occupies the bar while the main agent remains free to accept
+/// a start or a steer. Only an explicit Queue should count against the waiting prompt budget here.
+#[gpui::test]
+fn a_child_permission_leaves_the_main_agent_available(cx: &mut TestAppContext) {
+    for turn in [None, Some(1)] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let DirectAgentOutput::Snapshot(mut attach) = steering_turn() else {
+            unreachable!()
+        };
+        if turn.is_none() {
+            attach.turn = None;
+        }
+        let mut child = three_way_ask("child", None);
+        child.child = true;
+        attach.pending_permissions.push(child.clone());
+        h.attach(DirectAgentOutput::Snapshot(attach));
+        h.choose();
+        h.present();
+        assert!(h.editor_focused());
+        assert!(h.read(|view, _| view.transcript().ask() == Some(&child)));
+        h.submit("continue");
+        assert!(matches!(
+            h.sent().as_slice(),
+            [(DirectAgentInput::SendPrompt { steer_turn, intent: PromptIntent::Default, .. }, true)]
+                if *steer_turn == turn
+        ));
+        assert_eq!(h.read(|view, _| view.bound_for_queue()), [false]);
+        if turn.is_some() {
+            assert!(h.has_element("direct-agent-queue"));
+            h.type_in("later");
+            keys(h.cx, "ctrl-enter");
+            assert!(matches!(
+                h.sent().as_slice(),
+                [(
+                    DirectAgentInput::SendPrompt {
+                        intent: PromptIntent::Queue,
+                        steer_turn: None,
+                        ..
+                    },
+                    true
+                )]
+            ));
+            assert_eq!(h.read(|view, _| view.bound_for_queue()), [false, true]);
+        }
+    }
 }
 
 /// The state the mid-turn tests start from, asserted before they type: a live attachment whose metadata says the agent
@@ -6833,6 +6884,7 @@ pub(crate) fn three_way_ask(request_id: &str, tool_call: Option<&str>) -> Permis
         kind,
     };
     PermissionRequest {
+        child: false,
         requested_at_ms: None,
         request_id: request_id.into(),
         tool_call: tool_call.map(Into::into),
@@ -7209,6 +7261,7 @@ fn ask_options_past_the_ninth_show_no_key_hint(cx: &mut TestAppContext) {
         Vec::new(),
         turn_one(),
         vec![PermissionRequest {
+            child: false,
             requested_at_ms: None,
             request_id: "r1".into(),
             tool_call: None,
@@ -7788,6 +7841,7 @@ fn ask_offering(
     options: &[(&str, &str, PermissionOptionKind)],
 ) -> PermissionRequest {
     PermissionRequest {
+        child: false,
         requested_at_ms: None,
         request_id: request_id.into(),
         tool_call: None,

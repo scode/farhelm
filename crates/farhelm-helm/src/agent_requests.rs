@@ -6164,6 +6164,8 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             restart_settling: false,
+            has_background_work: false,
+            background_work_unknown: false,
             // Matches the `claude` invocation below, as a supervisor's
             // basename recognition would have recorded it.
             agent_kind: farhelm_proto::AgentKind::Claude,

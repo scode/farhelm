@@ -26,6 +26,9 @@ fn text_field(id: &str, required: bool) -> QuestionField {
 /// A form that asks for `fields` and nothing else.
 fn form(request_id: &str, fields: Vec<QuestionField>) -> QuestionRequest {
     QuestionRequest {
+        blocking: true,
+        submit_only: false,
+        consequential: false,
         request_id: request_id.into(),
         message: "?".into(),
         title: None,
@@ -77,6 +80,7 @@ fn the_json_shape_of_a_question_is_pinned() {
         description: None,
         required: true,
         kind: QuestionFieldKind::Choice {
+            other: false,
             options: vec![QuestionOption {
                 id: "o1".into(),
                 label: "Tea".into(),
@@ -151,6 +155,78 @@ fn the_json_shape_of_a_question_is_pinned() {
     assert_eq!(
         encoded(resolved(QuestionOutcome::Withdrawn)),
         r#"{"t":"question_resolved","request_id":"q1","message":"?","outcome":{"t":"withdrawn"}}"#
+    );
+}
+
+/// A viewer that reconnects must offer the same actions and require the same consent as a live viewer.
+/// In particular, no consequential answer can come from a default or be skipped.
+#[test]
+fn consequential_forms_require_an_explicit_answer_even_after_reattach() {
+    let mut request = form("q1", vec![field("f1")]);
+    request.blocking = false;
+    request.submit_only = true;
+    request.consequential = true;
+    assert!(!accepted(request.clone()), "preselected choice");
+    let QuestionFieldKind::Choice { default, other, .. } = &mut request.fields[0].kind else {
+        unreachable!()
+    };
+    *default = None;
+    *other = true;
+    request.fields.push(text_field("reason", false));
+    assert!(!accepted(request.clone()), "skippable answer");
+    request.fields[1].required = true;
+    let DirectAgentOutput::Snapshot(mut snapshot) = super::super::tests::snapshot() else {
+        unreachable!()
+    };
+    snapshot.pending_questions = vec![request.clone()];
+    for event in [
+        DirectAgentOutput::QuestionRequested(request),
+        DirectAgentOutput::Snapshot(snapshot),
+    ] {
+        assert_eq!(
+            DirectAgentOutput::decode(&event.encode().unwrap()).unwrap(),
+            event
+        );
+    }
+}
+
+/// An explicit Other option adds one alternative to a choice. Sending both would change the answer, and
+/// accepting text on an ordinary choice would let a viewer invent an option the agent never offered.
+#[test]
+fn custom_text_replaces_one_listed_option() {
+    let mut request = form("q1", vec![field("f1")]);
+    let answer = |value| QuestionAnswer {
+        field: "f1".into(),
+        value,
+    };
+    let custom = answer(text("  TSV "));
+    let listed = answer(QuestionValue::Choice {
+        option: "o1".into(),
+    });
+    let content = std::slice::from_ref(&custom);
+    assert!(request.check_answers(content).is_err());
+    assert!(answered(&request, content).validate().is_err());
+    let QuestionFieldKind::Choice { other, .. } = &mut request.fields[0].kind else {
+        unreachable!()
+    };
+    *other = true;
+    assert_eq!(request.check_answers(content), Ok(()));
+    assert_eq!(request.check_answers(std::slice::from_ref(&listed)), Ok(()));
+    assert!(request.check_answers(&[answer(text(" \t"))]).is_err());
+    let resolved = DirectAgentOutput::QuestionResolved {
+        request_id: request.request_id.clone(),
+        message: request.message.clone(),
+        tool_call: None,
+        resolved_at_ms: None,
+        outcome: answered(&request, content),
+    };
+    assert_eq!(
+        DirectAgentOutput::decode(&resolved.encode().unwrap()).unwrap(),
+        resolved
+    );
+    assert_eq!(
+        request.check_answers(&[custom, listed]),
+        Err(QuestionContentProblem::Mismatch)
     );
 }
 
@@ -231,6 +307,7 @@ fn a_malformed_form_is_refused() {
         let mut one = text_field("f1", true);
         let mut several = text_field("f2", true);
         one.kind = QuestionFieldKind::Choice {
+            other: false,
             options: options.clone(),
             default: default.map(Into::into),
         };

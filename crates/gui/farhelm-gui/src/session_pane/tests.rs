@@ -3434,6 +3434,7 @@ mod voice {
             turn: None,
             pending_permissions,
             pending_questions: Vec::new(),
+            subagents: Default::default(),
             queued_prompts: Vec::new(),
             pending: None,
             transcript: Vec::new(),

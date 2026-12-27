@@ -25,7 +25,7 @@ bulk bar and marks in the session-list part.
   skipped, except on a single session's Delete the user confirms again after an override warning (detail).
   Delete/Replace ended-agent and failed-run preconditions cover the displayed run (and unconfirmed launches) without
   refusing verified unreachable leftover agent runs (warnings, an unanswering main terminal or covered tab, and the
-  Restart exception, in detail).
+  Restart exception, in detail). Restart protects confirmed work even while Waiting.
 - R-T55JR: A destructive prompt names the processes that are still running and says which ones the action would stop; a
   tab Close's question names the shell and everything it started as a whole. Session and tab help warns that a tmux
   server first started there can end with it, taking work added from other logins too.
@@ -52,7 +52,7 @@ bulk bar and marks in the session-list part.
   Delete.
 - R-HXPNJ: Skip session confirmations never skips YOLO, host, trash or configuration-import questions, the Restart with
   / Replace with launcher, or the activity and mixed-selection warnings for Suspend and Stop and suspend. Only Stop and
-  suspend can exempt fresh Running status on the sessions it stops (R-N0VYH).
+  suspend can exempt work confirmed by a fresh reading on the sessions it stops (R-N0VYH).
 - R-0CP42: Settings' Sessions section holds the switch, off by default; its help names what it skips and what it
   excludes, including Replace when it would lose an unsent draft.
 - R-1PRZX: Turning the switch off restores confirmations only once the helm saves it; a refused save keeps them skipped,
@@ -140,7 +140,9 @@ the session has more alive than that:
   be confirmed ended;
 - a Restart whose prompt did not say it stops a running agent is refused if the agent is working.
 
-Exception: as for a Restart with no prompt, an idle, waiting or unknown agent is still stopped unasked (R-ZHVGQ).
+Restart counts confirmed background work while Waiting as work. An idle agent, one only waiting for input or one whose
+status is unknown is still stopped unasked (R-ZHVGQ). Skipping a question only authorizes stopping work if the session
+showed work at the click.
 
 A Delete or Replace that showed no open terminal tabs must refuse before teardown if any tab is open or the supervisor
 cannot verify that none are open, even if the agent was shown as running. This includes Replace with and applies to
@@ -206,6 +208,7 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::stop_tab_consent_is_checked_for_host_tabs_and_for_an_ended_agent,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::ended_agent_stop_consent_refuses_a_restarted_host_agent,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::restarting_a_working_session_without_consent_is_refused_and_kills_nothing,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::changed_session_consent_needs_a_new_frame,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_guard_sent_before_its_agent_ended_still_matches_that_run,
 test:crates/gui/farhelm-gui/src/session_list/delete.rs::an_ended_direct_agents_error_row_takes_the_ended_agent_consents,
 review
