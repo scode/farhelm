@@ -5600,18 +5600,11 @@ async fn delete_fails_closed_when_a_launch_artifact_cannot_be_removed() {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => panic!("remove the fixture's completed wrapper waypoint: {error}"),
     }
-    // The terminal host's launch record (`<id>.0.host`) sits beside the spec,
-    // and the same artifact removal unlinks it, in the directory's own
-    // order. Removed here so that the spec is the one blocked file and the
-    // exact-path assertion below pins the spec's fail-closed unlink on every
-    // run. The record is not needed for this Delete: it names the host the
-    // agent's runtime holds, which Delete ends through that runtime.
-    let host_record = launch_dir.join(format!("{}.0.host", session.id));
-    match std::fs::remove_file(&host_record) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => panic!("remove the session's host launch record: {error}"),
-    }
+    // Remove the host record too. Delete unlinks the artifacts in directory
+    // order, so a second blocked file could hide the failure at the spec.
+    // Delete can still end this host through the agent's runtime.
+    let host_record = crate::host_relaunches::record_path(h.state.path(), &session.id, 0);
+    std::fs::remove_file(host_record).expect("remove the session's host launch record");
     // The launch's handoff marker (`<id>.0.handoff`, written once the shell hands
     // the terminal to the agent command) is another artifact the same removal
     // unlinks. basic_session waited for the agent, so the marker is already

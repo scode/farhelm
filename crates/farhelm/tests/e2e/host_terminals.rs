@@ -660,8 +660,9 @@ async fn hangup_immune_tree(dir: &Path) -> ImmuneTree {
 /// Write `session_id`'s launch record for `generation`, naming `socket` and
 /// a first stage that has already ended, as a create leaves it once its
 /// host started (`service::core::host_launch`'s record format, version 1).
-/// What makes a host started by the test the session's to Delete, which
-/// acts only on what the session records.
+/// When the test replaces a session's original host, overwrite that
+/// launch's actual record. Leaving it beside a second, untagged record
+/// would give Delete two different sockets for one launch.
 fn write_launch_record(h: &Harness, session_id: &str, generation: i64, socket: &Path) {
     let mut ended = std::process::Command::new("true")
         .spawn()
@@ -671,7 +672,7 @@ fn write_launch_record(h: &Harness, session_id: &str, generation: i64, socket: &
     let launch = h.state.path().join("launch");
     std::fs::create_dir_all(&launch).expect("the launch directory");
     std::fs::write(
-        launch.join(format!("{session_id}.{generation}.host")),
+        crate::host_relaunches::record_path(h.state.path(), session_id, generation),
         format!(
             "farhelm launch host 1\nsocket {}\nstarter {pid} 0\n",
             socket.file_name().unwrap().to_str().unwrap()

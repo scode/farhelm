@@ -57,6 +57,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   the others in number as well as in opening order. Reusing the highest number once its tab goes avoids storing a
   counter in the database. Source is the approval of `shell-tab-numbers-guard-and-wording`.
 
+- 2026-12-26 (R-RDTSP, R-WBJ5C): During planning for `durable-launch-records-and-force-delete` the maintainer approved
+  putting the boot in the file name so startup can identify a previous boot even when the record is empty. Older records
+  have no boot tag and stay readable. The maintainer accepted that putting an older build back on the same boot and
+  database schema can end live tabs at startup and miss hosts on Delete because that build ignores tagged records.
+
 ## Earlier behavior
 
 - undated (R-C1KZ2, R-0QARV, R-DJRXS): until 2026-11 a host's child got `TERM_PROGRAM=tmux`, the private tmux server's

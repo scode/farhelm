@@ -267,6 +267,7 @@ const RECORD_HEADER: &str = "farhelm launch host 1";
 /// the evidence found the first stage gone and nothing at the socket. The
 /// cleanup after an agent's launch error leaves it: the error settles the
 /// agent, not the host, which may still run with nothing else naming it.
+/// Startup clears records from earlier boots (R-CKFZJ).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LaunchHostRecord {
     /// The socket's name in the state directory's socket directory.
@@ -380,7 +381,8 @@ pub(super) struct SpawnedInHost {
 
 /// Why [`Supervisor::spawn_agent_in_host`] did not start the agent.
 pub(super) enum HostSpawnFailure {
-    /// The spec never landed, so nothing was started (`prepare_launch`).
+    /// Spec preparation failed before any host start (`prepare_launch`).
+    /// Publication itself handles a failure after linking the file.
     Spec(anyhow::Error),
     /// The spec landed and the host did not start, or started and could not
     /// be adopted. `left` says whether a host may remain; the shim may never
@@ -728,14 +730,21 @@ impl Supervisor {
             socket: starting.name().clone(),
             starter,
         };
-        if let Err(error) =
-            crate::write_private_file(artifacts.host(), record.encode().as_bytes()).await
+        let artifacts = match crate::launch::publish_host_record(
+            artifacts.host(),
+            self.boot_tag(),
+            record.encode().as_bytes(),
+        )
+        .await
         {
-            return Err(not_started(
-                artifacts,
-                anyhow::Error::new(error).context("recording the launch's terminal host"),
-            ));
-        }
+            Ok(path) => artifacts.with_host(path),
+            Err(error) => {
+                return Err(not_started(
+                    artifacts,
+                    anyhow::Error::new(error).context("recording the launch's terminal host"),
+                ));
+            }
+        };
         #[cfg(any(test, feature = "test-seams"))]
         {
             if let Some(interrupt) = self.seams.faults.host_start_interrupt()
@@ -1092,6 +1101,10 @@ impl Supervisor {
             return LaunchEvidence::Present;
         }
         let artifacts = LaunchArtifacts::for_launch(&self.state_dir, session_id, 0);
+        let artifacts = match artifacts.resolve_host(self.boot_tag()).await {
+            Ok(found) => found,
+            Err(error) => return LaunchEvidence::Unresolved(error.into()),
+        };
         // A direct agent's record names an agent host, which only its own
         // evidence can settle (`direct_agents`).
         if super::is_agent_launch_record(artifacts.host()).await {

@@ -17,6 +17,9 @@ error classification, how command text is filled and turned into one Bash line, 
 
 **Launch spec files**
 
+- R-WJMYZ: A session launch's spec is published durably (file fsync, no-clobber link, directory fsync) at mode 0600
+  before the shell that reads it starts. On error start nothing and remove only a spec this attempt published. The spare
+  builder's spec stays unsynced.
 - R-SSCZG: A launch spec holds nothing its row lacks but transient inputs (a create's prompt, a named start's or named
   Restart with's argv, the blocked-agent instruction) and the nonsecret endpoint settings R-1N0VC names.
 - R-K3WHQ: Removing launch specs is tidiness, not a credential boundary; the shim, create, startup sweep, settled-launch
@@ -83,6 +86,17 @@ wrapper and errno.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/launch.rs::wrapped_launch_records_wrapper_exec_errno_without_consuming_spec, review
+
+### R-WJMYZ: Durable publication of a session launch's spec
+
+The file and directory fsyncs keep a power loss just after launch from leaving an empty or cut-off spec. A write that
+reports an error may still have published the file, so its caller cleans up and starts nothing. The spare builder's spec
+is outside this rule and is not synced.
+
+enforced_by: test:crates/farhelm-common/src/files.rs::durable_publication_syncs_file_before_link_and_dir_after,
+test:crates/farhelm-common/src/files.rs::durable_publication_stops_at_each_failure,
+test:crates/farhelm-common/src/files.rs::durable_publication_refuses_an_existing_name,
+test:crates/farhelm-supervisor/src/launch.rs::failed_publication_removes_only_its_own_link, review
 
 ### R-SSCZG: What a launch spec holds
 

@@ -6,8 +6,8 @@ Rules for changing the supervisor crate as a whole: the state directory it keeps
 ## Summary
 
 - R-A9FF3: The supervisor's state-directory entries are inventoried in detail (each owned by its module), with
-  `<state_dir>/hosts/` and `<state_dir>/agents/` at mode 0700 and each `<state_dir>/launch/` spec, `agent-credentials`
-  and `github-token` at 0600.
+  `<state_dir>/hosts/` and `<state_dir>/agents/` at mode 0700 and each `<state_dir>/launch/` spec and `.host` launch
+  record, `agent-credentials` and `github-token` at 0600.
 - R-4RH4T: Accepted gap: the state directory has no symlink TOCTOU hardening (create, chmod, lock, socket and sweep
   follow symlinks); revisit only if it moves somewhere group- or world-writable.
 
@@ -26,10 +26,11 @@ Besides `supervisor.sock` (R-55NEN) and the store, the supervisor keeps in the s
 - `<state_dir>/hook-reports/<session>/`, each session's waiting report files.
 - `<state_dir>/launch/`, holding one 0600 JSON spec per launch named `<session>.<generation>.json`, plus a `.status`
   failure sentinel, an empty `.waypoint` that proves a scoped command reached its wrapper step, a `.handoff` mark, the
-  session hold's `.held` and `.launched` marks for a launch in the Mac app's version layout, a `.host` launch record for
-  a launch in a host, and a 0600 `.codex-profile` record naming the per-launch profile file its shim wrote outside the
-  state directory (the launch module, R-1C96D); a terminal tab in a host leaves only its own record,
-  `<session>.tab-<tab id>.host`.
+  session hold's `.held` and `.launched` marks for a launch in the Mac app's version layout, and a 0600 `.codex-profile`
+  record naming the per-launch profile file its shim wrote outside the state directory (the launch module, R-1C96D). A
+  launch in a host also leaves a 0600 `.host` launch record whose name carries the host's boot
+  (`<session>.<generation>.boot-<tag>.host`). A terminal tab leaves only `<session>.tab-<tab id>.boot-<tag>.host`. Both
+  names omit the boot part where the boot ID was unavailable or an older version wrote the record.
 - `<state_dir>/agent-credentials` and `<state_dir>/github-token` (each mode 0600), Farhelm's managed launch credentials
   and GitHub token, present only once a helm has delivered them; they stay until a helm removes them (R-42X20, the
   agent-credentials shared contract).
@@ -50,7 +51,7 @@ desktop app's `desktop-*.json` and `<state_dir>/desktop.sock`), owned by those c
 
 The modes are constraints; the contents of each entry are its owning module's.
 
-enforced_by: review
+enforced_by: test:crates/farhelm-common/src/files.rs::durable_publication_syncs_file_before_link_and_dir_after, review
 
 ### R-4RH4T: No symlink TOCTOU hardening of the state directory
 

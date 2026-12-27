@@ -492,8 +492,9 @@ existing one, still needs approval for that case. Approved case by case, as star
 reclaim (R-AVBFC), ending a superseded agent terminal host on reload once a later launch is confirmed (R-SC37A), the
 startup retry of failed Restart cleanup after a session's deletion (R-TTSY5), the installer's clearing of a killed run's
 staging and trash folders at its next run (R-1172X), the startup sweep's removal of an unknown or superseded launch's
-hold marks (R-RNNTW), and the agent-host startup reclaim (R-45HRB), which mirrors the terminal-host one; as an ownership
-marker between processes: the desktop app's supervisor record (R-5CNBG).
+hold marks (R-RNNTW), the agent-host startup reclaim (R-45HRB), which mirrors the terminal-host one, and the clearing,
+before the reload, of host launch records whose file name carries another boot of this host (R-CKFZJ). The desktop app's
+supervisor record (R-5CNBG) is approved as an ownership marker between processes.
 
 The rule is meant only for the user-facing product. It does not apply to maintainer tooling.
 

@@ -7300,6 +7300,52 @@ async fn a_reload_adopts_an_unconfirmed_launch_without_repeating_its_prompt() {
         .expect("end the host");
 }
 
+/// An unreadable boot ID means we can't derive the tagged file name or
+/// rule out a running host. Even with no confirmed address, reload must
+/// find the agent through its record and leave the record intact.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn an_unreadable_boot_id_preserves_and_recovers_a_tagged_launch() {
+    use crate::direct_agent::runtime::tests::{agent_host_answers, agent_host_in};
+    use crate::launch::{boot_tag, host_record_path};
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    plant_row(&state, direct_row(&id, 0), None).await;
+    let socket = agent_host_in(state.path(), &id, 0, SH_AGENT, launch(None)).await;
+    let legacy = write_agent_launch_record(&state, &id, 0, &socket);
+    let record = host_record_path(&legacy, Some(&boot_tag("unavailable")));
+    std::fs::rename(&legacy, &record).unwrap();
+    let original = std::fs::read(&record).unwrap();
+    assert!(!legacy.try_exists().unwrap());
+    assert!(agent_host_answers(&socket).await);
+
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        dummy_exe(),
+        SupervisorTimeouts::default(),
+        SupervisorSeams {
+            boot_id: Arc::new(|| anyhow::bail!("cannot read boot id")),
+            ..scopeless_seams()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(sup.owns_state_dir());
+    let runtime = published_runtime(&sup, &id).await;
+    assert_eq!(runtime.socket().file_name(), socket.file_name());
+    until_caught_up(&runtime, "the launch recovered without a boot id").await;
+    assert_eq!(std::fs::read(&record).unwrap(), original);
+    // A read error makes reconciliation read-only even when adoption worked.
+    let row = sup.store.session(&id).await.unwrap().unwrap();
+    assert!(row.terminal_address.is_empty());
+    assert_eq!(row.outcome, LastOutcome::Launching);
+    runtime.close();
+    sup.end_agent_host(&socket, &id)
+        .await
+        .expect("end the host");
+}
+
 /// Why: an unconfirmed launch's record is the only thing that says which
 /// run the row describes, and a host of another launch of the same session
 /// is a different run: after a Restart that claimed its generation and

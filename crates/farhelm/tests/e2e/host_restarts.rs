@@ -237,7 +237,7 @@ async fn wait_for_driven_host(sup: &Supervisor, session_id: &str, secs: u64) -> 
 /// The socket a session's launch record names for its first launch's host:
 /// the host an interrupted create started, before anything confirms it.
 fn recorded_socket(state: &Path, session_id: &str) -> std::path::PathBuf {
-    let record = std::fs::read_to_string(state.join("launch").join(format!("{session_id}.0.host")))
+    let record = std::fs::read_to_string(crate::host_relaunches::record_path(state, session_id, 0))
         .expect("the launch record");
     let name = record
         .lines()

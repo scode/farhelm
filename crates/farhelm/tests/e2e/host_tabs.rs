@@ -81,9 +81,7 @@ pub(crate) async fn tab_host(sup: &Supervisor, session_id: &str, tab_id: &str) -
 
 /// The launch record a tab host's start writes.
 pub(crate) fn tab_record(state: &Path, session_id: &str, tab_id: &str) -> PathBuf {
-    state
-        .join("launch")
-        .join(format!("{session_id}.tab-{tab_id}.host"))
+    crate::host_relaunches::current_boot_record(state, &format!("{session_id}.tab-{tab_id}"))
 }
 
 /// The socket name a launch record names.
@@ -809,16 +807,14 @@ async fn an_interrupted_tab_start_is_settled_and_adopted_at_restart() {
     }));
     let (sup, client) = stack.supervisor(seams).await;
     assert!(gate.exists(), "the reload waited for the held first stage");
-    let tab_id = record
-        .strip_prefix(&format!("{}.tab-", session.id))
-        .and_then(|rest| rest.strip_suffix(".host"))
-        .expect("a tab record name")
-        .to_string();
-    assert_eq!(
-        listed_tabs(&client, &session.id).await,
-        vec![tab_id.clone()]
-    );
-    let host = tab_host(&sup, &session.id, &tab_id).await;
+    let Some((owner, farhelm_supervisor::launch::LaunchFileOf::Tab(tab_id))) =
+        farhelm_supervisor::launch::parse_launch_file_name(&record)
+    else {
+        panic!("expected a tab record, got {record}");
+    };
+    assert_eq!(owner, session.id);
+    assert_eq!(listed_tabs(&client, &session.id).await, vec![tab_id]);
+    let host = tab_host(&sup, &session.id, tab_id).await;
     wait_for_liveness(&host, "the tab host's adoption", |liveness| {
         matches!(liveness, Liveness::Running { .. })
     })

@@ -1118,6 +1118,8 @@ pub(crate) struct LaunchArtifacts {
     waypoint: PathBuf,
     handoff: PathBuf,
     host: PathBuf,
+    // A failed no-clobber write must leave the previous attempt's record alone.
+    owns_host: bool,
     profile_record: PathBuf,
 }
 
@@ -1159,6 +1161,7 @@ impl LaunchArtifacts {
             waypoint: spec.with_extension("waypoint"),
             handoff: spec.with_extension("handoff"),
             host: spec.with_extension("host"),
+            owns_host: true,
             profile_record: spec.with_extension(PROFILE_RECORD_EXTENSION),
         }
     }
@@ -1184,7 +1187,35 @@ impl LaunchArtifacts {
         &self.handoff
     }
 
-    /// For a launch in a terminal host: which socket the host was to bind and
+    /// A new launch has no host record to unwind until publication succeeds.
+    pub(crate) fn for_new_launch(state_dir: &Path, id: &str, generation: i64) -> Self {
+        Self {
+            owns_host: false,
+            ..Self::for_launch(state_dir, id, generation)
+        }
+    }
+
+    /// Bind cleanup to the exact name published or verified (R-RDTSP).
+    pub(crate) fn with_host(self, host: PathBuf) -> Self {
+        Self {
+            host,
+            owns_host: true,
+            ..self
+        }
+    }
+
+    pub(crate) fn owns_host(&self) -> bool {
+        self.owns_host
+    }
+
+    /// Resolve the untagged base path before acting on an existing launch.
+    pub(crate) async fn resolve_host(self, tag: Option<&str>) -> std::io::Result<Self> {
+        let path = lookup_host_record(self.host(), tag).await?;
+        Ok(self.with_host(path))
+    }
+
+    /// Initially the untagged base name. After publication or resolution,
+    /// the actual record (R-RDTSP) specifying which socket the host was to bind and
     /// which first-stage process could still start it, recorded before that
     /// process is given the spec (`service::core::host_launch`, "The launch
     /// record"). What a later supervisor fences an interrupted create's
@@ -1268,25 +1299,24 @@ pub enum LaunchFileOf<'a> {
     /// launch's record).
     Launch(i64),
     /// One of the session's terminal tabs that runs in a terminal host, by
-    /// its tab id: that host's launch record, `<id>.tab-<tab id>.host`
-    /// ([`tab_host_record_path`]), the only artifact a tab has.
+    /// its tab id. The record (R-WBJ5C, [`tab_host_record_path`]) is
+    /// the only artifact a tab has.
     Tab(&'a str),
 }
 
-/// The stem prefix that tells a tab host's launch record
-/// (`<id>.tab-<tab id>.host`) from a launch's (`<id>.<generation>.host`):
-/// a generation is a number, so it never starts with it.
+/// The stem prefix that tells a tab's record (R-WBJ5C) from a launch's (R-RDTSP).
+/// A generation is a number, so it never starts with it.
 const TAB_RECORD_PREFIX: &str = "tab-";
 
-/// Where the launch record of a terminal tab that runs in a terminal host
-/// lives: `<state_dir>/launch/<id>.tab-<tab id>.host`.
+/// The untagged base name for a terminal tab's launch record (R-WBJ5C).
+/// Pass it to [`publish_host_record`] or [`lookup_host_record`].
 ///
 /// The record is the agent launch's record (`service::core::host_launch`,
 /// "The launch record") under a name of its own: a tab has no launch
 /// generation, and its id is what identifies it. It is written before the
-/// tab host's first stage is given its spec and removed only once that host
-/// is confirmed ended, so Delete finds every tab host of a session that no
-/// runtime holds by the same listing it finds agent hosts by, and a
+/// tab host's first stage is given its spec. It stays until the host is
+/// confirmed ended or startup recognizes an earlier boot (R-CKFZJ). The same listing
+/// lets Delete find agent and tab hosts that no runtime holds, and a
 /// restarted supervisor finds each tab host's socket again
 /// (`service::core::host_tabs`). Tab ids are UUIDs the supervisor mints, so
 /// they hold no `.`, which [`parse_launch_file_name`] splits on.
@@ -1302,8 +1332,8 @@ pub(crate) fn tab_host_record_path(state_dir: &Path, id: &str, tab_id: &str) -> 
 /// Recognizes the `.json` spec, `.status` sentinel, `.waypoint` and `.handoff` derived
 /// from [`spec_path_for_launch`], and the session hold's marks below. Sweeps
 /// and Delete use that ownership before removing anything. A session id is a UUID and
-/// contains no `.`, so splitting on the LAST two dot-separated components
-/// is unambiguous; anything that does not parse is left alone rather than
+/// contains no `.`, so splitting off the owner after removing any boot
+/// tag is unambiguous. Anything that does not parse is left alone rather than
 /// guessed at, since an unrecognized file in this directory is not this
 /// code's to delete.
 ///
@@ -1320,6 +1350,17 @@ pub(crate) fn tab_host_record_path(state_dir: &Path, id: &str, tab_id: &str) -> 
 /// enumerates it; every caller that removes a recognized file must unlink the
 /// file it names first, and the startup sweep keeps it.
 pub fn parse_launch_file_name(name: &str) -> Option<(&str, LaunchFileOf<'_>)> {
+    parse_launch_artifact(name).map(|(id, owner, _)| (id, owner))
+}
+
+/// Only a name recognized by the ownership parser can prove a record
+/// belongs to another boot, even if the file itself is unreadable.
+pub(crate) fn record_boot_tag(name: &str) -> Option<&str> {
+    parse_launch_artifact(name)?.2
+}
+
+/// Only host records carry a boot tag (R-RDTSP, R-WBJ5C).
+fn parse_launch_artifact(name: &str) -> Option<(&str, LaunchFileOf<'_>, Option<&str>)> {
     let (rest, extension) = name.rsplit_once('.')?;
     if !matches!(
         extension,
@@ -1334,17 +1375,145 @@ pub fn parse_launch_file_name(name: &str) -> Option<(&str, LaunchFileOf<'_>)> {
     ) {
         return None;
     }
+    let (rest, tag) = match rest.rsplit_once(".boot-") {
+        Some((stem, tag))
+            if extension == "host"
+                && tag.len() == 32
+                && tag
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+        {
+            (stem, Some(tag))
+        }
+        Some(_) => return None,
+        None => (rest, None),
+    };
     let (id, owner) = rest.rsplit_once('.')?;
-    if id.is_empty() {
+    if id.is_empty() || id.contains('.') {
         return None;
     }
     match owner.strip_prefix(TAB_RECORD_PREFIX) {
         Some(tab_id) if extension == "host" && !tab_id.is_empty() => {
-            Some((id, LaunchFileOf::Tab(tab_id)))
+            Some((id, LaunchFileOf::Tab(tab_id), tag))
         }
         Some(_) => None,
-        None => Some((id, LaunchFileOf::Launch(owner.parse().ok()?))),
+        None => Some((id, LaunchFileOf::Launch(owner.parse().ok()?), tag)),
     }
+}
+
+/// Keep arbitrary boot ids out of paths and preserve the tag even if
+/// the record's contents are lost (R-CKFZJ).
+pub(crate) fn boot_tag(boot_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(boot_id)[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Hosts without a readable boot id still publish the untagged form.
+pub(crate) fn host_record_path(base: &Path, tag: Option<&str>) -> PathBuf {
+    match tag {
+        Some(tag) => base.with_extension(format!("boot-{tag}.host")),
+        None => base.to_owned(),
+    }
+}
+
+/// A dangling symlink is unresolved evidence. Following it would turn it
+/// into a false absence and allow fallback to a different record.
+async fn record_exists(path: &Path) -> std::io::Result<bool> {
+    use std::io::{Error, ErrorKind};
+    match tokio::fs::symlink_metadata(path).await {
+        Ok(meta) if meta.is_file() => Ok(true),
+        Ok(_) => Err(Error::new(
+            ErrorKind::InvalidData,
+            format!("{} is not a regular file", path.display()),
+        )),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Prefer this boot's record, falling back to the legacy name only on
+/// absence. Return the base path for a missing record so callers keep
+/// their usual handling of a missing file. Without a boot id we cannot
+/// choose between two records, even if one looks readable.
+pub(crate) async fn lookup_host_record(base: &Path, tag: Option<&str>) -> std::io::Result<PathBuf> {
+    use std::io::{Error, ErrorKind};
+    if tag.is_some() {
+        let current = host_record_path(base, tag);
+        if record_exists(&current).await? {
+            return Ok(current);
+        }
+        record_exists(base).await?;
+        return Ok(base.to_owned());
+    }
+    let mut entries = match tokio::fs::read_dir(base.parent().expect("launch directory")).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(base.to_owned()),
+        Err(error) => return Err(error),
+    };
+    let mut found = None;
+    while let Some(entry) = entries.next_entry().await? {
+        let name = entry.file_name();
+        let tag = name.to_str().and_then(record_boot_tag);
+        if host_record_path(base, tag).file_name() == Some(name.as_os_str())
+            && found.replace(entry.path()).is_some()
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                format!("multiple saved launch records for {}", base.display()),
+            ));
+        }
+    }
+    let path = found.unwrap_or_else(|| base.to_owned());
+    record_exists(&path).await?;
+    Ok(path)
+}
+
+/// A directory sync can fail after publication. Unwind only our own
+/// link. On a collision the file belongs to another attempt.
+pub(crate) async fn publish_launch_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    finish_publication(path, crate::write_durable_private_file(path, bytes).await).await
+}
+
+/// Keep the cleanup decision independent of the writer so a test can
+/// supply a failed directory sync after a real link.
+async fn finish_publication(path: &Path, result: std::io::Result<()>) -> std::io::Result<()> {
+    if let Err(error) = result {
+        if crate::files::durable_publication_failed_after_link(&error)
+            && let Err(cleanup) = tokio::fs::remove_file(path).await
+            && cleanup.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(std::io::Error::other(format!(
+                "{error}, removing {} failed: {cleanup}",
+                path.display()
+            )));
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// The link protects only the exact destination. Under the supervisor's
+/// exclusive launch ownership, check for a previous attempt under another
+/// name too, including records left by older versions.
+pub(crate) async fn publish_host_record(
+    base: &Path,
+    tag: Option<&str>,
+    bytes: &[u8],
+) -> std::io::Result<PathBuf> {
+    use std::io::{Error, ErrorKind};
+    let existing = lookup_host_record(base, tag).await?;
+    if record_exists(&existing).await? {
+        return Err(Error::new(
+            ErrorKind::AlreadyExists,
+            format!("{} already exists", existing.display()),
+        ));
+    }
+    let path = host_record_path(base, tag);
+    publish_launch_file(&path, bytes).await?;
+    Ok(path)
 }
 
 /// Read one LAUNCH's exec-failure sentinel, if one exists.
@@ -3725,6 +3894,31 @@ mod tests {
 
     const EXEC_FAILURE_CHILD_SPEC: &str = "FARHELM_LAUNCH_EXEC_FAILURE_CHILD_SPEC";
     const EXEC_FAILURE_CHILD_KIND: &str = "FARHELM_LAUNCH_EXEC_FAILURE_CHILD_KIND";
+
+    /// A failed launch must leave neither its credential nor a misleading
+    /// record. Removing another launch's file on collision would lose evidence.
+    #[farhelm_testtrace::test]
+    async fn failed_publication_removes_only_its_own_link() {
+        struct FailDirectorySync;
+        impl crate::files::FaultSeam for FailDirectorySync {
+            fn fsync_dir(&self, _: &std::fs::File) -> std::io::Result<()> {
+                Err(std::io::Error::other("directory sync failed"))
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("launch.json");
+        let write =
+            || crate::files::write_durable_private_file_sync(&path, b"new", &FailDirectorySync);
+        let failure = write();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        finish_publication(&path, failure).await.unwrap_err();
+        assert!(!path.try_exists().unwrap());
+
+        std::fs::write(&path, b"previous").unwrap();
+        let collision = finish_publication(&path, write()).await.unwrap_err();
+        assert_eq!(collision.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&path).unwrap(), b"previous");
+    }
 
     /// Spec (R-HRGEV): a directly integrated agent's protocol pipes are
     /// parked before anything in the launch chain runs, so whatever the

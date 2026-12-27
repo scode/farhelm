@@ -2,7 +2,7 @@
 summary = "Ending sessions: Delete's ordered teardown (every recorded host via records only, never a scan; 60 s budgets per step; viewer verdict ordering; residuals; DeleteSessionOrSeal admission) and process-tree cleanup (marker-union sweep with start-time validation, Stop guards, systemd scopes and their limits, Podman reaping, legacy container removal)."
 depends = ["crates/agent-host","crates/farhelm-proto","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/checkouts/trash","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/store","crates/terminal-host"]
 implements = ["process-cleanup","sessions-delete","sessions-lifecycle","destructive-consent","terminal-tabs","environments-containers","environments-sandbox-sessions","attachments","harness-claude","sessions-restart","checkouts-trash","host-operation-waits","session-creation","direct-agents"]
-implements_rules = ["R-RSKP3","R-ZKTPS","R-FNKWQ","R-1E79V","R-6GBV1"]
+implements_rules = ["R-RSKP3","R-ZKTPS","R-FNKWQ","R-1E79V","R-6GBV1","R-M2A6W"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/container.rs"
@@ -82,8 +82,9 @@ behind these promises are in this module's INTERNALS.
   neither once a close confirmed its host ended. An unheld recorded host tagged as a tab counts as open while its shell
   runs and is rooted and ended the same way. A guarded Delete can end an unreadable tab only with a warning covering all
   tabs and a verified process (adopted or from the tab record, R-JTD92).
-- R-CKFZJ: The startup sweep of the launch directory keeps every host record; a record goes only with its session's
-  Delete or a confirmed end of its host.
+- R-CKFZJ: Before reload, only the writable state-directory owner with a known boot ID clears regular host record files
+  tagged for another boot. The startup sweep of the launch directory keeps every other one, which goes only with its
+  session's Delete or a confirmed end of its host.
 - R-M9NRD: A launch record's first line names its format (`farhelm launch host 1`, or `farhelm launch agent-host 1` for
   a directly integrated agent's); a record Delete cannot read or decode makes it refuse and keep the session.
 - R-MARCS: Delete settles every record whose socket no runtime holds, all at once, as a retried create does: first stage
@@ -179,10 +180,10 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::delete_ends_the_agent_host_and_r
 ### R-QNMRT: Records only, never a scan
 
 Delete acts on the agent's host when its runtime holds one, the session's tab runtimes, and the session's launch records
-(`<state>/launch/<id>.<generation>.host`, and a tab host's `<state>/launch/<id>.tab-<tab id>.host`), which are written
-before every host start and kept until that host is confirmed ended. Before teardown, Delete checks every direct-agent
-launch record. It keeps the active runtime in place during those checks and retains verified connections to the other
-hosts through cleanup. It never scans the agent socket directory.
+(named as R-RDTSP and R-WBJ5C say), which are written before every host start and kept until that host is confirmed
+ended or, when their name carries another boot, cleared at startup (R-CKFZJ). Before teardown, Delete checks every
+direct-agent launch record. It keeps the active runtime in place during those checks and retains verified connections to
+the other hosts through cleanup. It never scans the agent socket directory.
 
 A verified recorded host whose tag names the session and that no runtime holds, a terminal agent host of any launch
 generation or an earlier or half-started run's agent host, has its running child pinned as a sweep root over its checked
@@ -235,12 +236,23 @@ test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_runtime_that_becomes_unreadabl
 
 ### R-CKFZJ: Host records outlive the startup sweep
 
-The startup sweep of the launch directory keeps every host record, whoever owns it, agent-host records included. A
-record of a session not on record stays too: it keeps that session known to the startup reclaim of orphaned hosts, which
-removes it only once its host is gone. The agent-host reclaim counts such a session as known too, settling its record
-and removing it once its host is confirmed gone (R-45HRB, R-QGMNC).
+Before the reload, a supervisor that owns the state directory, may write and has read the host's boot ID removes each
+regular record file whose name carries a different boot tag, damaged or not, since no process of an earlier boot can
+still run (R-M2A6W, approved under R-7NVTN). It does so on every such start, even if a previous start already recorded
+the reboot. This includes a record kept for a pending Restart cleanup, whose retry then treats the host as gone
+(R-3QJK3). This step never clears an untagged record. It may belong to a session an older version started on this boot,
+and a database restored from an earlier boot would make a reboot look likely (R-ZS4XF).
+
+The later startup sweep of the launch directory keeps every host record, whoever owns it, agent-host records included. A
+record startup does not clear stays even when its session is not on record. It keeps that session known to the startup
+reclaim of orphaned hosts, which removes it only once its host is gone. The agent-host reclaim counts such a session as
+known too, settling its record and removing it once its host is confirmed gone (R-45HRB, R-QGMNC).
 
 enforced_by: test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::sweep_launch_dir_keeps_every_host_record,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::startup_clears_earlier_boot_records_before_reloading_sessions,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_reboot_leaves_only_the_scope_to_retry_after_a_failed_restart,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unreadable_boot_id_preserves_and_recovers_a_tagged_launch,
+test:crates/farhelm/tests/e2e/direct_agents.rs::an_upgrade_keeps_untagged_hosts_missing_from_a_restored_database,
 test:crates/farhelm/tests/e2e/host_reclaim.rs::a_recorded_host_of_a_session_missing_from_the_database_is_left,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_startup_reclaim_clears_a_record_only_agent_launch_once_its_host_is_gone
 

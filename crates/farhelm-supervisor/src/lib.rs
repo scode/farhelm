@@ -106,9 +106,6 @@ pub use farhelm_common::{
     recipe_credentials,
 };
 
-// Re-exported at the crate root so `crate::write_private_file` reads
-// naturally at its call site: it keeps `service.rs`'s pre-existing
-// spelling unchanged (the write-atomicity policy and its fault-injection
-// seam live in `files`, PLAN_M3.md item 5, but moving the helper there
-// was a re-homing, not a rename).
-pub use files::write_private_file;
+// Keep the existing crate-root spelling for atomic publication. Session
+// launches use its durable counterpart for both specs and host records.
+pub use files::{write_durable_private_file, write_private_file};

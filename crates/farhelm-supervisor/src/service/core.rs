@@ -4275,7 +4275,7 @@ struct StartedLaunch {
 /// Why a create's agent did not start, in the one shape `launch_reserved`
 /// rolls back from.
 enum FailedStart {
-    /// The spec never landed: nothing was started.
+    /// Spec preparation failed before any host start.
     Spec(anyhow::Error),
     /// The spec landed and the host's start failed. `left` is `None` when
     /// nothing of the start is left (no host remains), which is the one case
@@ -5771,6 +5771,9 @@ pub struct Supervisor {
     /// reload that read a different source would classify the same host
     /// two ways.
     pub(crate) seams: SupervisorSeams,
+    /// A failed first read may recover when this supervisor acquires
+    /// ownership. Once known, the boot cannot change under this process.
+    boot_tag: std::sync::OnceLock<String>,
     /// This process's claim on the state directory, or `None` when another
     /// process holds it. See [`StateDirOwnership`]: without a claim this
     /// supervisor may not migrate the schema, may not write any
@@ -6977,7 +6980,7 @@ impl Supervisor {
         // database this build cannot read refuses startup before discovery
         // contacts any host (the plan's ordering for downgrades, where an
         // older build must never misread host rows).
-        let (sessions, may_record) = Self::reload_sessions_with_hosts(
+        let (sessions, may_record, boot_tag) = Self::reload_sessions_with_hosts(
             &state_dir,
             &store,
             &seams,
@@ -7049,6 +7052,7 @@ impl Supervisor {
             seams,
             ownership,
             may_record: std::sync::atomic::AtomicBool::new(may_record),
+            boot_tag: boot_tag.map(Into::into).unwrap_or_default(),
             work_start_allocator: AtomicI64::new(work_start_seed),
             intent_locks: Arc::new(KeyedLocks::default()),
             lifecycle_locks: Arc::new(KeyedLocks::default()),
@@ -7160,7 +7164,9 @@ impl Supervisor {
     /// becomes [`Supervisor::may_record`] for the request paths that
     /// witness exits later. Returned rather than recomputed there because
     /// the degradation is decided here, and a request path re-deriving it
-    /// could disagree with the reload that just ran.
+    /// could disagree with the reload that just ran. The boot tag returned
+    /// alongside it keeps publication and lookup on the same boot ID that
+    /// startup used to decide which records to clear.
     ///
     /// The transitions this pass produces are committed in ONE store call
     /// rather than one autocommit per row.
@@ -7232,7 +7238,7 @@ impl Supervisor {
         seams: &SupervisorSeams,
         may_write: bool,
         mut hosts: HostDiscovery,
-    ) -> anyhow::Result<(HashMap<String, Arc<SessionEntry>>, bool)> {
+    ) -> anyhow::Result<(HashMap<String, Arc<SessionEntry>>, bool, Option<String>)> {
         // Startup-exclusive archive reconciliation (Design E): this runs
         // BEFORE any session is reloaded, so no runtime mutex — and in
         // particular `working_copy_operations` — exists yet. It MUST use
@@ -7457,6 +7463,21 @@ impl Supervisor {
             }
         }
 
+        // A crash after record_boot or a restored database can make
+        // `rebooted` disagree with the files. Only each file's own boot
+        // tag proves that its host cannot still be running (R-CKFZJ).
+        let boot_tag = current_boot
+            .ok()
+            .flatten()
+            .as_deref()
+            .map(crate::launch::boot_tag);
+        if may_write
+            && hosts.owns_state_dir
+            && let Some(tag) = boot_tag.as_deref()
+        {
+            super::launch_artifacts::clear_other_boot_records(state_dir, tag).await;
+        }
+
         // Host rows' terminals, from discovery (the docs' "Host rows"). After
         // the boot classification, so a row a reboot interrupted is matched
         // with what it now is.
@@ -7492,6 +7513,7 @@ impl Supervisor {
         // from a row.
         let recorded_launches = host_handover::RecordedLaunches::read(state_dir).await;
         let later_launches = host_handover::LaterLaunches {
+            boot_tag: boot_tag.as_deref(),
             recorded: &recorded_launches,
             store,
             may_write,
@@ -7635,6 +7657,7 @@ impl Supervisor {
                     && owns_state_dir
                     && direct_agents::reloaded_error_has_no_host(
                         state_dir,
+                        boot_tag.as_deref(),
                         row,
                         &seams.faults,
                         &held_agent_sockets,
@@ -7677,6 +7700,7 @@ impl Supervisor {
                     && direct_agents::awaits_confirmation(row)
                     && let Some(host) = direct_agents::reloaded_launch_host(
                         state_dir,
+                        boot_tag.as_deref(),
                         row,
                         &seams.faults,
                         &held_agent_sockets,
@@ -8006,7 +8030,14 @@ impl Supervisor {
         // new host's tag supersedes its old host now. Only a supervisor that
         // may write ends anything; one that may not leaves them as they are.
         if may_write {
-            host_handover::end_superseded_hosts(state_dir, store, earlier_hosts, no_spawns).await;
+            host_handover::end_superseded_hosts(
+                state_dir,
+                boot_tag.as_deref(),
+                store,
+                earlier_hosts,
+                no_spawns,
+            )
+            .await;
         } else {
             drop(earlier_hosts);
         }
@@ -8362,7 +8393,12 @@ impl Supervisor {
                 }
             }
         }
-        Ok((sessions, may_write))
+        Ok((sessions, may_write, boot_tag))
+    }
+
+    /// Use the boot id read by startup for both publication and lookup.
+    fn boot_tag(&self) -> Option<&str> {
+        self.boot_tag.get().map(String::as_str)
     }
 
     /// [`Self::reload_sessions_with_hosts`] as the tests that drive a reload
@@ -8387,7 +8423,9 @@ impl Supervisor {
             direct: HashMap::new(),
             later_unread: HashSet::new(),
         };
-        Self::reload_sessions_with_hosts(state_dir, store, seams, may_write, hosts).await
+        Self::reload_sessions_with_hosts(state_dir, store, seams, may_write, hosts)
+            .await
+            .map(|(sessions, write, _)| (sessions, write))
     }
 
     /// The options a reload adopts a host row's host with: reporting to the
@@ -8928,6 +8966,7 @@ impl Supervisor {
                             TerminalKind::Host => {
                                 host_handover::host_may_remain(
                                     &self.state_dir,
+                                    self.boot_tag(),
                                     &row,
                                     &self.gone_hosts,
                                 )
@@ -9039,7 +9078,7 @@ impl Supervisor {
         // swaps a terminal in the map this replaces nor scans a host this
         // reload is adopting.
         let adoption = self.host_adoption.lock().await;
-        let (sessions, may_record) = {
+        let (sessions, may_record, boot_tag) = {
             let (adopted, tabs, direct, later_unread) = {
                 let sessions = self.sessions.lock().await;
                 let adopted = sessions
@@ -9099,6 +9138,9 @@ impl Supervisor {
             )
             .await?
         };
+        if let Some(tag) = boot_tag {
+            let _ = self.boot_tag.set(tag);
+        }
         if let Some(seed) = sessions
             .values()
             .map(|entry| entry.info.effective_work_started_at())
@@ -11657,6 +11699,7 @@ impl Supervisor {
                     // behind the ordinary refusal.
                     if let Err(cleanup) = clear_launch_artifacts_fail_closed(
                         &self.state_dir,
+                        self.boot_tag(),
                         &reservation.session_id,
                         0,
                     )
@@ -12636,8 +12679,13 @@ impl Supervisor {
         // files. Once acquired, cleanup is fail-closed before spawning on
         // the generation-scoped paths the replacement row now records.
         if retry_intent_key.is_some()
-            && let Err(e) =
-                clear_launch_artifacts_fail_closed(&self.state_dir, &id, generation).await
+            && let Err(e) = clear_launch_artifacts_fail_closed(
+                &self.state_dir,
+                self.boot_tag(),
+                &id,
+                generation,
+            )
+            .await
         {
             self.publish_retained_launch(
                 &info,
@@ -12674,8 +12722,8 @@ impl Supervisor {
                 text,
             )
         });
-        // A create's failures are brought to one shape here: the spec never
-        // landed, or the host's start failed and either nothing of it is
+        // A create's failures are brought to one shape here: preparing the spec
+        // failed, or the host's start failed and either nothing of it is
         // left or something may be.
         let started = if runs_direct(snapshot.kind) {
             self.start_direct_create(
@@ -12791,8 +12839,8 @@ impl Supervisor {
                 spawning,
             }) => (terminal, artifacts, hooked, persistent_hook_setup, spawning),
             Err(FailedStart::Spec(error)) => {
-                // For an ordinary launch the spec was the FIRST external side
-                // effect and did not land, so its row can be rolled back. A
+                // Publication handles a failure after linking the file.
+                // No host start was attempted, so the row can roll back. A
                 // crash here would leave it instead, which is the case
                 // reload reconciles; this path can do better because the
                 // process is still alive to know.
@@ -16556,9 +16604,9 @@ impl Supervisor {
     /// shim reads its spec. The spec records only whether this command expects
     /// the wrapper waypoint, for upgrade-safe failure classification.
     ///
-    /// An error here means the spec never landed, which proves this attempt
-    /// started nothing, so it carries no artifact owner: publication did not
-    /// complete. The host's start classifies its own failures beyond that
+    /// An error here means this attempt started nothing. Publication
+    /// cleans up its own link on a late failure, so the error carries no
+    /// artifact owner. The host's start classifies its own failures beyond that
     /// (`HostSpawnFailure`), because a failed start is AMBIGUOUS where a
     /// failed spec is not.
     ///
@@ -16768,7 +16816,7 @@ impl Supervisor {
                 .unwrap_or_default(),
             None => Vec::new(),
         };
-        let artifacts = LaunchArtifacts::for_launch(&self.state_dir, id, generation);
+        let artifacts = LaunchArtifacts::for_new_launch(&self.state_dir, id, generation);
         // The owner derives the same sibling path the shim will use from its
         // spec path, so the two sides agree where a launch failure gets recorded,
         // including for the failure
@@ -16826,12 +16874,12 @@ impl Supervisor {
         // create) would otherwise strand a credential prefix on disk
         // until the next supervisor restart's sweep. The write PUBLISHES BY
         // HARD LINK and therefore refuses to replace an existing file
-        // (`files::write_private_file_sync`) — which is exactly the check
+        // (`files::write_durable_private_file_sync`) — which is exactly the check
         // that makes generation-scoped naming load-bearing rather than
         // cosmetic: every launch writes a path no launch has used before,
         // so this can only fail on a genuine collision, never on a
         // predecessor's leftovers.
-        if let Err(e) = crate::write_private_file(artifacts.spec(), &spec_bytes).await {
+        if let Err(e) = crate::launch::publish_launch_file(artifacts.spec(), &spec_bytes).await {
             return Err(anyhow::Error::new(e).context("writing launch spec"));
         }
 
@@ -16955,8 +17003,8 @@ impl Supervisor {
     ///
     /// Reached only from the paths where BOTH halves of the cleanup are
     /// confirmed: the session's terminal is gone, and so is what its launch
-    /// started (`Self::sweep_failed_create`; a spec that never landed
-    /// started nothing). Every retry of this intent now replays this exact
+    /// started (`Self::sweep_failed_create`). A failed spec publication
+    /// started nothing. Every retry of this intent now replays this exact
     /// error rather than re-deriving one from a world that has since
     /// changed. The other paths keep the row and never call this:
     /// [`Self::retain_unconfirmed_create`] when the terminal is gone but the
@@ -18342,7 +18390,7 @@ impl Supervisor {
         if let Some(host) = &entry.terminal {
             return host.anchor().ok_or_else(not_yet);
         }
-        match host_handover::named_socket(&self.state_dir, row).await {
+        match host_handover::named_socket(&self.state_dir, self.boot_tag(), row).await {
             host_handover::NamedSocket::Name(name) => crate::procs::anchor_below_host(
                 &ancestry.links,
                 ancestry.ended.as_deref(),
@@ -33544,7 +33592,7 @@ for spec in "$fixture_dir"/launch/*.json; do
   found=$((found + 1))
   [ "$found" -eq 1 ] || exit 91
   stem=${spec%.json}
-  [ -f "$stem.host" ] || exit 102
+  [ -f "$stem".boot-*.host ] || exit 102
   cat "$spec" > "$fixture_dir/refused-launch.json" || exit 92
   printf '%s\n' 'exec_failed argv0=fixture-agent errno=2' > "$stem.status" || exit 93
   : > "$stem.waypoint" || exit 94
@@ -33573,6 +33621,7 @@ exit 1
                 SupervisorTimeouts::default(),
                 SupervisorSeams {
                     host_program: Some(refusing_host),
+                    boot_id: Arc::new(|| Ok(Some("refusing-host-boot".into()))),
                     ..scopeless_seams()
                 },
             )
@@ -33619,7 +33668,7 @@ exit 1
             let spec = artifacts.spec().to_path_buf();
             let sentinel = artifacts.status().to_path_buf();
             let waypoint = artifacts.waypoint().to_path_buf();
-            let host_record = artifacts.host().to_path_buf();
+            let host_record = crate::launch::host_record_path(artifacts.host(), sup.boot_tag());
             let attempted = std::fs::read(&attempts).expect("the fake witnessed every file");
             assert_eq!(attempted, format!("{}\n", spec.display()).as_bytes());
             let published: LaunchSpec = serde_json::from_slice(
@@ -40159,6 +40208,7 @@ kill -9 "$$"
     /// the row's `terminal_address` is still empty.
     async fn launch_host_socket(sup: &Supervisor, row: &StoredSession) -> PathBuf {
         let artifacts = LaunchArtifacts::for_launch(&sup.state_dir, &row.id, row.generation);
+        let artifacts = artifacts.resolve_host(sup.boot_tag()).await.unwrap();
         let record = super::host_launch::read_launch_record(artifacts.host())
             .await
             .expect("read the launch's host record")

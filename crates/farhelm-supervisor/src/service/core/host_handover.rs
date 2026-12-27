@@ -85,7 +85,7 @@
 //!   is found again.
 //! - **The socket the row names**: its `terminal_address` once the launch was
 //!   confirmed, else the socket the launch record of the row's own generation
-//!   names (`<state>/launch/<id>.<gen>.host`, `host_launch`'s "The launch
+//!   names (R-RDTSP, `host_launch`'s "The launch
 //!   record"), never an earlier generation's record. What is there when no live
 //!   host carries the row's tag decides between "unavailable" and "absent". One
 //!   host there is the row's although its tag names an earlier generation: an
@@ -789,7 +789,7 @@ pub(super) async fn attribute_host_rows(
     }
 
     if !owns_state_dir {
-        let named = named_sockets(state_dir, &pending).await;
+        let named = named_sockets(state_dir, later.boot_tag, &pending).await;
         for row in pending {
             let why = "this supervisor does not hold its state directory, so it leaves the \
                        terminal hosts there to the one that does";
@@ -850,7 +850,7 @@ pub(super) async fn attribute_host_rows(
         }
     }
     pending.retain(|row| !found.contains_key(&row.id));
-    let named = named_sockets(state_dir, &pending).await;
+    let named = named_sockets(state_dir, later.boot_tag, &pending).await;
     let mut registry = match scanned {
         Ok(registry) => registry,
         Err(why) => {
@@ -882,7 +882,7 @@ pub(super) async fn attribute_host_rows(
                 // no launch record): a Restart claimed the generation and died
                 // before its replacement got a record (module docs).
                 None if matches!(named[&row.id], NamedSocket::NoHostStarted) => {
-                    Ok(newest_recorded_earlier(&registry, state_dir, later.recorded, row).await)
+                    Ok(newest_recorded_earlier(&registry, state_dir, later, row).await)
                 }
                 None => Ok(None),
             },
@@ -1090,7 +1090,7 @@ async fn later_launch(
     state_dir: &Path,
     hosts_dir: &Path,
     scan: &mut Scan<'_>,
-    recorded: &RecordedLaunches,
+    launches: &LaterLaunches<'_>,
     gone: &GoneHosts,
     options: &HostTerminalOptions,
     row: &StoredSession,
@@ -1102,7 +1102,7 @@ async fn later_launch(
             None,
         ))
     };
-    let Some(recorded) = recorded.of(&row.id) else {
+    let Some(recorded) = launches.recorded.of(&row.id) else {
         return unidentified("the launch records could not be listed".into());
     };
     let mut later: BTreeSet<i64> = recorded.iter().copied().collect();
@@ -1147,6 +1147,10 @@ async fn later_launch(
             }
         }
         let artifacts = LaunchArtifacts::for_launch(state_dir, &row.id, generation);
+        let artifacts = match artifacts.resolve_host(launches.boot_tag).await {
+            Ok(found) => found,
+            Err(error) => return unidentified(error.to_string()),
+        };
         if is_agent_launch_record(artifacts.host()).await {
             warn!(session = %row.id, generation,
                 "a later launch of a terminal agent's session is recorded as a directly \
@@ -1201,8 +1205,7 @@ async fn bring_up_to_date(
     later: &LaterLaunches<'_>,
     row: &mut StoredSession,
 ) -> Option<RowHost> {
-    let recorded = later.recorded;
-    let found = later_launch(state_dir, hosts_dir, scan, recorded, gone, options, row).await;
+    let found = later_launch(state_dir, hosts_dir, scan, later, gone, options, row).await;
     let unread = match found {
         LaterLaunch::None => return None,
         LaterLaunch::Found((generation, host)) => {
@@ -1231,6 +1234,8 @@ async fn bring_up_to_date(
 /// What it takes to move rows to their sessions' later launches, the same for
 /// every row of one reload and for both kinds of agent.
 pub(super) struct LaterLaunches<'a> {
+    /// The same boot that startup used to clear stale records.
+    pub(super) boot_tag: Option<&'a str>,
     /// The launches the state directory still has records of.
     pub(super) recorded: &'a RecordedLaunches,
     pub(super) store: &'a SessionStore,
@@ -1344,12 +1349,15 @@ fn earlier_at_address(registry: &HostRegistry, row: &StoredSession) -> Option<Os
 async fn newest_recorded_earlier(
     registry: &HostRegistry,
     state_dir: &Path,
-    recorded: &RecordedLaunches,
+    launches: &LaterLaunches<'_>,
     row: &StoredSession,
 ) -> Option<OsString> {
-    let earlier = recorded.of(&row.id)?.iter().copied();
+    let earlier = launches.recorded.of(&row.id)?.iter().copied();
     for generation in earlier.filter(|generation| *generation < row.generation) {
-        let record = LaunchArtifacts::for_launch(state_dir, &row.id, generation);
+        let record = LaunchArtifacts::for_launch(state_dir, &row.id, generation)
+            .resolve_host(launches.boot_tag)
+            .await
+            .ok()?;
         let recorded = read_launch_record(record.host()).await.ok()??;
         let name = OsString::from(recorded.socket.to_string());
         match registry.by_name(&name) {
@@ -1419,6 +1427,7 @@ pub(super) fn superseded(
 /// since nothing can spawn a host before the supervisor exists.
 pub(super) async fn end_superseded_hosts(
     state_dir: &Path,
+    boot_tag: Option<&str>,
     store: &SessionStore,
     earlier: EarlierAgentHosts,
     no_spawns: Option<Arc<tokio::sync::RwLock<()>>>,
@@ -1485,6 +1494,13 @@ pub(super) async fn end_superseded_hosts(
                     remove_ended_socket_file(&socket).await;
                 }
                 let record = LaunchArtifacts::for_launch(state_dir, &session_id, generation);
+                let record = match record.resolve_host(boot_tag).await {
+                    Ok(found) => found,
+                    Err(error) => {
+                        warn!(%session_id, generation, %error, "could not locate an ended host's launch record");
+                        continue;
+                    }
+                };
                 match read_launch_record(record.host()).await {
                     Ok(Some(recorded))
                         if Some(recorded.socket.to_string().as_str())
@@ -1529,10 +1545,11 @@ pub(super) async fn end_superseded_hosts(
 /// be filling.
 pub(super) async fn host_may_remain(
     state_dir: &Path,
+    boot_tag: Option<&str>,
     row: &StoredSession,
     gone: &GoneHosts,
 ) -> bool {
-    match named_socket(state_dir, row).await {
+    match named_socket(state_dir, boot_tag, row).await {
         NamedSocket::Name(name) => {
             if gone
                 .lock()
@@ -1583,11 +1600,12 @@ pub(super) enum NamedSocket {
 /// [`named_socket`] of each of `rows`, by session.
 async fn named_sockets(
     state_dir: &Path,
+    boot_tag: Option<&str>,
     rows: &[&mut StoredSession],
 ) -> HashMap<String, NamedSocket> {
     let mut named = HashMap::new();
     for row in rows {
-        named.insert(row.id.clone(), named_socket(state_dir, row).await);
+        named.insert(row.id.clone(), named_socket(state_dir, boot_tag, row).await);
     }
     named
 }
@@ -1595,11 +1613,19 @@ async fn named_sockets(
 /// What `row` names as its host's socket (module docs). Reports of a session
 /// published without a terminal are tied to their launch by it as well
 /// (`Supervisor::host_agent_anchor`).
-pub(super) async fn named_socket(state_dir: &Path, row: &StoredSession) -> NamedSocket {
+pub(super) async fn named_socket(
+    state_dir: &Path,
+    boot_tag: Option<&str>,
+    row: &StoredSession,
+) -> NamedSocket {
     if !row.terminal_address.is_empty() {
         return NamedSocket::Name(row.terminal_address.clone());
     }
     let record = LaunchArtifacts::for_launch(state_dir, &row.id, row.generation);
+    let record = match record.resolve_host(boot_tag).await {
+        Ok(found) => found,
+        Err(error) => return NamedSocket::Unknown(error.to_string()),
+    };
     match read_launch_record(record.host()).await {
         Ok(Some(record)) => NamedSocket::Name(record.socket.to_string()),
         Ok(None) => NamedSocket::NoHostStarted,
@@ -2348,7 +2374,7 @@ mod tests {
         };
         let recorded = RecordedLaunches::from_listing(names(&[
             "s1.0.host",
-            "s1.2.host",
+            "s1.2.boot-0123456789abcdef0123456789abcdef.host",
             "s2.1.host",
             "s1.2.json",
             "s1.3.host",
