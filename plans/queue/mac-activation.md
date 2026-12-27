@@ -207,21 +207,54 @@ and required history entries.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-27 (claim 4ecedd).
+### 2026-12-27: answer to a blocked question
 
-### Mac needed to verify the click that raises Farhelm
+The question, as the executor put it:
 
-Can we restore access to the shared test Mac or use another approved Mac for this check?
+> Blocked on 2026-12-27 (claim 4ecedd).
+>
+> ### Mac needed to verify the click that raises Farhelm
+>
+> Can we restore access to the shared test Mac or use another approved Mac for this check?
+>
+> A click meant to bring Farhelm forward could press Stop without a question, open a link, send input to a terminal or
+> replace the clipboard. You chose to make that click only raise the window, while still allowing title-bar drags.
+>
+> The fix includes a change to the Mac window code. It marked the activating press too late for Control-click, so the
+> terminal could get a right click and the next ordinary click could go missing. Simulated clicks on Linux cannot check
+> how macOS delivers those events. The shared Mac timed out over SSH. The project requires building and running changes
+> to this code on a Mac, including the text-rendering tests for changes to the window library.
+>
+> I recommend keeping the draft open until the Mac is reachable, then running those checks and trying Control-click
+> followed by a normal click. Dropping the Mac change would leave that combination unprotected.
 
-A click meant to bring Farhelm forward could press Stop without a question, open a link, send input to a terminal or
-replace the clipboard. You chose to make that click only raise the window, while still allowing title-bar drags.
+The maintainer's answer:
 
-The fix includes a change to the Mac window code. It marked the activating press too late for Control-click, so the
-terminal could get a right click and the next ordinary click could go missing. Simulated clicks on Linux cannot check
-how macOS delivers those events. The shared Mac timed out over SSH. The project requires building and running changes to
-this code on a Mac, including the text-rendering tests for changes to the window library.
+The landing monitor answered this on the maintainer's behalf (`plans/.agents/landing.md`, "Answering blocks"). It
+differs from the executor's recommendation.
 
-I recommend keeping the draft open until the Mac is reachable, then running those checks and trying Control-click
-followed by a normal click. Dropping the Mac change would leave that combination unprotected.
+Don't wait for a Mac. Keep the whole fix, including the small change to the Mac window code, and deliver the plan.
+
+- Try the shared test Mac once more before delivering. If it answers, run the checks the question names there, and try a
+  Control-click that brings Farhelm forward, followed by a normal click.
+- If it doesn't answer, check on Linux that the changed Mac window code compiles for a Mac. `vendor/README.md` describes
+  how, including the placeholder file it needs. If it doesn't compile, fix it. If the check can't run on Linux at all,
+  say in the report why, and deliver anyway.
+- Say in the report, under the things to know, that nobody has tried this on a Mac, and list what to try there: a click
+  that brings Farhelm forward while the pointer is over Stop, a copy button, a printed link and a terminal program that
+  uses the mouse; the same with Control held down; the first normal click after each; and dragging the window by its
+  title bar while it is in the background. In the note about this change in `vendor/README.md`, say that it hasn't been
+  run on a Mac yet.
+- Don't leave out the change to the Mac window code. Without it, a Control-click that raises the window still reaches
+  the terminal, and the next normal click can be lost.
+
+This sets aside, for this plan only, the instruction in `vendor/README.md` that changes to that code are built and run
+on a Mac before they are done.
+
+Why: the maintainer has already chosen the behavior. The change to the window code is a few lines, it can be undone, and
+its tests on Linux pass. Nobody knows when a Mac will be reachable. Until this lands, a click that is only meant to
+bring Farhelm forward can still press Stop, which ends live work. Release testing also includes a Mac.
+
+If the maintainer changes their mind later, that is a follow-up and no reason to stop this plan.
