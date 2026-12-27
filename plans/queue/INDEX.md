@@ -12,6 +12,5 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `agent-command-guidance.md` — Clarify agent command help, restart guidance and checkout errors.
 - [complete] `chat-and-file-guidance.md` — Clarify chat status, credential settings and file errors.
 - [complete] `host-install-guidance.md` — Clarify host controls, installation and uninstall messages.
-- [landing 5ab0ad] `launcher-labels.md` — Match launcher, template and accessibility labels to the controls.
 - [complete] `session-action-wording.md` — Explain notifications, prompt limits, approvals and session actions.
 - [complete] `settings-terminal-guidance.md` — Clarify custom agent and file settings, terminal stalls and tunnel limits.
