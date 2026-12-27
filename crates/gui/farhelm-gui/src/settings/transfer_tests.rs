@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use farhelm_helm_client::TransferError;
+use farhelm_helm_client::fake::FakeHelm;
 use farhelm_helm_client::fake::transfers::{FakeAnswer, FakeTransfer, FakeTransfers};
 use farhelm_proto::gui_api::config_bundle::{
     ConfigBundleCounts, ConfigBundleInspection, ConfigImportBlocker, ConfigImportResult,
@@ -37,6 +38,7 @@ use super::transfer::{
     IMPORT_OUTCOME_ID, TUNNELS_ID,
 };
 use crate::actions::THIS_PLATFORM;
+use crate::hosts::status;
 use crate::notices::{DroppedTransfer, Notice};
 use crate::operations::{OpKey, Work};
 use crate::session;
@@ -2032,6 +2034,134 @@ fn confirm(fake: &mut FakeTransfers, cx: &mut VisualTestContext) -> FakeAnswer<C
     settle(cx);
     let (_, _, answer) = one_import(fake);
     answer
+}
+
+/// Keep the receiving machine's opt-out throughout the import. A push turning updates on would itself clear
+/// the failure and hide a missed reset in the import completion.
+fn open_transfer_with_updates_off(
+    cx: &mut TestAppContext,
+) -> (FakeHelm, FakeTransfers, &mut VisualTestContext) {
+    let (fake, served) = FakeTransfers::new();
+    let off = Preferences {
+        auto_update_remote_hosts: Some(false),
+        ..Preferences::default()
+    };
+    let (mut helm, cx, _gear) = open_rail_serving(cx, &off, Vec::new(), Some(served));
+    open_settings(cx);
+    click_section(cx, Section::Transfer);
+    super::tests::sent_reads(&mut helm);
+    (helm, fake, cx)
+}
+
+/// The test rail omits the attention list. Read the flag that controls both its error and Try again,
+/// checking that the stored choice still lets the error show.
+fn always_update_failed(cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| {
+        assert!(!status::auto_updates_on(cx));
+        status::auto_update_failed(cx)
+    })
+}
+
+/// Try again uses the same save as Always update without starting any host Updates. Refuse that write
+/// so the import starts with a real failure and no host work in flight.
+fn fail_always_update(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    assert!(!always_update_failed(cx));
+    cx.update(|_, cx| status::retry_auto_update(cx));
+    settle(cx);
+    let (save, body) = one_save(helm);
+    assert_eq!(
+        body,
+        serde_json::json!({ "auto_update_remote_hosts": true })
+    );
+    helm.reply(save, 503, Some(serde_json::json!("fixture save refused")));
+    settle(cx);
+    assert!(always_update_failed(cx), "the save failed before import");
+}
+
+/// R-Q69SB. Even a successful replacement can leave automatic updates off. Success, a server error and a
+/// lost answer all retire the earlier Try again. A later failed save must be able to show its own error.
+#[gpui::test]
+fn an_import_that_may_have_replaced_configuration_clears_the_always_update_failure(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, mut fake, cx) = open_transfer_with_updates_off(cx);
+    for result in [
+        Ok(imported()),
+        Err(TransferError::Refused {
+            status: 500,
+            message: "the hosts could not be reconnected".into(),
+        }),
+        Err(TransferError::Lost("the connection closed".into())),
+    ] {
+        fail_always_update(&mut helm, cx);
+        import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
+        let answer = confirm(&mut fake, cx);
+        assert!(always_update_failed(cx), "still waiting for {result:?}");
+        answer.answer(result);
+        settle(cx);
+        assert_eq!(import_work(cx), None);
+        assert!(!always_update_failed(cx));
+        super::tests::sent_reads(&mut helm);
+    }
+}
+
+/// R-Q69SB. Neither a 409 nor a request that never left can supersede the old choice. Keep Try again
+/// through both attempts on the same import question, without retrying the preference save.
+#[gpui::test]
+fn a_refusal_before_any_change_keeps_the_always_update_failure(cx: &mut TestAppContext) {
+    let (mut helm, mut fake, cx) = open_transfer_with_updates_off(cx);
+    fail_always_update(&mut helm, cx);
+    import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
+    for error in [
+        TransferError::Refused {
+            status: 409,
+            message: "a host is being set up".into(),
+        },
+        TransferError::NotSent("the request could not be built".into()),
+    ] {
+        let answer = confirm(&mut fake, cx);
+        assert!(always_update_failed(cx), "still waiting for {error:?}");
+        answer.answer(Err(error));
+        settle(cx);
+        assert_eq!(import_work(cx), None);
+        assert!(always_update_failed(cx));
+        super::tests::sent_reads(&mut helm);
+    }
+}
+
+/// R-Q69SB. The failure belongs to the UI session. The import must still clear it when neither Settings
+/// nor its Export & import page is there to receive the answer.
+#[gpui::test]
+fn an_import_clears_the_always_update_failure_after_settings_is_gone(cx: &mut TestAppContext) {
+    let (mut helm, mut fake, cx) = open_transfer_with_updates_off(cx);
+    fail_always_update(&mut helm, cx);
+    import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
+    let answer = confirm(&mut fake, cx);
+
+    // Ordinary dismissal waits for the answer. Tear down just the layer and its question here.
+    // Resetting the UI session would itself forget the failure and drop the import's waiter.
+    let (dialog, page) = cx.update(|window, cx| {
+        let dialog =
+            crate::layers::last_opened::<super::SettingsDialog>(cx).expect("Settings is open");
+        let settings = dialog.read(cx);
+        let page = settings
+            .transfer
+            .as_ref()
+            .expect("Export & import")
+            .downgrade();
+        crate::layers::close(settings.layer.expect("Settings layer"), window, cx);
+        (dialog.downgrade(), page)
+    });
+    settle(cx);
+    assert!(dialog.upgrade().is_none(), "Settings is gone");
+    assert!(page.upgrade().is_none(), "Export & import is gone");
+    assert_eq!(import_work(cx), Some(Work::ImportConfig));
+    assert!(always_update_failed(cx));
+    answer.answer(Ok(imported()));
+    settle(cx);
+    assert_eq!(import_work(cx), None);
+    assert!(!always_update_failed(cx));
+    super::tests::sent_reads(&mut helm);
 }
 
 /// R-5YFKT and R-YBFYG: when the helm's answer leaves it unknown whether the configuration was replaced (a 500 after it

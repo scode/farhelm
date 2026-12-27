@@ -179,8 +179,10 @@ itself in the session-list part.
 - R-TH874: These Update actions keep their existing confirmations and refusals.
 - R-4NQ49: With automatic remote updates off and an Update row shown, the header offers Always update: update those
   hosts, then turn the preference on.
-- R-Q69SB: If Always update's save fails, updates keep running and an error with Try again shows while the preference
-  reads off (lifetime in detail); it never keeps an otherwise empty list visible.
+- R-Q69SB: If Always update's save fails, updates keep running. While the preference reads off, show an error with Try
+  again until a newer choice. An import that replaced or may have replaced configuration also clears the error, even if
+  Settings closed. A refusal before any change leaves the error alone. The error never keeps an otherwise empty list
+  visible.
 - R-3Z04J: A successful Always update save hides the button and Settings shows the switch enabled.
 - R-M37S7: A change in what the attention list draws (rows, their words, the header's buttons or error) closes the
   session menus below it and the marked menu; a step or step-count progress tick does not.
@@ -910,12 +912,17 @@ test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::always_update_requests_th
 
 A failed save leaves the requested updates running. While the preference still reads off, an error shows under the
 header explaining that later updates will still wait, with **Try again**, which saves only the preference. The error
-survives opening and closing Hosts while attention remains, and stops applying after a newer choice for that setting. It
-does not keep an otherwise empty attention list visible.
+survives opening and closing Hosts while attention remains, and stops applying after a newer choice for that setting. An
+import that replaced or may have replaced the configuration also clears the earlier error and **Try again**, even if
+automatic updates remain off or Settings has closed by the time the answer arrives. A refusal before any change leaves
+them alone. The error does not keep an otherwise empty attention list visible.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::a_failed_always_update_shows_its_line_until_try_again_saves,
 test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::a_newer_choice_in_settings_or_elsewhere_retires_the_failed_save,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_import_that_may_have_replaced_configuration_clears_the_always_update_failure,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_refusal_before_any_change_keeps_the_always_update_failure,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_import_clears_the_always_update_failure_after_settings_is_gone,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::the_list_is_absent_when_nothing_needs_attention_and_while_hosts_shows
 
 ### R-3Z04J: A successful Always update save

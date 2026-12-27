@@ -25,9 +25,10 @@
 //!   unanswered Tensorlake key question, or a leftover list's Delete question or Delete is out (R-818J3). An import
 //!   that did, or may have, replaced the configuration resets every lazily loaded Settings section and the choices
 //!   that save at once ([`SettingsDialog::configuration_replaced`]), so each reads what the helm now holds the next
-//!   time it shows, and closes the question; only a refusal given before anything changed keeps it open. The line
-//!   under Import keeps the reason after Cancel. Export keeps its own line even through an import, since an unseen
-//!   export failure has to stop a close (R-6EQWQ).
+//!   time it shows. It also clears the attention list's earlier Always update failure (R-Q69SB) and closes the
+//!   question. Only a refusal before anything changed keeps the question open. The line under Import keeps the reason
+//!   after Cancel. Export keeps its own line even through an import, since an unseen export failure has to stop a
+//!   close (R-6EQWQ).
 //!
 //! Everything the bundle says about itself (its version, the names of what blocks an import) and every local path is
 //! untrusted display text: it reaches the screen and assistive technology only as [`HostText`] (R-07RYQ), never
@@ -846,9 +847,9 @@ fn show_again(dialog: &WeakEntity<SettingsDialog>, cx: &mut App) {
 /// The question's line for a refused import.
 pub(super) const REFUSAL_ID: &str = "settings-import-refusal";
 
-/// The helm answered the import with `result`: settle the question, the page's line and, when the configuration may
-/// have changed, every other Settings page. `page` and `dialog` may be gone by now (Settings closed), and then only
-/// the question, which closes with them, is left to settle.
+/// Settle the import question and show the result on the page. A possible replacement invalidates the other
+/// Settings pages and the attention list's Always update failure. That failure belongs to the UI session, so
+/// even if Settings closed and both weak handles have expired, the import still has work to do.
 ///
 /// Three outcomes, because the user's next step differs:
 ///
@@ -869,6 +870,7 @@ fn imported(
     let replaced = may_have_replaced(&result);
     // Before the question closes, so focus returns to a page that already shows the imported state.
     if replaced {
+        crate::hosts::status::clear_auto_update_failure(cx);
         let _ = dialog.update(cx, |dialog, cx| dialog.configuration_replaced(cx));
         show_again(dialog, cx);
     }
