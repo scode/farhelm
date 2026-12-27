@@ -4,7 +4,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 
 - [`stop-first-then-clear`](reports/stop-first-then-clear.report.md) landed 2026-12-26 in #6721, #6722, #6723: Let Escape always stop an agent in the Farhelm interface, and make `/clear` refuse on a busy one instead of discarding messages.
 - [`keep-typed-messages`](reports/keep-typed-messages.report.md) landed 2026-12-26 in #6763, #6766, #6769, #6770, #6771, #6773: Give every message in the Farhelm interface one recorded fate on its host, and bring back under Up each one the agent never got.
-- [`credential-delivery-follow-ups`](reports/credential-delivery-follow-ups.report.md) landed 2026-12-26 in #6775, #6781, #6786, #6787: Credential delivery isolation, cleanup retries, SSH sweep, and error wording.
 - [`tailscale-short-name-scoping`](reports/tailscale-short-name-scoping.report.md) landed 2026-12-26 in #6782: Scope short Tailscale host names to your own tailnet and guide unmatched-name fixes.
 - [`ignore-remote-shell-startup-banners`](reports/ignore-remote-shell-startup-banners.report.md) landed 2026-12-26 in #6776, #6784, #6797, #6800: Ignore ordinary remote shell startup banners and explain remaining startup noise cleanly.
 - [`tensorlake-snapshot-and-setup-follow-ups`](reports/tensorlake-snapshot-and-setup-follow-ups.report.md) landed 2026-12-26 in #6777, #6783, #6802: Tensorlake snapshot deletion coordination, recipe read narrowing, and unfinished sandbox wording.
