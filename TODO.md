@@ -102,10 +102,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Near term
 
-- **Agent commands, setup and checkouts.** Clarify agent command help, restart guidance and checkout errors. Limit work
-  to the 13 reports named in the plan and their small presentation fixes. Effort: `efforts/user-experience-tweaks.md`.
-  Plan: `plans/queue/agent-command-guidance.md`.
-
 - **Conversations, credentials and files.** Clarify chat status, credential settings and file errors. Limit work to the
   10 reports named in the plan and their small presentation fixes. Effort: `efforts/user-experience-tweaks.md`. Plan:
   `plans/queue/chat-and-file-guidance.md`.

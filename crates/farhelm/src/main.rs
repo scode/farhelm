@@ -1378,10 +1378,9 @@ fn resolve_prompt_files(command: &mut Cmd) -> anyhow::Result<()> {
 
 #[derive(Subcommand)]
 enum HelmCmd {
-    /// View or change where fresh checkouts are created (the working-copy
-    /// root) and what runs after cloning (an optional post-clone command),
-    /// globally or per registered host. Edits stored configuration only:
-    /// never contacts a host, creates a directory, or runs the hook.
+    /// View or change the checkout folder and optional post-clone command,
+    /// globally or per registered host. This only edits stored settings.
+    /// It never contacts a host, creates a folder or runs the command.
     CheckoutConfig {
         #[command(subcommand)]
         command: CheckoutConfigCmd,
@@ -1390,8 +1389,8 @@ enum HelmCmd {
 
 #[derive(Subcommand)]
 enum CheckoutConfigCmd {
-    /// Print the stored values, the effective inheritance for the selected
-    /// scope, and the current revision.
+    /// Show the checkout folder, post-clone command and current revision.
+    /// With `--host`, show that host's settings and which ones it inherits.
     Show {
         /// Registered host id to view that host's overrides; omit for the
         /// global settings.
@@ -1401,10 +1400,11 @@ enum CheckoutConfigCmd {
         #[arg(long)]
         state_dir: Option<PathBuf>,
     },
-    /// Set the working-copy root: an absolute path, `~`, or `~/...`,
-    /// stored UNEXPANDED (only the target supervisor expands it).
+    /// Set the checkout folder to an absolute path, `~` or `~/...`.
+    /// Farhelm stores the path as written and expands `~` on the target host.
+    /// To unset the folder, use `clear-root`.
     SetRoot {
-        /// The root path, taken verbatim.
+        /// The checkout folder path, taken verbatim.
         path: String,
         /// Registered host id to set that host's override; omit for the
         /// global setting.
@@ -1414,8 +1414,8 @@ enum CheckoutConfigCmd {
         #[arg(long)]
         state_dir: Option<PathBuf>,
     },
-    /// Remove the root setting: a host override goes back to inheriting
-    /// the global value; the global setting is unset.
+    /// Clear the default checkout folder. With `--host`, remove only
+    /// that host's override so it uses the default again.
     ClearRoot {
         /// Registered host id to clear that host's override; omit for the
         /// global setting.
@@ -1425,8 +1425,8 @@ enum CheckoutConfigCmd {
         #[arg(long)]
         state_dir: Option<PathBuf>,
     },
-    /// Set the post-clone shell command. An EMPTY command on a host is an
-    /// explicit disable that overrides a global hook.
+    /// Set the post-clone command. With `--host`, an empty command
+    /// disables the global command for that host.
     SetPostClone {
         /// The command, as shell text. It may start with `-`, but then goes
         /// after `--` (`set-post-clone -- -x`), since a separate
@@ -1440,8 +1440,8 @@ enum CheckoutConfigCmd {
         #[arg(long)]
         state_dir: Option<PathBuf>,
     },
-    /// Remove the post-clone setting, with the same clear-to-inherit /
-    /// global-unset split as clear-root.
+    /// Clear the global post-clone command. With `--host`, remove only
+    /// that host's override so it uses the global command again.
     ClearPostClone {
         /// Registered host id to clear that host's override; omit for the
         /// global setting.
