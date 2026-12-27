@@ -232,6 +232,114 @@ historical pass names when a later release raises the production boundary.
         self.assertEqual((self.root / retained['evidence'][0]).read_bytes(), PNG)
         self.assertEqual((self.root / retained['evidence'][1]).read_bytes(), PNG)
 
+    def test_window_verdict_survives_export(self):
+        """A delivery claim can explain one missed toggle. It can't excuse a broken row or a moving control.
+
+        Use the executor's export so an unchanged result.json beside a
+        corrected in-memory verdict would fail the test too.
+        """
+        from test_window_geometry import trace
+        from window_geometry import image_metadata
+
+        task_value = dict(task(), pass_id='fresh', check_id='window-drag', context={'managed_operations': True})
+        name = 'managed-window-frames.json'
+        operations = dict(completed=['prior_receipts', 'window_frame'], receipts=[name], observations={}, continuity=None)
+
+        def native(method, args, image=None, target='farhelm'):
+            """Keep each gesture and each app capture a separate structured call."""
+            event = events(image or PNG, tool='brick_ui')[0]
+            event['item']['arguments'] = dict(target=target, method=method, args=args)
+            if image is None:
+                event['item']['result']['content'] = []
+            return event
+
+        cases = [((), 'pass', '', 'pass'), ((), 'could-not-run', '', 'could-not-run'),
+                 ((4, 5), 'pass', '', 'fail'), ((4, 5), 'could-not-run', '', 'fail'),
+                 ((4, 5, 6, 7), 'could-not-run', '', 'fail'), ((6,), 'could-not-run', 'control', 'fail')]
+        cases.extend(((miss,), status, '', status) for miss in (4, 7) for status in ('could-not-run', 'fail'))
+        cases.append(((4,), 'pass', '', 'fail'))
+        for fault in ('partial', 'pid', 'hash', 'gesture', 'bounds', 'sequence', 'scale', 'late'):
+            cases.append(((4, 5), 'could-not-run', fault, 'could-not-run'))
+            cases.append(((), 'pass', fault, 'automation-failure'))
+        for target in ('finder', 'farhelm'):
+            cases.append(((4, 5), 'could-not-run', target, 'fail'))
+            cases.append(((), 'pass', target, 'automation-failure'))
+        for index, (misses, status, fault, expected) in enumerate(cases):
+            with self.subTest(misses=misses, status=status, fault=fault):
+                output = self.root / str(index)
+                history = trace(misses)
+                stream = []
+                for number, row in enumerate(history, 1):
+                    if number in (2, 3):
+                        stream.append(native('drag', [[110, 20], [210, 70]]))
+                    if 4 <= number <= 7 and not (fault == 'gesture' and number == 5):
+                        stream.append(native('click', [[110, 20], {'clickCount': 2}]))
+                    # Fictional JPEG headers match the frame dimensions.
+                    # A drag can produce the very same bytes as S1.
+                    frame = row['observation']['frame']
+                    image = bytes.fromhex('ffd8ffc0000b08%04x%04x01011100ffd9' % (frame['height'], frame['width']))
+                    stream.append(native('getScreenshot', [], image))
+                    block = stream[-1]['item']['result']['content'][0]
+                    row['observation'].update(image=image_metadata(block, number), image_scale={'x': 1, 'y': 1})
+                    measure = events(PNG, tool='brick_action')[0]
+                    measure['item'].update(arguments={'operation': 'window_frame'}, result={'content': []})
+                    stream.append(measure)
+                if fault == 'late':
+                    # The fourth sample came after the fifth gesture.
+                    stream[10], stream[11] = stream[11], stream[10]
+                history.append(copy.deepcopy(history[-1]))
+                if fault in ('finder', 'farhelm'):
+                    stream.append(native('getScreenshot', [], PNG, target=fault))
+                    extra = copy.deepcopy(history[-1])
+                    extra['target'] = fault
+                    extra['observation']['image'] = image_metadata(stream[-1]['item']['result']['content'][0], 11)
+                    history.append(extra)
+                if fault == 'partial':
+                    del history[-2:]
+                if fault == 'hash':
+                    history[3]['observation']['image']['sha256'] = '0' * 64
+                if fault == 'scale':
+                    history[3]['observation']['image_scale'] = None
+                if fault == 'sequence':
+                    history[3], history[4] = history[4], history[3]
+                if fault in ('control', 'pid', 'bounds'):
+                    intermediate = copy.deepcopy(history[6])
+                    key = {'control': 'x', 'pid': 'pid', 'bounds': 'height'}[fault]
+                    intermediate['observation']['frame'][key] = 0 if fault == 'bounds' else 444
+                    history.insert(7, intermediate)
+                detail = 'Observed the window sequence.'
+                if misses and status != 'pass':
+                    stream.append(native('click', [12, {'clickCount': 2}], target='finder'))
+                    detail = 'Finder navigated.' if status == 'fail' else 'Finder stayed put.'
+                stream.append({'type': 'turn.completed'})
+                final = dict(status=status, detail=detail)
+
+                def spawn(argv, **kwargs):
+                    """Supply the operation receipts independently of the model's native event stream."""
+                    (output / 'final.txt').write_text(json.dumps(final))
+                    (output / 'managed-operations.json').write_text(json.dumps(operations))
+                    (output / 'work' / name).write_text(json.dumps(dict(format=1, observations=history)))
+                    lines = '\n'.join(map(json.dumps, stream))
+                    return subprocess.Popen([sys.executable, '-c', f'print({lines!r})'], **kwargs)
+
+                if expected == 'automation-failure':
+                    with self.assertRaisesRegex(TesterError, 'managed window measurement premise'):
+                        run(task_value, output, spawner=spawn)
+                    self.assertEqual(json.loads((output / 'execution.json').read_text())['status'], expected)
+                    continue
+                summary = run(task_value, output, spawner=spawn)
+                export = output / 'export'
+                accepted = json.loads((export / 'result.json').read_text())
+                self.assertEqual(summary['status'], expected)
+                self.assertEqual(accepted, summary['result'])
+                self.assertEqual(accepted['status'], expected)
+                self.assertEqual(json.loads((export / 'final.txt').read_text()), final)
+                self.assertEqual(len(list(export.glob('native-capture-*'))), 10)
+                self.assertEqual(json.loads((export / name).read_text())['observations'], history)
+                if status != expected:
+                    reason = 'control interaction' if fault == 'control' else 'did not enlarge'
+                    self.assertIn('no effect' if len(misses) == 1 and not fault else reason, accepted['detail'])
+
     def test_managed_final_reply_gets_machine_receipts_without_model_files(self):
         """The UI model returns only an observation; trusted execution owns JSON and capture persistence."""
         value = dict(task(), pass_id='p0-fresh', check_id='native-preflight', context={'managed_operations': True})

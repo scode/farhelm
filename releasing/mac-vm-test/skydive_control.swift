@@ -35,8 +35,26 @@ struct Click {
     }
 }
 
+/// The first request came from Terminal. All other offers wait on the operator.
+struct Offer: Decodable {
+    let task, status, label, token: String
+    let starting: Bool
+
+    /// A disabled button can still carry the Finder instruction. Only
+    /// ordinary completion and stop responses leave the label blank.
+    var caption: String {
+        if !label.isEmpty { return label }
+        return status.hasPrefix("Complete") ? "Complete" : "Stopped"
+    }
+}
+
 #if CHECK_INPUT
 // No application or window is created by this test.
+let finder = Offer(task: "test", status: "Check Finder", label: "Double-click an unselected folder icon",
+                   token: "", starting: false)
+precondition(finder.caption == finder.label)
+precondition(Offer(task: "test", status: "STOP", label: "", token: "", starting: false).caption == "Stopped")
+precondition(Offer(task: "test", status: "Complete", label: "", token: "", starting: false).caption == "Complete")
 var click = Click()
 click.press(at: 1, count: 1, interval: 0.5)
 click.arm(at: 2)
@@ -65,12 +83,6 @@ click.arm(at: 7.1)
 precondition(click.release(inside: true) == .ignore) // valid press, but on the previous offer
 #else
 import AppKit
-
-/// The first request came from Terminal. All other offers wait on the operator.
-struct Offer: Decodable {
-    let task, status, label, token: String
-    let starting: Bool
-}
 
 /// Only handle mouse clicks inside our own buttons. In particular, Return
 /// while typing in Farhelm must never activate the pending operation.
@@ -152,8 +164,7 @@ final class Panel: NSPanel {
         binding.stringValue = offer.task
         result.stringValue = offer.status
         pending = offer.token.isEmpty ? nil : offer
-        run.title = pending == nil ? "Stopped" : offer.label
-        if pending == nil && offer.status.hasPrefix("Complete") { run.title = "Complete" }
+        run.title = offer.caption
         run.isEnabled = pending != nil
         terminal.isEnabled = pending != nil
         orderFrontRegardless()

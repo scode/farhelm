@@ -285,15 +285,17 @@ a tier into them.
    the window has an ordinary, unzoomed frame with room to move (Window > Zoom toggles it). Drag from empty sidebar-bar
    background and then from empty main-row background, requiring the window to move each time with its size unchanged.
    On each of the two rows, double-click empty background and require a zoom, then find empty band background again in
-   the zoomed window and double-click there, requiring the frame from before. Press and move on a terminal tab, on the
-   delete button and on the settings gear and require the frame to stay put: a control never drags the window. Open a
-   shell tab with the new-terminal button (+) after the tabs, then click the agent tab, the shell tab and the agent tab
-   again, requiring each to become selected, then click delete and require its confirmation to open, cancel it without
-   deleting, and close the shell tab again; click the settings gear and require its dialog to open, then close it, with
-   the frame unchanged throughout. The contract fixes ten native images, which is all the executor retains: one before
-   the first gesture, one after each drag, one zoomed and one restored per row, one with the shell tab selected by a
-   click, one with the agent tab selected again and the delete confirmation open, and one with settings open. This check
-   runs after the session steps because a fresh install has no session, and so no main-pane row, at startup.
+   the current window and double-click there, requiring the frame from before. Even after an apparent miss, finish all
+   four measurements and the controls below. A miss can reverse later toggles. Never retry a gesture. Stop as usual on a
+   separate failure, permission prompt or uncertain input. Press and move on a terminal tab, on the delete button and on
+   the settings gear and require the frame to stay put: a control never drags the window. Open a shell tab with the
+   new-terminal button (+) after the tabs, then click the agent tab, the shell tab and the agent tab again, requiring
+   each to become selected, then click delete and require its confirmation to open, cancel it without deleting, and
+   close the shell tab again; click the settings gear and require its dialog to open, then close it, with the frame
+   unchanged throughout. The contract fixes ten native images, which is all the executor retains: one before the first
+   gesture, one after each drag, one after each double-click, one with the shell tab selected by a click, one with the
+   agent tab selected again and the delete confirmation open, and one with settings open. This check runs after the
+   session steps because a fresh install has no session, and so no main-pane row, at startup.
 
    Native CUA crops images to the app, so an unchanged crop cannot prove that the window stayed put. The fixed
    `window_frame` operation reads the owned app's window ID, process ID and frame from the guest's public window-server
@@ -307,16 +309,15 @@ a tier into them.
    OPERATIONS.md records a native runtime whose drags returned success while leaving Finder stationary; actual window
    motion is required evidence. (Its earlier scrollbar-drag and triple-click observations came from the host Tart
    binding.) If the native API lacks either gesture or refuses it, the check is could not run, not a product failure.
-   Before reporting a failure, the tester checks that the gesture reached the guest: an unanswered drag is repeated on a
-   Finder window's title bar, and an unanswered double-click is tried on an unselected folder icon in a Finder window in
-   icon view, which should navigate into the folder (in column view a single click already shows a folder's contents).
-   For drags, reuse the preflight search window. Open a new Finder window only if there is no ordinary window.
-   Close only a verified redundant test-created window through native UI. Bind Finder again after closing any window
-   and verify exactly one ordinary window before measuring. If the target is uncertain, report could not run.
-   If that check gets no response either, the result is could not run. When all gestures were measured, at most one
-   double-click is excused this way (BRICK-TEST.md, "Guest-native execution and receipts"). A Finder title bar is no
-   oracle for double-clicks, because its action follows a user setting that may be off. Record the first run's actual
-   gesture behavior in OPERATIONS.md's computer-use notes.
+   Check an unanswered drag on a Finder window's title bar. For one missed double-click with three toggles showing
+   enlargement and restoration, after closing Settings double-click an unselected folder icon in a Finder window in icon
+   view, which should navigate into the folder (in column view a single click already shows a folder's contents). For
+   drags, reuse the preflight search window. Open a new Finder window only if there is no ordinary window. Close only a
+   verified redundant test-created window through native UI. Bind Finder again after closing any window and verify
+   exactly one ordinary window before measuring. If the target is uncertain, report could not run. If Finder responds,
+   report failure. If it also gets no response, report could not run. Two or more missed double-clicks always fail on a
+   complete trace, whatever Finder does. A Finder title bar is no oracle for double-clicks, because its action follows a
+   user setting that may be off. Record the first run's actual gesture behavior in OPERATIONS.md's computer-use notes.
 7. Capture a screenshot per GUI check and command output for command checks. Export evidence with `control.py collect`,
    verify each exported archive, then `shutdown` and `delete` only this pass's owned clones. Bases remain stopped and
    unchanged.

@@ -20,11 +20,15 @@ def observation():
         {'pid': 202, 'window_id': 8, 'layer': 0, 'bounds': {'X': 0, 'Y': 0, 'Width': 1024, 'Height': 768}}]}
 
 
-def trace():
-    """Model the recipe's moves, two zoom/restores and final stationary control states."""
-    rectangles = [(112, 51, 800, 600), (187, 101, 800, 600), (137, 76, 800, 600),
-                  (0, 24, 1024, 744), (137, 76, 800, 600), (0, 24, 1024, 744),
-                  (137, 76, 800, 600), (137, 76, 800, 600), (137, 76, 800, 600), (137, 76, 800, 600)]
+def trace(misses=()):
+    """Skip the given numbered toggles (4–7) without correcting the later gestures or control frames."""
+    ordinary, enlarged = (137, 76, 800, 600), (0, 24, 1024, 744)
+    rectangles = [(112, 51, 800, 600), (187, 101, 800, 600), ordinary]
+    current = ordinary
+    for number in range(4, 11):
+        if number <= 7 and number not in misses:
+            current = enlarged if current == ordinary else ordinary
+        rectangles.append(current)
     return [{'target': 'farhelm', 'observation': {
         'frame': dict(window_id=7, pid=101, **dict(zip(('x', 'y', 'width', 'height'), rectangle))),
         'image': {'sequence': number, 'sha256': 'fixture-image'}, 'image_scale': {'x': 2, 'y': 2}}}

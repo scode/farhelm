@@ -882,7 +882,9 @@ printf 'installer contract satisfied\\n'
                            'after EVERY control input/close', 'image_scale', 'finder_frame',
                            'Searching “This Mac”', 'bind Finder again before any measurement',
                            'verify exactly one ordinary Finder window', 'Never guess',
-                           'Measure once more after that close'):
+                           'Measure once more after that close', 'finish all four double-click measurements',
+                           'Never retry a gesture', 'Two or more missed double-clicks fail',
+                           'Report fail if it navigates'):
             self.assertIn(obligation, text)
         self.assertIn('window_frame', required_operations('window-drag', 'fresh', None))
         self.assertNotIn('window_frame', available_operations('app-start', 'fresh', None))

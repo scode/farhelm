@@ -273,10 +273,12 @@ other directions instead if those would push the window off the desktop. S2.
 buttons, moving about 100 left and 50 up. Require the same. S3.
 3. Double-click empty background of the sidebar's top bar. Require a zoomed,
 clearly larger frame (S4). Then find empty top-band background again in the
-zoomed window (its band may have moved) and double-click there; require the
+current window (its band may have moved) and double-click there; require the
 frame from before this step (S5).
 4. Repeat step 3 from empty background of the main pane's top row (S6 zoomed,
-S7 restored).
+S7 restored). Even after a miss finish all four measurements and steps 5 and
+6 on the actual frame. A miss can reverse later toggles. Never retry a gesture.
+Still stop for separate failures, permission prompts or uncertain input.
 5. Press on the agent tab, move about 120 right while held, release; then do
 the same on the delete button. Require the frame unchanged both times:
 a control never drags the window. Click the new-terminal button (+) after the tabs once to open a shell tab.
@@ -295,11 +297,11 @@ If it lacks either or refuses one, report could-not-run naming the operation.
 Before reporting fail for a drag on band background that left the frame
 unchanged, drag an ordinary
 Finder window's title bar the same way; if Finder does not move either, the gesture is not reaching the guest:
-could-not-run, not fail. Before reporting fail for a double-click that did not
-zoom or restore, open a Finder window in icon view (View > as Icons) and
+could-not-run, not fail. Two or more missed double-clicks always fail. For one
+miss with three real toggles showing enlargement and restoration, after step 6
+open a Finder window in icon view (View > as Icons) and
 double-click an unselected folder icon (for example Documents in the home
-folder); if the window does not navigate into it, the double-click is not
-reaching the guest: could-not-run, not fail. (A Finder title bar is no oracle
+folder). Report fail if it navigates, could-not-run otherwise. (A Finder title bar is no oracle
 for double-clicks: its action follows a user setting that may be off.) A frame that moved in step 5 or
 6 is always a fail, and so is a control that did not open.
 No command receipt is needed.''',

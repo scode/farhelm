@@ -25,7 +25,7 @@ from checkpoint_contract import (EffectFailure, old_session_side, require_old_se
                                  reopen_quit_call, reopen_transition_ref, require_new_desktop_pids,
                                  require_reopen_transition)
 import guest_inference
-from window_geometry import require_window_trace
+from window_geometry import FrameViolation, MissedToggle, calibrate, image_metadata, require_window_trace
 
 
 MAX_INPUT = 1024 * 1024
@@ -287,6 +287,8 @@ A failed or unavailable observation needs no fixed operation at all: the old
 app failing to start an old session, say, is seen in the UI before any
 receipt exists, and must import as that observation rather than as a harness
 failure that would stop the pair's remaining P0 checks.
+The window check also needs the native call history. Its verdict is
+reconciled in validate_result once those calls have been validated.
 """
     failure = root / 'managed-failure.json'
     if failure.exists():
@@ -381,12 +383,6 @@ failure that would stop the pair's remaining P0 checks.
                 require_old_session(record['observations'], side)
             except (ValueError, KeyError, TypeError) as error:
                 raise TesterError('managed old-session premise failed: ' + str(error)) from error
-        if task['check_id'] == 'window-drag':
-            try:
-                trace = json.loads((root / 'work/managed-window-frames.json').read_text())
-                require_window_trace(trace['observations'])
-            except (OSError, ValueError, RuntimeError, TypeError, KeyError) as error:
-                raise TesterError('managed window measurement premise failed: ' + str(error)) from error
     return {'identity': identity, **value, 'evidence': record['receipts'], 'continuity': record['continuity']}
 
 
@@ -574,9 +570,9 @@ def retain_native_captures(task, value, directory, events):
     """Persist tool-returned image bytes without asking the model to encode them.
 
 Image serialization is executor work: unsupported model-side encoding APIs
-must not invalidate an otherwise useful product observation. Keep the latest
-ten captures, within the existing reference and byte budgets. Ordinary checks
-deduplicate identical pixels; window-drag preserves separate image occurrences
+must not invalidate an otherwise useful product observation. Within the
+reference and byte budgets ordinary checks keep the latest ten distinct
+captures. Window-drag preserves the first ten separate image occurrences
 because cropped window pixels can be identical at different measured positions. Failed
 turns may retain earlier successful captures as diagnostics, but this helper
 cannot grant native completion or a product pass.
@@ -603,7 +599,9 @@ cannot grant native completion or a product pass.
             data = base64.b64decode(encoded, validate=True)
             digest = hashlib.sha256(data).hexdigest()
             if task['check_id'] == 'window-drag':
-                captures[f'{len(captures)}:{digest}'] = data
+                # Later Finder diagnostics mustn't displace S1 from the export.
+                if len(captures) < 10:
+                    captures[f'{len(captures)}:{digest}'] = data
             else:
                 captures.pop(digest, None)
                 captures[digest] = data
@@ -633,6 +631,111 @@ cannot grant native completion or a product pass.
     return dict(value, evidence=retained)
 
 
+def window_images(events, *, allow_diagnostics):
+    """Bind each acceptance crop to the requested app and preceding gesture.
+
+    S2 and S3 follow drags. S4 through S7 each follow one double-click,
+    including one that left the window exactly where it was. The tester
+    still has to attest to the actual targets and visible control states.
+    """
+    images = []
+    gestures = []
+    # native_events has checked completion and tool errors. Keep fixed
+    # operations here too. Measuring S4 after the next double-click can
+    # make two successful toggles look like misses.
+    measured = True
+    for event in events:
+        call = event.get('item', {})
+        if event['type'] != 'item.completed' or call.get('type') != 'mcp_tool_call':
+            continue
+        if call['tool'] == 'brick_action':
+            if call['arguments'] == {'operation': 'window_frame'}:
+                measured = True
+            continue
+        if call['tool'] != 'brick_ui':
+            continue
+        if len(images) == 10 and measured and allow_diagnostics:
+            break
+        args = call['arguments']
+        if not measured and args['method'] in ('click', 'drag', 'getScreenshot', 'getAXStateAndScreenshot'):
+            raise RuntimeError('window frame was not measured before the next action')
+        if args['target'] == 'farhelm' and 1 <= len(images) <= 6:
+            if args['method'] == 'drag':
+                gestures.append('drag')
+            elif args['method'] == 'click' and any(
+                    isinstance(arg, dict) and arg.get('clickCount') == 2 for arg in args['args']):
+                gestures.append('double-click')
+        for block in (call.get('result') or {}).get('content', []):
+            if block['type'] != 'image':
+                continue
+            if args['target'] != 'farhelm' or args['method'] not in ('getScreenshot', 'getAXStateAndScreenshot'):
+                raise RuntimeError('window capture did not come from Farhelm')
+            if 1 <= len(images) <= 6 and gestures != (['drag'] if len(images) < 3 else ['double-click']):
+                raise RuntimeError('window capture lacks its title-bar gesture')
+            gestures.clear()
+            images.append(image_metadata(block, len(images) + 1))
+            measured = False
+    if len(images) != 10 or not measured:
+        raise RuntimeError('window check requires exactly ten native image observations')
+    return images
+
+
+def window_result(value, root, events):
+    """Judge geometry only after binding S1..S10 to this attempt's native calls.
+
+    A repeated crop is normal after a move. Match by occurrence as well as
+    content so a repeated frame query cannot stand in for a new screenshot.
+    Finder delivery is the tester's observation. It can explain a single
+    missed toggle, but cannot overrule a measured frame violation.
+    """
+    try:
+        name = 'managed-window-frames.json'
+        if name not in value['evidence']:
+            raise RuntimeError('missing window trace receipt')
+        trace = json.loads((root / name).read_text())
+        if type(trace['format']) is not int or trace['format'] != 1 or not isinstance(trace['observations'], list):
+            raise RuntimeError('invalid window trace')
+        diagnostics = value['status'] == 'could-not-run'
+        images = window_images(events, allow_diagnostics=diagnostics)
+        previous = 0
+        history = []
+        for row in trace['observations']:
+            if row['target'] == 'finder':
+                continue
+            observation = row['observation']
+            image = observation['image']
+            if (diagnostics and previous == 10 and image is not None
+                    and type(image['sequence']) is int and image['sequence'] > 10):
+                # A later screenshot isn't an eleventh acceptance state.
+                # Still check the window identity and stationary controls.
+                observation = dict(observation, image=None)
+                image = None
+            history.append(dict(row, observation=observation))
+            if image is None:
+                continue
+            sequence = image['sequence']
+            if (row['target'] != 'farhelm' or type(sequence) is not int or not 1 <= sequence <= 10
+                    or sequence < previous or image != images[sequence - 1]):
+                raise RuntimeError('window image does not match the native event stream')
+            # The first measurement after an image sets its scale. Later
+            # frame-only queries still refer to that same crop.
+            if sequence != previous and observation['image_scale'] != calibrate(observation['frame'], image):
+                raise RuntimeError('invalid window image scale')
+            previous = sequence
+        require_window_trace(history)
+    except (FrameViolation, MissedToggle) as error:
+        if isinstance(error, MissedToggle) and value['status'] == 'could-not-run':
+            return value
+        detail = 'Measured window failure: ' + str(error) + '. ' + value['detail']
+        return dict(value, status='fail', detail=detail[:4000])
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, ArithmeticError) as error:
+        # A partial trace, lost gesture or bad receipt can't establish a
+        # product failure. None can support a pass either.
+        if value['status'] == 'pass':
+            raise TesterError('managed window measurement premise failed: ' + str(error)) from error
+    return value
+
+
 def validate_result(task, value, directory, events):
     """A pass needs its selected execution provenance, beyond export-safe observations.
 
@@ -653,16 +756,9 @@ not discard an otherwise safe screenshot or failure receipt.
     if (value['status'] == 'pass' and task['check_id'] == 'reopen'
             and not any(reopen_quit_call(call) for call in calls)):
         raise TesterError('reopen did not use the structured native Quit action')
-    if (value['status'] == 'pass' and task['context'].get('managed_operations')
+    if (value['status'] in ('pass', 'could-not-run') and task['context'].get('managed_operations')
             and task['check_id'] == 'window-drag'):
-        count = sum(block.get('type') == 'image' for call in calls for block in call.get('result', {}).get('content', []))
-        if count != 10:
-            raise TesterError('window check requires exactly ten native image observations')
-        trace = json.loads((root / 'managed-window-frames.json').read_text())
-        hashes = native_image_digests(events)
-        if any(row['observation']['image']['sha256'] not in hashes for row in trace['observations']
-               if row['observation']['image'] is not None):
-            raise TesterError('window geometry references an image absent from the native event stream')
+        value = window_result(value, root, events)
     if value['status'] == 'pass' and task['gui'] and not calls:
         raise TesterError('passing GUI check has no actual native CUA calls')
     if value['status'] == 'pass' and task['gui']:
@@ -952,8 +1048,12 @@ authentication configuration is changed.
         (root / 'model-result.json').write_bytes(raw)
         value = retain_native_captures(task, json.loads(raw), work, events)
         value = validate_observation(task, value, work)
-        (root / 'result.json').write_text(json.dumps(value, indent=2) + '\n')
-        value = validate_result(task, value, work, events)
+        try:
+            value = validate_result(task, value, work, events)
+        finally:
+            # Export the reconciled verdict on success. On validation
+            # failure retain the safe but unverified claim for diagnostics.
+            (root / 'result.json').write_text(json.dumps(value, indent=2) + '\n')
         if value['status'] == 'automation-failure':
             raise TesterError('tester reported automation failure: ' + value['detail'])
         summary = {'format': 1, 'status': value['status'], 'result': value,

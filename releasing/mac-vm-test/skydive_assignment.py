@@ -131,7 +131,7 @@ def window_steps():
     return [
         'Select the agent session in an ordinary unzoomed window with room to move. Click F1 Initial window '
         'now. After EACH numbered action below click its matching panel button once, after the gesture or '
-        'animation finishes. Require OK and that number before the next action. Report each observed state. '
+        'animation finishes. Require OK and that number unless the last step says Check Finder. Report each observed state. '
         'Cancel incidental panels after drags before measuring. '
         "Never delete the session.",
         'F2 Drag empty sidebar top bar right and down. F3 Drag empty main top row left and up. Stay on screen, '
@@ -139,13 +139,14 @@ def window_steps():
         'again to restore. F6 Double-click empty main row to zoom. F7 Double-click again to restore. '
         'If a required move has no effect, before marking it check delivery in guest Finder before reporting '
         'failure (drag ordinary window title bar). Stop without marking. If Finder also fails report blocked. '
-        'If a double-click has no effect, never repeat it. Mark it anyway and go on, the measured frames decide. '
-        'After the last button check delivery in guest Finder (double-click unselected folder in icon view to '
-        'navigate). If Finder also fails report blocked.',
+        'If a double-click has no effect, never retry it. Mark it anyway. Finish all four measurements and '
+        'the controls on the current window even if later toggles are reversed. Other stop rules still apply.',
         'Require stationary frame throughout. Press and drag each control then release. F8 Agent tab. F9 Delete. '
         'F10 Click + for shell tab. Click and check selection of F11 agent, F12 shell, F13 agent. F14 Click delete '
         'and verify confirmation. F15 Cancel. F16 Close shell tab. F17 Drag settings gear. F18 Click gear, '
-        'verify Settings opens. F19 Close Settings.',
+        'verify Settings opens. F19 Close Settings. Here only, “Check Finder” replaces OK 19 after one miss. '
+        'On that signal double-click an unselected folder icon in guest Finder in icon view. Report what '
+        'happened. Navigation means Farhelm failed. If Finder also fails report blocked. Never override STOP.',
     ]
 
 

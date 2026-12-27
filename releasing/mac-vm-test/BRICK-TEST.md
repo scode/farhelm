@@ -204,7 +204,11 @@ RC. Explain any extra exchanges.
 Finish any assignment with the checkout that staged it. For F1–F19 check every gesture against its own receipt. Each
 needs three consecutive equal samples of the original Farhelm window after the marker. An unsettled window leaves the
 measurement unavailable. A settled contradiction fails the check. Stationary bounds can't establish what was clicked.
-Require the visual account as well.
+Require the visual account as well. After an apparent missed double-click, finish F4–F19 without retrying any gesture,
+unless a separate failure, permission prompt or uncertainty stops the test. A miss may reverse later toggles. At F19,
+“Check Finder” calls for a double-click on an unselected folder icon in guest Finder in icon view. Record failure if
+Finder navigates and blocked if it also misses. This signal never overrides STOP. Two or more measured misses fail
+regardless of the report.
 
 ### Evaluate the supervised run
 
@@ -685,32 +689,35 @@ Use [Supervised Skydive](#supervised-skydive) for each ready Skydive fixture.
 ### Guest-native execution and receipts
 
 For each ready guest-native fixture, run `python3 -B releasing/mac-vm-test/brick_test.py test "$test_run" <pass>`. Keep
-its separate `serve` owner alive. It configures the GUI Mac and its Linux peer before readiness. For
-`p1-remote-mac`, only the GUI Mac needs inference. The test checks actual native
-screenshot/click/text entry before Farhelm, then executes the ordered checkpoints inside the owned disposable guest.
-Signature verification, fixture cleanliness and fresh installation run as fixed command-only children without model
-turns. GUI checkpoints use fresh guest Codex turns with shell tools disabled. Fixed operations and native CUA share one
-serial failure gate; their guest-only approval is explicit in the invocation. It selects the update branch from a fresh
-`/latest` observation at the action boundary, imports bounded private evidence, and stops at the first model, tool or
-permission failure, or P0 or bonus product failure. A P1 failure, unavailable observation or harness failure instead
-makes that check fail or could not run and skips the pair's later P1 checkpoints (each skip is journaled and printed)
-before going on to P2; a P1 permission block still stops the pair. A P2 product failure leaves the other P2 check
-available. A stop ends the attempt, not the host's repair work under "Repair and continue". The built-in whole-attempt
-automatic recovery is a provider HTTP 429 before any test action: strict retained event and protocol records must prove
-no command, native action, approval or product observation, and the executor must acknowledge stopped cleanup. Up to
-three fresh attempts back off 60, 120 and 240 seconds within the checkpoint deadline; every failed attempt and its
-hashes remain retained and reported. No permission block, uncertain action or feedback send is retried. Update checks
-reobserve the public default after backoff and stop if it changed. `--timeout` sets the base budget per checkpoint
-(30–3600 seconds, default 1200). The effective budget includes any checkpoint-specific floor listed below and is shared
-by the initial turn, backoff and retries. Exact native text entry uses paste with reactive-value verification; the tool
-omits `typeText` after observed partial delivery. Each turn receives its complete selected checkpoint contract, so
-recipe-file browsing is not part of a test. Native readiness checks screenshots, clicks and exact text. The bonus
-`window-drag` checkpoint needs its own observed gesture effects. When a gesture has no effect in Farhelm, test it in
-Finder before assigning a product failure. Keep the unavailable window result and the native frame measurements if
-Finder also stays stationary, for a lost drag or a single missed double-click. In a complete measured trace, a window
-that doesn't zoom and return in at least three of the four double-clicks is a failure whatever Finder does. Status
-remains queryable while a turn runs; cleanup and another tester refuse an active attempt. If the controller disappears,
-reconcile the retained claim and guest process before cleanup; a stale claim is not permission to start a second tester.
+its separate `serve` owner alive. It configures the GUI Mac and its Linux peer before readiness. For `p1-remote-mac`,
+only the GUI Mac needs inference. The test checks actual native screenshot/click/text entry before Farhelm, then
+executes the ordered checkpoints inside the owned disposable guest. Signature verification, fixture cleanliness and
+fresh installation run as fixed command-only children without model turns. GUI checkpoints use fresh guest Codex turns
+with shell tools disabled. Fixed operations and native CUA share one serial failure gate; their guest-only approval is
+explicit in the invocation. It selects the update branch from a fresh `/latest` observation at the action boundary,
+imports bounded private evidence, and stops at the first model, tool or permission failure, or P0 or bonus product
+failure. A P1 failure, unavailable observation or harness failure instead makes that check fail or could not run and
+skips the pair's later P1 checkpoints (each skip is journaled and printed) before going on to P2; a P1 permission block
+still stops the pair. A P2 product failure leaves the other P2 check available. A stop ends the attempt, not the host's
+repair work under "Repair and continue". The built-in whole-attempt automatic recovery is a provider HTTP 429 before any
+test action: strict retained event and protocol records must prove no command, native action, approval or product
+observation, and the executor must acknowledge stopped cleanup. Up to three fresh attempts back off 60, 120 and 240
+seconds within the checkpoint deadline; every failed attempt and its hashes remain retained and reported. No permission
+block, uncertain action or feedback send is retried. Update checks reobserve the public default after backoff and stop
+if it changed. `--timeout` sets the base budget per checkpoint (30–3600 seconds, default 1200). The effective budget
+includes any checkpoint-specific floor listed below and is shared by the initial turn, backoff and retries. Exact native
+text entry uses paste with reactive-value verification; the tool omits `typeText` after observed partial delivery. Each
+turn receives its complete selected checkpoint contract, so recipe-file browsing is not part of a test. Native readiness
+checks screenshots, clicks and exact text. The bonus `window-drag` checkpoint needs its own observed gesture effects.
+Check a lost drag in Finder. After an apparent missed double-click finish all four measurements and the remaining
+controls on the actual frame without retries. Separate failures, permission prompts and uncertain input still stop the
+test. Only for one miss with three real toggles showing enlargement and restoration, double-click an unselected folder
+icon in Finder icon view after the final measurement. Use AX without extra screenshots. Report failure if Finder
+responds and could not run if Finder also misses. Check the saved frames even on could not run. In a complete measured
+trace, a window that doesn't zoom and return in at least three of the four double-clicks is a failure whatever Finder
+does. Status remains queryable while a turn runs; cleanup and another tester refuse an active attempt. If the controller
+disappears, reconcile the retained claim and guest process before cleanup; a stale claim is not permission to start a
+second tester.
 
 If that owner has disappeared, run `brick_test.py reconcile-tester "$test_run" <pass>`. A kernel-held owner lease
 refuses interference with a live coordinator. Reconciliation asks the exclusive guest executor to cancel and requires

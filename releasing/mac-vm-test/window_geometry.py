@@ -155,6 +155,8 @@ frame-only observations after control gestures must also remain stationary.
 The native event stream separately proves the gestures and image provenance.
 """
     owned = [row['observation'] for row in history if row['target'] == 'farhelm']
+    for row in owned:
+        require_frame(row['frame'])
     # Even an intermediate sample without an image must refer to the
     # pinned window. Selecting just gesture endpoints loses that evidence.
     if len({(row['frame']['window_id'], row['frame']['pid']) for row in owned}) > 1:
@@ -176,12 +178,20 @@ class NoGestureEffect(RuntimeError):
     """Unchanged bounds alone can't distinguish a lost gesture from an app bug."""
 
 
+class MissedToggle(NoGestureEffect):
+    """Only an isolated missed double-click warrants the panel's Finder folder check."""
+
+
+class FrameViolation(RuntimeError):
+    """The measured behavior fails the check even if Finder also missed input."""
+
+
 def require_frame_changes(states):
     """Check window-server facts common to operator and native evidence.
 
     Callers establish their own provenance and ordering. The first seven
     frames span two drags and two zoom cycles. Every subsequent sample
-    must retain the restored frame, even during a control interaction.
+    must retain the seventh frame, even if a missed toggle left it enlarged.
 
     One double-click that changed nothing counts as a missed gesture,
     because the other three then show the window enlarging and coming back.
@@ -201,7 +211,7 @@ def require_frame_changes(states):
     for before, after in ((states[0], states[1]), (states[1], states[2])):
         unchanged |= same(before, after, rectangle)
         if not same(before, after, ('width', 'height')):
-            raise RuntimeError('title-bar drag did not move the same-sized window')
+            raise FrameViolation('title-bar drag did not move the same-sized window')
     # Losing just one toggle reverses the meaning of every later
     # double-click, so don't expect a particular frame at each step. The
     # window may only ever be in its ordinary frame or one larger one.
@@ -210,10 +220,11 @@ def require_frame_changes(states):
     missed = sum(same(before, after, rectangle) for before, after in zip(states[2:6], states[3:7]))
     if (enlarged['width'] * enlarged['height'] <= ordinary['width'] * ordinary['height'] or missed > 1
             or any(not same(row, ordinary, rectangle) and not same(row, enlarged, rectangle) for row in states[3:7])):
-        raise RuntimeError('title-bar zoom did not enlarge and restore the prior frame')
-    unchanged |= missed == 1
+        raise FrameViolation('title-bar zoom did not enlarge and restore the prior frame')
     baseline = states[6]
     if any(not same(row, baseline, rectangle) for row in states[6:]):
-        raise RuntimeError('a control interaction moved or resized the window')
+        raise FrameViolation('a control interaction moved or resized the window')
     if unchanged:
         raise NoGestureEffect('title-bar gesture had no effect')
+    if missed == 1:
+        raise MissedToggle('one title-bar double-click had no effect')

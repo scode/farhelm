@@ -402,11 +402,19 @@ def message(command, task):
             'local': 'READY FOR REMOTE AGENT', 'remote': 'AGENTS VERIFIED'}.get(command, 'OK')
 
 
+# Split the instruction across the panel's result line and disabled button.
+# Terminal prints both parts together when it owns the final marker.
+CHECK_FINDER = 'Check Finder · Use icon view'
+FINDER_ACTION = 'Double-click an unselected folder icon'
+
+
 def result(command, state):
     """Give the panel and Terminal the same branch signals, including partial P1 setup."""
     last = state['steps'][-1]
     if not last['ok']:
         return 'STOP - ' + last['error']
+    if last['facts'].get('check_finder'):
+        return CHECK_FINDER
     if last['facts'].get('unavailable'):
         return 'OLD SESSIONS UNAVAILABLE'
     reply = message(command, state['task'])
@@ -434,7 +442,8 @@ def terminal(root, identity, command):
         if 'skydive' in state['task']['context'] and state.get('control') != 'terminal':
             raise RuntimeError('no confirmed handover to Terminal')
         advance(root, state, command)
-        return result(command, state)
+        status = result(command, state)
+        return status + ' · ' + FINDER_ACTION if status == CHECK_FINDER else status
 
 
 def main():
