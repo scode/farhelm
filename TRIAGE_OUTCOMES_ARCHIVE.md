@@ -84684,3 +84684,21 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   or Alt plus a number from chat. Escape returns to the draft without answering.
 - Execution: change `ppurstnytommzlpszwymnnwrlqsmkusl`, bookmark `plan/tab-to-answer/01-outcome`,
   [#6974](https://github.com/scode/farhelm/pull/6974/changes).
+
+## bulk-delete-keeps-stale-sandbox-delete.md
+
+- Outcome: `fix spec+code`
+- Assessment: Code inspection confirms the reported behavior. A whole-environment question keeps its original target
+  after reconnection. It names the loss but can wrongly say that deleting just the session is impossible. No live
+  reproduction during triage.
+- Decision: On 2026-12-26, “Should Delete ask again if a sandbox reconnects while you’re deciding?” settled 2 items. The
+  maintainer chose “Update the warning and ask again — Show where the sandbox came from and its last known state. After
+  reconnecting, ask about deleting just the chosen sessions instead. Medium change.” A restored connection changes what
+  needs deleting. Update R-F6ZZ7, R-FMMJV. In the maintainer’s words, “Assuming this is reasonably straightforward,
+  otherwise it is not worth the complexity.”
+- Completion criteria: Withdraw a stale whole-sandbox or container deletion question after reconnect. Require a fresh
+  decision about deleting just the chosen sessions. Explain if deleting the last session still removes the environment.
+  Proceed only if reasonably straightforward. If this requires substantial complexity, stop before implementing and
+  report that it fell outside the approved scope.
+- Execution: change `txyrprwrzrswnwlqklkqrutzrmwvswwl`, bookmark `plan/sandbox-reconnect/01-outcome`,
+  [#6987](https://github.com/scode/farhelm/pull/6987/changes).

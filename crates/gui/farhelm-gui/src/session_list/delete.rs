@@ -246,9 +246,31 @@ pub(crate) fn question(row: &SessionRow, frozen: Frozen) -> Question<Frozen> {
     let question = question
         .line(named.text("\"").host(&title).text("\""))
         .keeps_focus_on_empty_click();
-    // Whether the checkout moves is decided by the supervisor from every session that uses it, so this says what
-    // happens in either case rather than counting sessions the client may have stale.
-    if environment.is_none() && row.info.working_copy.is_some() {
+    if environment
+        .as_ref()
+        .is_some_and(|asked| asked.lane == environment_delete::Lane::Whole)
+    {
+        // Preserve the displayed title and failed-run guard, even if the row
+        // leaves a partial listing while the question stays open.
+        let original = row.clone();
+        question.refresh_on_change(move |frozen, cx| {
+            let store = session::current_store(cx)?;
+            if !frozen
+                .environment
+                .as_ref()?
+                .reconnected(store.read(cx).collections())
+            {
+                return None;
+            }
+            let mut next = frozen.clone();
+            // After an unasked Delete, frozen still carries the first request's guard.
+            // The agent may have failed before the whole-environment question opened.
+            next.guard = guard(&original);
+            next.environment.as_mut()?.lane = environment_delete::Lane::Session;
+            Some(self::question(&original, next))
+        })
+    } else if environment.is_none() && row.info.working_copy.is_some() {
+        // Only the supervisor knows which other sessions still use the checkout.
         question.line(MANAGED_CHECKOUT)
     } else {
         question
@@ -278,14 +300,14 @@ impl SessionList {
     ) {
         if let Some(ask) = begin(target, Asks::AliveOrInterrupted, cx) {
             let again = self.ask_again_at_row(window, cx);
-            self.ask_about_row(&target.key, ask, mark, confirming(Some(again)), window, cx);
+            self.ask_about_row(&target.key, ask, mark, confirming(again), window, cx);
         }
     }
 
     /// How an environment Delete asked at a row asks the whole-lane question at the same row once the helm answers
     /// "unasked" (`environment_delete`'s "Settling"): beside the row's menu button while the row is in view, centered
-    /// otherwise, as the first question was, and only while the session's commands are not refused. Its answer sends
-    /// the whole lane, which never asks again.
+    /// otherwise, as the first question was, and only while the session's commands are not refused. A reconnect can
+    /// turn this back into a session question, so it needs the same follow-up as the first one.
     fn ask_again_at_row(&self, window: &Window, cx: &Context<Self>) -> AskAgain {
         let (list, handle) = (cx.weak_entity(), window.window_handle());
         Rc::new(move |frozen: Frozen, mark: Mark, cx: &mut App| {
@@ -297,11 +319,12 @@ impl SessionList {
                 .update(cx, move |_, window, cx| {
                     let key = frozen.key.clone();
                     list.update(cx, |list, cx| {
+                        let again = list.ask_again_at_row(window, cx);
                         list.ask_about_row(
                             &key,
                             || question(&target.row, frozen.clone()),
                             &mark,
-                            confirm,
+                            confirming(again),
                             window,
                             cx,
                         )
@@ -386,7 +409,7 @@ fn status_lost_for_good(row: &SessionRow) -> bool {
 }
 
 /// Start a Delete from the activated control's snapshot. If it [`asks`], defer the request and return the question
-/// builder for [`confirm`] or [`confirming`]. Otherwise send at once with the guard of the row as drawn.
+/// builder for [`confirming`]. Otherwise send at once with the guard of the row as drawn.
 pub(crate) fn begin<'a>(
     target: &'a menu::Actionable,
     pressed: Asks,
@@ -411,21 +434,15 @@ pub(crate) fn begin<'a>(
     })
 }
 
-/// A Delete question was confirmed: send the Delete it froze, an environment Delete without a way to ask its whole
-/// lane again (for a question that is already the whole lane's, or a surface that cannot ask).
-pub(crate) fn confirm(frozen: Frozen, window: &mut Window, cx: &mut App) {
-    confirming(None)(frozen, window, cx);
-}
-
 /// The answer of a Delete question asked where `again` can ask the whole-lane question once more: it sends the Delete
 /// the question froze, the ordinary one or the environment one, and an environment Delete the helm answers "unasked"
 /// asks through `again` ([`environment_delete::AskAgain`]).
 pub(crate) fn confirming(
-    again: Option<AskAgain>,
+    again: AskAgain,
 ) -> impl FnOnce(Frozen, &mut Window, &mut App) + Clone + 'static {
     move |frozen: Frozen, _: &mut Window, cx: &mut App| {
         if frozen.environment.is_some() {
-            environment_delete::send(frozen, again, cx);
+            environment_delete::send(frozen, Some(again), cx);
         } else {
             send_delete(&frozen.key, frozen.guard, cx);
         }

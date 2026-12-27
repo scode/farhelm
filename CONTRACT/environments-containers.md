@@ -123,7 +123,9 @@ credentials in the environments-credentials part.
 - R-313KE: Container session Delete asks the container's Farhelm to delete the session and seal the container if none
   remain; its confirmation states both outcomes and is never skipped.
 - R-HKQQ0: If the container's Farhelm cannot be asked or does not answer, the helm offers whole-container Delete with a
-  destruction warning (a late answer loses the immediate offer, R-19PR4); it works paused or disconnected.
+  destruction warning (a late answer loses the immediate offer, R-19PR4). It works paused or disconnected. If the
+  container reconnects while deciding, withdraw this session-driven offer and ask afresh about deleting the chosen
+  sessions (R-313KE).
 - R-KWVGX: A container's row and cached sessions are forgotten only after confirmed absence, checked on a connection
   that verifies the recorded machine and account, or by a confirmed **Forget this host** (R-S6JK2).
 - R-8HYVR: Container status checks leave the state unanswered when the machine or account cannot be verified.
@@ -608,9 +610,11 @@ this helm cannot talk to) or gets no answer, it offers the whole-container Delet
 container, every session and process in it, its checkouts, files and unpushed work are destroyed, including sessions
 Farhelm does not list. That Delete works while the container is paused or while its supervisor is disconnected, when the
 container host can be reached, without Resume. An answer that comes after the 20-second reply bound loses the immediate
-offer of the whole-container Delete (R-19PR4).
+offer of the whole-container Delete (R-19PR4). If the container reconnects while the question is open, replace the
+whole-container offer with a fresh question about deleting the chosen sessions (R-313KE).
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::reconnect_before_a_rows_answer_replaces_the_whole_container_offer,
 test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_paused_containers_row_asks_the_whole_container_delete,
 test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_whole_container_delete_says_what_the_row_showed_running
 

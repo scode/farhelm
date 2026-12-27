@@ -668,7 +668,7 @@ fn reply_unasked(fake: &mut FakeHelm, cx: &mut VisualTestContext) {
 
 /// When the helm could not ask the sandbox's Farhelm, the row offers the warned whole-sandbox Delete. A fresh Enter
 /// dismisses the new question without sending anything, since the user only agreed to the session-lane request.
-/// The warning replaces the row's outcome line, and an explicit confirmation on a retry sends the whole Delete.
+/// The row keeps the reason even after dismissal. An explicit confirmation on a retry sends the whole Delete.
 ///
 /// The second click of a double-click on that first Delete session is not such a confirmation. The new question's
 /// button can be under it, and taking it would delete every session and file in the sandbox when the user asked for one
@@ -686,11 +686,12 @@ fn a_rows_unasked_delete_offers_the_whole_sandbox_delete(cx: &mut TestAppContext
         label_of(cx, "prompt-confirm").as_deref(),
         Some("Delete session and sandbox")
     );
-    assert!(!drawn(cx, "session-outcome-a"), "the question says it");
+    assert_eq!(label_of(cx, "session-outcome-a").as_deref(), Some(UNASKED));
     assert_eq!(deletes(&mut fake), [], "nothing before the warned answer");
     test_support::keys(cx, "enter");
     test_support::settle(cx);
     assert!(!any_layer(cx), "Enter dismisses the question");
+    assert_eq!(label_of(cx, "session-outcome-a").as_deref(), Some(UNASKED));
     assert_eq!(
         deletes(&mut fake),
         [],
@@ -716,6 +717,80 @@ fn a_rows_unasked_delete_offers_the_whole_sandbox_delete(cx: &mut TestAppContext
     fake.reply(id, 200, Some(json!({})));
     test_support::settle(cx);
     assert!(confirmed_gone(cx, "a"));
+}
+
+/// If the sandbox reconnects before the unasked reply, the user sees another session
+/// question without the whole-sandbox warning. The row must explain the retry, and the
+/// answer must guard the failed run shown at the retry even if another run fails later.
+#[gpui::test]
+fn early_reconnect_keeps_the_unasked_reason_and_guards_the_retry(cx: &mut TestAppContext) {
+    let mut host = environment_host(Provider::Sandbox, connected());
+    let running = session("a").agent_kind("antigravity-acp");
+    let (mut fake, cx) = open(cx, &[(running, 0)], false, &host);
+    let id = start_delete(&mut fake, cx);
+    let run = "ab".repeat(16);
+    let failed = session("a").failed_direct(&run);
+    super::menu_tests::push(&mut fake, &["a"], &[(failed, 0)], cx);
+    host.incarnation += 1;
+    push_host(&mut fake, &host, cx);
+    fake.reply_marked(
+        id,
+        409,
+        vec![HelmMarker::EnvironmentUnasked],
+        Some(json!(UNASKED)),
+    );
+    test_support::settle(cx);
+    assert_eq!(asked_lines(cx), [SANDBOX_SESSION_LINE, SANDBOX_NAMES]);
+    assert_eq!(label_of(cx, "session-outcome-a").as_deref(), Some(UNASKED));
+    assert_eq!(deletes(&mut fake), []);
+
+    let later = session("a").failed_direct(&"cd".repeat(16));
+    super::menu_tests::push(&mut fake, &["a"], &[(later, 0)], cx);
+    test_support::show_next_frame(cx);
+    test_support::click(cx, "prompt-confirm");
+    one_delete(
+        &mut fake,
+        &format!("/api/sessions/a?delete_environment_session=true&failed_run={run}"),
+    );
+}
+
+/// A host push can reach the store before the previous frame's click. The old
+/// click must authorize neither route. Only a fresh click may send a session Delete.
+#[gpui::test]
+fn reconnect_before_a_rows_answer_replaces_the_whole_container_offer(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Container, suspended_at(0));
+    let (mut fake, cx) = open(cx, &[(session("a"), 0)], true, &host);
+    deletes(&mut fake);
+    choose_delete(cx, "session-menu-a");
+    assert_eq!(asked_lines(cx), [CONTAINER_WHOLE_LINE, CONTAINER_NAMES]);
+    super::environment_tests::reconnect_before_answer(Provider::Container, cx);
+    assert_eq!(deletes(&mut fake), []);
+    assert_eq!(asked_lines(cx), [CONTAINER_SESSION_LINE, CONTAINER_NAMES]);
+    test_support::show_next_frame(cx);
+    test_support::click(cx, "prompt-confirm");
+    one_delete(&mut fake, "/api/sessions/a?delete_environment_session=true");
+}
+
+/// The helm can offer deletion while the registry still says connected.
+/// A later connection invalidates that offer even without a disconnected frame.
+#[gpui::test]
+fn a_new_connection_replaces_the_headers_unasked_offer(cx: &mut TestAppContext) {
+    let mut host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 0)], false, &host);
+    deletes(&mut fake);
+    test_support::click(cx, "session-header-delete");
+    reply_unasked(&mut fake, cx);
+    assert_eq!(asked_lines(cx), [SANDBOX_WHOLE_LINE, SANDBOX_NAMES]);
+    host.incarnation += 1;
+    push_host(&mut fake, &host, cx);
+    assert_eq!(asked_lines(cx), [SANDBOX_SESSION_LINE, SANDBOX_NAMES]);
+    assert_eq!(deletes(&mut fake), []);
+    assert_eq!(label_of(cx, "session-outcome-a").as_deref(), Some(UNASKED));
+    // The narrower question must still handle a second loss of connectivity.
+    test_support::show_next_frame(cx);
+    reply_unasked(&mut fake, cx);
+    assert_eq!(asked_lines(cx), [SANDBOX_WHOLE_LINE, SANDBOX_NAMES]);
+    assert_eq!(deletes(&mut fake), []);
 }
 
 /// The header's whole-sandbox question can arrive while the user waits for the session-lane reply. A fresh Enter

@@ -73,7 +73,8 @@ bulk bar and marks in the session-list part.
   what stops, what freezes and what is skipped.
 - R-FMMJV: Environment rows in bulk Delete say which Delete they get and its consequences; a whole-resource Delete runs
   once per resource (details). For either Delete, the fixed warning names the affected kinds of environment, says
-  checkouts skip Trash and explains when all files go with the sandbox or container.
+  checkouts skip Trash and explains when all files go with the sandbox or container. A reconnect requires a fresh answer
+  to a question about just the selected sessions.
 - R-X4PSX: Bulk Stop never suspends. It excludes session-owned billed environments and unresolved hosts at draw, press,
   confirmation and each dispatch. Skipped rows stay marked and explain why even with confirmations off. Rows name the
   agent and tabs ended and any container left running. Each target shown with no tabs carries a separate no-tabs
@@ -421,10 +422,12 @@ distinct in mixed batches and never mention snapshots for containers alone.
 
 Rows of a sandbox or container the helm is connected to state both outcomes: the session and its checkout are deleted,
 the checkout permanently and not to the trash unless another session uses it, and if it is the last session there, the
-sandbox or container and all its files go too. Rows of one the helm could not ask when the question opened name the
-whole-resource Delete consequence, including when several marked sessions share it; that Delete runs once per resource.
+sandbox or container and all its files go too. While the helm cannot ask, name the whole-resource consequence and delete
+only once per resource. If the sandbox or container reconnects while deciding, reword for per-session deletion and
+require a fresh answer, even if the old answer arrives before redraw.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::reconnect_before_a_bulk_answer_replaces_the_shared_delete,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_delete_distinguishes_last_session_from_whole_resource_loss,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_connected_environments_marked_sessions_each_get_their_own_delete,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::an_unconnected_environments_marked_sessions_share_one_whole_delete

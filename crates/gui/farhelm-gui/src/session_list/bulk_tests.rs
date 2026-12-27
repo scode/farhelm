@@ -122,6 +122,7 @@ fn every_bulk_consequence_is_a_statement() {
     for ui in [sandbox(), ProviderUi(ProviderKind::Podman)] {
         for lane in [Lane::Session, Lane::Whole] {
             let asked = Asked {
+                unasked_on: None,
                 host: 2,
                 ui,
                 lane,
@@ -3996,9 +3997,56 @@ fn the_bars_stop_and_delete_are_unavailable_while_every_marks_environment_is_bei
     );
 }
 
-/// R-F6ZZ7 bases a row's Delete on whether the helm could ask its sandbox "when the bulk modal opened", and the answer
-/// authorizes only the consequence the question drew. A reword that took the lane from a newer hosts read would turn a
-/// session-lane row into a whole-sandbox Delete the user never saw warned, or the reverse. Specified, a and b running
+/// Both marks used to share one destructive request. On reconnect the old
+/// answer must leave both intact and a fresh one must send one request per session.
+#[gpui::test]
+fn reconnect_before_a_bulk_answer_replaces_the_shared_delete(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, suspended_at(0));
+    let (mut fake, cx) = open_environment(cx, &[(ended("a"), 0), (ended("b"), 0)], true, &host);
+    toggle(cx, &["session-row-a", "session-row-b"]);
+    test_support::click(cx, DELETE_ID);
+    test_support::settle(cx);
+    assert!(
+        texts(cx)
+            .iter()
+            .any(|text| text == "Delete 2 sessions and 1 whole sandbox?")
+    );
+    super::environment_tests::reconnect_before_answer(Provider::Sandbox, cx);
+    assert!(sent_deletes(&mut fake).is_empty());
+    assert_eq!(question_rows(cx), ["a", "b"]);
+    assert_warnings(cx, &[LAST_SANDBOX]);
+    for key in ["a", "b"] {
+        assert_eq!(
+            label_of(cx, &format!("bulk-target-consequence-{key}")).as_deref(),
+            Some(SANDBOX_SESSION_LINE)
+        );
+    }
+    show_next_frame(cx);
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    let first = sent_deletes(&mut fake);
+    assert_eq!(
+        owned(&first),
+        [delete("/api/sessions/a?delete_environment_session=true")]
+    );
+    fake.reply(first[0].id, 200, Some(json!({"environment_remaining": 1})));
+    test_support::settle(cx);
+    assert_eq!(
+        label_of(cx, KEPT_ID).as_deref(),
+        Some("The sandbox stays: 1 other session is in it")
+    );
+    let second = sent_deletes(&mut fake);
+    assert_eq!(
+        owned(&second),
+        [delete("/api/sessions/b?delete_environment_session=true")]
+    );
+    fake.reply(second[0].id, 200, Some(json!({})));
+    test_support::settle(cx);
+    assert!(!drawn(cx, BAND_ID), "the last session retired the count");
+    assert_eq!(count(cx), None);
+}
+
+/// A disconnect must never widen a session Delete into a whole-sandbox Delete. Specified, a and b running
 /// on a connected sandbox: with the question open, the sandbox pushed as suspended and a pushed as exited, a's row is
 /// reworded (it says "Exited (code 0)") but the title is still "Delete 2 sessions?", a's row still states the session
 /// lane's consequence, and once the new words are on screen the answer sends a's `?delete_environment_session=true`.
@@ -4381,6 +4429,44 @@ fn whole_question(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext)
 
 const BOTH_TITLE: &str = "Delete 4 sessions, 2 whole sandboxes, and 2 whole containers?";
 const BOTH_ANSWER: &str = "Delete sessions, 2 sandboxes, and 2 containers";
+
+/// A partial recovery must keep the other hosts' warnings and still let the
+/// user accept. A veto bound to the old targets would disable Confirm forever.
+#[gpui::test]
+fn reconnect_narrows_only_the_recovered_host(cx: &mut TestAppContext) {
+    let (mut fake, cx) = whole_question(cx);
+    assert!(texts(cx).iter().any(|text| text == BOTH_TITLE));
+    let hosts = crate::hosts::tests::hosts(&[environment_host(Provider::Sandbox, connected())]);
+    // Keep all four resources in the registry. Only host 2 reconnected.
+    fake.push(CollectionChanges {
+        collection: hosts.collection,
+        meta: test_support::meta(&["1", "2", "3", "4", "5"]),
+        upsert: hosts.entries,
+        remove: Vec::new(),
+    });
+    test_support::settle(cx);
+    assert!(sent_deletes(&mut fake).is_empty());
+    assert_eq!(
+        label_of(cx, "bulk-target-consequence-a").as_deref(),
+        Some(SANDBOX_SESSION_LINE)
+    );
+    assert_eq!(
+        label_of(cx, "bulk-target-consequence-b").as_deref(),
+        Some(sandbox().whole_delete_warning())
+    );
+    show_next_frame(cx);
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    assert_eq!(
+        sorted_paths(&sent_deletes(&mut fake)),
+        [
+            "/api/sessions/a?delete_environment_session=true",
+            "/api/sessions/b?delete_sandbox=true",
+            "/api/sessions/c?delete_sandbox=true",
+            "/api/sessions/d?delete_sandbox=true",
+        ]
+    );
+}
 
 /// Dropping the last host of one kind changes both the scope of consent and the fixed warning.
 /// Dropping another changes only the number. Neither push should take focus off Cancel.

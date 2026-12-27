@@ -123,8 +123,8 @@
 //! commit:
 //!
 //! - **Each gets the Delete its lane allows**, picked from the hosts read when the bar drew
-//!   ([`super::environment_delete::lane`]) and frozen with the question, every reword included ([`Target`]'s
-//!   `environment`). A marked session of an environment the helm can ask gets its own session-lane Delete; that
+//!   ([`super::environment_delete::lane`]). A reconnect replaces the whole-environment offer with a fresh question
+//!   about the selected sessions. A marked session of an environment the helm can ask gets its own session-lane Delete; that
 //!   environment's Farhelm takes them one at a time (they share its host's queue), and the last one seals it. The marked
 //!   sessions of an environment it cannot ask share one whole-environment Delete, the first one's, since that destroys
 //!   the rest with it: they send nothing of their own, the batch still clears their marks, and a refusal of that Delete
@@ -360,7 +360,7 @@ pub(super) struct Target {
     guard: Guard,
     /// For a Delete of a session in a disposable environment, the environment Delete it gets, with its lane as the
     /// hosts read at draw time picked it (the module docs' "Environment sessions"); `None` for an ordinary session and
-    /// for every Stop. Kept through every reword, so the answer sends the lane its row said.
+    /// for every Stop. Only a reconnect can narrow the offer during a reword.
     environment: Option<environment_delete::Asked>,
 }
 
@@ -476,8 +476,8 @@ impl Target {
     }
 
     /// `row` as a target of `action` whose environment Delete, if any, is `environment` as already frozen: what a
-    /// reword freezes afresh, so a hosts read that changed since the bar drew never changes the lane a row was asked in,
-    /// nor makes an ordinary row an environment one (the old `reconcile` kept its `sandbox` and `whole` the same way).
+    /// reword freezes afresh. Only [`reconciled`] narrows a whole-environment offer,
+    /// including for rows temporarily missing from a partial listing.
     fn frozen_as(
         action: Lifecycle,
         key: &str,
@@ -1143,7 +1143,7 @@ fn reconciled(
         .targets
         .iter()
         .filter_map(|drawn| {
-            let target = match collections.get::<SessionRow>(&drawn.key) {
+            let mut target = match collections.get::<SessionRow>(&drawn.key) {
                 Some(row) => match drawn.refrozen(row, collections, cx) {
                     Ok(target) => target,
                     Err(line) => {
@@ -1154,6 +1154,14 @@ fn reconciled(
                 None if session::listing_proves_gone(collections, &drawn.key) => return None,
                 None => drawn.clone(),
             };
+            // Host reachability is independent of the session listing. A retained
+            // row must lose its whole-host offer too, or it would take the others with it.
+            if let Some(asked) = &mut target.environment
+                && asked.reconnected(collections)
+            {
+                asked.lane = Lane::Session;
+                target.consequence = asked.bulk_lane_consequence();
+            }
             if let Some(reason) = target.stop_exclusion(collections) {
                 excluded.push((target, Left::Stop(reason)));
                 return None;
@@ -1452,6 +1460,7 @@ impl SessionList {
         let Some(open) = open else {
             return;
         };
+        let check_hosts = targets.iter().any(Target::whole);
         let current = self.current.current(cx);
         current.bulk.question = Some(BulkQuestion::Lifecycle(Asked {
             open,
@@ -1460,6 +1469,10 @@ impl SessionList {
             window: window.window_handle(),
         }));
         current.marks.touch();
+        // The registry update may have beaten the click on the old bar.
+        if check_hosts {
+            self.reconcile_bulk_question(cx);
+        }
     }
 
     /// The bulk question is open: checked with the layer manager, so a question closed some other way (Cancel, Escape)
@@ -2163,24 +2176,35 @@ fn question(action: Action, targets: Targets) -> Question<Targets> {
         answer,
         help,
     } = words(action, &targets);
-    let question = Question::new(
-        title,
-        Answer::new(answer, HoverHelp::tooltip(help), Tier::Danger),
-        targets,
-    )
-    .cancel_answer(Answer::new(
-        "Cancel",
-        HoverHelp::tooltip("Cancel: keep the marked sessions"),
-        Tier::Neutral,
-    ))
-    .keeps_focus_on_empty_click()
-    .width(px(QUESTION_WIDTH))
-    .top_band(band)
-    .scroll_stop("Sessions affected")
-    .body(move |targets: &Targets, _, cx| {
-        let targets = targets.clone();
-        cx.new(|_| Rows { targets })
-    });
+    let mut confirm = Answer::new(answer, HoverHelp::tooltip(help), Tier::Danger);
+    if targets.iter().any(Target::whole) {
+        // The store observer defers its reword. Veto the entire old answer in
+        // that gap so it neither clears marks nor starts the unaffected rows.
+        let shown = targets.clone();
+        confirm = confirm.disabled_while(move |cx| {
+            let store = session::current_store(cx)?;
+            let collections = store.read(cx).collections();
+            shown
+                .iter()
+                .filter_map(|target| target.environment.as_ref())
+                .any(|asked| asked.reconnected(collections))
+                .then_some("The connection is back. Review what will be deleted.")
+        });
+    }
+    let question = Question::new(title, confirm, targets)
+        .cancel_answer(Answer::new(
+            "Cancel",
+            HoverHelp::tooltip("Cancel: keep the marked sessions"),
+            Tier::Neutral,
+        ))
+        .keeps_focus_on_empty_click()
+        .width(px(QUESTION_WIDTH))
+        .top_band(band)
+        .scroll_stop("Sessions affected")
+        .body(move |targets: &Targets, _, cx| {
+            let targets = targets.clone();
+            cx.new(|_| Rows { targets })
+        });
     if environment_delete {
         question.starts_on_cancel()
     } else {

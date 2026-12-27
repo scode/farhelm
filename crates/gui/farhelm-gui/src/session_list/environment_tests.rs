@@ -168,6 +168,27 @@ pub(crate) fn push_host(fake: &mut FakeHelm, host: &HostView, cx: &mut VisualTes
     test_support::settle(cx);
 }
 
+/// Deliver the click inside the update that restores connectivity. Letting
+/// the event loop run in between would only exercise the already updated dialog.
+pub(super) fn reconnect_before_answer(provider: Provider, cx: &mut VisualTestContext) {
+    test_support::show_next_frame(cx);
+    let position = test_support::center(cx, "prompt-confirm");
+    let hosts = registry(&environment_host(provider, connected()));
+    let changes = farhelm_helm_client::collections::decode_changes(CollectionChanges {
+        collection: hosts.collection,
+        meta: hosts.meta,
+        upsert: hosts.entries,
+        remove: Vec::new(),
+    })
+    .unwrap();
+    cx.update(|window, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        store.update(cx, |store, cx| store.apply(&changes, cx));
+        test_support::click_before_redraw(position, window, cx);
+    });
+    test_support::settle(cx);
+}
+
 /// The real main view over `rows` (each with its tab count; the first one open), Skip session confirmations as `skip`
 /// says, and the registry with `host`.
 pub(crate) fn open<'a>(

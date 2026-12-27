@@ -852,7 +852,7 @@ impl SessionPane {
                 // ended", where a tabless row can proceed directly after ordinary completion.
                 if let Some(ask) = delete::begin(target, delete_asks, cx) {
                     let again = self.ask_delete_again(window, cx);
-                    self.ask(asking, ask, delete::confirming(Some(again)), window, cx);
+                    self.ask(asking, ask, delete::confirming(again), window, cx);
                 }
             }
         }
@@ -932,10 +932,13 @@ impl SessionPane {
                             key: &key,
                             mark: &mark,
                         };
+                        // A reconnect can narrow the question before the user answers,
+                        // and that session Delete can itself get an "unasked" reply.
+                        let again = pane.ask_delete_again(window, cx);
                         pane.ask(
                             asking,
                             || delete::question(&target.row, frozen.clone()),
-                            delete::confirm,
+                            delete::confirming(again),
                             window,
                             cx,
                         )

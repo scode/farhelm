@@ -14,7 +14,8 @@
 //! moved focus off the answer the user was on and could take focus out of an approval card beside it. A reword swaps
 //! the words and the frozen value together, so what is drawn and what the answers act on still match, and it keeps
 //! everything else: the same layer, the same answers with their focus handles, focus where it is, the body's scroll
-//! position.
+//! position. A single Delete can also reword in place, anchored or centered, when
+//! its sandbox reconnects ([`Question::refresh_on_change`]).
 //!
 //! Every answer but Cancel waits until a frame showing what the question now asks is on screen (R-45WFZ), in every
 //! presentation and with no way to opt out: a press that arrives earlier was aimed at whatever was on screen before.
@@ -141,7 +142,7 @@
 //! the browser and is not an answer. Approved by the GPUI migration's orchestrator on 2026-11-16.
 //!
 //! Some options belong to some presentations only: the body, top band, tile, note, width and scroll stop to the centered
-//! question, the loud look to the inline one, and the empty-click rule and the Escape-home and named-control returns
+//! question, the loud look to the inline one, and refresh, the empty-click rule, Escape-home and named returns
 //! to the two layers. A debug build asserts, as the question opens, that none is set on a question asked a way that
 //! ignores it; a release build ignores it. Otherwise a question moved from centered to anchored, or a helper that
 //! builds one question for both, would lose its body or its tile with no test failing. The answer that can fail is
@@ -305,8 +306,13 @@ pub struct Question<T> {
     width: Option<Pixels>,
     /// The accessible name of the text's keyboard scroll stop, when it has one ([`Question::scroll_stop`]).
     scroll_stop: Option<SharedString>,
+    refresh: Option<Refresh<T>>,
     frozen: T,
 }
+
+/// A store change can invalidate the offer even when its subject still exists. The owner
+/// supplies a replacement under the same restrictions as [`Open::reword`].
+type Refresh<T> = Box<dyn Fn(&T, &App) -> Option<Question<T>>>;
 
 /// What [`Question::body`] is handed: called once when the question opens, and once more for each reword
 /// ([`Open::reword`]), with the frozen value.
@@ -351,8 +357,20 @@ impl<T: Clone + 'static> Question<T> {
             note: None,
             width: None,
             scroll_stop: None,
+            refresh: None,
             frozen,
         }
+    }
+
+    /// Recheck an anchored or centered offer on store changes and before accepting it. The question keeps its
+    /// layer and waits for the replacement to be shown. Only an open layer can trigger this refresh. A debug
+    /// build rejects the option on inline questions and a release build ignores it.
+    pub(crate) fn refresh_on_change(
+        mut self,
+        refresh: impl Fn(&T, &App) -> Option<Self> + 'static,
+    ) -> Self {
+        self.refresh = Some(Box::new(refresh));
+        self
     }
 
     /// A one-line summary under the title, usually naming the target. A target a host named (a session's title, a
@@ -657,13 +675,17 @@ impl<T: Clone + 'static> Question<T> {
 
     /// The options set on this question that a question shown as `shown` ignores, by builder name, in the order the
     /// builders are declared. Only a centered question takes a body, top band, tile, note, width or scroll stop.
-    /// Only the inline one takes the loud look. It ignores the layers' empty-click and focus return options.
+    /// Only the inline one takes the loud look. It ignores the layers' refresh, empty-click and focus return options.
     /// This is the one list of what each presentation ignores, which [`build`] asserts empty in a debug build (see the
     /// module docs). An answer that can fail is not here: a question that may not carry one refuses to open, in every
     /// build ([`Question::may_fail_when`]).
     fn ignored_by(&self, shown: Shown) -> Vec<&'static str> {
         let (centered, inline) = (shown == Shown::Centered, shown == Shown::Inline);
         [
+            (
+                "Question::refresh_on_change",
+                inline && self.refresh.is_some(),
+            ),
             (
                 "Question::keeps_focus_on_empty_click",
                 inline && self.keeps_focus_on_empty_click,
@@ -878,6 +900,11 @@ impl<T: Clone + 'static> Prompt<T> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A confirmation can beat the observer. A reword here leaves this press
+        // behind the presentation guard even if the new button has the same label.
+        if which == Which::Confirm {
+            self.refresh_offer(window, cx);
+        }
         let unseen = self.wording != self.drawn_wording
             || clicked.is_some()
                 && self
@@ -1056,6 +1083,20 @@ impl<T: Clone + 'static> Prompt<T> {
         }
     }
 
+    /// A dismissed prompt can outlive its layer until the end of dispatch.
+    fn refresh_offer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(refresh) = &self.question.refresh
+            && !self.answered
+            && !self.in_flight
+            && self
+                .layer
+                .is_some_and(|layer| layers::is_open(layer, window, cx))
+            && let Some(next) = refresh(&self.question.frozen, cx)
+        {
+            self.reword(next, window, cx);
+        }
+    }
+
     /// Show `question`'s words and act on its frozen value from now on ([`Open::reword`] has the contract): `false`,
     /// changing nothing, while an attempt is in flight. A closed question never gets here ([`Open::reword`]).
     fn reword(
@@ -1092,6 +1133,9 @@ impl<T: Clone + 'static> Prompt<T> {
         open.lines = question.lines;
         open.confirm.label = question.confirm.label;
         open.confirm.help = question.confirm.help;
+        // Live vetoes belong to the targets the button currently authorizes.
+        open.confirm.disabled_reason = question.confirm.disabled_reason;
+        open.refresh = question.refresh;
         open.frozen = question.frozen;
         self.wording += 1;
         cx.notify();
@@ -1763,7 +1807,7 @@ impl<T: Clone + 'static> Open<T> {
 
     /// Replace the open question's words and the value its answers act on with `question`'s, in place: its title, its
     /// summary, top band and lines, its body (built afresh from the new frozen value, as at asking), and the
-    /// Confirm answer's label and help. From the next frame on the question shows them, and every answer acts on
+    /// Confirm answer's label, help and live veto. From the next frame on the question shows them, and every answer acts on
     /// `question`'s frozen value: the confirming action passed when it was asked runs with it, and so do the extra
     /// answers' actions. Returns whether it did.
     ///
@@ -2062,7 +2106,20 @@ fn ask_inner<T: Clone + 'static>(
     // A question can start on Delete. Coming back from an approval card has a different default (R-EN4P4).
     let cancel = prompt.read(cx).cancel_focus.clone();
     layers::set_safe_return(layer, &cancel, window, cx);
-    prompt.update(cx, |prompt, _| prompt.layer = Some(layer));
+    prompt.update(cx, |prompt, cx| {
+        prompt.layer = Some(layer);
+        // A stale menu click or a delayed refusal can open the question after
+        // the push. Check once here as well as on subsequent notifications.
+        prompt.refresh_offer(window, cx);
+        if prompt.question.refresh.is_some()
+            && let Some(store) = crate::session::current_store(cx)
+        {
+            cx.observe_in(&store, window, |prompt, _, window, cx| {
+                prompt.refresh_offer(window, cx)
+            })
+            .detach();
+        }
+    });
     Some((layer, prompt))
 }
 
