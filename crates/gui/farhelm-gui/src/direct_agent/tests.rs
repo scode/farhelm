@@ -15673,6 +15673,49 @@ fn a_drawers_head_says_what_a_click_does(cx: &mut TestAppContext) {
     );
 }
 
+/// A finished command can still have an unknown outcome. Its help must explain the missing result without
+/// implying success or losing the drawer's click instruction. A reported failure needs no such explanation.
+#[gpui::test]
+fn a_finished_commands_help_explains_the_unknown_exit(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![
+            running_command("done", "make", 2),
+            read_finished("done"),
+            running_command("failed", "make check", 3),
+            call_failed("failed"),
+        ],
+        None,
+        Vec::new(),
+    ));
+    h.open_work();
+    for (index, selector, status, help) in [
+        (
+            1,
+            "direct-agent-drawer-1",
+            "exit unknown",
+            super::view::EXIT_UNKNOWN_HELP,
+        ),
+        (
+            2,
+            "direct-agent-drawer-2",
+            "failed",
+            super::view::DRAWER_HELP,
+        ),
+    ] {
+        assert_eq!(h.rows()[index].stat.as_ref().unwrap().status, status);
+        let at = test_support::center(h.cx, selector);
+        h.rest_on(at);
+        advance(h.cx, crate::layers::HOVER_DELAY);
+        assert_eq!(
+            h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+                .map(|shown| shown.text.to_string())
+                .as_deref(),
+            Some(help)
+        );
+    }
+}
+
 // ---- Words that follow what applies --------------------------------------------------------------------------------
 
 /// Why: the ask bar's key line is how the user learns which keys answer; naming a key whose kind of option the request
