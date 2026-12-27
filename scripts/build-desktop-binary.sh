@@ -1,19 +1,13 @@
 #!/usr/bin/env bash
 # Build the release `farhelm-desktop` binary, check it, and stage it with the
-# app icon for cargo-dist.
+# app icon for the release packager.
 #
 # Usage: build-desktop-binary.sh [--self-test]
 #
 # ## Why this is still a script
 #
-# `farhelm-desktop` is an ordinary cargo binary, but the release still
-# describes it to cargo-dist as a GENERIC package
-# (`packaging/farhelm-desktop/dist.toml`, which says why and what may replace
-# it), so that its archive also carries `Farhelm.icns`, from which
-# `install.sh` assembles `Farhelm.app`. A generic package builds through its
-# own `build-command`, which is this script: dist runs it with the package
-# directory as the working directory, then collects both files from the
-# package's `out-dir`, `target/dist-desktop`.
+# The installer builds Farhelm.app from the archives. Stage the icon beside
+# the checked executable so both travel under the same release checksum.
 #
 # It refuses to run unless FARHELM_RELEASE_BUILD is set and not empty: that
 # variable is what makes `crates/farhelm-helm/build.rs` mark the build as
@@ -111,9 +105,8 @@ check_binary() {
     || refuse "$binary --licenses does not print the dependency notices ('$header')"
 }
 
-# stage <binary> <icon> <directory>: the two files dist collects. The icon is
-# staged here and declared under `binaries` because that is the one collection
-# path dist 0.32 honors for a generic package.
+# Stage both files together so the installer can build the app bundle from
+# one verified desktop archive.
 stage() {
   mkdir -p "$3" || exit 1
   install -m 0755 "$1" "$3/farhelm-desktop" || exit 1

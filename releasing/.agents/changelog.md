@@ -8,12 +8,8 @@ text.
 > NOTE: In an unattended run (plan executor, landing monitor, delegate), an instruction here to ask, confirm with, or
 > propose to the maintainer follows `AGENTS.md`, "Unattended runs".
 
-`CHANGELOG.md` at the repository root holds one section per stable release, newest first. cargo-dist finds the file on
-its own (`CHANGELOG*` at the workspace root; the `auto-includes = false` setting only governs archive contents), takes
-the section whose heading names the tagged version, and puts it in the GitHub release body above the download tables. It
-also uses the heading text as the release's name. `releasing/check-changelog.py` holds the mechanical rules in
-`releasing/.agents/changelog.md`, "Format", and the release gate runs it, so a file dist would misread fails the tag
-build instead of publishing a release with the wrong notes.
+The candidate takes the tagged section from `CHANGELOG.md`, uses its heading as the release title, and puts the text
+above the download tables. Preflight checks the format and the newest stable section.
 
 The docs website's Release notes page is built from the same file, every release section in it, by
 `website/scripts/release-notes.mjs` on each website build. Nothing extra is needed for a release to appear there, but a
@@ -44,11 +40,10 @@ The layout this section lists is the current format for new sections. It is a cu
 instruction for older sections; the checker accepts the historical formats that are already present.
 
 - The file opens with `# Changelog` and a short paragraph of prose. Nothing else sits above the first release.
-- Each release is `## vX.Y.Z - YYYY-MM-DD`: the version first, with its `v`, then the date the section was written.
-  dist's parser accepts nothing before the version except a `v`, `Version`, or `Release` prefix, so an emoji or any
-  other word there hides the section from it, and everything after the version becomes part of the GitHub release name.
-  There is no `Unreleased` section; pending changes live in fragments (`AGENTS.md`, "Changelog fragments"), which is
-  what keeps a prerelease tag from picking up half-written notes.
+- Each release is `## vX.Y.Z - YYYY-MM-DD`: the version first, with its `v`, then the date the section was written. The
+  entire heading after the Markdown prefix becomes the GitHub release name. There is no `Unreleased` section; pending
+  changes live in fragments (`AGENTS.md`, "Changelog fragments"), which is what keeps a prerelease tag from picking up
+  half-written notes.
 - While the maintainer is still reviewing a section's wording, its first line, directly under the heading, is exactly
   `**DRAFT release notes - not yet finalized**`. The stable tag is pushed with that draft (see
   `releasing/.agents/stable.md`, "Cutting a stable release"), and the notice travels with it into the GitHub release, so
@@ -91,11 +86,11 @@ instruction for older sections; the checker accepts the historical formats that 
 
   Its categories are `#### 💥 Breaking`, `#### 🚀 Added`, `#### 🔄 Changed`, `#### 🔧 Fixed` and `#### 🗑️ Removed`, in
   that order, each omitted when it has nothing. The `<details>` block is written into `CHANGELOG.md` itself, rather than
-  added by the website, because dist copies the section into the GitHub release verbatim: this way the list starts
-  folded there as well as on the website's Release notes page. The frame lines are fixed, the blank line after the
-  summary and before `</details>` is what makes GitHub and the website read the Markdown in between as Markdown, and the
-  website generator passes exactly those frame lines through as markup; the checker holds the canonical copies. Sections
-  up to and including v0.41.0 have no full list, and none is added to them. v0.42.0 and v0.43.0 title theirs
+  added by the website, because the workflow copies the section into the GitHub release verbatim: this way the list
+  starts folded there as well as on the website's Release notes page. The frame lines are fixed, the blank line after
+  the summary and before `</details>` is what makes GitHub and the website read the Markdown in between as Markdown, and
+  the website generator passes exactly those frame lines through as markup; the checker holds the canonical copies.
+  Sections up to and including v0.41.0 have no full list, and none is added to them. v0.42.0 and v0.43.0 title theirs
   `<summary>All other changes</summary>` and leave the highlighted changes out of it; they stay that way.
 - Sections from v0.26.0 through v0.41.0 end with a `### 🩹 Misc fixes` category instead (🩹 because a bandage reads as a
   small repair), which opens with exactly this paragraph before its bullets:
@@ -373,9 +368,5 @@ would catch, not a license to second-guess the maintainer's choice of words.
 - `plan-note FILE...` checks that each plan file carries exactly one non-empty `## Release note` section. The planning
   flow runs it on every plan file a planning PR adds or revises (`plans/.agents/planning.md`, "Planning: "plan to
   implement <TODO items>"").
-- `announce --tag vX.Y.Z` compares what dist computes for the tag (`announcement_title` and `announcement_changelog` in
-  its manifest, obtained by running `dist plan` locally or read from `--manifest`/`--manifest-env` in the gate) with the
-  checker's own reading of the file. A stable tag must land on the newest section exactly; a prerelease must land on
-  nothing, or on its own version's stable section when that already exists, which is dist's fallback and is tolerated.
-  This is the check that catches a misparse before a release exists, and it only works once the workspace version
-  matches the tag, so it runs after the version bump.
+- After the version bump, `python3 releasing/candidate.py preflight vX.Y.Z` checks the announcement and shows the
+  rendered release. Prereleases can reuse their own version’s stable section if present.

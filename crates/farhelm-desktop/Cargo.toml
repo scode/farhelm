@@ -96,13 +96,6 @@ farhelm-teststate.workspace = true
 # Per-test tracing capture. The attribute owns an isolated dispatcher and, for async tests, a Tokio runtime.
 farhelm-testtrace.workspace = true
 
-# Not built by cargo-dist's cargo build. The release describes the shipped `farhelm-desktop` as a generic package
-# (`packaging/farhelm-desktop/dist.toml`), whose build command builds this crate with cargo and stages the binary with
-# the app icon. `dist = false` keeps cargo-dist from also publishing an archive for this binary target under the same
-# name.
-[package.metadata.dist]
-dist = false
-
 # The desktop app's process runs the GPUI app and its platform callbacks, where a panic aborts the app on macOS, so it
 # never unwraps or expects outside tests (`clippy.toml` beside this manifest lets tests). R-PYF94;
 # `scripts/check-crate-layering.py` checks this table is here.

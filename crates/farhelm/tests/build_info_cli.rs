@@ -17,10 +17,8 @@ use std::process::{Command, Stdio};
 ///
 /// Spec: run as a child, the command exits 0 and prints exactly
 /// `version=<this crate's version>\nrelease-build=no\n`. The premise, an
-/// unmarked test build, is asserted first: the release gate builds its tests
-/// before the mark is exported (the last step of
-/// `.github/dist-build-setup.yml`), and a build made with the mark set is not
-/// what this test is about.
+/// unmarked test build, is asserted first. The test jobs run separately from
+/// the builders that set the mark in `releasing/payloads.py`.
 #[farhelm_testtrace::test]
 fn build_info_reports_an_unmarked_test_build() {
     // An `if`, not `assert!`: the value is a compile-time constant, which

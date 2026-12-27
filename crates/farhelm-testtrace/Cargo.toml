@@ -6,9 +6,6 @@ license.workspace = true
 repository.workspace = true
 description = "Bounded per-test tracing capture for Farhelm test contracts"
 
-[package.metadata.dist]
-dist = false
-
 [dependencies]
 farhelm-testtrace-macros = { path = "../farhelm-testtrace-macros" }
 futures-util = { workspace = true, features = ["std"] }

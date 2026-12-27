@@ -66,6 +66,9 @@ def preflight(tag):
         check_tag(f"v{v}", v)
     subprocess.run([sys.executable, "releasing/check-changelog.py", "format"], check=True)
     metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--format-version=1"]))
+    for pkg in metadata["packages"]:
+        if pkg["id"] in metadata["workspace_members"]:
+            require(pkg["version"] == v, f"workspace version mismatch: {pkg['name']}")
     binaries = {(pkg["name"], target["name"]) for pkg in metadata["packages"]
                 if pkg["id"] in metadata["workspace_members"] and pkg["version"] == v
                 for target in pkg["targets"] if "bin" in target["kind"]}

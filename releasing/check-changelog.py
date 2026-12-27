@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""The changelog's mechanical checks (file format, fragment coverage, what dist will publish) and plans' release notes.
+"""The changelog's mechanical checks (file format, fragment coverage) and plans' release notes.
 
 `releasing/.agents/changelog.md` describes the changelog process; this script is the part of it that a machine can
-hold. It exists because the curated `CHANGELOG.md` is read by cargo-dist at tag time and copied into the GitHub release,
-and a file that looks right to a human can still be one dist parses into nothing or into the wrong section. Nothing here
-writes to the repository; every mode reports and exits non-zero on a problem.
+hold. The release candidate uses the same parser to extract the tagged release notes.
 
 ## The modes
 
@@ -14,9 +12,7 @@ order; and entries with the required PR references. Current sections use one-par
 end with the folded full list of every change (a `<details>` block with its own `####` categories) below the
 highlighted ones, which must cite every PR the highlights cite. Older curated sections retain their historical layouts,
 such as a fold of only the changes not highlighted, Misc fixes, or Highlights subsections. The newest
-section, and only that one, may open with the fixed draft notice while its wording is still in review. The checker is
-deliberately narrower than what dist accepts, so a violation here is a curation slip, not a dist failure. It runs in the
-release gate on every tag.
+section, and only that one, may open with the fixed draft notice while its wording is still in review.
 
 `fragments` answers "did every user-facing change since the last stable release leave a changelog fragment". It walks
 the commits since the merge base with the last stable tag, picks out the Conventional Commit types the process says
@@ -30,24 +26,16 @@ answers that are not one, or nothing (a plan written before plans carried the se
 the working tree because approving a landed plan deletes its file, usually long before the release. Like `fragments`,
 it is curation input, not a gate.
 
-`announce` compares what cargo-dist computed for a tag (its manifest's `announcement_title` and
-`announcement_changelog`) with what this file's own reading of `CHANGELOG.md` says the tag should get. A stable tag must
-land on the newest section, byte for byte; a prerelease tag must land on nothing, or on the stable section for its
-version when that already exists (dist's documented fallback, which the process tolerates). The manifest comes from a
-file, from an environment variable (how the release gate passes the plan job's output), or from running `dist plan`.
-This is the check that catches a heading dist cannot parse before the release exists.
-
 ## What this does NOT do
 
 It does not generate `CHANGELOG.md` from fragments. Curation is a conversation, not a transform, and the fragments are
-raw material for it. It does not know about RC or dev releases beyond letting them through `announce` untouched.
+raw material for it.
 
 Usage:
   check-changelog.py format [--repo PATH]
   check-changelog.py fragments [--repo PATH] [--since TAG]
   check-changelog.py plans [--repo PATH] [--since TAG]
   check-changelog.py plan-note FILE...
-  check-changelog.py announce --tag TAG [--repo PATH] [--manifest PATH | --manifest-env NAME]
   check-changelog.py --self-test
 """
 
@@ -55,7 +43,6 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
-import json
 import os
 import re
 import subprocess
@@ -92,7 +79,7 @@ CATEGORIES: tuple[tuple[str, str], ...] = (
 
 # The full list sits at the very end of a section, inside an HTML `<details>` block whose first two lines are exactly
 # these. A `<details>` block in `CHANGELOG.md` itself, rather than a fold the website adds, is what makes the list start
-# folded in the GitHub release body too, since dist copies the section verbatim and GitHub renders the element. The
+# folded in the GitHub release body too, since the workflow copies the section verbatim and GitHub renders the element. The
 # blank line after the summary and before `FOLD_CLOSE` is what lets GitHub and MDX read the Markdown inside as Markdown.
 # The categories inside are `####` headings, so that the parser's `###` categories end where the fold begins.
 FOLD_OPEN = "<details>"
@@ -161,7 +148,7 @@ MISC_FIXES_PREAMBLE = (
 )
 
 # A stable section opens with exactly this line while the maintainer is still reviewing its wording. The tag is pushed
-# with the draft so the release builds during that review, and dist copies the line into the GitHub release along with
+# with the draft so the release builds during that review, and the workflow copies the line into the GitHub release along with
 # everything else, so anyone reading the release page or a watcher's notification before finalization knows the text
 # will change. Finalization (`releasing/finalize-release-notes.py`) replaces the whole section, notice included. Only
 # the newest section may carry it: a release cut on top of an unfinished one would bury the draft where nobody looks.
@@ -221,7 +208,6 @@ REQUIRED_TYPES = frozenset({"feat", "fix", "perf", "style", "revert"})
 
 RELEASE_HEADING_RE = re.compile(r"^## v(\d+\.\d+\.\d+) - (\d{4}-\d{2}-\d{2})$")
 STABLE_TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
-ANY_TAG_RE = re.compile(r"^v(\d+\.\d+\.\d+)(-[0-9A-Za-z.]+)?$")
 PR_REFERENCE_RE = re.compile(r"\(#\d+(, #\d+)*\)$")
 SUBJECT_RE = re.compile(r"^(?P<type>[a-z]+)(\([^)]*\))?(?P<bang>!)?: ")
 SUBJECT_PR_RE = re.compile(r"\(#(\d+)\)\s*$")
@@ -234,15 +220,13 @@ class Problem(Exception):
 # ---------------------------------------------------------------------------
 # CHANGELOG.md parsing
 #
-# A small, strict reader of the one layout the process allows. It is NOT a
-# reimplementation of parse-changelog (dist's parser); `announce` compares
-# this reader's answer with dist's precisely because the two are independent.
+# Shared between candidate preparation and finalization so both see the same section boundaries.
 # ---------------------------------------------------------------------------
 
 
 @dataclass
 class Release:
-    """One `## vX.Y.Z - date` section: its heading text as dist will title the release, and its body lines."""
+    """One `## vX.Y.Z - date` section: its heading text as the workflow titles the release, and its body lines."""
 
     version: str
     date: str
@@ -259,7 +243,7 @@ def parse_changelog(text: str) -> tuple[list[str], list[Release]]:
 
     Every `## ` line is taken to be a release heading; validation of its shape happens in `check_changelog_format`, so
     this function collects rather than judges. Fenced code blocks are honoured so a `##` inside an example cannot start
-    a section (dist's parser skips fences too).
+    a section.
     """
     preamble: list[str] = []
     releases: list[Release] = []
@@ -284,9 +268,7 @@ def _version_tuple(version: str) -> tuple[int, int, int]:
 def check_changelog_format(text: str) -> list[str]:
     """Return every format violation in `CHANGELOG.md`, as one line each; an empty list is a pass.
 
-    The rules encode the layout `releasing/.agents/changelog.md`, "Format", stipulates. They are stricter than dist
-    needs so the file stays uniform across releases: dist only cares that a release heading starts with the version,
-    but a reader scanning twenty releases cares that every one of them is shaped the same way.
+    Keep the release heading and section layout uniform across the entire changelog.
     """
     problems: list[str] = []
     preamble, releases = parse_changelog(text)
@@ -1074,76 +1056,6 @@ def report_plan_notes(tag: str, plans: list[PlanNote], problems: list[str]) -> i
 
 
 # ---------------------------------------------------------------------------
-# The dist announcement
-# ---------------------------------------------------------------------------
-
-
-def check_announce(tag: str, manifest: dict, changelog_text: str) -> list[str]:
-    """Compare dist's computed announcement for `tag` with what this file's reading of `CHANGELOG.md` expects.
-
-    Stable tag: the newest section must be exactly what dist found, title and body. Prerelease tag: dist must have found
-    nothing, or the stable section for the same version, which is dist's own fallback and means the prerelease will
-    carry those notes with its title rewritten. Anything else is a misread and fails.
-    """
-    match = ANY_TAG_RE.match(tag)
-    if not match:
-        return [f"tag `{tag}` is not `vX.Y.Z` or `vX.Y.Z-<prerelease>`"]
-    version, prerelease = match.group(1), match.group(2)
-    _preamble, releases = parse_changelog(changelog_text)
-    by_version = {release.version: release for release in releases if release.version}
-    title = manifest.get("announcement_title")
-    body = manifest.get("announcement_changelog")
-    problems: list[str] = []
-
-    if manifest.get("announcement_is_prerelease") != bool(prerelease):
-        problems.append(f"dist calls {tag} prerelease={manifest.get('announcement_is_prerelease')}, which disagrees with the tag")
-
-    if not prerelease:
-        expected = by_version.get(version)
-        if expected is None:
-            problems.append(f"{CHANGELOG_NAME} has no section `## v{version} - <date>`; a stable release needs one")
-        elif releases[0] is not expected:
-            problems.append(f"`## v{version}` is not the newest section in {CHANGELOG_NAME}; the release being cut must be first")
-        if body is None:
-            problems.append(f"dist found no changelog section for {tag}; the GitHub release would carry no notes")
-        elif expected is not None:
-            if title != expected.heading_text:
-                problems.append(f"dist titles the release `{title}`, expected `{expected.heading_text}`")
-            if (body or "").strip() != expected.body_text():
-                problems.append("dist's copy of the section differs from the file's; check for a heading dist parsed differently")
-        return problems
-
-    if body is None:
-        print(f"ok: {tag} is a prerelease and dist found no section for it; the release carries no notes")
-        return problems
-    fallback = by_version.get(version)
-    if fallback is None:
-        problems.append(f"dist found notes for prerelease {tag} but {CHANGELOG_NAME} has no v{version} section; dist picked something unexpected")
-    elif (body or "").strip() != fallback.body_text():
-        problems.append(f"dist's notes for {tag} are not the v{version} section")
-    else:
-        print(f"note: {tag} will carry the v{version} section under the title `{title}` (dist's stable-section fallback)")
-    return problems
-
-
-def load_manifest(args: argparse.Namespace, repo: Path) -> dict:
-    if args.manifest:
-        return json.loads(Path(args.manifest).read_text(encoding="utf-8"))
-    if args.manifest_env:
-        raw = os.environ.get(args.manifest_env)
-        if not raw:
-            raise Problem(f"environment variable {args.manifest_env} is empty or unset")
-        return json.loads(raw)
-    result = subprocess.run(
-        ["dist", "plan", "--tag", args.tag, "--output-format=json"],
-        cwd=repo, capture_output=True, text=True,
-    )
-    if result.returncode != 0:
-        raise Problem(f"`dist plan --tag {args.tag}` failed:\n{result.stderr.strip()}")
-    return json.loads(result.stdout)
-
-
-# ---------------------------------------------------------------------------
 # Self-test
 # ---------------------------------------------------------------------------
 
@@ -1276,7 +1188,7 @@ def _commit(repo: Path, subject: str, files: dict[str, str | None]) -> None:
 
 
 def self_test() -> int:
-    """Exercise every mode on fixtures: the format rules, synthetic histories, and synthetic dist manifests.
+    """Exercise every mode on fixtures: the format rules and synthetic histories.
 
     Why a self-test rather than a test file: the release gate calls this script on a fresh runner, and the other
     release scripts (`scripts/check-release-archive.py` and friends) already follow the `--self-test` convention, so
@@ -1785,24 +1697,6 @@ def self_test() -> int:
            and check_plan_note(plan_file("One.", "Two.")) != [],
            "plan-note rejects a missing, empty or repeated Release note section")
 
-    stable_manifest = {
-        "announcement_is_prerelease": False,
-        "announcement_title": "v0.2.0 - 2026-02-01",
-        "announcement_changelog": GOOD_CHANGELOG.split("## v0.2.0 - 2026-02-01\n", 1)[1].split("## v0.1.0")[0],
-    }
-    expect(check_announce("v0.2.0", stable_manifest, GOOD_CHANGELOG) == [], "a stable tag matching the newest section passes")
-    expect(check_announce("v0.2.0", {**stable_manifest, "announcement_changelog": None}, GOOD_CHANGELOG) != [], "a stable tag dist found nothing for fails")
-    expect(check_announce("v0.2.0", {**stable_manifest, "announcement_title": "v0.2.0"}, GOOD_CHANGELOG) != [], "a title dist read differently fails")
-    expect(check_announce("v0.2.0", {**stable_manifest, "announcement_changelog": "### other"}, GOOD_CHANGELOG) != [], "a body dist read differently fails")
-    expect(check_announce("v0.1.0", {**stable_manifest, "announcement_title": "v0.1.0 - 2026-01-01", "announcement_changelog": "### \U0001f680 Added\n\n- Everything. (#1)"}, GOOD_CHANGELOG) != [], "a stable tag for a section that is not the newest fails")
-    expect(check_announce("v0.3.0", {"announcement_is_prerelease": False, "announcement_title": "v0.3.0", "announcement_changelog": None}, GOOD_CHANGELOG) != [], "a stable tag with no section fails")
-    empty = {"announcement_is_prerelease": True, "announcement_title": "v0.3.0-rc.1", "announcement_changelog": None}
-    expect(check_announce("v0.3.0-rc.1", empty, GOOD_CHANGELOG) == [], "a prerelease with no notes passes")
-    fallback = {**stable_manifest, "announcement_is_prerelease": True, "announcement_title": "v0.2.0-rc.2 - 2026-02-01"}
-    expect(check_announce("v0.2.0-rc.2", fallback, GOOD_CHANGELOG) == [], "a prerelease carrying its stable section passes with a note")
-    expect(check_announce("v0.3.0-rc.1", {**fallback, "announcement_is_prerelease": True}, GOOD_CHANGELOG) != [], "a prerelease carrying some other section fails")
-    expect(check_announce("v0.2.0", {**stable_manifest, "announcement_is_prerelease": True}, GOOD_CHANGELOG) != [], "a prerelease flag disagreeing with the tag fails")
-
     if failures:
         for line in failures:
             print(f"self-test FAILED: {line}", file=sys.stderr)
@@ -1828,16 +1722,12 @@ def main() -> int:
     plans.add_argument("--since", help="stable tag to look from (default: the highest vX.Y.Z tag)")
     plan_note = sub.add_parser("plan-note", help="check that plan files carry exactly one non-empty Release note")
     plan_note.add_argument("files", nargs="+", help="plan files to check")
-    announce =sub.add_parser("announce", help="compare dist's announcement for a tag with CHANGELOG.md")
-    announce.add_argument("--tag", required=True)
-    announce.add_argument("--manifest", help="a dist manifest JSON file")
-    announce.add_argument("--manifest-env", help="environment variable holding the manifest JSON")
     args = parser.parse_args()
 
     if args.self_test:
         return self_test()
     if not args.mode:
-        parser.error("choose a mode: format, fragments, plans, plan-note, announce, or --self-test")
+        parser.error("choose a mode: format, fragments, plans, plan-note, or --self-test")
     repo = Path(args.repo).resolve()
     try:
         if args.mode == "format":
@@ -1867,14 +1757,6 @@ def main() -> int:
         if args.mode == "plans":
             tag, plans, plan_problems = plan_notes(repo, args.since)
             return report_plan_notes(tag, plans, plan_problems)
-        manifest = load_manifest(args, repo)
-        problems = check_announce(args.tag, manifest, (repo / CHANGELOG_NAME).read_text(encoding="utf-8"))
-        for problem in problems:
-            print(f"announce: {problem}", file=sys.stderr)
-        if problems:
-            return 1
-        print(f"ok: dist's announcement for {args.tag} matches {CHANGELOG_NAME}")
-        return 0
     except Problem as why:
         print(f"error: {why}", file=sys.stderr)
         return 1

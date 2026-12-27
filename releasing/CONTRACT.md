@@ -1,5 +1,5 @@
 +++
-summary = "The release pipeline and procedure: targets, workflow generation, artifact validation before signing, version sentinel, changelog."
+summary = "The release pipeline and procedure: targets, parallel validation, artifact validation before signing, version sentinel, changelog."
 depends = ["crates/farhelm","crates/farhelm-desktop","crates/farhelm-desktop/src/updater","crates/farhelm-helm","packaging"]
 wire_depends = ["crates/farhelm-helm/src/store","crates/farhelm-supervisor/src/store","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/hosts","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/notices","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/terminal-host","packaging/installer","website"]
 implements = ["app-updates","install-local","durability-and-upgrades"]
@@ -16,14 +16,9 @@ reason = "nonpublishing branch entry for the candidate workflow"
 
 
 [[owns]]
-path = ".github/dist-build-setup.yml"
-tag = "permanent"
-reason = "cargo-dist build setup steps for the release workflow"
-
-[[owns]]
 path = ".github/workflows/release.yml"
 tag = "permanent"
-reason = "generated release workflow; GitHub requires the location"
+reason = "tag release entry; GitHub requires the location"
 
 [[owns]]
 path = ".github/workflows/sign-sums.yml"
@@ -36,14 +31,9 @@ tag = "permanent"
 reason = "release changelog; curated by the release flow"
 
 [[owns]]
-path = "dist-workspace.toml"
-tag = "permanent"
-reason = "cargo-dist config; cargo-dist reads it at the root"
-
-[[owns]]
 path = "scripts/check-release-archive.py"
 tag = "move"
-reason = "validates a published archive before signing; only sign-sums.yml calls it"
+reason = "validates a published archive before signing; shared by assembly and public verification"
 
 [[owns]]
 path = "scripts/check-static-elf.sh"
@@ -73,9 +63,8 @@ drives a release is `releasing/AGENTS.md`.
   the desktop app is run from a build.
 - R-N1QHZ: The Linux hosts provisioning can reach are bounded by the release's Linux target list (the musl targets of
   R-VR36A).
-- R-46SJX: Beside the four release archives, release validation requires dist-manifest.json and the four per-archive
-  checksums, allows `sha256.sum`, and fails on any other asset on the GitHub release, `SHA256SUMS` and its signature
-  included.
+- R-46SJX: GitHub carries exactly the four release archives. The installer and signed checksums belong on the site.
+- R-WEVMD: Only a new tag with a successful candidate verdict may upload release assets. Rehearsals never publish.
 - R-Q0D7T: Before `SHA256SUMS` is signed, release validation runs the published Linux x86_64 `farhelm` and requires its
   `--version` to be exactly `farhelm <version>` and its `farhelm internal build-info` output (R-AT403) to be, byte for
   byte, the tag's version as a release build.
@@ -105,14 +94,18 @@ enforced_by: review
 
 ### R-46SJX: What the GitHub release may carry
 
-cargo-dist's metadata (R-BG01Y) is part of the release contract, not incidental: beside the four release archives, the
-validation job requires the manifest and the four per-archive checksums to be present, and treats `sha256.sum` as
-optional. Any other asset appearing on the GitHub release, a `SHA256SUMS` or its signature included, fails validation.
-
-Why: the manifest and per-archive checksums are stable machine-readable metadata for downstream tooling; `SHA256SUMS`
-and its signature belong only on get.farhelm.io.
+Require all four nonempty uploaded archives and no other assets. Compare each downloaded file with its approved
+candidate (R-BG01Y). The maintainer publishes the signed checksum file separately.
 
 enforced_by: lint:.github/workflows/sign-sums.yml::SHA256SUMS and its signature belong on get.farhelm.io, review
+
+### R-WEVMD: Publication waits for a complete candidate
+
+Run tests and builds concurrently. Before any GitHub Release upload require preflight, every test and builder, native
+CLI verification and assembly to succeed on the triggering commit. A missing or skipped job, output or archive blocks
+publication. Only the tag publisher has write access. Require successful public verification before signing handoff.
+
+enforced_by: check:releasing/test-candidate.py, check:releasing/test-publication.py, review
 
 ### R-Q0D7T: The published binary proves it is a release build
 

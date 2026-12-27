@@ -1,9 +1,9 @@
 # Cutting an RC release
 
 The RC procedure: settling base, version (with the version default) and announcements, the bump, the pre-tag checks, the
-tag, the signing-and-install line for the maintainer, and closing the bump PR. It is the main file of the RC release
-reading list in `releasing/AGENTS.md`, and the dev release reading list includes it, because a dev release follows it
-with `dev` in place of `rc`, except for the announcement steps.
+tag, the signing handoff for the maintainer, and closing the bump PR. It is the main file of the RC release reading list
+in `releasing/AGENTS.md`, and the dev release reading list includes it, because a dev release follows it with `dev` in
+place of `rc`, except for the announcement steps.
 
 > NOTE: In an unattended run (plan executor, landing monitor, delegate), an instruction here to ask, confirm with, or
 > propose to the maintainer follows `AGENTS.md`, "Unattended runs".
@@ -20,9 +20,9 @@ workflow, so an RC can be cut from the tip of an unmerged PR stack — that is a
 either landed).
 
 An RC carries no curated notes. Its tag finds no `## vX.Y.Z` section (the section is written when the stable release is
-cut), so dist publishes the download tables alone. The one exception is an RC cut after the stable section for the same
-version has already landed on main: dist then falls back to that section and titles it with the RC version, which the
-`announce` check reports as a note rather than a failure.
+cut), so the workflow publishes the download tables alone. The one exception is an RC cut after the stable section for
+the same version has already landed on main: the workflow then falls back to that section and titles it with the RC
+version. Preflight prints that title and the borrowed notes.
 
 When asked for an RC, settle the base and version first, along with the announcement selection below. Use the request
 and the defaults below to choose the source and version.
@@ -31,9 +31,9 @@ and the defaults below to choose the source and version.
   only if the maintainer specifies a source that cannot be resolved unambiguously.
 - Use an explicit version as given. If its tag is taken, ask for another version. Never reuse a tag.
 
-When the request omits the version, use the most recently published release to pick the target `X.Y.Z`.
-Check published releases including prereleases, ordered by publication time; GitHub's `releases/latest` endpoint
-excludes prereleases and cannot answer this question.
+When the request omits the version, use the most recently published release to pick the target `X.Y.Z`. Check published
+releases including prereleases, ordered by publication time; GitHub's `releases/latest` endpoint excludes prereleases
+and cannot answer this question.
 
 - If the most recent release is `X.Y.Z-rc.N`, continue `X.Y.Z`.
 - Otherwise take the next minor after the most recent stable `vA.B.C`, i.e. `A.B+1.0`. If there is no published stable
@@ -61,21 +61,17 @@ With the base, version and announcements settled, the process is:
   main per `releasing/AGENTS.md`, "In-app announcements", before making the release bump. For an RC based on main, use
   main after that merge as the base.
 - For an RC based on an unmerged stack, carry main's current table onto that stack tip in a separate announcements
-  commit when it differs, then put the unchanged three-file bump commit above it. This includes a candidate with no new
+  commit when it differs, then put the unchanged two-file bump commit above it. This includes a candidate with no new
   selection: earlier selected announcements must reach it too. Give the temporary announcements commit its own stable
   bookmark and draft PR per the `jjstack` skill, based on the original stack tip; give the bump its own bookmark and
   draft PR based on that announcements bookmark. Each PR still holds exactly one commit. These two temporary PRs are
   closed without merging after the trial or when permanently abandoned. The separate announcements PR on main has
   already landed the text. Do not rewrite the stack's original PRs or merge them for the release. Dev releases skip this
   step and keep their selected base's table unchanged.
-- Bump the version to `X.Y.Z-rc.N` (N increments per attempt; never reuse a tag name) in the root `Cargo.toml`'s
-  `[workspace.package]` and `packaging/farhelm-desktop/dist.toml`, and refresh `Cargo.lock` (running `cargo metadata`
-  suffices). The release commit is exactly those three files with the message `chore: release X.Y.Z-rc.N` — the shape
-  every release commit here has (#304, #311, #314).
-- Before tagging, sanity-check the announce with `dist plan` naming the rc version with BOTH packages under it — a
-  version mismatch makes the desktop archive silently vanish from the release. Also run
-  `python3 releasing/check-changelog.py format`: the build gate lints every fragment on every tag, so a malformed
-  fragment anywhere in the stack fails the rc build.
+- Check the source workflow first per `releasing/.agents/workflow.md`, "Before a tag". For current sources bump
+  `[workspace.package]` in `Cargo.toml` to `X.Y.Z-rc.N` and refresh `Cargo.lock` with `cargo metadata`. Commit only
+  those two files as `chore: release X.Y.Z-rc.N`. Increment N per attempt. Never reuse a tag.
+- Before tagging, run `python3 releasing/candidate.py preflight vX.Y.Z-rc.N` and check the four filenames and title.
 - Run `cargo clean` (see `releasing/.agents/build-outputs.md`, "Build outputs"), then start the local version-parity
   tests (`cargo nextest run -p farhelm-helm --lib -E 'test(provisioning::assets)'`, through the recorder). At an RC or
   dev release, proceed to the PR and tag below without waiting for this run: it runs alongside GitHub's builds, whose
@@ -89,24 +85,14 @@ With the base, version and announcements settled, the process is:
   checks (see `AGENTS.md`, "Tests and validation", and the inventory in `.agents/validation.md`); that gate is the
   release's validation, so local slow-battery reruns are not a prerequisite for tagging.
 - Watch the workflow run to completion rather than fire-and-forgetting it, then verify the GitHub release: every asset
-  the release contract names present, no `SHA256SUMS` or `SHA256SUMS.minisig`, and the release marked prerelease
-  (cargo-dist does that for `-rc.N` versions on its own).
-- Hand the maintainer one copy-paste line that signs and publishes the release and then installs it. The signing half is
-  `./bin/dev-release.sh vX.Y.Z-rc.N`, the maintainer's signing tooling (outside this repository, run on their trusted
-  host from that tooling's own directory, never by an agent), which exits 0 once the release is signed and published at
-  its version path on get.farhelm.io. The install half runs only after that succeeds, and uses the installer
-  get.farhelm.io serves FOR THAT TAG (the one signed with the release) with the version pinned on the far side of the
-  pipe:
+  the release contract names present, no signed site files and the release marked prerelease.
+- Hand the maintainer the exact tag and digest log. Ask them to sign and publish in their separate environment at the
+  version path, leaving `/latest` alone. The signed inventory includes the four archives and tagged installer. After
+  publication they can quit the desktop app, run the following pinned install and relaunch.
 
   ```
-  ./bin/dev-release.sh vX.Y.Z-rc.N && curl -fsSL https://get.farhelm.io/vX.Y.Z-rc.N/install.sh | FARHELM_VERSION=vX.Y.Z-rc.N sh
+  curl -fsSL https://get.farhelm.io/vX.Y.Z-rc.N/install.sh | FARHELM_VERSION=vX.Y.Z-rc.N sh
   ```
-
-  The maintainer asked for this one line on 2026-10-07 so that trying an RC costs them only running it in the right
-  directory and supplying the signing key's passphrase. Remind the maintainer that it runs from the signing tooling's
-  directory, and to quit the desktop app before running it and relaunch after. Also tell them that the signed
-  `SHA256SUMS` lists exactly the five files `releasing/AGENTS.md`, "Rules for every release", names (four archives and
-  `install.sh`, no tmux builds).
 - Once the maintainer reports that it ran, check that `https://get.farhelm.io/vX.Y.Z-rc.N/SHA256SUMS`, its `.minisig`
   and `install.sh` answer, and that `https://get.farhelm.io/latest` still names the last stable release, so ordinary
   installs are unaffected. Then close the version-bump PR without merging it, and close the temporary announcements PR

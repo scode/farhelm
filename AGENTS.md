@@ -250,8 +250,7 @@ changelog PRs, RC announcements PRs, run-all-tests fixes, council records, the t
   merging one, or reporting a change to the repository's files as done, read `.agents/test-evidence.md` in full, plus
   `## Finishing work` and only the applicable check entries in `.agents/validation.md` (it is a lookup inventory; do not
   read it end to end, especially after compaction).
-- When changing either workflow (`ci.yml`, or the release workflow through `release.yml`, `dist-workspace.toml` or
-  `.github/dist-build-setup.yml`), a check or test script, or the deflake sweep's phases, update the inventory in
+- When changing CI or release workflows, a check or test script, or the deflake sweep, update the inventory in
   `.agents/validation.md` and the lists in `.agents/run-all-tests.md` in the same change.
 - Any change to an instruction file, or one that renames or removes a Markdown heading or moves or renames a file, runs
   `python3 scripts/check-agents-md.py`.
@@ -265,8 +264,8 @@ Before creating, editing or deleting anything under these paths, read the file n
 - `plans/`: `plans/AGENTS.md`.
 - `efforts/`: `efforts/AGENTS.md`.
 - `releasing/` (except fragment files under `releasing/changelog.d/`), `CHANGELOG.md`, the version in `Cargo.toml` or
-  `packaging/farhelm-desktop/dist.toml`, `.github/workflows/release.yml` (generated: never hand-edit it),
-  `dist-workspace.toml`, `.github/dist-build-setup.yml`: `releasing/AGENTS.md`.
+  the release workflows (`.github/workflows/release.yml`, `.github/workflows/release-candidate.yml`,
+  `.github/workflows/rehearse.yml`, `.github/workflows/sign-sums.yml`): `releasing/AGENTS.md`.
 - `review_feedback_queue/`, `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`: `review_feedback_queue/AGENTS.md`.
 - `website/` (except notes in `website/docs-notes.d/`), `README.md`: `website/AGENTS.md`.
 - `deflake/`: `deflake/AGENTS.md`.

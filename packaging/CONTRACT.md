@@ -1,12 +1,12 @@
 +++
-summary = "How shipped artifacts are assembled: the desktop generic package, icons and marks, the release build mark."
+summary = "How shipped artifacts are assembled: the desktop archive, icons and marks, the release build mark."
 depends = ["crates/farhelm","crates/farhelm-desktop","crates/farhelm-helm"]
 implements = ["install-local","app-updates"]
 
 [[owns]]
 path = "scripts/build-desktop-binary.sh"
 tag = "move"
-reason = "build-command of the desktop generic package (dist.toml); belongs beside packaging/farhelm-desktop/"
+reason = "builds the desktop archive inputs; belongs beside packaging/farhelm-desktop/"
 +++
 
 # Packaging: what the shipped artifacts promise

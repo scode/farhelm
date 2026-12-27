@@ -111,6 +111,71 @@ class CandidateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "ARM mismatch"):
                 c.verdict(needs)
 
+    def test_retry(self):
+        """Reusing successful jobs is safe only while all outputs still describe the same bytes.
+
+        Model test-only, builder and full retries. Keep the real inventory and digest comparisons.
+        A rejected retry must never emit approval, even if the downloaded ZIP is internally consistent.
+        """
+        needs = {name: {"result": "success", "outputs": {}} for name in c.JOBS}
+        payloads = {name: name.encode() for name in c.ARCHIVES}
+
+        def manifest(hashes):
+            return dict(commit="abc", version="1.2.3", hashes=hashes)
+
+        def fetch(value, expected, directory):
+            self.assertEqual(value, needs["assemble"]["outputs"]["artifact"])
+            for name in expected:
+                (directory / name).write_bytes(payloads[name])
+
+        with tempfile.TemporaryDirectory() as work, patch.object(c, "fetch", side_effect=fetch), \
+                patch.object(c, "manifest", side_effect=manifest), patch.object(c, "output") as output:
+            def assemble(number):
+                """Produce a new inventory without silently updating the builder or verifier outputs."""
+                stage = Path(work) / str(number)
+                stage.mkdir()
+                for name in c.ARCHIVES:
+                    (stage / name).write_bytes(payloads[name])
+                hashes = c.inventory(stage, c.ARCHIVES)
+                payloads[c.INDEX] = json.dumps(manifest(hashes)).encode()
+                (stage / c.INDEX).write_bytes(payloads[c.INDEX])
+                needs["assemble"]["outputs"] = {"artifact": str(number), "digest": c.digest(stage / c.INDEX)}
+                return hashes
+
+            def attempt(name, succeeds):
+                """Each verdict starts with the empty checkout of a fresh runner."""
+                output.reset_mock()
+                with patch.object(c, "ROOT", Path(work) / name):
+                    if succeeds:
+                        c.verdict(needs)
+                        output.assert_called_with("approved", "yes")
+                    else:
+                        with self.assertRaises((KeyError, ValueError)):
+                            c.verdict(needs)
+                        output.assert_not_called()
+
+            arm = c.names("arm")[0]
+            hashes = assemble(1)
+            for job in c.TARGETS:
+                needs[job]["outputs"]["hashes"] = json.dumps({n: hashes[n] for n in c.names(job)})
+            needs["verify_arm"]["outputs"]["digest"] = hashes[arm]
+            needs["linux_tests"]["result"] = "failure"
+            attempt("failed-test", False)
+            needs["linux_tests"]["result"] = "success"
+            attempt("test-retry", True)
+            payloads[arm] += b"rebuilt"
+            attempt("changed-bytes", False)
+            hashes = assemble(2)
+            attempt("old-builder", False)
+            needs["arm"]["outputs"]["hashes"] = json.dumps({arm: hashes[arm]})
+            attempt("old-verifier", False)
+            needs["verify_arm"]["outputs"]["digest"] = hashes[arm]
+            attempt("builder-retry", True)
+            assemble(3)
+            attempt("fresh", True)
+            del needs["assemble"]["outputs"]["digest"]
+            attempt("missing-digest", False)
+
     def test_graph(self):
         """The verdict must see every dependency directly, and the rehearsal cannot publish."""
         workflow = Path(".github/workflows/release-candidate.yml").read_text()

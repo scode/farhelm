@@ -6,12 +6,6 @@ license.workspace = true
 repository.workspace = true
 description = "A tiny long-lived process that keeps one program on plain pipes alive and journals its output for a client"
 
-# Shipped only inside the `farhelm` binary (`farhelm internal agent-host`),
-# never as an artifact of its own; see `farhelm-helm/Cargo.toml` for why
-# every non-shipping member says so explicitly.
-[package.metadata.dist]
-dist = false
-
 # CONTRACT.md is the contract; it lives with the crate so the crate could be
 # lifted out as a project of its own without carrying anything from around it.
 

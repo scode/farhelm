@@ -2,8 +2,8 @@
 """Put a stable release's approved notes on its GitHub release, in place of the draft the tag was built with.
 
 A stable tag is pushed while the maintainer is still reviewing the release notes, so the tag's `CHANGELOG.md` section
-opens with the draft notice and dist copies that draft into the GitHub release body. Once the approved wording has
-landed on main, this script swaps it in. It touches only the notes block of the body, between dist's `## Release Notes`
+opens with the draft notice and the workflow copies that draft into the GitHub release body. Once the approved wording has
+landed on main, this script swaps it in. It touches only the notes block of the body, between the workflow's `## Release Notes`
 heading and the first top-level `# ` heading of the download tables that follow, and leaves the release's name and
 assets alone. `releasing/.agents/stable.md`, "Cutting a stable release", step 3, is the procedure around it.
 
@@ -12,10 +12,10 @@ The swap is checked rather than trusted, because the body is public and a bad ed
 - The tagged section must carry the draft notice. A release that was never a draft is not this script's business, even
   when its section on main has since been corrected.
 - The approved section (read from `--ref`, main by default) must no longer carry the draft notice, must pass the
-  changelog format check, and must keep the tagged section's heading, since dist titled the release with that heading
+  changelog format check, and must keep the tagged section's heading, since the workflow titled the release with that heading
   and this script does not rename it.
-- The body's notes block must be exactly the tagged section, which is what dist put there. Anything else means someone
-  edited the release by hand or dist changed its layout, and the script refuses rather than guess.
+- The body's notes block must be exactly the tagged section, which is what the workflow put there. Anything else means someone
+  edited the release by hand or the workflow changed its layout, and the script refuses rather than guess.
 - A block that already holds the approved text is reported as finalized and left alone, so a re-run is harmless.
 
 What this does NOT do: change `CHANGELOG.md` (the approved text lands on main by an ordinary PR first), handle
@@ -68,9 +68,9 @@ def section(changelog_text: str, version: str, where: str):
 
 
 def notes_block(body: str) -> tuple[int, int]:
-    """The `[start, end)` character span of the notes in a dist release body, before stripping.
+    """The `[start, end)` character span of the notes in a GitHub release body, before stripping.
 
-    dist writes `## Release Notes`, a blank line, the section's body, and then a `# <package>` heading per package with
+    the workflow writes `## Release Notes`, a blank line, the section's body, and then a `# <package>` heading per package with
     its download tables. The span runs from just after the notes heading to the first top-level heading, or to the end
     of the body when there is none.
     """
@@ -84,7 +84,7 @@ def notes_block(body: str) -> tuple[int, int]:
             return start, offset
         offset += len(line)
     if start is None:
-        raise Problem(f"the release body has no `{NOTES_HEADING}` heading; dist's layout changed or it was edited by hand")
+        raise Problem(f"the release body has no `{NOTES_HEADING}` heading; the workflow's layout changed or it was edited by hand")
     return start, len(body)
 
 
@@ -102,7 +102,7 @@ def finalized_body(body: str, tagged, approved) -> str | None:
         raise Problem("the section on main still opens with the draft notice; land the approved text first")
     if approved.heading_text != tagged.heading_text:
         raise Problem(
-            f"the heading changed from `{tagged.heading_text}` to `{approved.heading_text}`; dist named the release"
+            f"the heading changed from `{tagged.heading_text}` to `{approved.heading_text}`. The workflow named the release"
             " after the tagged heading, so keep it"
         )
     start, end = notes_block(body)
@@ -188,7 +188,7 @@ TABLES = "# farhelm 1.1.0\n\n## Download farhelm 1.1.0\n\n| File | Platform |\n"
 
 
 def self_test() -> int:
-    """Check the body swap against bodies shaped like dist's, since a wrong swap rewrites a public release page.
+    """Check the body swap against bodies shaped like the workflow's, since a wrong swap rewrites a public release page.
 
     The cases cover the swap itself, the re-run that must change nothing, and the refusals that do not need git or gh: a
     release that was never a draft, a section on main still marked as one, a renamed heading, a body whose notes match

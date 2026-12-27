@@ -159,6 +159,11 @@ jobs:
           compression-level: 0
 
   linux_tests:
+    # The 16 GB runner killed rustc in two independent cold workspace builds.
+    # Bound concurrent compilers without changing nextest slots or release builds.
+    env:
+      CARGO_BUILD_JOBS: "3"
+      CARGO_INCREMENTAL: "0"
     needs: preflight
     runs-on: boat-large
     timeout-minutes: 360
@@ -189,6 +194,12 @@ jobs:
             /usr/local/julia* \
             /usr/share/miniconda
           df -h /
+      - name: Record Linux test capacity
+        run: |
+          free -h
+          df -h .
+          nproc
+          if test -r /sys/fs/cgroup/memory.max; then cat /sys/fs/cgroup/memory.max; fi
       - run: node --version && docker info >/dev/null
       - name: Install tmux for the test of a user's own tmux
         # Farhelm itself runs no tmux. One test still starts a real server: the
@@ -371,6 +382,14 @@ jobs:
             --kind release --selection 'CentOS provisioning fixture' --concurrency 'one selected test' \
             --output-root "$RUNNER_TEMP/test-run-evidence" -- scripts/test-provision-centos.sh \
             --kind release --output-root "$RUNNER_TEMP/test-run-evidence"
+      - name: Report Linux memory pressure
+        if: always()
+        run: |
+          free -h
+          df -h .
+          for file in /sys/fs/cgroup/memory.{peak,events}; do
+            if test -r "$file"; then cat "$file"; fi
+          done
       - &collect
         name: Collect test run failure evidence
         # Each wrapper invocation owns a UUID directory and bounded logs. Keep

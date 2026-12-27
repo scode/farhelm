@@ -1130,12 +1130,12 @@ systemd or SSH substrate ran.
   the devbuild flag set. It checks the saved opt-out and preservation of an explicit choice or a regular launch's
   default. Run when either script or its corresponding startup logic changes.
 - `scripts/build-desktop-binary.sh --self-test` and `shellcheck scripts/build-desktop-binary.sh` — the build command of
-  the release's desktop archive (`packaging/farhelm-desktop/dist.toml`). The self-test is the script's whole validation
-  and builds nothing: against stand-in files it stages a good binary with the icon, and refuses a binary without
-  `install.sh`'s marker, one carrying the test-automation bridge, one whose `--licenses` fails or prints other notices,
-  notices whose first line is empty, an `install.sh` or a bridge protocol source in which it cannot find its text, and a
-  build without `FARHELM_RELEASE_BUILD`. Run it when the script or `install.sh`'s marker line changes; seconds, no
-  network. It is bash 3.2-safe, so it also runs under macOS's `/bin/bash`.
+  the release's desktop archive (`releasing/payloads.py`). The self-test is the script's whole validation and builds
+  nothing: against stand-in files it stages a good binary with the icon, and refuses a binary without `install.sh`'s
+  marker, one carrying the test-automation bridge, one whose `--licenses` fails or prints other notices, notices whose
+  first line is empty, an `install.sh` or a bridge protocol source in which it cannot find its text, and a build without
+  `FARHELM_RELEASE_BUILD`. Run it when the script or `install.sh`'s marker line changes; seconds, no network. It is bash
+  3.2-safe, so it also runs under macOS's `/bin/bash`.
 - `dprint check`
 - `python3 -B scripts/test-record-test-run.py` and `python3 -B deflake/test-deflake.py` cover the recorder and deflake
   tooling, including state-root ownership, sweep base ancestry and retention of a nested run after outer temporary
@@ -1192,16 +1192,11 @@ systemd or SSH substrate ran.
   The website build also checks the generated page against the checked-in changelog. Run both on generator changes. CI's
   website job runs this test after the website build.
 - `python3 -B releasing/test-payloads.py` checks release packaging, missing files and the CLI release mark.
-- `python3 -B releasing/test-candidate.py` checks release prerequisites, announcements, handoff IDs and skip detection.
-  Push the plain commit to `rehearsal/candidate/<unique id>` to exercise the parallel read-only gate separately.
-- `python3 releasing/generate-workflow.py --check` — renders cargo-dist's workflow from `dist-workspace.toml` and
-  `.github/dist-build-setup.yml`, applies the artifact handoff checks that block incomplete releases and compares it to
-  `release.yml`. Both CI and the release plan run this check with cargo-dist 0.32.0. For runner changes, also check
-  `dist plan --output-format=json | jq '.ci.github.artifacts_matrix.include'`. The workflow reads the runner from the
-  plan at run time, so changing a label can leave the YAML unchanged.
-  `python3 releasing/generate-workflow.py --self-test` exercises partial and complete artifact sets, including selection
-  of the manifest already on disk in the publishing job. `shellcheck releasing/check-artifact-handoff.sh` checks the
-  workflow's staging script.
+- `python3 -B releasing/test-candidate.py` checks release prerequisites, announcements, retries, handoff IDs and skip
+  detection. Push the plain commit to `rehearsal/candidate/<unique id>` to exercise the parallel read-only gate
+  separately.
+- `python3 -B releasing/test-publication.py` checks exact release inventory, metadata, tag binding and publication
+  arguments, listing retries and public download hashes. Only the tag workflow publishes.
 - `python3 scripts/install-pinned-cargo-deny.py`, then `<printed directory>/cargo-deny --locked check licenses sources`
   from the checkout root — the dependency policy in `deny.toml`: every crate in the graph (every workspace feature and
   dev-dependencies included) has a license expression its allowlist satisfies, so no GPL, AGPL or LGPL-only crate gets
@@ -1222,11 +1217,12 @@ systemd or SSH substrate ran.
   for code a crate compiles in under a license it does not declare, such as FreeType's FTL credit in `freetype-sys`),
   and when an `upstream.toml` entry no longer matches the graph. The self-test covers the merge, filter, render, check
   and copyright-guard logic offline, and that `about.toml`'s targets and the script's binaries match
-  `dist-workspace.toml`. About 45 seconds and three minutes of CPU per run (measured 2026-11-13 on an 8-core worker: one
-  cargo-about run per binary, each capped at four threads through `RAYON_NUM_THREADS`), plus one `cargo fetch --locked`,
-  nothing compiled. CI's `deny` job runs both, ungated, whenever CI runs. Locally and in a landing step, run the check
-  gated, `python3 -B scripts/dependency-notices.py --check --only-if-inputs-changed-since origin/main`, which skips
-  cargo-about unless `Cargo.lock`, a `Cargo.toml`, `dist-workspace.toml`, `deny.toml` or a file under
+  `releasing/payloads.py`. About 45 seconds and three minutes of CPU per run (measured 2026-11-13 on an 8-core worker:
+  one cargo-about run per binary, each capped at four threads through `RAYON_NUM_THREADS`), plus one
+  `cargo fetch --locked`, nothing compiled. CI's `deny` job runs both, ungated, whenever CI runs. Locally and in a
+  landing step, run the check gated,
+  `python3 -B scripts/dependency-notices.py --check --only-if-inputs-changed-since origin/main`, which skips cargo-about
+  unless `Cargo.lock`, a `Cargo.toml`, the packager, the Rust archive inventory, `deny.toml` or a file under
   `crates/farhelm/notices/` changed; and on a machine shared with other agents, run generation and the full check on a
   separate build worker where one is available, not alongside their builds.
 - `python3 -B scripts/test-install-pinned-nextest.py`, `python3 -B scripts/test-install-pinned-cargo-deny.py` and
@@ -1500,10 +1496,9 @@ systemd or SSH substrate ran.
   layout lint the release gate runs on every tag, and the checker's own fixtures (format variants, including v0.40.0's
   one-time notes policy section, the optional `General release commentary` category at the top of modern sections, the
   folded full list's PR coverage and the headline format for new finalized highlights, synthetic git histories for the
-  fragment sweep and for reading landed plans' release notes, and synthetic dist manifests for the announcement
-  comparison). Run the lint when `CHANGELOG.md` or a fragment changes, the self-test when the checker does.
+  fragment sweep and for reading landed plans’ release notes). Run the lint when the changelog or fragments change.
 - `python3 releasing/finalize-release-notes.py --self-test` — the body swap that replaces a stable release's draft notes
-  on its GitHub release with the approved text, against bodies shaped like dist's, and the refusals that need no
+  on its GitHub release with the approved text, against bodies with download tables, and the refusals that need no
   repository or release. Run it when that script or the checker's parser changes; seconds, no network.
 - `python3 releasing/notes-review-page.py --self-test` — the legacy standalone notes page (stable releases use the
   `interactive-artifact` skill): entry ids, attribute escaping, HTTP(S)/relative-only link targets and PR links; under
@@ -1517,10 +1512,11 @@ systemd or SSH substrate ran.
 
 This inventory names the relevant local checks. The CI workflow (`ci.yml`) covers formatter, Clippy, the desktop app's
 lints, the OMP reporter asset scenarios, the website build and its feedback endpoint tests, installer validation, the
-dependency license and source policy, generated-workflow validation, and the agent-instructions check. The x86_64 Linux
-release artifact job runs the workspace Rust tests, the GPUI end-to-end smoke and CentOS provisioning. Both it and the
-macOS job run the desktop app's and GPUI crates' tests. The macOS release job and the focused macOS CI job both run the
-supervisor's process tracking and cleanup tests. If either workflow changes, update this list in the same change.
+dependency license and source policy, release script validation, and the agent-instructions check. The x86_64 Linux
+release test job limits Cargo to three compilers and runs the workspace Rust tests, the GPUI end-to-end smoke and CentOS
+provisioning. Both it and the macOS desktop test job run the desktop app's and GPUI crates' tests. The macOS CLI test
+job and the focused macOS CI job both run the supervisor's process tracking and cleanup tests. If either workflow
+changes, update this list in the same change.
 
 The CI workflow runs ONLY on demand: it has no push or pull-request trigger (removed 2026-09-12), so neither a PR, a
 `gh pr ready`, nor a merge to main starts a run. The release build gate is the validation that decides whether a build
@@ -1529,6 +1525,6 @@ runs with `gh workflow run ci.yml --ref <branch> -f suite=uninstall-macos`. `gh 
 the whole baseline for any ref when a hosted verdict is wanted. PRs are still opened as drafts and marked ready when the
 user asks to publish them, or as part of landing them, never on the agent's own initiative.
 
-The RELEASE workflow is not on that list: it is generated, runs on tag pushes only, and carries its own gate, which is
-not something to run locally. `releasing/.agents/workflow.md` describes it, the parts of it that CAN be checked locally
-(the changelog checks above among them), and the unsigned-release recovery procedure.
+The RELEASE workflow is not on that list: it runs on tag pushes only, and carries its own gate, which is not something
+to run locally. `releasing/.agents/workflow.md` describes it, the parts of it that CAN be checked locally (the changelog
+checks above among them), and the unsigned-release recovery procedure.

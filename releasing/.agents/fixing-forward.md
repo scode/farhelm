@@ -15,11 +15,11 @@ attempt is cut per `releasing/.agents/stable.md`, "Re-cutting a stable release".
 
 When a release attempt of any kind, stable, RC or dev, turns up a problem, the default is to fix forward without
 stopping to ask: fix it on a branch off the latest main, land the fix on main, and cut the next attempt from main's new
-tip. That covers every way an attempt fails: a pre-tag check (the version-parity tests, `dist plan`, the changelog
-checks), the tag build's gate, the brick test, or a problem the maintainer hits trying an RC or dev release. Whatever
-else landed on main in the meantime rides along. That is fine, and it is not a reason to cut from an older commit or to
-ask first. The maintainer set this default for prereleases on 2026-10-10 and extended it to stable releases on
-2026-10-11: release attempts exist to flush out exactly this kind of problem and to smoke test the real release
+tip. That covers every way an attempt fails: a pre-tag check (the version-parity tests, candidate preflight, the
+changelog checks), the tag build's gate, the brick test, or a problem the maintainer hits trying an RC or dev release.
+Whatever else landed on main in the meantime rides along. That is fine, and it is not a reason to cut from an older
+commit or to ask first. The maintainer set this default for prereleases on 2026-10-10 and extended it to stable releases
+on 2026-10-11: release attempts exist to flush out exactly this kind of problem and to smoke test the real release
 artifacts, so a fix that keeps the next attempt moving is the point, and waiting on the maintainer for one only stalls
 them.
 

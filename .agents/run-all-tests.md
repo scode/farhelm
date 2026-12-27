@@ -123,9 +123,6 @@ second clippy run on floating stable is needed.
   test path, and structural checks)
 - `cd website && bun install --frozen-lockfile && bun run build`, and `cd website/feedback-tests && node --test`
 - `node --test website/scripts/release-notes.test.mjs` after installing website dependencies
-- `python3 releasing/generate-workflow.py --check` with pinned cargo-dist 0.32.0 (the generated release workflow and its
-  artifact handoff checks), `python3 releasing/generate-workflow.py --self-test` and
-  `shellcheck releasing/check-artifact-handoff.sh`
 - `python3 scripts/install-pinned-cargo-deny.py`, then `<printed directory>/cargo-deny --locked check licenses sources`
   (the dependency license and source policy in `deny.toml`)
 - `python3 -B scripts/dependency-notices.py --check` and `python3 -B scripts/test-dependency-notices.py` (the generated
@@ -134,12 +131,14 @@ second clippy run on floating stable is needed.
   format, including the v0.40.0 policy section, optional `General release commentary`, folded PR coverage and headlines
   in finalized highlights, and fragment and announcement checks)
 - `python3 -B releasing/test-payloads.py`
-- `python3 -B releasing/test-candidate.py` checks release prerequisites, announcements, handoff IDs and skip detection.
-  Push the plain commit to `rehearsal/candidate/<unique id>` to exercise the parallel read-only gate separately.
+- `python3 -B releasing/test-candidate.py` checks release prerequisites, announcements, retries, handoff IDs and skip
+  detection. Push the plain commit to `rehearsal/candidate/<unique id>` to exercise the parallel read-only gate
+  separately.
 - `python3 releasing/finalize-release-notes.py --self-test`
 - `python3 releasing/notes-review-page.py --self-test` (legacy standalone page; includes link attribute escaping and
   HTTP(S)/relative-only targets)
-- `python3 releasing/rehearse-release-gate.py --self-test`
+- `python3 -B releasing/test-publication.py` checks the GitHub writer, listing retries and public download hashes
+  offline.
 - `scripts/publish-docs-shots.sh --self-test`
 - `scripts/publish-readme-hero.sh --self-test` and `shellcheck scripts/publish-readme-hero.sh`, and
   `python3 -I scripts/test-scenario-json5.py` (the scenario loader the hero publisher reads its size through)
@@ -368,8 +367,8 @@ passes, land it without waiting for unrelated work.
 
 ## 4. Release gate and CI in GitHub
 
-The x86_64 Linux job runs the release gate on `boat-large`. The ARM64 Linux build runs on Ubicloud. Check the runner
-labels in the rehearsal jobs when changing providers.
+The x86_64 Linux job limits Cargo to three compilers and runs the release gate on `boat-large`. The ARM64 Linux build
+runs on Ubicloud. Check the runner labels in the rehearsal jobs when changing providers.
 
 The gate includes the full farhelm integration selection as well as the other workspace targets. Its setup prepares
 rootless Podman, starts the runner's systemd user manager, exports its bus environment and verifies a transient user
@@ -377,27 +376,18 @@ scope before caching the exact Ubuntu digest. Loopback SSH, the distribution's t
 build packages are also ready before the workspace selection, and the desktop app's tests run after it. The GPUI
 end-to-end smoke follows the desktop tests on x86_64 Linux. It builds the app with the automation bridge and runs under
 headless Mutter with software rendering, recording evidence alongside the other release tests. The focused nextest setup
-builds the same-source installer payload before cargo-dist has produced a release artifact. The real recipe's network
-bootstrap is part of the gate.
+builds the same-source installer payload independently of the release builders. The real recipe's network bootstrap is
+part of the gate.
 
 Only once the static checks pass and the sweep has finished with every failure fixed or recorded. On top of the stack
 (or of `main` when all fixes have already landed):
 
-1. `python3 releasing/rehearse-release-gate.py` writes `.github/workflows/release-gate-rehearsal.yml`. Its docstring
-   says what the rehearsal runs and what it does not (the two tag assertions).
-2. Commit only that file as `ci: rehearse the release gate (do not merge)`, and finish that message before pushing:
-   every push to the branch starts another full rehearsal, and rewording after the first push starts a duplicate run.
-3. Bookmark it as `rehearsal/release-gate/<short id>`, with a fresh id from `uuidgen` so concurrent rehearsals cannot
-   collide, and push it. The push starts the rehearsal. Do not open a PR for it; nothing about it is for review.
-4. `gh workflow run ci.yml --ref <that bookmark>` runs the on-demand CI baseline on the same commit.
-5. Wait for both runs with one background loop over `gh run view <id> --json status,conclusion` (no `pgrep` liveness
-   checks), then read every job's conclusion. The rehearsal's three legs take a while; the macOS leg is usually last.
-6. A failure that did not happen locally is the point of this step. Fix it below the rehearsal commit (insert the fix
-   into the stack, then let the rehearsal rebase on top), validate and land it under the same readiness rule, and push
-   the rehearsal bookmark again to get a fresh verdict.
-7. When both runs are green, delete the rehearsal branch on GitHub
-   (`gh api -X DELETE repos/scode/farhelm/git/refs/heads/<bookmark>`), its local bookmark, and its commit
-   (`jj abandon`). The runs and their logs stay on GitHub.
+1. Push the tip to a fresh bookmark `rehearsal/candidate/<uuid>` using `uuidgen`. No extra commit or PR.
+2. Run `gh workflow run ci.yml --ref <that bookmark>` for the same commit.
+3. Wait for both Rehearse release and CI and inspect every job conclusion. The candidate includes ARM execution and
+   assembly. It has no publisher or public read-back.
+4. Validate and land fixes under the same readiness rule. Push the updated tip and repeat both runs.
+5. Once both pass, delete only the rehearsal bookmark locally and remotely. Keep the underlying commit.
 
 ## 5. Report
 
