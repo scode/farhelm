@@ -1,7 +1,11 @@
 """Offline fixtures for the parts of a tag push that a rehearsal cannot exercise."""
 
 from pathlib import Path
+import hashlib
 import json
+import subprocess
+import tempfile
+import payloads
 import unittest
 from unittest.mock import patch
 
@@ -65,9 +69,54 @@ class PublicationTests(unittest.TestCase):
             args = run.call_args.args[0]
             self.assertEqual(args[-4:], [Path("candidate") / n for n in sorted(release.ARCHIVES)])
             self.assertIn("--verify-tag", args)
+            self.assertEqual(args[args.index("--target") + 1], self.data["commit"])
             self.assertNotIn("--prerelease", args)
             release.publish("v1.2.3-dev.1", dict(self.data, prerelease=True))
             self.assertIn("--prerelease", run.call_args.args[0])
+
+    def test_writer_aborts(self):
+        """A listing failure or a moved tag must be detected before the first write."""
+        with patch.object(release, "api", return_value=["gh"]), patch.object(release, "check_ref") as ref, \
+                patch("subprocess.check_output") as listing, patch("subprocess.run") as run, \
+                patch.object(Path, "write_text"):
+            listing.side_effect = ["[]", subprocess.CalledProcessError(1, "gh"), "[[]]"]
+            ref.side_effect = ValueError("moved")
+            for error in (ValueError, subprocess.CalledProcessError, ValueError):
+                with self.assertRaises(error):
+                    release.publish(self.tag, self.data)
+            ref.assert_called_once_with(self.tag, "abc")
+            run.assert_not_called()
+
+    def test_readback(self):
+        """Retry a partial listing, download by ID and reject changed bytes before executing anything."""
+        names = sorted(release.ARCHIVES)
+        assets = [dict(asset, id=i) for i, asset in enumerate(self.listing["assets"], 101)]
+        self.data["hashes"] = {a["name"]: hashlib.sha256(str(a["id"]).encode()).hexdigest() for a in assets}
+
+        def download(command, *, stdout, **kwargs):
+            """Make wrong IDs observable in the real digest comparison."""
+            self.assertTrue(command[0].startswith("releases/assets/"))
+            stdout.write(command[0].split("/")[-1].encode())
+
+        complete = dict(self.listing, assets=assets)
+        with tempfile.TemporaryDirectory() as root, patch.object(release, "api", side_effect=lambda p: [p]), \
+                patch.object(release, "check_ref"), patch("time.sleep") as wait, patch("builtins.print") as log, \
+                patch("subprocess.run", side_effect=download), patch.object(payloads, "check_archive") as check, \
+                patch.object(release, "request", side_effect=[dict(complete, assets=[]), complete, complete]) as request:
+            with self.assertRaisesRegex(ValueError, "inventory drift"):
+                release.verify(self.tag, self.data, names[:-1], Path(root) / "missing")
+            request.assert_not_called()
+            release.verify(self.tag, self.data, names, Path(root) / "good")
+            self.assertEqual(wait.call_count, 2)
+            self.assertEqual(check.call_count, 4)
+            self.assertEqual(log.call_count, 5)
+            check.reset_mock()
+            log.reset_mock()
+            self.data["hashes"][names[0]] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "bytes differ"):
+                release.verify(self.tag, self.data, names, Path(root) / "corrupt")
+            check.assert_not_called()
+            log.assert_not_called()
 
     def test_writer_boundary(self):
         """A writer must directly require a positive verdict, even if a workflow call was skipped."""

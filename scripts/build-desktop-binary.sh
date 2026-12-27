@@ -105,9 +105,8 @@ check_binary() {
     || refuse "$binary --licenses does not print the dependency notices ('$header')"
 }
 
-# stage <binary> <icon> <directory>: the two files dist collects. The icon is
-# staged here and declared under `binaries` because that is the one collection
-# path dist 0.32 honors for a generic package.
+# Stage both files together so the installer can build the app bundle from
+# one verified desktop archive.
 stage() {
   mkdir -p "$3" || exit 1
   install -m 0755 "$1" "$3/farhelm-desktop" || exit 1

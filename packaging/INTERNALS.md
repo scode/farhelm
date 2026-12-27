@@ -39,7 +39,10 @@ enforced_by: review
 
 ### R-YS310: The icon travels inside the archive
 
-The build script stages `Farhelm.icns` with the executable so the installer needs no additional download.
+The build script stages `Farhelm.icns` with the executable so the installer needs no additional download. After editing
+`packaging/farhelm-desktop/icon.svg`, render it to the adjacent `icon.png` at 1024×1024, keeping the margin transparent.
+Wrap the PNG verbatim in one `ic10` chunk after the eight-byte ICNS header to regenerate `Farhelm.icns`. macOS scales it
+for the other sizes.
 
 enforced_by: check:releasing/test-payloads.py, review
 

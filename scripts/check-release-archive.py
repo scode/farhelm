@@ -27,9 +27,8 @@ For `<archive>` built from package/target `<prefix>`:
 - the regular files are EXACTLY `<prefix>/<binary>`, `<prefix>/LICENSE`, and
   one `<prefix>/<name>` per `--extra-file` — an archive may not carry an
   undeclared extra, and a declared one may not be missing;
-- the binary carries an executable bit (extras carry no mode requirement:
-  dist stages a generic package's collected files with the executable bit,
-  so asserting either way would pin a dist implementation detail);
+- the binary carries an executable bit. The release packager separately
+  checks exact modes, including the icon and license;
 - the only directory entry, if any, is `<prefix>` itself;
 - nothing else exists — no symlink, hard link, device, fifo, or duplicate.
 

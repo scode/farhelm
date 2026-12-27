@@ -105,7 +105,7 @@ Run tests and builds concurrently. Before any GitHub Release upload require pref
 CLI verification and assembly to succeed on the triggering commit. A missing or skipped job, output or archive blocks
 publication. Only the tag publisher has write access. Require successful public verification before signing handoff.
 
-enforced_by: check:releasing/test-candidate.py, review
+enforced_by: check:releasing/test-candidate.py, check:releasing/test-publication.py, review
 
 ### R-Q0D7T: The published binary proves it is a release build
 

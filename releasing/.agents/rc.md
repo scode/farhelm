@@ -22,7 +22,7 @@ either landed).
 An RC carries no curated notes. Its tag finds no `## vX.Y.Z` section (the section is written when the stable release is
 cut), so the workflow publishes the download tables alone. The one exception is an RC cut after the stable section for
 the same version has already landed on main: the workflow then falls back to that section and titles it with the RC
-version, which the `announce` check reports as a note rather than a failure.
+version. Preflight prints that title and the borrowed notes.
 
 When asked for an RC, settle the base and version first, along with the announcement selection below. Use the request
 and the defaults below to choose the source and version.

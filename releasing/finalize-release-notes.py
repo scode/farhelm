@@ -68,7 +68,7 @@ def section(changelog_text: str, version: str, where: str):
 
 
 def notes_block(body: str) -> tuple[int, int]:
-    """The `[start, end)` character span of the notes in a dist release body, before stripping.
+    """The `[start, end)` character span of the notes in a GitHub release body, before stripping.
 
     the workflow writes `## Release Notes`, a blank line, the section's body, and then a `# <package>` heading per package with
     its download tables. The span runs from just after the notes heading to the first top-level heading, or to the end
@@ -102,7 +102,7 @@ def finalized_body(body: str, tagged, approved) -> str | None:
         raise Problem("the section on main still opens with the draft notice; land the approved text first")
     if approved.heading_text != tagged.heading_text:
         raise Problem(
-            f"the heading changed from `{tagged.heading_text}` to `{approved.heading_text}`; dist named the release"
+            f"the heading changed from `{tagged.heading_text}` to `{approved.heading_text}`. The workflow named the release"
             " after the tagged heading, so keep it"
         )
     start, end = notes_block(body)

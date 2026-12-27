@@ -36,7 +36,8 @@ def publish(tag, data):
     check_ref(tag, data["commit"])
     notes = Path("release-notes.md")
     notes.write_text(data["body"])
-    command = ["gh", "release", "create", tag, "--verify-tag", "--title", data["title"], "--notes-file", notes]
+    command = ["gh", "release", "create", tag, "--verify-tag", "--target", data["commit"],
+               "--title", data["title"], "--notes-file", notes]
     if data["prerelease"]:
         command.append("--prerelease")
     subprocess.run([*command, *[ROOT / name for name in sorted(ARCHIVES)]], check=True)
@@ -66,9 +67,9 @@ def check_listing(release, tag, data):
     return assets
 
 
-def verify(tag, data):
+def verify(tag, data, members, directory=Path("published")):
     """Allow listing lag, then fetch by the exact asset IDs from a single complete snapshot."""
-    require(os.environ["SUMS_MEMBERS"].split() == sorted(ARCHIVES), "checksum inventory drift")
+    require(members == sorted(ARCHIVES), "checksum inventory drift")
     check_ref(tag, data["commit"])
     for delay in (0, 2, 4, 8, 16):
         time.sleep(delay)
@@ -78,7 +79,6 @@ def verify(tag, data):
         except (subprocess.SubprocessError, ValueError):
             if delay == 16:
                 raise
-    directory = Path("published")
     directory.mkdir()
     for item in assets:
         with (directory / item["name"]).open("xb") as stream:
@@ -97,7 +97,11 @@ def main(mode):
     require(os.environ["GITHUB_REF_TYPE"] == "tag" and os.environ["GITHUB_EVENT_NAME"] == "push",
             "expected a tag push")
     data = candidate(os.environ["ARTIFACT"], os.environ["DIGEST"])
-    {"publish": publish, "verify": verify}[mode](tag, data)
+    if mode == "publish":
+        publish(tag, data)
+    else:
+        require(mode == "verify", "unknown release operation")
+        verify(tag, data, os.environ["SUMS_MEMBERS"].split())
     output("complete", "yes")
 
 
