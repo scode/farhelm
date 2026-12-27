@@ -1512,10 +1512,10 @@ systemd or SSH substrate ran.
 This inventory names the relevant local checks. The CI workflow (`ci.yml`) covers formatter, Clippy, the desktop app's
 lints, the OMP reporter asset scenarios, the website build and its feedback endpoint tests, installer validation, the
 dependency license and source policy, release script validation, and the agent-instructions check. The x86_64 Linux
-release test job runs the workspace Rust tests, the GPUI end-to-end smoke and CentOS provisioning. Both it and the macOS
-desktop test job run the desktop app's and GPUI crates' tests. The macOS CLI test job and the focused macOS CI job both
-run the supervisor's process tracking and cleanup tests. If either workflow changes, update this list in the same
-change.
+release test job limits Cargo to three compilers and runs the workspace Rust tests, the GPUI end-to-end smoke and CentOS
+provisioning. Both it and the macOS desktop test job run the desktop app's and GPUI crates' tests. The macOS CLI test
+job and the focused macOS CI job both run the supervisor's process tracking and cleanup tests. If either workflow
+changes, update this list in the same change.
 
 The CI workflow runs ONLY on demand: it has no push or pull-request trigger (removed 2026-09-12), so neither a PR, a
 `gh pr ready`, nor a merge to main starts a run. The release build gate is the validation that decides whether a build

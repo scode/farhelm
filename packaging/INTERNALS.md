@@ -9,6 +9,18 @@ The installer assembles the app from the two Mac archives.
 - R-PMV86: The desktop app `farhelm-desktop` (GPUI, helm embedded) ships as an executable and icon. The installer
   assembles the bundle.
 
+- R-2FTFZ: The desktop app and local CLI belong to the same workspace version.
+- R-X3N6Y: Build the native app with `cargo build --release --locked -p farhelm-desktop`.
+- R-YS310: The desktop archive carries the icon beside the executable.
+- R-EX39N: Both packages resolve to the same tagged version.
+- R-0P29T: The desktop builder refuses to start without the release mark.
+
+## Rules
+
+### R-PMV86: The installer assembles the Mac bundle
+
+The build ships the bare binary with its data files.
+
 enforced_by: review
 
 ### R-2FTFZ: One artifact pair
@@ -29,7 +41,7 @@ enforced_by: review
 
 The build script stages `Farhelm.icns` with the executable so the installer needs no additional download.
 
-enforced_by: check:python3 -B releasing/test-payloads.py, review
+enforced_by: check:releasing/test-payloads.py, review
 
 ### R-EX39N: Both packages inherit the workspace version
 

@@ -378,8 +378,7 @@ test:crates/farhelm-supervisor/src/service/credential_files.rs::a_request_on_an_
 
 ### R-X5BBH: One version number
 
-enforced_by: test:crates/farhelm-helm/src/provisioning/assets.rs::desktop_dist_package_version_matches_the_workspace,
-review
+enforced_by: check:releasing/candidate.py, review
 
 ### R-GHG95: The additive rule
 
