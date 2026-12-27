@@ -272,13 +272,18 @@ terminal tab (R-PAD9D, the sessions-delete part); any session Delete (single or 
 because the supervisor refused its agent's host for good (R-N0Z5E, R-A2A3P) or cannot read a later launch's host
 (R-6EKEX); a Replace, single or bulk, of a session whose status is lost in either of those ways, or that would close an
 open terminal tab or strand a retained draft, including after the agent ended; the Mac's `Cmd+W` right after a shown
-terminal tab went (R-X3S14); and the questions of R-HXPNJ. A retained draft means unsent text. Attachments alone don't
-count (R-80P3Q). For single and bulk Stop and suspend the switch skips only the open-tabs trigger.
+terminal tab went and revealed the main tab (R-X3S14); the close-tab shortcut (`Cmd+W` on macOS, `Ctrl+Shift+W` on
+Linux) as the very next input after a shown shell tab disappeared on its own and revealed another shell tab (R-453WA);
+and the questions of R-HXPNJ. Closes after a close through this window's shortcut or close button, and clicks on a tab's
+close button, stay unasked. A retained draft means unsent text. Attachments alone do not count (R-80P3Q). For single and
+bulk Stop and suspend the switch skips only the open-tabs trigger.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::with_confirmations_skipped_replace_still_asks_about_an_unsent_draft,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_draft_on_a_replace_makes_the_whole_press_ask,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::skip_session_confirmations_runs_bulk_stop_and_delete_unasked,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::after_a_shell_exits_the_close_chord_asks_once_about_the_revealed_tab,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::ignored_close_chords_keep_the_question_for_the_revealed_tab,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::with_confirmations_skipped_one_session_with_tabs_makes_a_bulk_delete_ask_about_all,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::skipped_confirmations_stop_and_replace_on_the_click_with_their_rows_guards,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::with_confirmations_skipped_replace_still_asks_about_open_tabs,
@@ -329,7 +334,9 @@ Beyond R-CR7XB (what the switch skips): the switch is in Settings' Sessions sect
 Stop, Delete, Replace, Restart and tab Close and notes the exclusions: YOLO, host, trash and configuration-import
 questions, deleting or replacing a session with open terminal tabs or whose status Farhelm has lost for good (R-PAD9D,
 R-CR7XB), replacing a session with a retained draft even after exit, deleting a sandbox or container session (R-KZ5JW),
-and, on a Mac, the `Cmd+W` pressed right after a shown terminal tab went (R-X3S14).
+and the Mac's `Cmd+W` right after a shown terminal tab went and revealed the main tab (R-X3S14). On macOS and Linux the
+help distinguishes pressing the close-tab shortcut right after a shell exits on its own and reveals another shell tab
+from closing several tabs in a row through Farhelm, which stays unasked (R-453WA).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::each_switch_saves_its_own_preference_field_under_the_preferences_key,

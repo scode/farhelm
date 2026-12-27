@@ -68,6 +68,9 @@
 //!   screen and still names the tab chosen when the key is handled. Otherwise the press does nothing, and on a Mac it
 //!   does not fall back to deleting the session either; the user presses again once the new tab shows (R-M0DN7,
 //!   R-TS3VJ, R-2TZ5M). A × carries its own drawn tab, so it needs no such record.
+//!   Even once the new shell is on screen, the very next key may have been meant for the one that exited.
+//!   The shortcut then asks once, even with confirmations skipped. Closing tabs in a row from this window
+//!   needs no extra question ([`Takeover`], R-453WA).
 //!
 //! - **A tab's × sits at its left, and shows only when asked for.** It used to sit at the right of its tab, always
 //!   shown, so the last tab's × sat right beside New terminal and a press meant for New terminal kept closing a shell
@@ -715,9 +718,10 @@ fn closing(key: &str, id: &str, cx: &App) -> bool {
     })
 }
 
-/// The × of shell tab `id` (named `label` now) was pressed: close it at once when **Skip session confirmations** was on
-/// in the frame the press acted on (`skips`; R-CR7XB: the switch skips "terminal-tab Close" "with consent from the state
-/// shown by that render", and R-DT3YT: handlers carry the drawn skip preference), else ask first, hung under `anchor`
+/// Close shell tab `id` (named `label` now) at once when `skips` is true. Both the × and the shortcut
+/// use **Skip session confirmations** as drawn in the frame the press acted on (R-CR7XB, R-DT3YT),
+/// except that the shortcut passes false if an exit just revealed this tab (R-453WA).
+/// When `skips` is false, ask first under `anchor`
 /// (the × itself, or the all-tabs button for a × in the all-tabs list, which has closed by then).
 ///
 /// An anchor that is gone opens the question in the middle of the window rather than not at all, which is what
@@ -744,19 +748,21 @@ fn ask_to_close(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if skips {
-        set.update(cx, |set, cx| set.close_tab(id, label, cx));
-        return;
-    }
     let open = set
         .read(cx)
         .asking
         .clone()
         .filter(|(_, layer)| layers::is_open(*layer, window, cx));
-    if let Some((asked, layer)) = open {
-        if asked == id {
-            return;
-        }
+    // The shortcut can ask despite Skip. Its anchor must not bypass that
+    // question just because the button itself still sees Skip (R-Z8SP5).
+    if open.as_ref().is_some_and(|(asked, _)| asked == id) {
+        return;
+    }
+    if skips {
+        set.update(cx, |set, cx| set.close_tab(id, label, cx));
+        return;
+    }
+    if let Some((_, layer)) = open {
         layers::close(layer, window, cx);
     }
     let mark = Mark::take(cx);
@@ -952,7 +958,19 @@ pub(crate) type SharedHold = Rc<dyn Fn(&App) -> Hold>;
 /// notice. The push that drops the tab usually follows within a second, and one the helm retried after a failed read
 /// within about three. Longer would bring back a refusal the user has read under the strip when the tab goes for a
 /// reason of its own, which should be silent (R-X6VMT).
+/// A tab that goes within this interval after a refusal or timeout also counts as closed
+/// here, so the shortcut can close the next shell without asking (R-453WA).
 const REFUSED_CLOSE_KEPT: Duration = Duration::from_millis(3500);
+
+/// What the close shortcut would act on now that the shown shell tab has gone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Takeover {
+    /// Cmd+W would delete the session, even when the user closed the last tab themselves.
+    Main,
+    /// A close from this window lets the user keep closing tabs in a row. Only an unexpected
+    /// switch to another shell needs a question (R-453WA).
+    ShellTabAfterExit,
+}
 
 /// A refused close whose tab the strip still lists, kept for [`REFUSED_CLOSE_KEPT`] in case the tab or the set goes and
 /// takes the refusal's line with it.
@@ -1263,12 +1281,9 @@ pub struct TerminalSet {
     /// Successful sibling closes can arrive before the roster changes. These
     /// ids are ineligible for selection until the roster drops them.
     confirmed_closed: HashSet<String>,
-    /// The input as of when the shown shell tab went and the main tab took its place, whichever way it went: its
-    /// shell exited, the user closed it, another window did, or it refused its first attach on this opening. Cmd+W on a
-    /// Mac then changed from closing that tab to deleting the session without the user choosing it, so the next one
-    /// asks ([`TerminalSet::cmd_w_follows_a_tab`], R-X3S14). Any other input ends that, which the mark itself says;
-    /// `None` when no tab has gone that way, or once that input was noticed.
-    main_took_over: Option<Mark>,
+    /// The next close shortcut may have been meant for the tab that just went. Keep the input
+    /// mark with its replacement so a press ignored before the redraw can still ask on retry.
+    takeover: Option<(Takeover, Mark)>,
     /// The pending restore for this opening. An explicit choice takes precedence even if it chooses this same tab.
     restore: Option<Restore>,
     /// The hold every terminal's notices answer to.
@@ -1342,7 +1357,7 @@ pub struct TerminalSet {
     /// ([`DrawnTab`]), and so does the strip turning inert or live ([`DrawnChoice`]). A `RefCell` for the same reason
     /// as `close_anchors`.
     shown_choice: RefCell<ActionFrame<DrawnChoice>>,
-    /// The closes refused a moment ago, at most one per tab ([`Self::remember_refused_close`]).
+    /// Closes refused or timed out a moment ago, at most one per tab ([`Self::remember_refused_close`]).
     refused_closes: Vec<RefusedClose>,
     /// Whether the session pane holds the set out of view for another session ([`Self::park`]).
     parked: bool,
@@ -1455,7 +1470,7 @@ impl TerminalSet {
             tabs: Vec::new(),
             chosen: None,
             confirmed_closed: HashSet::new(),
-            main_took_over: None,
+            takeover: None,
             restore,
             hold,
             agent_focus: cx.focus_handle().tab_stop(true),
@@ -1722,6 +1737,11 @@ impl TerminalSet {
         {
             return;
         }
+        // A deliberate choice supersedes the shell revealed by an exit, even when a reply
+        // makes that choice without another key press.
+        if matches!(self.takeover, Some((Takeover::ShellTabAfterExit, _))) {
+            self.takeover = None;
+        }
         // Notified even when the choice stays: the reveal it armed needs a draw of the strip, and a press that moves no
         // focus (one already on the tab, or a macOS click, which leaves a button unfocused) would cause none.
         self.set_choice(id, cx);
@@ -1800,10 +1820,19 @@ impl TerminalSet {
         self.show_tab(id, cx);
     }
 
-    /// The shown tab has gone, so show `fallback` in its place: an earlier tab, or the main tab. The latter is
-    /// remembered, since it changes what the Mac's Cmd+W does under the user's hand ([`Self::cmd_w_follows_a_tab`]).
-    fn replace_gone_choice(&mut self, fallback: Option<String>, cx: &mut Context<Self>) {
-        self.main_took_over = fallback.is_none().then(|| Mark::take(cx));
+    /// Show the nearest surviving predecessor. Closing tabs in a row through Farhelm stays
+    /// unasked, but switching to the session's Delete on a Mac always warrants a question.
+    fn replace_gone_choice(
+        &mut self,
+        fallback: Option<String>,
+        closed_here: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.takeover = match &fallback {
+            None => Some((Takeover::Main, Mark::take(cx))),
+            Some(_) if !closed_here => Some((Takeover::ShellTabAfterExit, Mark::take(cx))),
+            Some(_) => None,
+        };
         self.set_choice(fallback, cx);
     }
 
@@ -1817,11 +1846,21 @@ impl TerminalSet {
     /// (R-M0DN7), and the user then presses again; that press must ask too. A press that does ask loses nothing by it,
     /// since answering or dismissing the question is input.
     pub(crate) fn cmd_w_follows_a_tab(&mut self, cx: &App) -> bool {
-        self.main_took_over = self
-            .main_took_over
-            .filter(|mark| crate::focus::is_first_input_since(mark, cx))
-            .map(|_| Mark::take(cx));
-        self.main_took_over.is_some()
+        self.follows_takeover(Takeover::Main, cx)
+    }
+
+    /// Ignore the shortcut's own key-down, even if the press cannot act yet (R-M0DN7).
+    /// On a Mac both handlers run for the same key, so each must leave the other's mark alone.
+    fn follows_takeover(&mut self, target: Takeover, cx: &App) -> bool {
+        let Some((taken, mark)) = self.takeover else {
+            return false;
+        };
+        if taken != target {
+            return false;
+        }
+        self.takeover =
+            crate::focus::is_first_input_since(&mark, cx).then(|| (target, Mark::take(cx)));
+        self.takeover.is_some()
     }
 
     /// The card replaces the whole set. Stop taking carried lines now, even if the last frame keeps
@@ -1853,10 +1892,7 @@ impl TerminalSet {
     /// asks this, and [`Self::set_card`] drops it right after.
     pub(crate) fn just_lost_shown_tab(&self, cx: &App) -> bool {
         self.opening.is_some()
-            || self
-                .main_took_over
-                .as_ref()
-                .is_some_and(|mark| crate::focus::is_first_input_since(mark, cx))
+            || matches!(&self.takeover, Some((Takeover::Main, mark)) if crate::focus::is_first_input_since(mark, cx))
     }
 
     /// Switch the drawn surface, including during automatic restoration. The hidden one stays mounted and live, but
@@ -1931,7 +1967,7 @@ impl TerminalSet {
         self.card = card;
         // The card takes the opening tab's place, so the next Cmd+W may still be meant for that tab (R-X3S14).
         if card && self.tabs.is_empty() && self.opening.take().is_some() {
-            self.main_took_over = Some(Mark::take(cx));
+            self.takeover = Some((Takeover::Main, Mark::take(cx)));
         }
         if card {
             self.main.agent_ended(cx);
@@ -2006,7 +2042,7 @@ impl TerminalSet {
         };
         // With no listed shell the recovery card stands alone (R-S4T8H), in the opening tab's place (R-X3S14).
         if self.card && listed.is_empty() && self.opening.take().is_some() {
-            self.main_took_over = Some(Mark::take(cx));
+            self.takeover = Some((Takeover::Main, Mark::take(cx)));
             cx.notify();
         }
         self.follow_main_kind(cx);
@@ -2039,13 +2075,20 @@ impl TerminalSet {
         let listed_ids: HashSet<&str> = listed.iter().map(|tab| tab.id.as_str()).collect();
         self.confirmed_closed
             .retain(|id| listed_ids.contains(id.as_str()));
-        self.post_refused_closes(|tab| !listed_ids.contains(tab), cx);
         if let Some(chosen) = &self.chosen
             && !listed_ids.contains(chosen.as_str())
         {
             let fallback = self.previous_surviving_tab(chosen, |id| listed_ids.contains(id));
-            self.replace_gone_choice(fallback, cx);
+            // A close can end the shell but fail to confirm cleanup.
+            let closed_here = closing(&self.key, chosen, cx)
+                || session::current_operations(cx).is_some_and(|operations| {
+                    operations
+                        .read(cx)
+                        .recently_closed_tab(&OpKey::tab(&self.key, chosen), cx)
+                });
+            self.replace_gone_choice(fallback, closed_here, cx);
         }
+        self.post_refused_closes(|tab| !listed_ids.contains(tab), cx);
         // By id, so a long list from the supervisor costs one lookup per tab.
         let mut old: HashMap<String, Tab> = std::mem::take(&mut self.tabs)
             .into_iter()
@@ -2150,7 +2193,7 @@ impl TerminalSet {
             InitialTabAttach::Refused => {
                 // Often the first sign that the tab's shell ended. Its row then goes later, with the main terminal
                 // already chosen, so the mark has to be taken here ([`Self::replace_gone_choice`]).
-                self.main_took_over = Some(Mark::take(cx));
+                self.takeover = Some((Takeover::Main, Mark::take(cx)));
                 self.show_tab(None, cx);
             }
             InitialTabAttach::Settled => {}
@@ -3385,6 +3428,7 @@ impl TerminalSet {
     /// must not fall back to deleting the session from a main terminal the user has not seen. A refused press is not
     /// replayed when the frame shows; the user presses again. The question, or the close it skips, names the tab as
     /// the shown frame named it, and asks or skips the question as that frame drew **Skip session confirmations**.
+    /// If an exit just revealed another shell, the shortcut asks even with the switch on (R-453WA).
     ///
     /// The tab is scrolled into view first ([`Self::reveal_close`]) so that its question hangs from a × on screen: the
     /// anchor is the one the strip last drew, and its bounds follow the strip once it is laid out at its new offset, so
@@ -3394,6 +3438,9 @@ impl TerminalSet {
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
+        let after_exit = set.update(cx, |set, cx| {
+            set.follows_takeover(Takeover::ShellTabAfterExit, cx)
+        });
         let this = set.read(cx);
         let drawn = this.shown_choice.borrow().current();
         let shown = drawn.as_ref().map(ShownAction::shown);
@@ -3456,7 +3503,7 @@ impl TerminalSet {
         // the widths that frame measured, can differ for one frame after the strip's width crosses a tier.
         let layout = this.layout();
         this.reveal_close(index, this.drawn_layout.get().unwrap_or(layout), layout);
-        ask_to_close(set, &id, &label, skips, &anchor, window, cx);
+        ask_to_close(set, &id, &label, skips && !after_exit, &anchor, window, cx);
         true
     }
 
@@ -3481,6 +3528,8 @@ impl TerminalSet {
         );
         let set = cx.weak_entity();
         let closed = id.to_owned();
+        let owner = operations.downgrade();
+        let attempt = OpKey::tab(&self.key, id);
         // The strip may already have reassigned the number in a frame the user
         // hasn't seen. A later notice needs the name they acted on.
         let label = Some(label.to_owned());
@@ -3490,45 +3539,53 @@ impl TerminalSet {
                 &OpKey::tab(&self.key, id),
                 command,
                 cx,
-                move |settled, cx| match &settled.outcome {
-                    Outcome::Done(_) => {
-                        let _ = set.update(cx, |set, cx| {
-                            if set.tabs.iter().any(|tab| tab.id == closed) {
-                                set.confirmed_closed.insert(closed.clone());
-                            }
-                            if set.chosen.as_deref() == Some(closed.as_str()) {
-                                let fallback = set.previous_surviving_tab(&closed, |_| true);
-                                set.replace_gone_choice(fallback, cx);
-                                set.take_carried(cx);
-                                cx.notify();
-                            }
-                        });
-                    }
-                    // Not found: the supervisor no longer lists the tab or its session, or the helm no longer knows the
-                    // session or its host. Either way the close was refused before it began, so it left no cleanup
-                    // unconfirmed, and once the strip has dropped the tab too there is nothing to tell the user.
-                    // (After a host is removed the tab may still run there, as everything on a forgotten host does,
-                    // R-NJ35R.) This holds for a tab's Close only, not for a 404 to any other request (R-R73TB).
-                    Outcome::Refused(refusal) if refusal.status == 404 => {}
-                    Outcome::Refused(refusal) if refusal.waiting_for_host() => {}
-                    Outcome::Refused(refusal) => {
-                        let notice = Notice::TabCloseRefused(Rc::new(RefusedTabClose::new(
-                            label,
-                            title,
-                            refusal.words.clone(),
-                        )));
-                        // A set that is gone shows nothing any more.
-                        let shown = set
-                            .update(cx, |set, cx| {
-                                set.remember_refused_close(&closed, &notice, cx)
-                            })
-                            .unwrap_or(false);
-                        if !shown {
-                            notices::post(notice, cx);
+                move |settled, cx| {
+                    // A second close can find the tab already gone. In that
+                    // case forget even a previous attempt (R-453WA).
+                    let gone = matches!(&settled.outcome, Outcome::Refused(r) if r.status == 404);
+                    let until =
+                        (!gone).then(|| cx.background_executor().now() + REFUSED_CLOSE_KEPT);
+                    let _ = owner.update(cx, |ops, cx| ops.remember_tab_close(attempt, until, cx));
+                    match &settled.outcome {
+                        Outcome::Done(_) => {
+                            let _ = set.update(cx, |set, cx| {
+                                if set.tabs.iter().any(|tab| tab.id == closed) {
+                                    set.confirmed_closed.insert(closed.clone());
+                                }
+                                if set.chosen.as_deref() == Some(closed.as_str()) {
+                                    let fallback = set.previous_surviving_tab(&closed, |_| true);
+                                    set.replace_gone_choice(fallback, true, cx);
+                                    set.take_carried(cx);
+                                    cx.notify();
+                                }
+                            });
                         }
+                        // Not found: the supervisor no longer lists the tab or its session, or the helm no longer knows the
+                        // session or its host. Either way the close was refused before it began, so it left no cleanup
+                        // unconfirmed, and once the strip has dropped the tab too there is nothing to tell the user.
+                        // (After a host is removed the tab may still run there, as everything on a forgotten host does,
+                        // R-NJ35R.) This holds for a tab's Close only, not for a 404 to any other request (R-R73TB).
+                        Outcome::Refused(refusal) if refusal.status == 404 => {}
+                        Outcome::Refused(refusal) if refusal.waiting_for_host() => {}
+                        Outcome::Refused(refusal) => {
+                            let notice = Notice::TabCloseRefused(Rc::new(RefusedTabClose::new(
+                                label,
+                                title,
+                                refusal.words.clone(),
+                            )));
+                            // A set that is gone shows nothing any more.
+                            let shown = set
+                                .update(cx, |set, cx| {
+                                    set.remember_refused_close(&closed, &notice, cx)
+                                })
+                                .unwrap_or(false);
+                            if !shown {
+                                notices::post(notice, cx);
+                            }
+                        }
+                        // Not an answer the route gives.
+                        Outcome::Accepted(_) => {}
                     }
-                    // Not an answer the route gives.
-                    Outcome::Accepted(_) => {}
                 },
             )
         });

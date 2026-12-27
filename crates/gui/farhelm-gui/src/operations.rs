@@ -76,6 +76,7 @@
 //! caller decides what, if anything, to show from the result.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use farhelm_helm_client::{
     ApiPath, ChannelHandle, Collections, CommandError, Lane, Method, PathError,
@@ -1230,6 +1231,7 @@ pub struct Operations {
     in_flight: HashMap<OpKey, InFlight>,
     failures: HashMap<OpKey, Failure>,
     removals: HashMap<OpKey, RemovalLine>,
+    recent_tab_closes: HashMap<OpKey, Instant>,
     retired: bool,
 }
 
@@ -1241,8 +1243,36 @@ impl Operations {
             in_flight: HashMap::new(),
             failures: HashMap::new(),
             removals: HashMap::new(),
+            recent_tab_closes: HashMap::new(),
             retired: false,
         }
+    }
+
+    /// The pane that sees a tab disappear may have opened after the close
+    /// finished. Keep the deadline with the UI session so that pane can
+    /// recognize our close even after the refusal became a window notice.
+    /// Nothing needs redrawing at expiry, so prune on the next close.
+    pub(crate) fn remember_tab_close(
+        &mut self,
+        key: OpKey,
+        until: Option<Instant>,
+        cx: &mut Context<Self>,
+    ) {
+        let now = cx.background_executor().now();
+        self.recent_tab_closes.retain(|_, end| *end > now);
+        if let Some(end) = until {
+            self.recent_tab_closes.insert(key, end);
+        } else {
+            self.recent_tab_closes.remove(&key);
+        }
+        cx.notify();
+    }
+
+    /// Check at the instant the roster changes, even if no other close has pruned the entry.
+    pub(crate) fn recently_closed_tab(&self, key: &OpKey, cx: &App) -> bool {
+        self.recent_tab_closes
+            .get(key)
+            .is_some_and(|end| *end > cx.background_executor().now())
     }
 
     /// The work in flight on `key`.
@@ -1937,6 +1967,7 @@ impl Operations {
         self.in_flight.clear();
         self.failures.clear();
         self.removals.clear();
+        self.recent_tab_closes.clear();
         cx.notify();
     }
 }
