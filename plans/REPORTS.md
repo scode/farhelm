@@ -136,3 +136,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`mac-activation`](reports/mac-activation.report.md) landed 2026-12-27 in #6956: Use the first Mac click only to activate Farhelm.
 - [`invalid-template-keys`](reports/invalid-template-keys.report.md) landed 2026-12-27 in #6954: Keep template entry open after an unexpected key.
 - [`preserve-final-screen`](reports/preserve-final-screen.report.md) landed 2026-12-27 in #6953: Keep the last screen after an agent crashes.
+- [`chat-reconnect-and-reload-warnings`](reports/chat-reconnect-and-reload-warnings.report.md) landed 2026-12-27 in #6958, #6959, #6960: Persistent reconnect-cutoff notes, preserved Restart reload warnings, and unavailable Reconnect now state.
