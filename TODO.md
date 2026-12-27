@@ -63,6 +63,28 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
+- **Cancel a chat file check when leaving the agent view.** Switching to a shell tab must cancel the pending hover check
+  without waiting for another chat frame. Keep downloads and copies the user started running. From plan
+  `terminal-scrolls-and-draws`. Plan: `plans/queue/chat-cancel-file-checks.md`.
+
+- **Keep Enter from switching targets when a list changes.** If the highlighted session disappears, leave nothing
+  selected until an arrow, search edit or row click. Keep the query and any refusal visible. Keep the selected template
+  in Cmd+J when a new exact match arrives in the background. From plan `launcher-lists-stay-steady`. Plan:
+  `plans/queue/switcher-highlight-stability.md`.
+
+- **Say which folders Checkout Trash can permanently delete.** In per-host and all-host Delete all confirmations, make
+  the button help and both explanations agree on singular and plural counts, separate checked and unchecked entries and
+  explain what can remain on disk. From plan `tests-gui-hosts-and-settings`. Plan:
+  `plans/queue/trash-delete-confirmation-wording.md`.
+
+- **Explain the wait after an unanswered container creation request.** Document the 15 minutes from the original request
+  before repeating it or deleting the entry when no container is found. Tell users when to try Delete again. From plan
+  `tests-helm-store`. Plan: `plans/queue/container-delete-wait-wording.md`.
+
+- **Include rules enforced by tests in changed files.** Have `scripts/spec-for` list missing rules compactly from
+  `enforced_by` test paths, ignoring incidental mentions in comments. From plan `tests-supervisor-stops`. Plan:
+  `plans/queue/spec-for-enforced-by-lookup.md`.
+
 - **Reword the OMP post-restore notification when the conversation reporter cannot be verified.** Whenever Farhelm has
   no verification record for the conversation reporter an OMP session started with (such as after restoring an older
   backup or an unrecorded launch), state plainly that Farhelm cannot verify the session's conversation reporter and can
