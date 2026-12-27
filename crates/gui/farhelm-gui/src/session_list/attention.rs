@@ -759,7 +759,9 @@ fn header(shown: &Shown, heading: String, list: &WeakEntity<SessionList>) -> Any
         Button::new(
             "host-attention-update-all",
             "Update all",
-            help("Update all listed hosts to match this version of Farhelm"),
+            help(
+                "Update all listed hosts to match this version of Farhelm. Sessions keep running.",
+            ),
             Role::Button,
         )
         .tier(Tier::Neutral)
@@ -779,8 +781,8 @@ fn header(shown: &Shown, heading: String, list: &WeakEntity<SessionList>) -> Any
             "host-attention-always-update",
             "Always update",
             help(
-                "Update the listed hosts now and turn on Update remote hosts automatically: later updates install \
-                 without asking. Change this in Settings → Hosts.",
+                "Update the listed hosts now and turn on Update remote hosts automatically. Later updates install \
+                 without asking. Sessions keep running. Turn off automatic updates in Settings → Hosts.",
             ),
             Role::Button,
         )

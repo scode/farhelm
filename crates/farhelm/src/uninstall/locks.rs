@@ -323,9 +323,9 @@ impl RuntimeLocks {
         match file.try_lock() {
             Ok(()) => Ok(file),
             Err(fs::TryLockError::WouldBlock) if name == HELM_LOCK => bail!(
-                "{} is held by another process (usually the Farhelm Desktop app or a helm using \
-                 {}); quit Farhelm Desktop and stop any Farhelm processes you started, then retry \
-                 uninstall",
+                "Farhelm may still be open. Nothing was removed. Stop local sessions and close \
+                 their terminal tabs, quit Farhelm Desktop and stop any Farhelm processes you \
+                 started, then retry uninstall. The lock {} is held by another process using {}.",
                 super::path_text(&path),
                 super::path_text(state_dir)
             ),

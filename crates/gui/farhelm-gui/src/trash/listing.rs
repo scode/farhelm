@@ -481,7 +481,7 @@ enum Known {
 #[derive(Clone, Debug)]
 pub(crate) struct HostSnapshot {
     pub id: i64,
-    /// The registry's name for it, which the old dialog showed ("this machine" for the local host).
+    /// The heading and deletion question share this label. Keep the familiar local name or the user's alias.
     pub name: HostText,
     pub incarnation: u64,
     pub connected: bool,

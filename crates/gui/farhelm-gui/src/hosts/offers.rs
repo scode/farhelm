@@ -521,7 +521,9 @@ impl Update {
     /// machine as [`Update::description`] gives.
     pub(crate) fn help(self, platform: Platform) -> &'static str {
         match (self, platform) {
-            (Update::Available, _) => "Update Farhelm on this host to match this helm",
+            (Update::Available, _) => {
+                "Update Farhelm on this host to match this version. Sessions keep running."
+            }
             (Update::Greyed, Platform::Mac) => {
                 "Update: run the installer again to update this machine"
             }

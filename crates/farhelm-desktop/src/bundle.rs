@@ -397,8 +397,8 @@ impl std::fmt::Display for OwnVersionMissing {
         write!(
             f,
             "farhelm-desktop {} needs its own version of the farhelm binary at {} \
-             and did not find one; an update or uninstall probably removed it, so open Farhelm \
-             again (if that does not help, reinstall Farhelm or set FARHELM_DESKTOP_FARHELM)",
+             and did not find one, so open Farhelm again or, if that fails, reinstall it by \
+             running this in a terminal: {INSTALL_COMMAND}",
             self.version,
             self.program.display()
         )
@@ -462,8 +462,8 @@ fn resolve_sibling_farhelm(
         return Ok(sibling);
     }
     bail!(
-        "farhelm-desktop needs the farhelm binary next to it ({}) and did not find one; \
-         run the install script or set FARHELM_DESKTOP_FARHELM",
+        "farhelm-desktop needs the farhelm binary next to it ({}) and did not find one. \
+         On a Mac, reinstall Farhelm by running this in a terminal: {INSTALL_COMMAND}",
         sibling.display()
     )
 }
@@ -509,15 +509,10 @@ mod tests {
         assert_eq!(chosen, sibling);
     }
 
-    /// A missing sibling fails with the exact text the distribution plan
-    /// specifies, naming the path that was tried.
-    ///
-    /// Asserted verbatim because this string is the entire diagnostic a user
-    /// gets: a GUI binary that refuses to start has no window to explain
-    /// itself in, and the two ways out (the install script, the override)
-    /// have to be in the message or they are nowhere.
+    /// A missing sibling must name the path and give the full reinstall command.
+    /// Startup stops here, so the user cannot reach help in the app.
     #[farhelm_testtrace::test]
-    fn a_missing_sibling_names_the_path_and_both_ways_out() {
+    fn a_missing_sibling_names_the_path_and_reinstall_command() {
         let dir = tempfile::tempdir().expect("temp dir");
         let exe = dir.path().join("farhelm-desktop");
         let error = resolve_sibling_farhelm(&exe, None)
@@ -525,8 +520,8 @@ mod tests {
         assert_eq!(
             format!("{error}"),
             format!(
-                "farhelm-desktop needs the farhelm binary next to it ({}) and did not find one; \
-                 run the install script or set FARHELM_DESKTOP_FARHELM",
+                "farhelm-desktop needs the farhelm binary next to it ({}) and did not find one. \
+                 On a Mac, reinstall Farhelm by running this in a terminal: {INSTALL_COMMAND}",
                 dir.path().join("farhelm").display()
             )
         );
@@ -658,6 +653,7 @@ mod tests {
         let own = contents.join("Versions").join("1.2.3").join("farhelm");
         let expected = own_version_missing("1.2.3", &own).to_string();
         assert!(expected.contains("open Farhelm again"), "{expected}");
+        assert!(expected.contains(INSTALL_COMMAND), "{expected}");
 
         let already_gone =
             supervisor_farhelm(&exe, None, "1.2.3").expect_err("no version folder exists yet");

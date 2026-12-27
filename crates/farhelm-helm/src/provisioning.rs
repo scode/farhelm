@@ -10275,7 +10275,7 @@ master.touch()
                     "- Remove the systemd user unit\n",
                     "  {}\n",
                     "- Reload systemd user units\n",
-                    "- Stop the supervisor and its terminal and agent hosts\n",
+                    "- Stop Farhelm’s background service and end any remaining terminals and agents on this host\n",
                     "- Remove the install directory\n",
                     "  {}\n",
                     "  The Farhelm binary, and anything else in that directory, is removed.\n",
@@ -11552,6 +11552,7 @@ if gate.exists():
             "\"iota\"",
         ] {
             assert!(refusal.contains(counted), "{refusal}");
+            assert!(!refusal.contains(&format!("\"{counted}\"")), "{refusal}");
         }
         for cleared in ["delta", "zeta", "\"eta\""] {
             assert!(!refusal.contains(cleared), "{refusal}");

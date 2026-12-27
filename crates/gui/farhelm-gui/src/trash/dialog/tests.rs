@@ -185,6 +185,29 @@ fn opening_measures_each_reachable_host_and_starts_on_footer_close(cx: &mut Test
     assert_eq!(focused_id(cx).as_deref(), Some("trash-entry-delete-1-a"));
 }
 
+/// A remote alias can match the usual local label. The cards and the permanent deletion
+/// question must still tell the user which machine will lose the checkout.
+#[gpui::test]
+fn a_remote_alias_matching_the_local_label_keeps_delete_targets_distinct(cx: &mut TestAppContext) {
+    let (mut helm, _button, cx) = opened(cx);
+    let alias = "Local (this machine)";
+    let renamed = crate::hosts::tests::aliased(remote(), alias, "dev@build-box.invalid");
+    push_hosts(&mut helm, &[local(), renamed, down()]);
+    test_support::advance(cx, SETTLE);
+    let nodes = frame(cx);
+    assert_eq!(label(&nodes, "trash-host-name-2"), alias);
+    assert_eq!(label(&nodes, "trash-host-name-1"), "this machine");
+    assert_eq!(
+        label(&nodes, "trash-host-delete-1"),
+        "Delete all on this machine"
+    );
+    test_support::click(cx, "trash-entry-delete-1-a");
+    assert_eq!(
+        label(&frame(cx), "trash-confirm-entry"),
+        "Permanently delete a-20261113T174055Z on this machine?"
+    );
+}
+
 /// Why this matters: the dialog is where the user decides what to copy out before cleanup, so each archive must name
 /// its repository, archive time, size and folder, totals that miss a size must say they are partial, and an unreachable
 /// host must stay visible without offering anything (R-QVWQ1, R-DNR1S). Specified: the local host's card names it as
@@ -200,7 +223,7 @@ fn each_host_card_shows_its_archives_and_an_unreachable_host_offers_nothing(
     cx.update(|_, cx| local_time::pin(-8 * 3_600, cx));
     test_support::redraw(cx);
     let nodes = frame(cx);
-    assert_eq!(label(&nodes, "trash-host-name-1"), "this machine");
+    assert_eq!(label(&nodes, "trash-host-name-1"), "Local (this machine)");
     assert_eq!(
         label(&nodes, "trash-host-totals-1"),
         "2 checkouts · 4.0 KiB measured · partial"
@@ -237,7 +260,7 @@ fn each_host_card_shows_its_archives_and_an_unreachable_host_offers_nothing(
     assert!(!pressable(&nodes, "trash-host-delete-3"));
     assert_eq!(
         label(&nodes, "trash-host-delete-1"),
-        "Delete all on this machine"
+        "Delete all on Local (this machine)"
     );
     assert!(node(&nodes, "trash-empty").is_none());
 }
@@ -287,7 +310,7 @@ fn an_entrys_delete_asks_and_keeps_its_row_until_a_listing_confirms_it_gone(
     let nodes = frame(cx);
     assert_eq!(
         label(&nodes, "trash-confirm-entry"),
-        "Permanently delete a-20261113T174055Z on this machine?"
+        "Permanently delete a-20261113T174055Z on Local (this machine)?"
     );
     assert_eq!(
         label(&nodes, "trash-confirm-warning"),
@@ -923,7 +946,7 @@ fn a_failed_removal_offers_retry_through_the_same_delete(cx: &mut TestAppContext
     assert!(take(&mut helm).is_empty(), "Retry must ask too");
     assert_eq!(
         label(&frame(cx), "trash-confirm-entry"),
-        "Permanently delete a-20261113T174055Z on this machine?"
+        "Permanently delete a-20261113T174055Z on Local (this machine)?"
     );
     test_support::click(cx, "prompt-confirm");
     let (_, body) = one_delete(&mut helm);
@@ -1589,7 +1612,7 @@ fn unchecked_folders_can_stay_on_disk_in_both_delete_scopes(cx: &mut TestAppCont
     assert!(node(&nodes, "trash-confirm-checkouts").is_none());
     assert_eq!(
         label(&nodes, "trash-confirm-unchecked"),
-        "Try to delete 1 unchecked entry on this machine?"
+        "Try to delete 1 unchecked entry on Local (this machine)?"
     );
     assert_eq!(label(&nodes, "trash-confirm-unchecked-rest"), caveat);
     assert_eq!(deletion_help(cx), unchecked);
@@ -1603,7 +1626,7 @@ fn unchecked_folders_can_stay_on_disk_in_both_delete_scopes(cx: &mut TestAppCont
     );
     assert_eq!(
         label(&nodes, "trash-confirm-unchecked"),
-        "Also try to delete 1 unchecked entry on this machine?"
+        "Also try to delete 1 unchecked entry on Local (this machine)?"
     );
     assert_eq!(label(&nodes, "trash-confirm-warning"), loss);
     assert_eq!(
@@ -1627,8 +1650,7 @@ fn delete_all_sends_one_frozen_delete_per_reachable_host(cx: &mut TestAppContext
     let (mut helm, button, cx) = opened(cx);
     test_support::click(cx, "trash-delete-all");
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
-    let asked =
-        "Delete 3 trashed checkouts (46.0 MiB measured · partial) on this machine, build-box?";
+    let asked = "Delete 3 trashed checkouts (46.0 MiB measured · partial) on Local (this machine), build-box?";
     let nodes = frame(cx);
     assert_eq!(label(&nodes, "trash-confirm-checkouts"), asked);
     assert_eq!(

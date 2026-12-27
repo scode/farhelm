@@ -435,13 +435,13 @@ pub(crate) fn urgency(state: &HostStateView) -> Option<Urgency> {
 /// The inline button's hover for `state`, and the attention list's Update's, as the old app gave both the same
 /// `host_update_title`; `None` where the button draws none ([`urgency`]). The host's build and the helm's
 /// (with both protocols for a skew), whether updating is optional or required, and that clicking installs the helm's
-/// version, in the old `host_update_title`'s words. Host builds are host text. A connected host's helm build is this
+/// version without stopping sessions. Host builds are host text. A connected host's helm build is this
 /// build's, as for the Too new hover (`identity::phase::hover`).
 ///
 /// It also names another Farhelm that manages the host, before the click: the user can go ahead, but the update can lock
 /// that Farhelm out (R-B6TC1).
 pub(crate) fn hover(state: &HostStateView) -> Option<HostSentence> {
-    const CLICK: &str = " — click to update.";
+    const CLICK: &str = " — click to update. Sessions keep running.";
     let sentence = HostSentence::new("host-update-help").text("Host runs Farhelm ");
     match (state, urgency(state)?) {
         (HostStateView::Connected { build_version, .. }, Urgency::Optional) => Some(
