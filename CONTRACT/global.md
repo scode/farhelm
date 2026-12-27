@@ -63,10 +63,11 @@ are the qualities Farhelm is built around.
 **Fault model**
 
 - R-DCCV6: Each host's local filesystem is assumed healthy: I/O errors, hangs or a full disk may fail or halt that host,
-  even losing durable state, with no recovery machinery added (one exception in detail: a directly integrated agent's
-  failed Restart whose undo cannot be saved); a network drive that holds checkouts and has stopped responding may
-  likewise keep that host unreachable (in detail); a remote host's broken filesystem still never freezes or breaks the
-  helm or stops it serving other hosts, except that for a malicious or arbitrarily broken host R-S4PS3 supersedes this.
+  even losing durable state, with no recovery machinery added (two exceptions in detail, a directly integrated agent's
+  failed Restart whose undo cannot be saved and an unreadable launch folder at supervisor startup); a network drive that
+  holds checkouts and has stopped responding may likewise keep that host unreachable (in detail); a remote host's broken
+  filesystem still never freezes or breaks the helm or stops it serving other hosts, except that for a malicious or
+  arbitrarily broken host R-S4PS3 supersedes this.
 - R-2N1JJ: No complexity is added to compensate for a slow remote host or a slow helm machine, as long as the helm never
   freezes and one slow host never stops it serving the others.
 - R-CZJE4: A remote host's failures or malicious behavior must not disrupt unrelated hosts or ordinary helm and GUI
@@ -279,11 +280,16 @@ waits for its own supervisor first, so no host can be reached through it until t
 Why that is accepted: it takes a drive that stops responding and a supervisor restart at the same time, and the host
 recovers once the drive responds.
 
-One case is not accepted: when a directly integrated agent's Restart fails and undoing it cannot be saved, the session
-keeps its old conversation, can still be opened while that supervisor runs, and can be stopped and restarted once the
-database accepts writes again. If the supervisor restarts first, the session can no longer be opened or stopped, only
-restarted, replaced or deleted, and that Restart still brings the conversation back
+Two cases are not accepted. First, when a directly integrated agent's Restart fails and undoing it cannot be saved, the
+session keeps its old conversation, can still be opened while that supervisor runs, and can be stopped and restarted
+once the database accepts writes again. If the supervisor restarts first, the session can no longer be opened or
+stopped, only restarted, replaced or deleted, and that Restart still brings the conversation back
 (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
+
+Second, when the supervisor cannot read its launch folder at startup, running agents it still reaches keep working. It
+keeps trying to read the folder so other sessions recover without another supervisor restart
+(`crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md`, R-6EKEX, R-WQRM7). This asks for no recovery
+from any other filesystem failure.
 
 The boundary is host isolation: requests involving the affected host may fail or remain pending, but, apart from the app
 not opening as described above, the helm must otherwise continue to function. The allowance concerns filesystem errors

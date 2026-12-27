@@ -238,6 +238,7 @@ change in the runtime's liveness answer alone hints connected helms (R-MQYER), s
 change with it.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::unlisted_launch_records_hide_a_hostless_chat_error_until_repair,
 test:crates/farhelm-supervisor/src/service/status.rs::a_direct_errors_agent_ended_needs_authoritative_exit_evidence,
 test:crates/farhelm-supervisor/src/service/core/direct_agents.rs::a_change_in_whether_the_agent_ended_alone_changes_the_listing,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retained_direct_start_failure_lists_its_agent_ended_and_deletes_as_ended,

@@ -256,6 +256,9 @@ fn an_accepted_launch_keeps_the_first_message_on_the_failure_card(cx: &mut gpui:
         )
         .is_some()
     );
+    // An unreadable launch folder can hide the failure without resolving
+    // delivery. The only copy must stay available while the host retries.
+    assert!(update(session("b").status_lost()).is_some());
     let ended = || session("b").status(json!({"state":"exited", "exit_code":0}));
     assert!(update(ended().restart_offer("resume")).is_none());
     assert!(update(ended().restart_offer("not_captured")).is_some());

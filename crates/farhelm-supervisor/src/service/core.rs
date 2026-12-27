@@ -4901,7 +4901,24 @@ pub(crate) struct SessionEntry {
     pub(crate) scope: Option<String>,
 }
 
+/// Only startup owns cleanup across sessions. A live retry holds the scan
+/// lock itself and installs tabs separately into existing session cells.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reconciliation {
+    Startup,
+    DirectoryRetry,
+}
+
 impl SessionEntry {
+    /// Missing agent and tab records share the same directory retry.
+    fn needs_launch_directory(&self) -> bool {
+        self.run.recovery == LaunchRecovery::FolderUnreadable
+            || self
+                .session
+                .unread_tabs
+                .load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// Restart may still find the host alive. Keep the prompts it
     /// might have missed as well as the copy for a dead host.
     fn previous_prompts(&self) -> Option<Arc<crate::direct_agent::runtime::Recovery>> {
@@ -4969,11 +4986,13 @@ impl SessionEntry {
     }
 }
 
-/// What startup learned that the restored row alone cannot say. Only Unreadable
-/// disqualifies the row as evidence. A verified later host has a runtime whose
-/// first reading supersedes the backup's status.
+/// What startup learned beyond the restored row. Both unreadable cases
+/// withhold the row's outcome. Only a missing folder listing gets a
+/// directory retry (R-WQRM7).
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(crate) enum LaunchRecovery {
+    /// Missing directory evidence can be recovered without a supervisor restart.
+    FolderUnreadable,
     #[default]
     /// The row and runtime can be interpreted as at any ordinary restart.
     Ordinary,
@@ -4990,7 +5009,7 @@ pub(crate) enum LaunchRecovery {
 impl LaunchRecovery {
     /// A placeholder for an unread host cannot prove that a launch ended.
     pub(crate) fn unreadable(self) -> bool {
-        self == Self::Unreadable
+        matches!(self, Self::Unreadable | Self::FolderUnreadable)
     }
 
     /// The runtime keeps its core across reconnects. Once it has restored
@@ -5234,6 +5253,9 @@ impl RunCells {
 /// than contain them.
 #[derive(Clone)]
 pub(crate) struct SessionCells {
+    /// A failed listing leaves the tab count unknown across agent restarts.
+    /// Only a complete listing under the lifecycle claim clears this mark.
+    pub(crate) unread_tabs: Arc<std::sync::atomic::AtomicBool>,
     /// Published activity time in Unix seconds (R-8XQ6X). The ticker
     /// can have seen newer work already ([`Self::held_activity_at`]).
     ///
@@ -5449,7 +5471,7 @@ pub(crate) fn notification_cell()
 ///   starts until the tab is published in its session's cell (under
 ///   `sessions`), or until its shell is found not alive or the open gives
 ///   the host up, whichever is first. It is taken
-///   exclusively, with nothing else of this table taken while it is held,
+///   exclusively, with no nested locks except in directory recovery below,
 ///   to remove the socket file of a host just ended (by a create, a tab's
 ///   close or failed open, or by Delete under its lifecycle claim), and by
 ///   `serve`'s reload around its scan of the socket directory and the
@@ -5461,12 +5483,18 @@ pub(crate) fn notification_cell()
 ///   of the sockets that scan found gone, after the same reading of
 ///   `sessions` and before the reclaim ends any host, and around each removal
 ///   of the launch records whose hosts it found gone, with their sockets.
-///   Re-adoption does not take it: it contacts only the one socket a launch
+///   Single-host re-adoption does not take it: it contacts only the socket a launch
 ///   recorded, which no spawn can be starting. A lifecycle claim comes
 ///   first when one is needed. Host startup and adoption run under the
 ///   fence. Acquiring `attachments` stays outside it.
+///   Directory recovery takes lifecycle claims without waiting, then
+///   `host_adoption`, then exclusive `host_scan` before consulting `sessions`
+///   and the Restart maps for sockets to skip and again to install.
+///   Settling a tab start can delay spawns, never a listing or terminal.
 /// - `host_adoption`, after a lifecycle claim and before `host_scan` and
-///   `sessions`: a re-adoption takes it, holding the session's claim (taken
+///   `sessions`: directory recovery holds it under all its claims through
+///   both scans, adoptions and installs. Single-host re-adoption waits
+///   for that pass, taking it under its own session's claim (taken
 ///   without waiting), only around swapping its outcome into `sessions`;
 ///   `serve`'s reload takes it, with no claim, from collecting the
 ///   terminals it keeps through host adoption until its map replaces the
@@ -7370,7 +7398,7 @@ impl Supervisor {
         may_write: bool,
         capture_locks: &Arc<KeyedLocks>,
         may_record: &Arc<std::sync::atomic::AtomicBool>,
-        mut hosts: HostDiscovery,
+        hosts: HostDiscovery,
     ) -> anyhow::Result<(HashMap<String, Arc<SessionEntry>>, bool, Option<String>)> {
         // Startup-exclusive archive reconciliation (Design E): this runs
         // BEFORE any session is reloaded, so no runtime mutex — and in
@@ -7614,10 +7642,161 @@ impl Supervisor {
             super::launch_artifacts::clear_other_boot_records(state_dir, tag).await;
         }
 
+        let recorded_launches = host_handover::RecordedLaunches::read(state_dir).await;
+        let (sessions, launched) = Self::reconcile_host_rows(
+            state_dir,
+            store,
+            seams,
+            may_write,
+            capture_locks,
+            may_record,
+            hosts,
+            rows,
+            cleaned_launches,
+            boot_tag.as_deref(),
+            &recorded_launches,
+            Reconciliation::Startup,
+        )
+        .await;
+
+        // Create reservations (PLAN_M3.md item 6), reconciled from the
+        // same verdicts this pass just reached rather than by a second,
+        // parallel probe: a pending reservation whose launching row this
+        // pass resolved is the SAME case a retry sees from the other side
+        // (`reserved_launch_evidence`, which carries the full rationale for
+        // the provenance rule). This pass reads a SUBSET of that function's
+        // sources: terminal, sentinel, scope, but not the conversation report,
+        // and its terminal reading is the host scan taken at the start of
+        // this pass rather than the hosts asked as each reservation is
+        // decided. That errs the safe way: a reservation this pass cannot
+        // settle stays pending for the retry. Settling here is what
+        // makes the crash windows survivable across a RESTART with no retry
+        // in sight — by the time a client retries, the answer is already
+        // recorded.
+        //
+        // Settlement requires PROVENANCE, not merely a non-launching
+        // status. A terminal address (recorded, or found by this pass)
+        // means something saw this session's terminal; an actual sentinel
+        // means its launch ran.
+        // `Interrupted` proves nothing on its own — the reboot conversion
+        // blankets `Launching` rows too, so a create that crashed before
+        // ever reaching a terminal comes back from a reboot looking terminal, and
+        // settling THAT as created would replay a session that never
+        // existed and can never run. Those, like every other reservation
+        // whose launch left no trace, stay pending: only a retry can create
+        // the session the client asked for, under the identities the
+        // reservation already holds.
+        // The cgroup is a third source of provenance, asked here rather than
+        // in the row loop above because it costs a D-Bus round trip per
+        // question and only pending reservations have a question worth
+        // asking: a live scope with the reserved launch's name can only have
+        // been created inside that launch's own terminal, and it is the
+        // only evidence that survives the terminal, the sentinel, and the
+        // host all being gone while a daemon the launch spawned runs on.
+        // Failing to ask (an unreachable manager) leaves the reservation
+        // pending, which is the same answer every other unresolved source
+        // produces.
+        if may_write {
+            match store.pending_reservations().await {
+                Ok(pending) => {
+                    let mut settled: Vec<Settlement> = Vec::new();
+                    for reservation in pending {
+                        let mut evidence = launched.contains(&reservation.session_id);
+                        if !evidence
+                            && seams.scopes.available().await
+                            && let Some(unit) = crate::scope::unit_name(&reservation.session_id, 0)
+                        {
+                            evidence = seams.scopes.exists(&unit).await.unwrap_or(false);
+                        }
+                        // The launch sentinel (R1.2's replacement for the
+                        // Error-outcome shortcut this loop used to take):
+                        // the shim writes it when a launch fails,
+                        // so it is evidence even when the terminal address was never
+                        // recorded and the terminal is gone. A retained
+                        // create-refusal row — an Error the REFUSAL wrote,
+                        // with the shim never having run — has no sentinel,
+                        // no scope, and no terminal address, and stays pending (its
+                        // intent is normally already settled `Failed`
+                        // anyway, so it never reaches this probe at all).
+                        if !evidence
+                            && let Ok(Some(_)) =
+                                read_launch_sentinel(state_dir, reservation.session_id.as_str(), 0)
+                                    .await
+                        {
+                            evidence = true;
+                        }
+                        if evidence {
+                            settled.push(Settlement {
+                                intent_key: reservation.intent_key,
+                                session_id: reservation.session_id,
+                                outcome: ReservationOutcome::Created,
+                            });
+                        }
+                    }
+                    if let Err(e) = store.settle_reservations(settled).await {
+                        warn!(
+                            error = %format!("{e:#}"),
+                            "could not settle this reload's create reservations; \
+                             a retry of those intents will reconcile them itself"
+                        );
+                    }
+                }
+                // Tolerated like the reconciliation write above, and for
+                // the same reason: a supervisor that refused to start over
+                // idempotency bookkeeping would strand every live session
+                // it was supposed to be reattaching. The cost of skipping
+                // it is bounded — a retry reaching `create_session` does
+                // the same reconciliation itself.
+                Err(e) => warn!(
+                    error = %format!("{e:#}"),
+                    "could not load pending create reservations; leaving them for a retry"
+                ),
+            }
+        }
+        // Every reloaded session gets its stored notifications; a store that
+        // cannot be read leaves the cell empty rather than failing startup
+        // over a diagnostic.
+        for (id, entry) in &sessions {
+            match store.session_notification_records(id).await {
+                Ok(stored) => {
+                    *entry
+                        .session
+                        .notifications
+                        .lock()
+                        .expect("notification cell poisoned") = stored;
+                }
+                Err(error) => {
+                    warn!(session = %id, error = %format!("{error:#}"),
+                        "could not read a session's notifications");
+                }
+            }
+        }
+        Ok((sessions, may_write, boot_tag))
+    }
+
+    /// Reconcile only the rows supplied by the caller. Directory recovery
+    /// needs startup's evidence rules (including hostless chat errors), but
+    /// owns neither unclaimed sessions nor startup's global cleanup.
+    #[allow(clippy::too_many_arguments)]
+    async fn reconcile_host_rows(
+        state_dir: &Path,
+        store: &SessionStore,
+        seams: &SupervisorSeams,
+        may_write: bool,
+        capture_locks: &Arc<KeyedLocks>,
+        may_record: &Arc<std::sync::atomic::AtomicBool>,
+        mut hosts: HostDiscovery,
+        mut rows: Vec<crate::store::StoredSession>,
+        mut cleaned_launches: HashSet<(String, i64)>,
+        boot_tag: Option<&str>,
+        recorded_launches: &host_handover::RecordedLaunches,
+        phase: Reconciliation,
+    ) -> (HashMap<String, Arc<SessionEntry>>, HashSet<String>) {
         // Host rows' terminals, from discovery (the docs' "Host rows"). After
         // the boot classification, so a row a reboot interrupted is matched
         // with what it now is.
         let tab_discovery = host_tabs::TabDiscovery {
+            skip: HashSet::new(),
             owns_state_dir: hosts.owns_state_dir,
             options: hosts.options.clone(),
             held: hosts.tabs.clone(),
@@ -7650,15 +7829,11 @@ impl Supervisor {
                 crate::hosts::HostName::parse(handle.socket().file_name()?.to_str()?)
             })
             .collect();
-        // Which launches left records: what a row an older database left
-        // behind is brought up to date by (the docs' "Rows an older database
-        // left behind"). Both kinds of agent's rows are, terminal agents'
-        // here and direct agents' right below, before anything is decided
-        // from a row.
-        let recorded_launches = host_handover::RecordedLaunches::read(state_dir).await;
+        // The launch directory can be newer than a restored database.
+        // Use one listing for both kinds of agent before trusting any row.
         let later_launches = host_handover::LaterLaunches {
-            boot_tag: boot_tag.as_deref(),
-            recorded: &recorded_launches,
+            boot_tag,
+            recorded: recorded_launches,
             store,
             may_write,
             scoped: !seams.scopes.is_disabled(),
@@ -7692,7 +7867,20 @@ impl Supervisor {
                 )
                 .await
                 {
-                    direct_agents::LaterDirect::Unchanged => {}
+                    direct_agents::LaterDirect::Unchanged => {
+                        // The launch lookup guards recorded sockets. Guard the
+                        // stored address too before handing it to a runtime,
+                        // even if a damaged row names another session's host.
+                        if crate::hosts::HostName::parse(&row.terminal_address)
+                            .is_some_and(|name| held_agent_sockets.contains(&name))
+                        {
+                            host_handover::stand_for_later_launch(row);
+                            recovery.insert(row.id.clone(), LaunchRecovery::Unreadable);
+                        }
+                    }
+                    direct_agents::LaterDirect::FolderUnreadable => {
+                        recovery.insert(row.id.clone(), LaunchRecovery::FolderUnreadable);
+                    }
                     direct_agents::LaterDirect::Adopted(host) => {
                         recovery.insert(row.id.clone(), LaunchRecovery::AwaitingFirstState);
                         verified.insert(row.id.clone(), host);
@@ -7707,12 +7895,16 @@ impl Supervisor {
         // kind: a session whose agent has no terminal can still have live
         // tab hosts. Each goes into its session's cell below. Tab hosts are
         // never superseded: the rule looks at agent hosts only.
-        let mut tab_hosts = host_tabs::adopt_tab_hosts(
-            state_dir,
-            tab_discovery,
-            &rows.iter().map(|row| row.id.clone()).collect(),
-        )
-        .await;
+        let (mut tab_hosts, tabs_read) = if phase == Reconciliation::DirectoryRetry {
+            (HashMap::new(), true)
+        } else {
+            host_tabs::adopt_tab_hosts(
+                state_dir,
+                tab_discovery,
+                &rows.iter().map(|row| row.id.clone()).collect(),
+            )
+            .await
+        };
         // Two passes over the rows: decide every transition against the
         // freshly loaded outcomes, commit them together, then build the
         // map from what was COMMITTED (which may differ from what this
@@ -7816,7 +8008,7 @@ impl Supervisor {
                     && owns_state_dir
                     && direct_agents::reloaded_error_has_no_host(
                         state_dir,
-                        boot_tag.as_deref(),
+                        boot_tag,
                         row,
                         &seams.faults,
                         &held_agent_sockets,
@@ -7862,7 +8054,7 @@ impl Supervisor {
                 {
                     direct_agents::reloaded_launch_host(
                         state_dir,
-                        boot_tag.as_deref(),
+                        boot_tag,
                         row,
                         &seams.faults,
                         &held_agent_sockets,
@@ -8194,10 +8386,13 @@ impl Supervisor {
         // the rows as just committed, so a restart this pass confirmed by its
         // new host's tag supersedes its old host now. Only a supervisor that
         // may write ends anything; one that may not leaves them as they are.
-        if may_write {
+        // A confirmed address on a later generation proves replacement even
+        // when we cannot list launch records. A directory retry has no
+        // authority to sweep hosts outside the sessions it recovers.
+        if may_write && phase == Reconciliation::Startup {
             host_handover::end_superseded_hosts(
                 state_dir,
-                boot_tag.as_deref(),
+                boot_tag,
                 store,
                 earlier_hosts,
                 no_spawns,
@@ -8428,6 +8623,7 @@ impl Supervisor {
                         activity: ActivitySample::reloaded(),
                     },
                     session: SessionCells {
+                        unread_tabs: Arc::new(std::sync::atomic::AtomicBool::new(!tabs_read)),
                         // The timestamp beside it IS restored, and the two are
                         // not in tension. What the sampler holds is a claim
                         // about now — this terminal looks like this, it has been
@@ -8460,119 +8656,319 @@ impl Supervisor {
             );
         }
 
-        // Create reservations (PLAN_M3.md item 6), reconciled from the
-        // same verdicts this pass just reached rather than by a second,
-        // parallel probe: a pending reservation whose launching row this
-        // pass resolved is the SAME case a retry sees from the other side
-        // (`reserved_launch_evidence`, which carries the full rationale for
-        // the provenance rule). This pass reads a SUBSET of that function's
-        // sources: terminal, sentinel, scope, but not the conversation report,
-        // and its terminal reading is the host scan taken at the start of
-        // this pass rather than the hosts asked as each reservation is
-        // decided. That errs the safe way: a reservation this pass cannot
-        // settle stays pending for the retry. Settling here is what
-        // makes the crash windows survivable across a RESTART with no retry
-        // in sight — by the time a client retries, the answer is already
-        // recorded.
-        //
-        // Settlement requires PROVENANCE, not merely a non-launching
-        // status. A terminal address (recorded, or found by this pass)
-        // means something saw this session's terminal; an actual sentinel
-        // means its launch ran.
-        // `Interrupted` proves nothing on its own — the reboot conversion
-        // blankets `Launching` rows too, so a create that crashed before
-        // ever reaching a terminal comes back from a reboot looking terminal, and
-        // settling THAT as created would replay a session that never
-        // existed and can never run. Those, like every other reservation
-        // whose launch left no trace, stay pending: only a retry can create
-        // the session the client asked for, under the identities the
-        // reservation already holds.
-        // The cgroup is a third source of provenance, asked here rather than
-        // in the row loop above because it costs a D-Bus round trip per
-        // question and only pending reservations have a question worth
-        // asking: a live scope with the reserved launch's name can only have
-        // been created inside that launch's own terminal, and it is the
-        // only evidence that survives the terminal, the sentinel, and the
-        // host all being gone while a daemon the launch spawned runs on.
-        // Failing to ask (an unreachable manager) leaves the reservation
-        // pending, which is the same answer every other unresolved source
-        // produces.
-        if may_write {
-            match store.pending_reservations().await {
-                Ok(pending) => {
-                    let mut settled: Vec<Settlement> = Vec::new();
-                    for reservation in pending {
-                        let mut evidence = launched.contains(&reservation.session_id);
-                        if !evidence
-                            && seams.scopes.available().await
-                            && let Some(unit) = crate::scope::unit_name(&reservation.session_id, 0)
-                        {
-                            evidence = seams.scopes.exists(&unit).await.unwrap_or(false);
-                        }
-                        // The launch sentinel (R1.2's replacement for the
-                        // Error-outcome shortcut this loop used to take):
-                        // the shim writes it when a launch fails,
-                        // so it is evidence even when the terminal address was never
-                        // recorded and the terminal is gone. A retained
-                        // create-refusal row — an Error the REFUSAL wrote,
-                        // with the shim never having run — has no sentinel,
-                        // no scope, and no terminal address, and stays pending (its
-                        // intent is normally already settled `Failed`
-                        // anyway, so it never reaches this probe at all).
-                        if !evidence
-                            && let Ok(Some(_)) =
-                                read_launch_sentinel(state_dir, reservation.session_id.as_str(), 0)
-                                    .await
-                        {
-                            evidence = true;
-                        }
-                        if evidence {
-                            settled.push(Settlement {
-                                intent_key: reservation.intent_key,
-                                session_id: reservation.session_id,
-                                outcome: ReservationOutcome::Created,
-                            });
-                        }
-                    }
-                    if let Err(e) = store.settle_reservations(settled).await {
-                        warn!(
-                            error = %format!("{e:#}"),
-                            "could not settle this reload's create reservations; \
-                             a retry of those intents will reconcile them itself"
-                        );
-                    }
-                }
-                // Tolerated like the reconciliation write above, and for
-                // the same reason: a supervisor that refused to start over
-                // idempotency bookkeeping would strand every live session
-                // it was supposed to be reattaching. The cost of skipping
-                // it is bounded — a retry reaching `create_session` does
-                // the same reconciliation itself.
-                Err(e) => warn!(
-                    error = %format!("{e:#}"),
-                    "could not load pending create reservations; leaving them for a retry"
-                ),
-            }
+        (sessions, launched)
+    }
+
+    /// Repeat discovery with the constructor's runtimes still attached.
+    /// The caller holds host_adoption through replacement of the map.
+    async fn reload_for_serve(
+        &self,
+    ) -> anyhow::Result<(HashMap<String, Arc<SessionEntry>>, bool, Option<String>)> {
+        let (adopted, tabs, direct, recovery) = {
+            let sessions = self.sessions.lock().await;
+            let adopted = sessions
+                .iter()
+                .filter_map(|(id, entry)| {
+                    entry
+                        .terminal
+                        .as_ref()
+                        .map(|host| (id.clone(), (entry.generation, host.clone())))
+                })
+                .collect();
+            // The constructor's tab runtimes, kept the same way.
+            let tabs = sessions
+                .iter()
+                .map(|(id, entry)| {
+                    (
+                        id.clone(),
+                        host_tabs::host_tabs_of(&entry.session.host_tabs),
+                    )
+                })
+                .filter(|(_, tabs)| !tabs.is_empty())
+                .collect();
+            // The constructor's direct agents' runtimes, kept the same way.
+            let direct = sessions
+                .iter()
+                .filter_map(|(id, entry)| {
+                    entry
+                        .direct
+                        .as_ref()
+                        .map(|direct| (id.clone(), (entry.generation, direct.clone())))
+                })
+                .collect();
+            // Reusing a handle must also preserve the reason for its unknown status.
+            let recovery = sessions
+                .iter()
+                .filter(|(_, entry)| entry.run.recovery != LaunchRecovery::Ordinary)
+                .map(|(id, entry)| (id.clone(), entry.run.recovery))
+                .collect();
+            (adopted, tabs, direct, recovery)
+        };
+        Self::reload_sessions_with_hosts(
+            &self.state_dir,
+            &self.store,
+            &self.seams,
+            true,
+            &self.capture_locks,
+            &self.may_record,
+            HostDiscovery {
+                owns_state_dir: true,
+                options: Self::host_reload_options(&self.seams, &self.host_liveness),
+                adopted,
+                no_spawns: Some(Arc::clone(&self.host_scan)),
+                gone: Arc::clone(&self.gone_hosts),
+                tabs,
+                direct,
+                recovery,
+            },
+        )
+        .await
+    }
+
+    /// Recover the subset left undecided by an incomplete launch listing.
+    /// Claim before taking either scan lock. A busy session gets another
+    /// chance without holding up the rest. Return true when no work remains.
+    async fn recover_launch_directory(&self) -> bool {
+        use std::sync::atomic::Ordering;
+        if !self.owns_state_dir() || self.hosts_stopping() {
+            return false;
         }
-        // Every reloaded session gets its stored notifications; a store that
-        // cannot be read leaves the cell empty rather than failing startup
-        // over a diagnostic.
-        for (id, entry) in &sessions {
-            match store.session_notification_records(id).await {
-                Ok(stored) => {
-                    *entry
-                        .session
-                        .notifications
-                        .lock()
-                        .expect("notification cell poisoned") = stored;
-                }
+        let recorded = host_handover::RecordedLaunches::read(&self.state_dir).await;
+        if !recorded.complete() {
+            return false;
+        }
+        let claims: HashMap<_, _> = self
+            .sessions
+            .lock()
+            .await
+            .iter()
+            .filter(|(_, entry)| entry.needs_launch_directory())
+            .filter_map(|(id, _)| Some((id.clone(), self.lifecycle_locks.try_claim(id)?)))
+            .collect();
+        if claims.is_empty() {
+            return false;
+        }
+        let mut rows = Vec::new();
+        for id in claims.keys() {
+            match self.store.session(id).await {
+                Ok(Some(row)) => rows.push(row),
+                Ok(None) => continue,
                 Err(error) => {
-                    warn!(session = %id, error = %format!("{error:#}"),
-                        "could not read a session's notifications");
+                    warn!(%id,%error,"could not reload session for launch directory recovery")
                 }
             }
         }
-        Ok((sessions, may_write, boot_tag))
+
+        let _adoption = self.host_adoption.lock().await;
+        let _scan = self.host_scan.write().await;
+        // A host may have started while the lock was pending. Collect the
+        // exclusion set only now, including sessions we couldn't claim.
+        // A Restart can hide an old terminal from both maps.
+        let mut discovery = HostDiscovery {
+            owns_state_dir: true,
+            options: Self::host_reload_options(&self.seams, &self.host_liveness),
+            adopted: HashMap::new(),
+            no_spawns: None,
+            gone: Arc::clone(&self.gone_hosts),
+            tabs: HashMap::new(),
+            direct: HashMap::new(),
+            recovery: HashMap::new(),
+        };
+        let mut generations = HashMap::new();
+        {
+            let sessions = self.sessions.lock().await;
+            if self.hosts_stopping()
+                || !self
+                    .restarting_rows
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_empty()
+            {
+                return false;
+            }
+            rows.retain(|row| {
+                sessions.get(&row.id).is_some_and(|entry| {
+                    if entry.run.recovery == LaunchRecovery::FolderUnreadable
+                        && entry.generation == row.generation
+                    {
+                        generations.insert(row.id.clone(), entry.generation);
+                        true
+                    } else {
+                        false
+                    }
+                })
+            });
+            for (id, entry) in sessions.iter() {
+                if let Some(host) = &entry.terminal
+                    && !generations.contains_key(id)
+                {
+                    discovery
+                        .adopted
+                        .insert(id.clone(), (entry.generation, host.clone()));
+                }
+                if let Some(handle) = &entry.direct {
+                    discovery
+                        .direct
+                        .insert(id.clone(), (entry.generation, handle.clone()));
+                }
+                discovery
+                    .tabs
+                    .insert(id.clone(), host_tabs_of(&entry.session.host_tabs));
+            }
+            for (id, cell) in self
+                .restarting_tabs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+            {
+                discovery.tabs.insert(id.clone(), host_tabs_of(cell));
+            }
+        }
+
+        let (recovered, _) = Self::reconcile_host_rows(
+            &self.state_dir,
+            &self.store,
+            &self.seams,
+            self.may_record(),
+            &self.capture_locks,
+            &self.may_record,
+            discovery,
+            rows,
+            HashSet::new(),
+            self.boot_tag(),
+            &recorded,
+            Reconciliation::DirectoryRetry,
+        )
+        .await;
+        let mut changed = false;
+        let mut cells = HashMap::new();
+        let mut held = HashMap::new();
+        let mut skip = HashSet::new();
+        {
+            let mut sessions = self.sessions.lock().await;
+            for (id, mut new) in recovered {
+                if !self.hosts_stopping()
+                    && let Some(old) = sessions.get_mut(&id)
+                    && old.generation == generations[&id]
+                    && old.run.recovery == LaunchRecovery::FolderUnreadable
+                {
+                    // Only the run changes. Keep concurrent activity, notification
+                    // and tab updates visible through the original shared cells.
+                    Arc::get_mut(&mut new)
+                        .expect("unpublished recovered entry")
+                        .session = old.session.clone();
+                    if let Some(handle) = &new.direct {
+                        self.watch_direct_status(handle);
+                        if let Some(name) = direct_agents::socket_name(handle.socket()) {
+                            self.agent_hosts_driven_here
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .insert(name);
+                        }
+                    }
+                    changed |= super::status::entry_info(old) != super::status::entry_info(&new);
+                    *old = new;
+                } else {
+                    if let Some(host) = &new.terminal {
+                        host.abort()
+                    }
+                    if let Some(handle) = &new.direct {
+                        handle.close_for_stop(None)
+                    }
+                }
+            }
+            // Only claimed cells may be passed to tab adoption. It retires
+            // held tabs for sessions missing from its input.
+            for (id, entry) in sessions.iter() {
+                let tabs = host_tabs_of(&entry.session.host_tabs);
+                for host in entry.terminal.iter().chain(tabs.iter().map(|t| &t.host)) {
+                    if let Some(name) = host.socket().file_name() {
+                        skip.insert(name.to_os_string());
+                    }
+                }
+                if claims.contains_key(id) && entry.session.unread_tabs.load(Ordering::Acquire) {
+                    cells.insert(id.clone(), entry.session.host_tabs.clone());
+                    held.insert(id.clone(), tabs);
+                }
+            }
+            for cell in self
+                .restarting_tabs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .values()
+            {
+                for tab in host_tabs_of(cell) {
+                    if let Some(name) = tab.host.socket().file_name() {
+                        skip.insert(name.to_os_string());
+                    }
+                }
+            }
+        }
+        if changed {
+            self.hint_sessions_changed()
+        }
+        if !cells.is_empty() && !self.hosts_stopping() {
+            let (mut found, complete) = host_tabs::adopt_tab_hosts(
+                &self.state_dir,
+                host_tabs::TabDiscovery {
+                    owns_state_dir: true,
+                    options: Self::host_reload_options(&self.seams, &self.host_liveness),
+                    held: held.clone(),
+                    skip,
+                    no_spawns: None,
+                    gone: Arc::clone(&self.gone_hosts),
+                    faults: self.seams.faults.clone(),
+                },
+                &cells.keys().cloned().collect(),
+            )
+            .await;
+            if complete {
+                let sessions = self.sessions.lock().await;
+                for (id, cell) in cells {
+                    let fresh = found
+                        .remove(&id)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|tab| !held[&id].iter().any(|old| old.host == tab.host));
+                    if !self.hosts_stopping()
+                        && let Some(entry) = sessions.get(&id)
+                        && Arc::ptr_eq(&entry.session.host_tabs, &cell)
+                    {
+                        let before = super::status::entry_info(entry);
+                        {
+                            let mut tabs = cell.lock().unwrap_or_else(|e| e.into_inner());
+                            for tab in fresh {
+                                if tabs.iter().any(|old| old.tab_id == tab.tab_id) {
+                                    tab.host.abort()
+                                } else {
+                                    tabs.push(tab)
+                                }
+                            }
+                        }
+                        entry.session.unread_tabs.store(false, Ordering::Release);
+                        if before != super::status::entry_info(entry) {
+                            self.hint_sessions_changed()
+                        }
+                    } else {
+                        for tab in fresh {
+                            tab.host.abort()
+                        }
+                    }
+                }
+            }
+        }
+        // The pass took its snapshot before this recovery. Newly installed
+        // placeholders may themselves need a single-host retry, even if
+        // nothing else changes and the directory is now fully readable.
+        if !generations.is_empty() || !held.is_empty() {
+            self.readoption_wake.notify_one();
+        }
+        !self
+            .sessions
+            .lock()
+            .await
+            .values()
+            .any(|entry| entry.needs_launch_directory())
     }
 
     /// Use the boot id read by startup for both publication and lookup.
@@ -9267,67 +9663,7 @@ impl Supervisor {
         // swaps a terminal in the map this replaces nor scans a host this
         // reload is adopting.
         let adoption = self.host_adoption.lock().await;
-        let (sessions, may_record, boot_tag) = {
-            let (adopted, tabs, direct, recovery) = {
-                let sessions = self.sessions.lock().await;
-                let adopted = sessions
-                    .iter()
-                    .filter_map(|(id, entry)| {
-                        entry
-                            .terminal
-                            .as_ref()
-                            .map(|host| (id.clone(), (entry.generation, host.clone())))
-                    })
-                    .collect();
-                // The constructor's tab runtimes, kept the same way.
-                let tabs = sessions
-                    .iter()
-                    .map(|(id, entry)| {
-                        (
-                            id.clone(),
-                            host_tabs::host_tabs_of(&entry.session.host_tabs),
-                        )
-                    })
-                    .filter(|(_, tabs)| !tabs.is_empty())
-                    .collect();
-                // The constructor's direct agents' runtimes, kept the same way.
-                let direct = sessions
-                    .iter()
-                    .filter_map(|(id, entry)| {
-                        entry
-                            .direct
-                            .as_ref()
-                            .map(|direct| (id.clone(), (entry.generation, direct.clone())))
-                    })
-                    .collect();
-                // Reusing a handle must also preserve the reason for its unknown status.
-                let recovery = sessions
-                    .iter()
-                    .filter(|(_, entry)| entry.run.recovery != LaunchRecovery::Ordinary)
-                    .map(|(id, entry)| (id.clone(), entry.run.recovery))
-                    .collect();
-                (adopted, tabs, direct, recovery)
-            };
-            Self::reload_sessions_with_hosts(
-                &self.state_dir,
-                &self.store,
-                &self.seams,
-                true,
-                &self.capture_locks,
-                &self.may_record,
-                HostDiscovery {
-                    owns_state_dir: true,
-                    options: Self::host_reload_options(&self.seams, &self.host_liveness),
-                    adopted,
-                    no_spawns: Some(Arc::clone(&self.host_scan)),
-                    gone: Arc::clone(&self.gone_hosts),
-                    tabs,
-                    direct,
-                    recovery,
-                },
-            )
-            .await?
-        };
+        let (sessions, may_record, boot_tag) = self.reload_for_serve().await?;
         if let Some(tag) = boot_tag {
             let _ = self.boot_tag.set(tag);
         }
@@ -11993,6 +12329,7 @@ impl Supervisor {
                     activity: ActivitySample::unsampled(),
                 },
                 session: SessionCells {
+                    unread_tabs: Default::default(),
                     last_activity_at: activity_stamp(info.last_activity_at),
                     last_work_started_at: activity_stamp(info.last_work_started_at),
                     notifications: notification_cell(),
@@ -13500,6 +13837,7 @@ impl Supervisor {
                     activity: ActivitySample::unsampled(),
                 },
                 session: SessionCells {
+                    unread_tabs: Default::default(),
                     // Agrees with the reply going out above and with the row
                     // just committed: all three say creation, because nothing
                     // has been seen happening here yet.
@@ -15603,8 +15941,8 @@ impl Supervisor {
                 run,
                 refuse_if_tabs_open,
             } => {
-                let shown = super::status::entry_info(entry);
-                if let Err(reason) = run.check(shown.failed_run()) {
+                let (shown, failed_run) = super::status::entry_info_and_failed_run(entry);
+                if let Err(reason) = run.check(failed_run) {
                     // A fresh question can name a known run. Only when
                     // the supervisor itself lacks the identity does the
                     // user need to authorize ending an unknown run.
@@ -15897,6 +16235,20 @@ impl Supervisor {
                 warn!(session = %entry.info.id, tab = %id, error = %error.message, "Stop could not close a tab");
                 failures.push(format!("{name}: {}", error.message));
             }
+        }
+        if entry
+            .session
+            .unread_tabs
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            let mut notice = String::from(
+                "The session stopped, but Farhelm couldn't read this host's folder of past launches to check for other open terminal tabs. Any unchecked tabs may still be running.",
+            );
+            if !failures.is_empty() {
+                notice.push_str(" Farhelm also couldn't close every terminal tab. ");
+                notice.push_str(&failures.join(" "));
+            }
+            return Some(notice);
         }
         (!failures.is_empty()).then(|| {
             format!(
@@ -17730,6 +18082,7 @@ impl Supervisor {
                     activity: ActivitySample::unsampled(),
                 },
                 session: SessionCells {
+                    unread_tabs: Default::default(),
                     last_activity_at: activity_stamp(row.last_activity_at),
                     last_work_started_at: activity_stamp(row.last_work_started_at),
                     notifications: notification_cell(),
@@ -22838,6 +23191,7 @@ pub(crate) mod tests {
                 activity: ActivitySample::unsampled(),
             },
             session: SessionCells {
+                unread_tabs: Default::default(),
                 last_activity_at: crate::service::core::activity_stamp(1_700_000_000),
                 last_work_started_at: crate::service::core::activity_stamp(1_700_000_000_000),
                 notifications: notification_cell(),

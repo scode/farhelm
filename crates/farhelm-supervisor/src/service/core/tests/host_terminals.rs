@@ -9519,3 +9519,495 @@ async fn closing_an_unreadable_tab_sweeps_the_pinned_child_and_spares_a_replacem
     assert!(!f.record.exists());
     replacement.close().await;
 }
+
+/// Hide the entire listing without losing records. A file at the directory
+/// path fails even for a test running as root. Restoring it models a repair
+/// while the same supervisor is still serving requests.
+pub(super) async fn hide_launch_folder(state: &StateDir, sup: &Supervisor) -> impl FnOnce() {
+    let dir = state.path().join("launch");
+    let saved = state.path().join("saved-launch");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::rename(&dir, &saved).unwrap();
+    std::fs::write(&dir, b"").unwrap();
+    // Fail the listing after startup has secured the private directory.
+    // A file there before that separate check would prevent startup itself.
+    assert!(sup.sessions.lock().await.is_empty());
+    let (sessions, _) =
+        Supervisor::reload_sessions(state.path(), &sup.store, &scopeless_seams(), true)
+            .await
+            .unwrap();
+    *sup.sessions.lock().await = sessions;
+    let _adoption = sup.host_adoption.lock().await;
+    let (again, _, _) = sup.reload_for_serve().await.unwrap();
+    let mut first = sup.sessions.lock().await;
+    for (id, entry) in &again {
+        assert_eq!(entry.run.recovery, first[id].run.recovery);
+        assert!(
+            entry
+                .session
+                .unread_tabs
+                .load(std::sync::atomic::Ordering::Acquire)
+        );
+        assert_eq!(entry.terminal, first[id].terminal);
+    }
+    *first = again;
+    move || {
+        std::fs::remove_file(&dir).unwrap();
+        std::fs::rename(saved, dir).unwrap();
+    }
+}
+
+/// A failed listing must not leave a superseded host running. The confirmed
+/// address alone proves which host Restart replaced (R-SC37A).
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn a_superseded_host_ends_even_when_launch_records_cannot_be_listed() {
+    use crate::hosts;
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    // The sweep can signal the peer. Give the old host its own process
+    // so that fallback can never target the test runner.
+    let socket = socket_in_state(&state);
+    let name = hosts::HostName::parse(socket.file_name().unwrap().to_str().unwrap()).unwrap();
+    let child = hosts::ChildSpec {
+        argv: vec!["/bin/sleep".into(), "600".into()],
+        cwd: state.path().into(),
+        env: Vec::new(),
+        size: terminal_host::protocol::Size { cols: 80, rows: 24 },
+        journal_cap: hosts::DEFAULT_JOURNAL_CAP,
+        initial_snapshot: None,
+    };
+    let tag = hosts::HostTag {
+        session_id: "s1".into(),
+        created_ns: 1,
+        role: hosts::HostRole::Agent { generation: 0 },
+    };
+    hosts::start_host(
+        &hosts::test_program::unit_test_host_program(),
+        state.path(),
+        name,
+        child,
+        &tag,
+    )
+    .unwrap()
+    .finish()
+    .await
+    .unwrap();
+    let conn = hosts::HostConnection::connect(&socket).await.unwrap();
+    let process = conn.peer().unwrap();
+    let _guard = KillHostOnDrop(process);
+    drop(conn);
+    let (current, _) = discoverable_host(
+        &state,
+        "s1",
+        TestHostSpec {
+            tag: agent_tag_at("s1", 1),
+            ..TestHostSpec::default()
+        },
+    );
+    let mut row = host_row("s1", current.socket());
+    row.generation = 1;
+    sup.store.insert_session(row, None).await.unwrap();
+    assert_eq!(process.is_running(), Ok(true));
+    let repair = hide_launch_folder(&state, &sup).await;
+    assert_eq!(process.is_running(), Ok(false));
+    assert!(!current.shutdown_seen());
+    repair();
+    end_discoverable(current);
+}
+
+/// An inaccessible index cannot prove which backup outcome is current.
+/// Keep the terminal placeholder until repair, then consult the durable
+/// row again, including an Error with no terminal.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn unlisted_launch_records_defer_the_stored_outcome() {
+    for index in 0..4 {
+        let state = StateDir::new();
+        let (_, row) = backup_rows(&host_row("s1", &socket_in_state(&state))).remove(index);
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .unwrap();
+        sup.store.insert_session(row, None).await.unwrap();
+        let before = sup.store.session("s1").await.unwrap().unwrap();
+        let repair = hide_launch_folder(&state, &sup).await;
+        let entry = sup.sessions.lock().await["s1"].clone();
+        let info = crate::service::status::entry_info(&entry);
+        assert!(
+            info.unknown_authoritative && !info.terminal_missing,
+            "{info:?}"
+        );
+        assert_eq!(sup.store.session("s1").await.unwrap().unwrap(), before);
+        assert!(!sup.recover_launch_directory().await);
+        repair();
+        assert!(sup.recover_launch_directory().await);
+        let entry = sup.sessions.lock().await["s1"].clone();
+        let info = crate::service::status::entry_info(&entry);
+        assert!(info.status.has_ended(), "{index} {info:?}");
+        if index == 3 {
+            assert!(matches!(
+                info.status,
+                SessionStatus::Error {
+                    agent_ended: false,
+                    ..
+                }
+            ))
+        }
+    }
+}
+
+/// A running terminal is safe to keep only when no newer host answered.
+/// Repair must find the later launch without a restart and leave the
+/// older host alone, since the retry has no startup cleanup authority.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn launch_directory_recovery_moves_only_the_unknown_terminal() {
+    let state = StateDir::new();
+    let (own, _) = discoverable_host(&state, "s1", TestHostSpec::default());
+    let (other, _) = discoverable_host(&state, "s2", TestHostSpec::default());
+    let (later, _) = discoverable_host(
+        &state,
+        "s1",
+        TestHostSpec {
+            tag: agent_tag_at("s1", 1),
+            ..TestHostSpec::default()
+        },
+    );
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        long_lived_launcher(&state),
+        SupervisorTimeouts::default(),
+        scopeless_seams(),
+    )
+    .await
+    .unwrap();
+    for (id, host) in [("s1", &own), ("s2", &other)] {
+        sup.store
+            .insert_session(host_row(id, host.socket()), None)
+            .await
+            .unwrap();
+    }
+    record_s1_at(&state, 1, later.socket(), ended_starter());
+    let tag = crate::hosts::HostTag {
+        session_id: "s2".into(),
+        created_ns: 42,
+        role: crate::hosts::HostRole::Tab {
+            number: std::num::NonZeroU32::new(7),
+            tab_id: "t1".into(),
+            scoped: false,
+        },
+    }
+    .encode()
+    .unwrap();
+    let (tab, name) = discoverable_host(
+        &state,
+        "s2",
+        TestHostSpec {
+            tag,
+            ..TestHostSpec::default()
+        },
+    );
+    let record = super::super::host_launch::LaunchHostRecord {
+        socket: crate::hosts::HostName::parse(&name).unwrap(),
+        starter: ended_starter(),
+    };
+    std::fs::write(
+        crate::launch::tab_host_record_path(state.path(), "s2", "t1"),
+        record.encode(),
+    )
+    .unwrap();
+    let repair = hide_launch_folder(&state, &sup).await;
+    let kept = sup.sessions.lock().await["s2"].clone();
+    assert!(crate::service::status::entry_info(&kept).has_provisional_unknown_status());
+    let terminal = kept.terminal.as_ref().unwrap();
+    assert!(matches!(terminal.liveness(), Liveness::Running { .. }));
+    assert!(sup.session_tabs(&kept).is_empty());
+    assert!(
+        crate::service::status::entry_info(&sup.sessions.lock().await["s1"]).unknown_authoritative
+    );
+    let guarded = || {
+        control_reply(
+            &sup,
+            ControlMsg::StopSession {
+                req_id: 1,
+                session_id: "s2".into(),
+                failed_run: None,
+                refuse_if_tabs_open: true,
+                refuse_if_agent_running: false,
+            },
+        )
+    };
+    assert!(
+        matches!(guarded().await,ControlMsg::Error{kind:ErrorKind::Conflict,message,..} if message.contains("folder of past launches"))
+    );
+    assert!(runs(other.child_pid()));
+    let mut schedule = super::super::host_handover::ReadoptSchedule::default();
+    let due = sup
+        .readopt_pass(&mut schedule)
+        .await
+        .expect("incomplete listing gets a retry");
+    assert!(due > tokio::time::Instant::now());
+    repair();
+    // The live session leaves the map with its terminal still connected.
+    let restart = sup.lifecycle_locks.claim("s2").await;
+    sup.sessions.lock().await.remove("s2");
+    // The other session's launch must wait until the gap closes.
+    sup.restarting_rows
+        .lock()
+        .unwrap()
+        .insert("s2".into(), kept.info.clone());
+    schedule.make_directory_due();
+    assert!(sup.readopt_pass(&mut schedule).await.is_some());
+    assert!(sup.session_tabs(&kept).is_empty());
+    assert_eq!(
+        sup.store.session("s1").await.unwrap().unwrap().generation,
+        0
+    );
+    assert!(matches!(terminal.liveness(), Liveness::Running { .. }));
+    sup.restarting_rows.lock().unwrap().remove("s2");
+    sup.sessions.lock().await.insert("s2".into(), kept.clone());
+    drop(restart);
+    // The old shell remains hidden. The exit is real evidence for the
+    // agent, but must not make the whole session look safe to uninstall.
+    let dir = state.path().join("launch");
+    // Deny listing but keep lookup by name. A second fault reading the
+    // launch sentinel would rightly defer the ticker's durable write.
+    use std::os::unix::fs::PermissionsExt;
+    let permissions = std::fs::metadata(&dir).unwrap().permissions();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o300)).unwrap();
+    other.exit(7);
+    wait_for(terminal, "kept terminal exit", |host| {
+        matches!(host.liveness(), Liveness::Exited { .. })
+    })
+    .await;
+    crate::service::ticker::observe_for_test(&sup).await;
+    assert!(matches!(
+        sup.store.session("s2").await.unwrap().unwrap().outcome,
+        LastOutcome::Exited {
+            exit_code: Some(7),
+            ..
+        }
+    ));
+    assert!(crate::service::status::entry_info(&kept).unknown_authoritative);
+    std::fs::set_permissions(&dir, permissions).unwrap();
+    let busy = sup.lifecycle_locks.claim("s1").await;
+    schedule.make_directory_due();
+    assert!(sup.readopt_pass(&mut schedule).await.is_some());
+    assert_eq!(sup.session_tabs(&kept).len(), 1);
+    assert_eq!(
+        crate::service::status::entry_info(&kept).status,
+        SessionStatus::Exited { exit_code: Some(7) }
+    );
+    assert!(
+        matches!(guarded().await,ControlMsg::Error{kind:ErrorKind::Conflict,message,..} if message.contains("terminal tabs open"))
+    );
+    let held = kept.session.host_tabs.lock().unwrap()[0].host.clone();
+    drop(busy);
+    schedule.make_directory_due();
+    assert!(sup.readopt_pass(&mut schedule).await.is_none());
+    let moved = sup.sessions.lock().await["s1"].clone();
+    assert_eq!(moved.generation, 1);
+    assert_eq!(moved.terminal.as_ref().unwrap().socket(), later.socket());
+    assert_eq!(sup.sessions.lock().await["s2"].terminal, kept.terminal);
+    assert_eq!(kept.session.host_tabs.lock().unwrap()[0].host, held);
+    assert!(runs(own.child_pid()) && runs(tab.child_pid()));
+    for host in [own, other, later, tab] {
+        end_discoverable(host)
+    }
+}
+
+/// Stop may close a tab opened after startup even though the old tabs
+/// remain unaccounted for. Keep the exit durable but out of the ended
+/// list until recovery can check for those other shells.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn unread_tabs_keep_a_stopped_agent_unknown_until_checked() {
+    use crate::service::status::entry_info;
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        long_lived_launcher(&state),
+        SupervisorTimeouts::default(),
+        scopeless_seams(),
+    )
+    .await
+    .unwrap();
+    let id = sup
+        .create_session_without_overrides(
+            state.path().to_str().unwrap(),
+            "agent",
+            None,
+            80,
+            24,
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
+    let entry = sup.sessions.lock().await[&id].clone();
+    // Model the interval after the folder is repaired but before the
+    // next retry. A fresh open can now write a record.
+    let blocker = sup.host_adoption.lock().await;
+    entry
+        .session
+        .unread_tabs
+        .store(true, std::sync::atomic::Ordering::Release);
+    let tab = sup.open_tab(&id).await.unwrap();
+    let reply = control_reply(
+        &sup,
+        ControlMsg::StopSession {
+            req_id: 2,
+            session_id: id.clone(),
+            failed_run: None,
+            refuse_if_tabs_open: false,
+            refuse_if_agent_running: false,
+        },
+    )
+    .await;
+    assert!(
+        matches!(&reply,ControlMsg::SessionStopped{notice:Some(message),..} if message=="The session stopped, but Farhelm couldn't read this host's folder of past launches to check for other open terminal tabs. Any unchecked tabs may still be running."),
+        "{reply:?}"
+    );
+    assert!(!crate::launch::tab_host_record_path(state.path(), &id, &tab.id).exists());
+    assert!(matches!(
+        sup.store.session(&id).await.unwrap().unwrap().outcome,
+        LastOutcome::Exited { .. }
+    ));
+    assert!(entry_info(&entry).unknown_authoritative);
+    drop(blocker);
+    assert!(sup.recover_launch_directory().await);
+    assert!(entry_info(&entry).status.has_ended());
+    assert!(entry_info(&entry).tabs.is_empty());
+}
+
+/// A repair cannot start another runtime after the stop checkpoint has
+/// gathered the hosts it owns. The next supervisor must find the original
+/// launch and its host still intact.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn launch_directory_recovery_leaves_a_repaired_host_after_stop() {
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    let (later, _) = discoverable_host(
+        &state,
+        "s1",
+        TestHostSpec {
+            tag: agent_tag_at("s1", 1),
+            ..TestHostSpec::default()
+        },
+    );
+    record_s1_at(&state, 1, later.socket(), ended_starter());
+    sup.store
+        .insert_session(host_row("s1", &socket_in_state(&state)), None)
+        .await
+        .unwrap();
+    let repair = hide_launch_folder(&state, &sup).await;
+    let before = sup.sessions.lock().await["s1"].clone();
+    sup.checkpoint_hosts_for_exit(Duration::from_secs(2)).await;
+    repair();
+    assert!(!sup.recover_launch_directory().await);
+    assert!(Arc::ptr_eq(&before, &sup.sessions.lock().await["s1"]));
+    assert!(runs(later.child_pid()));
+    end_discoverable(later);
+}
+
+/// A tab opened after the repair belongs to a running session even if
+/// other rows recover first. Work on another session must not detach it,
+/// duplicate it on the next pass, or resurrect a tab closed meanwhile.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn unread_tabs_preserve_opens_and_closes_across_busy_retries() {
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        long_lived_launcher(&state),
+        SupervisorTimeouts::default(),
+        scopeless_seams(),
+    )
+    .await
+    .unwrap();
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        ids.push(
+            sup.create_session_without_overrides(
+                state.path().to_str().unwrap(),
+                "agent",
+                None,
+                80,
+                24,
+                None,
+            )
+            .await
+            .unwrap()
+            .id,
+        );
+    }
+    let id = &ids[0];
+    let entry = sup.sessions.lock().await[id].clone();
+    let tab = sup.open_tab(id).await.unwrap();
+    let closed = sup.open_tab(id).await.unwrap();
+    let kept = entry.session.host_tabs.lock().unwrap()[0].host.clone();
+    // These are new, known tabs. Force the same outstanding tab-only
+    // retry a kept session has before its first successful listing.
+    let busy = sup.lifecycle_locks.claim(id).await;
+    for entry in sup.sessions.lock().await.values() {
+        entry
+            .session
+            .unread_tabs
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+    assert!(!sup.recover_launch_directory().await);
+    assert!(!sup.sessions.lock().await[&ids[1]].needs_launch_directory());
+    assert!(entry.needs_launch_directory());
+    drop(busy);
+    sup.close_tab(id, &closed.id).await.unwrap();
+    assert!(sup.recover_launch_directory().await);
+    let tabs = super::super::host_tabs::host_tabs_of(&entry.session.host_tabs);
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].tab_id, tab.id);
+    assert_eq!(tabs[0].host, kept);
+    assert!(matches!(kept.liveness(), Liveness::Running { .. }));
+    sup.close_tab(id, &tab.id).await.unwrap();
+    for id in ids {
+        let reply = control_reply(
+            &sup,
+            ControlMsg::StopSession {
+                req_id: 3,
+                session_id: id,
+                failed_run: None,
+                refuse_if_tabs_open: true,
+                refuse_if_agent_running: false,
+            },
+        )
+        .await;
+        assert!(
+            matches!(reply, ControlMsg::SessionStopped { notice: None, .. }),
+            "{reply:?}"
+        );
+    }
+}
+
+/// A supervisor that missed boot identity must not turn a pre-reboot
+/// running row into a durable exit just because launch records came back.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn launch_directory_recovery_respects_read_only_boot_classification() {
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    let row = host_row("s1", &socket_in_state(&state));
+    sup.store.insert_session(row, None).await.unwrap();
+    let repair = hide_launch_folder(&state, &sup).await;
+    sup.may_record
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    repair();
+    assert!(sup.recover_launch_directory().await);
+    assert_eq!(
+        sup.store.session("s1").await.unwrap().unwrap().outcome,
+        LastOutcome::Running
+    );
+}

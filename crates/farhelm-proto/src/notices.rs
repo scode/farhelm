@@ -56,7 +56,7 @@ pub enum LateOutcome {
     /// The request was sent, or may have been, and no usable answer came, so the operation may have completed.
     Unconfirmed,
     /// The operation finished, but part of what it had to do was not done, and the detail names that part. Today that
-    /// is a Stop that could not close every tab. A Delete's own cleanup notice has no [`LateProblem`] at all.
+    /// is a Stop that could not close or check every tab. A Delete's own cleanup notice has no [`LateProblem`] at all.
     Partial,
 }
 
@@ -91,7 +91,7 @@ pub enum NoticeContent {
     LateDelete {
         /// The supervisor names any checkout left behind and explains other cleanup outcomes.
         /// With a `problem`, why the operation failed or could not be confirmed instead,
-        /// or which tabs a Stop could not close.
+        /// or why Stop could not close or check all tabs.
         detail: String,
         /// Absent when the Delete succeeded and `detail` is about its cleanup, which is
         /// also what every notice saved without this field means.

@@ -101,9 +101,9 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 - R-FVDZW: Host setup, update and uninstall attention and session bells have presentations separate from rail notices.
 - R-W9SPS: If the user's plain Stop, Restart (including Restart with…), Rename, session creation (including Clone),
   Delete, Replace, or opening or closing a terminal tab fails or can't be confirmed after the 20-second host reply
-  bound, or a late Stop leaves tabs it couldn't close, an entry in the rail's Notifications bell names the action, host,
-  intended session and reason. It distinguishes a known failure, an unconfirmed outcome and a partial result. Reading
-  the entry resolves it. Delete and Replace cleanup notices are separate entries.
+  bound, or a late Stop cannot close or check every tab, an entry in the rail's Notifications bell names the action,
+  host, intended session and reason. It distinguishes a known failure, an unconfirmed outcome and a partial result.
+  Reading the entry resolves it. Delete and Replace cleanup notices are separate entries.
 
 **Trash cleanup notices**
 

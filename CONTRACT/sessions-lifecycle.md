@@ -28,8 +28,8 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-FYHV7: Lifecycle actions and their results survive switching sessions. A failure or partial result shows on the
   source row and at the top when reopened. Past the 20-second host reply bound, a neutral waiting line shows there until
   the action settles (exceptions in detail). Failures and unconfirmed outcomes of plain Stop, Restart, Rename, Replace
-  and one session's Delete then show in the notices bell instead, as do tabs a plain Stop could not close. Farhelm
-  always saves Delete and Replace cleanup notices there too.
+  and one session's Delete then show in the notices bell instead, as do tabs a plain Stop could not close or check.
+  Farhelm always saves Delete and Replace cleanup notices there too.
 - R-RZT7J: A view opened during a Stop or Restart observes that operation's completion, including any terminal refresh
   or reattachment it needs.
 - R-WPQ75: A completed Replace opens its replacement only if the source is still selected; otherwise the user stays
@@ -58,9 +58,9 @@ the environments-sandbox-sessions and environments-containers parts.
   the session and its main terminal view remain.
 - R-94YRK: With tabs open, Stop asks "Stop the agent and close N terminal tabs?" (or names the remaining tabs if the
   program exited), unless session confirmations are skipped.
-- R-PHXYW: Stop tries to close every tab even if one fails. The reply names failed tabs as the user sees them (mixed
-  versions in detail), with the reasons and advice of R-W9PAV. The client shows that notice, or, if a plain Stop in the
-  app had already timed out, the rail's notices bell does.
+- R-PHXYW: Stop tries to close every tab even if one fails. The reply says if open tabs could not be checked and names
+  failed tabs as the user sees them (mixed versions in detail), with the reasons and advice of R-W9PAV. The client shows
+  that notice, or, if a plain Stop in the app had already timed out, the rail's notices bell does.
 - R-CBH9A: Restart and an agent exiting on its own leave tabs running; tabs can be opened after Stop, and another Stop
   closes them too.
 - R-Y0HXW: Stop is refused, for anyone and changing nothing, on a session whose latest launch was never confirmed and
@@ -203,8 +203,8 @@ review
 
 Switching to another session does not cancel or lose a lifecycle action or its result. The bell reports late failures
 and unconfirmed outcomes of plain Stop, Restart, Rename, Replace and one session's Delete (R-W9SPS), and tabs a plain
-Stop could not close (R-PHXYW). Delete and Replace cleanup notices, such as a checkout left behind, reach the bell even
-after a timely reply (R-74JV4, R-CP3RF).
+Stop could not close or check (R-PHXYW). Delete and Replace cleanup notices, such as a checkout left behind, reach the
+bell even after a timely reply (R-74JV4, R-CP3RF).
 
 While Farhelm waits for the host's answer past the bound, the row and the open session's header show a neutral line. It
 goes on success, when the action's late notice arrives, on the session's next operation, on a window reset or when the
@@ -337,6 +337,11 @@ The notice in the bell appears once the Stop ends, and names the host and the se
 marks it resolved, so that it can be cleared from the history. This covers the app's plain Stop, for one session or
 several. A plain Stop's late failures also go to the bell (R-FYHV7). An agent's Stop answers the agent. Stop and suspend
 follows R-KND66 instead and puts no such notice in the bell.
+
+When Farhelm cannot read a host's folder of past launches, it cannot tell which tabs a session has until it can
+(R-06A3M). A Stop that may close tabs still stops the agent and closes the tabs Farhelm knows of. Its notice says that
+other open tabs could not be checked, without naming any. Those keep running and are listed again once the folder can be
+read.
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::stop_session_forwards_tab_guard_and_cleanup_notice,
 test:crates/farhelm-supervisor/src/service/core.rs::stop_names_only_visible_tabs_by_their_position,

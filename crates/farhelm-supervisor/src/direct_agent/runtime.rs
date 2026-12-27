@@ -5986,6 +5986,14 @@ pub(crate) async fn read_host_run(
 /// starts its host with one, so such a host is not one Farhelm can read.
 const NO_CHECKPOINT: &str = "it holds no checkpoint";
 
+/// The startup probe must reject exactly the hosts the runtime cannot read.
+/// An answering socket alone proves neither ownership nor replayability.
+pub(crate) fn adoption_refusal(info: &Info, wanted: &HostTag) -> Option<(String, Stopped)> {
+    tag_refusal(&info.tag, wanted).or_else(|| {
+        (info.checkpoint_seq == 0).then(|| (NO_CHECKPOINT.to_string(), Stopped::Unusable))
+    })
+}
+
 /// Run one connection: adopt the host, then follow it.
 async fn serve(
     shared: &Arc<Shared>,
@@ -5994,17 +6002,10 @@ async fn serve(
     mut info: Info,
 ) -> Ended {
     // The host must be this session's agent, of this run or an earlier one.
-    if let Some((reason, stopped)) = tag_refusal(&info.tag, &config.tag) {
+    if let Some((reason, stopped)) = adoption_refusal(&info, &config.tag) {
         return Ended::Unusable {
             reason,
             stopped,
-            run_id: None,
-        };
-    }
-    if info.checkpoint_seq == 0 {
-        return Ended::Unusable {
-            reason: NO_CHECKPOINT.to_string(),
-            stopped: Stopped::Unusable,
             run_id: None,
         };
     }

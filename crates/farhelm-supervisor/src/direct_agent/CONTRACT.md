@@ -790,8 +790,8 @@ The runtime's status takes the precedence terminals' does, with R-BDDCN's three 
 exit keeps the stop annotation and exit code the session's record holds. Only a runtime connected to its host can say
 what the agent is doing: one that is connecting, catching up, reconnecting or closed (without a permanent refusal) reads
 provisional Unknown even while it keeps the core it served before, so the session list changes when the connection does.
-A runtime started for a launch later than the restored row's (R-HQJ57, R-BQ832) reads authoritative Unknown until it
-restores its first state or finds the host gone. This drops the backup's status at once. Later disconnects are
+A runtime started for a launch later than the restored row's (R-HQJ57, R-BQ832, R-WQRM7) reads authoritative Unknown
+until it restores its first state or finds the host gone. This drops the backup's status at once. Later disconnects are
 provisional. A recorded failure or Interrupted still shows, as does, while the runtime is not closed, an exit that core
 witnessed. A closed runtime's own core exit is unattributed per R-1PMHJ, so only a durable exit still shows.
 
@@ -2168,13 +2168,13 @@ switch back included (R-P951M). The checkpoint saves it, and adopting the host a
 connection, and in the runtime a refused Restart reopens on a host this supervisor already drove. Only a supervisor
 restart may clear it, until a new definite sample: the starting supervisor's first adoption of the host (its startup
 reload's, or a keyed create retry's recovery of a launch an earlier supervisor left unconfirmed, R-1PMHJ, or a refused
-Restart's reconnection to a host this supervisor had not driven, R-BQ832) keeps it as saved only when the mode the
-checkpoint records as current is one of the agent's modes and unrestricted, and clears it otherwise (that mode asks, or
-none is recorded that the agent lists, so there is no definite sample). A reconnect before the host has stored a
-checkpoint that supervisor took clears it again the same way, so the cleared latch does not come back. A restart never
-sets a latch the run did not, since the run latches only on a switch, never on the mode its agent opened in. After a
-checkpoint with unreadable metadata, a later switch can latch as soon as an opening reply, configuration update or
-setting reply supplies the modes again. A Restart's run starts with no latch.
+Restart's reconnection to a host this supervisor had not driven, R-BQ832, or launch-directory recovery's, R-WQRM7) keeps
+it as saved only when the mode the checkpoint records as current is one of the agent's modes and unrestricted, and
+clears it otherwise (that mode asks, or none is recorded that the agent lists, so there is no definite sample). A
+reconnect before the host has stored a checkpoint that supervisor took clears it again the same way, so the cleared
+latch does not come back. A restart never sets a latch the run did not, since the run latches only on a switch, never on
+the mode its agent opened in. After a checkpoint with unreadable metadata, a later switch can latch as soon as an
+opening reply, configuration update or setting reply supplies the modes again. A Restart's run starts with no latch.
 
 Apply Guarded (R-QJB3P) first. For Antigravity (Farhelm), prefer `auto`, then `default`. Only those exact lowercase IDs,
 explicitly listed and free of the conflict above, count as asking modes. A missing, null or invalid `currentValue`

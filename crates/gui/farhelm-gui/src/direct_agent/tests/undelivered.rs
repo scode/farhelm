@@ -185,11 +185,43 @@ fn a_return_in_history_still_needs_a_warning(cx: &mut TestAppContext) {
     assert!(h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
 }
 
+/// A failed launch scan can hide an interruption. Warn before losing the
+/// saved queue or first message in that case, even with no editor open.
+/// An ordinary wait for a first status does not invalidate delivery.
+#[gpui::test]
+fn recovery_protects_messages_while_the_last_status_is_unreliable(cx: &mut TestAppContext) {
+    use crate::drafts;
+
+    let (mut helm, connection) = test_support::started(cx);
+    let mut rows = test_support::sessions(&["a:s", "b:s", "c:s"]);
+    for row in &mut rows.entries {
+        row.value["status"] = serde_json::json!({"state": "unknown"});
+    }
+    for row in &mut rows.entries[..2] {
+        row.value["unknown_authoritative"] = serde_json::json!(true);
+    }
+    helm.connect(vec![rows]);
+    cx.run_until_parked();
+    assert!(test_support::current(&connection, cx).is_some());
+    cx.update(|cx| {
+        for key in ["a:s", "c:s"] {
+            drafts::waiting(key, cx).borrow_mut().messages = queue(&["waiting"], 1);
+        }
+        for key in ["b:s", "c:s"] {
+            drafts::keep_initial(key, "first".into(), cx);
+        }
+        assert_eq!(drafts::unfinished(cx), ["a:s", "b:s"]);
+        assert!(drafts::replacement_loss("a:s", cx));
+        assert!(drafts::replacement_loss("b:s", cx));
+        assert!(!drafts::replacement_loss("c:s", cx));
+    });
+}
+
 /// A reboot can leave the desktop as the only place to copy even a saved
 /// queue. The same bare ID on another host must keep its own delivery status.
 /// Nothing from either host can trigger a warning after a UI session reset.
 #[gpui::test]
-fn only_interrupted_queues_need_recovery(cx: &mut TestAppContext) {
+fn interrupted_queues_need_recovery_until_reset(cx: &mut TestAppContext) {
     use crate::drafts;
 
     let (mut helm, connection) = test_support::started(cx);

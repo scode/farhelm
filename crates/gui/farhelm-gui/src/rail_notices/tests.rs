@@ -426,7 +426,7 @@ fn late_delete_and_replace_notices_say_how_they_ended_and_name_the_session(
         (
             6,
             Some(("stop", "partial")),
-            "Stop could not close every tab on build-box",
+            "Stop may have left tabs open on build-box",
         ),
         (7, Some(("stop", "failed")), "Stop failed on build-box"),
         (

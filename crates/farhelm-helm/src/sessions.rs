@@ -3501,8 +3501,8 @@ pub(crate) async fn do_stop_session(
         }
         session.has_background_work = false;
         session.background_work_unknown = false;
-        // With a notice some tabs remain (R-R9KTJ). It names them only in
-        // words for the user, so the listing has to tell which.
+        // A notice means tabs may remain (R-R9KTJ). Only the next listing
+        // can tell which tabs are still open.
         if tabs_closed {
             session.tabs.clear();
         }
@@ -3521,7 +3521,7 @@ pub(crate) async fn do_stop_session(
 /// Stop and suspend gets a 409 before the supervisor hears about the Stop.
 ///
 /// A late Stop can succeed and still owe the user a notice about tabs it
-/// couldn't close (R-PHXYW). Of the Stop routes only plain Stop sends
+/// couldn't close or check (R-PHXYW). Of the Stop routes only plain Stop sends
 /// that notice or a late failure to the bell (R-068V0).
 pub(crate) async fn stop_session(
     State(state): State<Arc<AppState>>,
@@ -4539,7 +4539,7 @@ pub(crate) async fn rename_session(
 /// rather than guarded here. The task for a Replace or the Delete of one
 /// session saves any cleanup notice whenever it ends ([`crate::notices::persist_cleanup_notice`]).
 /// [`await_session_action`] handles the late outcomes covered by R-068V0,
-/// including failures and a plain Stop's notice about tabs it could not close.
+/// including failures and a plain Stop's notice about tabs it could not close or check.
 ///
 /// The trash routes are bounded too: a listing drops its read, and a cleanup
 /// runs on past the bound, the checkouts a late answer accepts showing in
@@ -5177,7 +5177,7 @@ pub(crate) struct LateReport {
 }
 
 impl LateReport {
-    /// A finished Stop's `notice` about tabs it could not close. Unlike a
+    /// A finished Stop's `notice` about tabs it could not close or check. Unlike a
     /// removal's cleanup it is saved as a problem, because the session is still
     /// there and the notice has to say which one it is.
     fn tabs_left(

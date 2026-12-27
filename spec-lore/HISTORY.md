@@ -4550,3 +4550,9 @@ retired: R-QKS1Y
   have no way to give consent. Source is the TODO entry “Narrow unreadable past-launches folder failures, recover
   automatically, ask before Restart stops a working recovered chat agent, and tighten the two weak safety tests.” and
   the first default in plan `post-restore-recovery-follow-ups`.
+- 2026-12-26 (R-DCCV6, R-9BG71) The maintainer approved a second exception to the healthy-filesystem allowance of
+  2026-12-24. An unreadable launch folder at supervisor startup no longer leaves every session unknown until another
+  start. Stop now states the existing R-JGQCF guard. When the click showed no tabs, Stop refuses if the supervisor
+  cannot tell whether any are open. Source is the TODO entry “Narrow unreadable past-launches folder failures, recover
+  automatically, ask before Restart stops a working recovered chat agent, and tighten the two weak safety tests.” and
+  plan `post-restore-recovery-follow-ups`.

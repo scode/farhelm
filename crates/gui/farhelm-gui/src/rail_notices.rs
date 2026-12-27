@@ -736,7 +736,7 @@ fn late_title(problem: Option<&LateProblem>) -> &'static str {
         Some((LateAction::Replace, LateOutcome::Partial)) => "Session replaced on ",
         Some((LateAction::Stop, LateOutcome::Failed)) => "Stop failed on ",
         Some((LateAction::Stop, LateOutcome::Unconfirmed)) => "Could not confirm Stop on ",
-        Some((LateAction::Stop, LateOutcome::Partial)) => "Stop could not close every tab on ",
+        Some((LateAction::Stop, LateOutcome::Partial)) => "Stop may have left tabs open on ",
         Some((LateAction::Restart, LateOutcome::Failed)) => "Restart failed on ",
         Some((LateAction::Restart, LateOutcome::Unconfirmed)) => "Could not confirm Restart on ",
         Some((LateAction::Restart, LateOutcome::Partial)) => "Restart incomplete on ",

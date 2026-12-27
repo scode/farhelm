@@ -518,7 +518,11 @@ status until the new supervisor refuses its host again. The same holds for a ses
 supervisor cannot read (R-6EKEX): it shows no status unless it is blocked, and its Delete and Replace ask. The same
 holds for a directly integrated agent found after a restored backup until it reports its status (R-N0Z5E).
 
+The same holds while an unreadable launch folder leaves an ended or unanswered session unknown, until it can be read
+again (R-6EKEX).
+
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::launch_directory_recovery_moves_only_the_unknown_terminal,
 test:crates/gui/farhelm-gui/src/session_list/row_tests.rs::an_unclassified_row_draws_no_status_until_a_push_classifies_it,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::skipped_confirmations_still_ask_before_deleting_a_session_whose_status_is_lost,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_lost_status_makes_replace_ask_but_not_restart,

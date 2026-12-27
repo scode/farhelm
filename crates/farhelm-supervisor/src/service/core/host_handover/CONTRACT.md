@@ -2,7 +2,7 @@
 summary = "Terminals across supervisor restarts: orderly-stop checkpoints, reload matching by tag and socket, unavailable handles, tab recovery, startup reclaim that never costs a live terminal after a database rollback."
 depends = ["crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store"]
 implements = ["durability-and-upgrades","terminal-core","terminal-tabs","direct-agents","sessions-delete"]
-implements_rules = ["R-6HGQG","R-9BG71","R-CEY1Z","R-V41AF","R-A2A3P","R-H041Z","R-T1YQK"]
+implements_rules = ["R-6HGQG","R-9BG71","R-CEY1Z","R-V41AF","R-A2A3P","R-H041Z","R-T1YQK","R-CR7XB","R-4MQ7F"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/core/host_handover.rs"
@@ -55,9 +55,9 @@ orphaned hosts may and may not end.
 - R-06A3M: Reload adopts usable live hosts tagged for the recorded session and tab. An unreadable record, wrong tag or
   unusable host that may run leaves a listed placeholder. Close refuses if it cannot verify the host from the record or
   confirm cleanup, with advice by cause (R-KW9AD, R-7KBNE, R-W9PAV; empty sockets and limits on Delete and Restart in
-  detail).
-- R-WQRM7: A running supervisor retries hosts it could not adopt, for passing reasons, after 1 s doubling to 1 min,
-  waiting the full reconnect minute after repeated connection loss (details in detail).
+  detail). If the launch directory could not be listed, tabs are unknown until recovery (detail).
+- R-WQRM7: Retry transient host failures and incomplete startup launch listings after 1 s doubling to 1 min. Repeated
+  disconnects wait the full reconnect minute (detail).
 
 **The startup reclaim of orphaned hosts**
 
@@ -105,23 +105,25 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_
 
 ### R-6EKEX: Unusable hosts get an unavailable handle
 
-Reload leaves a host alone on no answer, protocol mismatch, busy, an unreadable or wrong-launch tag, an unpinnable
-running child, a failed socket scan or an unreadable launch record. Its unavailable handle never means absence or
-records anything durable, even a sentinel in a later observation.
+No answer, busy, protocol mismatch, unreadable or wrong-launch tag, unpinnable child, failed scan or unreadable record
+leaves the host alone. Its handle proves no absence and records nothing, even a later sentinel.
 
-A later launch may resist adoption, reading or a row move, or still have a first stage. An incomplete launch listing
-counts for all sessions. Reload treats the row as launching without address or proof of absence in memory only, even on
-the second reload (R-T4JF9). Unknown is authoritative (R-PR742). Direct agents get no runtime. Restart carries their
-transcript if readable. Refusal or definitive undo (R-C0AHZ) keeps this treatment in memory. If Restart kept a later
-host, undo also leaves the row launching without address so startup finds the host below the new number (R-KZ016). A
-Restart refused because the agent it found is working reconnects that agent instead (R-BQ832).
+For a later launch still starting or resisting reading, adoption or a row move, both reloads (R-T4JF9) show
+authoritative unknown (R-PR742). Only in memory the row is launching without address or proof of absence. Direct agents
+get no runtime. Restart carries readable transcripts. Refusal or definitive undo (R-C0AHZ) keeps this treatment except
+that a refusal for work reconnects the agent (R-BQ832). After keeping a later host, undo leaves the row launching
+without address so startup finds it below the new number (R-KZ016).
 
-R-NNGTQ allows an unconditional Delete to end the host. A Delete requiring only that no tabs be open can end an
-unreadable main terminal through its pinned host process identity from adoption (including a handle kept after a failed
-re-adoption retry). For a main startup placeholder with no adopted process identity, that Delete must settle its socket
-afresh (R-DMQQK); a live tab there or an unreadable host still refuses.
+Unconditional Delete can end the host (R-NNGTQ). No-tabs Delete can end an unreadable main terminal by its adopted
+process pin, even after failed re-adoption. Without a pin it checks the startup placeholder's socket again (R-DMQQK). A
+live tab or unreadable host refuses.
+
+An incomplete listing acts like an unreadable later launch unless a non-Error row's own agent still runs. Restart stops
+it before replacement. Terminal agents also require a scan finding no newer live host. Recovery (R-WQRM7) skips kept
+agents. Their exits are recorded but list as unknown until tabs are known (R-06A3M).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::unlisted_launch_records_defer_the_stored_outcome,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_working_chat_requires_consent_before_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_host_records_nothing_and_its_verbs_refuse,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_later_terminal_launch_is_unknown_whatever_the_backup_says,
@@ -135,28 +137,29 @@ test:crates/farhelm/tests/e2e/host_restarts.rs::an_unreadable_host_is_left_alone
 
 ### R-06A3M: Tab hosts across a restart
 
-Tab hosts are found again beside the agent reload, whatever the session's agent runs in. Each tab record of a session
-the store holds names a socket, and a live host there whose tag names that session and tab is adopted as recovered into
-the session's cell. A host there that may run and cannot be used, a tag naming anything else, or a record that cannot be
-read leaves the placeholder. A user's Close, Stop's tab close and the session's Delete each settle it afresh from its
-record. They end a verified tab host (R-KW9AD for a close, R-JTD92 for Delete) and refuse a damaged record (except on a
-confirmed force-delete, R-M9NRD), another terminal's host (R-EEMBV, R-W9XEF), an unknown process, a refused socket
-directory (R-9K9QQ) or a start that cannot be settled.
+For every stored session, regardless of agent kind, reload adopts live hosts at recorded sockets tagged for that session
+and tab into its tab cell. An unusable possibly live host, mismatched tag or unreadable record leaves a placeholder.
+Close, Stop and Delete settle it afresh from the record. They end verified hosts (R-KW9AD, R-JTD92) and refuse damaged
+records (except confirmed force-delete, R-M9NRD), other terminals (R-EEMBV, R-W9XEF), unknown processes, refused
+directories (R-9K9QQ) and unsettled starts.
 
-A refused close names the remedy that fits the cause. For an unreadable record, damaged or in a newer release's format,
-it names the record, says Farhelm cannot tell which host belongs to the tab and gives the recovery advice in R-M9NRD.
-For a tag, protocol or snapshot version newer than this build's it advises a newer version of Farhelm. Where the cause
-may pass (R-WQRM7) it advises waiting and closing again. Otherwise, for a host that does not answer or whose tag cannot
-be read, with a known process, it says that deleting the session may end the tab, whether or not the agent has ended.
-When the main program still runs, it says Delete also ends that agent or shell. It never promises that Delete will
-succeed, since another record of the session may be unreadable (R-M9NRD). With no remedy to advise, it says at most that
-closing cannot end the terminal. Restart with may still be available (R-0B625), and deleting a session in a sandbox or
-container may still end it (R-1P2ZG).
+Close names the remedy. For a damaged or newer unreadable record, name it, explain why the host cannot be identified and
+give R-M9NRD's advice. For a newer tag, protocol or snapshot advise upgrading Farhelm. For transient failures (R-WQRM7)
+advise waiting and closing again. Otherwise, for an unresponsive or unreadably tagged host with a known process, say
+deleting the session may end the tab even after agent exit. Warn that Delete ends a running main agent or shell too.
+Never promise success because other records may be unreadable (R-M9NRD). Without a remedy say at most that Close cannot
+end the terminal. Restart with may remain available (R-0B625). Deleting a sandbox or container session may still end the
+terminal (R-1P2ZG).
 
 A socket the scan found nothing at leaves no tab, but only once its record is settled; a host that comes up then is
 adopted, and a start that cannot be settled leaves a placeholder (R-NCAFY).
 
+A session loaded at startup without a complete launch listing has unknown tabs until recovery reads its tab records
+(R-WQRM7). Until then Stop's no-tabs guard refuses (R-JGQCF). A Stop allowed to close tabs says that some could not be
+checked (R-R9KTJ).
+
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::launch_directory_recovery_moves_only_the_unknown_terminal,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_restarted_supervisor_keeps_a_host_tab_attachable_with_its_screen,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_placeholder_checks_a_repaired_record,
 test:crates/farhelm/tests/e2e/host_tabs.rs::closing_a_frozen_tab_spares_the_agent_and_its_sibling,
@@ -168,17 +171,16 @@ test:crates/farhelm-supervisor/src/service/core/host_tabs.rs::a_refused_close_ad
 
 ### R-WQRM7: Re-adoption retries
 
-Re-adoption retries an agent or tab host that startup could not adopt, or whose runtime became unavailable later, for a
-reason that can pass: no answer in time, busy, closed connections, a child that could not be pinned, a socket directory
-that could not be scanned, an encode task lost with its emulator. Each next try is scheduled before the try (cap
-`READOPT_MAX`). The attempt count is kept for that session and launch (or session and tab id) even after success; a
-tab's count survives an agent Restart, whose temporary removal of the session entry keeps the tab cell aside. Every
-episode of a connection that kept ending waits at least the runtime's full one-minute reconnect window before its first
-try. Healthy launches keep their counts but contribute no wake time.
+Retry agent and tab hosts unavailable at startup or later for timeout, busy, disconnect, unpinnable child, failed socket
+scan or lost encoder and emulator. Schedule before each try (cap `READOPT_MAX`). Keep counts per session and launch or
+tab id across success, including tabs held aside during Restart. Healthy handles need no wake. Each repeated-disconnect
+episode waits a full reconnect minute before retry to avoid resuming a takeover fight.
 
-Why: so re-adoption does not resume a takeover fight at once.
+Retry incomplete launch listings on the same backoff. Recover sessions unknown for that reason alone (R-6EKEX) and
+missed tabs (R-06A3M) without startup sweeps (R-7NVTN). This excludes individual unreadable later hosts.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::launch_directory_recovery_moves_only_the_unknown_terminal,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_backs_off_without_spinning,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_keeps_attempts_and_waits_out_each_unstable_episode
 

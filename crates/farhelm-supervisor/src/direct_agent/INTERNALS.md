@@ -231,19 +231,22 @@ verified later launch and adopts that launch's host from the check that verified
 names passes the socket folder check (R-9K9QQ), and its host's tag must name the session and that launch generation
 before the socket is confirmed in the row and a runtime adopts the host; the adopted runtime resumes from the host's
 checkpoint (R-650Q4), so it retries only input the host never accepted. A Restart refused because it found the agent
-working adopts that host the same way (R-BQ832). Never choose a stale run on uncertain evidence, scan agent hosts for a
-session or repeat its prompt. A supervisor that does not own the state directory (a handoff candidate) starts no runtime
-and contacts no host, since a connection would take the host over from the owner's. The evidence maps the runtime's view
-onto the ordinary liveness answers: an exit the agent reported while the runtime is not closed and has not refused its
-host for good is the agent dead with its host owned, a host nothing serves is absence, a connected runtime with state is
-the agent live, and anything else (connecting, unreadable, permanently refused, closed) is unattributed, which concludes
-nothing. A directly integrated agent with no runtime is unattributed too, unless there is proof that no host is left
-(R-CF6Z6), so observing a launch that recovery has not resolved never records its launch failure as an Error with no
-address, whose host no reload would adopt. Accepted gap: a launch still awaiting confirmation stays unattributed even
-when the reload finds no launch record or finds the host gone, so it lists as Unknown, without its launch failure, until
-something else settles it (a reboot, a keyed retry, Restart or Delete). A reload also follows the launch record of an
-Error with no address and no such proof, only to learn whether a host is left: it adopts nothing, signals nothing and
-changes no row. A retried create reads the same evidence through the launch record (R-M9NRD).
+working adopts that host the same way (R-BQ832). While the launch directory cannot be listed in full, reload asks a
+confirmed row's socket once, under the same folder, tag and checkpoint checks, and starts a runtime only if the host
+reports its agent still running (R-6EKEX). Once the directory can be listed, recovery finds hosts as a reload does
+(R-WQRM7). Never choose a stale run on uncertain evidence, scan agent hosts for a session or repeat its prompt. A
+supervisor that does not own the state directory (a handoff candidate) starts no runtime and contacts no host, since a
+connection would take the host over from the owner's. The evidence maps the runtime's view onto the ordinary liveness
+answers: an exit the agent reported while the runtime is not closed and has not refused its host for good is the agent
+dead with its host owned, a host nothing serves is absence, a connected runtime with state is the agent live, and
+anything else (connecting, unreadable, permanently refused, closed) is unattributed, which concludes nothing. A directly
+integrated agent with no runtime is unattributed too, unless there is proof that no host is left (R-CF6Z6), so observing
+a launch that recovery has not resolved never records its launch failure as an Error with no address, whose host no
+reload would adopt. Accepted gap: a launch still awaiting confirmation stays unattributed even when the reload finds no
+launch record or finds the host gone, so it lists as Unknown, without its launch failure, until something else settles
+it (a reboot, a keyed retry, Restart or Delete). A reload also follows the launch record of an Error with no address and
+no such proof, only to learn whether a host is left: it adopts nothing, signals nothing and changes no row. A retried
+create reads the same evidence through the launch record (R-M9NRD).
 
 The observer keeps a witnessed exit and its code across a reconnect. That exit still settles the launch's hold wait
 (R-PZH2F) even after permanent refusal. After a permanent refusal, however, the exit says nothing about the host now
@@ -252,6 +255,7 @@ answering: `direct_evidence` returns `Unattributed`, the session lists authorita
 than letting the exit satisfy its ended-agent guard (R-JGQCF).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::launch_directory_recovery_keeps_a_live_chat_and_finds_a_later_one,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_working_chat_requires_consent_before_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_direct_host_needs_only_one_probe_before_its_first_status,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread,

@@ -773,7 +773,7 @@ impl HelmStore {
                 format!("close-tab-problem:{}:{id}:{tab}", id.len())
             }
         };
-        // A partial Stop's text is the list of the tabs left open, and the user needs every name in it. It is
+        // A partial Stop's text is about tabs it could not close or check. Keep every name. It is
         // saved whole, like the supervisor's cleanup text.
         let detail = match problem.outcome {
             LateOutcome::Partial => detail,

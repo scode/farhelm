@@ -87,9 +87,9 @@ and feedback-announcements-help parts; the waiting policy and the sender are in 
   the reply went. Wake the feed on insert, preserve the original notice and read state on repeat, and include the saved
   ID in a timely app reply. Past the helm's reply deadline, also save why a Delete or Replace, or the app's plain Stop,
   Restart, Rename, ordinary create, tab open or tab close, failed or could not be confirmed (a whole-environment Delete
-  follows R-3575J), and any tabs a late plain Stop could not close. Keep these problems separate from cleanup notices. A
-  newer problem for the same host, session and action replaces the old one with a fresh unread ID. Each create attempt
-  gets its own entry, as does each tab's close. A timely failure adds nothing to the notice history.
+  follows R-3575J), and any tabs a late plain Stop could not close or check. Keep these problems separate from cleanup
+  notices. A newer problem for the same host, session and action replaces the old one with a fresh unread ID. Each
+  create attempt gets its own entry, as does each tab's close. A timely failure adds nothing to the notice history.
 - R-T383X: Marking a notice about a finished event read also resolves it. This covers Delete and Replace cleanup
   notices, any late failure, unconfirmed outcome or unclosed-tab notice saved under R-068V0, a late whole-environment
   Delete that failed, and an agent's environment launch that failed with nobody waiting.
@@ -198,10 +198,9 @@ and adds nothing to this history.
 
 The helm saves late failures and unconfirmed outcomes of the app's plain Stop, Restart, Rename, ordinary create, tab
 open and tab close the same way, including bulk actions (R-W9SPS). A late tab close's answer that the tab, session or
-host no longer exists adds nothing (R-W9PAV). A late plain Stop that succeeded but left tabs open saves its notice of
-those tabs (R-PHXYW) under Stop, so it never hides a Delete's or Replace's notice for the same session. A successful
-late Stop that closed every tab adds nothing. Stop and suspend (R-KND66) and an agent's Stop, Restart, Rename or create
-add nothing here.
+host no longer exists adds nothing (R-W9PAV). A late plain Stop saves its notice of tabs it could not close or check
+(R-PHXYW) under Stop, so it never hides a Delete's or Replace's notice for the same session. A successful late Stop with
+no such notice adds nothing. Stop and suspend (R-KND66) and an agent's Stop, Restart, Rename or create add nothing here.
 
 Each new problem notice carries the full public session reference from the resolved entry (R-C8037, R-E8PAW). The
 condition key uses the action and bare session ID within the host. A tab close also carries the tab ID and uses it in
