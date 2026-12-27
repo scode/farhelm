@@ -13,7 +13,7 @@ Priority: direct-agent-codex expedited f9e85cb0b703d79c
 - [pending] `confirm-stop-work.md` — Ask before stopping busy agents or live shells. (after `confirm-interrupted.md`)
 - [in-flight c40942] `sandbox-reconnect.md` — Recheck deletion after a sandbox reconnects. (after `confirm-interrupted.md`)
 - [pending] `permanent-refusals-and-missing-hosts.md` — Explain lasting terminal and chat refusals and point to Delete when a sandbox or container is gone. (after `terminal-lost-input-warnings.md`)
-- [complete] `switcher-highlight-stability.md` — Keep Enter from switching targets after a session disappears or an exact template match arrives.
+- [landing 444cf5] `switcher-highlight-stability.md` — Keep Enter from switching targets after a session disappears or an exact template match arrives.
 - [complete] `trash-delete-confirmation-wording.md` — Explain which folders Checkout Trash can delete in both Delete all confirmations.
 - [complete] `container-delete-wait-wording.md` — Document the 15-minute container creation wait and say when to try Delete again.
 - [complete] `spec-for-enforced-by-lookup.md` — Show rules enforced by tests in changed files in spec-for.
