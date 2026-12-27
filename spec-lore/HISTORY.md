@@ -9,6 +9,13 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-26 (R-94YRK, R-9BG71, R-MSEN9, R-N0VYH, R-CR7XB, R-0CP42, R-BTHWQ, R-4MQ7F) A session without extra tabs can
+  still have work to lose. The maintainer chose one question before Stop or Stop and suspend ends a working agent or a
+  live shell, even in a batch. An agent can start working after the click, so the maintainer also chose to check again
+  on the host and refuse a Stop that lacks consent for work. Skip session confirmations gives Stop that consent without
+  waiving any other guard. Restart keeps its own rule. See `stop-ends-working-agent-without-question.md` in #6855 and
+  plan `confirm-stop-work`.
+
 - 2026-12-26 (R-WP6AH, R-YC4WY, R-R5MY8, R-CR7XB, R-0CP42, R-BTHWQ, R-9H18Q, R-2PHC8, R-3VXG8, R-4B1FS, R-HEN3Y)
   Sessions keep running across an app update, but the desktop can hold the only copy of unfinished input. The maintainer
   chose one cancellable warning naming the sessions before Quit, main-window close or Restart to update, keeping drafts

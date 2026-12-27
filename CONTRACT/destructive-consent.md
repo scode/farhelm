@@ -18,16 +18,18 @@ bulk bar and marks in the session-list part.
 - R-MSEN9: Deleting a session, including through Replace, covers its temporary prompt attachments without a separate
   warning or recovery promise (R-A24HN). A destructive confirmation otherwise authorizes only what the prompt on screen
   at the click said, and a skipped prompt authorizes only the state the screen showed. Both have exceptions (R-7KJS4,
-  R-A4QZ1, R-M5PQW, verified unreachable leftover agent runs on Delete or Replace, R-9BG71, and accepted same-text
-  failed-run re-arming in R-G7ACS and R-2PHC8). Ask separately before each Codex (Farhelm) resume with an active or
-  unknown goal (R-D5TWK).
+  R-A4QZ1, R-M5PQW, work that starts after a Stop click with confirmations skipped and verified unreachable leftover
+  agent runs on Delete or Replace under R-9BG71, and accepted same-text failed-run re-arming in R-G7ACS and R-2PHC8).
+  Ask separately before each Codex (Farhelm) resume with an active or unknown goal (R-D5TWK).
 - R-9BG71: Destructive requests carry the shown state as a precondition (verified no-tabs on Stop/Delete/Replace showing
   no tabs; same failed run on Stop/Delete/Replace for non-ended direct Errors), enforced in bulk and with confirmations
   skipped, except on a single session's Delete the user confirms again after an override warning (detail).
   Delete/Replace ended-agent and failed-run preconditions cover the displayed run (and unconfirmed launches) without
   refusing verified unreachable leftover agent runs (warnings, an unanswering main terminal or covered tab, and the
-  Restart exception, in detail). Restart protects confirmed work even while Waiting. Recheck the thread, launch and goal
-  on every Codex (Farhelm) resume, including bulk Restart (R-D5TWK).
+  Restart exception, in detail). Restart and desktop Stop (including Stop and suspend) refuse to stop work without
+  consent, even while Waiting. With Skip session confirmations on, Stop can end work that began after the click. Restart
+  can end work only if the session showed work at the click. Recheck the thread, launch and goal on every Codex
+  (Farhelm) resume, including bulk Restart (R-D5TWK).
 - R-T55JR: A destructive prompt names the processes that are still running and says which ones the action would stop; a
   tab Close's question names the shell and everything it started as a whole. Session and tab help warns that a tmux
   server first started there can end with it, taking work added from other logins too.
@@ -48,16 +50,18 @@ bulk bar and marks in the session-list part.
 **Skip session confirmations**
 
 - R-CR7XB: The off-by-default Skip session confirmations switch skips exactly the listed Stop, Delete, Replace, Restart
-  and tab Close prompts, including the marked bar's replacement question, with the exceptions below. Replacing a session
-  with an open terminal tab, an unreliable last status, an unsent draft or recovery text (R-WP6AH) still asks.
+  and tab Close prompts, including the marked bar's replacement question, with the exceptions below. On Stop and suspend
+  it skips only the questions about a working agent, a live shell or open tabs. Replacing a session with an open
+  terminal tab, an unreliable last status, an unsent draft or recovery text (R-WP6AH) still asks.
 - R-KZ5JW: Skip session confirmations never skips an environment session's Delete, in either form, including bulk
   Delete.
 - R-HXPNJ: Skip session confirmations never skips goal, YOLO, host, trash or configuration-import questions, the Restart
   with / Replace with launcher, or the activity and mixed-selection warnings for Suspend and Stop and suspend. Only Stop
   and suspend can exempt work confirmed by a fresh reading on the sessions it stops (R-N0VYH).
-- R-0CP42: Settings' Sessions section holds the switch, off by default; its help names what it skips and what it
-  excludes, including Delete and Replace with open terminal tabs or an unreliable last status and Replace when it would
-  lose an unsent draft or recovery text (R-WP6AH).
+- R-0CP42: Settings' Sessions section holds the switch, off by default. Its help names what it skips, including the Stop
+  question about work, live shells and tabs on Stop and suspend. It names the exclusions, including activity and
+  mixed-selection warnings, Delete and Replace with open terminal tabs or an unreliable last status and Replace when it
+  would lose an unsent draft or recovery text (R-WP6AH).
 - R-1PRZX: Turning the switch off restores confirmations only once the helm saves it; a refused save keeps them skipped,
   reports beside the switch, and keeps Settings open.
 
@@ -68,7 +72,8 @@ bulk bar and marks in the session-list part.
   and explain the loss of any chance to resume them in Farhelm (R-PAD9D). Environment Delete and bulk Delete or Replace
   of any target with open terminal tabs or whose last known status is no longer reliable (R-CR7XB) always ask. So does
   replacing a session with an unsent draft or recovery text (R-WP6AH). Resume never asks. Suspend and Stop and suspend
-  ask once for skips, activity, uncertainty or unskipped tab warnings.
+  ask once for skips, activity or uncertainty. Unless skipped, warnings about working agents, live shells or open tabs
+  on Stop targets go in the same question or trigger one on their own.
 - R-MVW5B: The bulk question lists one row per target with status, name, full host and what the action will do,
   including Delete's conditional managed-checkout consequence and loss of the old session and output on Replace. Bulk
   Delete and Stop keep sidebar order and pin warnings above the scrolling list (whole-frame fallback per R-GN61V). Warn
@@ -114,11 +119,12 @@ where a directly integrated agent fails again with the same words on screen: one
 covers the newer failed run, for as long as the question or launcher stays open. This applies to open bulk Stop, Delete,
 and Stop and suspend questions (R-G7ACS), and to an open Replace with launcher before submission (R-2PHC8). When Skip
 session confirmations skips a prompt, the click authorizes only the state the screen showed, under the same guards
-(R-9BG71). The exceptions are temporary prompt attachments removed with their session (R-A24HN), a terminal tab opened
-too late to be counted where others were shown (R-7KJS4), leftover background jobs after the main program exited
-(R-A4QZ1), processes that ignored hangup after the session read as ended (`CONTRACT/process-cleanup.md`, R-M5PQW), and
-verified unreachable leftover agent runs (earlier or half-started runs, or a run whose runtime was lost, not held by the
-displayed session) stopped by Delete or Replace (R-9BG71).
+(R-9BG71). The exceptions are work on a Stop target when session confirmations are skipped (R-9BG71), temporary prompt
+attachments removed with their session (R-A24HN), a terminal tab opened too late to be counted where others were shown
+(R-7KJS4), leftover background jobs after the main program exited (R-A4QZ1), processes that ignored hangup after the
+session read as ended (`CONTRACT/process-cleanup.md`, R-M5PQW), and verified unreachable leftover agent runs (earlier or
+half-started runs, or a run whose runtime was lost, not held by the displayed session) stopped by Delete or Replace
+(R-9BG71).
 
 Agreeing to stop the old run never authorizes Codex (Farhelm) to resume an active or unknown goal. That requires the
 separate, launch-specific answer in R-D5TWK.
@@ -148,12 +154,18 @@ the session has more alive than that:
   (R-JGQCF);
 - a Stop whose click showed an ended agent is refused, before stopping anything, if the agent is alive again or cannot
   be confirmed ended;
-- a Restart whose prompt did not say it stops a running agent is refused if the agent is working.
+- a Restart without consent to stop a working agent is refused if the agent is working. A desktop Stop, including Stop
+  and suspend, without that consent is also refused if the agent is working. Skip session confirmations permits stopping
+  a working agent subject to the other guards.
 
-Restart counts confirmed background work while Waiting as work. An idle agent, one only waiting for input or one whose
-status stays unknown is still stopped unasked (R-ZHVGQ). If Restart finds a directly integrated agent working after
-losing track of it, it refuses without consent (R-2AHS7). Skipping a question only authorizes stopping work if the
-session showed work at the click.
+Both actions count confirmed background work while Waiting as work (R-ZHVGQ). Check each Stop target separately,
+including in a batch. With the switch off, a question about tabs or another session does not authorize stopping an agent
+that started working after the click. Refuse before stopping anything in that session, without automatically asking
+again (R-SBZ3E).
+
+Restart still stops an idle agent, one only waiting for input or one whose status stays unknown without asking about
+work. If Restart finds a directly integrated agent working after losing track of it, it refuses without consent
+(R-2AHS7). For Restart, skipping a question only authorizes stopping work if the session showed work at the click.
 
 A Delete or Replace that showed no open terminal tabs must refuse before teardown if any tab is open or the supervisor
 cannot verify that none are open, even if the agent was shown as running. This includes Replace with and applies to
@@ -202,6 +214,8 @@ Why: these races are reachable in ordinary use because the command line and agen
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_working_chat_requires_consent_before_restart,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::unconfirmed_stop_rechecks_direct_background_work,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::unconfirmed_stop_rechecks_terminal_work,
 test:crates/farhelm/tests/e2e/session_lifecycle.rs::an_agent_only_confirmation_refuses_a_new_tab,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_failed_run_guard_spares_a_replacement_even_when_it_fails_the_same_way,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::marked_delete_sends_the_drawn_no_tabs_guard,
@@ -306,7 +320,8 @@ The off-by-default **Skip session confirmations** switch in Settings skips: sess
 row and bulk Delete; row Replace; header Restart, Replace and Delete; interrupted-card Replace; terminal-tab Close; and
 the marked bar's question before any replacement and its exclusion of sessions whose agent may still be running
 (R-HEN3Y), subject to the exceptions below. Each skipped action runs on the first click through the ordinary action
-path, with consent from the state shown by that render.
+path, with consent from the state shown by that render. On Stop the switch also permits ending work that started after
+the click (R-9BG71).
 
 Exceptions: an environment session's Delete (R-KZ5JW); any session Delete (single or bulk) while a target has an open
 terminal tab (R-PAD9D, the sessions-delete part); any session Delete (single or bulk) while a target's last known status
@@ -319,7 +334,7 @@ shortcut (`Cmd+W` on macOS, `Ctrl+Shift+W` on Linux) as the very next input afte
 own and revealed another shell tab (R-453WA); the override warnings after a refused Delete (R-SBZ3E) and the questions
 of R-HXPNJ. Closes after a close through this window's shortcut or close button, and clicks on a tab's close button,
 stay unasked. A retained draft means unsent text. Attachments alone do not count (R-80P3Q). For single and bulk Stop and
-suspend the switch skips only the open-tabs trigger.
+suspend the switch skips only the Stop questions about a working agent, a live shell or open tabs (R-94YRK).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_header_and_shortcut_never_skip_a_delete_warning,
@@ -378,16 +393,19 @@ enforced_by: review
 ### R-0CP42: Where the switch lives
 
 Beyond R-CR7XB (what the switch skips): the switch is in Settings' Sessions section, off by default. Its help names
-Stop, Delete, Replace, Restart and tab Close and notes the exclusions: goal (R-D5TWK), YOLO, host, trash and
-configuration-import questions, deleting or replacing a session with open terminal tabs or whose last known status is no
-longer reliable (R-PAD9D, R-CR7XB), replacing a session with a retained draft or recovery text (R-WP6AH) even after
-exit, deleting a sandbox or container session (R-KZ5JW), deleting a stuck session after Farhelm warns about it
-(R-SBZ3E), and the Mac's `Cmd+W` right after a shown terminal tab went and revealed the main tab (R-X3S14). On macOS and
-Linux the help distinguishes pressing the close-tab shortcut right after a shell exits on its own and reveals another
-shell tab from closing several tabs in a row through Farhelm, which stays unasked (R-453WA).
+Stop, Delete, Replace, Restart and tab Close. It explains that skipping Stop questions about working agents, live shells
+and tabs includes Stop and suspend but leaves the activity and mixed-selection warnings in place. It also lists the
+other exclusions, including goal (R-D5TWK), YOLO, host, trash and configuration-import questions, deleting or replacing
+a session with open terminal tabs or whose last known status is no longer reliable (R-PAD9D, R-CR7XB), replacing a
+session with a retained draft or recovery text (R-WP6AH) even after exit, deleting a sandbox or container session
+(R-KZ5JW), deleting a stuck session after Farhelm warns about it (R-SBZ3E), and the Mac's `Cmd+W` right after a shown
+terminal tab went and revealed the main tab (R-X3S14). On macOS and Linux the help distinguishes pressing the close-tab
+shortcut right after a shell exits on its own and reveals another shell tab from closing several tabs in a row through
+Farhelm, which stays unasked (R-453WA).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::skip_session_confirmations_help_names_both_delete_warnings,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::skip_help_separates_stopping_work_from_suspending_it,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::each_switch_saves_its_own_preference_field_under_the_preferences_key,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_skip_confirmations_help_names_configuration_import,
 review
@@ -415,10 +433,13 @@ reliable, or strand a retained draft or recovery text (R-WP6AH) even after exit 
 Delete target whose last known status is no longer reliable (R-CR7XB) forces one too.
 
 Resume immediately, explaining skips per row. For Suspend and Stop and suspend check eligible hosts in parallel
-(R-0QQ0X). Ask once only for skipped marks, active or uncertain hosts, or tabs Stop would close with the switch off. If
-the user moved on, explain on the rows instead of asking or sending anything requiring consent (R-V4P1S).
+(R-0QQ0X). Ask once about skipped marks and active or uncertain hosts. With the switch off, a working agent, a live
+shell or open tabs that Stop would end also warrant that question (R-94YRK). Otherwise proceed without asking. If the
+user moved on, explain on the rows instead of asking or sending anything requiring consent (R-V4P1S).
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::interrupted_targets_share_one_delete_question,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_tabless_bulk_stop_asks_once_and_keeps_the_idle_rows_guard,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::grouped_stop_asks_about_work_and_live_shells_without_tabs,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_draft_on_a_replace_makes_the_whole_press_ask,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::mixed_resume_skips_without_asking,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_late_question_respects_moved_focus,

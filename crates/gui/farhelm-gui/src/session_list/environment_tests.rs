@@ -749,6 +749,7 @@ fn a_centered_stop_is_sent_after_a_filter_hid_its_row(cx: &mut TestAppContext) {
         SessionStopRequest {
             refuse_if_tabs_open: false,
             refuse_if_agent_running: true,
+            refuse_if_working: true,
             failed_run: None,
         }
     );
@@ -1178,19 +1179,19 @@ fn a_tab_only_stop_question_helps_with_the_remaining_tabs(cx: &mut TestAppContex
         texts(cx)
             .iter()
             .any(|text| text.starts_with("Close 1 terminal tab?")
-                && text.ends_with("The closed tabs stay closed."))
+                && text.ends_with("The closed tab stays closed."))
     );
     assert_eq!(
         hover_help(cx, "prompt-confirm").as_deref(),
-        Some("Close this session's terminal tabs")
+        Some("Close this session's terminal tab")
     );
     assert_eq!(
         hover_help(cx, "prompt-cancel").as_deref(),
-        Some("Cancel: leave the terminal tabs open")
+        Some("Leave the terminal tab open")
     );
     assert_eq!(
         hover_help(cx, "prompt-alternative-0").as_deref(),
-        Some("Close this session's terminal tabs, then suspend the whole environment")
+        Some("Close this session's terminal tab, then suspend the whole container")
     );
 }
 
@@ -1408,9 +1409,9 @@ fn stop_and_suspend_from_the_menu_describes_only_the_remaining_tabs(cx: &mut Tes
     let action = "session-menu-stop-and-suspend";
     assert!(
         texts(cx).iter().any(|text| text
-            == "Close this session's terminal tabs, then suspend the whole container. Other sessions freeze until Resume.")
+            == "Close this session's terminal tab, then suspend the whole container. Other sessions freeze until Resume.")
     );
-    let help = "Close this session's terminal tabs, then suspend the whole container";
+    let help = "Close this session's terminal tab, then suspend the whole container";
     assert_eq!(
         hover_help(cx, action).as_deref(),
         Some(format!("{help}. Other sessions freeze until Resume.\n\n{STOP_WARNINGS}").as_str())
@@ -1423,22 +1424,21 @@ fn stop_and_suspend_from_the_menu_describes_only_the_remaining_tabs(cx: &mut Tes
         label_of(cx, "prompt").as_deref(),
         Some("Stop and suspend container?")
     );
-    assert!(
-        texts(cx)
-            .iter()
-            .any(|text| text.starts_with(help) && text.contains("The closed tabs stay closed."))
-    );
+    assert!(texts(cx).iter().any(|text| {
+        text.starts_with("Close 1 terminal tab, then suspend the whole container?")
+            && text.contains("The closed tab stays closed.")
+    }));
     assert_eq!(hover_help(cx, "prompt-confirm").as_deref(), Some(help));
     assert_eq!(
         hover_help(cx, "prompt-cancel").as_deref(),
-        Some("Leave the terminal tabs open and keep the container running")
+        Some("Leave the terminal tab open and keep the container running")
     );
     assert!(pending(&mut fake).is_empty(), "nothing before an answer");
     test_support::click(cx, "prompt-confirm");
     let (_, body) = one(&mut fake, Method::Post, "/api/sessions/a/stop-and-suspend");
     assert_eq!(
         body,
-        json!({"refuse_if_tabs_open": false, "refuse_if_agent_running": true})
+        json!({"refuse_if_tabs_open": false, "refuse_if_agent_running": true, "refuse_if_working": true})
     );
 }
 
@@ -1448,7 +1448,7 @@ fn stop_and_suspend_from_the_menu_describes_only_the_remaining_tabs(cx: &mut Tes
 /// and suspend promises closing absent tabs"). For a running shell with no tabs, the action description, the
 /// question and its answers promise to stop the shell without promising to close any tabs. The confirmed request
 /// still guards against a tab opening meanwhile (`refuse_if_tabs_open: true`). With one open tab the same row's words
-/// still name the tabs. A second working shell on the host makes the tabless case ask.
+/// still name the tabs. The selected shell alone needs confirmation.
 #[gpui::test]
 fn stop_and_suspend_of_a_running_session_without_tabs_mentions_no_tabs(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());
@@ -1469,11 +1469,7 @@ fn stop_and_suspend_of_a_running_session_without_tabs_mentions_no_tabs(cx: &mut 
     );
     test_support::click(cx, action);
     let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
-    fake.reply(
-        read,
-        200,
-        Some(listing(&[bash_session("a"), bash_session("b")], false)),
-    );
+    fake.reply(read, 200, Some(listing(&[bash_session("a")], false)));
     test_support::settle(cx);
     assert_eq!(
         label_of(cx, "prompt").as_deref(),
@@ -1500,7 +1496,7 @@ fn stop_and_suspend_of_a_running_session_without_tabs_mentions_no_tabs(cx: &mut 
     let (_, body) = one(&mut fake, Method::Post, "/api/sessions/a/stop-and-suspend");
     assert_eq!(
         body,
-        json!({"refuse_if_tabs_open": true, "refuse_if_agent_running": false}),
+        json!({"refuse_if_tabs_open": true, "refuse_if_agent_running": false, "refuse_if_working": false}),
         "the request still refuses if a tab opened after the click"
     );
 }
@@ -1517,10 +1513,10 @@ fn stop_and_suspend_of_a_running_session_with_a_tab_names_its_tabs(cx: &mut Test
     let action = "session-menu-stop-and-suspend";
     assert!(
         texts(cx).iter().any(|text| text
-            == "Stop this session's shell and close its terminal tabs, then suspend the whole sandbox. Other sessions freeze until Resume.")
+            == "Stop this session's shell and close its terminal tab, then suspend the whole sandbox. Other sessions freeze until Resume.")
     );
     let help =
-        "Stop this session's shell and close its terminal tabs, then suspend the whole sandbox";
+        "Stop this session's shell and close its terminal tab, then suspend the whole sandbox";
     assert_eq!(
         hover_help(cx, action).as_deref(),
         Some(format!("{help}. Other sessions freeze until Resume.\n\n{STOP_WARNINGS}").as_str())
@@ -1530,12 +1526,12 @@ fn stop_and_suspend_of_a_running_session_with_a_tab_names_its_tabs(cx: &mut Test
     fake.reply(read, 200, Some(listing(&[bash_session("a")], false)));
     test_support::settle(cx);
     assert!(texts(cx).iter().any(|text| text.starts_with(
-        "Stop this session's shell and close its terminal tabs, then suspend the whole sandbox? Every other process \
-         freezes and continues on Resume. The stopped shell and closed tabs do not continue."
+        "Stop this session's shell and close 1 terminal tab, then suspend the whole sandbox? Every other process \
+         freezes and continues on Resume. The stopped shell and closed tab do not continue."
     )));
     assert_eq!(
         hover_help(cx, "prompt-cancel").as_deref(),
-        Some("Keep the shell, its terminal tabs, and sandbox running")
+        Some("Keep the shell, its terminal tab, and sandbox running")
     );
     assert!(pending(&mut fake).is_empty(), "nothing before an answer");
 }
@@ -1576,7 +1572,7 @@ fn stop_and_suspend_keeps_its_verb_and_guards_across_a_push(cx: &mut TestAppCont
     let (_, body) = one(&mut fake, Method::Post, "/api/sessions/a/stop-and-suspend");
     assert_eq!(
         body,
-        json!({"refuse_if_tabs_open": true, "refuse_if_agent_running": true})
+        json!({"refuse_if_tabs_open": true, "refuse_if_agent_running": true, "refuse_if_working": false})
     );
 }
 
@@ -1621,7 +1617,7 @@ fn stop_and_suspend_asks_after_its_read_and_sends_the_clicked_guards(cx: &mut Te
     let (id, body) = one(&mut fake, Method::Post, "/api/sessions/a/stop-and-suspend");
     assert_eq!(
         body,
-        json!({"refuse_if_tabs_open": true, "refuse_if_agent_running": false})
+        json!({"refuse_if_tabs_open": true, "refuse_if_agent_running": false, "refuse_if_working": false})
     );
     fake.reply(id, 409, Some(json!("this session has terminal tabs open")));
     test_support::settle(cx);
@@ -1653,7 +1649,7 @@ fn stop_and_suspend_keeps_the_failed_run_across_the_activity_read(cx: &mut TestA
     let (_, body) = one(&mut fake, Method::Post, "/api/sessions/a/stop-and-suspend");
     assert_eq!(
         body,
-        json!({"refuse_if_tabs_open": true, "refuse_if_agent_running": false, "failed_run": run})
+        json!({"refuse_if_tabs_open": true, "refuse_if_agent_running": false, "refuse_if_working": false, "failed_run": run})
     );
 }
 
@@ -2198,7 +2194,7 @@ fn an_environment_sessions_stop_question_offers_stop_and_suspend(cx: &mut TestAp
     assert!(texts(cx).iter().any(|text| text
         == "Stop the shell and close 1 terminal tab? The container keeps running until you suspend or delete it. \
             Suspending freezes its processes; its memory stays in use on its host. Stop and suspend pauses the remaining processes until you resume. The stopped shell and \
-            closed tabs do not continue."));
+            closed tab do not continue."));
     assert_eq!(
         label_of(cx, "prompt-alternative-0").as_deref(),
         Some("Stop and suspend")
@@ -2207,7 +2203,7 @@ fn an_environment_sessions_stop_question_offers_stop_and_suspend(cx: &mut TestAp
     let (_, body) = one(&mut fake, Method::Post, "/api/sessions/a/stop-and-suspend");
     assert_eq!(
         body,
-        json!({"refuse_if_tabs_open": false, "refuse_if_agent_running": false})
+        json!({"refuse_if_tabs_open": false, "refuse_if_agent_running": false, "refuse_if_working": false})
     );
 }
 

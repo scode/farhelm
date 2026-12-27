@@ -920,7 +920,7 @@ mod tests {
             .status(error)
             .row();
 
-        let stop = super::super::stop::guard(&direct);
+        let stop = super::super::stop::guard(&direct, false);
         assert!(!stop.refuse_if_agent_running);
         assert!(stop.refuse_if_tabs_open);
         assert_eq!(stop.failed_run, Some(FailedRun::Unknown));
@@ -951,8 +951,8 @@ mod tests {
             crate::environment_ui::StopTarget::ProgramWithoutTabs("agent")
         );
 
-        assert!(super::super::stop::guard(&terminal).refuse_if_agent_running);
-        assert_eq!(super::super::stop::guard(&terminal).failed_run, None);
+        assert!(super::super::stop::guard(&terminal, false).refuse_if_agent_running);
+        assert_eq!(super::super::stop::guard(&terminal, false).failed_run, None);
         assert!(
             super::super::restart::menu_description(&terminal)
                 .accessible_name()
@@ -1006,7 +1006,7 @@ mod tests {
         let ended = session("a").ended_failed_direct(&run).row();
         assert!(super::super::stop::shows_agent_ended(&ended), "the premise");
 
-        let stop = super::super::stop::guard(&ended);
+        let stop = super::super::stop::guard(&ended, false);
         assert!(stop.refuse_if_agent_running);
         assert!(stop.refuse_if_tabs_open);
         assert_eq!(stop.failed_run, None);

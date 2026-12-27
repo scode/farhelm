@@ -161,7 +161,7 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   handling (R-VFSWX, R-P529B).
 - R-VFSWX: Stop and suspend uses typed helm markers and grouped results to distinguish Stop failures, withheld
   suspension, post-Stop recovery and the neutral deadline notice.
-- R-5939G: Beyond R-9BG71, Stop and Stop-and-suspend guard no-tabs and ended-agent independently, non-ended direct
+- R-5939G: Beyond R-9BG71, Stop and Stop-and-suspend guard no-tabs, ended-agent and work independently, non-ended direct
   Errors pin the snapshot's failed run across Stop/Delete/Replace (even with confirmations skipped), and a run or
   ended-state change requires a fresh action or bulk answer (accepted same-text bulk re-arming gap in detail). When a
   direct Error counts as ended, Delete and Replace say the agent failed without claiming it ended, may still run or
@@ -573,7 +573,9 @@ test:bulk_environment_tests.rs::only_a_marked_deadline_is_neutral
 Refines R-7KJS4 and R-9BG71.
 
 Stop sets the tab guard when the row shows no tabs and the ended-agent guard when it shows an ended agent, including a
-terminal agent's Error. Stop and suspend sends the same guards. Skipping a question keeps the guards.
+terminal agent's Error. Stop and suspend sends the same guards. Skipping a question keeps both guards. Unless the user
+skips session confirmations or the question covered work on this target, also refuse if the agent is working when the
+host checks. Closing tabs alone gives no consent to stop newly busy work.
 
 A directly integrated agent's Error can still mean a live process (R-NDD3T, R-N0Z5E) until its listing reports that the
 agent ended (`agent_ended`). Until then, Stop, session Delete and Replace (including Replace with) carry the failed run
@@ -590,7 +592,12 @@ the words stay the same.
 Accepted gap: that fresh answer needs only one frame of the reworded question on screen (R-45WFZ). When a newer run
 failed with the same error text, the user sees no change, and Confirm then carries the newer run (R-G7ACS).
 
-enforced_by: test:lifecycle_tests.rs::stop_asks_only_about_tabs_and_carries_what_its_row_showed,
+enforced_by: test:lifecycle_tests.rs::stop_asks_about_work_and_tabs_and_carries_what_its_row_showed,
+test:lifecycle_tests.rs::an_idle_stop_refused_by_the_host_does_not_prompt_again,
+test:lifecycle_tests.rs::a_live_shell_asks_without_tabs_unless_skipped,
+test:bulk_tests.rs::a_tabless_bulk_stop_asks_once_and_keeps_the_idle_rows_guard,
+test:bulk_environment_tests.rs::grouped_stop_asks_about_work_and_live_shells_without_tabs,
+test:bulk_environment_tests.rs::a_host_activity_warning_cannot_authorize_stopping_new_work,
 test:delete.rs::a_direct_agents_error_row_does_not_promise_that_nothing_runs,
 test:menu_tests.rs::a_refused_row_delete_warns_once_and_sends_only_the_confirmed_override,
 test:bulk_tests.rs::a_new_failed_run_requires_a_fresh_bulk_answer_even_with_identical_words,

@@ -105,8 +105,8 @@ The merged list and the viewer marks are the session list module's.
   environment startup.
 - R-B2QVC: Plain HTTP Stop refuses ineligible session-owned hosts with 409 after routing checks (R-WC0FH). All three
   Stop routes default to protecting tabs and allowing agent stop, and reject ended-agent plus failed-run together.
-  Grouped Stop and suspend checks every request before the first Stop. Desktop sends both guards explicitly and pins
-  failed runs on non-ended direct Errors.
+  Grouped Stop and suspend checks every request before the first Stop. Desktop sends explicit tab, exit and work guards
+  and pins failed runs on non-ended direct Errors.
 - R-HHW48: The ordinary Delete of one session rejects `force_damaged_records=true` beside any liveness flag,
   `failed_run` or environment-Delete flag with 400 before routing or denying approvals. Only this route turns a timely
   `DeleteNeedsUnconditional` or `DeleteNeedsForce` reply into an override marker, and only for stronger consent.
@@ -410,10 +410,13 @@ Plain Stop allows a missing body. Single-session Stop and suspend takes a JSON S
 the default allows stopping the agent and protects open tabs. Requiring both an ended agent and a failed run is invalid.
 In a group, one such request refuses the whole group before the first Stop (R-H0WDZ).
 
-The desktop app always sends both liveness flags explicitly. A direct Error whose listing does not show `agent_ended`
-also sends `failed_run` (R-399SH). One whose listing shows it sends `refuse_if_agent_running: true` and no `failed_run`,
-as for any ended agent. `SessionStopOutcome` carries an optional notice and is an empty object when cleanup was
-complete.
+The desktop app sends all three flags explicitly. The helm forwards each session's `refuse_if_working` unchanged to the
+supervisor (R-399SH), even when the user agreed to close tabs. An omitted work check defaults to false. An approved
+agent Stop already has permission to stop work.
+
+A direct Error whose listing does not show `agent_ended` also sends `failed_run` (R-399SH). One whose listing shows it
+sends `refuse_if_agent_running: true` and no `failed_run`, as for any ended agent. `SessionStopOutcome` carries an
+optional notice and is an empty object when cleanup was complete.
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::stop_session_happy_path_returns_200_with_empty_object_body,
 test:crates/farhelm-helm/src/sessions_tests.rs::plain_http_stop_refuses_only_the_session_owned_sandbox,
@@ -421,7 +424,8 @@ test:crates/farhelm-helm/src/sessions_tests.rs::plain_stop_routing_refusals_prec
 test:crates/farhelm-helm/src/sessions_tests.rs::plain_stop_requires_a_known_provider_on_a_session_owned_host,
 test:crates/farhelm-helm/src/sessions_tests.rs::stop_session_forwards_tab_guard_and_cleanup_notice,
 test:crates/farhelm-helm/src/sessions_tests.rs::stop_forwards_the_failed_run_and_the_tab_guard_together,
-test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::grouped_stop_checks_every_target_before_stopping_any
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::grouped_stop_checks_every_target_before_stopping_any,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::grouped_stop_continues_after_failure_and_reports_each_result
 
 ### R-HHW48: When Delete can ask for stronger consent
 

@@ -3797,7 +3797,8 @@ impl SupervisorClient {
         Ok(())
     }
 
-    /// Stop with consent from the caller's displayed agent and tab state.
+    /// Stop when the caller authorizes stopping work, subject to the displayed agent and tab state.
+    /// Desktop requests carry a separate condition on work and use [`Self::stop_session_with_request`].
     /// `refuse_if_tabs_open` protects a display with no tabs.
     /// `refuse_if_agent_running` protects a display with an ended agent.
     /// A direct Error instead binds Stop to the failed launch. A failed
@@ -3811,6 +3812,25 @@ impl SupervisorClient {
         refuse_if_agent_running: bool,
         failed_run: Option<farhelm_proto::FailedRun>,
     ) -> anyhow::Result<farhelm_proto::SessionStopOutcome> {
+        self.stop_session_with_request(
+            id,
+            farhelm_proto::SessionStopRequest {
+                refuse_if_tabs_open,
+                refuse_if_agent_running,
+                refuse_if_working: false,
+                failed_run,
+            },
+        )
+        .await
+    }
+
+    /// Forward the whole Stop decision for one target. Taking the request as a unit keeps
+    /// permission to close tabs distinct from permission to stop work on the same target.
+    pub async fn stop_session_with_request(
+        &self,
+        id: &str,
+        request: farhelm_proto::SessionStopRequest,
+    ) -> anyhow::Result<farhelm_proto::SessionStopOutcome> {
         let req_id = self.req_id();
         match self
             .request(
@@ -3818,9 +3838,10 @@ impl SupervisorClient {
                 ControlMsg::StopSession {
                     req_id,
                     session_id: id.to_string(),
-                    refuse_if_tabs_open,
-                    refuse_if_agent_running,
-                    failed_run,
+                    refuse_if_tabs_open: request.refuse_if_tabs_open,
+                    refuse_if_agent_running: request.refuse_if_agent_running,
+                    refuse_if_working: request.refuse_if_working,
+                    failed_run: request.failed_run,
                 },
             )
             .await?

@@ -4208,8 +4208,8 @@ fn refuse_unconsented_stop(
     )
 }
 
-/// Whether [`refuse_unconsented_stop`]'s working rule refuses a Restart of
-/// an agent whose status reads `status`: alive, working, and no consent.
+/// Stop and Restart both refuse to interrupt a live agent reporting work
+/// unless the caller authorized it. A waiting question can hide that work.
 ///
 /// Apart so that a reading taken elsewhere than the session's published
 /// status gets exactly the same rule: a direct agent's Restart judges its
@@ -29843,6 +29843,7 @@ exit 1
                 session_id: "s1".to_string(),
                 refuse_if_tabs_open: false,
                 refuse_if_agent_running: false,
+                refuse_if_working: false,
             },
             ConnectionCtx {
                 panics: &mpsc::channel(1).0,
@@ -29948,6 +29949,7 @@ exit 1
                 session_id: "s1".into(),
                 refuse_if_tabs_open: false,
                 refuse_if_agent_running: false,
+                refuse_if_working: false,
             },
             ConnectionCtx {
                 panics: &mpsc::channel(1).0,
@@ -41834,6 +41836,7 @@ kill -9 "$$"
                 session_id: session_id.to_string(),
                 refuse_if_tabs_open: false,
                 refuse_if_agent_running: false,
+                refuse_if_working: false,
             },
             ConnectionCtx {
                 panics: &mpsc::channel(1).0,

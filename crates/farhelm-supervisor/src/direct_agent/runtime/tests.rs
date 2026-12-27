@@ -4410,6 +4410,24 @@ fn serving(core: Core) -> DirectAgentHandle {
     handle
 }
 
+/// A prompt can start a turn before the runtime publishes its next status.
+/// Stop has to see that turn in the core while the listing still says Idle.
+/// Unlike Restart, it leaves the runtime open for the transcript.
+#[test]
+fn stop_sees_a_turn_before_the_runtime_publishes_it() {
+    let handle = serving(idle_with_history());
+    assert_eq!(handle.status().session_status(), SessionStatus::Idle);
+    with_core(&handle, |core| {
+        core.on_input(identified("next"), 5).expect("accept prompt");
+        assert!(core.status().turn.is_some(), "the new turn started");
+    });
+    assert_eq!(handle.status().session_status(), SessionStatus::Idle);
+    let reading = handle.status_for_stop();
+    assert_eq!(reading.agent_running(), Some(true));
+    assert_eq!(reading.session_status(), SessionStatus::Running);
+    assert!(!handle.is_closed());
+}
+
 /// Why: a switch the agent accepted moments before its host died was lost
 /// with the run when no tick had saved it yet, and the next plain Restart
 /// went back to the older model without a word (R-K32D7, R-A6JEC). The

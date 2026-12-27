@@ -4047,6 +4047,8 @@ enum StopAnswer {
     Clean,
     /// Stopped, but with this cleanup notice: a tab it could not close.
     LeavesBehind(&'static str),
+    /// The agent started working after the user saw an idle session.
+    Working,
     /// The supervisor's own deadline expired before the helm's reply bound.
     TimedOut,
 }
@@ -4064,6 +4066,12 @@ impl StopAnswer {
             StopAnswer::LeavesBehind(notice) => Some(ControlMsg::SessionStopped {
                 req_id,
                 notice: Some(notice.to_string()),
+            }),
+            StopAnswer::Working => Some(ControlMsg::Error {
+                req_id,
+                kind: farhelm_proto::ErrorKind::Conflict,
+                message: "the agent started working".into(),
+                create_unaccepted: false,
             }),
             StopAnswer::TimedOut => Some(ControlMsg::Error {
                 req_id,
@@ -4564,6 +4572,8 @@ mod grouped {
 
     /// Use different guards in non-list order. Reusing the first session's
     /// consent for its siblings would authorize stopping a different agent.
+    /// The final target alone needs the work check so a dropped guard can't
+    /// pass just because some other session needed the same check.
     fn targets(harness: &Harness, host: HostId) -> Vec<HostStopSessionTarget> {
         let mut sessions: Vec<_> = ["c", "a", "b"]
             .map(|id| HostStopSessionTarget {
@@ -4574,6 +4584,7 @@ mod grouped {
         sessions[0].request.failed_run = Some(FailedRun::Id([7; 16]));
         sessions[1].request.refuse_if_agent_running = true;
         sessions[1].request.refuse_if_tabs_open = false;
+        sessions[2].request.refuse_if_working = true;
         sessions
     }
 
@@ -4606,6 +4617,7 @@ mod grouped {
                 session_id,
                 refuse_if_agent_running,
                 refuse_if_tabs_open,
+                refuse_if_working,
                 failed_run,
             } = peer.recv().await
             {
@@ -4615,6 +4627,7 @@ mod grouped {
                     SessionStopRequest {
                         refuse_if_agent_running,
                         refuse_if_tabs_open,
+                        refuse_if_working,
                         failed_run,
                     },
                 );
@@ -4737,6 +4750,10 @@ mod grouped {
             assert_eq!(result.id, target.id);
             use farhelm_proto::HostStopResult;
             match (answer, &result.result) {
+                (StopAnswer::Working, HostStopResult::Failed { error }) => {
+                    assert!(target.request.refuse_if_working);
+                    assert!(error.contains("the agent started working"), "{error}");
+                }
                 (StopAnswer::TimedOut, HostStopResult::Failed { error }) => {
                     assert!(error.contains("could not finish stopping in time"));
                 }
@@ -4752,12 +4769,17 @@ mod grouped {
 
     /// A failed Stop determines the host result even when another session
     /// left a tab behind, regardless of which reply came first.
-    /// In both cases the last selected session must still stop.
+    /// All selected sessions get a Stop. If the last agent has since started
+    /// working, its refusal alone must still prevent suspending the host.
     #[farhelm_testtrace::test]
     async fn grouped_stop_continues_after_failure_and_reports_each_result() {
         use StopAnswer::*;
         let notice = LeavesBehind("could not close tab");
         for (answers, expected) in [
+            (
+                [Clean, Clean, Working],
+                HostSuspendOutcome::SkippedStopFailed,
+            ),
             (
                 [notice, Clean, Clean],
                 HostSuspendOutcome::SkippedCleanupIncomplete,

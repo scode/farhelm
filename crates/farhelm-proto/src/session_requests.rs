@@ -459,6 +459,7 @@ fn no_fields<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<(), D::Erro
 struct GroupedStop {
     refuse_if_tabs_open: bool,
     refuse_if_agent_running: bool,
+    refuse_if_working: bool,
     failed_run: Option<crate::FailedRun>,
 }
 
@@ -476,11 +477,11 @@ mod tests {
     fn grouped_stop_request_is_strict() {
         let wire = json!({"sessions": [
             {"id": FIRST, "request": {
-                "refuse_if_tabs_open": true, "refuse_if_agent_running": false,
+                "refuse_if_tabs_open": true, "refuse_if_agent_running": false, "refuse_if_working": true,
                 "failed_run": "0123456789abcdef0123456789abcdef"
             }},
             {"id": SECOND, "request": {
-                "refuse_if_tabs_open": false, "refuse_if_agent_running": true
+                "refuse_if_tabs_open": false, "refuse_if_agent_running": true, "refuse_if_working": false
             }}
         ]});
         let request = from_value::<HostStopAndSuspendRequest>(wire.clone()).unwrap();

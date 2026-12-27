@@ -2,6 +2,12 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## Stop consent
+
+- 2026-12-26 (R-JGQCF, R-EY962) The maintainer chose to check again on the host. Work can start after an idle row
+  supplied the target for Stop or Stop and suspend. The working check is independent because consent to close tabs says
+  nothing about that work. Older supervisors would ignore the guard, so it requires protocol 128.
+
 ## Systemd scopes
 
 - undated (R-8QR2Y, R-00GZB, R-Q7DTB, R-YR8KD, R-JYC0E): per-launch `systemd-run --user --scope` containment arrived in

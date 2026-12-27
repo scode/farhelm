@@ -2277,6 +2277,17 @@ fn skip_session_confirmations_help_names_both_delete_warnings() {
     assert!(help.contains("can't verify what's running or read a saved launch record"));
 }
 
+/// Skipping the Stop question can end work on the first click. The help must distinguish that
+/// choice from the separate warning about freezing other work on the same host.
+#[test]
+fn skip_help_separates_stopping_work_from_suspending_it() {
+    let help = Choice::SkipSessionConfirmations.help(false);
+    assert!(
+        help.contains("Stop and suspend skips warnings about busy agents, live shells, and tabs")
+    );
+    assert!(help.contains("still asks if work may be active or sessions will be skipped"));
+}
+
 /// Each card row keeps its description beside the toggle it explains. A description that overflows the row can read
 /// as part of the next switch, especially when the copy wraps.
 #[gpui::test]

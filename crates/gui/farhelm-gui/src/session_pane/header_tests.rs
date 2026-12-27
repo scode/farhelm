@@ -172,6 +172,7 @@ fn stop(key: &str, refuse_if_tabs_open: bool, refuse_if_agent_running: bool) -> 
         json!({
             "refuse_if_tabs_open": refuse_if_tabs_open,
             "refuse_if_agent_running": refuse_if_agent_running,
+            "refuse_if_working": false,
         }),
     )
 }
@@ -1315,6 +1316,7 @@ fn a_pending_restart_survives_opening_another_session_and_leaves_its_stop_alone(
         "b's Stop is available"
     );
     test_support::click(cx, "session-header-stop");
+    test_support::click(cx, "prompt-confirm");
     let sent_now = fake.commands();
     let stops: Vec<(String, Value)> = sent_now
         .iter()

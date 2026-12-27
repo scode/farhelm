@@ -14,6 +14,10 @@ current rule.
 
 ## Decisions
 
+- 2026-12-27 (R-B2QVC) The desktop app asks the supervisor to check for work at Stop time when the user did not
+  authorize stopping a working agent. This authority belongs to each session even when one question covers a group.
+  Omission keeps the previous HTTP defaults. Source is the `confirm-stop-work` plan.
+
 - 2026-12-26 (R-JEEEJ): The same connection error can come from a preliminary read or the Restart itself. The helm marks
   only the latter so the app can say when Restart might have taken effect without changing the HTTP status. Source:
   `uncertain-launch-and-restart-notices`.

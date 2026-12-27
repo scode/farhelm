@@ -21,8 +21,8 @@
 //!   no Stop while every mark shown is one ([`super::marking`]). The bar's Delete takes it like any other mark. The old
 //!   app's bar did the same.
 //! - **Ask once, or not at all.** The question opens when any target the batch would act on would ask on its own row,
-//!   by the same policy ([`super::stop::asks`], [`super::delete::asks_row`]): a Stop with terminal tabs or a Delete of
-//!   anything alive or interrupted, unless confirmations are skipped ([`super::menu::skips_questions`]), and always
+//!   by the same policy ([`super::stop::asks`], [`super::delete::asks_row`]). This covers Stop with work or tabs
+//!   at risk and Delete of anything alive or interrupted unless confirmations are skipped. It always covers
 //!   the Deletes that switch never skips (R-CR7XB; "Environment sessions" below has more on theirs).
 //!   [`warnings`] keeps the risks of Stop and Delete visible above the rows in sidebar order. Restart/Replace
 //!   has a policy of its own ("Ask once before any replacement" below).
@@ -473,7 +473,15 @@ impl Target {
             Lifecycle::Stop => None,
             Lifecycle::Delete => environment_delete::asked_in(row, collections),
         };
-        Target::frozen_as(action, key, row, collections, environment, pending)
+        Target::frozen_as(
+            action,
+            key,
+            row,
+            collections,
+            environment,
+            pending,
+            menu::skips_questions(collections),
+        )
     }
 
     /// `row` as a target of `action` whose environment Delete, if any, is `environment` as already frozen: what a
@@ -486,6 +494,7 @@ impl Target {
         collections: &Collections,
         environment: Option<environment_delete::Asked>,
         pending: Option<i64>,
+        skipped: bool,
     ) -> Target {
         let (consequence, guard) = match (action, &environment) {
             // An environment session's Stop also says what plain Stop leaves running there, as the old bulk row added
@@ -499,7 +508,7 @@ impl Target {
                     )),
                     None => stop::bulk_consequence(row),
                 },
-                Guard::Stop(stop::guard(row)),
+                Guard::Stop(stop::guard(row, skipped)),
             ),
             // Both environment lanes cover all tabs. Session Delete still requires the failed run.
             (Lifecycle::Delete, Some(asked)) => (
@@ -598,6 +607,9 @@ impl Target {
                 collections,
                 self.environment.clone(),
                 pending,
+                // A plain Stop question can open only with Skip off. A later preference change
+                // cannot authorize stopping work the question didn't show.
+                false,
             )
         };
         let start = match self.guard {

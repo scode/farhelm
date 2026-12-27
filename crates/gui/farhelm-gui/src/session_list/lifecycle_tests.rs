@@ -88,12 +88,18 @@ fn answered(fake: &mut FakeHelm) -> Vec<(String, Value)> {
 }
 
 /// A Stop of `key` with these preconditions, as the window sends it.
-fn stop(key: &str, refuse_if_tabs_open: bool, refuse_if_agent_running: bool) -> (String, Value) {
+fn stop(
+    key: &str,
+    refuse_if_tabs_open: bool,
+    refuse_if_agent_running: bool,
+    refuse_if_working: bool,
+) -> (String, Value) {
     (
         format!("/api/sessions/{key}/stop"),
         json!({
             "refuse_if_tabs_open": refuse_if_tabs_open,
             "refuse_if_agent_running": refuse_if_agent_running,
+            "refuse_if_working": refuse_if_working,
         }),
     )
 }
@@ -156,20 +162,16 @@ fn cancel_help(cx: &mut VisualTestContext) -> Option<String> {
 
 // ---- When each asks, and what each sends ---------------------------------------------------------------------------
 
-/// R-94YRK: Stop asks only "With tabs open", and the old row never asked just because the agent
-/// was alive; and the request carries what the click showed, so that the supervisor refuses a tab the user did not see
-/// or an agent the command line restarted (R-9BG71). Specified: a running row and an ended row without
-/// tabs stop on the click, asking nothing; a running row with one tab asks "Stop the agent and close 1 terminal tab?"
-/// with its title quoted, focus on Confirm and Cancel's help "Cancel: keep the agent and terminal tabs running" (the
-/// old row's); an ended row with two tabs warns about background jobs; the four Stops carry, in order, no tabs shown
-/// and a live agent, no tabs and an ended agent, tabs and a live agent, and tabs and an ended agent.
+/// Tabs and work require independent consent. A blocked mark hides a busy agent's normal
+/// indicator, but its work is still at risk. An ended agent can still have tabs to close.
+/// The host must check the consequences that the question didn't authorize.
 #[gpui::test]
-fn stop_asks_only_about_tabs_and_carries_what_its_row_showed(cx: &mut TestAppContext) {
+fn stop_asks_about_work_and_tabs_and_carries_what_its_row_showed(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(
         cx,
         snapshot(
             &[
-                (session("a"), 0),
+                (session("a").blocked(), 0),
                 (ended("b"), 0),
                 (session("c"), 1),
                 (ended("d"), 2),
@@ -180,7 +182,13 @@ fn stop_asks_only_about_tabs_and_carries_what_its_row_showed(cx: &mut TestAppCon
     pending(&mut fake);
 
     choose(cx, "session-menu-a", "session-menu-stop");
-    assert!(!any_layer(cx), "a live agent without tabs asks nothing");
+    assert!(
+        texts(cx)
+            .iter()
+            .any(|text| text.contains("ends the agent's current work"))
+    );
+    assert!(pending(&mut fake).is_empty());
+    test_support::click(cx, "prompt-confirm");
     choose(cx, "session-menu-b", "session-menu-stop");
     assert!(!any_layer(cx), "an ended agent without tabs asks nothing");
 
@@ -198,8 +206,8 @@ fn stop_asks_only_about_tabs_and_carries_what_its_row_showed(cx: &mut TestAppCon
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
     assert_eq!(
         cancel_help(cx).as_deref(),
-        Some("Cancel: keep the agent and terminal tabs running"),
-        "Cancel's help is the old row question's"
+        Some("Keep the agent and terminal tab running"),
+        "Cancel describes the one tab that stays open"
     );
     test_support::click(cx, "prompt-confirm");
 
@@ -214,12 +222,59 @@ fn stop_asks_only_about_tabs_and_carries_what_its_row_showed(cx: &mut TestAppCon
     assert_eq!(
         answered(&mut fake),
         [
-            stop("a", true, false),
-            stop("b", true, true),
-            stop("c", false, false),
-            stop("d", false, true),
+            stop("a", true, false, false),
+            stop("b", true, true, true),
+            stop("c", false, false, false),
+            stop("d", false, true, true),
         ]
     );
+}
+
+/// No work is shown at the click, so there is no question. A refusal if the agent became
+/// busy needs a fresh click. Automatically reopening a question could authorize a different run.
+#[gpui::test]
+fn an_idle_stop_refused_by_the_host_does_not_prompt_again(cx: &mut TestAppContext) {
+    let row = super::environment_tests::idle("a");
+    let (mut fake, cx) = open_main(cx, snapshot(&[(row, 0)], false));
+    pending(&mut fake);
+    choose(cx, "session-menu-a", "session-menu-stop");
+    let [(id, path, body)] = &pending(&mut fake)[..] else {
+        panic!("expected one guarded Stop");
+    };
+    assert_eq!((path.clone(), body.clone()), stop("a", true, false, true));
+    fake.reply(*id, 409, Some(json!("the agent is working")));
+    test_support::settle(cx);
+    assert!(!any_layer(cx));
+    assert_eq!(
+        label_of(cx, "session-outcome-a").as_deref(),
+        Some("Stop: the agent is working")
+    );
+    assert!(pending(&mut fake).is_empty());
+}
+
+/// A quiet shell can still have background jobs. Choosing Cancel must leave them running.
+/// Skipping confirmations permits the same Stop but still protects a newly opened tab.
+#[gpui::test]
+fn a_live_shell_asks_without_tabs_unless_skipped(cx: &mut TestAppContext) {
+    for (state, skipped) in [("idle", false), ("unknown", false), ("idle", true)] {
+        let mut app = cx.new_app();
+        let shell = super::environment_tests::bash_session("a").status(json!({"state":state}));
+        let (mut fake, cx) = open_main(&mut app, snapshot(&[(shell, 0)], skipped));
+        pending(&mut fake);
+        choose(cx, "session-menu-a", "session-menu-stop");
+        if skipped {
+            assert_eq!(answered(&mut fake), [stop("a", true, false, false)]);
+        } else {
+            assert!(
+                texts(cx)
+                    .iter()
+                    .any(|text| text.contains("ends any work running in the shell"))
+            );
+            test_support::click(cx, "prompt-cancel");
+            assert!(pending(&mut fake).is_empty());
+        }
+        app.quit();
+    }
 }
 
 /// R-9H18Q: Replace keeps its confirmation whatever the agent is doing, unlike Delete, which goes ahead on a row with
@@ -255,8 +310,7 @@ fn replace_always_asks_and_carries_the_delete_guard_of_its_row(cx: &mut TestAppC
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
     assert_eq!(
         cancel_help(cx).as_deref(),
-        Some("Cancel: keep this session as it is"),
-        "Cancel's help is the old row question's"
+        Some("Cancel: keep this session as it is")
     );
     test_support::click(cx, "prompt-cancel");
     assert!(!any_layer(cx));
@@ -316,7 +370,7 @@ fn skipped_confirmations_stop_and_replace_on_the_click_with_their_rows_guards(
     assert_eq!(
         answered(&mut fake),
         [
-            stop("c", false, false),
+            stop("c", false, false, false),
             replace("b", DeleteGuard::NoTabs),
             replace("a", DeleteGuard::NothingAlive),
         ]
@@ -557,7 +611,7 @@ fn a_skipped_stop_and_a_replace_yolo_retry_keep_the_displayed_failed_runs(cx: &m
     pending(&mut fake);
     choose(cx, "session-menu-a", "session-menu-stop");
     assert!(!any_layer(cx));
-    let (path, mut body) = stop("a", false, false);
+    let (path, mut body) = stop("a", false, false, false);
     body["failed_run"] = json!(a);
     assert_eq!(answered(&mut fake), [(path, body)]);
 
@@ -620,7 +674,7 @@ fn an_answer_sends_the_preconditions_its_question_was_drawn_from(cx: &mut TestAp
             "session-menu-b",
             "session-menu-stop",
             ["prompt-confirm", "prompt-cancel"],
-            vec![stop("b", false, false)],
+            vec![stop("b", false, false, false)],
         ),
         (
             "c",
@@ -741,6 +795,7 @@ fn a_pending_stop_shows_beside_the_title_and_refuses_only_its_own_sessions_actio
     assert_eq!(selected(cx).as_deref(), Some("b"), "the premise: b is open");
     pending(&mut fake);
     choose(cx, "session-menu-a", "session-menu-stop");
+    test_support::click(cx, "prompt-confirm");
     let [(id, _, _)] = pending(&mut fake)[..] else {
         panic!("one Stop was sent");
     };
@@ -828,6 +883,7 @@ fn a_busy_menu_walks_its_unavailable_commands_without_filling_or_running_them(
         "the premise: an available command's highlight is painted"
     );
     test_support::click(cx, "session-menu-stop");
+    test_support::click(cx, "prompt-confirm");
     let [(_, path, _)] = &pending(&mut fake)[..] else {
         panic!("one Stop was sent");
     };
@@ -898,6 +954,7 @@ fn a_stops_reply_alone_frees_its_sessions_clone(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
     pending(&mut fake);
     choose(cx, "session-menu-b", "session-menu-stop");
+    test_support::click(cx, "prompt-confirm");
     let [(id, _, _)] = pending(&mut fake)[..] else {
         panic!("one Stop was sent");
     };
@@ -1059,7 +1116,10 @@ fn a_pending_stop_or_replace_holds_no_automatic_choice_back(cx: &mut TestAppCont
     choose(cx, "session-menu-c", "session-menu-replace");
     assert_eq!(
         requests(pending(&mut fake)),
-        [stop("a", true, false), replace("c", DeleteGuard::NoTabs)],
+        [
+            stop("a", true, false, false),
+            replace("c", DeleteGuard::NoTabs)
+        ],
     );
     assert!(
         cx.update(|_, cx| super::stop::in_flight("a", cx) && super::replace::in_flight("c", cx)),
@@ -1085,6 +1145,7 @@ fn a_refusal_shows_on_the_row_and_in_its_menu_until_the_next_operation(cx: &mut 
     let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
     pending(&mut fake);
     choose(cx, "session-menu-a", "session-menu-stop");
+    test_support::click(cx, "prompt-confirm");
     let [(id, _, _)] = pending(&mut fake)[..] else {
         panic!("one Stop was sent");
     };
@@ -1112,6 +1173,7 @@ fn a_refusal_shows_on_the_row_and_in_its_menu_until_the_next_operation(cx: &mut 
     );
 
     choose(cx, "session-menu-a", "session-menu-stop");
+    test_support::click(cx, "prompt-confirm");
     let [(again, _, _)] = pending(&mut fake)[..] else {
         panic!("a's next Stop was sent");
     };
@@ -1360,6 +1422,7 @@ fn stop_answered(
     reply: Value,
 ) {
     choose(cx, button, "session-menu-stop");
+    test_support::click(cx, "prompt-confirm");
     let [(id, _, _)] = pending(fake)[..] else {
         panic!("one Stop was sent from {button}");
     };
@@ -1394,6 +1457,7 @@ fn a_refusal_stays_on_its_own_row_whatever_another_rows_stops_do(cx: &mut TestAp
     assert_eq!(lines(cx), (a_busy(), b_busy.clone()), "b's refusal is b's");
 
     choose(cx, "session-menu-a", "session-menu-stop");
+    test_support::click(cx, "prompt-confirm");
     assert_eq!(
         pending(&mut fake).len(),
         1,
@@ -1413,6 +1477,7 @@ fn a_stops_notice_stays_on_its_row_until_the_next_operation_starts(cx: &mut Test
     let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
     pending(&mut fake);
     choose(cx, "session-menu-a", "session-menu-stop");
+    test_support::click(cx, "prompt-confirm");
     let [(id, _, _)] = pending(&mut fake)[..] else {
         panic!("one Stop was sent");
     };
@@ -1637,6 +1702,7 @@ fn a_replaces_delete_notice_shows_in_the_band_while_the_replacement_has_work_run
     fake.push(listed);
     test_support::settle(cx);
     choose(cx, "session-menu-n", "session-menu-stop");
+    test_support::click(cx, "prompt-confirm");
     let [(stopped, _, _)] = pending(&mut fake)[..] else {
         panic!("n's Stop was sent");
     };
@@ -2626,7 +2692,11 @@ fn an_open_yolo_question_refuses_the_sessions_other_lifecycle_actions(cx: &mut T
     fake.reply(open.id, 409, Some(json!("no tab")));
     test_support::settle(cx);
     choose(cx, "session-menu-a", "session-menu-stop");
-    assert_eq!(requests(pending(&mut fake)), [stop("a", true, false)]);
+    test_support::click(cx, "prompt-confirm");
+    assert_eq!(
+        requests(pending(&mut fake)),
+        [stop("a", true, false, false)]
+    );
 }
 
 /// R-0GZCQ: the YOLO question closes when it is answered, so a consented Replace that finds another request holding the

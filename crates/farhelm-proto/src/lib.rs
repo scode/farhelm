@@ -300,7 +300,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// defaults never travel here: the helm resolves them into a concrete launch
 /// bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_127` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_128` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -311,7 +311,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 127;
+pub const PROTOCOL_VERSION: u32 = 128;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -4112,6 +4112,9 @@ pub struct SessionStopRequest {
     pub refuse_if_tabs_open: bool,
     /// Refuse if the agent is alive again, or cannot be confirmed ended: the click showed it ended.
     pub refuse_if_agent_running: bool,
+    /// An idle agent can start work after the click. Unless stopping work was authorized,
+    /// have the supervisor check again even if closing tabs was authorized separately.
+    pub refuse_if_working: bool,
     /// A direct Error authorizes stopping just the displayed launch, even
     /// when the same action also suspends the environment.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4125,6 +4128,7 @@ impl Default for SessionStopRequest {
         Self {
             refuse_if_tabs_open: true,
             refuse_if_agent_running: false,
+            refuse_if_working: false,
             failed_run: None,
         }
     }
@@ -4924,6 +4928,10 @@ pub enum ControlMsg {
         /// Stop before recording intent or closing any tab.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         refuse_if_agent_running: bool,
+        /// The caller did not authorize stopping a working agent. Use Restart's work check
+        /// before stopping anything. This applies independently of the exit and run checks.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        refuse_if_working: bool,
         /// Check the launch before recording Stop intent or closing tabs.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         failed_run: Option<FailedRun>,
@@ -7910,6 +7918,9 @@ mod tests {
     /// earlier detach codes cannot decode this notice.
     /// Version 127 adds the two Delete refusal kinds an older helm
     /// cannot decode and the force flag an older supervisor would ignore.
+    /// Version 128 requires the supervisor to honor Stop's work check.
+    /// An older supervisor would ignore it and could kill an agent that
+    /// started working since the user clicked Stop.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -7920,8 +7931,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_127() {
-        assert_eq!(PROTOCOL_VERSION, 127);
+    fn protocol_version_is_pinned_at_128() {
+        assert_eq!(PROTOCOL_VERSION, 128);
     }
 
     /// An edit omits empty clears and carries only the requested removals.
@@ -8860,6 +8871,7 @@ mod tests {
             session_id: "s1".to_string(),
             refuse_if_tabs_open: false,
             refuse_if_agent_running: false,
+            refuse_if_working: false,
             failed_run: None,
         };
         assert_eq!(
@@ -8888,6 +8900,7 @@ mod tests {
             session_id: "s1".to_string(),
             refuse_if_tabs_open: true,
             refuse_if_agent_running: false,
+            refuse_if_working: false,
             failed_run: None,
         };
         assert_eq!(
@@ -8901,6 +8914,7 @@ mod tests {
             session_id: "s1".to_string(),
             refuse_if_tabs_open: false,
             refuse_if_agent_running: true,
+            refuse_if_working: false,
             failed_run: None,
         };
         let guarded_agent_wire = serde_json::json!({
@@ -9010,11 +9024,13 @@ mod tests {
                     session_id: "s1".into(),
                     refuse_if_tabs_open: true,
                     refuse_if_agent_running: false,
+                    refuse_if_working: true,
                     failed_run: Some(run),
                 },
                 serde_json::json!({
                     "type": "stop_session", "req_id": 11, "session_id": "s1",
-                    "refuse_if_tabs_open": true, "failed_run": "abababababababababababababababab"
+                    "refuse_if_tabs_open": true, "refuse_if_working": true,
+                    "failed_run": "abababababababababababababababab"
                 }),
             ),
             (
@@ -9098,6 +9114,7 @@ mod tests {
                 session_id: "s1".to_string(),
                 refuse_if_tabs_open: false,
                 refuse_if_agent_running: false,
+                refuse_if_working: true,
             },
             ControlMsg::SessionStopped {
                 req_id: 1,
@@ -12000,6 +12017,7 @@ mod tests {
                 session_id: "s1".to_string(),
                 refuse_if_tabs_open: false,
                 refuse_if_agent_running: false,
+                refuse_if_working: false,
             },
             ControlMsg::CommitUpload {
                 req_id: 11,
@@ -12968,7 +12986,7 @@ mod tests {
 
     /// The GUI and the helm share the Stop request's type, and an omitted field must keep refusing open tabs: older
     /// callers never warned about closing them. Specified: `{}` decodes as refusing open tabs and not refusing a running
-    /// agent; both flags round-trip under their wire names.
+    /// agent, even if busy. All three flags round-trip under their wire names.
     #[farhelm_testtrace::test]
     fn session_stop_request_defaults_to_refusing_open_tabs_and_round_trips() {
         assert_eq!(
@@ -12976,13 +12994,19 @@ mod tests {
             SessionStopRequest {
                 refuse_if_tabs_open: true,
                 refuse_if_agent_running: false,
+                refuse_if_working: false,
                 failed_run: None,
             }
         );
-        let wire =
-            serde_json::json!({"refuse_if_tabs_open": false, "refuse_if_agent_running": true});
+        let wire = serde_json::json!({
+            "refuse_if_tabs_open": false, "refuse_if_agent_running": true, "refuse_if_working": true
+        });
         let request: SessionStopRequest = serde_json::from_value(wire.clone()).unwrap();
-        assert!(!request.refuse_if_tabs_open && request.refuse_if_agent_running);
+        assert!(
+            !request.refuse_if_tabs_open
+                && request.refuse_if_agent_running
+                && request.refuse_if_working
+        );
         assert_eq!(serde_json::to_value(request).unwrap(), wire);
     }
 

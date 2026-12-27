@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`stop-ends-working-agent-without-question.md`](stop-ends-working-agent-without-question.md) — With no terminal tabs
-  open, one click on Stop ends a working agent and everything it started, such as a build, without asking. Restart of
-  the same agent, which resumes the conversation, asks first.
-
 - [`trailing-stale-press-after-disabled-release.md`](trailing-stale-press-after-disabled-release.md) — Releasing a
   button while it is disabled can leave the press active. A later drag can approve a request, stop work or close another
   shell.

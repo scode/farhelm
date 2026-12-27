@@ -213,7 +213,9 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 - R-W3T7H: Suspend freezes processes without stopping them and Resume continues them; both act on the whole sandbox,
   including leftover sessions.
 - R-N0VYH: Session Suspend uses the host activity check. Stop and suspend exempts only freshly confirmed work on the
-  clicked session or, in bulk, on eligible marked targets whose Stop permits stopping a running agent.
+  clicked session or eligible marked targets, and only where Stop permits ending that work. The Stop warning about
+  working agents, live shells and tabs applies independently unless skipped. Combine both in one question, including any
+  mixed-selection warning.
 - R-HE14H: While suspended, Resume is the filled primary control with a play glyph. Stop and suspend, Restart and
   Replace are disabled. Clone and Delete stay available.
 - R-N6RSX: The suspended unavailable card says "Session suspended", explains preserved processes and snapshot-storage
@@ -967,16 +969,20 @@ review
 
 ### R-N0VYH: The same activity check as Hosts
 
-The exemption covers Running and confirmed background work while Waiting. In grouped Stop and suspend, a skipped row or
-a Stop guarded by `refuse_if_agent_running` gets no exemption. Unknown or stale status and incomplete child activity
-reports still prompt even on selected sessions. Every other session and the connected host and complete, fresh listing
-requirements of R-0QQ0X still count. An Idle session with complete observations alone needs no question. Open terminal
-tabs on a Stop target still prompt unless the user skips confirmations (R-HXPNJ).
+The exemption covers Running and confirmed background work while Waiting. A skipped row or a Stop that must refuse a
+live or working agent gets no exemption. A fresh activity reading cannot widen the consent given at the click (R-9BG71).
+Unknown or stale status and incomplete child activity reports still prompt even on selected sessions. Every other
+session and the connected host and complete, fresh listing requirements of R-0QQ0X still count. An Idle session with
+complete observations alone needs no activity question.
+
+Independently ask about a working agent, live shell or open terminal tabs on a Stop target unless session confirmations
+are skipped (R-94YRK). Combine this with any required activity or mixed-selection warning in one question. Skipping the
+Stop warning never waives those other warnings (R-HXPNJ).
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::the_headers_suspend_asks_after_its_read,
 test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::only_conclusive_fresh_statuses_let_suspend_go_ahead,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::only_unconditionally_stopped_fresh_running_rows_are_exempt,
-test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::tabless_stop_and_suspend_ignores_only_its_own_work,
+test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::tabless_stop_and_suspend_asks_about_its_own_work,
 test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::suspend_reads_its_hosts_own_listing_before_going_ahead
 
 ### R-HE14H: Controls while suspended

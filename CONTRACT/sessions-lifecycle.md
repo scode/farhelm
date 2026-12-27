@@ -56,8 +56,9 @@ the environments-sandbox-sessions and environments-containers parts.
 
 - R-B6ZV0: Stop ends the agent, shell or command with its whole process tree, then closes the session's terminal tabs;
   the session and its main terminal view remain.
-- R-94YRK: With tabs open, Stop asks "Stop the agent and close N terminal tabs?" (or names the remaining tabs if the
-  program exited), unless session confirmations are skipped.
+- R-94YRK: Unless session confirmations are skipped, Stop and Stop and suspend ask before stopping a working agent
+  (R-ZHVGQ) or a live shell, even without tabs, and before closing tabs. Explain that running work can end and count the
+  tabs. If the program exited, name the remaining tabs. Ask once per batch.
 - R-PHXYW: Stop tries to close every tab even if one fails. The reply says if open tabs could not be checked and names
   failed tabs as the user sees them (mixed versions in detail), with the reasons and advice of R-W9PAV. The client shows
   that notice, or, if a plain Stop in the app had already timed out, the rail's notices bell does.
@@ -315,15 +316,21 @@ states how far Farhelm can find a process tree.
 enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::stop_kills_the_whole_process_tree,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::stopping_the_agent_closes_a_host_tab_and_its_daemonized_child, review
 
-### R-94YRK: Stop's question about tabs
+### R-94YRK: Stop's question about work and tabs
 
 On a Mac, bringing the window forward over Stop never presses it (R-RXA7R), even when Stop would ask no question.
 
-The question uses "shell" instead of "agent" for Bash or Zsh. When the main program has already exited, the question
-names the remaining tabs instead. Skip session confirmations (R-CR7XB) skips it.
+Ask before stopping a working agent, a live shell or open terminal tabs. Use Restart's definition of work (R-ZHVGQ),
+including confirmed background work while Waiting. Go by the agent's own status even if a blocked mark shows Waiting. A
+live Bash or Zsh shell warrants a question regardless of activity. Use "shell" instead of "agent" for it.
+
+Explain that stopping can end running work. Count the terminal tabs the action will close. When the main program has
+already exited, name the remaining tabs instead. Stop and suspend includes this warning in its question (R-N0VYH). One
+question covers a batch (R-BTHWQ). Skip session confirmations skips this warning (R-CR7XB). The supervisor checks each
+Stop at the time it acts (R-9BG71).
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::stop_asks_only_about_tabs_and_carries_what_its_row_showed,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::stop_asks_about_work_and_tabs_and_carries_what_its_row_showed,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::skipped_confirmations_stop_and_replace_on_the_click_with_their_rows_guards,
 review
 

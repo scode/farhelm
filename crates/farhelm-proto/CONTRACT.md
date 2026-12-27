@@ -161,8 +161,8 @@ supervisor use the protocol; they live here because both ends must agree on them
   no request names a tab by number. The supervisor and app use one function for displayed numbers (R-PEVNX, mixed
   versions in detail).
 - R-399SH: `DeleteSession.guard` is always required; Stop and Delete independently guard tabs and either an ended agent
-  or (for a non-ended direct Error) the displayed failed run (never both); hello excludes peers lacking the guard (flag
-  mapping in detail).
+  or (for a non-ended direct Error) the displayed failed run (never both). Stop can independently refuse a working
+  agent. The hello excludes peers lacking the guard (flag mapping in detail).
 - R-BE18C: `DeleteSession.force_damaged_records` (false and omitted by default) requires an `unconditional` guard and
   skips only launch records that cannot be read or decoded. `DeleteNeedsUnconditional` and `DeleteNeedsForce` mark
   refusals that an ordinary Delete of one session can override.
@@ -595,6 +595,10 @@ Stop and connected environment session Delete send `failed_run` on `StopSession`
 The ordinary Delete query and Replace body send it as `failed_run` too. The helm forwards it in `DeleteSession.guard` as
 `failed_run` with `run` and `refuse_if_tabs_open`. The helm refuses a run check combined with an ended-agent
 requirement. Support is required at the hello (R-BHMV9) because a peer ignoring a check could end a new run or tab.
+
+`StopSession.refuse_if_working` requests the supervisor's working-agent check (R-9BG71), independently of all three
+conditions above. It defaults to false and is omitted when false. The hello must exclude peers that could ignore a true
+value (R-BHMV9).
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::stop_and_delete_json_shapes_are_pinned,
 test:crates/farhelm-proto/src/lib.rs::failed_run_uses_one_strict_spelling_for_query_and_json,
