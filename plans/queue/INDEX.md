@@ -13,7 +13,7 @@ Priority: direct-agent-codex expedited f9e85cb0b703d79c
 - [pending] `permanent-refusals-and-missing-hosts.md` — Explain lasting terminal and chat refusals and point to Delete when a sandbox or container is gone. (after `terminal-lost-input-warnings.md`)
 - [in-flight e7645e] `agent-command-guidance.md` — Clarify agent command help, restart guidance and checkout errors.
 - [complete] `container-sandbox-guidance.md` — Explain container and sandbox setup, deletion and Resume.
-- [in-flight b95b97] `chat-and-file-guidance.md` — Clarify chat status, credential settings and file errors.
+- [complete] `chat-and-file-guidance.md` — Clarify chat status, credential settings and file errors.
 - [in-flight d8a091] `host-install-guidance.md` — Clarify host controls, installation and uninstall messages.
 - [complete] `launcher-labels.md` — Match launcher, template and accessibility labels to the controls.
 - [in-flight 834228] `session-action-wording.md` — Explain notifications, prompt limits, approvals and session actions.
