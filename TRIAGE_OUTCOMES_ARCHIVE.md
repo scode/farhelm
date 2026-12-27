@@ -84507,3 +84507,17 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   Bound stored content by size. Indicate when new output displaces older content. Keep Restart behavior unchanged.
 - Execution: Resize preserves terminal history. Output and upgrades that exceed the content budget show a loss notice.
   Change `xqmsnsvruuvuzkwmmusqouzpmpnrztvt`, bookmark `plan/resize-history/01-outcome`, [#6926](https://github.com/scode/farhelm/pull/6926/changes).
+
+## uninstall-leaves-tokens-unmentioned.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed by code inspection. Uninstall keeps the state folder, including any delivered credentials. The
+  generic data notice does not warn someone handing over the machine. No live reproduction.
+- Decision: On 2026-12-26, “When you import settings or change hosts, what should Farhelm keep?” settled six items. The
+  maintainer chose “Explain what changes — Say what disappears here and what stays on the host, including how to clear
+  keys. Ask before Adopt or Take over, whichever way you start. Warn about import losses. Medium change.” Make retained
+  credentials explicit when uninstalling. Keep R-S8F1D, R-42X20.
+- Completion criteria: Name the GitHub and API credentials that may remain on the host. Explain how to clear them before
+  uninstalling and mention retained copies in the result. Keep existing retention behavior.
+- Execution: change `ysozqyonopsyxroskozzuqzxqqqomsxm`, bookmark `plan/uninstall-retained-keys/01-outcome`,
+  [#6949](https://github.com/scode/farhelm/pull/6949/changes).

@@ -561,6 +561,7 @@ pub(super) fn observe_notices(cx: &mut Context<super::HostsPanel>) -> Subscripti
 
 /// Return no element until a notice is due. Copy takes the raw path and × dismisses the notice.
 /// The name and path are host text. Keep the result to one line in the sidebar.
+/// Forgetting local credential choices says nothing about copies left on the host.
 /// The full notice distinguishes the local losses from
 /// the folder left on the host. Both hover and assistive technology need the distinction, even
 /// when the host name or path alone would fill a short tooltip.
@@ -571,9 +572,9 @@ pub(super) fn notice(cx: &App) -> Option<AnyElement> {
     let full = HostSentence::new("uninstall-notice-text")
         .text("Farhelm was removed from ")
         .host(&notice.name)
-        .text(". Its data is still in ")
+        .text(". Its data, including session data, is still in ")
         .mono(&kept)
-        .text(" on that host. This includes session data.");
+        .text(" on that host. That folder may still contain your GitHub token (github-token) and Claude Code or Codex API tokens (agent-credentials).");
     let lost = HostSentence::new("uninstall-notice-local").text(
         "Farhelm forgot the host's name, icon, color, permissions, checkout settings, \
          credential choices, tunnels, recent folders and recent setups. Its sessions (including \

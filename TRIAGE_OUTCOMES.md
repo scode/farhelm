@@ -99,19 +99,6 @@
   throughout.
 - Execution: planned in `plans/queue/preserve-answer.md`
 
-## uninstall-leaves-tokens-unmentioned.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed by code inspection. Uninstall keeps the state folder, including any delivered credentials. The
-  generic data notice does not warn someone handing over the machine. No live reproduction.
-- Decision: On 2026-12-26, “When you import settings or change hosts, what should Farhelm keep?” settled six items. The
-  maintainer chose “Explain what changes — Say what disappears here and what stays on the host, including how to clear
-  keys. Ask before Adopt or Take over, whichever way you start. Warn about import losses. Medium change.” Make retained
-  credentials explicit when uninstalling. Keep R-S8F1D, R-42X20.
-- Completion criteria: Name the GitHub and API credentials that may remain on the host. Explain how to clear them before
-  uninstalling and mention retained copies in the result. Keep existing retention behavior.
-- Execution: planned in `plans/queue/uninstall-retained-keys.md`
-
 ## delete-question-omits-attached-files.md
 
 - Outcome: `fix spec`
