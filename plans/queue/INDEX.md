@@ -7,7 +7,7 @@ Priority: direct-agent-codex expedited f4003b553ab7a32e
 - [in-flight 3d94a6] `durable-launch-records-and-force-delete.md` — Write launch and tab records durably per host boot and add a warned force-delete override for stuck sessions.
 - [pending] `post-restore-recovery-follow-ups.md` — Post-restore unreadable past-launches recovery, verified chat reuse, Restart launch numbers, and OMP reporter wording. (after `keep-typed-messages.md`)
 - [pending] `restart-and-teardown-follow-ups.md` — Grok version isolation, Restart read-retry guard, macOS process CI tests, Linux sudo Delete order, Podman warnings, and agent ID labels.
-- [in-flight 3d3c62] `failed-first-message.md` — Recover the first message after a failed start. (after `recover-waiting.md`)
+- [complete] `failed-first-message.md` — Recover the first message after a failed start. (after `recover-waiting.md`)
 - [in-flight 283aee] `tab-to-answer.md` — Use Tab to move from chat to answers. (after `recover-waiting.md`)
 - [pending] `enter-in-chat.md` — Keep Enter in chat from granting permission. (after `tab-to-answer.md`)
 - [pending] `preserve-answer.md` — Keep focus on the answer being typed. (after `enter-in-chat.md`)
