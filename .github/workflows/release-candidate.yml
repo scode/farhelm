@@ -1,0 +1,564 @@
+name: Release candidate
+on:
+  workflow_call:
+    outputs:
+      approved:
+        value: ${{ jobs.verdict.outputs.approved }}
+      commit:
+        value: ${{ jobs.verdict.outputs.commit }}
+      version:
+        value: ${{ jobs.verdict.outputs.version }}
+      artifact:
+        value: ${{ jobs.verdict.outputs.artifact }}
+      digest:
+        value: ${{ jobs.verdict.outputs.digest }}
+
+permissions:
+  contents: read
+  actions: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: recursive
+      - run: python3 releasing/candidate.py check
+        env:
+          CREATED: ${{ github.event.created }}
+          DELETED: ${{ github.event.deleted }}
+
+  mac:
+    needs: preflight
+    runs-on: macos-latest
+    timeout-minutes: 90
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      hashes: ${{ steps.check.outputs.hashes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: recursive
+      - name: Select Python with non-reaping child observation on macOS
+        # The recorder needs waitid/WNOWAIT, exposed on macOS starting in Python3.13.
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - id: check
+        run: python3 releasing/payloads.py mac
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: ${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: payload/
+          if-no-files-found: error
+          compression-level: 0
+
+  linux:
+    needs: preflight
+    runs-on: boat-large
+    timeout-minutes: 90
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      hashes: ${{ steps.check.outputs.hashes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: recursive
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - id: check
+        run: python3 releasing/payloads.py linux
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: ${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: payload/
+          if-no-files-found: error
+          compression-level: 0
+
+  arm:
+    needs: preflight
+    runs-on: ubicloud-standard-8-arm
+    timeout-minutes: 90
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      hashes: ${{ steps.check.outputs.hashes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: recursive
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - id: check
+        run: python3 releasing/payloads.py arm
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: ${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: payload/
+          if-no-files-found: error
+          compression-level: 0
+
+  verify_arm:
+    needs: arm
+    runs-on: ubicloud-standard-8-arm
+    timeout-minutes: 15
+    outputs:
+      digest: ${{ steps.check.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: recursive
+      - id: check
+        run: |
+          test "$RUNNER_ARCH" = ARM64
+          python3 releasing/candidate.py verify-arm
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+
+  assemble:
+    needs: [mac, linux, arm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.check.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: recursive
+      - id: check
+        run: python3 releasing/candidate.py assemble
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: ${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: candidate/
+          if-no-files-found: error
+          compression-level: 0
+
+  linux_tests:
+    needs: preflight
+    runs-on: boat-large
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: recursive
+      - run: test "$RUNNER_OS/$RUNNER_ARCH" = Linux/X64
+      - name: Free unused image toolchains before native desktop gates
+        # The release job later holds the workspace's debug test build (GPUI
+        # included), the desktop app's own test build, and the Podman musl payload
+        # at once. GitHub's stock Linux image starts nearly full of unrelated
+        # toolchains, so clearing this narrow allowlist before those builds
+        # preserves headroom without touching Rust, Cargo, caches, or any release
+        # output.
+        timeout-minutes: 110
+        run: |
+          sudo rm -rf \
+            /usr/local/lib/android \
+            /usr/share/dotnet \
+            /usr/local/.ghcup \
+            /usr/share/swift \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/lib/jvm \
+            /usr/local/share/powershell \
+            /usr/local/julia* \
+            /usr/share/miniconda
+          df -h /
+      - run: node --version && docker info >/dev/null
+      - name: Install tmux for the test of a user's own tmux
+        # Farhelm itself runs no tmux. One test still starts a real server: the
+        # test of a user's own tmux (stock `/usr/bin/tmux`) under a session's scope,
+        # `a_scoped_stop_leaves_jobs_in_a_session_started_stock_tmux_server`.
+        # Without a tmux it skips with a SKIPPED message, and a skip is not a pass,
+        # so the gate provides the distribution's tmux rather than letting that
+        # coverage disappear.
+        run: sudo apt-get update && sudo apt-get install -y tmux busybox-static zsh
+
+      - name: Provision passwordless ssh to localhost
+        # The ssh transport is under test, not just a deployment detail: the
+        # connection manager's ssh-row test dials a real supervisor through the
+        # user's own ssh, and skips loudly where passwordless self-ssh is missing.
+        # Provisioning it here keeps that skip a local-only affordance instead of
+        # permanently uncovered ssh coverage in the one run that gates a release.
+        timeout-minutes: 110
+        run: |
+          sudo apt-get install -y openssh-server
+          sudo systemctl enable --now ssh || sudo service ssh start
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519
+          # `from=` restricts this passphrase-less key to loopback, which is the
+          # only place anything uses it.
+          printf 'from="127.0.0.1,::1" ' >> ~/.ssh/authorized_keys
+          cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys
+          chmod 600 ~/.ssh/authorized_keys
+          # BatchMode makes an unknown host key a hard failure rather than a
+          # prompt, so known_hosts has to be seeded before anything dials.
+          ssh-keyscan -H localhost >> ~/.ssh/known_hosts
+          # Fail here, loudly, rather than letting the test fall back to its skip
+          # and report green on coverage that never ran.
+          ssh -o BatchMode=yes localhost true
+      - name: Install the pinned test runner
+        # Only these jobs execute Rust tests. The tool's immutable byte pins are
+        # verified in a fresh job directory; no shared release cache is introduced.
+        timeout-minutes: 110
+        run: |
+          nextest_dir=$(python3 scripts/install-pinned-nextest.py --output-root "$RUNNER_TEMP/nextest-tools") || exit 1
+          printf '%s\n' "$nextest_dir" >> "$GITHUB_PATH"
+
+      - name: Prepare rootless Podman integration fixtures
+        # The integration suite never pulls images itself: a missing offline base is
+        # a failed premise. Prepare it before the restored release-wide selection.
+        timeout-minutes: 110
+        run: |
+          # The focused nextest setup builds the native musl farhelm payload before
+          # any test can rely on a host payload.
+          sudo apt-get install -y podman uidmap slirp4netns fuse-overlayfs musl-tools dbus-user-session
+          # Hosted jobs have no login session. Podman's production probe needs the
+          # runner's user manager, its environment and a usable transient scope;
+          # installing the engine alone leaves that prerequisite unavailable.
+          runner_uid=$(id -u)
+          sudo loginctl enable-linger "$runner_uid"
+          sudo systemctl start "user@$runner_uid.service"
+          export XDG_RUNTIME_DIR="/run/user/$runner_uid"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          test -S "$XDG_RUNTIME_DIR/bus"
+          systemctl --user show-environment >/dev/null
+          systemd-run --user --scope --collect --quiet --unit="farhelm-ci-probe-$(uuidgen).scope" -- true
+          # Later steps start fresh shells; the test helm must inherit the same bus.
+          printf 'XDG_RUNTIME_DIR=%s\nDBUS_SESSION_BUS_ADDRESS=%s\n' \
+            "$XDG_RUNTIME_DIR" "$DBUS_SESSION_BUS_ADDRESS" >> "$GITHUB_ENV"
+          test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
+          base=docker.io/library/ubuntu@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
+          podman pull "$base"
+          podman run --rm "$base" true
+
+      - name: Install the GPUI app's build packages
+        # The workspace selection below builds the GPUI GUI crates (`farhelm-gui`
+        # is a workspace member), and GPUI's -sys crates find fontconfig and
+        # xkbcommon through pkg-config in their build scripts. `libglib2.0-dev` is
+        # here for the desktop app's step further down, which compiles GIO (the app
+        # opens saved downloads through it), whose -sys crates resolve GLib the same
+        # way. The in-process tests use GPUI's test platform with bundled fonts.
+        # The smoke opens a real Wayland window and has its own runtime packages.
+        run: sudo apt-get install -y pkg-config libfontconfig-dev libxkbcommon-dev libglib2.0-dev
+
+      - name: Run the test suite
+        # Nextest starts a process per test with four slots shared across binaries.
+        # Immediate success output retains runtime SKIPPED explanations: a test
+        # returning early is still a pass in JUnit, not measured substrate coverage.
+        # Doctests use Rust's separate runner because nextest does not execute them.
+        #
+        # Include the CLI's real-supervisor and terminal integration targets. The
+        # diagnosed shallow-pause observation is corrected and the remaining old
+        # reports were dismissed; neither still justifies excluding the whole suite.
+        #
+        # `--workspace` reaches past `default-members`, so farhelm-desktop is
+        # excluded by name, as in the development inventory's workspace run
+        # (`.agents/validation.md`): its tests are a selection of their own there,
+        # and here in "Test the desktop app" below.
+        #
+        # ONE BUILD FOR THE WORKSPACE RUST TESTS. The doctests use the same
+        # `--workspace --exclude farhelm-desktop` selection. Cargo unifies features
+        # across the selected packages, so a narrower `-p` or `--exclude` can turn
+        # off features in shared crates (syn, serde, tracing and their like) and
+        # everything above them is compiled again: the old split into per-package
+        # commands spent about six minutes of every tag build recompiling crates
+        # this step had just built. Keep the selection identical when adding a
+        # workspace test step and narrow with `-E`. "Test the desktop app" covers
+        # the crate this selection leaves out: its `-p farhelm-desktop`
+        # recompiles 57 crates on top of this build (measured 2026-11-16).
+        # The Podman module's scoped setup additionally builds a native musl CLI
+        # payload for the ordinary installer inside its Ubuntu container. That
+        # target cannot reuse the host test executable's dynamic glibc linkage.
+        timeout-minutes: 110
+        run: |
+          python3 scripts/record-test-run.py --timeout 2700 --require-complete-console \
+            --runner nextest --kind release --selection 'workspace Rust targets except farhelm-desktop' \
+            --concurrency '4 nextest slots across binaries; retries 0' \
+            --output-root "$RUNNER_TEMP/test-run-evidence" \
+            -- cargo nextest run --locked --workspace --exclude farhelm-desktop 2>&1 | tee "$RUNNER_TEMP/workspace.log"
+          python3 releasing/check-coverage.py "$RUNNER_TEMP/workspace.log"
+          python3 scripts/record-test-run.py --timeout 2700 \
+            --kind release --selection 'workspace doctests except farhelm-desktop' \
+            --concurrency '4 doctest threads' --output-root "$RUNNER_TEMP/test-run-evidence" \
+            -- cargo test --locked --doc --workspace --exclude farhelm-desktop -- --show-output --test-threads=4
+
+      - name: Test the desktop app
+        # The desktop app's process (`crates/farhelm-desktop`): its bootstrap,
+        # updater and state files, the only run of these tests in this job. The GUI
+        # crates' own tests already ran in the workspace selection above. The macOS
+        # job runs this selection together with the GUI crates in "Compile and test
+        # the window half of the Mac release".
+        timeout-minutes: 110
+        run: |
+          python3 scripts/record-test-run.py --timeout 2700 \
+            --runner nextest --kind release --selection 'Linux desktop unit tests' --concurrency '4 nextest slots; retries 0' \
+            --output-root "$RUNNER_TEMP/test-run-evidence" \
+            -- cargo nextest run --locked -p farhelm-desktop
+          python3 scripts/record-test-run.py --timeout 2700 \
+            --kind release --selection 'Linux desktop doctests' --concurrency '4 doctest threads' \
+            --output-root "$RUNNER_TEMP/test-run-evidence" \
+            -- cargo test --locked --doc -p farhelm-desktop -- --show-output --test-threads=4
+
+      - name: Install the GPUI smoke's runtime packages
+        # Mutter provides the headless Wayland display. The harness starts it with
+        # dbus-run-session (from dbus-daemon) to give the app and supervisor a bus
+        # separate from the runner's Podman setup. The harness checks for both of
+        # Mesa's driver manifests before launching the app. The build packages
+        # above already supply fontconfig and its system font dependencies. The
+        # smoke builds the debug desktop app with its automation bridge, which links
+        # GPUI's X11 backend too, so it also needs the xcb and xkbcommon-x11
+        # development libraries (the gate's first rehearsal failed to link without
+        # them).
+        run: sudo apt-get install -y mutter dbus-daemon mesa-vulkan-drivers libegl-mesa0 libxcb1-dev libxkbcommon-x11-dev
+
+      - name: Run the GPUI app end-to-end smoke
+        # The smoke needs an agent-enabled desktop executable and a gpui-agent CLI
+        # in addition to the binaries built by the workspace tests. Let the harness
+        # build in the same Cargo target directory so it can reuse matching outputs.
+        # The smoke's second app launch reuses the binaries from its first launch.
+        timeout-minutes: 110
+        run: |
+          python3 scripts/record-test-run.py --timeout 2700 \
+            --kind release --selection 'GPUI app end-to-end smoke' \
+            --concurrency 'one app run, steps in order; one step starts and stops a second run' \
+            --termination-grace 30 --output-root "$RUNNER_TEMP/test-run-evidence" \
+            -- python3 -B scripts/gui-e2e-smoke.py
+
+      - name: Run the OMP reporter asset scenarios
+        # The injected OMP asset's own execution proof — dispatch ordering, stale-id
+        # cancellation, execution-time file recheck, the silent-failure boundary —
+        # runs through the recorder like every other gate, with its own selection
+        # name. Node comes with the runner image.
+        timeout-minutes: 110
+        run: |
+          cd crates/farhelm-supervisor/asset-js-tests
+          python3 "$GITHUB_WORKSPACE/scripts/record-test-run.py" --timeout 2700 \
+            --kind release --selection 'OMP reporter asset scenarios' --concurrency 'node default discovery' \
+            --output-root "$RUNNER_TEMP/test-run-evidence" -- node --test
+
+      - name: Provision a CentOS Stream 9 host over ssh
+        # Keep CentOS on the test machine. It uses the same debug build.
+        timeout-minutes: 110
+        run: |
+          sudo apt-get update && sudo apt-get install -y musl-tools
+          python3 scripts/record-test-run.py --timeout 2700 \
+            --kind release --selection 'CentOS provisioning fixture' --concurrency 'one selected test' \
+            --output-root "$RUNNER_TEMP/test-run-evidence" -- scripts/test-provision-centos.sh \
+            --kind release --output-root "$RUNNER_TEMP/test-run-evidence"
+      - &collect
+        name: Collect test run failure evidence
+        # Each wrapper invocation owns a UUID directory and bounded logs. Keep
+        # only that schema's files, never arbitrary test state or build output.
+        # Collection follows the runtime gates and sees only failures so far.
+        # Later packaging failures cannot trigger this already-completed step.
+        if: failure() || cancelled()
+        timeout-minutes: 5
+        run: |
+          evidence_dir="$RUNNER_TEMP/test-run-failure-evidence"
+          mkdir -p "$evidence_dir"
+          for run_dir in "$RUNNER_TEMP"/test-run-evidence/*; do
+            if [ ! -d "$run_dir" ] || [ -L "$run_dir" ]; then continue; fi
+            run_id="${run_dir##*/}"
+            [[ "$run_id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || continue
+            mkdir -p "$evidence_dir/$run_id"
+            for evidence in "$run_dir/manifest.json" "$run_dir/output-head.log" "$run_dir"/output-tail-*.log; do
+              if [ -f "$evidence" ] && [ ! -L "$evidence" ]; then
+                cp -- "$evidence" "$evidence_dir/$run_id/"
+              fi
+            done
+            # Keep fixed runner inputs and raw JUnit bytes through a bounded
+            # collector; missing, oversized or unreadable files remain explicit.
+            if [ -e "$run_dir/nextest.toml" ] || [ -e "$run_dir/nextest" ]; then
+              python3 scripts/test_run_nextest.py "$run_dir" "$evidence_dir/$run_id" \
+                > "$evidence_dir/$run_id/nextest-collection.json"
+            fi
+            # Export through the fixed-layout collector even if the recorder died
+            # before building its own archive. Never recursively upload raw state.
+            if [ -d "$run_dir/test-traces" ] && [ ! -L "$run_dir/test-traces" ]; then
+              python3 scripts/test_run_traces.py "$run_dir/test-traces" \
+                "$evidence_dir/$run_id/recovered-traces.tar" > "$evidence_dir/$run_id/trace-collection.json"
+            fi
+          done
+
+      - &evidence
+        name: Upload test run failure evidence
+        # The name stays outside the payload namespace;
+        # diagnostics must never become signed release payloads.
+        if: failure() || cancelled()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-run-failure-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          if-no-files-found: warn
+          path: "${{ runner.temp }}/test-run-failure-evidence"
+
+  mac_cli:
+    needs: preflight
+    runs-on: macos-latest
+    timeout-minutes: 160
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: recursive
+      - run: test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
+      - name: Select Python with non-reaping child observation on macOS
+        # The recorder needs waitid/WNOWAIT, exposed on macOS starting in Python3.13.
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install the pinned test runner
+        # Only these jobs execute Rust tests. The tool's immutable byte pins are
+        # verified in a fresh job directory; no shared release cache is introduced.
+        timeout-minutes: 110
+        run: |
+          nextest_dir=$(python3 scripts/install-pinned-nextest.py --output-root "$RUNNER_TEMP/nextest-tools") || exit 1
+          printf '%s\n' "$nextest_dir" >> "$GITHUB_PATH"
+      - name: Validate standalone uninstall on macOS
+        # Exercise the installed CLI headlessly; file removal needs no window.
+        #
+        # All nextest commands select the same packages and targets and pick
+        # their tests with a filter, so the first builds everything and the others
+        # reuse it. Separate `-p` selections resolved different features (the
+        # supervisor's `test-seams`, which farhelm's tests turn on) and recompiled
+        # the supervisor and everything above it; the same accident on the Linux
+        # leg is described under "Run the test suite".
+        #
+        # `--locked` because a release must build from the committed lockfile and
+        # nothing else. It used to sit on a separate `cargo build -p farhelm` step,
+        # removed because nothing ran its output: the integration-test build below
+        # replaces `target/debug/farhelm`, which is the binary the uninstall
+        # acceptance test exercises. The release job has a separate target directory.
+        timeout-minutes: 110
+        run: |
+          shared=(-p farhelm -p farhelm-supervisor --bin farhelm --lib --test session_hold --test version_lock_forwarder)
+          python3 scripts/record-test-run.py --timeout 2700 \
+            --runner nextest --kind release --selection 'macOS uninstall unit tests' --concurrency '4 nextest slots; retries 0' \
+            --output-root "$RUNNER_TEMP/test-run-evidence" \
+            -- cargo nextest run --locked "${shared[@]}" -E 'package(farhelm) & kind(bin) & test(uninstall::)'
+          # Version locks, the installation lock and the session keeper rest on
+          # macOS behavior Linux only approximates (flock on an APFS folder,
+          # extended attributes, RENAME_EXCL, F_FULLFSYNC, kqueue NOTE_EXIT).
+          python3 scripts/record-test-run.py --timeout 2700 \
+            --runner nextest --kind release --selection 'macOS version and installation lock tests' --concurrency '4 nextest slots; retries 0' \
+            --output-root "$RUNNER_TEMP/test-run-evidence" \
+            -- cargo nextest run --locked "${shared[@]}" \
+            -E 'package(farhelm-supervisor) & kind(lib) & test(/installation::|version_lock::|session_hold::/)'
+          python3 scripts/record-test-run.py --timeout 2700 \
+            --runner nextest --kind release --selection 'macOS version-lock process tests' --concurrency '4 nextest slots; retries 0' \
+            --output-root "$RUNNER_TEMP/test-run-evidence" \
+            -- cargo nextest run --locked "${shared[@]}" \
+            -E 'package(farhelm) & (binary(session_hold) | binary(version_lock_forwarder))'
+          python3 scripts/record-test-run.py --timeout 2700 \
+            --kind release --selection 'macOS installed uninstall acceptance' --concurrency 'one fixture at a time' \
+            --output-root "$RUNNER_TEMP/test-run-evidence" \
+            -- python3 scripts/test-uninstall.py --binary target/debug/farhelm --installer scripts/install.sh
+
+          # The sweep reads the Mac process table through sysctl. The Linux
+          # workspace run exercises the same cleanup logic against procfs.
+          python3 scripts/record-test-run.py --timeout 2700 \
+            --runner nextest --kind release --selection 'macOS process tracking and cleanup tests' --concurrency '4 nextest slots; retries 0' \
+            --output-root "$RUNNER_TEMP/test-run-evidence" \
+            -- cargo nextest run --locked "${shared[@]}" \
+            -E 'package(farhelm-supervisor) & kind(lib) & test(/^procs::|^service::sweep::/)'
+      - *collect
+      - *evidence
+
+  mac_desktop:
+    needs: preflight
+    runs-on: macos-latest
+    timeout-minutes: 160
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: recursive
+      - run: test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
+      - name: Select Python with non-reaping child observation on macOS
+        # The recorder needs waitid/WNOWAIT, exposed on macOS starting in Python3.13.
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install the pinned test runner
+        # Only these jobs execute Rust tests. The tool's immutable byte pins are
+        # verified in a fresh job directory; no shared release cache is introduced.
+        timeout-minutes: 110
+        run: |
+          nextest_dir=$(python3 scripts/install-pinned-nextest.py --output-root "$RUNNER_TEMP/nextest-tools") || exit 1
+          printf '%s\n' "$nextest_dir" >> "$GITHUB_PATH"
+      - name: Compile and test the window half of the Mac release
+        # The desktop app and the GPUI GUI crates, built against GPUI's macOS
+        # platform (AppKit, Metal, CoreText) instead of the Linux one the x86_64 job
+        # tests. Only here are the Mac-only parts compiled (the desktop app's
+        # NSSound player and keyboard-navigation preference read, the GUI's title
+        # band) and the Mac-only tests run: the title band's rows, the Mac shortcut
+        # names, and the host-text tests that shape with CoreText, which caught a
+        # Mac-only line-break bug Linux cannot see. The tests run on GPUI's test
+        # platform rather than opening real windows.
+        timeout-minutes: 110
+        run: |
+          gui=(-p farhelm-desktop -p farhelm-gui -p farhelm-grid-model -p farhelm-input-mapping)
+          python3 scripts/record-test-run.py --timeout 2700 \
+            --runner nextest --kind release --selection 'macOS desktop unit tests' --concurrency '4 nextest slots; retries 0' \
+            --output-root "$RUNNER_TEMP/test-run-evidence" \
+            -- cargo nextest run --locked "${gui[@]}"
+          python3 scripts/record-test-run.py --timeout 2700 \
+            --kind release --selection 'macOS desktop doctests' --concurrency '4 doctest threads' \
+            --output-root "$RUNNER_TEMP/test-run-evidence" \
+            -- cargo test --locked --doc "${gui[@]}" -- --show-output --test-threads=4
+      - *collect
+      - *evidence
+
+  # Direct dependencies make missing or skipped jobs visible to the verdict.
+  verdict:
+    needs: [preflight, mac_cli, mac_desktop, linux_tests, mac, linux, arm, verify_arm, assemble]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      approved: ${{ steps.check.outputs.approved }}
+      commit: ${{ steps.check.outputs.commit }}
+      version: ${{ steps.check.outputs.version }}
+      artifact: ${{ steps.check.outputs.artifact }}
+      digest: ${{ steps.check.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: recursive
+      - id: check
+        run: python3 releasing/candidate.py verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
