@@ -14,20 +14,6 @@
   automatic resend.
 - Execution: planned in `plans/queue/quit-drafts.md`
 
-## second-enter-approves-permission-request.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed by code inspection. Sending text resets the pause while keeping a highlighted answer. An
-  existing test expects Enter to answer after the pause. The message can still be waiting. No live reproduction.
-- Decision: On 2026-12-26, “Should typing in chat ever count as approving an agent’s request?” settled three items. The
-  maintainer chose “Tab to answer — Keep typing in chat. Tab moves to the answers and enables their shortcuts. Keep
-  Option or Alt plus a number from chat. Medium change.” Enter in chat must never answer a permission request. Update
-  R-N40W8, R-P8XKC.
-- Completion criteria: Enter sends a draft. A second Enter after sending cannot approve, even after the pause. Tab moves
-  to the choices with none selected. Require deliberate arrow selection before Enter answers. Keep direct keyboard
-  shortcuts for answering.
-- Execution: planned in `plans/queue/enter-in-chat.md`
-
 ## permission-interrupts-form-answer.md
 
 - Outcome: `fix spec+code`

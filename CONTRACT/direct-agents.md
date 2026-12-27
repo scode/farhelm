@@ -78,15 +78,17 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   request and option on the current connection after a 400 ms guard measured from an uncovered, visible presentation in
   an active window, except that Escape's stop, which can only refuse, acts on the request shown without it (R-ATSYP),
   though between turns not while an approval card waits, and they require fresh keypresses and ignore the second and
-  later clicks of a double-click. Plain letters and digits type in chat. Tab moves focus to the answers, where their
-  shortcuts work. Escape returns to the draft. Alt or Option plus a digit still answers from the editor. The bar is
-  dimmed and its line of answer keys is blank while it takes no answer, except that the line says why while an approval
-  card holds it back (detail). An answer key consumed by dictation (R-6VHWT) neither answers nor selects an option. A
-  permission request, including one from a linked subagent, comes before any form. Each offered form action that sends
-  an answer waits for the same guard and ignores later clicks of a double-click (R-YC4WY). While these actions cannot
-  run, their buttons dim and the footer key hint goes blank without moving the buttons. On a live form with no answer on
-  its way, a waiting approval card is explained there, in hover help and in spoken names, leaving validation errors in
-  place.
+  later clicks of a double-click. Restart the guard whenever the editor empties. Plain letters and digits type in chat.
+  Enter there never answers. Tab focuses the first answer without selecting one. Enter answers only on the option
+  selected with Up or Down while it still has focus. Clear the selection on a draft edit or send, loss of button focus,
+  window deactivation, covering or hiding the bar, a reconnect or a changed request. Direct shortcuts need no selection.
+  Escape returns to the draft. Alt or Option plus a digit still answers from the editor. The bar is dimmed and its line
+  of answer keys is blank while it takes no answer, except that the line says why while an approval card holds it back
+  (detail). An answer key consumed by dictation (R-6VHWT) neither answers nor selects an option. A permission request,
+  including one from a linked subagent, comes before any form. Each offered form action that sends an answer waits for
+  the same guard and ignores later clicks of a double-click (R-YC4WY). While these actions cannot run, their buttons dim
+  and the footer key hint goes blank without moving the buttons. On a live form with no answer on its way, a waiting
+  approval card is explained there, in hover help and in spoken names, leaving validation errors in place.
 - R-YC4WY: An agent can ask the user to fill in a form. The form takes the prompt editor's place, as escaped plain text
   without links, warns against secrets where it takes text, and offers only the actions that request supports. A
   nonblocking form stays put away until opened and never causes Waiting or holds up input. A blocking form opens by
@@ -533,12 +535,10 @@ but with no turn open it does nothing while an agent approval card waits (R-WSGM
 an option has been shown in full starts while the ask bar is covered (by a reconnect card, an inert dimmed surface, an
 open agent approval card, or a focus-taking dialog, menu or popover), while the window is inactive, or while the surface
 is hidden behind another tab or parked out of view. Returning to an uncovered, active view restarts the guard and
-requires each option to be shown again, while keeping the highlighted option for an unchanged request. The guard also
-starts again when the request is presented on a new connection or a new request, changed action, changed details or
-changed or reordered answers appear. A permission request's guard starts again when the prompt editor empties too,
-however it does, so a quick second Enter after sending a message doesn't approve what the message was about. What the
-user types meanwhile goes to the editor. Otherwise an unchanged uncovered redraw in an active window leaves the guard
-alone.
+requires each option to be shown again. The guard also starts again when the request is presented on a new connection or
+a new request, changed action, changed details or changed or reordered answers appear. Restart the guard whenever the
+editor empties (no text or completed attachments), however it happens. What the user types meanwhile goes to the editor.
+Otherwise an unchanged uncovered redraw in an active window leaves the guard alone.
 
 While the request takes neither keys nor clicks, the 400 ms guard included, its buttons are dimmed and the line naming
 the answer keys is blank, its room kept. This goes by the request as a whole: an option scrolled partly out of view, or
@@ -548,13 +548,17 @@ same, and so does its spoken name, after the option's own name. The keys go to t
 
 A request doesn't take focus. Plain letters and digits type in the prompt editor even when empty. With the ask bar
 uncovered, the slash-command menu closed and no composition in progress, Tab from the editor visibly focuses the first
-answer, including on macOS. While an answer has focus, a fresh `y`, `a`, `n` or digit from 1 to 9 chooses the
-corresponding offered option even with a draft. Escape returns to the editor without answering, taking back a prompt or
-stopping a turn. Moving focus is possible during the 400 ms guard and never shortens it.
+answer, including on macOS. No answer starts selected. Moving focus alone never selects one. While an answer has focus,
+a fresh `y`, `a`, `n` or digit from 1 to 9 chooses the corresponding offered option even with a draft. Escape returns to
+the editor without answering, taking back a prompt or stopping a turn. Moving focus is possible during the 400 ms guard
+and never shortens it.
 
-Alt or Option plus a digit still answers from the editor with or without a draft. For Up, Down and Enter an empty editor
-has neither text nor completed attachments. An answer key consumed by dictation (R-6VHWT) neither answers nor selects an
-option.
+Enter in chat never answers a permission request, even after the guard expires with the editor empty. In the answers,
+use Up or Down to select an option and Enter to answer while that option still has focus. Editing or sending a draft,
+leaving the selected button, covering or hiding the bar, deactivating the window, reconnecting or changing the request
+clears the selection. The direct shortcuts, Space on a focused button and clicks need no arrow selection. Alt or Option
+plus a digit still answers from the editor with or without a draft. An answer key consumed by dictation (R-6VHWT)
+neither answers nor selects an option.
 
 Answering by keyboard requires a fresh keypress, including for Alt plus a digit. Holding a key never selects an answer.
 The second and later clicks of a double-click never answer a permission request (even past the 400 ms guard, since
@@ -611,6 +615,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_offers_no_ans
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_held_back_answers_name_keeps_its_label_escaped,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_new_request_looks_answerable_only_once_its_guard_is_over,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_guard_cut_short_does_not_end_the_next_ones_dimmed_look,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::chat_enter_never_answers_even_after_the_pause,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_emptied_editor_pauses_the_answers,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_pause_after_a_message_holds_clicks_and_alt_digits_and_lets_typing_through,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::nothing_moves_when_the_ask_bars_look_changes,

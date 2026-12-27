@@ -9,6 +9,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-26 (R-N40W8) A message objecting to a command can still be queued when the user presses Enter again. The 400
+  ms pause only caught a quick second press. The maintainer chose to keep Enter in chat from answering at all. Tab
+  focuses the answers with none selected, and Enter there requires a deliberate arrow choice. Direct shortcuts stay
+  available. See `second-enter-approves-permission-request.md` in #6855.
+
 - 2026-12-27 (R-GGZXH, R-X7A0R, R-ANTM3, R-CYK8Y, R-26DT9, R-E7RV8, R-0QJFB, R-AP3N5, R-83YSA, R-C8CGS, R-HMFAM) In plan
   `direct-agent-codex` the maintainer chose a separate experimental Codex (Farhelm) launch so existing Codex choices and
   model inference still open the terminal. The two share one folder trust setting. Both Settings pages and the approval

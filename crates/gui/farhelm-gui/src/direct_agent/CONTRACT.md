@@ -72,15 +72,16 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   tabs too.
 - R-MVNCQ: The experimental notice and `· exp` come only from the session's launch harness being experimental, never
   from a harness's name.
-- R-P8XKC: Enter sends the prompt (completed attachments alone count), runs a picked row or a typed built-in, or answers
-  a waiting request when empty. It runs the open menu's highlight only when R-51AQN's presentation and availability
-  checks pass. A still-matching typed fragment reopens the menu on Enter only after a close without Escape, with room
-  and no blocking form waiting. Shift+Enter breaks the line unless dictation takes it (R-6VHWT). The menu hint names
-  Enter and Tab only with a highlight, otherwise just Esc. A blocking form (R-YC4WY) prevents prompt sends and hides the
-  send hint. A minimized optional form leaves both alone, including voice auto-send. With the form open Enter is the
-  form's. Require review and explicit Submit for consequential answers. During a steerable turn, show and announce that
-  Enter steers and Ctrl+Enter queues, alongside a Queue button, even when settings fill the strip. With `Steer`, keep
-  the draft if the shown destination changed and require confirmed audio support before recording and again before
+- R-P8XKC: In the editor Enter sends the prompt (completed attachments alone count) or runs a picked row or a typed
+  built-in. It never answers a permission request. Tab into the answers selects nothing. Enter there requires an arrow
+  choice (R-N40W8). With the menu open Enter runs its highlight only when R-51AQN's presentation and availability checks
+  pass. A still-matching typed fragment reopens the menu on Enter only after a close without Escape, with room and no
+  blocking form waiting. Shift+Enter breaks the line unless dictation takes it (R-6VHWT). The menu hint names Enter and
+  Tab only with a highlight, otherwise just Esc. A blocking form (R-YC4WY) prevents prompt sends and hides the send
+  hint. A minimized optional form leaves both alone, including voice auto-send. With the form open Enter is the form's.
+  Require review and explicit Submit for consequential answers. During a steerable turn, show and announce that Enter
+  steers and Ctrl+Enter queues, alongside a Queue button, even when settings fill the strip. With `Steer`, keep the
+  draft if the shown destination changed and require confirmed audio support before recording and again before
   auto-send. Keep the recording for manual submission if the voice checks below fail. A child permission request alone
   blocks voice auto-send but leaves manual starts, steering and Queue available.
 - R-F20D9: Fold each uninterrupted stretch of thoughts and tool calls in a turn into one initially closed work-group row
@@ -511,9 +512,10 @@ menu went away without Escape it opens the menu again and does nothing else, whe
 waits it says so instead (R-YC4WY). Otherwise Enter goes by what the draft is (R-51AQN). A picked row runs. A message
 that came back or was dictated goes to the agent. Typed text that is one line and exactly `/clear`, or `/model` or
 `/effort` with or without a value (trailing spaces aside), runs that command. Send any other text as typed, even a
-built-in's name with a line break (U+2028 and U+2029 included) or with spaces before its slash. Only with neither draft
-text nor completed attachments does Enter answer a waiting permission request with the option Up and Down picked
-(R-N40W8). A completed attachment alone is a prompt for Enter, sent as above.
+built-in's name with a line break (U+2028 and U+2029 included) or with spaces before its slash. A completed attachment
+alone is a prompt for Enter, sent as above. Enter in the editor never answers a permission request, even on a second
+press long after sending. Tab into the answers leaves none selected. Enter there requires a choice made with Up or Down
+(R-N40W8).
 
 Farhelm inserts a voice preamble as literal prompt text (R-27FD6). When it supplies the first word the draft is a
 message (R-51AQN). Automatic submission bypasses the command menu entirely, even for `/clear`. With `Steer`, require
@@ -573,6 +575,7 @@ test:tests.rs::arrows_choose_the_answer_after_a_message_that_had_only_files,
 test:tests.rs::a_clear_with_a_line_break_or_leading_spaces_is_sent_as_typed,
 test:tests.rs::a_choice_typed_exactly_is_highlighted_over_a_longer_active_one,
 test:tests.rs::a_withdrawn_default_model_never_sends_the_draft_or_file,
+test:tests.rs::chat_enter_never_answers_even_after_the_pause,
 test:tests.rs::enter_sends_an_attachment_only_draft_rather_than_answering,
 test:tests.rs::a_retracted_command_prompt_comes_back_escaped_and_stays_a_prompt,
 test:tests.rs::a_recalled_agent_clear_stays_a_prompt,

@@ -4,6 +4,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-P8XKC, R-K1HWE, R-7Q1B1) The first option can grant permission, so the editor and Tab must leave every
+  option unselected. Only an arrow choice in the answers enables Enter. Leaving the answers ends that choice, including
+  when a cover or reconnect interrupts the request. Keeping the highlight through those interruptions used to keep
+  Reject from reverting to Allow. With no default, clearing it leaves Enter harmless. See R-N40W8 in the root history.
+
 - 2026-12-27 (R-A70GF, R-P8XKC, R-DBDAA, R-51AQN, R-7Q1B1) From plan `direct-agent-codex`. Enter addresses the open
   Codex turn. Queue explicitly waits for another one. Codex can reject a start or steer after the host saved it, so the
   app keeps its copy until it learns the outcome. Several accepted messages can now name the same turn for a stop.

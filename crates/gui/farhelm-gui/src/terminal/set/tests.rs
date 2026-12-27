@@ -9172,7 +9172,7 @@ fn a_parked_set_returns_on_the_main_tab_once_its_choice_is_forgotten(cx: &mut Te
 /// bar was back on screen (R-N40W8, R-K1HWE).
 ///
 /// Spec: a request waits on a past the guard, beside a prompt on its way that keeps a's surface parked. After a switch to
-/// b and back, Enter answers nothing before the returned frame is shown, nor within the guard after it, and then answers
+/// b and back, Alt+1 answers nothing before the returned frame is shown, nor within the guard after it, and then answers
 /// with the first option.
 #[gpui::test]
 fn a_parked_surfaces_waiting_request_gets_a_new_guard_on_return(cx: &mut TestAppContext) {
@@ -9223,17 +9223,17 @@ fn check_return_guard(cx: &mut TestAppContext, protected: bool) {
     test_support::advance(window.cx, ASK_GUARD * 2);
     click(window.cx, "session-row-a");
     settle(window.cx);
-    let enter = |window: &mut Window<'_>| {
-        window.cx.simulate_keystrokes("enter");
+    let answer = |window: &mut Window<'_>| {
+        window.cx.simulate_keystrokes("alt-1");
         settle(window.cx);
         sent_inputs(&agents, 0)
     };
-    assert_eq!(enter(&mut window), [], "drawn again but not shown yet");
+    assert_eq!(answer(&mut window), [], "drawn again but not shown yet");
     test_support::show_next_frame(window.cx);
-    assert_eq!(enter(&mut window), [], "shown only now");
+    assert_eq!(answer(&mut window), [], "shown only now");
     test_support::advance(window.cx, ASK_GUARD);
     assert_eq!(
-        enter(&mut window),
+        answer(&mut window),
         [DirectAgentInput::RespondPermission {
             request_id: "r1".into(),
             option_id: "o-once".into(),
@@ -11241,7 +11241,7 @@ fn a_held_tab_chord_walks_from_terminal_to_terminal(cx: &mut TestAppContext) {
 /// For a session with a kept draft and one where a request arrived while hidden, Enter on
 /// the row opens the session with focus in its editor, and its repeats send the agent nothing. Backspace and a letter
 /// pressed on the row and held while the app moves focus into the editor leave the draft as it was. A fresh Enter sends
-/// the draft in the first case and answers the request in the second.
+/// the draft in the first case and leaves the request alone in the second, even when Alt+1 can answer it.
 #[gpui::test]
 fn enter_held_on_a_direct_agents_row_neither_sends_nor_answers(cx: &mut TestAppContext) {
     use crate::direct_agent::{tests::three_way_ask, view::ASK_GUARD};
@@ -11311,13 +11311,18 @@ fn enter_held_on_a_direct_agents_row_neither_sends_nor_answers(cx: &mut TestAppC
         }
 
         test_support::press(window.cx, "enter", false);
+        if draft.is_none() {
+            assert_eq!(sent_inputs(&agents, 0), [], "a fresh Enter in chat");
+            test_support::release(window.cx, "enter");
+            keys(window.cx, "alt-1");
+        }
         let sent = sent_inputs(&agents, 0);
         match (draft, sent.as_slice()) {
             (Some(draft), [DirectAgentInput::SendPrompt { text, .. }]) => assert_eq!(text, draft),
             (None, [DirectAgentInput::RespondPermission { option_id, .. }]) => {
                 assert_eq!(option_id, "o-once");
             }
-            _ => panic!("{draft:?}: a fresh Enter sent {sent:?}"),
+            _ => panic!("{draft:?}: unexpected input {sent:?}"),
         }
         app.quit();
     }
