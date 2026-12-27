@@ -104,7 +104,8 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   form away before it does anything else, and Ctrl+C doesn't stop the turn. Restart starts with an empty queue. The host
   warns about each prompt the agent did not get or may not have got and keeps its text for Up, even across Restart,
   until a new conversation opens or the oldest entries give way with a warning (128 prompts, 1 MiB encoded, exceptions
-  in detail).
+  in detail). After a host reboot the app keeps the last queue it saw in memory for copying, with delivery marked
+  unknown when the host cannot settle it.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to hover disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the terminals'
   web link choice. A shortened path or differing label only toggles the full line (the drawer for a tool title). Name
@@ -687,8 +688,11 @@ not have got, including a launch's first message and any held for a clear. Each 
 add again. Several messages get one more line with both totals. Up recalls their full text, even after switching
 sessions, closing the app or restarting the supervisor. Nothing is resent. A successful `/clear` removes these messages
 (R-QHC43). Past 128 messages or 1 MiB encoded, the oldest go with a warning. See R-ACCKR for the limits on what counts
-as read, what text can be kept and what survives losing the supervisor or the host. A reboot can leave a message unnamed
-(R-8D35C). A message with only files counts in the warnings but has no text to recall.
+as read, what text can be kept and what survives losing the supervisor or the host. A reboot can leave the host unable
+to name a message (R-8D35C). While the current UI session lasts (R-KD04V), keep the last queue the app saw for that
+session and run in memory. After a host reboot show the count and copyable text on the interrupted session, marking
+delivery unknown wherever the host cannot settle it. Tell the user to copy before restarting or replacing the session.
+Never resend from this copy. A message with only files counts in the warnings but has no text to recall.
 
 Which agents take a prompt mid-turn, and when such a prompt still waits, is their harness part's to say (Antigravity
 (Farhelm), R-7SXR6). A prompt waits while the agent starts and while a question is waiting, whatever its harness part
@@ -725,7 +729,9 @@ nothing. A permission request that waits alone changes none of this.
 After a stop the activity line says that the agent is stopping, and once the same turn has run ten seconds more, that it
 has not stopped and that Restart ends it, or Stop where Restart isn't offered (R-3XDE5).
 
-enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::taking_back_and_stopping_clears_the_way_for_a_clear,
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_survives_leaving_the_session,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_follows_reconnect_and_an_empty_update,
+test:crates/farhelm/tests/e2e/direct_agents.rs::taking_back_and_stopping_clears_the_way_for_a_clear,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/undelivered.rs::up_recalls_undelivered_prompts_in_place_until_clear,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::undelivered_prompts_age_out_in_order_with_a_warning,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/clear_hold.rs::a_clear_releases_messages_only_into_the_new_conversation,

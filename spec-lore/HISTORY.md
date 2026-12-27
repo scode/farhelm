@@ -13,6 +13,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   temporary prompt copies without a separate warning or recovery offer. Keeping checkout files does not preserve those
   copies. Source: triage outcome `delete-question-omits-attached-files.md`.
 
+- 2026-12-26 (R-ATSYP) The maintainer chose to keep the last observed waiting messages until the user quits. A host
+  reboot can lose the queue without proving that any particular message went unsent. Let the user copy the text and
+  decide whether to send it again. A crash can still lose the copy.
+
 - 2026-12-26 (R-YPHS5, R-FD7CR) The maintainer decided that a single Enter must never launch in YOLO while the user
   still sees Guarded. The host's choice to skip the YOLO question stands. The launcher gives the user a chance to see
   the change first. See triage outcome `enter-launches-yolo-past-warning.md`.

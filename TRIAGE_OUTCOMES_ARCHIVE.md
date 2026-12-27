@@ -84544,3 +84544,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   uninstalling and mention retained copies in the result. Keep existing retention behavior.
 - Execution: change `ysozqyonopsyxroskozzuqzxqqqomsxm`, bookmark `plan/uninstall-retained-keys/01-outcome`,
   [#6949](https://github.com/scode/farhelm/pull/6949/changes).
+
+## reboot-drops-queued-prompts-silently.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed by code inspection. The waiting list lives in host memory. After reboot the old run can be
+  missing and the card reports only the reboot. The typed-messages plan leaves this case open. No live reproduction.
+- Decision: On 2026-12-26, “Should unfinished messages survive closing Farhelm or rebooting the host?” settled 4 items.
+  The maintainer chose “Keep it until you quit — Let you copy drafts and failed messages, mark uncertain delivery, and
+  warn before replacing a session or quitting with unfinished work. A crash can still lose text. Medium to large
+  change.” Keep the last known waiting messages available across a host reboot while the app stays open. Update R-ATSYP,
+  R-F20D9.
+- Completion criteria: Show the count and copyable text of messages the app last saw waiting. Mark delivery unknown when
+  the host can no longer say what happened. Keep this in memory only. No new persistent storage or automatic resend.
+- Execution: change `qwznklwnttlyqluvpnoooyxrromwyrly`, bookmark `plan/recover-waiting/01-outcome`,
+  [#6951](https://github.com/scode/farhelm/pull/6951/changes).

@@ -64,6 +64,7 @@
 //!
 //! A submitted prompt needs the same lifetime. The outbox holds the whole submission while the
 //! host can still refuse it or lose its checkpoint, and while the editor accounts for a return.
+//! Even saved messages can disappear on reboot. Keep the last observed queue for Copy alone.
 
 use std::collections::HashMap;
 
@@ -457,6 +458,9 @@ pub(crate) struct PromptDrafts {
     history: HashMap<String, Vec<Kept>>,
     /// Like the draft, a submitted message can outlive the view that owns the connection.
     outboxes: HashMap<String, crate::direct_agent::view::SessionOutbox>,
+    /// A host reboot can destroy even a saved queue. Keep the last observation apart from the outbox,
+    /// which is allowed to forget a saved send and has the authority to dispatch a held one.
+    waiting: HashMap<String, Waiting>,
     /// Per session, the form its agent waits on with what the user has filled in.
     questions: HashMap<String, QuestionDraft>,
 }
@@ -492,6 +496,35 @@ pub(crate) fn outbox(session: &str, cx: &mut App) -> crate::direct_agent::view::
         .entry(session.to_owned())
         .or_default()
         .clone()
+}
+
+/// One bounded queue per session, shared with its view so a late callback after a UI reset
+/// can only touch the old copy. A new run replaces the queue even when it starts empty.
+pub(crate) type Waiting = std::rc::Rc<std::cell::RefCell<LastQueue>>;
+
+#[derive(Default)]
+pub(crate) struct LastQueue {
+    /// Original messages in queue order, including the IDs used to exclude returned prompts.
+    pub(crate) messages: Vec<farhelm_proto::direct_agent::QueuedPrompt>,
+}
+
+/// The attachment writes here while live. Reading the recovery card must never create an attachment.
+pub(crate) fn waiting(session: &str, cx: &mut App) -> Waiting {
+    // Hand the observation to the new view. A late event from its predecessor can now only
+    // change the old slot, even if neither attachment identified the run.
+    let slot = current(cx).waiting.entry(session.to_owned()).or_default();
+    let previous = slot.take();
+    *slot = std::rc::Rc::new(std::cell::RefCell::new(previous));
+    slot.clone()
+}
+
+/// Only the current UI session may expose prompts copied from a host.
+pub(crate) fn last_queue(session: &str, cx: &App) -> Option<Waiting> {
+    cx.try_global::<PromptDrafts>()
+        .filter(|drafts| drafts.ui == session::current_ui_session(cx))?
+        .waiting
+        .get(session)
+        .cloned()
 }
 
 /// The session's local history, including drafts left behind even when the editor itself is empty.

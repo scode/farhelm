@@ -61,7 +61,8 @@
 //! - **Focus.** The card is home while it is drawn (R-KE5VJ: "When the selected session has stopped, focus rests on its
 //!   card while the main tab is shown"; the migration's orchestrator decided on 2026-11-14 that the stopped session's
 //!   card is this one), and a shown shell tab is home instead. The card is a tab stop with nothing bound to Enter, so
-//!   typing already under way cannot restart anything, with the notice's Suspend when it offers one, then Restart and
+//!   typing already under way cannot restart anything. After a reboot, Copy for each waiting message comes
+//!   first, followed by the notice's Suspend when it offers one, then Restart and
 //!   Replace the next stops after it. The old card was never a stop; R-KE5VJ was written after the old app. It is the
 //!   component layer's focus stop (`components::focus_stop`) on a handle the pane keeps, so the pane can make it home
 //!   before its first frame. It has no hover help: a tooltip over the whole card would cover the explanation it is
@@ -73,8 +74,8 @@ use farhelm_proto::SessionStatus;
 use farhelm_proto::ui_channel::SessionRow;
 use gpui::{
     AnyElement, App, BorrowAppContext as _, Context, FocusHandle, Global, InteractiveElement as _,
-    IntoElement, ParentElement, Role, ScrollHandle, StatefulInteractiveElement as _, Styled,
-    Subscription, WeakEntity, Window, div, px, relative,
+    IntoElement, ParentElement, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled, Subscription, WeakEntity, Window, div, px, relative,
 };
 
 use super::SessionPane;
@@ -91,6 +92,7 @@ use crate::session_list::{self, menu, outcome, replace, restart};
 use crate::terminal::attachments;
 use crate::theme::{self, metrics};
 use crate::{launcher, local_state};
+use gpui::prelude::FluentBuilder as _;
 
 /// `.interrupted-card`'s `max-width: 42rem`. The retired card has the same look (`super::retired`).
 pub(super) const MAX_WIDTH: f32 = 672.;
@@ -465,6 +467,90 @@ pub(crate) struct Drawn<'a> {
     pub(crate) step: u8,
 }
 
+/// Only an interruption establishes that the host lost track of this run. A missing terminal
+/// or a dropped connection alone says nothing about the queue. An interrupted row has no run ID
+/// to compare, so describe the last observation, which may predate the reboot by hours.
+fn waiting_messages(key: &str, can_restart: bool, cx: &App) -> Option<gpui::Div> {
+    let queue = crate::drafts::last_queue(key, cx)?;
+    let queue = queue.borrow();
+    let count = queue.messages.len();
+    let notice = match count {
+        0 => return None,
+        1 => {
+            "Farhelm last saw 1 message waiting and can't tell whether it was delivered.".to_owned()
+        }
+        _ => format!(
+            "Farhelm last saw {count} messages waiting and can't tell whether they were delivered."
+        ),
+    };
+    let mut list = div().w_full().flex().flex_col().gap(px(8.)).child(
+        div()
+            .id("waiting-unknown")
+            .debug_selector(|| "waiting-unknown".into())
+            .role(Role::Status)
+            .aria_label(notice.clone())
+            .child(notice),
+    );
+    if queue.messages.iter().any(|m| !m.text.is_empty()) {
+        // Drawn bare, these words would have no accessible name of their own (R-R6TZG).
+        list = list.child(
+            HostSentence::new("waiting-copy-first").text(if can_restart {
+                "Copy any text you need before you restart or replace this session."
+            } else {
+                "Copy any text you need before you replace this session."
+            }),
+        );
+    }
+    for (index, message) in queue.messages.iter().enumerate() {
+        let text = &message.text;
+        // The number is the place in the list. Elements take the message's own ID, so that a row keeps
+        // its identity when an earlier message leaves.
+        let number = index + 1;
+        let id = &message.prompt_id;
+        let mut files = match message.attachments.len() {
+            0 => None,
+            1 => Some("1 file to attach again".to_owned()),
+            n => Some(format!("{n} files to attach again")),
+        };
+        let label = HostSentence::new(SharedString::from(format!("waiting-message-{id}")))
+            .text(format!("{number}. "));
+        let line = if text.trim().is_empty() && files.is_some() {
+            label.text(files.take().unwrap_or_default())
+        } else {
+            crate::direct_agent::view::with_prompt(label, text, std::iter::empty())
+        };
+        list = list.child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().truncate().child(line))
+                        .children(files.map(|files| {
+                            HostSentence::new(SharedString::from(format!("waiting-files-{id}")))
+                                .text(files)
+                        })),
+                )
+                .when(!text.is_empty(), |row| {
+                    row.child(
+                        components::copy_button(
+                            format!("copy-waiting-{id}"),
+                            "Copy",
+                            HoverHelp::tooltip("Copy the full message text"),
+                            text.clone(),
+                        )
+                        .accessible_name(format!("Copy message {number}")),
+                    )
+                }),
+        );
+    }
+    Some(list)
+}
+
 /// The card for `drawn`, centered in the area the terminals would take, its buttons acting through `pane`. Visible to
 /// the crate for the screenshot goldens.
 ///
@@ -640,6 +726,11 @@ pub(crate) fn draw(
                 .text_size(metrics::TEXT_MD)
                 .line_height(relative(1.5))
                 .child(text.named_by_parent()),
+        )
+        .children(
+            (row.info.status == SessionStatus::Interrupted)
+                .then(|| waiting_messages(key, restart::offered(row), cx))
+                .flatten(),
         )
         .children(lines)
         .children(buttons)

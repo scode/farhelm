@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`reboot-drops-queued-prompts-silently.md`](reboot-drops-queued-prompts-silently.md) — When a host reboots while
-  prompts wait for a directly integrated agent, they are gone, and neither the recovery card nor the restarted
-  conversation says that there were any.
-
 - [`unsent-draft-vanishes-when-agent-ends.md`](unsent-draft-vanishes-when-agent-ends.md) — When an Antigravity (Farhelm)
   agent exits or fails while you are typing, your text vanishes from the screen, nothing says it is kept for a Restart,
   and Replace opens a new session without it.

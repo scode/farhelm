@@ -2145,6 +2145,8 @@ pub struct DirectAgentView {
     transcript: Transcript,
     /// Shared with any later surface of this same session, even after a Restart.
     outbox: SessionOutbox,
+    /// The last complete queue survives a discarded view even after the outbox sees a save.
+    waiting: drafts::Waiting,
     /// What each render drew for Escape, Ctrl+C and Stop turn to act on, once that frame is on screen, not merely drawn
     /// (R-TS3VJ, [`Stoppable`]). The same things drawn again keep their snapshot, so streaming output never makes a
     /// press wait for a frame.
@@ -2393,6 +2395,7 @@ impl DirectAgentView {
             experimental: is_experimental(&target.session, cx),
             agent: agent_origin(&target.session, cx),
             outbox: drafts::outbox(&target.session, cx),
+            waiting: drafts::waiting(&target.session, cx),
             target,
             hold: None,
             metrics,
@@ -3274,6 +3277,11 @@ impl DirectAgentView {
         {
             self.answering = None;
         }
+        // Queue changes always arrive as full replacements, including dispatch and retraction.
+        // A live event belongs to this attachment's complete snapshot, even for an unknown run.
+        if let DirectAgentOutput::QueueUpdated { prompts, .. } = &output {
+            self.remember_queue(prompts);
+        }
         let was_open = self.closed().is_none();
         self.transcript.apply(output);
         // A fresh snapshot replaces the conversation the menu was drawn over.
@@ -3332,6 +3340,25 @@ impl DirectAgentView {
         }
         // Once the output is applied, so the form is judged against what waits now.
         self.follow_questions(snapshot, cx);
+    }
+
+    /// A saved notice can retire the outbox entry long before
+    /// the host actually sends the message. A queue listing, including an empty one, supersedes the lot.
+    fn remember_queue(&self, prompts: &[QueuedPrompt]) {
+        let mut waiting = self.waiting.borrow_mut();
+        waiting.messages = prompts.to_vec();
+        self.forget_returned(&mut waiting);
+    }
+
+    /// A return retires that ID even though the host's return list can itself be lost on reboot.
+    /// Identical text can be queued twice.
+    fn forget_returned(&self, waiting: &mut drafts::LastQueue) {
+        let returned = self.transcript.undelivered();
+        waiting.messages.retain(|queued| {
+            !returned
+                .iter()
+                .any(|prompt| prompt.prompt_id == queued.prompt_id)
+        });
     }
 
     /// Note what the supervisor waits for now. A change keeps its time while it stays the same one.
@@ -3395,6 +3422,7 @@ impl DirectAgentView {
             self.outbox
                 .borrow_mut()
                 .listed(self.transcript.undelivered(), accepted);
+            self.forget_returned(&mut self.waiting.borrow_mut());
             return true;
         };
         if parts
@@ -3424,6 +3452,8 @@ impl DirectAgentView {
             return false;
         }
         let Some(run) = self.run else { return false };
+        // An interrupted catch-up must not overwrite the last complete observation.
+        self.remember_queue(self.transcript.held());
         let clearing = opening(self.unanswered.as_ref().map(|u| &u.change));
         // A closed surface put even unknown messages into history. A record
         // can now prove that some of them belong back in the empty editor.
@@ -9889,7 +9919,7 @@ fn recording_label(sentence: HostSentence, path: &str, duration_ms: u64) -> Host
 /// `names` are the attachments' names as their chips showed them, in order. They are read only when the text names
 /// nothing, and then only their count and the first, so a caller that knows attachments by host path alone can name
 /// them lazily.
-pub(super) fn with_prompt(
+pub(crate) fn with_prompt(
     sentence: HostSentence,
     text: &str,
     mut names: impl ExactSizeIterator<Item = HostText>,
