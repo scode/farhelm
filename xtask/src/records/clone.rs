@@ -37,6 +37,18 @@
 //!    commit on the new head and retries, a bounded number of times. Slots write disjoint directories, so the rebuilt
 //!    commit is the same change on a newer base.
 //!
+//! # Fetching as little as possible
+//!
+//! The remote answers one fetch at a time: a small one takes about 7 seconds alone, eight started together all took 52
+//! (measured 2026-12-27). Every slot on a host fetches before every step, usually with nothing new to get, and when
+//! several did so at once some got HTTP 500 for minutes. So a fetch first asks for the remote's `main` (0.1 to 0.3
+//! seconds) and stops there when the clone has it. Otherwise it copies the commit from another clone on this host when
+//! one has it, and only then goes to the remote, holding a lock that every clone under `clones_dir` shares
+//! ([`FETCH_LOCK`]), so that slots which want the same commit wait for one download and copy it. `main` often moves
+//! during that wait, so the slot asks for it again once it has the lock. A slot waits at most [`FETCH_LOCK_WAIT`] in one
+//! fetch, retries included, and then fetches without the lock: taking turns is a courtesy to the server, and correctness
+//! does not depend on it.
+//!
 //! Short failures of the remote are ridden out (`retry` module). A fetch is simply run again. A push whose connection
 //! failed may still have landed, so it goes through rule 4's loop: fetch, look for the sent commit on the remote, and
 //! send again only when it is not there.
@@ -70,11 +82,12 @@
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::Failure;
 use super::git::Git;
 use super::host::HostIdentity;
+use super::remote::{self, Attempt, Step};
 use super::retry::{self, Retries};
 
 /// The branch every slot pushes to.
@@ -101,6 +114,15 @@ const MAX_BACKOFF_MS: u64 = 4000;
 const AUTHOR_EMAIL: &str = "records@farhelm.invalid";
 /// The lock file inside `.git` that serializes one slot's calls.
 const LOCK_FILE: &str = "records.lock";
+/// The lock file in `clones_dir` held during a fetch from the remote. A slot name cannot start with a dot, so it can
+/// never be a clone. Always taken after the clone's own lock, and nothing else is locked while it is held.
+const FETCH_LOCK: &str = ".fetch.lock";
+/// The longest one fetch waits for others to finish. Enough for a queue of eight at the 40 seconds a slot far behind
+/// needs, short enough that a stalled transfer (five minutes, `git` module) does not hold everyone up for its length
+/// times the queue.
+const FETCH_LOCK_WAIT: Duration = Duration::from_secs(300);
+/// How long a wait stays silent. After this, a line on stderr tells the agent why nothing is happening.
+const QUIET_WAIT: Duration = Duration::from_secs(5);
 /// The scratch index a push builds its tree in. It becomes the clone's index when the push lands.
 const PUSH_INDEX: &str = "records-push.index";
 /// Where overlapping local edits are copied before the remote's version replaces them (rule 2 in the module docs).
@@ -154,14 +176,7 @@ impl<'g> SlotClone<'g> {
             )));
         }
         let lock_path = git_dir.join(LOCK_FILE);
-        let lock = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&lock_path)
-            .map_err(|e| Failure::failed(format!("cannot open {}: {e}", lock_path.display())))?;
-        lock.lock()
-            .map_err(|e| Failure::failed(format!("cannot lock {}: {e}", lock_path.display())))?;
+        let lock = lock_file(&lock_path)?;
         let clone = Self {
             git,
             root,
@@ -254,12 +269,22 @@ impl<'g> SlotClone<'g> {
     /// `old` is the clone's own `main`. A remote that lost its `main`, or whose `main` no longer contains `old`, is
     /// refused: `main` only ever moves forward, so either means that someone deleted or rewrote it.
     fn fetch(&self, old: Option<&str>) -> Result<Option<String>, Failure> {
-        self.git
-            .at(&self.root)
-            .args(["fetch", "--quiet", "--prune", "--no-tags", "origin"])
-            .run_with_retries(Retries::new())
-            .map_err(|f| f.context("fetching the records remote"))?;
-        let new = self.resolve(REMOTE_MAIN)?;
+        let mut retries = Retries::new();
+        let mut patience = FETCH_LOCK_WAIT;
+        let new = loop {
+            match self.fetch_once(&mut patience)? {
+                Ok(new) => break new,
+                Err(attempt) => {
+                    if !retries.wait_after(attempt) {
+                        return Err(remote::failure(
+                            &format!("fetching the records remote for {}", self.name()),
+                            retries.attempts(),
+                            self.git.token_expires(),
+                        ));
+                    }
+                }
+            }
+        };
         match (old, &new) {
             (Some(_), None) => Err(Failure::failed(format!(
                 "the remote has no main branch but the clone {} has commits; refusing to continue",
@@ -274,6 +299,112 @@ impl<'g> SlotClone<'g> {
             }
             _ => Ok(new),
         }
+    }
+
+    /// The clone's directory name, which is the slot's: what error messages call it.
+    fn name(&self) -> String {
+        self.root
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// One try at getting the remote's `main` into `REMOTE_MAIN`, by the cheapest way that works ("Fetching as little
+    /// as possible" in the module docs). The inner error is a failed exchange with the remote. Waiting for other slots
+    /// uses up `patience`.
+    fn fetch_once(
+        &self,
+        patience: &mut Duration,
+    ) -> Result<Result<Option<String>, Attempt>, Failure> {
+        let tip = match self.list_main()? {
+            Ok(Some(tip)) => tip,
+            other => return Ok(other),
+        };
+        if self.has_or_copies(&tip)? {
+            return Ok(Ok(Some(tip)));
+        }
+        let clones_dir = self.root.parent().unwrap_or(Path::new("."));
+        let _lock = lock_within(&clones_dir.join(FETCH_LOCK), patience)?;
+        let tip = match self.list_main()? {
+            Ok(Some(tip)) => tip,
+            other => return Ok(other),
+        };
+        if self.has_or_copies(&tip)? {
+            return Ok(Ok(Some(tip)));
+        }
+        let first = self.resolve(REMOTE_MAIN)?.is_none();
+        let fetched = self
+            .git
+            .at(&self.root)
+            .args(["fetch", "--quiet", "--prune", "--no-tags", "origin"])
+            .traced(!first)
+            .attempt(Step::Fetch)?;
+        match fetched {
+            (_, None) => Ok(Ok(self.resolve(REMOTE_MAIN)?)),
+            (_, Some(attempt)) => Ok(Err(attempt)),
+        }
+    }
+
+    /// The commit the remote's `main` is at right now, or `None` when it has none.
+    fn list_main(&self) -> Result<Result<Option<String>, Attempt>, Failure> {
+        let listed = self
+            .git
+            .at(&self.root)
+            .args(["ls-remote", "--quiet", "origin", MAIN])
+            .traced(true)
+            .attempt(Step::List)?;
+        let listed = match listed {
+            (output, None) => output.text(),
+            (_, Some(attempt)) => return Ok(Err(attempt)),
+        };
+        // `<id>\t<ref>`. The pattern also matches longer refs that end in it, so the name is compared whole.
+        Ok(Ok(listed
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .find_map(|(id, name)| {
+                (name == MAIN).then(|| id.to_string())
+            })))
+    }
+
+    /// Whether `REMOTE_MAIN` is at `tip`, after copying it from another clone on this host if needed and possible.
+    fn has_or_copies(&self, tip: &str) -> Result<bool, Failure> {
+        Ok(self.resolve(REMOTE_MAIN)?.as_deref() == Some(tip) || self.copy_from_neighbor(tip)?)
+    }
+
+    /// Copies commit `tip` into `REMOTE_MAIN` from another clone under `clones_dir` whose own `REMOTE_MAIN` is `tip`.
+    /// False when there is none or the copy failed: this only saves a fetch, so any problem falls back to the remote.
+    ///
+    /// The id came from the remote just now, and an id fixes the content, so it does not matter whose clone it is. The
+    /// neighbor is only read, by commands that take no lock in it.
+    fn copy_from_neighbor(&self, tip: &str) -> Result<bool, Failure> {
+        let Some(entries) = self.root.parent().and_then(|dir| fs::read_dir(dir).ok()) else {
+            return Ok(false);
+        };
+        for neighbor in entries.flatten().map(|entry| entry.path()) {
+            if neighbor == self.root || !neighbor.join(".git").is_dir() {
+                continue;
+            }
+            let theirs = self
+                .git
+                .at(&neighbor)
+                .args(["rev-parse", "--verify", "--quiet", REMOTE_MAIN])
+                .output()?;
+            if !theirs.status.success() || theirs.text() != tip {
+                continue;
+            }
+            let copied = self
+                .git
+                .at(&self.root)
+                .args(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head"])
+                .args([neighbor.join(".git")])
+                .args([format!("+{tip}:{REMOTE_MAIN}")])
+                .output()?;
+            if copied.status.success() && self.resolve(REMOTE_MAIN)?.as_deref() == Some(tip) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Fetches and returns the remote's `main`, remembering it as the clone's own. Only for the settings clone, whose
@@ -349,10 +480,8 @@ impl<'g> SlotClone<'g> {
             let base = self.fetch_forward()?;
             let current = match &base {
                 Some(base) => {
-                    for sent in &unconfirmed {
-                        if self.git.is_ancestor(&self.root, sent, base)? {
-                            return Ok(true);
-                        }
+                    if self.landed(&unconfirmed, base)?.is_some() {
+                        return Ok(true);
                     }
                     self.file_at(base, path)?
                 }
@@ -368,19 +497,27 @@ impl<'g> SlotClone<'g> {
             match self.send(&commit)? {
                 Sent::Accepted => return Ok(true),
                 Sent::Raced(reason) => last_rejection = reason,
-                Sent::Unclear(failure) => {
-                    if !retries.wait() {
-                        return Err(failure.context(&format!("changing {path}{}", retries.note())));
+                Sent::Failed(attempt) => {
+                    if !retries.wait_after(attempt) {
+                        return Err(self.push_failure(&format!("changing {path}"), &retries));
                     }
                     unconfirmed.push(commit);
                     last_rejection = "the connection to the remote failed".to_string();
                 }
             }
         }
-        Err(Failure::failed(format!(
-            "changing {path} was rejected {MAX_PUSH_ATTEMPTS} times because the remote kept moving or was busy \
-             ({last_rejection}); nothing was forced"
-        )))
+        // The last try may be the one whose answer was lost.
+        if !unconfirmed.is_empty()
+            && let Some(base) = self.fetch_forward()?
+            && self.landed(&unconfirmed, &base)?.is_some()
+        {
+            return Ok(true);
+        }
+        Err(gave_up(
+            &format!("changing {path}"),
+            &last_rejection,
+            &retries,
+        ))
     }
 
     /// A commit on `base` whose tree is `base`'s with the file at `path` holding `content`, built in the scratch index.
@@ -604,18 +741,25 @@ impl<'g> SlotClone<'g> {
             if !std::mem::take(&mut waited) {
                 std::thread::sleep(backoff(attempt));
             }
-            self.sync(directories)?;
+            self.sync(directories).map_err(|failure| {
+                if unconfirmed.is_empty() {
+                    failure
+                } else {
+                    failure.context(
+                        "the push was sent but its answer was lost, so it may have arrived (pushing again finds out), \
+                         and then",
+                    )
+                }
+            })?;
             // After every sync, since a sync is what can bring a remote link (as a plain file) into the tree.
             for directory in directories {
                 self.check_record_dir(directory)?;
             }
             let base = self.resolve(MAIN)?;
-            if let Some(base) = &base {
-                for sent in &unconfirmed {
-                    if self.git.is_ancestor(&self.root, sent, base)? {
-                        return Ok(PushOutcome::Pushed(sent.clone()));
-                    }
-                }
+            if let Some(base) = &base
+                && let Some(sent) = self.landed(&unconfirmed, base)?
+            {
+                return Ok(PushOutcome::Pushed(sent));
             }
             remove_if_present(&index)?;
             let tree = self.snapshot_tree(base.as_deref(), directories, &index);
@@ -666,14 +810,11 @@ impl<'g> SlotClone<'g> {
                     remove_if_present(&index)?;
                     last_rejection = reason;
                 }
-                Sent::Unclear(failure) => {
+                Sent::Failed(attempt) => {
                     remove_if_present(&index)?;
-                    if !retries.wait() {
-                        return Err(Failure::failed(format!(
-                            "{}{}",
-                            failure.message,
-                            retries.note()
-                        )));
+                    if !retries.wait_after(attempt) {
+                        let doing = format!("pushing {}", directories.join(", "));
+                        return Err(self.push_failure(&doing, &retries));
                     }
                     waited = true;
                     unconfirmed.push(commit);
@@ -681,10 +822,26 @@ impl<'g> SlotClone<'g> {
                 }
             }
         }
-        Err(Failure::failed(format!(
-            "the push was rejected {MAX_PUSH_ATTEMPTS} times because the remote kept moving or was busy \
-             ({last_rejection}); nothing was forced"
-        )))
+        // The last try may be the one whose answer was lost.
+        if !unconfirmed.is_empty() {
+            self.sync(directories)?;
+            if let Some(base) = self.resolve(MAIN)?
+                && let Some(sent) = self.landed(&unconfirmed, &base)?
+            {
+                return Ok(PushOutcome::Pushed(sent));
+            }
+        }
+        Err(gave_up("the push", &last_rejection, &retries))
+    }
+
+    /// The first of the commits in `sent` that `base` contains: one that reached the remote although its push failed.
+    fn landed(&self, sent: &[String], base: &str) -> Result<Option<String>, Failure> {
+        for commit in sent {
+            if self.git.is_ancestor(&self.root, commit, base)? {
+                return Ok(Some(commit.clone()));
+            }
+        }
+        Ok(None)
     }
 
     /// Builds the tree for a push in the scratch index `index` and returns its id: the base tree with each of
@@ -756,29 +913,32 @@ impl<'g> SlotClone<'g> {
             "origin",
             &format!("{commit}:{MAIN}"),
         ]);
-        let described = call.describe();
-        let output = call.output()?;
-        if output.status.success() {
+        let (output, Some(attempt)) = call.traced(true).attempt(Step::Push)? else {
             return Ok(Sent::Accepted);
-        }
+        };
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        match raced_rejection(&stdout).or_else(|| remote_busy(&stderr)) {
-            Some(reason) => Ok(Sent::Raced(reason)),
-            None => {
-                let failure = Failure::failed(format!(
-                    "{described} failed ({}): {} {}",
-                    output.status,
-                    stdout.trim(),
-                    stderr.trim()
-                ));
-                if retry::is_transient(&stderr) {
-                    Ok(Sent::Unclear(failure))
-                } else {
-                    Err(failure)
-                }
-            }
+        if let Some(reason) = raced_rejection(&stdout).or_else(|| remote_busy(&attempt.stderr)) {
+            return Ok(Sent::Raced(reason));
         }
+        // The per-ref report on stdout is the only place a refused ref's reason appears.
+        Ok(Sent::Failed(Attempt {
+            stderr: format!("{}\n{}", attempt.stderr.trim(), stdout.trim()),
+            ..attempt
+        }))
+    }
+
+    /// The failure of a push that is not tried again, with every attempt that got no usable answer.
+    fn push_failure(&self, doing: &str, retries: &Retries) -> Failure {
+        let mut failure = remote::failure(
+            &format!("{doing} from {}", self.name()),
+            retries.attempts(),
+            self.git.token_expires(),
+        );
+        // A clear refusal at the end does not settle what became of an earlier attempt.
+        if retries.attempts().iter().any(Attempt::is_transient) {
+            failure.message.push_str(LOST_ANSWER);
+        }
+        failure
     }
 
     /// The commit a ref points at, or `None` when the ref does not exist (an unborn `main`, an empty remote).
@@ -1078,8 +1238,25 @@ enum Sent {
     Accepted,
     /// Rejected because the remote moved since the fetch; the reason is git's, for the final error message.
     Raced(String),
-    /// The server or the connection failed in a way that may pass, so the remote may or may not have taken the commit.
-    Unclear(Failure),
+    /// The push failed otherwise. If the attempt is transient, the remote may or may not have taken the commit.
+    Failed(Attempt),
+}
+
+/// Ends the error of a push that got no answer at least once.
+const LOST_ANSWER: &str =
+    "\n  note: a push without an answer may still have arrived; pushing again finds out first";
+
+/// The failure after `MAX_PUSH_ATTEMPTS` tries, with the attempts that failed outright among them.
+fn gave_up(doing: &str, last_rejection: &str, retries: &Retries) -> Failure {
+    let mut message = format!(
+        "{doing} was rejected {MAX_PUSH_ATTEMPTS} times because the remote kept moving or was busy ({last_rejection}); \
+         nothing was forced"
+    );
+    if !retries.attempts().is_empty() {
+        message.push_str(&remote::history(retries.attempts()));
+        message.push_str(LOST_ANSWER);
+    }
+    Failure::failed(message)
 }
 
 /// Creates an empty clone for `slot` atomically: it is set up under a temporary name and renamed into place, so a
@@ -1130,6 +1307,58 @@ fn create(
         let _ = fs::remove_dir_all(&temporary);
     }
     result
+}
+
+/// Opens `path`, creating it if needed, and waits for an exclusive lock on it, held until the file is dropped.
+///
+/// The kernel holds the lock (`flock`) and releases it when the process ends, however it ends. The file itself stays
+/// and means nothing, so nobody has to clean up after a crash.
+fn lock_file(path: &Path) -> Result<File, Failure> {
+    let file = open_lock(path)?;
+    file.lock()
+        .map_err(|e| Failure::failed(format!("cannot lock {}: {e}", path.display())))?;
+    Ok(file)
+}
+
+fn open_lock(path: &Path) -> Result<File, Failure> {
+    File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .map_err(|e| Failure::failed(format!("cannot open {}: {e}", path.display())))
+}
+
+/// Like `lock_file`, but waits at most `patience`, which it shortens by the time it waited, and then returns `None`.
+fn lock_within(path: &Path, patience: &mut Duration) -> Result<Option<File>, Failure> {
+    let file = open_lock(path)?;
+    let start = Instant::now();
+    let mut announced = false;
+    let locked = loop {
+        match file.try_lock() {
+            Ok(()) => break true,
+            Err(fs::TryLockError::WouldBlock) => {}
+            Err(fs::TryLockError::Error(e)) => {
+                return Err(Failure::failed(format!(
+                    "cannot lock {}: {e}",
+                    path.display()
+                )));
+            }
+        }
+        let waited = start.elapsed();
+        if waited >= *patience {
+            break false;
+        }
+        if waited >= QUIET_WAIT && !std::mem::replace(&mut announced, true) {
+            eprintln!(
+                "records: waiting up to {} s for another slot on this host to finish fetching",
+                patience.as_secs()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    *patience = patience.saturating_sub(start.elapsed());
+    Ok(locked.then_some(file))
 }
 
 /// Removes a file, treating "already gone" as success.
@@ -1293,6 +1522,23 @@ fn backoff(attempt: usize) -> std::time::Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Waiting for another slot's fetch is bounded: a holder that never lets go costs the patience once, and later
+    /// waits of the same fetch end at once instead of paying again.
+    #[test]
+    fn waiting_for_the_fetch_lock_gives_up() {
+        let path = std::env::temp_dir().join(format!("xtask-lock-{}", std::process::id()));
+        let mut patience = Duration::from_millis(50);
+        let held = lock_within(&path, &mut patience).unwrap();
+        assert!(held.is_some());
+        assert!(patience > Duration::ZERO, "a free lock costs no patience");
+        assert!(lock_within(&path, &mut patience).unwrap().is_none());
+        assert_eq!(patience, Duration::ZERO);
+        assert!(lock_within(&path, &mut patience).unwrap().is_none());
+        drop(held);
+        assert!(lock_within(&path, &mut patience).unwrap().is_some());
+        fs::remove_file(&path).unwrap();
+    }
 
     fn strings(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()

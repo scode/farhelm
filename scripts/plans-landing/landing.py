@@ -294,8 +294,10 @@ class Ctx:
         except FileNotFoundError as err:
             raise Refusal(f"records {args[0]} failed: {cmd[0]} not found") from err
         if r.returncode != 0:
+            # The whole of stderr: a records error starts with what failed and lists every attempt with the request ids
+            # Cloudflare needs, and the tool already bounds what it quotes.
             raise Refusal(f"records {' '.join(args[:-2] if args[0] == 'push' else args)} failed ({r.returncode}); "
-                          f"stopping before the next step\n{r.stdout[-800:]}{r.stderr[-800:]}")
+                          f"stopping before the next step\n{r.stdout[-800:]}{r.stderr}")
         return r
 
     def run(self, cmd: list[str], check: bool = True, stdin: str | None = None) -> subprocess.CompletedProcess:

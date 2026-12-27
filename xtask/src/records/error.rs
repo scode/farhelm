@@ -37,20 +37,12 @@ impl Failure {
     ///
     /// The remote's host (between `://` and the next `/`) is replaced too, as `<records host>`: network errors name the
     /// bare host (`Could not resolve host: <account id>.artifacts.cloudflare.net`) without the rest of the URL.
+    ///
+    /// The account id is also replaced on its own, since a server's error text may name just that ([`redact`]).
     pub fn redact_remote(self, remote: &str) -> Self {
-        if remote.is_empty() {
-            return self;
-        }
-        let mut message = self.message.replace(remote, "<records remote>");
-        if let Some((_, rest)) = remote.split_once("://") {
-            let host = rest.split('/').next().unwrap_or_default();
-            if !host.is_empty() {
-                message = message.replace(host, "<records host>");
-            }
-        }
         Self {
             code: self.code,
-            message,
+            message: redact(&self.message, remote, None),
         }
     }
 
@@ -61,6 +53,32 @@ impl Failure {
             message: format!("{doing}: {}", self.message),
         }
     }
+}
+
+/// `text` without the remote's URL, its host, the account id in an Artifacts host, and `token` (whole, or only the part
+/// before its `?expires=`, which is the secret).
+///
+/// Apply it before cutting text to a length: half a secret no longer matches and would stay in.
+pub fn redact(text: &str, remote: &str, token: Option<&str>) -> String {
+    let mut text = text.to_string();
+    let mut hide = |secret: &str, name: &str| {
+        if !secret.is_empty() {
+            text = text.replace(secret, name);
+        }
+    };
+    if let Some(token) = token {
+        hide(token, "<token>");
+        hide(token.split('?').next().unwrap_or_default(), "<token>");
+    }
+    hide(remote, "<records remote>");
+    if let Some((_, rest)) = remote.split_once("://") {
+        let host = rest.split('/').next().unwrap_or_default();
+        hide(host, "<records host>");
+        if let Some((account, _)) = host.split_once(".artifacts.") {
+            hide(account, "<account id>");
+        }
+    }
+    text
 }
 
 #[cfg(test)]
@@ -83,6 +101,20 @@ mod tests {
             "fatal: unable to access '<records remote>/': Could not resolve host: <records host>; also <records remote>"
         );
         assert_eq!(failure.code, 1);
+    }
+
+    /// A server's text can name the account without the host, or echo the request's token with or without its suffix.
+    #[test]
+    fn redaction_covers_a_bare_account_id_and_the_token() {
+        let text = redact(
+            "account 0123abcd over quota; bad header: Bearer art_v1_s3cret?expires=17; art_v1_s3cret",
+            "https://0123abcd.artifacts.cloudflare.net/git/r.git",
+            Some("art_v1_s3cret?expires=17"),
+        );
+        assert_eq!(
+            text,
+            "account <account id> over quota; bad header: Bearer <token>; <token>"
+        );
     }
 
     /// A local-path remote (tests, or a bare repo on disk) has no host and is replaced as a whole string.

@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use super::config::{self, Artifacts, Config};
 use super::git::{BACKUP_MIN_GIT, Git};
+use super::remote::{self, Step};
 use super::retry::{self, Retries};
 use super::{Context, Failure};
 
@@ -95,12 +96,13 @@ fn run_with(config: &Config, config_path: &Path, dest: &Path) -> Result<(), (Cau
     let api_token =
         config::read_secret(&artifacts.api_token_file, "api_token_file").map_err(setup)?;
     let token = mint_read_token(artifacts, &api_token).map_err(|f| (Cause::Mint, f))?;
-    let git = Git::new(Some(token));
+    let git = Git::new(Some(token)).for_remote(&config.remote);
     ensure_bare_repo(&git, dest).map_err(setup)?;
 
     // --porcelain makes each ref's outcome a machine-readable line, so a refused non-fast-forward is told apart from
     // a transport failure without matching prose.
     let mut retries = Retries::new();
+    // The response text is left out of the trace: the first backup downloads the whole repo (`GitCall::traced`).
     let output = git
         .at(dest)
         .args([
@@ -111,7 +113,8 @@ fn run_with(config: &Config, config_path: &Path, dest: &Path) -> Result<(), (Cau
             &config.remote,
             "refs/heads/*:refs/heads/*",
         ])
-        .output_with_retries(&mut retries)
+        .traced(false)
+        .output_with_retries(Step::ListAndFetch, &mut retries)
         .map_err(|f| (Cause::Fetch, f))?;
     if output.status.success() {
         return Ok(());
@@ -127,20 +130,28 @@ fn run_with(config: &Config, config_path: &Path, dest: &Path) -> Result<(), (Cau
     } else {
         Cause::Fetch
     };
-    let what = if rewritten {
-        "the records repo's history was rewritten; the backup refused the non-fast-forward update and is unchanged"
-    } else {
-        "fetching the records repo failed"
-    };
-    Err((
-        cause,
+    // Refused updates mean the transfer itself worked, so the remote's failure report would mislead.
+    let failure = if rewritten {
         Failure::failed(format!(
-            "{what}{}: {} {}",
-            retries.note(),
+            "the records repo's history was rewritten; the backup refused the non-fast-forward update and is unchanged: \
+             {} {}",
             stdout.trim(),
             stderr.trim()
-        )),
-    ))
+        ))
+    } else if refused_updates(&stdout).next().is_some() {
+        Failure::failed(format!(
+            "fetching the records repo failed: the backup repo could not take an update: {} {}",
+            stdout.trim(),
+            stderr.trim()
+        ))
+    } else {
+        remote::failure(
+            "fetching the records repo for the backup",
+            retries.attempts(),
+            git.token_expires(),
+        )
+    };
+    Err((cause, failure))
 }
 
 /// The `(old, new)` object ids of every ref update `git fetch --porcelain` reports as refused (`! <old> <new> <ref>`),
