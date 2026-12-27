@@ -25,6 +25,7 @@ the test in R-8E0C9.
 
 **Who may move focus**
 
+- R-RXA7R: On a Mac, the click that brings an inactive window forward only activates it. The title bar still drags.
 - R-1AA63: Only the user moves focus: results that finish later and things the user did not start wait to be reached,
   except a result the user sat and waited for (R-DJG9G), the SSH question exceptions in R-2A0B1 and R-AMC9A, a direct
   agent's form, which can open under an idle prompt editor (R-YC4WY), and keyboard focus moving from one waiting
@@ -274,6 +275,19 @@ test:crates/gui/farhelm-gui/src/main_view_tests.rs::every_connection_screen_is_a
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::every_failed_answer_is_announced,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_dropped_stream_shows_the_reconnect_card_over_the_kept_screen
 
+### R-RXA7R: The first click brings the Mac window forward
+
+The press, drag and release trigger no control, link, selection, copy or terminal mouse input. The rest of the same
+double- or triple-click is ignored too. The Mac window reports each Control-click as a single right click, so a second
+Control-click counts as a fresh one. Farhelm treats the ignored clicks as part of switching apps. They don't count as
+moving on (R-8E0C9, R-P7CB7), and the focus ring and focus help stay as they were (R-QA2VK, R-MJM9P). Dragging the title
+bar by its empty background still moves the window (R-N25GD). A fresh click in the active window works as usual.
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::activation_click_cannot_stop_a_session,
+test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::activation_click_preserves_the_clipboard,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::activation_click_reaches_neither_browser_nor_program,
+test:crates/gui/farhelm-gui/src/desktop/tests.rs::activation_click_preserves_title_drags_and_linux_buttons
+
 ### R-1AA63: Only the user moves focus
 
 Things that finish later, and things the user did not start, do not take focus; they wait to be reached (R-V4P1S,
@@ -296,7 +310,7 @@ Never pass it to the previous tab, save it or replay it.
 Something the user started that finishes later (a launch's reply, a terminal that finishes loading, a question that
 arrives after a reply) first asks whether the user has moved on since starting it. Moving on means any key press or any
 click inside Farhelm. Auto-repeat, a lone modifier, scrolling, pointer movement, and switching to another app and back
-do not count.
+do not count. Nor does the click that only brings a Mac window forward (R-RXA7R).
 
 The same test governs a refused answer's move of focus to Cancel (R-HJR7J): any key press or click inside Farhelm since
 the answer was pressed counts, including a press on the question's backdrop or empty space, an Escape or Close the busy

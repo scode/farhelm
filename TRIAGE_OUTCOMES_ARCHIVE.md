@@ -84573,3 +84573,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   draft on Restart. Keep this in memory only. No new persistent storage or automatic resend.
 - Execution: Ended sessions offer Copy draft. Restart keeps the draft and Replace warns even with Skip enabled.
   Change `yykqvrmwlkpmtrzrwylsuywpoouysupx`, bookmark `plan/ended-drafts/01-outcome`, [#6955](https://github.com/scode/farhelm/pull/6955/changes).
+
+## window-raising-click-presses-stop.md
+
+- Outcome: `fix spec+code`
+- Assessment: Code inspection confirms the reported behavior. The Mac window passes activation clicks through to buttons
+  and terminal actions. Stop can end live work. This was not run on a Mac and file downloads are unverified. No live
+  reproduction during triage.
+- Decision: On 2026-12-26, “On Mac, should bringing Farhelm forward ever press a button?” settled 2 items. The
+  maintainer chose “Change both — Make the first click only bring Farhelm forward and let Tab move between buttons in
+  destructive questions. Medium change.” The click that brings an inactive Mac window forward should only activate it.
+  Update R-94YRK, R-2VP7A, R-MMYJW.
+- Completion criteria: Prevent that click from triggering buttons, opening links, copying text or sending mouse input to
+  a terminal. Preserve normal clicks in active windows. Keep this Mac-specific.
+- Execution: The Mac window consumes the activation gesture before it reaches controls or terminals. Change
+  `lvoqumwlxwyxukwtwxsousmxtuyztxkn`, bookmark `plan/mac-activation/01-outcome`,
+  [#6956](https://github.com/scode/farhelm/pull/6956/changes).

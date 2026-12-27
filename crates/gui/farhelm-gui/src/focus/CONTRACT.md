@@ -82,7 +82,8 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
 - R-C6Q1P: With nothing else focused, focus rests on the home the product names (Welcome's Start a session over an empty
   fleet), on the unavailable card, or on the text of the Open-Source Notices window, and on the window root only when
   none is on screen.
-- R-QA2VK: The focus ring and focus help show only while the latest press in the window was a key.
+- R-QA2VK: The focus ring and focus help show only while the latest press in the window was a key. A click that only
+  brings a Mac window forward doesn't count (R-RXA7R).
 - R-HS3P1: A menu item the pointer highlights after keyboard use keeps the ring but shows pointer help.
 
 **Actions and keymap**
@@ -360,7 +361,8 @@ test:crates/gui/farhelm-gui/src/desktop/tests.rs::the_notices_scroll_from_the_ke
 
 The focus ring, and the hover help that focus shows, show while the user's latest press in the window was a key rather
 than a mouse button (`focus::last_input_was_keyboard`). A key press sets that state and a press of any mouse button
-clears it. Pointer movement, the wheel and a modifier pressed alone leave it unchanged.
+clears it, except the click that brings a Mac window forward (R-RXA7R). Pointer movement, the wheel and a modifier
+pressed alone leave it unchanged.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/list_row.rs::the_ring_and_help_outlast_pointer_movement_and_a_press_ends_the_ring_until_a_key

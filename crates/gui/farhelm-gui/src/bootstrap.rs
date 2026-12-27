@@ -96,6 +96,7 @@ pub(crate) fn install_app_state(cx: &mut App) -> anyhow::Result<()> {
     // Before Kit's `init` too: it would look for fonts of its own on the machine, which can panic.
     theme::install_kit(cx);
     gpui_component::init(cx);
+    crate::desktop::title_band::install_activation_filter(cx);
     cx.text_system().add_fonts(assets::ui_fonts())?;
     cx.text_system().add_fonts(assets::terminal_fonts())?;
     // Every launch starts at System, the old app's default, until the first snapshot brings the choice stored in the

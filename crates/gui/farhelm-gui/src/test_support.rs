@@ -378,6 +378,31 @@ pub fn click(cx: &mut VisualTestContext, selector: &'static str) {
     check(cx);
 }
 
+/// Deliver GPUI's first-mouse mark only on the press, as on macOS. Present a frame
+/// before release so a filter that forgets its gesture on redraw cannot pass.
+pub(crate) fn activation_click(cx: &mut VisualTestContext, at: Point<Pixels>, to: Point<Pixels>) {
+    let button = MouseButton::Left;
+    let modifiers = Modifiers::none();
+    cx.simulate_event(gpui::MouseDownEvent {
+        button,
+        position: at,
+        modifiers,
+        click_count: 1,
+        first_mouse: true,
+    });
+    show_next_frame(cx);
+    if to != at {
+        cx.simulate_mouse_move(to, button, modifiers);
+    }
+    cx.simulate_event(gpui::MouseUpEvent {
+        button,
+        position: to,
+        modifiers,
+        click_count: 0,
+    });
+    settle(cx);
+}
+
 /// Move a held pointer one pixel and present the frame, returning where it now rests.
 ///
 /// GPUI counts no hitbox as hovered while the last input was a key, until the pointer moves or presses again, so a

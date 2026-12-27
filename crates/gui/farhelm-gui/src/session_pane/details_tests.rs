@@ -1057,3 +1057,17 @@ fn the_warning_wraps_inside_a_narrow_window(cx: &mut TestAppContext) {
         warning.bounds
     );
 }
+
+/// Text copied in another app survives a click that brings Farhelm forward over the directory.
+/// Clicking the same field once active still copies the full path.
+#[gpui::test]
+fn activation_click_preserves_the_clipboard(cx: &mut TestAppContext) {
+    let (_fake, cx) = open_main(cx, snapshot(&[active("a", 120)], Vec::new()));
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("keep".into()));
+    let at = test_support::center(cx, DIRECTORY_ID);
+    test_support::activation_click(cx, at, at);
+    assert_eq!(clipboard(cx).as_deref(), Some("keep"));
+    test_support::click(cx, DIRECTORY_ID);
+    assert_eq!(clipboard(cx).as_deref(), Some("/home/user/src/a"));
+}

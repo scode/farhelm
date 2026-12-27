@@ -13385,6 +13385,12 @@ fn a_printed_web_address_opens_on_click(cx: &mut TestAppContext) {
     h.cx.simulate_mouse_up(along, MouseButton::Left, Modifiers::none());
     settle(h.cx);
     assert_eq!(h.cx.opened_url(), None, "a drag opens nothing");
+    // Chat links don't use the terminal's repeated-press guard. Raising the window
+    // over one must not let the second half of a double-click launch a browser.
+    h.cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    test_support::activation_click(h.cx, on, on);
+    test_support::click_again(h.cx, on);
+    assert_eq!(h.cx.opened_url(), None);
     h.click_at(on);
     assert_eq!(
         h.cx.opened_url().as_deref(),

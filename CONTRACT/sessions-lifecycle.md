@@ -317,6 +317,8 @@ test:crates/farhelm/tests/e2e/terminal_tabs.rs::stopping_the_agent_closes_a_host
 
 ### R-94YRK: Stop's question about tabs
 
+On a Mac, bringing the window forward over Stop never presses it (R-RXA7R), even when Stop would ask no question.
+
 The question uses "shell" instead of "agent" for Bash or Zsh. When the main program has already exited, the question
 names the remaining tabs instead. Skip session confirmations (R-CR7XB) skips it.
 

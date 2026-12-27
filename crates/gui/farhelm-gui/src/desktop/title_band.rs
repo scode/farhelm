@@ -9,7 +9,11 @@
 //! no session open. Controls, text and the terminal keep their own interactions.
 //!
 //! The old app had to classify each press in JavaScript and carry the verdict across Dioxus's event transport. Here the
-//! press reaches the band's rows through GPUI's own propagation, after everything inside them:
+//! ordinary press reaches the band's rows through GPUI's own propagation, after everything inside them.
+//! A press that activates a Mac window stops at [`Activation`] before it can reach any of them (R-RXA7R).
+//! The row, its buttons and its text mark their bounds for that one case. A new control that
+//! doesn't use Button must mark itself with [`claims_presses`] too. Preventing the default
+//! in a press handler only claims ordinary presses.
 //!
 //! - **Controls claim a press by preventing its default**, which every Farhelm control already does (the focus
 //!   coordinator prevents the default on every control it tracks, so GPUI never focuses one by itself, and GPUI Kit's
@@ -38,7 +42,11 @@
 
 use gpui::{
     App, Global, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Styled, Window, canvas, px,
+    MouseUpEvent, ParentElement, Pixels, Styled, Window, canvas, px,
+};
+use std::{
+    cell::{Cell, RefCell},
+    rc::{Rc, Weak},
 };
 
 /// Whether this build has the band at all: the macOS window only.
@@ -125,6 +133,9 @@ struct Presses {
     /// the button still held (see [`band`]). Run by [`watch_presses`], which sees every move in the window, so a drag
     /// that leaves the row at once (one started on its bottom edge, moving down) still starts.
     armed: Option<(Act, gpui::Point<Pixels>)>,
+    /// Rows and controls painted after the current root's capture listener. Each window's listener
+    /// owns its own list, so drawing another window cannot replace the first window's targets.
+    painting: Weak<RefCell<Vec<Region>>>,
 }
 
 /// How far the pointer must move with the button held before a band press becomes a drag: a click that wobbles by a
@@ -137,6 +148,164 @@ const DRAG_THRESHOLD: Pixels = px(2.);
 type Act = std::rc::Rc<dyn Fn(PressAction, &mut Window, &mut App)>;
 
 impl Global for Presses {}
+
+/// Only the bare title bar may act before the window is active. Capture runs before the
+/// normal bubble handlers can claim a press, so consult the same frame's hitboxes instead.
+struct Region {
+    hitbox: gpui::HitboxId,
+    drag: Option<Act>,
+}
+
+/// Mark a title row (some drag action) or an exclusion such as its text or a button (none).
+/// Using GPUI hit testing keeps clips and occluding layers in force.
+fn region(drag: Option<Act>, edge: Pixels) -> impl IntoElement {
+    canvas(
+        |bounds, window, _| {
+            window
+                .insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
+                .id
+        },
+        move |_, hitbox, _, cx| {
+            if let Some(regions) = presses(cx).painting.upgrade() {
+                regions.borrow_mut().push(Region { hitbox, drag });
+            }
+        },
+    )
+    .absolute()
+    .inset(edge)
+}
+
+/// Even disabled buttons own their borders. A drag starting there must leave the window still.
+pub(crate) fn button_region(bordered: bool) -> impl IntoElement {
+    region(None, px(if bordered { -1. } else { 0. }))
+}
+
+/// A window retains the activating button through release and remembers the click series
+/// after that. A redraw between the press and release must not hand half a click to a terminal.
+#[derive(Default)]
+struct Activation {
+    held: Rc<Cell<Option<MouseButton>>>,
+    series: Rc<Cell<Option<MouseButton>>>,
+}
+
+/// Kit paints its own text selection listener before the app's view. Wrap the entire Kit
+/// surface so that raising the window leaves an existing selection alone too. Every platform draws it, so that tests
+/// draw what users get. On Linux [`crate::focus::click_focuses_controls`] makes it let every press through.
+pub(crate) fn install_activation_filter(cx: &mut App) {
+    gpui_base::Root::register_plugin(cx, |_, _| Activation::default());
+}
+
+impl gpui::Render for Activation {
+    /// This plugin only decorates the surface. It has no overlay of its own.
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        gpui::Empty
+    }
+}
+
+impl gpui_base::RootPlugin for Activation {
+    fn has_open_layers(&self, _: &App) -> bool {
+        false
+    }
+
+    fn decorate(
+        &self,
+        surface: gpui::AnyElement,
+        _: &gpui_base::Root,
+        _: &mut Window,
+        _: &mut App,
+    ) -> impl IntoElement {
+        // Capture listeners run in paint order.
+        gpui::div().size_full().child(self.filter()).child(surface)
+    }
+}
+
+/// A Control-click is delivered as a right press, but motion and a release after
+/// letting go of Control still name the physical left button.
+fn matches_press(held: Option<MouseButton>, button: MouseButton) -> bool {
+    held == Some(button) || (held == Some(MouseButton::Right) && button == MouseButton::Left)
+}
+
+impl Activation {
+    /// AppKit has already activated the window. Consume the gesture before it can start a
+    /// control press, selection or mouse report. Wayland uses the same flag for a different
+    /// purpose and keeps ordinary click delivery.
+    fn filter(&self) -> impl IntoElement + use<> {
+        let held = self.held.clone();
+        let series = self.series.clone();
+        canvas(
+            |_, _, _| (),
+            move |_, _, window, cx| {
+                let regions = Rc::new(RefCell::new(Vec::<Region>::new()));
+                presses(cx).painting = Rc::downgrade(&regions);
+                let down = held.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase != gpui::DispatchPhase::Capture
+                        || crate::focus::click_focuses_controls(cx)
+                    {
+                        return;
+                    }
+                    // A native drag may take the release. A fresh press always starts over. The count of a
+                    // Control-click is always one, so a second one starts over too.
+                    let repeat = event.click_count > 1 && matches_press(series.get(), event.button);
+                    if !event.first_mouse && !repeat {
+                        down.set(None);
+                        series.set(None);
+                        return;
+                    }
+                    down.set(Some(event.button));
+                    series.set(Some(event.button));
+                    let presses = presses(cx);
+                    presses.current = None;
+                    presses.armed = None;
+                    if event.button == MouseButton::Left && !repeat && !window.is_fullscreen() {
+                        let regions = regions.borrow();
+                        let mut hits = regions.iter().filter(|r| r.hitbox.is_hovered(window));
+                        if !hits.clone().any(|r| r.drag.is_none())
+                            && let Some(act) = hits.find_map(|r| r.drag.clone())
+                        {
+                            presses.armed = Some((act, event.position));
+                        }
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                });
+                let moving = held.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase == gpui::DispatchPhase::Capture
+                        && event
+                            .pressed_button
+                            .is_some_and(|button| matches_press(moving.get(), button))
+                    {
+                        if cx.has_active_drag() {
+                            // An external file drag enters as a held move with no new press.
+                            moving.set(None);
+                            presses(cx).armed = None;
+                            return;
+                        }
+                        if drag(event, window, cx) {
+                            // AppKit owns the remainder of the gesture, including its release.
+                            moving.set(None);
+                        }
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase == gpui::DispatchPhase::Capture
+                        && matches_press(held.get(), event.button)
+                    {
+                        held.set(None);
+                        presses(cx).armed = None;
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+}
 
 /// The record, created on first use (it is the band's own state, not app-wide state the bootstrap installs).
 fn presses(cx: &mut App) -> &mut Presses {
@@ -163,22 +332,7 @@ pub fn watch_presses() -> impl IntoElement {
                 if phase != gpui::DispatchPhase::Bubble {
                     return;
                 }
-                let presses = presses(cx);
-                if event.pressed_button != Some(MouseButton::Left) {
-                    presses.armed = None;
-                    return;
-                }
-                let far = |from: gpui::Point<Pixels>| {
-                    let d = event.position - from;
-                    let (dx, dy, limit) =
-                        (f32::from(d.x), f32::from(d.y), f32::from(DRAG_THRESHOLD));
-                    dx * dx + dy * dy > limit * limit
-                };
-                if presses.armed.as_ref().is_some_and(|(_, from)| far(*from))
-                    && let Some((act, _)) = presses.armed.take()
-                {
-                    act(PressAction::Drag, window, cx);
-                }
+                drag(event, window, cx);
             });
             window.on_mouse_event(|_: &MouseUpEvent, _, _, cx| presses(cx).armed = None);
         },
@@ -187,16 +341,40 @@ pub fn watch_presses() -> impl IntoElement {
     .size_0()
 }
 
+/// Return whether the platform took over the gesture. The same movement threshold applies
+/// whether the window was active or the press raised it.
+fn drag(event: &MouseMoveEvent, window: &mut Window, cx: &mut App) -> bool {
+    let presses = presses(cx);
+    if event.pressed_button != Some(MouseButton::Left) {
+        presses.armed = None;
+        return false;
+    }
+    let far = |from: gpui::Point<Pixels>| {
+        let d = event.position - from;
+        let (dx, dy, limit) = (f32::from(d.x), f32::from(d.y), f32::from(DRAG_THRESHOLD));
+        dx * dx + dy * dy > limit * limit
+    };
+    if presses.armed.as_ref().is_some_and(|(_, from)| far(*from))
+        && let Some((act, _)) = presses.armed.take()
+    {
+        act(PressAction::Drag, window, cx);
+        return true;
+    }
+    false
+}
+
 /// Mark `element` (text in the band: the version readout until it becomes a control, a label) as keeping its presses:
 /// a press on it neither drags nor zooms the window. Its default is left alone, so the focus rules treat the press as
 /// any other press on the page's empty space.
-pub fn claims_presses<E: InteractiveElement>(element: E) -> E {
-    element.on_mouse_down(MouseButton::Left, |_, _, cx| presses(cx).claimed = true)
+pub fn claims_presses<E: InteractiveElement + ParentElement>(element: E) -> E {
+    element
+        .child(region(None, px(0.)))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| presses(cx).claimed = true)
 }
 
 /// Make `element` one of the band's rows: a press on its empty background drags the window, and a double-click there
 /// zooms it (see the module docs). Only on macOS; elsewhere the row is returned as it was.
-pub fn row<E: InteractiveElement>(element: E, row: Row) -> E {
+pub fn row<E: InteractiveElement + ParentElement>(element: E, row: Row) -> E {
     if ON {
         band(element, row, move |action, window, cx| {
             act(row, action, window, cx)
@@ -209,7 +387,7 @@ pub fn row<E: InteractiveElement>(element: E, row: Row) -> E {
 /// Make `element` the Linux window's drawn title bar: the band's press rule on every platform (the bar is drawn only on
 /// Linux, but tests run its rule everywhere), so a press on its background and a move drag the window and a
 /// double-click maximizes or restores it, as a compositor's own title bar does.
-pub(crate) fn title_bar_row<E: InteractiveElement>(element: E) -> E {
+pub(crate) fn title_bar_row<E: InteractiveElement + ParentElement>(element: E) -> E {
     band(element, Row::LinuxTitleBar, move |action, window, cx| {
         act(Row::LinuxTitleBar, action, window, cx)
     })
@@ -217,7 +395,7 @@ pub(crate) fn title_bar_row<E: InteractiveElement>(element: E) -> E {
 
 /// [`row`] on every platform, with what a decided press does passed in (`act` in the app), so tests on GPUI's fake
 /// platform see each decision instead of a native drag that platform cannot make.
-pub(super) fn band<E: InteractiveElement>(
+pub(super) fn band<E: InteractiveElement + ParentElement>(
     element: E,
     row: Row,
     act: impl Fn(PressAction, &mut Window, &mut App) + 'static,
@@ -229,26 +407,28 @@ pub(super) fn band<E: InteractiveElement>(
     // the GPUI prototype's band did it, and a click without motion now does nothing at all, as R-N25GD asks. The motion
     // is watched window-wide ([`watch_presses`]), not on the row, since the pointer may leave the row with its first move.
     let act: Act = std::rc::Rc::new(act);
-    element.on_mouse_down(MouseButton::Left, move |event, window, cx| {
-        let prevented = window.default_prevented();
-        let presses = presses(cx);
-        let background = !prevented && !presses.claimed;
-        let paired = presses.previous == Some(row);
-        if background {
-            presses.current = Some(row);
-        }
-        let action = decide(
-            background,
-            event.click_count,
-            paired,
-            window.is_fullscreen(),
-        );
-        if action == PressAction::Drag {
-            presses.armed = Some((act.clone(), event.position));
-        } else {
-            act(action, window, cx);
-        }
-    })
+    element
+        .child(region(Some(act.clone()), px(0.)))
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            let prevented = window.default_prevented();
+            let presses = presses(cx);
+            let background = !prevented && !presses.claimed;
+            let paired = presses.previous == Some(row);
+            if background {
+                presses.current = Some(row);
+            }
+            let action = decide(
+                background,
+                event.click_count,
+                paired,
+                window.is_fullscreen(),
+            );
+            if action == PressAction::Drag {
+                presses.armed = Some((act.clone(), event.position));
+            } else {
+                act(action, window, cx);
+            }
+        })
 }
 
 /// A strip of the band with nothing in it, [`HEIGHT`] tall and as wide as its container: what stands in for the

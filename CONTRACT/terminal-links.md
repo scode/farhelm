@@ -54,8 +54,9 @@ remote-localhost tunnel hint and Cmd-click tunnels are the open-url-and-tunnels 
 
 - R-VSRPH: The **Terminal** settings choose whether PTY terminals' web links open in Farhelm without passing the click
   on (the default), open and pass it on, or only pass it on; the helm's choice applies live.
-- R-MMYJW: Terminal http(s) links open on click with no confirmation unless set to pass clicks on only (Mac loopback:
-  R-47Y29); a double- or triple-click opens the link once.
+- R-MMYJW: A Mac activation click neither opens a link nor reaches the terminal program. Otherwise terminal http(s)
+  links open on click without confirmation unless set to pass clicks on only (Mac loopback R-47Y29). A double- or
+  triple-click opens the link at most once.
 - R-8W33D: Beyond R-VSRPH, opening and passing the click on lets the program open the link again, and passing it on only
   opens nothing without mouse reporting.
 - R-TDWGH: By default a primary press on a web link Farhelm would open is withheld, with its release and drag, from a
@@ -283,6 +284,8 @@ test:crates/gui/farhelm-gui/src/settings/tests.rs::an_unset_or_unknown_link_choi
 
 ### R-MMYJW: Web links open on click
 
+The click that brings a Mac window forward goes to neither the browser nor the program (R-RXA7R).
+
 No confirmation or prompt. Only the first click of a double- or triple-click can open the link. The later ones open
 nothing and, as an exception to R-7RPY1 and R-47Y29 (R-SZ05K), get no explanation, except that a link still held back
 after a refusal is refused again.
@@ -393,6 +396,8 @@ Such a hover is one the window could only show over the link itself.
 enforced_by: review
 
 ### R-2VP7A: Printed URLs need no disclosure
+
+Even a fully visible printed address stays closed when the click brings a Mac window forward (R-RXA7R).
 
 In the Mac app, a printed loopback address in a remote session does get one, whether or not it can be tunneled: what is
 shown opens on this Mac, not on the host that printed it. That disclosure is in the open-url-and-tunnels part (R-47Y29,

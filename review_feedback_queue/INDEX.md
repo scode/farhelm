@@ -57,10 +57,6 @@ consequences.
   leaving full screen, narrowing the window or enlarging the text cuts off the right side of its last screen for good,
   though that screen is the only copy of its last words.
 
-- [`window-raising-click-presses-stop.md`](window-raising-click-presses-stop.md) — On a Mac, the click that brings
-  Farhelm to the front also acts on what is under the pointer: it can stop a working agent without a question, open a
-  web link, or replace the clipboard with the session's command.
-
 ## High priority: material UX degradation
 
 - [`cjk-punctuation-joins-printed-links.md`](cjk-punctuation-joins-printed-links.md) — `URLS` and `SENTENCE_END`
