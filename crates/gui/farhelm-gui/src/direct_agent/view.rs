@@ -420,7 +420,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use farhelm_helm_client::terminal::{
     Attachment, AttachmentLease, DirectAgentAttach, DirectAgentEvent, DirectAgentEvents,
-    DirectAgentHandle, StreamEvent, StreamState,
+    DirectAgentHandle, ReconnectStatus, StreamEvent, StreamState,
 };
 use farhelm_input_mapping::Platform;
 use farhelm_proto::approvals::PendingApproval;
@@ -2369,6 +2369,8 @@ pub struct DirectAgentView {
     inert: bool,
     /// The reconnect card's animation, held while the card is drawn in an active window.
     spinner: Option<Spinner>,
+    /// The one redraw that can change Reconnect now while the stream is quiet (R-CSP8M).
+    reconnect_busy: Option<ticker::Deadline>,
     /// The activity line's animation, held while its dots are drawn moving (see "Motion" in the module docs).
     dots: Option<ticker::Pulsing>,
     card_scroll: ScrollHandle,
@@ -2539,6 +2541,7 @@ impl DirectAgentView {
             activation: None,
             inert: false,
             spinner: None,
+            reconnect_busy: None,
             dots: None,
             card_scroll: ScrollHandle::new(),
             tunnels,
@@ -2635,6 +2638,7 @@ impl DirectAgentView {
         self.links.hidden(cx);
         self.clock = None;
         self.spinner = None;
+        self.reconnect_busy = None;
         self.dots = None;
     }
 
@@ -2826,7 +2830,8 @@ impl DirectAgentView {
         self.recovery.is_some() && self.fault.is_none() && !self.retired
     }
 
-    /// The user's Reconnect now: skip what is left of the wait, as `AttachedTerminal::reconnect_now` does.
+    /// Skip the wait on Reconnect now or when the host returns (R-58N4A). The button's busy
+    /// state must never suppress the automatic retry.
     pub fn reconnect_now(&mut self, cx: &mut Context<Self>) {
         if !self.reconnecting() {
             return;
@@ -3049,6 +3054,12 @@ impl DirectAgentView {
     #[cfg(test)]
     pub(crate) fn holds_spinner(&self) -> bool {
         self.spinner.is_some() || self.dots.is_some()
+    }
+
+    /// Tests distinguish a hidden card that cancelled its redraw from one still waking the view.
+    #[cfg(test)]
+    pub(super) fn holds_reconnect_deadline(&self) -> bool {
+        self.reconnect_busy.is_some()
     }
 
     /// Whether the slash-command menu is open, for tests.
@@ -3662,8 +3673,7 @@ impl DirectAgentView {
             StreamState::Reconnecting { status, reason } => {
                 let reattach_dropped =
                     self.recovery.is_some() && matches!(self.stream, StreamState::Attached(_));
-                let recovery = chrome::Recovery::reported(*status, reason.as_deref());
-                self.recovering(recovery, reattach_dropped, cx);
+                self.recovering(*status, reason.as_deref(), reattach_dropped, cx);
             }
             StreamState::Attached(_) => {
                 if let Some(recovery) = &mut self.recovery {
@@ -3682,16 +3692,27 @@ impl DirectAgentView {
         self.stream = state;
     }
 
-    /// The surface is coming back by itself, and `recovery` is where that stands (the terminal's `recovering`).
-    fn recovering(&mut self, recovery: chrome::Recovery, failed: bool, cx: &mut Context<Self>) {
+    /// The surface is coming back by itself, and `status` is where that stands (the terminal's `recovering`).
+    fn recovering(
+        &mut self,
+        status: ReconnectStatus,
+        reason: Option<&str>,
+        failed: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.recovery.is_none() {
             self.card_scroll = ScrollHandle::new();
             self.recovery_held = self.held(cx) == Hold::ReconnectCard;
         }
-        if recovery.status.attempt > 1 || failed {
+        if status.attempt > 1 || failed {
             self.recovery_held = false;
         }
-        self.recovery = Some(recovery);
+        self.recovery = Some(chrome::Recovery::reported(
+            status,
+            reason,
+            self.recovery.as_ref(),
+            cx.background_executor().now(),
+        ));
     }
 
     /// The catch-up broke its shape, or the helm client could not decode a message (`error` says which, in the app's
@@ -3718,7 +3739,7 @@ impl DirectAgentView {
         );
         match restart {
             Some(status) => {
-                self.recovering(status.into(), failed, cx);
+                self.recovering(status, None, failed, cx);
                 let view = cx.weak_entity();
                 let wait = status.next_attempt_in.unwrap_or_default();
                 self.restart = Some(ticker::after(wait, cx, move |cx| {
@@ -3738,7 +3759,7 @@ impl DirectAgentView {
     fn restart_stream(&mut self, cx: &mut Context<Self>) {
         self.restart = None;
         if let Some(recovery) = &mut self.recovery {
-            recovery.status.next_attempt_in = None;
+            recovery.start_attempt(cx.background_executor().now());
         }
         self.open(cx);
         cx.notify();
@@ -3771,6 +3792,7 @@ impl DirectAgentView {
         self.waiting_paste = None;
         self.clock = None;
         self.spinner = None;
+        self.reconnect_busy = None;
         self.dots = None;
         self.live = false;
         // The UI session ends its uploads on reset. A view can also outlive the UI session itself. In either
@@ -10095,12 +10117,14 @@ impl Render for DirectAgentView {
         if moves != self.dots.is_some() {
             self.dots = moves.then(|| ticker::pulse(window, cx));
         }
-        let card = self.recovery.clone().filter(|_| card).map(|recovery| {
+        let card = self.recovery.as_ref().filter(|_| card);
+        self.reconnect_busy = chrome::busy_deadline(card, cx);
+        let card = card.map(|recovery| {
             let step = self.spinner.as_ref().map_or(0, |spinner| spinner.step(cx));
             let view = cx.weak_entity();
             chrome::reconnect_card(
                 step,
-                &recovery,
+                recovery,
                 &self.card_scroll,
                 move |cx| {
                     let _ = view.update(cx, |view, cx| view.reconnect_now(cx));

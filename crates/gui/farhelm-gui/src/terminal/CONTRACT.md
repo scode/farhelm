@@ -28,12 +28,12 @@ reason = "renderer fixtures (grid recordings through the real encoder) used by s
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "the file status line precedence (R-GJ3JZ) needs a summary that names its shared line, what a refused click does and what a click on the line does to be followed alone; with the rule on attachment messages (R-QGTVP), the summary is past the 2.5 KB cap, at about 3.4 KB; left for summary maintenance"
+reason = "the file status line precedence (R-GJ3JZ) needs a summary that names its shared line, what a refused click does and what a click on the line does to be followed alone. Together with attachment messages (R-QGTVP) and the reconnect card's delay (R-CSP8M) the summary exceeds the 2.5 KB cap. Left for summary maintenance."
 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "the rule on attachment messages (R-QGTVP), whose detail says why no message is hidden and which input the strip takes, and what a click on the message line does (R-GJ3JZ) bring the file past 15.0 KB, to about 19.4 KB, and the accepted gap in when a protocol-fault count is forgotten (R-QN2WF), with its reason, adds to it; splitting the attachment rules out needs a submodule, left for spec maintenance"
+reason = "attachment messages (R-QGTVP), clicks on the message line (R-GJ3JZ), the accepted gap in when a protocol-fault count is forgotten (R-QN2WF) and the reconnect card's delay across tab switches (R-CSP8M) bring the file past 15.0 KB. Splitting the attachment rules out needs a submodule, left for spec maintenance."
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -68,6 +68,9 @@ hovers and clicks) is in `INTERNALS.md`.
   stream error" band with Reconnect instead of probing.
 - R-QN2WF: A protocol-fault restart that stays live for 15 s with no fault has its fault count forgotten; a connection
   drop in between does not stop that clock (detail).
+- R-CSP8M: A reconnect card, a terminal's or a direct agent's, shows `Reconnect now` unavailable once an attempt has
+  been under way for a brief delay. Count catch-up and attempts without an intervening wait as one. Hidden or retired
+  surfaces keep no timer. Count hidden time on return. Automatic retry on host return stays immediate (R-58N4A).
 
 **File copy and download**
 
@@ -161,6 +164,23 @@ again starts it anew. Accepted: each retry still waits its rung (R-MGAHC), and t
 Reconnect shows later, or not at all while such drops and faults keep alternating.
 
 enforced_by: test:attached/tests.rs::the_fault_count_starts_over_only_once_a_restart_has_held, review
+
+### R-CSP8M: When Reconnect now looks unavailable
+
+Catching up after the attach is part of the attempt. Back-to-back attempts with no wait count as one. Neither another
+report about the same attempt nor the start of the catch-up starts the delay again. A hidden or retired surface keeps no
+timer for it, and one shown again goes by the time since the attempt began. Only the button is held back. The automatic
+retry when a host returns is not (R-58N4A).
+
+enforced_by: test:attached/tests.rs::reconnect_now_tracks_attempts_and_waits,
+test:attached/tests.rs::reconnect_now_counts_hidden_time_and_catch_up,
+test:attached/tests.rs::reconnect_now_skips_a_restarts_wait,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::reconnect_now_tracks_attempts_and_waits,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::reconnect_now_counts_hidden_time_and_catch_up,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::reconnect_now_stays_scrollable_during_a_fault_restart,
+test:set/tests.rs::returning_to_a_parked_session_reconnects_it_at_once,
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_host_that_answers_again_reattaches_the_open_terminal_at_once,
+review
 
 ### R-FS5ZT: Copy-contents uses the download route's plain body
 

@@ -1654,10 +1654,8 @@ impl Harness<'_> {
     }
 }
 
-/// R-48MNQ: a dropped terminal stream "uses the same card with `Session unavailable — reconnecting` and
-/// a neutral `Reconnect now` button; recoverable drops show no red detach banner". A drop the stream recovers from by
-/// itself is nothing the user has to fix, and the red band reads as a failure waiting for them. The card must also leave
-/// the screen and focus alone: the user may be reading the screen, and their typing belongs in the terminal once it is
+/// A recoverable drop needs no user action (R-48MNQ), and the red band reads as a failure waiting for them.
+/// The card must leave the screen and focus alone. The user may be reading it, and typing belongs in the terminal once it is
 /// back. Specified: with a live, focused terminal showing "screen", a dropped link draws the card with the heading, the
 /// explanation and Reconnect now, whose hover help is the old tooltip; no red band is drawn and there is no status line;
 /// "screen" is still the shown screen, the terminal keeps focus, and a typed key is not sent. A screen reader can read
@@ -1774,17 +1772,14 @@ fn the_reconnect_card_gives_the_last_refusals_reason(cx: &mut TestAppContext) {
     assert_eq!(h.reason_line(), None, "this attempt was not refused");
 }
 
-/// Reconnect now exists so a user who knows their network is back need not sit out a backoff they can see on screen
-/// (old `terminal-reconnect.spec.ts`, "manual-reconnect-is-offered-during-the-first-rung"). It must ask the stream once
-/// per press: a second request would be harmless to the stream, but a button that sends more than it was pressed hides
-/// a bug in whatever drives it. Specified: with the link dropped, a click on Reconnect now sends exactly one
-/// ReconnectNow and nothing else; after the reconnect's socket opens and its replay arrives, the stream is no longer
-/// coming back from a drop once the replay completes, and the card is gone.
+/// Before the button dims, one click must send exactly one request even during an attempt.
+/// The stream ignores it then, which could mask a second dispatch. Completing the replay
+/// removes the card.
 #[gpui::test]
 fn reconnect_now_sends_one_request_per_press(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach_showing("screen");
-    h.fake().drop_link();
+    h.fake().drop_proven_link();
     settle(h.cx);
     assert_eq!(h.fake().received(), [], "the premise: nothing sent yet");
 
@@ -1794,6 +1789,64 @@ fn reconnect_now_sends_one_request_per_press(cx: &mut TestAppContext) {
     h.attach_showing("again");
     assert!(!h.card_drawn());
     assert!(!h.read(|owner, _| owner.reconnecting()));
+}
+
+/// A fast retry shouldn't flicker. A slow one must explain why pressing the button would do
+/// nothing, keep focus and take no presses until the stream reports its next wait.
+#[gpui::test]
+fn reconnect_now_tracks_attempts_and_waits(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_showing("screen");
+    chrome::tests::check_retries(h.cx, &mut h.opened.borrow_mut().as_mut().unwrap().0);
+
+    // A host returning uses this same entry point. Even with the button busy, the stream
+    // gets to decide whether it has a wait to skip.
+    h.owner.update(h.cx, AttachedTerminal::reconnect_now);
+    assert_eq!(h.reconnect_nows(), 1);
+}
+
+/// The old screen still takes no input during catch-up. An attachment mustn't buy the
+/// button another delay, even if a tab switch cancelled the original redraw.
+#[gpui::test]
+fn reconnect_now_counts_hidden_time_and_catch_up(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_showing("screen");
+    h.cx.update(|window, cx| {
+        window.set_driver_enabled(true);
+        ticker::set_reduced_motion(true, cx);
+    });
+    let show = |h: &mut Harness<'_>| {
+        let owner = h.owner.clone();
+        h.pane.update(h.cx, |pane, cx| {
+            pane.owner = Some(owner);
+            cx.notify();
+        });
+        settle(h.cx);
+    };
+    let delay = chrome::RECONNECT_BUSY_DELAY;
+    for hidden in [delay / 2, delay] {
+        h.fake().drop_link();
+        h.fake().end_wait();
+        settle(h.cx);
+        chrome::tests::check_button(h.cx, false);
+        assert!(h.read(|owner, _| owner.reconnect_busy.is_some()));
+        h.hide_terminal();
+        settle(h.cx);
+        assert!(h.read(|owner, _| owner.reconnect_busy.is_none()));
+        advance(h.cx, hidden);
+        h.fake().attach();
+        h.fake().announce();
+        settle(h.cx);
+        assert!(h.read(|owner, _| owner.reconnect_busy.is_none()));
+        show(&mut h);
+        chrome::tests::check_button(h.cx, hidden == delay);
+        if hidden < delay {
+            assert!(h.read(|owner, _| owner.reconnect_busy.is_some()));
+            advance(h.cx, delay - hidden);
+        }
+        chrome::tests::check_busy_help(h.cx);
+        assert!(h.read(|owner, _| owner.reconnect_busy.is_none()));
+    }
 }
 
 /// R-HHRNV, and the component rule that every control is reachable the way buttons
@@ -1832,7 +1885,7 @@ fn reconnect_now_is_reached_and_pressed_from_the_keyboard(cx: &mut TestAppContex
 /// 48-pixel viewport and asserted that Page Up scrolled the card up.
 ///
 /// Spec: R-W4PPP: every scrollable region can be scrolled with the keyboard alone.
-/// With a terminal holding history and its link dropped, in a pane short enough to cut the card, Reconnect now focused
+/// With a terminal holding history and its link dropped, in a pane short enough to cut the card, busy Reconnect now focused
 /// from the keyboard shows whole while the explanation does not; Page Up shows the explanation whole; Page Down shows
 /// the button whole again; Home and End do the same. None of those keys reaches the program, and the terminal's own
 /// view stays at the bottom of its history (guarded by the layout, not by the wrap: the card is drawn beside the
@@ -1841,7 +1894,7 @@ fn reconnect_now_is_reached_and_pressed_from_the_keyboard(cx: &mut TestAppContex
 fn the_page_keys_scroll_a_cut_card_from_reconnect_now(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach_with_history(60);
-    h.fake().drop_link();
+    h.fake().drop_proven_link();
     settle(h.cx);
     // 110 pixels less the scrim's 20 a side leave the card 70, too few for its heading, explanation, phase line and
     // button together; the premise after the Tab checks that the card is cut.
@@ -1850,6 +1903,9 @@ fn the_page_keys_scroll_a_cut_card_from_reconnect_now(cx: &mut TestAppContext) {
     assert!(h.card_drawn(), "the premise: the card shows");
     assert!(h.following(), "the premise: the terminal shows the bottom");
     h.sent();
+    test_support::frame(h.cx);
+    advance(h.cx, chrome::RECONNECT_BUSY_DELAY);
+    chrome::tests::check_button(h.cx, true);
     keys(h.cx, "shift-tab");
     assert_eq!(
         test_support::focused_id(h.cx).as_deref(),
@@ -1980,8 +2036,8 @@ fn the_card_stays_through_the_reconnects_catch_up_and_goes_when_it_is_live(
 }
 
 /// The card is for drops the stream recovers from by itself. A stall, a refusal and a close stop the stream until the
-/// user acts (or for good), and R-48MNQ keeps "explicit banners" for such decisions, so each must still show the red
-/// band and never the calm card, even when it ends an outage. Specified: a detach as stalled during an outage shows
+/// user acts (or for good). Each must still show the red band and never the calm card (R-48MNQ), even when it ends
+/// an outage. A detach as stalled during an outage shows
 /// the band with Reconnect and no card; Reconnect, then a refusal, shows the band ("Connection error") and no card;
 /// closing the stream then shows "Connection closed" in the band and no card.
 #[gpui::test]
@@ -2399,8 +2455,8 @@ fn reconnect_after_the_stream_error_attaches_a_fresh_stream(cx: &mut TestAppCont
 /// Reconnect now promises to skip the wait the card shows, whatever made it. A restart after a fault waits on the
 /// owner's clock rather than the stream's, so the button must reach that wait too, and only once: the skipped wait
 /// must not open a second stream when it would have run out. Specified: after a fault, a click on Reconnect now
-/// opens the restart's stream with no time passing, the card then showing the attempt under way; once that stream's
-/// socket is open, the first rung's time passing opens no other stream.
+/// opens the restart's stream with no time passing. Reconnect now goes busy after the ordinary delay even though
+/// the old stream is gone. The first rung's time passing opens no other stream.
 #[gpui::test]
 fn reconnect_now_skips_a_restarts_wait(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -2418,6 +2474,10 @@ fn reconnect_now_skips_a_restarts_wait(cx: &mut TestAppContext) {
         h.phase_line().as_deref(),
         Some("Reconnecting (attempt 1 of 6)…")
     );
+    test_support::frame(h.cx);
+    chrome::tests::check_button(h.cx, false);
+    advance(h.cx, chrome::RECONNECT_BUSY_DELAY);
+    chrome::tests::check_busy_help(h.cx);
     h.fake().attach();
     advance(h.cx, Duration::from_secs(1));
     assert_eq!(
@@ -2712,8 +2772,7 @@ fn the_phase_line_says_the_old_cards_words() {
     }
 }
 
-/// R-X2Z4P: "The recovery phase shows in the terminal with a way to retry at once", and the
-/// old card showed it as it climbed its ladder (old `terminal-reconnect.spec.ts`, "retry-exhaustion-shows-reprobe-phase":
+/// The recovery phase (R-X2Z4P) follows the ladder (old `terminal-reconnect.spec.ts`, "retry-exhaustion-shows-reprobe-phase":
 /// the probing phase's "Retrying every" once the six retries are spent, an attempt number past six there, and
 /// Reconnect now still on screen). The line must follow every report the stream makes, not just the outage's first,
 /// and must not start over or stop counting where the phase changes. Specified, on the default ladder: a proven link's
