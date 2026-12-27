@@ -13808,6 +13808,72 @@ fn a_hovered_path_shows_the_file_display_once_the_host_vouches_for_it(cx: &mut T
     assert!(h.points_at(0));
 }
 
+/// Hide the chat in the same update as the tab switch. A final chat frame would let an ordinary
+/// repaint withdraw the hover and hide a missing cancellation in the switch itself.
+fn hide_chat_over_file(h: &mut Harness<'_>, queued: Option<gpui::Point<gpui::Pixels>>) {
+    let (view, pane) = (h.view.clone(), h.pane.clone());
+    h.cx.update(|_, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.shown = false;
+            cx.notify();
+        });
+        view.update(cx, |view, cx| {
+            if let Some(on) = queued {
+                view.links.moved_over_row(0, on, cx);
+                assert_eq!(
+                    view.links
+                        .hovered_file()
+                        .and_then(|link| link.file_path())
+                        .as_deref(),
+                    Some("notes/plan.md"),
+                    "the last frame has a file to check"
+                );
+                view.links.follow_hover(cx);
+            }
+            view.tab_hidden(cx);
+        });
+    });
+    settle(h.cx);
+}
+
+/// The old host reply must not authorize the same path after a visit to a shell tab. The new
+/// hover waits for its own answer even if the old check finishes first.
+#[gpui::test]
+fn hiding_chat_cancels_the_file_hover_without_another_chat_frame(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![reply_with_links()], None, Vec::new()));
+    let on = h.link_point(0, 1);
+    h.rest_on(on);
+    let (path, old) = h.file_check();
+    assert!(!old.abandoned());
+    hide_chat_over_file(&mut h, None);
+    assert!(old.abandoned());
+    h.show(true);
+    h.rest_on(on);
+    let (again, current) = h.file_check();
+    assert_eq!(again, path);
+    old.answer(Ok(ready_file("/old/plan.md")));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert!(!h.points_at(0));
+    assert!(!test_support::drawn(h.cx, FILE_DISCLOSURE));
+    current.answer(Ok(ready_file("/work/notes/plan.md")));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert!(h.points_at(0));
+}
+
+/// A check queued by the last visible frame has no task to cancel yet. It must never reach
+/// the host if the user leaves before the deferred start.
+#[gpui::test]
+fn hiding_chat_prevents_a_deferred_file_hover_check(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![reply_with_links()], None, Vec::new()));
+    let on = h.link_point(0, 1);
+    hide_chat_over_file(&mut h, Some(on));
+    assert!(h.transfers.take().is_empty());
+}
+
 /// Why: the click is where a file leaves the host, so it must go through the terminal's file links, whose judgement of
 /// the painted display and whose save path are the ones `CONTRACT/file-links.md` specifies; a second engine here would
 /// be a second set of rules to keep in step.
