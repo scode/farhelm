@@ -77,9 +77,10 @@ report goes through in the `INTERNALS.md` of `crates/farhelm-supervisor/src/serv
   Codex (Farhelm) root means `not_captured` (R-W5NN8), with no fallback to a previous ID. Other refusals are
   `not_captured`, `no_conversation_reporting`, or `no_resume_command` (detail).
 - R-28TJF: The `resume` offer keeps its spelling, because agents in running sessions read it.
-- R-8J5JV: A restart whose current offer is not `resume` is refused with a `Conflict` naming the reason, before anything
-  is stopped (named Restart with bypasses the captured-target offer: R-RG0ME; a directly integrated agent's offer
-  withdrawn for its current run binds only Restarts of that launch, named or not: R-A6JEC).
+- R-8J5JV: Restart refuses with a `Conflict` naming the reason before anything is stopped if the offer is not `resume`
+  or a failed conversation report read is still being retried within R-ARERC's bounded window. Naming a conversation in
+  Restart with bypasses both checks (R-RG0ME). A directly integrated agent's offer withdrawn for its current run binds
+  only Restarts of that launch, named or not (R-A6JEC).
 - R-AB6EZ: A resume command must contain `{conversation}`; a legacy session that stored one without it keeps it, but it
   is never run.
 - R-CMP9H: Ordinary restarts that resume keep the captured identity, its source, its ownership version and any persisted
@@ -121,8 +122,8 @@ report goes through in the `INTERNALS.md` of `crates/farhelm-supervisor/src/serv
   validated, with no unfilled conversation slot and no placeholder program. A terminal agent requires one whole Farhelm
   argument slot. A directly integrated agent requires its unchanged start command with no such slot.
 - R-RG0ME: Named Restart with requires a stored resume command (a directly integrated agent's protocol stands in for
-  one) and bypasses only the captured-target offer, the legacy Codex refusal, locator filling and report-only target
-  verification.
+  one) and bypasses only the captured-target offer, the active failed-read report retry refusal (R-8J5JV), the legacy
+  Codex refusal, locator filling and report-only target verification.
 - R-K2W85: A named create uses the Resume hook phase and runs the transient argv while saving the ordinary launch.
 - R-QK7WW: A new managed checkout refuses a named start before its recovery encodings are involved.
 - R-TM4A8: Both the launch and the transient serialized inputs count toward the existing request bounds.
@@ -301,7 +302,22 @@ A directly integrated agent's `not_captured` for a current run that can continue
 its capture's: it refuses a plain Restart and a Restart with the same launch, named or not, and a Restart with another
 launch is judged by the stored capture's offer instead (`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC).
 
-enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::only_a_resume_offer_relaunches,
+An unnamed Restart checks for an active failed-read retry after the decision-time report drain and after the refusals
+that the stored launch, the replacement launch (R-VE4WN) and the offer already settle and that waiting cannot cure
+(among them a launch Farhelm no longer restarts, `no_resume_command` and `no_conversation_reporting`). It comes before
+`not_captured` and the refusal of an unverified resume target, and before the checks of the program, the working
+directory (R-2S528), stop consent, Grok's version (R-XQKAZ) and the user manager (R-CEY1Z), which also run before
+anything stops. So a session whose unread Grok replacement withdrew its offer (R-WAVPT) is told that the read is still
+being retried. A report put back because the store or terminal host could not be read has no such window and does not
+refuse Restart.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::an_unnamed_restart_waits_for_a_failed_report_read,
+test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::a_read_retry_does_not_hide_a_permanent_restart_refusal,
+test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::a_named_restart_bypasses_a_failed_report_read,
+test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::restart_resumes_once_the_read_retry_ends,
+test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::an_untimed_report_wait_does_not_refuse_restart,
+test:crates/farhelm-supervisor/src/service/core.rs::only_a_resume_offer_relaunches,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::restart_with_refuses_a_non_resume_offer_without_changing_settings,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_restart_whose_agent_cannot_continue_fails_and_withdraws_restart
 
@@ -477,16 +493,18 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_restart_with_refuses
 
 ### R-RG0ME: What a named Restart with bypasses
 
-Launch kind and harness, directory identity, stop consent and lifecycle claims still apply. A directly integrated
-agent's launch has no resume command (R-CWSC0). Its named Restart with needs none. ACP needs no capture. Codex (Farhelm)
-requires a current capture of the named target and a matching goal decision (R-KA324). Both take the same fresh-host
-path as a plain Restart, carried transcript included, with the named conversation in place of the captured one for the
-new run's protocol to resume or load (`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC). Its named start is the
-launch's own start command (R-FKKYZ), as for a named create (R-K2W85). While its current run is known to continue no
-conversation, a named Restart with the same launch is refused as a plain Restart is, since it too runs as a Restart that
-would fail (R-8J5JV).
+The conversation is named, so a newer report still being read cannot change which one is resumed. Launch kind and
+harness, directory identity, stop consent and lifecycle claims still apply. A directly integrated agent's launch has no
+resume command (R-CWSC0). Its named Restart with needs none. ACP needs no capture. Codex (Farhelm) requires a current
+capture of the named target and a matching goal decision (R-KA324). Both take the same fresh-host path as a plain
+Restart, carried transcript included, with the named conversation in place of the captured one for the new run's
+protocol to resume or load (`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC). Its named start is the launch's own
+start command (R-FKKYZ), as for a named create (R-K2W85). While its current run is known to continue no conversation, a
+named Restart with the same launch is refused as a plain Restart is, since it too runs as a Restart that would fail
+(R-8J5JV).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::a_named_restart_bypasses_a_failed_report_read,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_restart_with_uses_the_requested_target_and_only_reports_capture_it,
 test:crates/farhelm-supervisor/src/service/core.rs::a_named_restart_needs_a_resume_command_or_a_protocol_that_resumes,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_named_restart_with_resumes_the_named_conversation,

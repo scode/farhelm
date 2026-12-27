@@ -1,6 +1,7 @@
 //! Conversation reports whose evidence cannot be read for a moment, followed
 //! through the real pickup: the drop file, admission, and the file put back or
-//! removed.
+//! removed. Restart tests also check the original process on refusal and
+//! the next launch's actual resume arguments on success.
 //!
 //! Admission's own verdicts are tested per vendor (`claude_pin`, and the Codex
 //! and Grok tests in `service::core`). What only a pickup can show is that the
@@ -77,11 +78,19 @@ struct Waiting {
     unreadable: Arc<AtomicBool>,
     /// The conversation file the report names, for a vendor that has one.
     record: std::path::PathBuf,
-    _host: TestHost,
+    /// A stand-in for pickup tests. Successful Restarts need real terminal
+    /// hosts, whose lifetime the state directory owns instead.
+    _host: Option<TestHost>,
     state: StateDir,
 }
 
 impl Waiting {
+    /// The directory can disappear independently of a pickup, leaving no
+    /// report through which the supervisor could retire a previous retry.
+    fn directory(&self) -> std::path::PathBuf {
+        hook_report::session_dir(self.state.path(), &self.entry.info.id).expect("valid id")
+    }
+
     /// Run one pickup pass, as a file event or the ticker does.
     async fn pick_up(&self) {
         self.sup
@@ -91,7 +100,7 @@ impl Waiting {
 
     /// Whether the report is still in its slot for a later pass.
     fn report_waits(&self) -> bool {
-        let dir = hook_report::session_dir(self.state.path(), "s1").expect("valid id");
+        let dir = self.directory();
         std::fs::read_dir(dir)
             .expect("the session's drop directory")
             .map(|entry| entry.expect("entry").file_name().into_string().unwrap())
@@ -125,7 +134,8 @@ impl Waiting {
             ),
             ancestry_ended: None,
         };
-        hook_report::write_report(self.state.path(), "s1", &report).expect("drop the report");
+        hook_report::write_report(self.state.path(), &self.entry.info.id, &report)
+            .expect("drop the report");
         assert!(self.report_waits(), "the premise: one report is waiting");
     }
 
@@ -133,7 +143,7 @@ impl Waiting {
     async fn row(&self) -> crate::store::StoredSession {
         self.sup
             .store
-            .session("s1")
+            .session(&self.entry.info.id)
             .await
             .expect("read the row")
             .expect("the session exists")
@@ -146,8 +156,11 @@ impl Waiting {
 
     /// The verdict lines the supervisor left in the session's hook log.
     fn verdicts(&self) -> String {
-        std::fs::read_to_string(super::super::hook_log_path(self.state.path(), "s1"))
-            .unwrap_or_default()
+        std::fs::read_to_string(super::super::hook_log_path(
+            self.state.path(),
+            &self.entry.info.id,
+        ))
+        .unwrap_or_default()
     }
 }
 
@@ -201,9 +214,13 @@ fn chain(vendor: ReportVendor, root: ProcessIdentity) -> Vec<ChainLink> {
 /// Start a session of `case`'s agent that holds [`PREVIOUS`] under a pin
 /// naming [`GONE`], and drop a report of [`REPORTED`] from its agent.
 async fn waiting_report(case: Case) -> Waiting {
-    let state = StateDir::new();
+    waiting_command(case, Some(case.resume)).await
+}
+
+/// Fail the read of the stored pin independently of the real terminal
+/// child, so the test can still check that Restart left the child alive.
+fn pin_fault(seams: &mut SupervisorSeams) -> Arc<AtomicBool> {
     let unreadable = Arc::new(AtomicBool::new(false));
-    let mut seams = SupervisorSeams::default();
     seams.faults.pin_process_fault = Some(Arc::new({
         let unreadable = Arc::clone(&unreadable);
         move |_| {
@@ -212,6 +229,14 @@ async fn waiting_report(case: Case) -> Waiting {
                 .then(|| "the process table could not be read".to_string())
         }
     }));
+    unreadable
+}
+
+/// A declared command can report even when it didn't opt in to Resume.
+async fn waiting_command(case: Case, resume: Option<&str>) -> Waiting {
+    let state = StateDir::new();
+    let mut seams = SupervisorSeams::default();
+    let unreadable = pin_fault(&mut seams);
     let sup = Supervisor::new_with_seams(
         state.path(),
         dummy_exe(),
@@ -223,7 +248,7 @@ async fn waiting_report(case: Case) -> Waiting {
 
     let (host, test_host): (HostTerminal, TestHost) = adopt_test_host(None).await;
     let mut row = host_row("s1", test_host.socket());
-    row.launch = declared_command(case.start, case.harness, Some(case.resume));
+    row.launch = declared_command(case.start, case.harness, resume);
     row.launch.validate_new().expect("a launch Farhelm accepts");
     let mut entry = entry_with(Some(host), LastOutcome::Running);
     entry.snapshot = IntegrationSnapshot::of(&row.launch);
@@ -236,6 +261,69 @@ async fn waiting_report(case: Case) -> Waiting {
         .await
         .insert("s1".into(), Arc::clone(&entry));
 
+    let root = ProcessIdentity::read(test_host.child_pid()).expect("the running agent");
+    seed_report(case, state, sup, entry, root, unreadable, Some(test_host)).await
+}
+
+/// A real host for tests that go all the way through stopping the old agent
+/// and starting a new one. Like the other tests using `scopeless_seams`,
+/// these need the glibc Linux test host. The shim leaves the launch spec for
+/// inspection.
+async fn waiting_agent() -> Waiting {
+    let state = StateDir::new();
+    let mut seams = scopeless_seams();
+    let unreadable = pin_fault(&mut seams);
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        long_lived_launcher(&state),
+        SupervisorTimeouts::default(),
+        seams,
+    )
+    .await
+    .expect("supervisor");
+    let created = sup
+        .create_session(
+            CreateInputs {
+                cwd: state.path().to_str().unwrap(),
+                launch: named_test_launch(),
+                title: None,
+                cols: 80,
+                rows: 24,
+                setup_persistent_hooks: false,
+                prompt: None,
+                named_start: None,
+                github_checkout: None,
+                extra_instructions: None,
+            },
+            None,
+        )
+        .await
+        .expect("create a live agent");
+    let entry = sup.sessions.lock().await[&created.id].clone();
+    let pid = entry
+        .terminal
+        .as_ref()
+        .unwrap()
+        .probe()
+        .unwrap()
+        .live_pid()
+        .expect("live terminal");
+    let root = ProcessIdentity::read(pid).expect("the running agent");
+    seed_report(CLAUDE, state, sup, entry, root, unreadable, None).await
+}
+
+/// Give a running session a previous conversation and put its replacement
+/// in the hook's slot. Both kinds of terminal use the same admission path.
+async fn seed_report(
+    case: Case,
+    state: StateDir,
+    sup: Arc<Supervisor>,
+    entry: Arc<SessionEntry>,
+    root: ProcessIdentity,
+    unreadable: Arc<AtomicBool>,
+    host: Option<TestHost>,
+) -> Waiting {
+    let row = sup.store.session(&entry.info.id).await.unwrap().unwrap();
     // Each vendor's own spelling of the two conversations.
     let mut transcript_path = None;
     let (previous, conversation, record, version) = match case.vendor {
@@ -282,18 +370,245 @@ async fn waiting_report(case: Case) -> Waiting {
         "the premise: the session holds the previous conversation under the pin"
     );
 
-    let root = ProcessIdentity::read(test_host.child_pid()).expect("the running agent");
     let waiting = Waiting {
         sup,
         entry,
         root,
         unreadable,
         record,
-        _host: test_host,
+        _host: host,
         state,
     };
     waiting.drop_report(case, conversation, transcript_path);
     waiting
+}
+
+// Restart's decision after the drain (R-BPTZ2).
+
+impl Waiting {
+    /// Refusing after the stop would be too late. Check the original process
+    /// on both sides of the request, with consent so it can't explain the refusal.
+    async fn refusal(&self, replacement: Option<SessionLaunch>) -> String {
+        let id = &self.entry.info.id;
+        assert_eq!(ProcessIdentity::read(self.root.pid), Some(self.root));
+        let failure = self
+            .sup
+            .restart_session(id, true, replacement, None)
+            .await
+            .expect_err("Restart must refuse");
+        let error = failure
+            .downcast_ref::<RequestError>()
+            .expect("a request refusal");
+        assert_eq!(error.kind, ErrorKind::Conflict, "{failure:#}");
+        assert_eq!(ProcessIdentity::read(self.root.pid), Some(self.root));
+        assert_eq!(self.row().await.generation, 0);
+        assert!(self.report_waits());
+        assert!(self.sup.has_active_failed_read_retry(id));
+        error.message.clone()
+    }
+
+    /// The durable offer determines which refusal competes with the retry.
+    async fn offer(&self) -> farhelm_proto::RestartOffer {
+        self.sup
+            .session_snapshot(&self.entry.info.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .restart_offer
+    }
+
+    /// Plain Restart and an edit without a named conversation both depend
+    /// on the waiting report. Only the Agent tab offers an explicit target.
+    async fn assert_waits(&self, offers_named: bool) {
+        for replacement in [None, Some(self.entry.info.launch.clone())] {
+            let message = self.refusal(replacement).await;
+            assert!(
+                message.contains("still trying")
+                    && message.contains("nothing was stopped")
+                    && message.contains("in a minute"),
+                "{message}"
+            );
+            assert_eq!(message.contains("Restart with"), offers_named, "{message}");
+        }
+    }
+
+    /// A successful restart must also run the right conversation. The
+    /// durable capture can't tell us that for a named start (R-RG0ME).
+    async fn assert_resumed(&self, target: &str) {
+        let row = self.row().await;
+        assert_eq!(row.generation, 1);
+        let path = crate::launch::spec_path_for_launch(self.state.path(), &row.id, row.generation);
+        let spec: crate::launch::LaunchSpec =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert!(
+            spec.argv
+                .windows(2)
+                .any(|pair| pair == ["--resume", target]),
+            "{:?}",
+            spec.argv
+        );
+    }
+}
+
+/// Restart's own pickup can be the first to fail a read. It must protect
+/// the live process whether the old capture is ready (Claude), unverified
+/// (Codex) or superseded by a new, unverified one (Grok). A command can't
+/// name a conversation. Check the offers to pin refusal precedence.
+#[farhelm_testtrace::test]
+async fn an_unnamed_restart_waits_for_a_failed_report_read() {
+    let codex = waiting_report(CODEX).await;
+    block(&codex.record);
+    codex.assert_waits(false).await;
+    assert_eq!(
+        codex.offer().await,
+        farhelm_proto::RestartOffer::NotCaptured
+    );
+    assert!(codex.captured().await.unwrap().contains(PREVIOUS));
+
+    let pinned = waiting_report(CLAUDE).await;
+    pinned.unreadable.store(true, Ordering::SeqCst);
+    pinned.assert_waits(false).await;
+    assert_eq!(pinned.offer().await, farhelm_proto::RestartOffer::Resume);
+    assert_eq!(pinned.captured().await.as_deref(), Some(PREVIOUS));
+
+    let waiting = ready_grok().await;
+    let next = crate::agent_kind::grok::test_helper(waiting.state.path(), NEXT);
+    block(&next);
+    waiting.drop_report(
+        GROK,
+        grok(NEXT, Some(&next), Some("2026-12-01T12:00:00Z")),
+        None,
+    );
+    waiting.assert_waits(false).await;
+    assert_eq!(
+        waiting.offer().await,
+        farhelm_proto::RestartOffer::NotCaptured
+    );
+    assert_eq!(grok_selection(&waiting).await, (NEXT.into(), false));
+}
+
+/// Waiting can't supply a command or make a different launch kind fit.
+/// Name the actual obstacle even though a read is being retried.
+#[farhelm_testtrace::test]
+async fn a_read_retry_does_not_hide_a_permanent_restart_refusal() {
+    let waiting = waiting_command(CLAUDE, None).await;
+    waiting.unreadable.store(true, Ordering::SeqCst);
+    let message = waiting.refusal(None).await;
+    assert!(message.contains("did not opt into Resume"), "{message}");
+
+    let waiting = waiting_report(GROK).await;
+    block(&waiting.record);
+    let message = waiting.refusal(Some(named_test_launch())).await;
+    assert!(message.contains("keeps the launch kind"), "{message}");
+}
+
+/// Naming a target removes the ambiguity. The app can offer this way
+/// through a failed read even while the report still waits on disk.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_named_restart_bypasses_a_failed_report_read() {
+    let waiting = waiting_agent().await;
+    waiting.unreadable.store(true, Ordering::SeqCst);
+    waiting.assert_waits(true).await;
+    let named = farhelm_proto::NamedConversationStart {
+        conversation: NEXT.into(),
+        argv: waiting
+            .entry
+            .snapshot
+            .filled_named_resume_argv(NEXT)
+            .unwrap(),
+    };
+    waiting
+        .sup
+        .restart_session_named(
+            None,
+            &waiting.entry.info.id,
+            false,
+            true,
+            Some(waiting.entry.info.launch.clone()),
+            None,
+            Some(named),
+            Default::default(),
+            None,
+        )
+        .await
+        .expect("resume the requested conversation");
+    waiting.assert_resumed(NEXT).await;
+}
+
+/// The retry must not disable Restart indefinitely. The decision-time drain
+/// resumes the newly verified target on recovery, and the stored one after
+/// expiry or disappearance of the waiting report.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn restart_resumes_once_the_read_retry_ends() {
+    #[derive(Debug, Clone, Copy)]
+    enum End {
+        Readable,
+        Expired,
+        Empty,
+        Deleted,
+        RootGone,
+    }
+    for end in [
+        End::Readable,
+        End::Expired,
+        End::Empty,
+        End::Deleted,
+        End::RootGone,
+    ] {
+        let waiting = waiting_agent().await;
+        let id = &waiting.entry.info.id;
+        waiting.unreadable.store(true, Ordering::SeqCst);
+        waiting.pick_up().await;
+        assert!(waiting.report_waits() && waiting.sup.has_active_failed_read_retry(id));
+        let dir = waiting.directory();
+        match end {
+            End::Readable => waiting.unreadable.store(false, Ordering::SeqCst),
+            End::Expired => {
+                waiting.sup.expire_report_read_retries(id);
+                assert!(!waiting.sup.has_active_failed_read_retry(id));
+            }
+            End::Empty => {
+                std::fs::remove_file(dir.join(hook_report::Slot::Latest.file_name())).unwrap()
+            }
+            End::Deleted => std::fs::remove_dir_all(dir).unwrap(),
+            End::RootGone => std::fs::remove_dir_all(dir.parent().unwrap()).unwrap(),
+        }
+        waiting
+            .sup
+            .restart_session(id, true, None, None)
+            .await
+            .unwrap_or_else(|error| panic!("{end:?}: {error:#}"));
+        assert!(!waiting.sup.report_retries.lock().unwrap().contains_key(id));
+        waiting
+            .assert_resumed(if matches!(end, End::Readable) {
+                REPORTED
+            } else {
+                PREVIOUS
+            })
+            .await;
+    }
+}
+
+/// The report file itself being unreadable is an untimed wait. Only the
+/// bounded retries for evidence the report names may hold up Restart.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn an_untimed_report_wait_does_not_refuse_restart() {
+    let waiting = waiting_agent().await;
+    let id = &waiting.entry.info.id;
+    block(
+        &waiting
+            .directory()
+            .join(hook_report::Slot::Latest.file_name()),
+    );
+    waiting.pick_up().await;
+    assert!(waiting.report_waits() && waiting.sup.report_retries.lock().unwrap().contains_key(id));
+    assert!(!waiting.sup.has_active_failed_read_retry(id));
+    waiting
+        .sup
+        .restart_session(id, true, None, None)
+        .await
+        .expect("resume without waiting");
+    waiting.assert_resumed(PREVIOUS).await;
 }
 
 /// A Grok Build report's conversation: a selection when it has a time, a turn
@@ -485,7 +800,8 @@ async fn ready_grok() -> Waiting {
     waiting
 }
 
-/// Make a Grok conversation file unreadable, for real.
+/// Make a report or conversation file unreadable, checking that the
+/// test's user actually loses access before relying on the failure.
 fn block(record: &Path) {
     set_mode(record, 0o000);
     assert!(

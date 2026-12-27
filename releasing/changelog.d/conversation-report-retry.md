@@ -2,9 +2,9 @@
 kind: fixed
 ---
 
-Restart no longer goes back to an earlier Claude, Codex, Grok, Muse, Antigravity or custom agent conversation, or
-becomes unavailable, because Farhelm failed to read a process or a Codex conversation file at the moment the agent
-switched conversations. Farhelm now tries again for up to a minute. Codex conversations that start with a very large
+Restart no longer takes you back to an older conversation while Farhelm retries a failed read of the latest report from
+Claude, Codex, Grok, Muse, Antigravity or a custom agent. For up to a minute, Restart leaves the agent alone and asks
+you to try again unless you use Restart with… to name a conversation. Codex conversations that start with a very large
 header (over 64 KB, up to 1 MB) can be restarted too.
 
 What failed before was a passing shortage on the host, such as of file handles. The large Codex header is a limit found
