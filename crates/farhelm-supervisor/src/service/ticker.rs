@@ -2705,6 +2705,8 @@ mod tests {
                 yolo_latched: false,
                 ended_before_opening: false,
                 restart_settling: false,
+                has_background_work: false,
+                background_work_unknown: false,
             }),
             refused_before: false,
         }

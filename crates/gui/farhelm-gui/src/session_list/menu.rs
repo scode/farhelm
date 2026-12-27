@@ -830,6 +830,10 @@ impl Actionable {
             tabs,
             // It only silences the restart's turn-finished sound (R-5SAXR).
             restart_settling: _,
+            has_background_work,
+            // A gap alone cannot change Restart consent. Suspend always
+            // checks a fresh host listing before it asks.
+            background_work_unknown: _,
             // Ages, ordering, notices and sampled screen hints supply no consent. In particular,
             // launch permissions come from the stored launch even if the screen says otherwise.
             created_at: _,
@@ -865,6 +869,8 @@ impl Actionable {
             && github_repo == &new.github_repo
             // Even identical Error text can name a different failed run (R-5939G).
             && status == &new.status
+            // Restart can acquire a question while the status stays Waiting.
+            && has_background_work == &new.has_background_work
             && unknown_authoritative == &new.unknown_authoritative
             && terminal_missing == &new.terminal_missing
             && restart_offer == &new.restart_offer

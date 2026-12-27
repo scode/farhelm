@@ -1,4 +1,4 @@
-//! Structured questions: a form the agent asks the user to fill in before it goes on, and what became of it.
+//! Structured questions: a form the agent asks the user to fill in and what became of it.
 //!
 //! The types are as protocol-neutral as the rest of the stream. A form is a message and an ordered list of fields, each
 //! with a title, a kind and its constraints. The names and values of the agent's own protocol never identify anything
@@ -60,7 +60,7 @@ macro_rules! bound {
 
 // ---- The form ------------------------------------------------------------------------------------------------------
 
-/// A form the agent asks the user to fill in before it goes on.
+/// A pending form carries its own rules for taking input and submitting an answer.
 ///
 /// Every text in it is the agent's, whole and as written; a viewer draws it escaped, apart from Farhelm's own controls
 /// (R-TVR0D). Nothing in the form says how two fields relate, and a viewer must not guess: a field titled "Other" is a
@@ -71,6 +71,15 @@ pub struct QuestionRequest {
     /// late meets the form it was written for or none. The one exception is the lost-output case R-5B6V2 accepts for a
     /// tool call: a viewer that keeps edits across a reconnect compares the form too before it restores them.
     pub request_id: String,
+    /// Only a blocking form puts the session in Waiting and holds up prompts.
+    #[serde(default = "blocking_by_default", skip_serializing_if = "is_true")]
+    pub blocking: bool,
+    /// The protocol has no Decline or Cancel action for this form. Minimizing it sends nothing.
+    #[serde(default, skip_serializing_if = "super::is_false")]
+    pub submit_only: bool,
+    /// An answer may grant consent. The viewer uses this bit to apply R-YC4WY.
+    #[serde(default, skip_serializing_if = "super::is_false")]
+    pub consequential: bool,
     /// What the agent asks, in its own words.
     pub message: String,
     /// A heading for the form as a whole, when the agent gave one beside its message.
@@ -88,6 +97,16 @@ pub struct QuestionRequest {
     /// Unix milliseconds when the supervisor saw the form arrive live. It never identifies the form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested_at_ms: Option<u64>,
+}
+
+/// A form without an explicit blocking policy has the original semantics of an ACP form.
+fn blocking_by_default() -> bool {
+    true
+}
+
+/// Omit the default so an existing form at the byte limit still fits on reattachment.
+fn is_true(value: &bool) -> bool {
+    *value
 }
 
 /// One thing a form asks for.
@@ -146,9 +165,13 @@ pub enum QuestionFieldKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         default: Option<Number>,
     },
-    /// Exactly one of the options.
+    /// Exactly one answer, either a listed option or, where offered, the user's own text.
     Choice {
         options: Vec<QuestionOption>,
+        /// Accept a nonblank `QuestionValue::Text` in place of a listed option. A separate text field stays
+        /// independent even when the agent calls it "Other".
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        other: bool,
         /// The default option's handle.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         default: Option<String>,
@@ -198,8 +221,8 @@ pub enum QuestionTextFormat {
 
 /// What the user did with a form.
 ///
-/// Declining and cancelling both leave the form without an answer; they are kept apart because the agent hears which
-/// one it was. Neither stops the turn.
+/// Where offered, declining and cancelling both leave the form without an answer. The agent hears which one it was.
+/// Neither stops the turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QuestionAction {
@@ -319,6 +342,19 @@ impl QuestionRequest {
             return Err(bound!("a question asks for nothing"));
         }
         validate_fields(self.fields.iter())?;
+        // A suggestion filled in by the viewer could grant consent without a choice by the user.
+        if self.consequential
+            && self.fields.iter().any(|field| {
+                !field.required
+                    || !matches!(
+                        field.kind,
+                        QuestionFieldKind::Text { default: None, .. }
+                            | QuestionFieldKind::Choice { default: None, .. }
+                    )
+            })
+        {
+            return Err(bound!("a consequential question requires explicit answers"));
+        }
         let bytes = question_bytes(self);
         if bytes > DIRECT_AGENT_MAX_PENDING_QUESTION_BYTES {
             return Err(bound!(
@@ -388,7 +424,9 @@ impl QuestionField {
             | QuestionFieldKind::Boolean { .. }
             | QuestionFieldKind::Integer { .. }
             | QuestionFieldKind::Number { .. } => Ok(()),
-            QuestionFieldKind::Choice { options, default } => {
+            QuestionFieldKind::Choice {
+                options, default, ..
+            } => {
                 validate_options(options)?;
                 match default {
                     Some(default) => check_offered(options, std::slice::from_ref(default)),
@@ -412,6 +450,7 @@ impl QuestionField {
     fn validate_value(&self, value: &QuestionValue) -> Result<(), DirectAgentError> {
         match (&self.kind, value) {
             (QuestionFieldKind::Text { .. }, QuestionValue::Text { .. })
+            | (QuestionFieldKind::Choice { other: true, .. }, QuestionValue::Text { .. })
             | (QuestionFieldKind::Boolean { .. }, QuestionValue::Boolean { .. })
             | (QuestionFieldKind::Integer { .. }, QuestionValue::Integer { .. })
             | (QuestionFieldKind::Number { .. }, QuestionValue::Number { .. }) => Ok(()),
@@ -595,7 +634,7 @@ fn counted(count: u64, noun: &str) -> String {
 /// safe to show outside the form's escaped content. It can repeat a limit the form set, so it isn't for logs (R-FW5K0).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum QuestionContentProblem {
-    /// Nothing is filled in. The user has Decline and Cancel for that, which tell the agent something definite.
+    /// A submission always sends at least one answer, even when every field is optional.
     #[error("Nothing is filled in")]
     Empty,
     /// An answer to a field this form does not have, or two answers to one field.
@@ -623,6 +662,11 @@ impl QuestionField {
             return Err(QuestionProblem::Mismatch);
         }
         match (&self.kind, value) {
+            (QuestionFieldKind::Choice { other: true, .. }, QuestionValue::Text { text })
+                if text.trim().is_empty() =>
+            {
+                Err(QuestionProblem::Missing)
+            }
             (
                 QuestionFieldKind::Text {
                     min_length,
@@ -683,7 +727,7 @@ impl QuestionField {
                 at_least(count, *min_items, QuestionProblem::TooFewChoices)?;
                 at_most(count, *max_items, QuestionProblem::TooManyChoices)
             }
-            // A boolean and a single choice have no constraint beyond their type, checked above.
+            // A boolean and a listed option have no constraint beyond their type and handle, checked above.
             _ => Ok(()),
         }
     }

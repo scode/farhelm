@@ -45,9 +45,9 @@
 //!
 //! ## Answers not sent yet
 //!
-//! What the user has filled into a form an agent waits on lives and dies the same way ([`QuestionDraft`]). There is one
-//! per session, since a session shows one form at a time, and it holds the whole form it belongs to. The view uses it
-//! only for that very form: a request ID can come back for another question.
+//! What the user has filled into a form lives and dies the same way ([`QuestionDraft`]). A blocking question can
+//! interrupt an optional one. Keep each draft with its whole form, since a request ID can come back for another
+//! question.
 //!
 //! ## Prompt drafts
 //!
@@ -461,8 +461,8 @@ pub(crate) struct PromptDrafts {
     /// A host reboot can destroy even a saved queue. Keep the last observation apart from the outbox,
     /// which is allowed to forget a saved send and has the authority to dispatch a held one.
     waiting: HashMap<String, Waiting>,
-    /// Per session, the form its agent waits on with what the user has filled in.
-    questions: HashMap<String, QuestionDraft>,
+    /// Bounded by the session's pending forms. Only the first of each priority can have been edited.
+    questions: HashMap<String, Vec<QuestionDraft>>,
 }
 
 /// A form an agent waits on as the user left it, whether it was open, and what became of the last answer to it.
@@ -660,23 +660,42 @@ pub(crate) fn prompt_history_mut<'a>(session: &str, cx: &'a mut App) -> &'a mut 
 
 /// Keep `draft` as what the user has filled into the form session `session`'s agent waits on.
 pub(crate) fn keep_question(session: &str, draft: QuestionDraft, cx: &mut App) {
-    current(cx).questions.insert(session.to_owned(), draft);
+    let kept = current(cx).questions.entry(session.to_owned()).or_default();
+    kept.retain(|old| old.form.request().blocking != draft.form.request().blocking);
+    kept.push(draft);
 }
 
-/// The kept answers for the form session `session`'s agent waits on, if the current UI session kept any. The caller
-/// checks that they are for the form that waits now.
-pub(crate) fn question(session: &str, cx: &App) -> Option<QuestionDraft> {
+/// Return only answers entered for this exact form during the current UI session.
+pub(crate) fn question(
+    session: &str,
+    request: &farhelm_proto::direct_agent::QuestionRequest,
+    cx: &App,
+) -> Option<QuestionDraft> {
     let drafts = cx.try_global::<PromptDrafts>()?;
-    (drafts.ui == session::current_ui_session(cx))
-        .then(|| drafts.questions.get(session).cloned())
-        .flatten()
+    (drafts.ui == session::current_ui_session(cx)).then_some(())?;
+    drafts
+        .questions
+        .get(session)?
+        .iter()
+        .find(|draft| draft.form.is_for(request))
+        .cloned()
 }
 
-/// Forget session `session`'s answers: the question was settled, whoever settled it.
-pub(crate) fn forget_question(session: &str, cx: &mut App) {
+/// A question that was settled must lose its answers even if it was behind another form at the time.
+pub(crate) fn retain_questions(
+    session: &str,
+    waiting: &[farhelm_proto::direct_agent::QuestionRequest],
+    cx: &mut App,
+) {
     // Most agents never ask, so don't touch the store for every message they send.
     if question_kept(session, cx) {
-        current(cx).questions.remove(session);
+        let drafts = &mut current(cx).questions;
+        if let Some(kept) = drafts.get_mut(session) {
+            kept.retain(|draft| waiting.iter().any(|request| draft.form.is_for(request)));
+            if kept.is_empty() {
+                drafts.remove(session);
+            }
+        }
     }
 }
 

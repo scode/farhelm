@@ -798,6 +798,11 @@ pub(crate) struct CoreStatus {
     /// Derived from the checkpointed launch and driver state. The
     /// connection still has to vouch for it (R-54KKX).
     pub(crate) restart_settling: bool,
+    /// The parent can wait for an answer while children or commands run.
+    pub(crate) has_background_work: bool,
+    /// A gap in coverage can coexist with known work. Suspend needs to
+    /// know about the gap even after the last known child finishes.
+    pub(crate) background_work_unknown: bool,
 }
 
 impl Core {
@@ -3183,10 +3188,13 @@ impl Core {
                     DriverPhase::Failed(detail) => Some(detail.clone()),
                     _ => None,
                 });
-        let waiting = !view.pending_permissions.is_empty() || !view.pending_questions.is_empty();
+        let waiting = !view.pending_permissions.is_empty()
+            || view.pending_questions.iter().any(|q| q.blocking);
         CoreStatus {
             run_id: self.run_id,
             waiting,
+            has_background_work: view.subagents.background_count > 0,
+            background_work_unknown: view.subagents.incomplete,
             restart_settling: self.plan.restart
                 && view.phase == DriverPhase::Starting
                 && view.turn.is_none()
@@ -3256,6 +3264,7 @@ impl Core {
                 turn: view.turn,
                 pending_permissions: view.pending_permissions,
                 pending_questions: view.pending_questions,
+                subagents: view.subagents,
                 queued_prompts: self.driver.queued_prompts(),
                 pending: self.driver.pending_change(&self.plan),
                 transcript: Vec::new(),
@@ -3874,7 +3883,10 @@ impl DirectStatus {
             (Link::Connected, Some(core)) => {
                 if core.waiting {
                     SessionStatus::Waiting
-                } else if core.turn.is_some() || core.phase == DriverPhase::Starting {
+                } else if core.turn.is_some()
+                    || core.phase == DriverPhase::Starting
+                    || core.has_background_work
+                {
                     SessionStatus::Running
                 } else if core.phase == DriverPhase::Ready {
                     SessionStatus::Idle
@@ -3883,6 +3895,26 @@ impl DirectStatus {
                 }
             }
         }
+    }
+
+    /// Like the root's turn, only a live core can vouch for work still in
+    /// progress. A retained core on reconnect describes the previous link.
+    pub(crate) fn has_background_work(&self) -> bool {
+        self.agent_running() == Some(true)
+            && self
+                .core
+                .as_ref()
+                .is_some_and(|core| core.has_background_work)
+    }
+
+    /// A gap can outlast reconnection. Once connected, Suspend still
+    /// needs the driver's assessment of whether all children are covered.
+    pub(crate) fn background_work_unknown(&self) -> bool {
+        self.agent_running() == Some(true)
+            && self
+                .core
+                .as_ref()
+                .is_some_and(|core| core.background_work_unknown)
     }
 
     /// Only a live reading can silence a Restart. A disconnected runtime

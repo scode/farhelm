@@ -7,7 +7,7 @@ use super::lifecycle::{self, LifecycleOp};
 use crate::AppState;
 use crate::manager::{self, HostState, HostStatus, RefreshHealth};
 use crate::store::{CachedRow, HostId};
-use farhelm_proto::{ProviderKind, SessionInfo, SessionStatus, SuspendCause};
+use farhelm_proto::{ProviderKind, SessionInfo, SuspendCause};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,7 +15,8 @@ use tokio::task::{Id, JoinSet};
 use tokio::time::{self, Instant};
 use tracing::{debug, info, warn};
 
-/// A Running or Unknown session keeps the whole host awake. This includes
+/// Known work or uncertainty keeps the whole host awake. This includes
+/// children still running or unaccounted for while their parent waits, and
 /// shell sessions. Typing in extra tabs resets the timer separately.
 /// Jobs there can freeze, even a command running in the foreground
 /// (R-AM9XZ, R-0AT2H).
@@ -24,14 +25,9 @@ use tracing::{debug, info, warn};
 /// statuses. Unknown can inherit an old Idle in the cache, and the GUI
 /// may show a blocked Running session as waiting.
 pub(crate) fn sessions_block_idle<'a>(sessions: impl IntoIterator<Item = &'a SessionInfo>) -> bool {
-    sessions.into_iter().any(|session| match session.status {
-        SessionStatus::Running | SessionStatus::Unknown => true,
-        SessionStatus::Waiting
-        | SessionStatus::Idle
-        | SessionStatus::Exited { .. }
-        | SessionStatus::Error { .. }
-        | SessionStatus::Interrupted => false,
-    })
+    sessions
+        .into_iter()
+        .any(|session| session.reports_work() || session.activity_uncertain())
 }
 
 /// Keep evidence of every Off even when two preference saves share a feed
@@ -319,7 +315,7 @@ mod tests {
     use super::*;
     use crate::rest_harness::{Harness, session};
     use crate::tensorlake::hosts::test_support::{add_second_sandbox, running_sandbox};
-    use farhelm_proto::TabInfo;
+    use farhelm_proto::{SessionStatus, TabInfo};
 
     const DEFAULT: Duration = Duration::from_secs(30 * 60);
 
@@ -470,6 +466,22 @@ mod tests {
         assert!(!helm.manager.host_provision_lock_in_use(slow));
         assert!(helm.manager.state(slow).unwrap().is_connected());
         drop(held);
+    }
+
+    /// A quiet parent doesn't prove its children are idle. A gap alone
+    /// vetoes suspension until the driver can account for them again.
+    #[farhelm_testtrace::test]
+    fn background_work_and_gaps_each_veto_idle_suspend() {
+        let mut row = session("parent", 100);
+        row.status = SessionStatus::Waiting;
+        assert!(!sessions_block_idle([&row]));
+        row.has_background_work = true;
+        assert!(sessions_block_idle([&row]));
+        row.has_background_work = false;
+        row.background_work_unknown = true;
+        assert!(sessions_block_idle([&row]));
+        row.status = SessionStatus::Idle;
+        assert!(sessions_block_idle([&row]));
     }
 
     /// The cache still shows an empty host. Only a fresh, complete list

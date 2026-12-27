@@ -1337,6 +1337,28 @@ fn restart_with_names_the_local_host_as_the_other_modes_do(cx: &mut TestAppConte
     }
 }
 
+/// A child starting while the question stays open changes what the
+/// next click consents to. The action and its request must agree.
+#[gpui::test]
+fn restart_with_warns_when_work_starts_behind_a_question(cx: &mut TestAppContext) {
+    let (mut helm, cx) = ready_to_restart(cx);
+    a_becomes(&mut helm, cx, "waiting");
+    assert_eq!(name_of(cx, "launcher-source-warning"), None);
+    let mut update = change(
+        listing_meta(&["a", "b", "c", "d"], 5, false),
+        &[session("a").host(9).status(json!({"state": "waiting"}))],
+        &[],
+    );
+    update.upsert[0].value["has_background_work"] = json!(true);
+    helm.push(update);
+    settle(cx);
+    assert_eq!(launch_help(cx).as_deref(), Some(WORKING_RESTART_HELP));
+    let action = name_of(cx, "launcher-launch").unwrap_or_default();
+    assert!(action.starts_with("Stop and restart"), "{action}");
+    let request = pressed(&mut helm, cx);
+    assert_eq!(request.body.unwrap()["stop_if_running"], json!(true));
+}
+
 /// The working warning goes away as the agent idles or exits. Jobs can outlive both transitions,
 /// so the edited launch must still explain what Restart can stop and which tabs stay open.
 #[gpui::test]

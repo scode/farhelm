@@ -59,7 +59,6 @@ use farhelm_proto::ui_channel::{
 };
 use farhelm_proto::{
     DeleteGuard, FailedRun, LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch,
-    SessionStatus,
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -2628,8 +2627,9 @@ impl Launcher {
         }
     }
 
-    /// Whether Restart with's source reads working (status Running) in the store now: then its main action is "Stop and
-    /// restart", the warning beside it says the agent is stopped first, and a press is the user's consent to that stop
+    /// Whether Restart with's source reads working in the store now, including background work while
+    /// waiting for an answer. Its main action then reads "Stop and restart". The warning beside it says the
+    /// agent is stopped first, and a press is the user's consent to that stop
     /// (the request's `stop_if_running`), as the plain Restart's question is. A live agent in any other status is
     /// stopped without asking, by the supervisor's own rule. `false` outside Restart with.
     fn source_working(&self, cx: &App) -> bool {
@@ -2640,7 +2640,7 @@ impl Launcher {
             .read(cx)
             .collections()
             .get::<SessionRow>(&restart.source)
-            .is_some_and(|row| row.info.status == SessionStatus::Running)
+            .is_some_and(|row| row.info.reports_work())
     }
 
     /// The target named by the main action: "Command" on that tab, the selected or declared agent, the host and the

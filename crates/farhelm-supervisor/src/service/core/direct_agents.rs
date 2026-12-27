@@ -1263,9 +1263,12 @@ fn tidy_carried(mut transcript: Vec<DirectAgentOutput>) -> Vec<DirectAgentOutput
 pub(super) fn restart_may_close(reading: &ClosingReading, stop_if_running: bool) -> bool {
     match reading.status.agent_running() {
         None => false,
-        Some(running) => {
-            !super::stop_needs_consent(running, stop_if_running, &reading.status.session_status())
-        }
+        Some(running) => !super::stop_needs_consent(
+            running,
+            stop_if_running,
+            &reading.status.session_status(),
+            reading.status.has_background_work(),
+        ),
     }
 }
 
@@ -1287,6 +1290,7 @@ pub(super) fn restart_close_refusal(
         running,
         stop_if_running,
         &reading.status.session_status(),
+        reading.status.has_background_work(),
     ) {
         Err(refusal) => refusal,
         // Not reached while this mirrors `restart_may_close`; kept a
@@ -1653,6 +1657,9 @@ fn listed_status(status: &DirectStatus) -> impl PartialEq + use<> {
         super::super::status::can_name_gone_conversation(status),
         status.yolo_latched(),
         status.restart_settling(),
+        // A child can start or finish while the root stays Waiting.
+        status.has_background_work(),
+        status.background_work_unknown(),
         core.and_then(|core| core.conversation.clone()),
     )
 }
@@ -4074,7 +4081,14 @@ impl Supervisor {
                 .as_ref()
                 .zip(old.as_ref().map(DirectAgentHandle::socket)),
         )?;
-        super::refuse_unconsented_stop(running, stop_if_running, entry)?;
+        if let Some(status) = &old_status {
+            super::refuse_unconsented_stop_reading(
+                running,
+                stop_if_running,
+                &status.session_status(),
+                status.has_background_work(),
+            )?;
+        }
         self.check_restart_scope(&id, entry.generation).await?;
         super::ensure_cwd_usable(&entry.info.cwd).await?;
         let launch_cwd =
@@ -5428,6 +5442,8 @@ mod listed_status_tests {
                 yolo_latched: false,
                 ended_before_opening: false,
                 restart_settling: true,
+                has_background_work: false,
+                background_work_unknown: false,
             }),
             refused_before: false,
         };
@@ -5468,6 +5484,8 @@ mod listed_status_tests {
             yolo_latched: false,
             ended_before_opening: false,
             restart_settling: false,
+            has_background_work: false,
+            background_work_unknown: false,
         };
         let witnessed = DirectStatus {
             link: Link::Connected,
@@ -5568,6 +5586,8 @@ mod listed_status_tests {
             yolo_latched: false,
             ended_before_opening: false,
             restart_settling: false,
+            has_background_work: false,
+            background_work_unknown: false,
         };
         let connected = DirectStatus {
             link: Link::Connected,

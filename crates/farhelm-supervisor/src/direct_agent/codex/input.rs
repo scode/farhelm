@@ -212,6 +212,16 @@ impl Input {
         })
     }
 
+    /// A pending start can race an autonomous turn. Don't attach a
+    /// decision to the user's turn until its identity is established.
+    pub(super) fn accepts_requests(&self) -> bool {
+        !self.starting()
+            && self
+                .turn
+                .as_ref()
+                .is_some_and(|t| !t.stopping && t.finish.is_none())
+    }
+
     /// The request table identifies the RPC. The driver's single
     /// outstanding submission owns its contents until settlement.
     pub(super) fn starting(&self) -> bool {
@@ -250,6 +260,15 @@ impl Input {
 }
 
 impl CodexDriver {
+    /// A blocking form prevents model and effort changes. A pending
+    /// permission alone leaves those settings available.
+    pub(super) fn blocking_question(&self) -> bool {
+        self.requests
+            .questions()
+            .iter()
+            .any(|question| question.blocking)
+    }
+
     /// Rebuild the attachment's prompt-to-turn links even if the
     /// corresponding transcript rows have already been trimmed.
     pub(super) fn input_turn(&self, id: &str) -> Option<u64> {
@@ -331,9 +350,12 @@ impl CodexDriver {
 
     /// Apply the same eligibility check at intake and release. A
     /// pending start can have a peer ID before we know who started it.
+    /// The viewer keeps the draft once it sees a blocking form, but a
+    /// prompt already on its way to us must wait here for the answer.
     fn can_send(&self, steer: Option<u64>) -> bool {
         self.root.is_some()
             && self.failed.is_none()
+            && !self.requests.holds_input()
             && self.input.submission.is_none()
             && match &self.input.turn {
                 Some(t) => {
@@ -827,8 +849,18 @@ impl CodexDriver {
                 }
             }
             StopTarget::Turn { turn } => turn,
-            // No unanswered setting RPC, clear or decision in this phase.
-            StopTarget::Pending { .. } | StopTarget::Request { .. } => return Ok(()),
+            StopTarget::Request { .. } => {
+                // With the root idle, Escape can address one child
+                // permission. A stale click must never stop a new turn.
+                if self.input.turn.is_none() && self.failed.is_none() {
+                    let before = self.roster.snapshot();
+                    self.requests
+                        .answer(&wire::DirectAgentInput::Stop { target }, out)?;
+                    self.publish_roster(before, out);
+                }
+                return Ok(());
+            }
+            StopTarget::Pending { .. } => return Ok(()),
         };
         if self.input.turn.as_ref().is_none_or(|t| {
             t.number != number || !t.can_stop() || (t.finish.is_some() && !self.input.starting())
@@ -863,6 +895,11 @@ impl CodexDriver {
         // Its eventual acceptance must not retry a failed interrupt.
         if let Some(submission) = &mut self.input.submission {
             submission.stop_on_accept = false;
+        }
+        // This turn's callbacks need their own negative answers. A
+        // child can keep running and waiting after the root stops.
+        if let (Some(root), Some(peer)) = (&self.root, &self.active_turn) {
+            self.requests.cancel_turn(root, peer, out);
         }
         Ok(())
     }

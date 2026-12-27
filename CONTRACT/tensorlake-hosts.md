@@ -62,8 +62,8 @@ the environments-sandbox-sessions part.
 - R-MQH4Q: Hosts offers **Suspend** for Tensorlake hosts unless suspended, suspending, resuming or shown as being
   deleted, a failed deletion waiting for Retry included (even with the supervisor unreachable); **Resume** is in the
   menu and the suspended row.
-- R-0QQ0X: Suspend asks first unless the host is connected and a complete, fresh listing shows no session working or of
-  unknown status (Stop and suspend exception in detail).
+- R-0QQ0X: Suspend asks first unless the host is connected and a complete, fresh listing rules out work, including
+  background work (Stop and suspend exception in detail).
 - R-D008V: The Suspend confirmation is titled **Suspend <host>?** with Cancel and Suspend in the footer; close, Escape
   and Cancel dismiss without suspending.
 - R-HBM0E: Suspension preserves running processes and sessions; the card over a session on a suspended standalone host
@@ -343,14 +343,16 @@ completely. Suspending without asking requires a connected host after the activi
 conclusive non-working statuses. A connected host with a pending or failed session refresh still asks. An offline or
 unknown host asks even when its cached listing is empty.
 
-Stop and suspend exempts only the clicked session's fresh Running status. In bulk this applies per host to each eligible
-marked session whose Stop allows ending a running agent. Skipped rows, Unknown or stale status even on a target, every
-other session and the connection and listing checks still count (R-N0VYH). A confirmed Idle unmarked session does not by
-itself trigger the question.
+Confirmed background work counts even while a direct agent is Waiting. Uncertainty about child activity still asks, even
+when the parent reads Idle. Stop and suspend exempts only the clicked session's confirmed work on a fresh reading. In
+bulk this applies per host to each eligible marked session whose Stop allows ending a running agent. Skipped rows,
+Unknown, stale status or incomplete child reports even on a target, every other session and the connection and listing
+checks still count (R-N0VYH). An Idle session with complete observations does not by itself trigger the question.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::suspend_goes_at_once_when_every_session_there_is_idle,
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::suspend_asks_when_a_session_works_or_its_activity_is_unknown,
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::only_conclusive_fresh_statuses_let_suspend_go_ahead,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::only_unconditionally_stopped_fresh_running_rows_are_exempt
 
 ### R-D008V: The Suspend confirmation

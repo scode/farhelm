@@ -68,8 +68,9 @@ connection for dictation.
   composition. Attach the WAV as a removable chip, or keep the recording if the agent has ended, the chat isn't shown or
   is inert, or no slot is left (R-3J7J9). Insert the preamble literally even for a later Enter, except during
   composition (explain the omission). Auto-send only into an otherwise empty draft on the same visible live surface with
-  no history walk, other upload, permission request, waiting form (open or put away) or focus-taking layer, and no
-  `/clear` since Send. Bypass slash-command dispatch.
+  no history walk, other upload, permission request, blocking form (open or put away) or focus-taking layer, and no
+  `/clear` since Send. Bypass slash-command dispatch. For steerable agents, require confirmed audio support before
+  recording and again for immediate send, and withhold auto-send if the turn changed (R-P8XKC).
 
 ## Rules
 
@@ -466,22 +467,23 @@ removable chip and insert the preamble without replacing draft text. If the agen
 left, add nothing to the draft and keep the recording with the reason. A new Send attaches the uploaded file, or uploads
 the whole recording again if the user has added audio since (R-D30DP). Auto-send only if the editor was empty, no
 history walk, other attachment or unfinished upload is present (R-F8PMQ), the same live surface is visible and ready to
-send and no focus-taking layer, permission request (R-N40W8) or waiting form (R-YC4WY, open or put away) is present.
-Otherwise, while that surface is still shown, keep the prompt as a draft. If it isn't shown or is inert when the upload
-ends, or the user left before the recorder had finished (R-2P4J5), leave the draft alone and keep the recording for a
-new Send (R-3J7J9). A `/clear` that Farhelm runs between Send and delivery counts too, including while the microphone
-delivers its last audio. The prompt then waits in the draft, so that it doesn't open the new conversation by itself. A
-fresh conversation also makes the surface attach again. That stops a recording whose microphone is still open or closing
-and keeps it for a new Send (R-3J7J9), while an upload already under way still ends in the draft. A `/clear` that opens
-no new conversation leaves an open recording alone, with its ordinary Send. The ten-minute cap initiates no handoff. A
-later Send starts the usual checks. Respect parked and closed surface rules (R-CZFGC) and the usual prompt and
-attachment bounds. If the user started composing marked text during upload, leave the composition intact and explain
-that only the WAV was attached. Submit directly as a user prompt. Even a preamble of `/clear` must never dispatch a
-built-in command (R-QHC43, R-P8XKC). When the preamble supplies the first word, the draft counts as a message until the
-user edits that word (R-51AQN).
+send and no focus-taking layer, permission request (R-N40W8) or blocking form (R-YC4WY, open or put away) is present. A
+nonblocking question arriving during recording or upload doesn't by itself prevent auto-send. Otherwise, while that
+surface is still shown, keep the prompt as a draft. If it isn't shown or is inert when the upload ends, or the user left
+before the recorder had finished (R-2P4J5), leave the draft alone and keep the recording for a new Send (R-3J7J9). A
+`/clear` that Farhelm runs between Send and delivery counts too, including while the microphone delivers its last audio.
+The prompt then waits in the draft, so that it doesn't open the new conversation by itself. A fresh conversation also
+makes the surface attach again. That stops a recording whose microphone is still open or closing and keeps it for a new
+Send (R-3J7J9), while an upload already under way still ends in the draft. A `/clear` that opens no new conversation
+leaves an open recording alone, with its ordinary Send. The ten-minute cap initiates no handoff. A later Send starts the
+usual checks. Respect parked and closed surface rules (R-CZFGC) and the usual prompt and attachment bounds. If the user
+started composing marked text during upload, leave the composition intact and explain that only the WAV was attached.
+Submit directly as a user prompt. Even a preamble of `/clear` must never dispatch a built-in command (R-QHC43, R-P8XKC).
+When the preamble supplies the first word, the draft counts as a message until the user edits that word (R-51AQN).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_dictated_prompt_stays_a_draft_while_a_form_waits,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::voice_still_sends_with_an_optional_question,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_checks_attachment_slots_before_capture,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::overlapping_chat_views_share_files_but_not_recordings,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/draft_kind.rs::a_voice_preamble_after_spaces_is_a_message,

@@ -91,8 +91,9 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 
 - R-AM9XZ: While connected, Farhelm automatically suspends an idle billed sandbox (session-owned or standalone)
   regardless of jobs in extra shell tabs, after the configured timeout (default 30 minutes, adjustable or off in
-  Preferences) and a fresh live check (blocking activity and timer resets in detail). After disconnect Tensorlake's idle
-  timeout still applies (30 minutes for session sandboxes, 24 hours for standalone on Usage Credits).
+  Preferences) and a fresh live check (blocking activity and timer resets in detail). Known or uncertain background work
+  blocks suspension. After disconnect Tensorlake's idle timeout still applies (30 minutes for session sandboxes, 24
+  hours for standalone on Usage Credits).
 - R-G76VW: If the helm vanishes while the gateway keeps the connection open, the environment's remote helper exits so a
   leaked SSH session cannot keep the sandbox running.
 - R-D7275: Every supervisor connection a current helm makes to an environment or ordinary SSH host ends after about two
@@ -211,7 +212,7 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   condenses to Stop & suspend to fit beside a tunnel pill at 650 pixels (R-57121).
 - R-W3T7H: Suspend freezes processes without stopping them and Resume continues them; both act on the whole sandbox,
   including leftover sessions.
-- R-N0VYH: Session Suspend uses the host activity check. Stop and suspend exempts only fresh Running status on the
+- R-N0VYH: Session Suspend uses the host activity check. Stop and suspend exempts only freshly confirmed work on the
   clicked session or, in bulk, on eligible marked targets whose Stop permits stopping a running agent.
 - R-HE14H: While suspended, Resume is the filled primary control with a play glyph. Stop and suspend, Restart and
   Replace are disabled. Clone and Delete stay available.
@@ -510,11 +511,12 @@ approval pending for an agent on this host prevents auto-suspend. A pending appr
 checkout Trash delete or a request to clear the host's cached repositories counts until the host answers or the request
 fails. The discard sent when ready checkouts are turned off does not count. Neither does the Trash removal that
 continues after the answer (R-69JHM). A suspension pauses it until Resume. The helm checks again with a fresh, complete
-supervisor listing before suspending. Running and Unknown block, even if the session is marked blocked. Waiting, Idle,
-Exited, Error and Interrupted permit suspension. Input in extra shell tabs still resets the timer. Processes in those
-tabs do not block suspension. A host with zero sessions remains eligible. Traffic through outbound or localhost tunnels
-and file downloads are not activity signals, so a sandbox used only through them can be suspended; its tunnel listeners
-stay and work again after Resume (R-8K2DW).
+supervisor listing before suspending. Running and Unknown block, even if the session is marked blocked. A direct agent's
+confirmed background work also blocks while Waiting. Incomplete information about child activity after a gap blocks even
+when the parent reads Waiting or Idle. Otherwise Waiting, Idle, Exited, Error and Interrupted permit suspension. Input
+in extra shell tabs still resets the timer. Processes in those tabs do not block suspension. A host with zero sessions
+remains eligible. Traffic through outbound or localhost tunnels and file downloads are not activity signals, so a
+sandbox used only through them can be suspended; its tunnel listeners stay and work again after Resume (R-8K2DW).
 
 An open voice recording counts on the target host just like an upload (R-2P4J5). The desktop app tells the helm when the
 recording opens and ends. Opening the microphone and listening block idle suspension. A kept recording (R-3J7J9) does
@@ -534,6 +536,7 @@ Farhelm's timer off.
 
 enforced_by:
 test:crates/farhelm-helm/src/environment/auto_suspend.rs::the_live_listing_decides_whether_to_freeze_the_host,
+test:crates/farhelm-helm/src/environment/auto_suspend.rs::background_work_and_gaps_each_veto_idle_suspend,
 test:crates/farhelm-helm/src/terminal.rs::term_ws_with_tab_and_lease_together_carries_both_on_one_attach,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_shell_job_changes_no_row_and_earns_no_hint,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::voice_recording_blocks_idle_until_stop_or_disconnect,
@@ -581,11 +584,11 @@ enforced_by: test:crates/farhelm-helm/src/manager.rs::a_suspended_sandbox_is_nev
 
 Manual Suspend can ask unnecessarily or skip a question on a mistaken reading. Even a fresh live listing can misclassify
 a working agent as idle. The helm resets the timer on user input, but a quiet active session can still freeze. Resume
-continues the frozen processes (R-S5M76). This risk is accepted. Conversely, a reading stuck at Running or Unknown keeps
-the sandbox running and billing while connected until the reading changes or the user suspends it. The activity check
-uses session status, including for a shell session. It does not sample jobs in extra tabs. Settings → Hosts says beside
-the idle timeout that a command in an extra shell tab, even a quiet foreground one, can pause until the sandbox is
-resumed.
+continues the frozen processes (R-S5M76). This risk is accepted. Conversely, a reading stuck at Running or Unknown, or a
+direct agent unable to account for all its background work, keeps the sandbox running and billing while connected until
+the reading changes or the user suspends it. The activity check uses session status, including for a shell session. It
+does not sample jobs in extra tabs. Settings → Hosts says beside the idle timeout that a command in an extra shell tab,
+even a quiet foreground one, can pause until the sandbox is resumed.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::suspend_asks_when_a_session_works_or_its_activity_is_unknown,
@@ -964,12 +967,14 @@ review
 
 ### R-N0VYH: The same activity check as Hosts
 
-In grouped Stop and suspend, a skipped row or a Stop guarded by `refuse_if_agent_running` gets no exemption. Unknown or
-stale status still prompts even on selected sessions. Every other session and the connected host and complete, fresh
-listing requirements of R-0QQ0X still count. A confirmed Idle session alone needs no question. Open terminal tabs on a
-Stop target still prompt unless the user skips confirmations (R-HXPNJ).
+The exemption covers Running and confirmed background work while Waiting. In grouped Stop and suspend, a skipped row or
+a Stop guarded by `refuse_if_agent_running` gets no exemption. Unknown or stale status and incomplete child activity
+reports still prompt even on selected sessions. Every other session and the connected host and complete, fresh listing
+requirements of R-0QQ0X still count. An Idle session with complete observations alone needs no question. Open terminal
+tabs on a Stop target still prompt unless the user skips confirmations (R-HXPNJ).
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::the_headers_suspend_asks_after_its_read,
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::only_conclusive_fresh_statuses_let_suspend_go_ahead,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::only_unconditionally_stopped_fresh_running_rows_are_exempt,
 test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::tabless_stop_and_suspend_ignores_only_its_own_work,
 test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::suspend_reads_its_hosts_own_listing_before_going_ahead

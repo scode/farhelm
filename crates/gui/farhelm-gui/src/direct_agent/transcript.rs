@@ -446,6 +446,9 @@ pub(crate) struct Transcript {
     /// one leaves the held one alone. The agent ending, or its run failing or losing its session, also empties it
     /// here, since nothing held can reach the agent then; the supervisor's own update says so in the same step.
     held: Vec<QueuedPrompt>,
+    /// The host ranks these independently of the root conversation. No child row is a transcript
+    /// item, so a changed assignment or elapsed time can't disturb selection or count as new output.
+    pub(super) subagents: farhelm_proto::direct_agent::Subagents,
     /// Lives outside the row budget. Trimming a warning must never trim the message it names.
     undelivered: Vec<Undelivered>,
     meta: SessionMeta,
@@ -812,10 +815,13 @@ impl SinceDraw {
 }
 
 impl Transcript {
-    /// A snapshot replaces the transcript apart from fold choices. Live metadata belongs to the prompt strip and
-    /// slash menu. It still counts in stream order, but even frequent context updates leave the row cache alone.
+    /// A snapshot replaces the transcript apart from fold choices. Live metadata and the pinned
+    /// subagents still count in stream order, but frequent updates leave the row cache alone.
     pub(crate) fn apply(&mut self, event: DirectAgentOutput) {
-        if matches!(event, DirectAgentOutput::SessionMetaUpdated(_)) {
+        if matches!(
+            event,
+            DirectAgentOutput::SessionMetaUpdated(_) | DirectAgentOutput::SubagentsUpdated(_)
+        ) {
             self.add(event);
             return;
         }
@@ -892,6 +898,7 @@ impl Transcript {
         self.plan = snapshot.plan;
         self.meta = snapshot.meta;
         self.held = snapshot.queued_prompts;
+        self.subagents = snapshot.subagents;
         self.turn = snapshot.turn;
         // The waiting requests' records go in only now, after the replay. The replay can hold an earlier request under
         // an ID a waiting one reuses (IDs can repeat after a recovery), and its record must not stand for the waiting
@@ -1226,6 +1233,7 @@ impl Transcript {
             | DirectAgentOutput::ClearRefused { .. }
             | DirectAgentOutput::QuestionResponseRefused { .. }
             | DirectAgentOutput::SessionMetaUpdated(_)
+            | DirectAgentOutput::SubagentsUpdated(_)
             | DirectAgentOutput::PlanUpdated { .. } => self.thinking,
             DirectAgentOutput::Notice { .. } => self.thinking.filter(|_| !separator && !lost),
             DirectAgentOutput::TurnUncertain { .. }
@@ -1502,6 +1510,7 @@ impl Transcript {
                 }
             }
             DirectAgentOutput::SessionMetaUpdated(meta) => self.meta = meta,
+            DirectAgentOutput::SubagentsUpdated(rows) => self.subagents = rows,
             DirectAgentOutput::Notice { kind, text } => {
                 if separator {
                     self.cancel_open_tools();
@@ -1839,6 +1848,11 @@ impl Transcript {
         self.asks.first()
     }
 
+    /// The first request owns the bar, but any request from the main agent can hold its prompts.
+    pub(super) fn root_permission_waits(&self) -> bool {
+        self.asks.iter().any(|request| !request.child)
+    }
+
     /// Whether the request the ask bar shows is the only one waiting under its ID. The supervisor answers the first
     /// waiting request with the ID an answer names, which need not be the one shown, so an answer to an ID two waiting
     /// requests share is ambiguous and the view sends none (R-N40W8). `true` with nothing waiting.
@@ -1965,9 +1979,10 @@ impl Transcript {
         &self.questions
     }
 
-    /// How many requests of either kind wait for the user, for the pinned line to say when there are more to come.
+    /// Count only requests that need an answer. An optional question keeps its Answer button
+    /// but shouldn't put a waiting count on a working agent.
     pub(super) fn waiting(&self) -> usize {
-        self.asks.len() + self.questions.len()
+        self.asks.len() + self.questions.iter().filter(|q| q.blocking).count()
     }
 
     // ---- Startup output ---------------------------------------------------------------------------------------------
@@ -3059,6 +3074,7 @@ fn body_lines(part: &ToolBody, legacy: bool, out: &mut Vec<BodyLine>) {
 /// already holds that whole copy for the ask bar, so the record, kept beside it until the resolution, holds none of it.
 fn resolution_record(request: &PermissionRequest) -> PermissionRequest {
     PermissionRequest {
+        child: request.child,
         requested_at_ms: request.requested_at_ms,
         request_id: request.request_id.clone(),
         tool_call: request.tool_call.clone(),
@@ -4403,6 +4419,7 @@ mod tests {
             pending_permissions: Vec::new(),
             pending_questions: Vec::new(),
             queued_prompts: Vec::new(),
+            subagents: Default::default(),
             pending: None,
             transcript,
             earlier_omitted: false,
@@ -6007,6 +6024,7 @@ mod tests {
             (Some(file.clone()), file.trim_end_matches('\n').to_owned()),
         ];
         let request = |old_text: Option<String>, new_text: String| PermissionRequest {
+            child: false,
             requested_at_ms: None,
             request_id: "r1".into(),
             tool_call: None,
@@ -6111,6 +6129,7 @@ mod tests {
             expected.extend(lines.iter().map(|line| (*line).to_owned()));
             assert_eq!(texts(&rows[1..]), expected, "drawer: {old:?} -> {new:?}");
             let request = PermissionRequest {
+                child: false,
                 requested_at_ms: None,
                 request_id: "r1".into(),
                 tool_call: None,
@@ -6140,6 +6159,7 @@ mod tests {
     fn an_answered_ask_leaves_one_record_line() {
         let mut transcript = Transcript::default();
         let request = PermissionRequest {
+            child: false,
             requested_at_ms: None,
             request_id: "r1".into(),
             tool_call: None,
@@ -6170,6 +6190,7 @@ mod tests {
     /// A request `request_id` titled `title`, with the one option `o1` labelled `label`.
     fn asked(request_id: &str, title: &str, label: &str) -> PermissionRequest {
         PermissionRequest {
+            child: false,
             requested_at_ms: None,
             request_id: request_id.into(),
             tool_call: None,
@@ -6182,6 +6203,30 @@ mod tests {
                 kind: PermissionOptionKind::AllowOnce,
             }],
         }
+    }
+
+    /// A child can have the oldest request, while a later one holds up the main agent. Prompt admission
+    /// follows every outstanding request, even if the same child stays on the bar throughout.
+    #[test]
+    fn only_a_root_permission_holds_the_main_agents_prompts() {
+        let mut transcript = Transcript::default();
+        let mut child = asked("child", "Subagent", "Allow");
+        child.child = true;
+        transcript.apply(DirectAgentOutput::PermissionRequested(child.clone()));
+        assert_eq!(transcript.ask(), Some(&child));
+        assert!(!transcript.root_permission_waits());
+        transcript.apply(DirectAgentOutput::PermissionRequested(asked(
+            "root", "Main", "Allow",
+        )));
+        assert_eq!(transcript.ask(), Some(&child));
+        assert!(transcript.root_permission_waits());
+        transcript.apply(DirectAgentOutput::PermissionResolved {
+            resolved_at_ms: None,
+            request_id: "root".into(),
+            outcome: PermissionOutcome::Cancelled,
+        });
+        assert_eq!(transcript.ask(), Some(&child));
+        assert!(!transcript.root_permission_waits());
     }
 
     /// The text of the record line a resolution of `request_id` with `o1` leaves, and the label it names.
@@ -7840,6 +7885,7 @@ mod tests {
             }],
         };
         let request = PermissionRequest {
+            child: false,
             requested_at_ms: None,
             request_id: "p0".into(),
             tool_call: Some("t1".into()),

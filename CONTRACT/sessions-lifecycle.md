@@ -88,10 +88,9 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-0B625: An agent launch with a stored resume command, or a protocol-resumable direct launch, offers Restart with even
   without a captured conversation, then requiring a conversation (registration rules in detail). A launch that selected
   old Grok never offers Restart with, even for a named conversation.
-- R-V600X: The Restart with action reads "Restart", or "Stop and restart" while the shown agent is working; the
-  launcher's ordinary controls and rules apply.
-- R-6S5D7: Restart with stops a working agent only with confirmation on its action; a live agent in any other status is
-  stopped without asking, as for Restart.
+- R-V600X: The Restart with action reads "Restart", or "Stop and restart" while the shown agent is working, including in
+  the background. The launcher's ordinary controls and rules apply.
+- R-6S5D7: Restart with requires confirmation on its action for the same work as Restart, including while Waiting.
 - R-19H3A: Restart with validates the edited launch as a create would before stopping anything; an invalid edit or
   refusal keeps the dialog and edits open with the reason.
 - R-QV5GD: Restart with's held folder never uses or updates the per-host folder default; the folder's advisory check
@@ -460,16 +459,19 @@ test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::restart_with_is_offered
 
 ### R-V600X: Restart with's action and ordinary rules
 
-The launcher's ordinary controls, templates, validation and Enter rules apply in restart mode.
+The launcher's ordinary controls, templates, validation and Enter rules apply in restart mode. Update the action and
+warning when background work starts or ends, even if the agent keeps waiting for the same answer.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_stops_a_working_agent_with_consent,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_warns_when_work_starts_behind_a_question,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_restart_with_offers_the_launchers_own_choices,
 review
 
 ### R-6S5D7: When Restart with asks before stopping
 
-The "Stop and restart" action is the confirmation for a working agent. The working rule is Restart's (R-ZHVGQ).
+The "Stop and restart" action is the confirmation for a working agent. The working rule is Restart's (R-ZHVGQ). Plain
+"Restart" gives no permission to stop a working agent, even when a subagent starts while the parent waits.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_stops_a_working_agent_with_consent,

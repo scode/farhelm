@@ -3889,7 +3889,8 @@ impl SupervisorClient {
     /// supervisor finds working is refused with the same `Conflict` shape,
     /// which is what keeps a stale client-side "it looked idle" from
     /// silently killing an agent in the middle of its work; an idle,
-    /// waiting, or unknown agent is stopped without it (protocol 34).
+    /// merely waiting, or unknown agent is stopped without it. Waiting
+    /// with confirmed background work counts as working.
     pub async fn restart_session(
         &self,
         id: &str,
@@ -5197,6 +5198,8 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             restart_settling: false,
+            has_background_work: false,
+            background_work_unknown: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
             id: id.into(),
             title: id.into(),

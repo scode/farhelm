@@ -10,6 +10,8 @@
 //! titled "Other" after a choice is drawn beside it because the two fit on one screen, whatever they are called and
 //! whichever comes first, and both values go out if both are filled in. The screen says so
 //! ([`Form::sends_both`]), since a user could take the text for a replacement of the choice.
+//! A choice that itself allows a write-in, on the other hand, has one answer. Typing replaces the selection and
+//! picking an option replaces the text. No field name or label participates in that decision.
 //!
 //! ## No answer, and answers that look like none
 //!
@@ -58,7 +60,7 @@ pub(crate) enum Said {
 enum Entered {
     /// The chosen rows, in the field's order. At most one for a single choice and for yes or no.
     Rows(Vec<usize>),
-    /// What the text box holds, for text and for both kinds of number.
+    /// What the text box holds, including a write-in replacing a listed choice.
     Typed(String),
 }
 
@@ -122,16 +124,19 @@ impl Form {
         form
     }
 
-    pub(super) fn request(&self) -> &QuestionRequest {
+    pub(crate) fn request(&self) -> &QuestionRequest {
         &self.request
     }
 
     /// Whether `other` is this very form, so what was entered here still belongs to it. The ID alone is not enough:
     /// after lost output a supervisor can give it to another form ([`QuestionRequest::request_id`]). When it was asked is
     /// left out, since a reconnect can lose that without changing the question.
-    pub(super) fn is_for(&self, other: &QuestionRequest) -> bool {
+    pub(crate) fn is_for(&self, other: &QuestionRequest) -> bool {
         // Exhaustive, so a new part of a form has to be judged here too.
         let QuestionRequest {
+            blocking,
+            consequential,
+            submit_only,
             request_id,
             message,
             title,
@@ -141,6 +146,9 @@ impl Form {
             requested_at_ms: _,
         } = &self.request;
         *request_id == other.request_id
+            && *blocking == other.blocking
+            && *consequential == other.consequential
+            && *submit_only == other.submit_only
             && *message == other.message
             && *title == other.title
             && *description == other.description
@@ -173,13 +181,19 @@ impl Form {
         self.request.fields.len()
     }
 
-    /// Whether the whole form is one screen with one Submit: a single field, or a choice with an optional plain text
-    /// field next to it. A text field with a format is a question of its own and gets a step.
+    /// Whether the whole form fits on one screen and needs no review. A text field with a format is a question
+    /// of its own and gets a step.
     pub(super) fn single_screen(&self) -> bool {
+        // A consequential answer always has its own review, even when there's just one question. A write-in
+        // already occupies this screen's one text box, so it can't share a screen with another field either.
+        if self.request.consequential {
+            return false;
+        }
         let pair = |choice: &QuestionField, text: &QuestionField| {
             matches!(
                 choice.kind,
-                QuestionFieldKind::Choice { .. } | QuestionFieldKind::MultiChoice { .. }
+                QuestionFieldKind::Choice { other: false, .. }
+                    | QuestionFieldKind::MultiChoice { .. }
             ) && matches!(text.kind, QuestionFieldKind::Text { format: None, .. })
                 && !text.required
         };
@@ -201,6 +215,7 @@ impl Form {
         matches!(
             self.field(index).kind,
             QuestionFieldKind::Text { format: None, .. }
+                | QuestionFieldKind::Choice { other: true, .. }
         )
     }
 
@@ -220,11 +235,20 @@ impl Form {
 
     /// The field on screen with a text box. No screen has two.
     pub(super) fn text_on_screen(&self) -> Option<usize> {
-        self.on_screen().find(|&index| !self.has_rows(index))
+        self.on_screen()
+            .find(|&index| !self.has_rows(index) || self.write_in(index))
+    }
+
+    /// Only an explicit alternative on this field makes its text replace a listed option.
+    pub(super) fn write_in(&self, index: usize) -> bool {
+        matches!(
+            self.field(index).kind,
+            QuestionFieldKind::Choice { other: true, .. }
+        )
     }
 
     pub(super) fn has_rows(&self, index: usize) -> bool {
-        matches!(self.entries[index].entered, Entered::Rows(_))
+        self.row_count(index) != 0
     }
 
     /// Whether a field takes several of its rows.
@@ -246,10 +270,12 @@ impl Form {
         }
     }
 
-    /// The rows field `index` offers, in the agent's order. None for a field with a text box.
+    /// The rows field `index` offers, in the agent's order. A write-in leaves all of them unselected.
     pub(super) fn rows(&self, index: usize) -> Vec<Choice<'_>> {
-        let Entered::Rows(chosen) = &self.entries[index].entered else {
-            return Vec::new();
+        let chosen: &[usize] = match &self.entries[index].entered {
+            Entered::Rows(rows) => rows,
+            Entered::Typed(_) if self.write_in(index) => &[],
+            Entered::Typed(_) => return Vec::new(),
         };
         match &self.field(index).kind {
             QuestionFieldKind::Choice { options, .. }
@@ -274,7 +300,7 @@ impl Form {
         }
     }
 
-    /// What the text box of field `index` holds; empty for a field with rows.
+    /// What the text box holds. A listed option leaves the write-in box empty.
     pub(super) fn typed(&self, index: usize) -> &str {
         match &self.entries[index].entered {
             Entered::Typed(text) => text,
@@ -315,12 +341,14 @@ impl Form {
         }
         self.cursor = row;
         let many = self.takes_many(index);
+        if !many {
+            self.entries[index].entered = Entered::Rows(vec![row]);
+            return true;
+        }
         let Entered::Rows(chosen) = &mut self.entries[index].entered else {
             return false;
         };
-        if !many {
-            *chosen = vec![row];
-        } else if let Some(at) = chosen.iter().position(|&had| had == row) {
+        if let Some(at) = chosen.iter().position(|&had| had == row) {
             chosen.remove(at);
         } else {
             let at = chosen.partition_point(|&had| had < row);
@@ -331,8 +359,8 @@ impl Form {
 
     /// The text box of field `index` now holds `text`.
     pub(super) fn set_typed(&mut self, index: usize, text: String) {
-        if let Entered::Typed(had) = &mut self.entries[index].entered {
-            *had = text;
+        if !self.has_rows(index) || self.write_in(index) {
+            self.entries[index].entered = Entered::Typed(text);
         }
     }
 
@@ -448,6 +476,9 @@ impl Form {
             .check_answers(&content)
             .map_err(|problem| match problem {
                 // The shared words don't know which buttons are beside them.
+                QuestionContentProblem::Empty if self.request.submit_only => {
+                    Problem("Enter an answer before submitting.".to_owned())
+                }
                 QuestionContentProblem::Empty => Problem(NOTHING_FILLED_IN.to_owned()),
                 QuestionContentProblem::Field { index, problem } => {
                     named(index, problem.to_string())
@@ -596,9 +627,9 @@ impl Entry {
             QuestionFieldKind::Boolean { default } => {
                 Entered::Rows(default.map(|yes| usize::from(!yes)).into_iter().collect())
             }
-            QuestionFieldKind::Choice { options, default } => {
-                Entered::Rows(default.iter().filter_map(|id| place(options, id)).collect())
-            }
+            QuestionFieldKind::Choice {
+                options, default, ..
+            } => Entered::Rows(default.iter().filter_map(|id| place(options, id)).collect()),
             QuestionFieldKind::MultiChoice {
                 options, default, ..
             } => {
@@ -692,6 +723,7 @@ pub(crate) mod tests {
 
     pub(crate) fn choice(id: &str, title: &str, labels: &[&str]) -> QuestionField {
         let kind = QuestionFieldKind::Choice {
+            other: false,
             options: options(labels),
             default: None,
         };
@@ -738,6 +770,9 @@ pub(crate) mod tests {
 
     pub(crate) fn request(request_id: &str, fields: Vec<QuestionField>) -> QuestionRequest {
         QuestionRequest {
+            blocking: true,
+            submit_only: false,
+            consequential: false,
             request_id: request_id.into(),
             message: "The agent has a question".into(),
             title: None,

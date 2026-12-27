@@ -2544,13 +2544,18 @@ fn every_menu_command_is_refused_while_the_environment_is_being_deleted(cx: &mut
 
 // ---- The rules, without a window -------------------------------------------------------------------------------------
 
-/// The activity rule Hosts' own Suspend will share: a stale, unknown or running status says nothing about whether the
-/// agent is idle now, so a listing holding one asks first. Specified: stale anything asks; fresh Unknown and Running
-/// ask; fresh Waiting, Idle, Exited, Error and Interrupted do not.
+/// Stop and suspend exempts known work only on a target it can stop.
+/// A gap in child observations still asks, even when the root waits.
 #[test]
 fn only_conclusive_fresh_statuses_let_suspend_go_ahead() {
+    let mut row = session("a").row();
     for status in [SessionStatus::Unknown, SessionStatus::Running] {
-        assert!(needs_confirmation(&status, false), "{status:?}");
+        row.info.status = status.clone();
+        assert!(needs_confirmation(&row, false), "{status:?}");
+        assert_eq!(
+            needs_confirmation(&row, true),
+            status == SessionStatus::Unknown
+        );
     }
     for status in [
         SessionStatus::Waiting,
@@ -2563,9 +2568,19 @@ fn only_conclusive_fresh_statuses_let_suspend_go_ahead() {
         },
         SessionStatus::Interrupted,
     ] {
-        assert!(!needs_confirmation(&status, false), "{status:?}");
-        assert!(needs_confirmation(&status, true), "stale {status:?}");
+        row.info.status = status.clone();
+        row.stale = false;
+        assert!(!needs_confirmation(&row, false), "{status:?}");
+        row.stale = true;
+        assert!(needs_confirmation(&row, true), "stale {status:?}");
     }
+    row.stale = false;
+    row.info.status = SessionStatus::Waiting;
+    row.info.has_background_work = true;
+    assert!(needs_confirmation(&row, false));
+    assert!(!needs_confirmation(&row, true));
+    row.info.background_work_unknown = true;
+    assert!(needs_confirmation(&row, true));
 }
 
 /// The same suspension reaches Hosts and the session card. Only the recorded completion establishes a cause.

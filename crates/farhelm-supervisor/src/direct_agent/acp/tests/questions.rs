@@ -272,6 +272,7 @@ fn a_form_is_shown_in_order_and_answered_in_the_agents_own_names_and_types() {
                 "format",
                 true,
                 QuestionFieldKind::Choice {
+                    other: false,
                     options: vec![
                         option("o1", "CSV", Some("Plain rows")),
                         option("o2", "PDF", None),
@@ -339,12 +340,16 @@ fn a_form_is_shown_in_order_and_answered_in_the_agents_own_names_and_types() {
             "size",
             false,
             QuestionFieldKind::Choice {
+                other: false,
                 options: vec![option("o1", "A4", None), option("o2", "A3", None)],
                 default: None,
             },
         ),
     ];
     let asked = QuestionRequest {
+        blocking: true,
+        submit_only: false,
+        consequential: false,
         request_id: question(0),
         message: "How should the report look?".to_string(),
         title: Some("Report".to_string()),

@@ -560,10 +560,14 @@ did to strays.
 
 A directly integrated agent's Restart repeats the check as its old runtime stops taking input, in one hold of the lock
 the runtime's input takes, so no prompt can set the agent working between the check and the close, and a refusal leaves
-the runtime and its viewers as they were (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
+the runtime and its viewers as they were (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832). At each
+check take the status and confirmed background work from one reading. The last check uses the core under that lock,
+since the published status can lag. A child starting while the parent waits can require consent even though the session
+still reads Waiting.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_asks_again_for_consent_after_settling_earlier_starts,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_rechecks_background_work_at_close,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_a_prompt_sent_while_it_settles_and_keeps_the_viewer,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_when_a_clear_finishing_while_it_settles_sets_the_agent_working
 

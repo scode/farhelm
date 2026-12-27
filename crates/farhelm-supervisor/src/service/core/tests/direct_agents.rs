@@ -1264,6 +1264,8 @@ fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() 
         yolo_latched: false,
         ended_before_opening: false,
         restart_settling: false,
+        has_background_work: false,
+        background_work_unknown: false,
     };
     let status = |link: Link, core: Option<CoreStatus>| DirectStatus {
         link,
@@ -1366,6 +1368,8 @@ fn a_direct_agent_s_yolo_latch_is_the_listing_s_yolo_marker() {
         yolo_latched,
         ended_before_opening: false,
         restart_settling: false,
+        has_background_work: false,
+        background_work_unknown: false,
     };
     let status = |core| DirectStatus {
         link: Link::Connected,
@@ -1469,6 +1473,8 @@ async fn the_hold_wait_takes_a_witnessed_exit_whatever_became_of_the_runtime() {
         yolo_latched: false,
         ended_before_opening: false,
         restart_settling: false,
+        has_background_work: false,
+        background_work_unknown: false,
     };
     let exit = ExitV1 {
         code: Some(0),
@@ -1769,6 +1775,8 @@ async fn a_direct_restart_resumes_no_conversation_its_kind_refuses() {
             yolo_latched: false,
             ended_before_opening: false,
             restart_settling: false,
+            has_background_work: false,
+            background_work_unknown: false,
         }),
         refused_before: false,
     });
@@ -3807,6 +3815,8 @@ fn restart_refuses_a_runtime_that_cannot_tell_yet() {
         yolo_latched: false,
         ended_before_opening: false,
         restart_settling: false,
+        has_background_work: false,
+        background_work_unknown: false,
     };
     let status = |link: Link| DirectStatus {
         link,
@@ -6296,6 +6306,96 @@ fn idle_core_status() -> crate::direct_agent::runtime::CoreStatus {
         yolo_latched: false,
         ended_before_opening: false,
         restart_settling: false,
+        has_background_work: false,
+        background_work_unknown: false,
+    }
+}
+
+/// A question masks the child's status in the list, so a change to
+/// either background flag alone must wake the helm. Answering the
+/// question leaves a running child even though the root has no turn.
+#[farhelm_testtrace::test]
+async fn background_changes_refresh_a_waiting_session() {
+    use crate::direct_agent::{DirectStatus, runtime::Link};
+    use crate::service::status::entry_info;
+    use farhelm_proto::SessionStatus;
+
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    let mut core = idle_core_status();
+    core.waiting = true;
+    let mut status = DirectStatus {
+        link: Link::Connected,
+        core: Some(core),
+        refused_before: false,
+    };
+    let runtime = DirectAgentHandle::reporting(status.clone());
+    let mut entry = entry_with(None, LastOutcome::Running);
+    entry.direct = Some(runtime.clone());
+    entry.info.agent_kind = AgentKind::CodexDirect;
+    entry.snapshot.kind = entry.info.agent_kind;
+    assert_eq!(entry_info(&entry).status, SessionStatus::Waiting);
+    let mut hints = crate::service::hints::test_support::HintProbe::attach(&sup).await;
+    sup.watch_direct_status(&runtime);
+    for (active, gap) in [(true, false), (true, true), (false, true), (true, true)] {
+        let core = status.core.as_mut().unwrap();
+        core.has_background_work = active;
+        core.background_work_unknown = gap;
+        runtime.report(status.clone());
+        hints
+            .expect_hint("background status changed during a question")
+            .await;
+        let row = entry_info(&entry);
+        assert_eq!(row.status, SessionStatus::Waiting);
+        assert_eq!(row.has_background_work, active);
+        assert_eq!(row.background_work_unknown, gap);
+    }
+    status.core.as_mut().unwrap().waiting = false;
+    runtime.report(status.clone());
+    assert_eq!(entry_info(&entry).status, SessionStatus::Running);
+    status.link = Link::Connecting;
+    runtime.report(status);
+    let disconnected = entry_info(&entry);
+    assert_eq!(disconnected.status, SessionStatus::Unknown);
+    assert!(!disconnected.has_background_work);
+}
+
+/// A child can start working after the user clicked Restart while
+/// the parent was waiting. The check at close must refuse that stop
+/// until consent arrives. A gap alone doesn't count as known work.
+#[farhelm_testtrace::test]
+fn restart_rechecks_background_work_at_close() {
+    use crate::direct_agent::{DirectStatus, runtime::Link};
+    use crate::service::core::direct_agents::{restart_close_refusal, restart_may_close};
+
+    for active in [true, false] {
+        let mut core = idle_core_status();
+        core.waiting = true;
+        core.has_background_work = active;
+        core.background_work_unknown = true;
+        let runtime = DirectAgentHandle::reporting(DirectStatus {
+            link: Link::Connected,
+            core: Some(core),
+            refused_before: false,
+        });
+        let result = runtime.close_if(|reading| restart_may_close(reading, false));
+        if active {
+            let reading = result.expect_err("closing would stop a working child");
+            assert!(!runtime.is_closed());
+            let refusal = restart_close_refusal(&reading, runtime.socket(), false);
+            assert_eq!(refusal.kind, ErrorKind::Conflict);
+            assert!(refusal.message.contains("working"), "{}", refusal.message);
+            assert!(
+                runtime
+                    .close_if(|reading| restart_may_close(reading, true))
+                    .is_ok()
+            );
+        } else {
+            assert!(result.is_ok());
+        }
+        assert!(runtime.is_closed());
     }
 }
 

@@ -8511,6 +8511,7 @@ fn attach_direct_holding(
                     turn: None,
                     pending_permissions: Vec::new(),
                     pending_questions: Vec::new(),
+                    subagents: Default::default(),
                     queued_prompts: held,
                     pending: None,
                     transcript: Vec::new(),
@@ -8657,6 +8658,9 @@ fn agent_answers(
 fn asked_for_text(request_id: &str) -> farhelm_proto::direct_agent::QuestionRequest {
     use farhelm_proto::direct_agent::{QuestionField, QuestionFieldKind, QuestionRequest};
     QuestionRequest {
+        blocking: true,
+        submit_only: false,
+        consequential: false,
         request_id: request_id.into(),
         message: "What should the branch be called?".into(),
         title: None,

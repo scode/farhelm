@@ -7,15 +7,19 @@
 //! Repeating initialization could race a live thread. Repeating a mutation
 //! because we missed its reply could perform it twice.
 
+mod children;
 mod input;
 mod policy;
 mod projection;
+mod requests;
 mod rpc;
 mod settings;
 
 use farhelm_proto::{
     conversation::validate_named_conversation,
-    direct_agent::{DirectAgentInput, NoticeKind, PendingChange, QueuedPrompt},
+    direct_agent::{
+        DirectAgentInput, DirectAgentOutput, NoticeKind, PendingChange, QueuedPrompt, Subagents,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -54,6 +58,7 @@ enum Call {
     TurnStart,
     Steer,
     Interrupt,
+    ChildRead,
 }
 
 impl Call {
@@ -68,6 +73,7 @@ impl Call {
             Self::TurnStart => "turn/start",
             Self::Steer => "turn/steer",
             Self::Interrupt => "turn/interrupt",
+            Self::ChildRead => "thread/read",
         }
     }
 
@@ -134,6 +140,16 @@ pub(super) struct CodexDriver {
     #[serde(default)]
     #[serde(skip_serializing_if = "projection::Projection::is_default")]
     projection: projection::Projection,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "children::Roster::is_default")]
+    roster: children::Roster,
+    /// Serialize metadata lookups so a burst of spawns cannot fill
+    /// the RPC table and prevent the viewer from interrupting work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    child_read: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "requests::Requests::is_default")]
+    requests: requests::Requests,
     /// A settings report can beat thread/start. Until its reply identifies
     /// the root, keep only failed checks and the unrestricted bit by thread.
     /// A later, safer report cannot undo an earlier loss of containment.
@@ -186,6 +202,9 @@ impl CodexDriver {
             input: input::Input::default(),
             settings: settings::Settings::default(),
             projection: projection::Projection::default(),
+            roster: children::Roster::default(),
+            child_read: None,
+            requests: requests::Requests::default(),
             early_failures: Default::default(),
             warned: false,
         }
@@ -255,16 +274,18 @@ impl CodexDriver {
                     Call::Models | Call::Requirements | Call::Config | Call::Start => {
                         !state.provider.is_empty()
                     }
-                    Call::TurnStart | Call::Steer | Call::Interrupt => false,
+                    Call::TurnStart | Call::Steer | Call::Interrupt | Call::ChildRead => false,
                 },
                 _ => false,
             },
             DriverPhase::Ready => {
                 !state.provider.is_empty()
-                    && state
-                        .pending
-                        .iter()
-                        .all(|p| matches!(p.call, Call::Interrupt | Call::Steer | Call::TurnStart))
+                    && state.pending.iter().all(|p| {
+                        matches!(
+                            p.call,
+                            Call::Interrupt | Call::Steer | Call::TurnStart | Call::ChildRead
+                        )
+                    })
             }
         };
         if !valid {
@@ -278,6 +299,33 @@ impl CodexDriver {
             // name running work. Keep it stoppable with an unknown age.
             state.input.restore_unnumbered()?;
         }
+        if state
+            .pending
+            .iter()
+            .filter(|p| p.call == Call::ChildRead)
+            .count()
+            != usize::from(state.child_read.is_some())
+        {
+            return Err("Inconsistent Codex metadata request.".into());
+        }
+        state
+            .roster
+            .validate_requests(state.root.as_deref(), state.child_read.as_deref())?;
+        state
+            .requests
+            .validate(state.run_tag, |thread, turn, child| {
+                state.failed.is_none()
+                    && if child {
+                        state.roster.child(thread, turn).is_some()
+                    } else {
+                        state.root.as_deref() == Some(thread)
+                            && state.active_turn.as_deref() == Some(turn)
+                            && state.input.accepts_requests()
+                    }
+            })?;
+        state
+            .roster
+            .sync_waits(|thread| state.requests.child_waiting(thread));
         Ok(state)
     }
 
@@ -402,6 +450,11 @@ impl CodexDriver {
             return;
         }
         out.withdraw_unsent = true;
+        let before = self.roster.snapshot();
+        self.requests.end(out);
+        self.child_read = None;
+        self.roster.gap();
+        self.publish_roster(before, out);
         self.early_failures.clear();
         if let Some(start) = self.pending.iter().find(|p| p.call == Call::TurnStart) {
             self.remember_start(start.id);
@@ -447,6 +500,10 @@ impl CodexDriver {
         end_offset: u64,
     ) -> Result<(), String> {
         match call {
+            Call::ChildRead => {
+                self.child_metadata(result.ok().map(|r| &r["thread"]));
+                return Ok(());
+            }
             Call::TurnStart | Call::Steer => return self.input_reply(call, result, now_ms, out),
             Call::Interrupt => {
                 if result.is_err() {
@@ -528,7 +585,7 @@ impl CodexDriver {
                 self.settings.opened(plan, result, end_offset, out);
                 self.opened_input(plan, now_ms, out)
             }
-            Call::Models | Call::Interrupt | Call::TurnStart | Call::Steer => {
+            Call::Models | Call::Interrupt | Call::TurnStart | Call::Steer | Call::ChildRead => {
                 unreachable!("handled above")
             }
         }
@@ -570,6 +627,22 @@ impl CodexDriver {
         if method == "thread/settings/updated" && thread.is_none_or(str::is_empty) {
             return Err("Codex changed settings without identifying the conversation.".into());
         }
+        // Track child lifetimes before the transcript's root filter.
+        // Even an explicit parent link conveys no authority over a
+        // different turn on the same thread.
+        self.roster.observe(root, method, params, out.event_time);
+        if let Some(thread) = thread {
+            let turn = params["turnId"]
+                .as_str()
+                .or_else(|| params["turn"]["id"].as_str());
+            if method == "serverRequest/resolved"
+                || turn.is_some_and(|turn| {
+                    Self::origin(root, self.decision_turn(), &self.roster, thread, turn).is_some()
+                })
+            {
+                self.requests.observe(method, params, out);
+            }
+        }
         if thread != Some(root) {
             return Ok(());
         }
@@ -587,7 +660,10 @@ impl CodexDriver {
                 self.user_message(params, now_ms, out)?;
             }
             "model/rerouted" => self.reroute_turn(params, out),
-            "thread/status/changed" | "thread/tokenUsage/updated" | "thread/name/updated" => {}
+            "serverRequest/resolved"
+            | "thread/status/changed"
+            | "thread/tokenUsage/updated"
+            | "thread/name/updated" => {}
             _ if self
                 .projection
                 .notification(self.run_tag, method, params, out) => {}
@@ -603,13 +679,80 @@ impl CodexDriver {
         Ok(())
     }
 
-    /// Unsupported requests get one negative reply, even while the driver
-    /// waits for a result with the very same ID. Never reflect their data.
-    fn server_request(&mut self, id: ServerId, _method: &str, _params: &Value, out: &mut Effects) {
-        out.send(
-            OutboundKind::Protocol,
-            &json!({"id":id,"error":{"code":-32601,"message":"Unsupported request"}}),
-        );
+    /// A request without a proven live origin still needs an explicit
+    /// negative reply. The registry also checks that even this reply
+    /// couldn't answer a different request under the same server ID.
+    fn origin<'a>(
+        root: &str,
+        live: Option<&str>,
+        roster: &'a children::Roster,
+        thread: &str,
+        turn: &str,
+    ) -> Option<requests::Origin<'a>> {
+        if root == thread {
+            return (live == Some(turn)).then_some(requests::Origin::Root);
+        }
+        roster.child(thread, turn).map(requests::Origin::Child)
+    }
+
+    /// Stop can keep the turn visible while its interrupt is pending.
+    /// Don't give later callbacks any authority in this interval.
+    fn decision_turn(&self) -> Option<&str> {
+        self.active_turn
+            .as_deref()
+            .filter(|_| self.input.accepts_requests())
+    }
+
+    /// The decision and its effect on the child's activity count
+    /// belong to the same checkpoint. Never rely on another status
+    /// notification to arrive after a viewer's answer.
+    fn publish_roster(&mut self, before: Subagents, out: &mut Effects) {
+        // A child can finish by status alone, including a metadata
+        // reply. Don't leave a decision open awaiting an item end.
+        if let Some(root) = self.root.as_deref() {
+            let live = self
+                .active_turn
+                .as_deref()
+                .filter(|_| self.input.accepts_requests());
+            self.requests.retain_active(
+                |thread, turn| Self::origin(root, live, &self.roster, thread, turn).is_some(),
+                out,
+            );
+        }
+        self.roster
+            .sync_waits(|thread| self.requests.child_waiting(thread));
+        let after = self.roster.snapshot();
+        if before != after {
+            out.event(DirectAgentOutput::SubagentsUpdated(after));
+        }
+    }
+
+    /// Read only metadata for an activity that needs a link. Reserve
+    /// room for a prompt and an interrupt even if no read answers.
+    fn read_child(&mut self, now_ms: u64, out: &mut Effects) {
+        if self.failed.is_some()
+            || self.root.is_none()
+            || self.child_read.is_some()
+            || self.pending.len() >= MAX_PENDING - 2
+        {
+            return;
+        }
+        if let Some(thread) = self.roster.take_read() {
+            let params = json!({"threadId":thread,"includeTurns":false});
+            self.child_read = Some(thread);
+            if self.request(Call::ChildRead, params, now_ms, out).is_err() {
+                self.child_metadata(None);
+            }
+        }
+    }
+
+    /// Timeouts and errors leave coverage incomplete. Neither can
+    /// turn a provisional thread into a valid approval origin.
+    fn child_metadata(&mut self, thread: Option<&Value>) {
+        if let (Some(root), Some(expected)) = (&self.root, self.child_read.take()) {
+            self.roster
+                .metadata(root, &expected, thread.unwrap_or(&Value::Null));
+        }
     }
 }
 
@@ -645,6 +788,13 @@ impl DirectAgentDriver for CodexDriver {
     fn on_deadline(&mut self, now_ms: u64, out: &mut Effects) {
         if let Some(index) = self.pending.iter().position(|p| p.deadline_ms <= now_ms) {
             let p = self.pending.remove(index);
+            if p.call == Call::ChildRead {
+                let before = self.roster.snapshot();
+                self.child_metadata(None);
+                self.read_child(now_ms, out);
+                self.publish_roster(before, out);
+                return;
+            }
             if p.call == Call::Models {
                 self.settings.list_failed(out);
                 if let Err(reason) = self.request(Call::Requirements, Value::Null, now_ms, out) {
@@ -693,9 +843,27 @@ impl DirectAgentDriver for CodexDriver {
             }
             return;
         };
+        let before = self.roster.snapshot();
+        let held = self.requests.holds_input();
         let result = match message {
             rpc::Message::Request(id, method, params) => {
-                return self.server_request(id, method, params, out);
+                let live = self.decision_turn();
+                let origin = self
+                    .root
+                    .as_deref()
+                    .filter(|_| self.failed.is_none())
+                    .and_then(|root| {
+                        Self::origin(
+                            root,
+                            live,
+                            &self.roster,
+                            params["threadId"].as_str()?,
+                            params["turnId"].as_str()?,
+                        )
+                    });
+                self.requests
+                    .receive(self.run_tag, id, method, params, origin, out);
+                Ok(())
             }
             _ if self.failed.is_some() => return self.late_start(message, out),
             rpc::Message::UnmatchedReply => return,
@@ -720,6 +888,12 @@ impl DirectAgentDriver for CodexDriver {
         };
         if let Err(reason) = result {
             self.fail(reason, out)
+        } else if out.protocol_broken.is_none() {
+            if held && !self.requests.holds_input() {
+                self.release(now_ms, out);
+            }
+            self.read_child(now_ms, out);
+            self.publish_roster(before, out);
         }
     }
 
@@ -731,6 +905,16 @@ impl DirectAgentDriver for CodexDriver {
         out: &mut Effects,
     ) -> Result<(), String> {
         match input {
+            DirectAgentInput::RespondPermission { .. }
+            | DirectAgentInput::RespondQuestion { .. }
+                if self.phase() == DriverPhase::Ready =>
+            {
+                let before = self.roster.snapshot();
+                self.requests.answer(&input, out)?;
+                self.publish_roster(before, out);
+                self.release(now_ms, out);
+                Ok(())
+            }
             DirectAgentInput::SendPrompt {
                 text,
                 attachments,
@@ -754,6 +938,9 @@ impl DirectAgentDriver for CodexDriver {
             DirectAgentInput::SetConfigOption { option_id, value }
                 if self.phase() == DriverPhase::Ready =>
             {
+                if self.blocking_question() {
+                    return Err("Answer the question before changing the model or effort.".into());
+                }
                 self.settings
                     .select(&option_id, &value, self.input.active().is_some(), out)
             }
@@ -771,6 +958,7 @@ impl DirectAgentDriver for CodexDriver {
         out: &mut Effects,
     ) {
         if self.phase() != DriverPhase::NotStarted {
+            self.requests.gap(out);
             self.fail(
                 "Farhelm lost Codex output and can't verify the session settings.".into(),
                 out,
@@ -789,7 +977,7 @@ impl DirectAgentDriver for CodexDriver {
         self.on_gap(unsent, plan, now_ms, out);
     }
 
-    fn on_end(&mut self, _why: SessionEnd, _now_ms: u64, out: &mut Effects) {
+    fn on_end(&mut self, why: SessionEnd, _now_ms: u64, out: &mut Effects) {
         self.early_failures.clear();
         self.failed_start = None;
         if matches!(
@@ -801,6 +989,14 @@ impl DirectAgentDriver for CodexDriver {
         }
         self.active_turn = None;
         self.pending.clear();
+        let before = self.roster.snapshot();
+        self.child_read = None;
+        self.requests.end(out);
+        match why {
+            SessionEnd::AgentEnded => self.roster = children::Roster::default(),
+            SessionEnd::ProtocolBroken => self.roster.gap(),
+        }
+        self.publish_roster(before, out);
         self.projection.end(self.run_tag, out);
         self.end_input(out);
     }
@@ -864,12 +1060,16 @@ impl DirectAgentDriver for CodexDriver {
         self.restore_input(restored, None)
     }
 
-    /// Initialization sends a small notification and the gateway read.
-    /// Every other step writes at most one line, checked in request().
+    /// Reserve one full prompt, an answer, a metadata read and enough
+    /// short denials to cancel every callback. A grant fits 256 KiB of
+    /// scope, a form answer 64 KiB of viewer input plus local IDs. The
+    /// extra 512 KiB covers either answer plus the short messages.
     fn step_bound(&self) -> StepBound {
         StepBound {
-            messages: 2,
-            bytes: agent_host::protocol::MAX_INPUT,
+            messages: 3
+                + super::acp::MAX_PENDING_PERMISSIONS
+                + farhelm_proto::direct_agent::DIRECT_AGENT_MAX_PENDING_QUESTIONS,
+            bytes: agent_host::protocol::MAX_INPUT + 512 * 1024,
         }
     }
 
@@ -897,7 +1097,7 @@ impl DirectAgentDriver for CodexDriver {
     fn open_work(&self) -> OpenWork {
         OpenWork {
             turn: self.input.active().map(|t| t.turn),
-            waiting: 0,
+            waiting: self.requests.waiting(),
         }
     }
     fn pending_change(&self, _plan: &LaunchPlan) -> Option<PendingChange> {
@@ -918,8 +1118,9 @@ impl DirectAgentDriver for CodexDriver {
         DriverView {
             phase: self.phase(),
             turn: self.input.active(),
-            pending_permissions: Vec::new(),
-            pending_questions: Vec::new(),
+            pending_permissions: self.requests.permissions(),
+            pending_questions: self.requests.questions(),
+            subagents: self.roster.snapshot(),
             meta: self.settings.meta(self.input.active().is_some()),
             plan: self.projection.plan.clone(),
             yolo_latched: self.yolo,

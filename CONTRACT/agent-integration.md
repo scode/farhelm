@@ -29,8 +29,8 @@ conversations are captured and resumed is the sessions-restart part.
   an uploaded file's path is typed (R-FSQB0) and idle auto-suspend of billed environments (R-AM9XZ).
 - R-6Z7RJ: For agent-requested prompt delivery, the supervisor refuses a target reading waiting or unknown; this never
   gates the user's own typing.
-- R-4ANQM: Status decides whether Restart and Restart with ask before stopping a live agent; a wrong reading costs at
-  most a skipped or extra confirmation.
+- R-4ANQM: Status and confirmed background work decide whether Restart and Restart with ask before stopping a live
+  agent. A wrong reading costs at most a skipped or extra confirmation.
 - R-ESV8A: A recognized dialog defers the missing-conversation warning's clock until an Enter outside it, without
   delaying input delivery.
 
@@ -206,6 +206,9 @@ enforced_by: review
 
 ### R-4MQ7F: Where status affects behavior
 
+For Restart and Suspend, count confirmed background work even while a directly integrated agent is waiting. Suspend also
+considers whether Farhelm can account for all child activity (R-AM9XZ, R-0QQ0X).
+
 The user's own terminal input resets the idle clock independently of the detected status. A wrong status can affect
 whether Restart, Suspend, Delete or Replace asks, whether the supervisor delivers an agent-requested prompt, whether an
 uploaded file's path is typed or only shown, and whether an environment freezes after the idle timeout. When a voice
@@ -240,7 +243,8 @@ enforced_by: review
 
 ### R-4ANQM: Status decides whether Restart asks
 
-R-ZHVGQ is the Restart rule this feeds.
+R-ZHVGQ is the Restart rule this feeds. A question can coexist with confirmed work. Uncertainty about background work
+alone does not trigger a Restart question.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/restart.rs::only_a_working_agent_asks_and_a_skipped_question_consents_only_for_it,

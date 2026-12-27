@@ -1047,6 +1047,21 @@ pub enum SessionStatus {
 }
 
 impl SessionStatus {
+    /// Restart asks before interrupting known work. A question takes
+    /// priority in the list even when a child is still running. A gap in
+    /// child status alone is insufficient evidence to ask.
+    pub fn reports_work(&self, has_background_work: bool) -> bool {
+        match self {
+            Self::Running => true,
+            Self::Waiting => has_background_work,
+            Self::Idle
+            | Self::Unknown
+            | Self::Exited { .. }
+            | Self::Interrupted
+            | Self::Error { .. } => false,
+        }
+    }
+
     /// Whether the agent behind this session is still there — the question
     /// a consumer of this enum branches behavior on (see the type's own
     /// docs for where a consumer needs the activity distinction too).
@@ -1260,6 +1275,16 @@ pub struct SessionInfo {
     /// Older peers and cached rows omit it, so a restart can still ring.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restart_settling: bool,
+    /// A direct agent has work continuing in the background. A blocking
+    /// question still reads Waiting, so the status alone cannot tell
+    /// Restart or Suspend whether it would interrupt work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_background_work: bool,
+    /// Some child activity is unaccounted for after a gap. This can
+    /// coexist with known work. Suspend needs to know even if the last
+    /// child we can still see has finished.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background_work_unknown: bool,
     /// Current workspace-trust question for the session's harness. This is an
     /// informational managed-checkout hint, never permission authority. Missing
     /// screen evidence and older stored rows mean false.
@@ -1604,6 +1629,18 @@ pub fn effective_activity(last_activity_at: i64, created_at: i64) -> i64 {
 }
 
 impl SessionInfo {
+    /// Use the same raw activity as the supervisor's final check. The
+    /// helm's blocked mark only changes how the row is presented.
+    pub fn reports_work(&self) -> bool {
+        self.status.reports_work(self.has_background_work)
+    }
+
+    /// Suspend treats incomplete activity information conservatively,
+    /// even for a session selected for Stop and suspend.
+    pub fn activity_uncertain(&self) -> bool {
+        self.status == SessionStatus::Unknown || self.background_work_unknown
+    }
+
     /// Restart/Replace can act on an ended session or one that has lost
     /// its terminal. This includes a directly integrated agent's Error,
     /// which alone cannot authorize stopping the agent on Replace.
@@ -2847,8 +2884,8 @@ pub enum AgentVerb {
         session_id: Option<String>,
         /// Permission to stop a target found working at handling time. False
         /// is a refusal for a working target, not a request to wait or
-        /// retry; a live target that is idle, waiting, or unknown is
-        /// stopped without it (protocol 34).
+        /// retry. Waiting with confirmed background work counts as
+        /// working. Waiting alone, idle and unknown don't.
         stop_if_running: bool,
     },
     /// Create a session — R-6YE9T's creation verb reached from inside a
@@ -4962,14 +4999,9 @@ pub enum ControlMsg {
     /// sent.
     ///
     /// Deciding whether to SHOW a confirm-stop dialog is client-side UI
-    /// flow, derived from whether `status` is [`SessionStatus::Running`]
-    /// (the agent is working) on whatever `SessionInfo` the client last
-    /// saw. Since protocol 34 that is also the only status the supervisor
-    /// demands consent for: a live agent reading idle, waiting, or unknown
-    /// is stopped without it (R-ZHVGQ). The bump is
-    /// what keeps a client that no longer asks for idle agents from
-    /// meeting an older supervisor that would refuse it with no way to
-    /// consent. But that derivation is only a
+    /// flow, derived from [`SessionInfo::reports_work`] on the last row
+    /// the client saw. The supervisor also demands consent for confirmed
+    /// background work while Waiting (R-ZHVGQ). That row is only a
     /// hint, not an authorization: it can be stale by the time this
     /// message actually arrives (an agent's or the command line's action, or
     /// the agent exiting or relaunching in the interim), so `stop_if_running`
@@ -5033,7 +5065,7 @@ pub enum ControlMsg {
         /// interim).
         /// The handler rechecks liveness and reads the agent's activity at
         /// handling time and rejects with `Conflict` if the agent is live,
-        /// reads working, and this flag is false; an idle, waiting, or
+        /// reads working, and this flag is false. An idle, merely waiting, or
         /// unknown agent, or a row with no terminal to probe, is stopped
         /// without it (protocol 34). Client-derived status is a UI hint
         /// that decides whether to SHOW a confirm dialog, never the
@@ -6774,6 +6806,8 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             restart_settling: false,
+            has_background_work: false,
+            background_work_unknown: false,
             agent_kind: crate::AgentKind::Generic,
             id: "s1".to_string(),
             title: "demo".to_string(),
@@ -6878,6 +6912,30 @@ mod tests {
             serde_json::from_value::<SessionInfo>(settling).unwrap(),
             row
         );
+    }
+
+    /// Old caches have neither field. New ones must distinguish confirmed
+    /// work from incomplete coverage, including when both are true.
+    #[farhelm_testtrace::test]
+    fn waiting_background_work_round_trips_independently() {
+        let mut row: SessionInfo = serde_json::from_value(serde_json::json!({
+            "id": "s", "title": "demo", "cwd": "/work", "invocation": "agent",
+            "launch": SessionLaunch::plain_command("agent"),
+            "status": { "state": "waiting" }
+        }))
+        .unwrap();
+        assert!(!row.reports_work());
+        assert!(!row.activity_uncertain());
+        for (known, unknown) in [(false, false), (false, true), (true, false), (true, true)] {
+            row.has_background_work = known;
+            row.background_work_unknown = unknown;
+            let wire = serde_json::to_value(&row).unwrap();
+            assert_eq!(wire.get("has_background_work").is_some(), known);
+            assert_eq!(wire.get("background_work_unknown").is_some(), unknown);
+            let decoded: SessionInfo = serde_json::from_value(wire).unwrap();
+            assert_eq!(decoded.reports_work(), known);
+            assert_eq!(decoded.activity_uncertain(), unknown);
+        }
     }
 
     /// A row cached before protocol 79 takes the ordinary attach path. Only
@@ -7241,6 +7299,8 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             restart_settling: false,
+            has_background_work: false,
+            background_work_unknown: false,
             agent_kind: crate::AgentKind::Generic,
             id: "s1".to_string(),
             title: "demo".to_string(),
@@ -9465,6 +9525,8 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             restart_settling: false,
+            has_background_work: false,
+            background_work_unknown: false,
             agent_kind,
             id: "s1".to_string(),
             title: "demo".to_string(),
@@ -9706,6 +9768,8 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             restart_settling: false,
+            has_background_work: false,
+            background_work_unknown: false,
             id: "s1".to_string(),
             title: "demo".to_string(),
             created_at: 1_700_000_000,
@@ -9768,6 +9832,8 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             restart_settling: false,
+            has_background_work: false,
+            background_work_unknown: false,
             agent_kind: crate::AgentKind::Generic,
             id: "s1".to_string(),
             title: "demo".to_string(),
@@ -9920,6 +9986,8 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             restart_settling: false,
+            has_background_work: false,
+            background_work_unknown: false,
             agent_kind: crate::AgentKind::Generic,
             id: "s1".to_string(),
             title: "demo".to_string(),
@@ -9969,6 +10037,8 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             restart_settling: false,
+            has_background_work: false,
+            background_work_unknown: false,
             agent_kind: crate::AgentKind::Generic,
             id: "s1".to_string(),
             title: "demo".to_string(),
@@ -10014,6 +10084,8 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             restart_settling: false,
+            has_background_work: false,
+            background_work_unknown: false,
             agent_kind: crate::AgentKind::Generic,
             id: "s1".to_string(),
             title: "demo".to_string(),
@@ -10125,6 +10197,8 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             restart_settling: false,
+            has_background_work: false,
+            background_work_unknown: false,
             agent_kind: crate::AgentKind::Generic,
             id: "s1".to_string(),
             title: "demo".to_string(),
@@ -10838,6 +10912,8 @@ mod tests {
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
                 restart_settling: false,
+                has_background_work: false,
+                background_work_unknown: false,
                 agent_kind: crate::AgentKind::Generic,
                 id: "s1".to_string(),
                 title: "demo".to_string(),
@@ -11062,6 +11138,8 @@ mod tests {
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
                 restart_settling: false,
+                has_background_work: false,
+                background_work_unknown: false,
                 agent_kind: crate::AgentKind::Generic,
                 id: "s1".to_string(),
                 title: "demo".to_string(),
@@ -11212,6 +11290,8 @@ mod tests {
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
                         restart_settling: false,
+                        has_background_work: false,
+                        background_work_unknown: false,
                         agent_kind: crate::AgentKind::Generic,
                         id: "s1".to_string(),
                         title: "renamed title".to_string(),
@@ -11834,6 +11914,8 @@ mod tests {
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
                 restart_settling: false,
+                has_background_work: false,
+                background_work_unknown: false,
                 agent_kind: crate::AgentKind::Generic,
                 id: "s1".to_string(),
                 title: "t".repeat(4096),

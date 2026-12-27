@@ -178,6 +178,8 @@ supervisor use the protocol; they live here because both ends must agree on them
   launch's host that cannot be read (R-6EKEX), whose Unknown must replace any cached status, R-PR742) from a provisional
   unknown; the field defaults to provisional when absent so older cached rows decode (R-W8FW7), and the hello refuses
   older protocol versions because a peer ignoring it retains stale Exited (R-BHMV9, R-62WE3).
+- R-SCEC9: `SessionInfo` carries confirmed background work and incomplete child observations separately. Waiting can
+  coexist with either. Stop clears both flags. Both default to false and are omitted when false.
 - R-36NEP: `SessionInfo.restart_settling` is an additive bool, omitted when false (R-GHG95) and set only beside
   `SessionStatus::Running` while a restarted session is still starting up (R-54KKX). Receivers use it only to silence
   that restart's turn-finished sound (R-5SAXR).
@@ -682,6 +684,20 @@ enforced_by:
 test:crates/farhelm-proto/src/lib.rs::an_authoritative_unknown_is_marked_and_an_unmarked_one_is_provisional,
 test:crates/farhelm-supervisor/src/service/status.rs::a_host_refused_for_good_lists_as_an_authoritative_unknown,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_later_terminal_launch_is_unknown_whatever_the_backup_says
+
+### R-SCEC9: Background work on a session row
+
+`SessionInfo.has_background_work` reports a running subagent or a command continuing past its turn.
+`SessionInfo.background_work_unknown` says Farhelm cannot account for all child activity. The two booleans are
+independent. For example, losing track of one child needn't change what Farhelm knows about another. Each missing field
+reads as false so rows cached without them still decode.
+
+`reports_work` counts Running and Waiting with confirmed background work. `activity_uncertain` counts Unknown and
+incomplete child reports. Restart uses the former (R-ZHVGQ). Suspend considers both (R-AM9XZ, R-0QQ0X). Keep both flags
+with a retained status (R-PR742) and clear them when recording a successful Stop.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::waiting_background_work_round_trips_independently,
+test:crates/farhelm-helm/src/session_cache.rs::provisional_reply_preserves_background_work_and_gaps, review
 
 ### R-36NEP: A restart that is still settling
 

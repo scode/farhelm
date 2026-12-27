@@ -22,11 +22,22 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   would go on refusing a Delete the user had confirmed. The flag is separate from `DeleteGuard`, which Replace and agent
   approvals share and which must never force. Source is the `durable-launch-records-and-force-delete` plan.
 
+- 2026-12-27 (R-MG4R6, R-6A50T, R-7KWMV, R-77XBE, R-BHMV9): PR 5 of `direct-agent-codex`, Decision 7, distinguishes
+  child permission requests and nonblocking forms, limits the actions on a form and requires an explicit choice for
+  consent. A single choice can take custom text instead of a listed option. The defaults preserve the bytes and meaning
+  of saved ACP requests. A viewer ignoring these fields could offer actions the agent doesn't support or submit a
+  consequential answer with a single key. Protocol 127 also gained the live child roster before release. A viewer
+  reattaching needs the current workers even when the transcript has lost all evidence of them.
+
 - 2026-12-27 (R-5B6V2, R-MG4R6, R-77XBE, R-BGGMT, R-62WE3) The maintainer chose one representation of replies and
   thoughts for all direct agents. Protocol 127 gained required item IDs, revisions and a replacement flag before
   release. A viewer ignoring them could append a correction to the original or keep withdrawn text. It also gained
   reported command exit codes and a tagged patch body so the viewer can show an edit without guessing file contents.
   Source is decision 8 of the `direct-agent-codex` plan.
+
+- 2026-12-27 (R-SCEC9, R-BHMV9) The background work flags joined protocol 127 before it shipped. An older reader could
+  overlook work behind a question when deciding whether to ask before a Restart, or freeze a billed sandbox despite
+  missing child reports. Rows cached before the change still decode. Source is decision 3 of plan `direct-agent-codex`.
 
 - 2026-12-27 (R-MG4R6, R-6A50T, R-77XBE, R-7KWMV, R-MQ6EB, R-BHMV9): the `direct-agent-codex` plan distinguishes a
   prompt for the current turn from one explicitly queued for the next. An older peer could ignore the target and send a

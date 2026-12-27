@@ -691,6 +691,7 @@ fn question_answer_fixture() -> Vec<u8> {
         description: None,
         required: true,
         kind: QuestionFieldKind::Choice {
+            other: false,
             options: vec![QuestionOption {
                 id: "o1".to_string(),
                 label: "CSV".to_string(),
@@ -1006,6 +1007,10 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
             let before = expected.strip_suffix(" }").unwrap();
             expected = format!("{before}, restart_settling: {} }}", name == "fallback");
         }
+        // All frozen views through format 11 predate background activity.
+        let before = expected.strip_suffix(" }").unwrap();
+        let expected =
+            format!("{before}, has_background_work: false, background_work_unknown: false }}");
         assert_eq!(expected, status, "{name} restores differently");
         expected_files.push(format!("{name}.blob"));
         expected_files.push(format!("{name}.view.json"));

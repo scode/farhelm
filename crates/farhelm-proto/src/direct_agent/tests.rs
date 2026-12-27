@@ -9,6 +9,7 @@ use super::*;
 /// it.
 fn request() -> PermissionRequest {
     PermissionRequest {
+        child: false,
         request_id: "perm-1".into(),
         requested_at_ms: Some(1_500),
         tool_call: Some("tool-1".into()),
@@ -61,6 +62,9 @@ pub(super) fn question() -> QuestionRequest {
         kind,
     };
     QuestionRequest {
+        blocking: true,
+        submit_only: false,
+        consequential: false,
         request_id: "q1".into(),
         message: "How should the export work?".into(),
         title: Some("Export".into()),
@@ -71,6 +75,7 @@ pub(super) fn question() -> QuestionRequest {
                 "Format",
                 true,
                 QuestionFieldKind::Choice {
+                    other: false,
                     options: vec![
                         option("o1", "CSV", Some("Opens in spreadsheets.")),
                         option("o2", "JSON", None),
@@ -350,10 +355,27 @@ fn every_event() -> Vec<DirectAgentOutput> {
     ]
 }
 
+/// A waiting child can coexist with another worker even when only the waiting row fits.
+fn subagents() -> Subagents {
+    Subagents {
+        rows: vec![Subagent {
+            key: 1,
+            label: "Reviewer".into(),
+            assignment: Some("Check the examples".into()),
+            state: SubagentState::Waiting,
+            started_at_ms: Some(123),
+        }],
+        overflow: 1,
+        background_count: 1,
+        incomplete: false,
+    }
+}
+
 /// One of every live-only output event: those that describe the session's state as it changes and never sit in a
 /// snapshot's transcript, so [`snapshot`] cannot carry them the way it carries [`every_event`].
 fn live_only_events() -> Vec<DirectAgentOutput> {
     vec![
+        DirectAgentOutput::SubagentsUpdated(subagents()),
         DirectAgentOutput::Prompts {
             ledger: "session".into(),
             accepted: 2,
@@ -432,6 +454,7 @@ pub(super) fn snapshot() -> DirectAgentOutput {
         }),
         pending_permissions: vec![request()],
         pending_questions: vec![question()],
+        subagents: subagents(),
         queued_prompts: vec![QueuedPrompt {
             prompt_id: "prompt-2".into(),
             text: "and then the tests".into(),
@@ -566,7 +589,8 @@ fn every_input() -> Vec<DirectAgentInput> {
 /// Every output variant's wire tag, one per variant. The exhaustive match in [`every_output_variant_is_covered`] maps
 /// each variant to its tag, so a new variant fails to compile there until it has one, and its tag must then be listed
 /// here for the fixture check to pass.
-const OUTPUT_TAGS: [&str; 27] = [
+const OUTPUT_TAGS: [&str; 28] = [
+    "subagents_updated",
     "snapshot",
     "prompts",
     "prompts_saved",
@@ -611,6 +635,7 @@ fn every_output_variant_is_covered() {
     for event in &events {
         let tag = match event {
             DirectAgentOutput::Snapshot(_) => "snapshot",
+            DirectAgentOutput::SubagentsUpdated(_) => "subagents_updated",
             DirectAgentOutput::Prompts { .. } => "prompts",
             DirectAgentOutput::PromptsSaved { .. } => "prompts_saved",
             DirectAgentOutput::UserPrompt { .. } => "user_prompt",
@@ -1119,7 +1144,7 @@ fn turn_uncertainty_is_live_only_and_required_on_the_active_turn() {
     assert!(DirectAgentOutput::decode(&serde_json::to_vec(&nested).unwrap()).is_err());
 }
 
-/// A highlight can survive a missing wait time, but carrying it over a changed action or reordered options
+/// A highlight can survive a missing wait time, but carrying it over a different requester, action or option order
 /// could approve something the user never chose.
 #[test]
 fn ask_content_excludes_only_the_observation() {
@@ -1133,6 +1158,14 @@ fn ask_content_excludes_only_the_observation() {
     let mut changed = original.clone();
     changed.body.clear();
     assert!(!original.same_ask_content(&changed));
+    let mut child = original.clone();
+    child.child = true;
+    assert!(!original.same_ask_content(&child));
+    let event = DirectAgentOutput::PermissionRequested(child);
+    assert_eq!(
+        DirectAgentOutput::decode(&event.encode().unwrap()).unwrap(),
+        event
+    );
 }
 
 /// A split ends a turn and a steer keeps it open. The viewer must be able to tell
@@ -1350,6 +1383,7 @@ fn the_phase_is_pinned_and_required() {
         turn: None,
         pending_permissions: vec![],
         pending_questions: Vec::new(),
+        subagents: Subagents::default(),
         queued_prompts: vec![],
         pending: None,
         transcript: vec![],
@@ -1389,6 +1423,7 @@ fn the_snapshot_run_is_pinned_and_required() {
         turn: None,
         pending_permissions: vec![],
         pending_questions: Vec::new(),
+        subagents: Subagents::default(),
         queued_prompts: vec![],
         pending: None,
         transcript: vec![],
@@ -1901,6 +1936,50 @@ fn snapshot_transcript_refuses_a_phase_change() {
     assert!(nested.encode().is_err());
     let bytes = serde_json::to_vec(&nested).unwrap();
     assert!(DirectAgentOutput::decode(&bytes).is_err());
+}
+
+/// Replaying a roster would bring finished workers back to life. Only the snapshot's own bounded,
+/// uniquely keyed list and subsequent live replacements can name them.
+#[test]
+fn subagents_are_bounded_live_state() {
+    let DirectAgentOutput::Snapshot(mut inner) = snapshot() else {
+        unreachable!()
+    };
+    let update = DirectAgentOutput::SubagentsUpdated(subagents());
+    update.validate().unwrap();
+    inner.transcript.push(update);
+    let nested = DirectAgentOutput::Snapshot(inner.clone());
+    assert!(DirectAgentOutput::decode(&serde_json::to_vec(&nested).unwrap()).is_err());
+    inner.transcript.pop();
+    let mut roster = subagents();
+    let mut row = roster.rows[0].clone();
+    roster.rows.push(row.clone());
+    let mut invalid = vec![roster.clone()];
+    let mut zero = subagents();
+    zero.rows[0].key = 0;
+    invalid.push(zero);
+    roster.rows.pop();
+    for key in 2..=4 {
+        row.key = key;
+        roster.rows.push(row.clone());
+    }
+    invalid.push(roster);
+    let mut long = subagents();
+    long.rows[0].label = "x".repeat(DIRECT_AGENT_MAX_LABEL_BYTES + 1);
+    invalid.push(long);
+    let mut long_assignment = subagents();
+    long_assignment.rows[0].assignment = Some("x".repeat(DIRECT_AGENT_MAX_LABEL_BYTES + 1));
+    invalid.push(long_assignment);
+    for roster in invalid {
+        inner.subagents = roster.clone();
+        for event in [
+            DirectAgentOutput::Snapshot(inner.clone()),
+            DirectAgentOutput::SubagentsUpdated(roster),
+        ] {
+            assert!(event.encode().is_err());
+            assert!(DirectAgentOutput::decode(&serde_json::to_vec(&event).unwrap()).is_err());
+        }
+    }
 }
 
 /// Why: a queue update is live-only (R-6A50T). The snapshot's `queued_prompts` is the queue as of the attach; an update

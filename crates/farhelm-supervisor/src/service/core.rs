@@ -4147,7 +4147,7 @@ fn restart_with_refusal(stored: &SessionLaunch, replacement: &SessionLaunch) -> 
 /// working, when the request carries no consent to stop it.
 ///
 /// Consent is asked for only while the agent is working (R-ZHVGQ): an
-/// idle agent, one waiting for input, or one whose status is
+/// idle agent, one only waiting for input, or one whose status is
 /// unknown restarts without it. Asking on every live agent taught people to
 /// click through the prompt. The reading is this supervisor's own, taken at
 /// the call, so a client whose cached status said idle while the agent
@@ -4160,7 +4160,14 @@ fn refuse_unconsented_stop(
     stop_if_running: bool,
     entry: &SessionEntry,
 ) -> Result<(), RequestError> {
-    refuse_unconsented_stop_reading(alive, stop_if_running, &super::status::live_status(entry))
+    // Terminal sessions have only the screen reading. Direct sessions
+    // supply both signals from the same runtime observation.
+    refuse_unconsented_stop_reading(
+        alive,
+        stop_if_running,
+        &super::status::live_status(entry),
+        false,
+    )
 }
 
 /// Whether [`refuse_unconsented_stop`]'s working rule refuses a Restart of
@@ -4175,8 +4182,9 @@ pub(super) fn stop_needs_consent(
     alive: bool,
     stop_if_running: bool,
     status: &SessionStatus,
+    has_background_work: bool,
 ) -> bool {
-    alive && !stop_if_running && *status == SessionStatus::Running
+    alive && !stop_if_running && status.reports_work(has_background_work)
 }
 
 /// [`refuse_unconsented_stop`] for a status read by the caller
@@ -4185,8 +4193,9 @@ pub(super) fn refuse_unconsented_stop_reading(
     alive: bool,
     stop_if_running: bool,
     status: &SessionStatus,
+    has_background_work: bool,
 ) -> Result<(), RequestError> {
-    if stop_needs_consent(alive, stop_if_running, status) {
+    if stop_needs_consent(alive, stop_if_running, status, has_background_work) {
         return Err(RequestError::new(
             ErrorKind::Conflict,
             "this session's agent is working; restarting it stops the agent and its whole \
@@ -8241,6 +8250,8 @@ impl Supervisor {
                         workspace_trust_prompt: false,
                         unsaved_conversation: None,
                         restart_settling: false,
+                        has_background_work: false,
+                        background_work_unknown: false,
                         id: row.id,
                         title: row.title,
                         created_at: row.created_at,
@@ -11668,6 +11679,8 @@ impl Supervisor {
                     workspace_trust_prompt: false,
                     unsaved_conversation: None,
                     restart_settling: false,
+                    has_background_work: false,
+                    background_work_unknown: false,
                     restart_offer: snapshot.restart_offer(
                         row.captured_conversation.as_deref(),
                         row.capture_ownership_version,
@@ -12693,6 +12706,8 @@ impl Supervisor {
             workspace_trust_prompt: false,
             unsaved_conversation: None,
             restart_settling: false,
+            has_background_work: false,
+            background_work_unknown: false,
             id: id.clone(),
             title,
             // The same value just persisted: a fresh mint for a first-time
@@ -15046,6 +15061,8 @@ impl Supervisor {
             workspace_trust_prompt: false,
             unsaved_conversation: None,
             restart_settling: false,
+            has_background_work: false,
+            background_work_unknown: false,
             id: entry.info.id.clone(),
             title: entry.info.title.clone(),
             // A restart is a new LAUNCH GENERATION of the same session, not
@@ -17532,6 +17549,8 @@ impl Supervisor {
             workspace_trust_prompt: false,
             unsaved_conversation: None,
             restart_settling: false,
+            has_background_work: false,
+            background_work_unknown: false,
             id: row.id.clone(),
             title: row.title.clone(),
             created_at: row.created_at,
@@ -22647,6 +22666,8 @@ pub(crate) mod tests {
                 workspace_trust_prompt: false,
                 unsaved_conversation: None,
                 restart_settling: false,
+                has_background_work: false,
+                background_work_unknown: false,
                 agent_kind: farhelm_proto::AgentKind::Generic,
                 id: "s1".to_string(),
                 title: "t".to_string(),

@@ -476,7 +476,17 @@ pub(crate) fn fit_event(mut event: DirectAgentOutput) -> Vec<DirectAgentOutput> 
 // first, though to different sizes: a live update never keeps something a
 // snapshot would have shed before what the update dropped.
 
-/// Drop the agent's commands: a viewer can still type one.
+/// Make room for pending decisions without reporting a busy session as idle.
+fn shed_subagents(state: &mut DirectAgentSnapshot, budget: usize) {
+    if encoded_len(&DirectAgentOutput::Snapshot(state.clone())) <= budget {
+        return;
+    }
+    let roster = &mut state.subagents;
+    roster.overflow = roster.overflow.saturating_add(roster.rows.len() as u32);
+    roster.rows.clear();
+}
+
+/// Drop the agent's commands. A viewer can still type one.
 fn shed_commands(meta: &mut SessionMeta) {
     meta.commands.clear();
 }
@@ -568,6 +578,7 @@ pub(crate) fn cut_to_fit(event: &DirectAgentOutput) -> bool {
         | DirectAgentOutput::PermissionRequested(_)
         | DirectAgentOutput::QuestionResolved { .. }
         | DirectAgentOutput::SessionMetaUpdated(_)
+        | DirectAgentOutput::SubagentsUpdated(_)
         | DirectAgentOutput::PlanUpdated { .. } => true,
         DirectAgentOutput::PermissionResolved { .. }
         | DirectAgentOutput::TurnStarted { .. }
@@ -1239,6 +1250,7 @@ impl Transcript {
                 | DirectAgentOutput::QuestionRequested(_)
                 | DirectAgentOutput::QuestionResponseRefused { .. }
                 | DirectAgentOutput::SessionMetaUpdated(_)
+                | DirectAgentOutput::SubagentsUpdated(_)
                 | DirectAgentOutput::PlanUpdated { .. }
         ) {
             return;
@@ -1746,6 +1758,9 @@ pub(crate) fn snapshot(
         let keep = state.meta.config_options.len() / 2;
         state.meta.config_options.truncate(keep);
     }
+    // Decisions and held prompts must survive even the largest roster.
+    // The count and coverage are also used outside the pinned list.
+    shed_subagents(&mut state, limit / 2);
     let base = base_len(&state);
     let events = &transcript.events;
     state.meta.context = context;
@@ -2122,6 +2137,33 @@ mod tests {
         );
     }
 
+    /// Even when the rows give way, a viewer must still see work
+    /// behind an approval and know that child coverage is incomplete.
+    #[test]
+    fn subagents_give_way_before_pending_decisions() {
+        use farhelm_proto::direct_agent::{Subagent, SubagentState};
+        let mut state = snapshot_state();
+        state.pending_questions.push(padded_question("q1", 8192));
+        state.subagents.incomplete = true;
+        state.subagents.background_count = 1;
+        state.subagents.overflow = 2;
+        state.subagents.rows.push(Subagent {
+            key: 1,
+            label: "worker".into(),
+            assignment: None,
+            state: SubagentState::Running,
+            started_at_ms: None,
+        });
+        let questions = state.pending_questions.clone();
+        let budget = encoded_len(&DirectAgentOutput::Snapshot(state.clone())) - 1;
+        shed_subagents(&mut state, budget);
+        assert_eq!(state.pending_questions, questions);
+        assert!(state.subagents.rows.is_empty());
+        assert_eq!(state.subagents.overflow, 3);
+        assert_eq!(state.subagents.background_count, 1);
+        assert!(state.subagents.incomplete);
+    }
+
     fn snapshot_state() -> DirectAgentSnapshot {
         DirectAgentSnapshot {
             conversation: 0,
@@ -2132,6 +2174,7 @@ mod tests {
             turn: None,
             pending_permissions: Vec::new(),
             pending_questions: Vec::new(),
+            subagents: Default::default(),
             queued_prompts: Vec::new(),
             pending: None,
             transcript: Vec::new(),
@@ -3043,6 +3086,7 @@ mod tests {
             })
             .collect();
         let record = DirectAgentOutput::PermissionRequested(PermissionRequest {
+            child: false,
             requested_at_ms: Some(20),
             request_id: "p0".into(),
             tool_call: Some("c1".into()),
@@ -3609,6 +3653,7 @@ mod tests {
         // As many control-character options per request as keeps all of
         // them within their byte budget together.
         let request = |index: usize, options: usize| PermissionRequest {
+            child: false,
             requested_at_ms: Some(u64::MAX),
             request_id: format!("p{index}"),
             tool_call: Some(id(format!("t{index}"))),
@@ -3714,6 +3759,7 @@ mod tests {
                 }),
                 pending_permissions: pending_permissions.clone(),
                 pending_questions: pending_questions.clone(),
+                subagents: Default::default(),
                 queued_prompts: queued_prompts.clone(),
                 transcript: Vec::new(),
                 earlier_omitted: false,
@@ -3770,6 +3816,9 @@ mod tests {
             DIRECT_AGENT_MAX_QUESTION_FIELDS, QuestionField, QuestionFieldKind, question_bytes,
         };
         let mut request = farhelm_proto::direct_agent::QuestionRequest {
+            blocking: true,
+            submit_only: false,
+            consequential: false,
             request_id: request_id.to_string(),
             message: "?".to_string(),
             title: None,

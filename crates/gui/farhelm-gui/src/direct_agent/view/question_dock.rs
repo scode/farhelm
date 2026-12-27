@@ -6,15 +6,15 @@
 //!
 //! ## One form at a time, and never over a permission
 //!
-//! The dock shows the form that has waited longest. A permission request takes the whole prompt area while it waits,
-//! since it can be holding up a command, and an open form shrinks to its strip then. The activity line counts both, so
-//! a form never hides that something else waits (R-N40W8).
+//! The dock shows the oldest blocking question, then the oldest optional one. A permission takes the prompt area,
+//! since it can be holding up a command, and an open form shrinks to its strip then. The activity line counts
+//! permissions and blocking forms together (R-N40W8).
 //!
 //! ## Opening by itself, and giving way
 //!
 //! A form that arrives while the user is typing must not take the keys from under their fingers, and one that arrives
 //! while they wait should be ready to answer. The dock decides once, at the first frame that shows the form in the
-//! open: it opens if focus is in the prompt editor and the editor is empty and has been left alone for
+//! open: only a blocking question opens if focus is in the prompt editor and the editor is empty and left alone for
 //! [`IDLE_AFTER`]. In every other case it stays a strip with an `Answer →` button. It doesn't decide again while the
 //! user stays in the session, so clearing a draft later opens nothing. Coming back from another session does decide
 //! again, whether that builds a new view or finds this one kept ([`DirectAgentView::left_for_another_session`]).
@@ -30,7 +30,8 @@
 //! Submit, Decline and Cancel question can't be taken back, so they work only from a fresh press once the form has been
 //! in view, uncovered, for [`ASK_GUARD`], as a permission's answers do (R-K1HWE). Choosing an option, moving between
 //! steps and minimizing send nothing and need no wait. The guard starts over when the review comes up, since the button
-//! under the pointer means something else then.
+//! under the pointer means something else then. When an answer can grant access, even a single field gets a
+//! review showing the whole request, and pressing Enter in the review body does nothing.
 //!
 //! ## Sending
 //!
@@ -39,7 +40,7 @@
 //! answer never arrived. Both are kept with the answers ([`Said`]). Once the answer settles, the user can lose the
 //! view before returning to see the result, for example by visiting enough other conversations (R-CZFGC).
 
-use farhelm_proto::direct_agent::{QuestionAction, QuestionRequest};
+use farhelm_proto::direct_agent::{QuestionAction, QuestionFieldKind, QuestionRequest};
 
 use super::*;
 use crate::direct_agent::question::{Form, Label, Problem, Said, Stage};
@@ -82,7 +83,7 @@ fn aside(id: impl Into<ElementId>, words: &'static str) -> gpui::Stateful<gpui::
         .child(words)
 }
 
-/// Said when Enter tries to send a draft past a waiting form. The agent couldn't take it before the answer anyway.
+/// Enter tried to send a prompt while the agent needs an answer to a blocking question.
 pub(crate) const QUESTION_FIRST_TEXT: &str =
     "Answer the agent's question first. Your draft is kept here.";
 const BOTH_TEXT: &str = "Both answers will be sent";
@@ -192,7 +193,6 @@ impl Dock {
         kept: Option<QuestionDraft>,
         cx: &mut App,
     ) -> Self {
-        let kept = kept.filter(|kept| kept.form.is_for(&request));
         let (open, said) = kept
             .as_ref()
             .map_or((false, None), |kept| (kept.open, kept.said.clone()));
@@ -298,6 +298,15 @@ fn submission_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+/// An optional form may never get an answer. It can't stand between the user and the agent's next blocking
+/// question. Preserve arrival order within each group, both live and when restoring a snapshot.
+fn first_question(waiting: &[QuestionRequest]) -> Option<&QuestionRequest> {
+    waiting
+        .iter()
+        .find(|q| q.blocking)
+        .or_else(|| waiting.first())
+}
+
 impl DirectAgentView {
     /// Take the form up and fill it in with `fill`, for a screenshot of a state that many keys lead to.
     #[cfg(test)]
@@ -324,6 +333,11 @@ impl DirectAgentView {
     /// event left.
     pub(super) fn question_waits(&self) -> bool {
         self.closed().is_none() && !self.transcript.questions().is_empty()
+    }
+
+    /// Optional questions need an Answer button, but leave the prompt, its shortcuts and dictation alone.
+    pub(super) fn blocking_question(&self) -> bool {
+        self.question_waits() && self.transcript.questions().iter().any(|q| q.blocking)
     }
 
     /// Whether the form has the keys, so that no editor is drawn.
@@ -374,39 +388,40 @@ impl DirectAgentView {
     /// waiting. Here rather than at the next draw, since a view the user switched away from isn't drawn and its answer
     /// still has to settle (R-CZFGC).
     pub(super) fn follow_questions(&mut self, snapshot: bool, cx: &mut Context<Self>) {
-        let mut unlocked = false;
         // An agent that is over takes no answer, so one on its way to it is settled too: nothing will ever come back.
-        let front = self
-            .closed()
-            .is_none()
-            .then(|| self.transcript.questions().first())
-            .flatten();
-        match (&mut self.dock, front) {
-            (Some(dock), Some(front)) if dock.form.is_for(front) => {
-                if snapshot {
-                    // Another connection's state, so what the user saw before it no longer says what an answer means
-                    // (R-N40W8). Every new connection comes through here, so the dock needs no note of its own of which
-                    // one it was seen on.
-                    if dock.sending {
-                        dock.unlock(Said::NotTaken);
-                        unlocked = true;
-                    } else {
-                        dock.disarm();
-                    }
-                }
+        let waiting = if self.closed().is_none() {
+            self.transcript.questions()
+        } else {
+            &[]
+        };
+        drafts::retain_questions(&self.target.session, waiting, cx);
+        let front = first_question(waiting);
+        if let Some(dock) = &mut self.dock {
+            let pending = waiting.iter().any(|q| dock.form.is_for(q));
+            let unlocked = snapshot && pending && dock.sending;
+            if unlocked {
+                dock.unlock(Said::NotTaken);
+            } else if snapshot {
+                // A new connection always needs its own presentation (R-N40W8).
+                dock.disarm();
             }
-            (Some(_), _) => {
+            // Keep the sending dock until we can settle the answer. Otherwise an intervening blocking
+            // question could make us forget the submission ID and lose the host's refusal.
+            let replaced =
+                !pending || (!dock.sending && !front.is_some_and(|q| dock.form.is_for(q)));
+            if replaced && pending {
+                // Coming back to an optional question mustn't take the editor away again.
+                dock.shrink();
+                self.keep_answers(cx);
+            } else if unlocked {
+                self.keep_answers(cx);
+            }
+            if replaced {
                 self.left_dock = self.dock.take().map(|dock| dock.frame);
-                drafts::forget_question(&self.target.session, cx);
             }
-            (None, None) => drafts::forget_question(&self.target.session, cx),
-            // The next draw makes the dock, and judges a kept draft against the form then.
-            (None, Some(_)) => {}
         }
-        if unlocked {
-            self.keep_answers(cx);
-        }
-        if !self.question_waits() && self.refusal == Some(ViewRefusal::Static(QUESTION_FIRST_TEXT))
+        if !self.blocking_question()
+            && self.refusal == Some(ViewRefusal::Static(QUESTION_FIRST_TEXT))
         {
             self.refusal = None;
         }
@@ -418,9 +433,9 @@ impl DirectAgentView {
     ///
     /// Not for a switch to a shell tab: that isn't leaving the session, so nothing opens on the way back.
     pub(crate) fn left_for_another_session(&mut self, cx: &App) {
-        let kept = drafts::question(&self.target.session, cx);
         if let Some(dock) = &mut self.dock {
-            dock.decided = kept.is_some_and(|kept| kept.form.is_for(dock.form.request()));
+            dock.decided =
+                drafts::question(&self.target.session, dock.form.request(), cx).is_some();
         }
     }
 
@@ -450,7 +465,7 @@ impl DirectAgentView {
         }
     }
 
-    /// Before each draw: show the form that waits longest, decide whether it opens, give way to what comes first, and
+    /// Before each draw: show the first eligible form, decide whether it opens, give way to what comes first, and
     /// start its guard.
     pub(super) fn follow_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let was_answering = self
@@ -461,15 +476,15 @@ impl DirectAgentView {
             self.dock = None;
             return;
         }
-        let Some(front) = self.transcript.questions().first() else {
+        let Some(front) = first_question(self.transcript.questions()) else {
             return;
         };
         if self
             .dock
             .as_ref()
-            .is_none_or(|dock| !dock.form.is_for(front))
+            .is_none_or(|dock| !dock.sending && !dock.form.is_for(front))
         {
-            let kept = drafts::question(&self.target.session, cx);
+            let kept = drafts::question(&self.target.session, front, cx);
             self.docks += 1;
             self.dock = Some(Dock::new(front.clone(), self.docks, kept, cx));
         }
@@ -496,7 +511,7 @@ impl DirectAgentView {
         }
         if !dock.decided && uncovered && !asked {
             dock.decided = true;
-            dock.open = in_editor && !busy && rested;
+            dock.open = dock.form.request().blocking && in_editor && !busy && rested;
         }
         if dock.open && !dock.engaged {
             if dock.frame.contains_focused(window, cx) {
@@ -586,7 +601,9 @@ impl DirectAgentView {
                 };
                 state.set_text(dock.form.typed(field).to_owned(), window, cx);
                 state.set_placeholder(
-                    if dock.form.field(field).required {
+                    if dock.form.write_in(field) {
+                        "Or type another answer"
+                    } else if dock.form.field(field).required {
                         "Your answer"
                     } else {
                         "Your answer (optional)"
@@ -733,12 +750,14 @@ impl DirectAgentView {
         cx.notify();
     }
 
-    /// Focus the part of the form its keys act on: the options, else the text box, or the review's Submit.
+    /// A review that can grant access lands on the question itself. Another Enter mustn't grant anything.
+    /// Ordinary reviews still land on Submit.
     pub(super) fn focus_dock(&self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dock) = &self.dock else {
             return;
         };
         let target = match (dock.form.stage(), dock.form.choice_on_screen(), &dock.input) {
+            (Stage::Review, ..) if dock.form.request().consequential => dock.body.clone(),
             (Stage::Review, ..) => dock.submit.clone(),
             (Stage::Fill, None, Some(input)) => input.state.focus_handle(cx),
             (Stage::Fill, ..) => dock.body.clone(),
@@ -946,22 +965,20 @@ impl DirectAgentView {
         dock.guard.elapsed(cx)
             && dock.open
             && !dock.sending
-            && self
-                .transcript
-                .questions()
-                .first()
+            && first_question(self.transcript.questions())
                 .is_some_and(|front| dock.form.is_for(front))
             && self.transcript.ask().is_none()
             && self.ask_uncovered(window, cx)
     }
 
-    /// Enter in the form, or its primary button by keyboard: on to the next step, or out if this screen submits.
+    /// Enter in the body or text box advances to review. A consequential answer can only leave through the
+    /// Submit button itself, activated explicitly by click or with focus on it.
     fn advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dock) = &self.dock else {
             return;
         };
         if dock.form.submits() {
-            if self.dock_ready(window, cx) {
+            if !dock.form.request().consequential && self.dock_ready(window, cx) {
                 self.respond(Act::Submit, cx);
             }
         } else {
@@ -987,12 +1004,24 @@ impl DirectAgentView {
             Go::Step(index) => dock.form.go_to(index),
             Go::Edit(index) => dock.form.edit(index),
             Go::Pick(row) => {
-                dock.form.pick(row);
+                if dock.form.pick(row)
+                    && dock
+                        .input
+                        .as_ref()
+                        .is_some_and(|input| dock.form.write_in(input.field))
+                {
+                    // Recreate the box from the selection. Otherwise the next read_field would put the
+                    // old text straight back and silently undo the user's pick.
+                    dock.input = None;
+                }
                 dock.scroll.scroll_to_item(dock.first_row + row);
                 moved = false;
             }
             Go::Clear(field) => {
                 dock.form.clear(field);
+                if dock.form.write_in(field) {
+                    dock.input = None;
+                }
                 moved = false;
             }
         }
@@ -1021,6 +1050,9 @@ impl DirectAgentView {
         else {
             return;
         };
+        if dock.form.request().submit_only && act != Act::Submit {
+            return;
+        }
         let (action, content) = match act {
             Act::Submit => {
                 let Some(content) = dock.form.submit(&dock.submission) else {
@@ -1110,6 +1142,7 @@ impl DirectAgentView {
     /// The controls at the end of the activity line while a form waits: Stop turn, which needs no presses to put the
     /// form away and take waiting prompts back first, as Escape does (R-ATSYP), and the way into the form or out of it.
     /// While a permission request has the prompt area there is no way in, but the turn can still be stopped.
+    /// An optional question may outlive that turn. Then only Answer or Minimize remains.
     pub(super) fn dock_controls(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.inert {
             return None;
@@ -1165,7 +1198,9 @@ impl DirectAgentView {
             .flex()
             .gap(px(6.))
             .ml_auto()
-            .child(stop)
+            .children(
+                (self.transcript.turn().is_some() || dock.form.request().blocking).then_some(stop),
+            )
             .children((!asked).then_some(toggle));
         Some(focus::track(controls, &dock.controls, focus::OnPress::Keep).into_any_element())
     }
@@ -1269,8 +1304,7 @@ impl DirectAgentView {
             .children(self.dock_steps(cx))
             .child(region)
             .child(self.dock_footer(window, cx)?);
-        // On the whole form and not only on what scrolls: its steps and buttons are outside that, and a review is read
-        // with focus on Submit.
+        // Include the steps and buttons. An ordinary review opens with focus on Submit.
         let frame = scroll_from_controls(frame, &dock.scroll);
         // Only its descendants take focus. The handle says whether any of them has it.
         let frame = focus::track(frame, &dock.frame, focus::OnPress::Keep);
@@ -1292,7 +1326,7 @@ impl DirectAgentView {
     /// nor in the review, which lists them all.
     fn dock_steps(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let dock = self.dock.as_ref()?;
-        if dock.form.single_screen() || dock.form.stage() == Stage::Review {
+        if dock.form.len() == 1 || dock.form.single_screen() || dock.form.stage() == Stage::Review {
             return None;
         }
         let busy = dock.sending || !self.is_live();
@@ -1468,8 +1502,23 @@ impl DirectAgentView {
                             .into_any_element(),
                     );
                 }
-            } else if let Some(input) = dock.input.as_ref().filter(|input| input.field == field) {
+            }
+            if let Some(input) = dock.input.as_ref().filter(|input| input.field == field) {
+                if dock.form.write_in(field) {
+                    body.push(
+                        aside(
+                            "direct-agent-write-in",
+                            "Typing here replaces your selection.",
+                        )
+                        .into_any_element(),
+                    );
+                }
                 let label = HostSentence::new(format!("{DOCK_INPUT_ID}-label"))
+                    .text(if dock.form.write_in(field) {
+                        "Other answer for "
+                    } else {
+                        ""
+                    })
                     .host(&HostText::from_host(asked.title.as_str()))
                     .accessible_name();
                 // The box edits the raw answer, so a character that draws as nothing is invisible in it. The agent can
@@ -1646,7 +1695,52 @@ impl DirectAgentView {
         let Some(dock) = &self.dock else {
             return div().into_any_element();
         };
-        let title = &dock.form.field(field).title;
+        let question = dock.form.field(field);
+        let title = &question.title;
+        // An option like “Allow” may describe what it grants only in the small print, or only by comparison
+        // with another option. Keep the whole request readable beside the answer at the point of consent.
+        let mut scope = Vec::new();
+        if dock.form.request().consequential {
+            let dim = tone_color(Tone::Dim);
+            // Field IDs can recur in another request, and option IDs in another field. Encode each
+            // part separately so a colon in a host ID can't change where the next part starts.
+            let encode =
+                |id: &str| url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>();
+            let field_id = format!(
+                "{}:{}",
+                encode(&dock.form.request().request_id),
+                encode(&question.id)
+            );
+            if let Some(description) = &question.description {
+                scope.extend(self.dock_prose(&format!("scope:{field_id}"), description, dim));
+            }
+            if let QuestionFieldKind::Choice { options, .. }
+            | QuestionFieldKind::MultiChoice { options, .. } = &question.kind
+            {
+                for choice in options {
+                    let option_id = format!("{field_id}:{}", encode(&choice.id));
+                    scope.extend(self.dock_prose(
+                        &format!("scope-label:{option_id}"),
+                        &choice.label,
+                        dim,
+                    ));
+                    if let Some(description) = &choice.description {
+                        scope.extend(self.dock_prose(
+                            &format!("scope-detail:{option_id}"),
+                            description,
+                            dim,
+                        ));
+                    }
+                }
+            }
+            scope.push(
+                aside(
+                    SharedString::from(format!("direct-agent-answer-heading:{field_id}")),
+                    "Your answer",
+                )
+                .into_any_element(),
+            );
+        }
         let answer = match dock.form.answer_text(field) {
             Some(answer) => {
                 self.dock_prose(&format!("answer-{field}"), &answer, tone_color(Tone::Plain))
@@ -1675,6 +1769,7 @@ impl DirectAgentView {
                                 tone_color(Tone::Dim),
                             )),
                     )
+                    .children(scope)
                     .children(answer),
             )
             .child(
@@ -1779,8 +1874,10 @@ impl DirectAgentView {
             })
         };
         let mut buttons: Vec<AnyElement> = Vec::new();
-        buttons.push(self.act_button_with(Act::Cancel, ready, card_waits, cx));
-        buttons.push(self.act_button_with(Act::Decline, ready, card_waits, cx));
+        if !dock.form.request().submit_only {
+            buttons.push(self.act_button_with(Act::Cancel, ready, card_waits, cx));
+            buttons.push(self.act_button_with(Act::Decline, ready, card_waits, cx));
+        }
         if batch && (review || dock.form.step() > 0) {
             buttons.push(
                 go(Go::Back, "back", "Back", "Go to the previous question").into_any_element(),
@@ -1923,6 +2020,11 @@ impl DirectAgentView {
                 "Dismiss this question without an answer",
             ),
             Act::Decline => ("Decline", None, "Tell the agent you won't answer"),
+            Act::Submit if dock.form.request().consequential => (
+                "Submit answers",
+                None,
+                "Send the answers shown here to the agent",
+            ),
             Act::Submit if dock.form.stage() == Stage::Review => (
                 "Submit answers",
                 Some("Submit answers ↵"),

@@ -42,10 +42,10 @@ reclaim do with agent hosts.
   refuses a mismatch with the last conversation seen before the host went, even across attempts that have yet to open
   one, except for a clear lost with that host. A clear finishing later keeps that matching pair (R-BPTZ2). Restart
   settles all other recorded agent hosts (and current launch when no runtime), re-checks consent and state as the old
-  runtime closes, sweeps pinned trees, starts a fresh host carrying the prompt record and undelivered list, transcript
-  (after an unconfirmed launch no runtime caught up with, the newest settled host's), conversation and (on plain
-  Restart) any persisted model/effort overrides, and ends the old host while keeping shell tabs (Restart with clears the
-  overrides, refusal and unwind matrix in detail).
+  runtime closes (including confirmed background work while Waiting), sweeps pinned trees, starts a fresh host carrying
+  the prompt record and undelivered list, transcript (after an unconfirmed launch no runtime caught up with, the newest
+  settled host's), conversation and (on plain Restart) any persisted model/effort overrides, and ends the old host while
+  keeping shell tabs (Restart with clears the overrides, refusal and unwind matrix in detail).
 - R-BYFGV: Stop sweeps the pinned child tree and keeps the host for the final transcript; Delete preflights all recorded
   runs without displacing the active runtime, sweeps every verified child tree, and ends the runtime and verified hosts
   over kept connections, else by verified signal (an unanswering recorded host only on unconditional Delete; detail).
@@ -258,6 +258,11 @@ test:crates/farhelm-supervisor/src/service/status.rs::a_direct_agent_without_a_r
 
 ### R-BQ832: Restart
 
+Count confirmed background work as working even while the session reads Waiting (R-N0Z5E). Check for consent to stop
+that work both when deciding and under the input lock at close. A wait alone or incomplete tracking alone doesn't
+require that consent. A fresh host inherits neither outstanding decisions nor live worker state from its predecessor.
+Those survive adoption of the same host (R-AE47K).
+
 Plain Restart takes both selectors for `LaunchPlan` from the session's stored `direct_config_overrides` if present
 (exact IDs, R-A6JEC), otherwise from the launch. The decision-time commit (R-K32D7) is the cutoff. A switch while
 Restart settles earlier launches comes too late for this Restart, much as a later clear does for the conversation
@@ -440,6 +445,7 @@ previous host as above. A failed Restart records no pending cleanup while the se
 for the next Restart or Delete (R-SQ6T4). The separator and the choice between resume and load are R-TK73X's.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_rechecks_background_work_at_close,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_after_the_host_is_gone,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::failed_restarts_keep_waiting_prompts_the_surviving_host_never_saved,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_does_not_recover_the_previous_hosts_input,
