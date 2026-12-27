@@ -156,9 +156,8 @@ impl Returned {
             action,
             reason: self.reason,
             detail: match (self.kind, action) {
-                (LaunchNotice::MayStillStart, LaunchAction::Restart) => {
-                    launcher.refusal_words().cloned()
-                }
+                (LaunchNotice::MayStillStart, LaunchAction::Restart)
+                | (LaunchNotice::EnvironmentUnknown, _) => launcher.refusal_words().cloned(),
                 _ => None,
             },
             name,
@@ -222,8 +221,8 @@ enum RunEnd {
     Running,
     /// The launch's session exists on the run's host.
     Completed,
-    /// The launch failed, with the run's reason as the helm words it ("Not launched." and the reason), and whether the
-    /// helm marks its outcome as unknown (a launch task that ended without a result).
+    /// A failed run can still have started a session. The helm supplies the complete message and marks
+    /// an unknown outcome so the waiting notice preserves the warning (R-0NTQR).
     Failed { words: HostText, unknown: bool },
     /// The run is not listed though host progress is available, so how the launch ended cannot be learned (R-74FT7,
     /// R-6XCCZ). The helm lists the run before it admits the launch and pushes a command's changes before its reply, so
@@ -1334,12 +1333,11 @@ fn completed(
     settle(launcher, sent, window, mark, &settled, cx);
 }
 
-/// `launcher`'s environment create ended without a session: its run failed, went away, or was never named. Bring the
-/// launcher back with `words` as a refused create comes back ([`refused`]), keeping its draft, recipe and place
-/// included. The words are shown as they are, with no lead of the launcher's: the helm's failed run already starts with
-/// "Not launched.", and the launcher's own words for a lost run say what is known. When the outcome is `unknown`, the
-/// notice offering the launcher says to check Hosts ([`LaunchNotice::EnvironmentUnknown`]). The words also go on the
-/// create's key as the store's partial result ([`operations::Operations::note`]), where a refused create's words are.
+/// An environment create ended without a confirmed session. Keep the draft, recipe and place included.
+/// The helm's message (R-0NTQR) or the launcher's own words for a lost run stand alone. If cleanup
+/// failed after a lost create reply, the waiting notice needs the whole warning too, since deleting
+/// the environment could kill a running session. The create's key keeps the same words as a partial
+/// result ([`operations::Operations::note`]).
 fn run_failed(
     launcher: Entity<Launcher>,
     sent: Sent,
@@ -1504,10 +1502,8 @@ pub(super) struct RefusedLaunch {
     /// the new folder and presses Launch again (R-3AJV4: "If another create wins the displayed path, Launch reports the
     /// conflict and re-previews", never submitting automatically).
     pub(super) unaccepted: bool,
-    /// The words are complete as they stand, and the launcher draws them without its "Not launched." lead: an
-    /// environment create's failed run, whose message the helm already starts with that lead, the launcher's own
-    /// words for a run whose end it cannot learn, or a Replace with whose new session started, where the lead would be
-    /// untrue.
+    /// The words stand alone for a failed or lost environment run (R-0NTQR) or a Replace with
+    /// whose new session started. Adding "Not launched." would repeat or contradict them.
     pub(super) complete: bool,
 }
 

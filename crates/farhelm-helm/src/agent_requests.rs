@@ -18678,6 +18678,84 @@ mod tests {
         let fixture = crate::provisioning::session_launch_failure_tests::Fixture::new().await;
         let h = &fixture.harness;
         let _gui = h.manager.ui_seat().hold();
+        let (container, task) = allow_container_launch(&fixture).await;
+        let supervisor = fixture.peer(container, false, false);
+        fixture.commands.release_session();
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(20), task)
+            .await
+            .expect("the launch ends once its container may start")
+            .unwrap();
+        let AgentOutcome::Ok {
+            reply: AgentReply::Created { session },
+        } = outcome
+        else {
+            panic!("the allowed launch succeeds, got {outcome:?}")
+        };
+        assert_eq!(session.id, h.session_ref(container, "initial"));
+        supervisor
+            .await
+            .expect("the scripted supervisor saw the create it expects");
+    }
+
+    /// An agent may duplicate a session if an unusable create answer and
+    /// failed cleanup reach it as an ordinary refusal. The agent must hear
+    /// the same reason as the run, with the relay's Timeout and remedy
+    /// (R-MBTTZ). Either a refusal or successful cleanup keeps the old kind.
+    #[farhelm_testtrace::test]
+    async fn an_unconfirmed_container_launch_tells_the_agent_to_check_before_retrying() {
+        for (lost, cleanup_fails) in [(true, true), (false, true), (true, false)] {
+            let fixture = crate::provisioning::session_launch_failure_tests::Fixture::new().await;
+            let h = &fixture.harness;
+            let _gui = h.manager.ui_seat().hold();
+            let (host, task) = allow_container_launch(&fixture).await;
+            let supervisor = if lost {
+                fixture.peer_replying(host, false, |req_id| {
+                    farhelm_proto::ControlMsg::SessionCreated {
+                        req_id,
+                        session: crate::rest_harness::session("..", 100),
+                    }
+                })
+            } else {
+                fixture.peer(host, true, false)
+            };
+            if cleanup_fails {
+                fixture.commands.refuse_removal();
+            }
+            let ended = h.state.provisioning.observe_launch_end();
+            fixture.commands.release_session();
+            ended.await;
+            assert_eq!(supervisor.await.unwrap(), 1);
+            let (kind, message) = refused(task.await.unwrap());
+            let run = fixture.published_launch(host).await;
+            let reason = run.message.unwrap();
+            assert_eq!(run.outcome_unknown, lost && cleanup_fails);
+            if run.outcome_unknown {
+                assert_eq!(kind, ErrorKind::Timeout, "{message}");
+                assert!(reason.contains("The session may have started"), "{reason}");
+                assert!(reason.contains("cleanup-refused"), "{reason}");
+                assert!(reason.contains("CreateSession"), "{reason}");
+                assert_eq!(
+                    message,
+                    format!(
+                        "{reason}; the outcome is unknown — {}",
+                        farhelm_proto::AGENT_MUTATION_UNKNOWN_REMEDY
+                    )
+                );
+            } else {
+                assert_eq!(kind, ErrorKind::Internal, "{message}");
+                assert!(reason.starts_with("Not launched."), "{reason}");
+                assert_eq!(message, reason);
+            }
+            assert!(h.store.notices().await.unwrap().notices.is_empty());
+        }
+    }
+
+    /// Hold the agent's launch after Allow until the test supplies a
+    /// supervisor for the new host and releases the container's start.
+    async fn allow_container_launch(
+        fixture: &crate::provisioning::session_launch_failure_tests::Fixture,
+    ) -> (HostId, tokio::task::JoinHandle<AgentOutcome>) {
+        let h = &fixture.harness;
         // The container's supervisor can only be scripted once the launch has registered the container's host, so its
         // start waits for that.
         fixture.commands.gate_session();
@@ -18707,23 +18785,7 @@ mod tests {
             answer_card(h, "allow").await,
             axum::http::StatusCode::NO_CONTENT
         );
-        let container = fixture.at_session_run().await;
-        let supervisor = fixture.peer(container, false, false);
-        fixture.commands.release_session();
-        let outcome = tokio::time::timeout(std::time::Duration::from_secs(20), task)
-            .await
-            .expect("the launch ends once its container may start")
-            .unwrap();
-        let AgentOutcome::Ok {
-            reply: AgentReply::Created { session },
-        } = outcome
-        else {
-            panic!("the allowed launch succeeds, got {outcome:?}")
-        };
-        assert_eq!(session.id, h.session_ref(container, "initial"));
-        supervisor
-            .await
-            .expect("the scripted supervisor saw the create it expects");
+        (fixture.at_session_run().await, task)
     }
 
     /// Spec: for a Tensorlake sandbox the user's Allow is enough to start the launch, also when automatic creation is

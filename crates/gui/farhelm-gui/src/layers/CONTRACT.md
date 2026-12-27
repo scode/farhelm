@@ -1065,13 +1065,15 @@ notice carries the host's name as its row in Hosts shows it, which is a `HostSen
 environment's label mixes the app's words with host text (R-3YMM2). A waiting launch's notice carries a session title as
 `HostText` when one is known. For Replace with and Restart with this is the source session's live title or the one it
 had when the form opened. For New and Clone it is the name the form shows. A lost Restart reply also leaves the helm's
-warning in the notice as `HostText` (R-Q8HQG). The banner draws the host text with the app's words in a `HostSentence`.
+warning in the notice as `HostText` (R-Q8HQG). For an uncertain sandbox or container launch, the notice carries the
+complete run message (R-0NTQR). The banner draws the host text with the app's words in a `HostSentence`.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::interrupted_upload_batches_use_the_first_nonempty_title,
 test:crates/gui/farhelm-gui/src/main_view_tests.rs::every_window_notice_is_announced_in_its_own_words,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::waiting_forms_follow_the_source_title_until_it_disappears,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::only_an_unconfirmed_restart_with_omits_the_error_lead,
+test:crates/gui/farhelm-gui/src/launcher/environment_launch_tests.rs::waiting_container_launches_keep_their_own_cleanup_warnings,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_save_outlives_the_hover_and_the_terminal,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::leaving_with_the_file_display_open_cancels_one_copy,
 test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::a_late_result_posts_a_notice_that_opens_the_hosts_row

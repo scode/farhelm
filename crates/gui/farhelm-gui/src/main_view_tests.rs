@@ -142,7 +142,9 @@ fn waiting(kind: LaunchNotice) -> Notice {
             LaunchAction::Start
         },
         reason: WaitingReason::Refused,
-        detail: None,
+        detail: (kind == LaunchNotice::EnvironmentUnknown).then(|| {
+            HostText::from_host("The session may have started. Check Hosts before launching again.")
+        }),
         name: Some(HostText::from_host("build\u{202e}\u{200b}")),
         more: 2,
     }))
@@ -275,8 +277,8 @@ fn waiting_notices_explain_the_next_step() {
             EnvironmentUnknown,
             Start,
             Refused,
-            "Farhelm couldn't tell whether the new sandbox or container for “build” finished starting. Check Hosts",
-            "Farhelm couldn't tell whether the new sandbox or container finished starting. Check Hosts",
+            "“build” — The session may have started. Check Hosts",
+            "The session may have started. Check Hosts",
             "see what happened",
         ),
     ] {
@@ -285,9 +287,15 @@ fn waiting_notices_explain_the_next_step() {
                 kind,
                 action,
                 reason,
-                detail: (kind == MayStillStart && action == Restart).then(|| {
-                    HostText::from_host("The agent may already have restarted. Check the session once its host is connected.")
-                }),
+                detail: match (kind, action) {
+                    (MayStillStart, Restart) => Some(HostText::from_host(
+                        "The agent may already have restarted. Check the session once its host is connected.",
+                    )),
+                    (EnvironmentUnknown, _) => Some(HostText::from_host(
+                        "The session may have started. Check Hosts before deleting anything or launching again.",
+                    )),
+                    _ => None,
+                },
                 name,
                 more: 0,
             };

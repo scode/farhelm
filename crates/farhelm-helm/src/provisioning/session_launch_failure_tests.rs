@@ -336,6 +336,21 @@ impl Fixture {
         }
     }
 
+    /// Compare the agent answer with the progress clients receive even when
+    /// cleanup removed the host. A per-host lookup would lose that last run.
+    pub(crate) async fn published_launch(
+        &self,
+        host: HostId,
+    ) -> farhelm_proto::provisioning::ProvisioningView {
+        self.service
+            .runs()
+            .await
+            .runs
+            .into_iter()
+            .find(|run| run.host_id == host)
+            .unwrap()
+    }
+
     /// Wait for the run-send oracle before installing a spliced live peer.
     /// The row is already durable, while create remains blocked by our gate.
     pub(crate) async fn at_session_run(&self) -> HostId {
@@ -390,16 +405,9 @@ impl Fixture {
         })
     }
 
-    /// [`Self::peer`] with `reply` building the create's answer from its
-    /// request ID, for an answer that is neither a session nor a refusal.
-    fn peer_replying(
-        &self,
-        host: HostId,
-        expected_hook_setup: bool,
-        reply: impl FnOnce(u64) -> farhelm_proto::ControlMsg + Send + 'static,
-    ) -> tokio::task::JoinHandle<usize> {
-        use farhelm_proto::ControlMsg;
-        use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
+    /// Install a peer before releasing the gate so it sees the first
+    /// request, which for a checkout is a preview rather than a create.
+    fn splice(&self, host: HostId) -> tokio::io::DuplexStream {
         let (client, peer) = tokio::io::duplex(64 * 1024);
         self.harness.fleet.edit(host, |script| {
             *script = crate::rest_harness::HostScript {
@@ -408,23 +416,25 @@ impl Fixture {
                 ..Default::default()
             };
         });
+        peer
+    }
+
+    /// [`Self::peer`] with `reply` building the create's answer from its
+    /// request ID, so a test can supply an unusable reply.
+    pub(crate) fn peer_replying(
+        &self,
+        host: HostId,
+        expected_hook_setup: bool,
+        reply: impl FnOnce(u64) -> farhelm_proto::ControlMsg + Send + 'static,
+    ) -> tokio::task::JoinHandle<usize> {
+        let peer = self.splice(host);
         tokio::spawn(async move {
-            let (read, write) = tokio::io::split(peer);
-            let mut reader = FrameReader::new(read);
-            let mut writer = FrameWriter::new(write);
-            handshake(&mut reader, &mut writer, "supervisor")
-                .await
-                .unwrap();
-            let frame = reader
-                .read_frame()
-                .await
-                .unwrap()
-                .expect("the real launch sent CreateSession");
-            let ControlMsg::CreateSession {
+            let mut supervisor = crate::rest_harness::FakeSupervisor::accept(peer).await;
+            let farhelm_proto::ControlMsg::CreateSession {
                 req_id,
                 setup_persistent_hooks,
                 ..
-            } = parse_control(&frame).unwrap()
+            } = supervisor.recv().await
             else {
                 panic!("unexpected first supervisor request");
             };
@@ -432,7 +442,7 @@ impl Fixture {
                 setup_persistent_hooks, expected_hook_setup,
                 "the first create must carry consent for the agent on this destination"
             );
-            writer.write_control(&reply(req_id)).await.unwrap();
+            supervisor.send(&reply(req_id)).await;
             1
         })
     }
@@ -696,44 +706,50 @@ async fn the_environment_route_answers_202_and_a_refused_launch_ends_its_run() {
     f.commands.assert_ownership_accounted().await;
 }
 
-/// A new environment's launch that lost its create's answer removes the
-/// environment. Once that is done its session cannot start later, so the
-/// failure must not say that it may (R-0NTQR). The ordinary create's reply does
-/// say so.
+/// A lost answer leaves the session's fate open only when cleanup also
+/// fails (R-0NTQR). A supervisor can send the same words in a refusal, so
+/// the dispatch result has to survive until cleanup has its verdict.
 ///
-/// Specified: a create answered with a reply that no create accepts ends the
-/// launch with "Not launched.", the host's missing answer and no word of a
-/// session that may still start. When the environment cannot be removed, the
-/// same words are followed by that and by what to do.
+/// Both the kept run and the retained host's own run must carry the same
+/// complete explanation as the waiter, down to the failed step.
 #[farhelm_testtrace::test]
-async fn an_environment_launch_that_lost_its_answer_is_not_launched() {
-    let unanswered = "Not launched. The host didn't confirm the launch: \
-         the supervisor answered CreateSession with an unexpected SessionDeleted";
-    // The whole text, so it also shows that no word of a session that may
-    // still start is in it.
-    assert_eq!(lose_the_first_answer(false).await, unanswered);
-
-    let kept = lose_the_first_answer(true).await;
-    let then = kept.strip_prefix(unanswered);
-    assert!(
-        then.is_some_and(|then| then.starts_with(". Cleaning up container ")
-            && then.contains(" failed: ")
-            && then.matches("Delete container").count() == 1
-            && !then.contains("..")),
-        "{kept}"
-    );
+async fn container_launch_uncertainty_requires_both_a_lost_create_and_failed_cleanup() {
+    for lost in [false, true] {
+        for cleanup_fails in [false, true] {
+            check_first_answer(lost, cleanup_fails).await;
+        }
+    }
 }
 
-/// The error of an environment launch whose create gets a reply that no create
-/// accepts, with the environment's removal failing too if `cleanup_fails`.
-async fn lose_the_first_answer(cleanup_fails: bool) -> String {
+/// Send either a correlated reply no create accepts or an explicit refusal
+/// with the same diagnostic. Refuse only the session container's removal,
+/// after preparation has already removed its helpers.
+async fn check_first_answer(lost: bool, cleanup_fails: bool) {
+    use farhelm_proto::ControlMsg;
+    const CAUSE: &str = "The host didn't confirm the launch: \
+        the supervisor answered CreateSession with an unexpected SessionDeleted";
     let f = Fixture::new().await;
     f.commands.gate_session();
     let (accepted, result) = f.start().await;
     let host = f.at_session_run().await;
     assert_eq!(host, accepted.host_id);
-    let peer = f.peer_replying(host, false, |req_id| {
-        farhelm_proto::ControlMsg::SessionDeleted {
+    let name = crate::hosts::registry_row(&f.state(), host)
+        .await
+        .unwrap()
+        .podman
+        .unwrap()
+        .name;
+    let removed = f.commands.removed_containers();
+    let peer = f.peer_replying(host, false, move |req_id| {
+        if !lost {
+            return ControlMsg::Error {
+                req_id,
+                kind: farhelm_proto::ErrorKind::Timeout,
+                create_unaccepted: false,
+                message: CAUSE.into(),
+            };
+        }
+        ControlMsg::SessionDeleted {
             req_id,
             archived: false,
             notice: None,
@@ -743,9 +759,113 @@ async fn lose_the_first_answer(cleanup_fails: bool) -> String {
         f.commands.refuse_removal();
     }
     f.commands.release_session();
-    let error = f.finish(host, result).await.unwrap_err().to_string();
+    let error = f.finish(host, result).await.unwrap_err();
     assert_eq!(peer.await.unwrap(), 1);
-    error
+    let unknown = lost && cleanup_fails;
+    assert_eq!(
+        crate::find_cause::<crate::SupervisorTransportError>(&error).is_some(),
+        unknown
+    );
+    let message = format!("{error:#}");
+    let run = f
+        .service
+        .wait_for_run_end(host, &accepted.run_id, Duration::from_secs(10))
+        .await
+        .unwrap();
+    assert_eq!(run.status, RunStatus::Failed);
+    assert_eq!(run.outcome_unknown, unknown, "{message}");
+    assert_eq!(run.message.as_deref(), Some(message.as_str()));
+    let step = run.steps.last().unwrap();
+    assert_eq!(step.status, StepStatus::Failed);
+    assert_eq!(step.message, run.message);
+    let wire = serde_json::to_value(&run).unwrap();
+    assert_eq!(
+        serde_json::from_value::<ProvisioningView>(wire).unwrap(),
+        run
+    );
+    assert!(message.contains(CAUSE), "{message}");
+    assert_eq!(message.starts_with("Not launched."), !unknown, "{message}");
+    if cleanup_fails {
+        assert!(
+            message.contains(&format!("Cleaning up container {name} failed")),
+            "{message}"
+        );
+        assert!(message.contains("cleanup-refused"), "{message}");
+        if unknown {
+            assert!(message.starts_with(
+                "The session may have started. Check Hosts before deleting anything or launching again."
+            ), "{message}");
+        } else {
+            assert_eq!(message.matches("Delete container").count(), 1, "{message}");
+        }
+        let binding = crate::hosts::registry_row(&f.state(), host)
+            .await
+            .unwrap()
+            .podman
+            .unwrap();
+        assert_eq!(binding.name, name);
+        assert_eq!(f.commands.session_ids(), [binding.container_id.unwrap()]);
+        assert_eq!(f.commands.removed_containers(), removed);
+        assert_eq!(f.service.view(host).await.unwrap(), run);
+    } else {
+        assert_eq!(message, format!("Not launched. {CAUSE}"));
+        assert!(
+            !f.store
+                .list_hosts()
+                .await
+                .unwrap()
+                .iter()
+                .any(|row| row.id == host)
+        );
+        assert!(f.commands.session_ids().is_empty());
+        assert_eq!(f.commands.removed_containers().len(), removed.len() + 1);
+    }
+    f.commands.assert_ownership_accounted().await;
+}
+
+/// Losing a checkout preview also leaves a sent request without an answer.
+/// Cleanup can fail, but the session create was never sent (R-0NTQR).
+#[farhelm_testtrace::test]
+async fn losing_the_checkout_preview_cannot_leave_an_unconfirmed_session() {
+    let f = Fixture::new().await;
+    f.commands.gate_session();
+    let (accepted, result) = f
+        .start_with(serde_json::json!({
+            "cwd": "", "command": {"command": "true", "yolo": false},
+            "github_checkout": {"repo": "acme/project", "title": "review"}
+        }))
+        .await;
+    let host = f.at_session_run().await;
+    assert_eq!(host, accepted.host_id);
+    let peer = f.splice(host);
+    f.commands.refuse_removal();
+    f.commands.release_session();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut supervisor = crate::rest_harness::FakeSupervisor::accept(peer).await;
+        assert!(matches!(
+            supervisor.recv().await,
+            farhelm_proto::ControlMsg::GithubCheckoutPreview { .. }
+        ));
+        f.harness.fleet.kill_connection(host);
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "expected preview on {host}: {:?}",
+            f.harness.manager.state(host)
+        )
+    });
+    let error = f.finish(host, result).await.unwrap_err();
+    let run = f.service.view(host).await.unwrap();
+    assert!(!run.outcome_unknown);
+    let message = run.message.unwrap();
+    assert_eq!(message, format!("{error:#}"));
+    assert!(message.starts_with("Not launched."), "{message}");
+    assert!(
+        message.contains("connection closed after the request was sent"),
+        "{message}"
+    );
+    assert!(message.contains("cleanup-refused"), "{message}");
 }
 
 /// A launch task that panics still ends its run, failed with the words the

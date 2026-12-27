@@ -472,30 +472,30 @@ pub(crate) fn agent_removal_refusal(host_name: &str, provider: Option<ProviderKi
     )
 }
 
-/// What a failed first launch says when deleting the machine it had made failed
-/// too: `error` stopped the launch, and `cleanup` is why cleaning up `resource`
-/// did not finish.
+/// Explain why cleaning up a failed first launch did not finish (R-0NTQR).
+/// The machine can be gone while one of its snapshots is left.
 ///
 /// Every provider's launch ends here, so the noun and the button come from the
 /// provider (R-0GR9Q). `cleanup` often names that button itself, with what to do
-/// there; the pointer to Hosts is added only when it does not, so that the user
-/// reads it once. "Cleaning up", not "deleting": the machine can be gone while
-/// one of its snapshots is left.
+/// there. If the create went unanswered, checking for a session must come
+/// before any such instruction, even one that already points to Hosts.
 #[warn(clippy::wildcard_enum_match_arm)]
 pub(crate) fn launch_left_behind(
     provider: ProviderKind,
     resource: &str,
-    error: &str,
     cleanup: &str,
+    create_unanswered: bool,
 ) -> String {
     let (what, button) = match provider {
         ProviderKind::Tensorlake => ("sandbox", "Delete sandbox"),
         ProviderKind::Podman => ("container", "Delete container"),
     };
-    let mut message = format!(
-        "Not launched. {error}{}Cleaning up {what} {resource} failed: {cleanup}",
-        sentence_gap(error)
-    );
+    let mut message = format!("Cleaning up {what} {resource} failed: {cleanup}");
+    if create_unanswered {
+        return format!(
+            "The session may have started. Check Hosts before deleting anything or launching again. {message}"
+        );
+    }
     if !cleanup.contains(button) {
         message.push_str(sentence_gap(cleanup));
         message.push_str(&format!(

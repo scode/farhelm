@@ -92,7 +92,7 @@ their own records.
   seconds and every step is idempotent.
 - R-YER9T: The `SandboxDeleted` proof does not show that the account has no legacy or power-loss leftover sandbox.
 - R-1R701: Bounded sandbox termination and snapshot cleanup finish before the actor and host-owned rows are forgotten,
-  unless the user chooses to forget the sandbox (R-ZSN74); a failure keeps the resource and reason.
+  unless the user chooses to forget the sandbox (R-ZSN74). A failure keeps the host record and reason.
 
 **Sandbox sessions**
 

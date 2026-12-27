@@ -119,13 +119,12 @@ pub struct ProvisioningView {
     pub operation: Option<ProvisioningOperation>,
     pub status: RunStatus,
     pub steps: Vec<StepView>,
-    /// The run's own words about how it ended, for a person. A failed environment launch's message is always the whole
-    /// text to show, so a client shows it as it is and adds no lead of its own: it leads with "Not launched." unless the
-    /// run is [`Self::outcome_unknown`], whose words say to check Hosts instead.
+    /// Show a failed environment launch's message whole (R-0NTQR). It starts with "Not launched." unless
+    /// [`Self::outcome_unknown`] is set, in which case it says to check Hosts.
     pub message: Option<String>,
-    /// Set on a failed run whose outcome the helm does not know: an environment launch whose task panicked, which may
-    /// have left its environment or even its session behind. A client branches on this marker, never on the message's
-    /// words, to tell "may still exist" from "not launched". Absent on the wire, and so false, on every other run.
+    /// An environment launch panicked, or its dispatched session create got no usable answer and cleanup failed.
+    /// The session may exist. Clients use this marker to tell those cases from a definite failure (R-0NTQR).
+    /// Absent on the wire, and so false, on every other run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outcome_unknown: bool,
 }
@@ -218,7 +217,7 @@ mod tests {
     use super::*;
 
     /// A failed run whose outcome is unknown says so in its own field, which every other run leaves off the wire. Why:
-    /// a client must tell a panicked environment launch (it may have left an environment behind) from one that was
+    /// a client must tell an environment launch that may have started a session (R-0NTQR) from one that was
     /// not launched without reading words written for people, and adding the field must not change what any other
     /// run looks like to a client that never heard of it. Specified: false is absent from the JSON and reads back as
     /// false, true is written and read back.

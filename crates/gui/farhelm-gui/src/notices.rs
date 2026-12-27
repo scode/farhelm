@@ -404,13 +404,12 @@ impl WaitingLaunch {
             }
             LaunchNotice::EnvironmentUnknown => {
                 let words = words.text("Farhelm couldn't tell whether the new sandbox or container");
-                if self.name.is_some() {
+                let words = if self.name.is_some() {
                     self.subject(words.text(" for "), "")
-                        .text(" finished starting. Check Hosts before trying again.")
                 } else {
-                    words.text(" finished starting. Check Hosts before trying again — your settings are still in \
-                                the session launcher.")
-                }
+                    words
+                };
+                words.text(" finished starting. Check Hosts before deleting anything or launching again.")
             }
         }
     }

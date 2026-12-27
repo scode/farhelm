@@ -1347,7 +1347,7 @@ impl ProvisioningService {
     ///
     /// The end is published on the launch's run, after the provisioning lock
     /// is let go: completed once the session is cached under the host, or
-    /// failed with the "Not launched." reason. A failure whose cleanup removed
+    /// failed with the full reason (R-0NTQR). A failure whose cleanup removed
     /// the host publishes on the run's kept copy
     /// ([`super::ProvisioningMemory::ended_launches`]), since the
     /// host's own entry went with it. For an agent's launch that same
@@ -1435,20 +1435,37 @@ impl ProvisioningService {
                 )
                 .await;
                 drop(host_write);
-                let message = match cleanup {
+                // Only the create itself can carry CreateUnanswered. A lost
+                // checkout preview also has a transport error, but no session
+                // could have started. Preserve the transport cause for the
+                // agent relay only when cleanup leaves that question open
+                // (R-MBTTZ). All other failures keep their ordinary refusal.
+                let outcome_unknown = cleanup.is_err()
+                    && crate::find_cause::<crate::sessions::CreateUnanswered>(&error).is_some();
+                let failure = match cleanup {
                     Ok(()) => {
                         let reason = format!("{error:#}");
                         let message = format!("Not launched. {reason}");
                         notice_reason = launch.notify_if_unwaited.then_some(reason);
-                        message
+                        refused(message)
                     }
-                    Err(cleanup) => crate::environment::launch_left_behind(
-                        provider,
-                        resource,
-                        &format!("{error:#}"),
-                        &format!("{cleanup:#}"),
-                    ),
+                    Err(cleanup) => {
+                        let advice = crate::environment::launch_left_behind(
+                            provider,
+                            resource,
+                            &format!("{cleanup:#}"),
+                            outcome_unknown,
+                        );
+                        if outcome_unknown {
+                            crate::sessions::advise_unanswered(error, advice)
+                        } else {
+                            let reason = format!("{error:#}");
+                            let gap = farhelm_proto::text::sentence_gap(&reason);
+                            refused(format!("Not launched. {reason}{gap}{advice}"))
+                        }
+                    }
                 };
+                let message = format!("{failure:#}");
                 let mut memory = self.memory.lock().await;
                 // A failed cleanup keeps the host and its own run, which then
                 // carries the failure, and the copy goes.
@@ -1458,10 +1475,11 @@ impl ProvisioningService {
                         step.message = Some(message.clone());
                     }
                     run.status = RunStatus::Failed;
-                    run.message = Some(message.clone());
+                    run.message = Some(message);
+                    run.outcome_unknown = outcome_unknown;
                 }
                 memory.busy.remove(&host);
-                Err(refused(message))
+                Err(failure)
             }
         };
         let unwaited = launch.result.send(result).is_err();

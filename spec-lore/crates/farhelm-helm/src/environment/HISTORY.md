@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-0NTQR, R-74FT7, R-4WPC7): The launch task knows both whether the create went unanswered and whether
+  cleanup failed. Keeping both in its result lets the form, its notice and the waiting agent give the same advice. The
+  maintainer confirmed Timeout for that agent in `uncertain-launch-and-restart-notices`.
+
 - 2026-12-26 (R-TDZ5G) The maintainer's decision in `delete-empty-tensorlake-without-key` (R-SQ526, R-7X291) narrows the
   2026-12-24 refusal. With neither a sandbox ID nor an outstanding create, the ordinary Delete confirmation suffices for
   local removal. With either record, deletion without a key still gets 409. Hosts can offer Forget separately only when

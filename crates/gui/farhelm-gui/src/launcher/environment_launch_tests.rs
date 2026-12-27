@@ -5,7 +5,8 @@
 //! The helm answers an environment create 202 with `{host_id, run_id}` once it admits the launch, and the outcome
 //! arrives on that run in the pushed host progress (R-74FT7). So every launch here is answered
 //! in that order: the run pushed (the channel pushes what a command changed before its reply), the 202, then the run's
-//! end, and for a completed run the read of the new host's sessions. The new host is 99, the run `r1`.
+//! end, and for a completed run the read of the new host's sessions. The first host is 99, the run `r1`.
+//! The test with two waiting forms gives the second its own host and run.
 //!
 //! The fleet is the helm's pinned fixture's first three hosts: host1 (connected, Podman usable), host2 (Podman not
 //! installed) and host3 (no Podman check); the catalog holds `web`, on managed Ubuntu, which a container runs.
@@ -86,7 +87,7 @@ fn run(status: &str, message: Option<&str>, unknown: bool) -> Value {
 
 /// Push host progress as holding `run` alone, under its host.
 pub(super) fn push_run(helm: &mut FakeHelm, cx: &mut VisualTestContext, run: Value) {
-    let key = HostView::key(NEW_HOST);
+    let key = HostView::key(run["host_id"].as_i64().expect("a host for this run"));
     helm.push(CollectionChanges {
         collection: Collection::HostProgress,
         meta: meta(&[key.as_str()]),
@@ -545,9 +546,8 @@ fn an_unseen_quick_launch_into_a_container_is_handed_to_naming(cx: &mut TestAppC
     );
 }
 
-/// R-DS5H8 (which containers follow, R-ADKGZ): a failed launch "shows Not launched. with the reason", and R-1ZYR9: a
-/// failure "restores the same launcher and draft". The helm's run already starts its reason with "Not launched.", so
-/// the launcher must not say it twice, and the recipe and place must survive, or a retry means choosing them again.
+/// A definite failure already starts with "Not launched." (R-0NTQR). The launcher must not say it twice,
+/// and the recipe and place must survive, or a retry means choosing them again (R-1ZYR9).
 /// Specified: the run fails with "Not launched. the image did not build"; the launcher comes back saying exactly that,
 /// still in a container of `web` on host1.
 #[gpui::test]
@@ -633,6 +633,10 @@ fn a_lost_run_the_user_moved_on_from_has_the_environment_notice(cx: &mut TestApp
     assert!(
         matches!(posted.as_slice(), [Notice::WaitingLaunch(launch)] if launch.kind == notices::LaunchNotice::EnvironmentUnknown)
     );
+    assert_eq!(
+        posted[0].text().as_ref(),
+        "Farhelm lost track of this launch. Check Hosts to see if it started before trying again."
+    );
 }
 
 /// A 202 that names no run leaves nothing to follow, so the launch's end cannot be learned, and the launcher must say
@@ -653,31 +657,114 @@ fn a_202_naming_no_run_comes_back_as_unknown(cx: &mut TestAppContext) {
     assert!(!busy(cx));
 }
 
-/// A run the helm marks as ending without a known result (a launch task that ended without one) may have left an
-/// environment behind, so the notice offering its launcher after the user moved on says to check Hosts, not that
-/// nothing launched. Specified: a key press, then the run failing with the marker: nothing opens, and the
-/// environment notice, not the not-launched one, is posted.
+/// A panicked task gives no evidence about cleanup. Keep its own explanation intact when the user
+/// has moved on, even on an unnamed form (R-7K6YC).
 #[gpui::test]
 fn an_unknown_outcome_the_user_moved_on_from_has_its_own_notice(cx: &mut TestAppContext) {
+    const PANIC: &str = "The launch task ended without a result. Check Hosts for the named environment before launching again.";
     let (mut helm, cx) = window(cx);
     let create = launch_container(&mut helm, cx);
     accept(&mut helm, cx, &create);
     keys(cx, "x");
-    push_run(
-        &mut helm,
-        cx,
-        run(
-            "failed",
-            Some(
-                "The launch task ended without a result. Check Hosts for the named environment before launching again.",
-            ),
-            true,
-        ),
-    );
+    push_run(&mut helm, cx, run("failed", Some(PANIC), true));
     assert!(!any_open(cx));
     let posted = cx.update(|_, cx| notices::posted(cx));
     assert!(
         matches!(posted.as_slice(), [Notice::WaitingLaunch(launch)] if launch.kind == notices::LaunchNotice::EnvironmentUnknown)
+    );
+    assert_eq!(posted[0].text().as_ref(), PANIC);
+}
+
+/// A Clone and a New launch can both need inspection in Hosts. The shared notice must follow the
+/// newest draft, then expose the older one's own warning even though that draft has no name. Mixing
+/// up the two cleanup failures might send the user to delete the wrong container (R-0NTQR, R-G2CDR).
+#[gpui::test]
+fn waiting_container_launches_keep_their_own_cleanup_warnings(cx: &mut TestAppContext) {
+    use super::draft::Mode;
+    let (mut helm, cx) = window(cx);
+    let warning = |name: &str| {
+        format!(
+            "The session may have started. Check Hosts before deleting anything or launching again. \
+             Cleaning up container {name} failed: host1 is offline. The host didn't confirm the launch: connection closed"
+        )
+    };
+    let first = warning("older");
+    let second = warning("later\u{202e}");
+    let escaped = warning("later<U+202E>");
+    let create = launch_container(&mut helm, cx);
+    accept(&mut helm, cx, &create);
+    keys(cx, "x");
+    push_run(&mut helm, cx, run("failed", Some(&first), true));
+    assert!(!any_open(cx));
+    assert!(!busy(cx));
+    // Neither the current progress listing nor the newest form can supply the first warning later.
+    drop_run(&mut helm, cx);
+
+    let mut clone = container_draft();
+    clone.mode = Mode::Clone { source: "a".into() };
+    clone.edit_name("second".into());
+    cx.update(|window, cx| {
+        let mark = Mark::take(cx);
+        assert!(open(clone, &mark, window, cx).is_some());
+    });
+    settle(cx);
+    let create = launch_container(&mut helm, cx);
+    let next_run = |status, message, unknown| {
+        let mut next = run(status, message, unknown);
+        next["host_id"] = json!(NEW_HOST + 1);
+        next["run_id"] = json!("r2");
+        next
+    };
+    push_run(&mut helm, cx, next_run("running", None, false));
+    helm.reply(
+        create.id,
+        202,
+        Some(json!({"host_id": NEW_HOST + 1, "run_id": "r2"})),
+    );
+    settle(cx);
+    assert!(busy(cx));
+    keys(cx, "x");
+    push_run(&mut helm, cx, next_run("failed", Some(&second), true));
+    assert!(!any_open(cx));
+    let posted = cx.update(|_, cx| notices::posted_with_sequence(cx));
+    let [(sequence, _)] = posted.as_slice() else {
+        panic!("one shared notice")
+    };
+    let id = format!("notice-words-{sequence}");
+    const COUNT: &str = "notice-more-EnvironmentLaunchUnknown";
+    const OPEN: &str = "notice-open-launcher-EnvironmentLaunchUnknown";
+    assert_eq!(
+        test_support::announced(cx, &id),
+        Some((
+            format!("“second” — {escaped}"),
+            gpui::accesskit::Live::Polite
+        ))
+    );
+    assert_eq!(name_of(cx, COUNT).as_deref(), Some("(+1 more waiting)"));
+    test_support::click(cx, OPEN);
+    assert_eq!(shown_refusal(cx), Some(escaped));
+    assert_eq!(
+        read(cx, |launcher, _, _| launcher.draft.mode.clone()),
+        Mode::Clone { source: "a".into() }
+    );
+    keys(cx, "escape");
+    assert_eq!(
+        test_support::announced(cx, &id),
+        Some((first.clone(), gpui::accesskit::Live::Polite))
+    );
+    assert_eq!(name_of(cx, COUNT), None);
+    test_support::click(cx, OPEN);
+    assert_eq!(shown_refusal(cx), Some(first));
+    assert_eq!(
+        read(cx, |launcher, _, _| launcher.draft.mode.clone()),
+        Mode::New
+    );
+    assert!(cx.update(|_, cx| notices::posted(cx)).is_empty());
+    assert!(
+        !helm
+            .commands()
+            .iter()
+            .any(|command| command.path == "/api/environment-sessions")
     );
 }
 

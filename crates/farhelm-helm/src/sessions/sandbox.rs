@@ -74,11 +74,10 @@ pub(crate) enum EnvironmentConsent {
 /// form (R-JC44E). The outcome lands in the new
 /// environment host's run in the pushed host progress: completed, with the
 /// session already in the session listing under that host, or failed with the
-/// "Not launched." reason, which stays listed even after the launch's cleanup
-/// has removed the host (`ProvisioningService::runs`). A failed run's message
-/// is the whole text to show, its "Not launched." lead included; a failed run
-/// marked `outcome_unknown` (a panicked task) may have left its environment
-/// behind.
+/// full reason, which stays listed even after cleanup removes the host
+/// (`ProvisioningService::runs`). Show the message whole (R-0NTQR). A panic
+/// or an unanswered session create followed by failed cleanup leaves the
+/// outcome unknown. In either case the message says to check Hosts.
 ///
 /// What is refused before admission is an ordinary error reply with nothing
 /// registered. Examples include missing or stale consent (a confirmation that
