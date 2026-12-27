@@ -372,6 +372,7 @@ impl Failing {
     /// Delete session `shown` with the guard the list draws for it.
     async fn delete(&self, shown: &SessionInfo) -> ControlMsg {
         self.send(ControlMsg::DeleteSession {
+            force_damaged_records: false,
             req_id: 2,
             session_id: shown.id.clone(),
             guard: DeleteGuard::for_session(shown),

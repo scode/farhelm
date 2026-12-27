@@ -1252,9 +1252,18 @@ async fn a_frozen_tab_at_restart_is_listed_and_deleted_only_when_covered() {
         .delete_session_with(&session.id, farhelm_proto::DeleteGuard::NothingAlive)
         .await
         .expect_err("the stale confirmation did not cover the tab");
+    assert_eq!(
+        guarded
+            .downcast_ref::<SupervisorError>()
+            .map(SupervisorError::kind),
+        Some(ErrorKind::DeleteNeedsUnconditional)
+    );
     let guarded = format!("{guarded:#}");
     assert!(
-        guarded.contains("cannot be read") && guarded.contains("Check the session and try again."),
+        guarded.contains("cannot be read")
+            && guarded.contains("on its own in the Farhelm app")
+            && guarded.contains("from Hosts")
+            && !guarded.contains("try again"),
         "{guarded}"
     );
     assert!(!process_is_gone(tab_pid), "the refusal left the tab alone");
@@ -1272,20 +1281,14 @@ async fn a_frozen_tab_at_restart_is_listed_and_deleted_only_when_covered() {
     retire(stack.state.path(), sup, client).await;
 }
 
-/// A tab whose launch record is damaged says so when its close is refused,
-/// and does not send the user to a Delete that refuses over the same record.
-///
-/// Why: the record alone names the tab's socket, so neither the close nor
-/// Delete can find its shell (R-06A3M, R-M9NRD). The refusal used to promise
-/// that Delete ends the tab, and following it met a second refusal with no
-/// way on. Spec: a tab's record is overwritten with text that does not decode
-/// while no supervisor runs; the next supervisor lists the tab, refuses its
-/// close as a conflict that names the damage without the tab id and says Delete is
-/// refused too, and refuses an unconditional Delete with the shell's host
-/// still running. With the record's text back, the same Delete ends the host,
-/// so the damage was the only cause.
+/// Close and Delete both name the damaged record and explain how to
+/// delete the session (R-06A3M, R-M9NRD). Only Delete offers an override.
+/// Neither can find the host without its record. Close needs the same
+/// path if lookup itself fails, but neither a reboot nor force-delete
+/// can remove a directory in the record's place. Repair the record and the same
+/// unconditional Delete ends the host.
 #[farhelm_testtrace::test]
-async fn a_tab_with_a_damaged_record_names_it_and_sends_nobody_to_delete() {
+async fn a_tab_with_a_damaged_record_names_it_and_explains_how_to_delete() {
     let stack = Stack::new().await;
     let home = farhelm_teststate::tempdir().expect("home");
     let (sup, client) = stack.supervisor(tab_seams(home.path())).await;
@@ -1321,22 +1324,79 @@ async fn a_tab_with_a_damaged_record_names_it_and_sends_nobody_to_delete() {
     );
     let refused = format!("{refused:#}");
     assert!(
-        refused.contains("saved record is damaged or unreadable")
-            && !refused.contains(&tab.id)
-            && refused.contains("Deleting the session won't work either"),
+        refused.contains(record.to_str().unwrap())
+            && refused.contains("which terminal process belongs to this tab")
+            && refused.contains("still running")
+            && refused.contains("on its own in the Farhelm app")
+            && refused.contains("from Hosts"),
         "{refused}"
     );
     let undeleted = client
         .delete_session(&session.id)
         .await
         .expect_err("Delete reads the same record");
+    assert_eq!(
+        undeleted
+            .downcast_ref::<SupervisorError>()
+            .map(SupervisorError::kind),
+        Some(ErrorKind::DeleteNeedsForce)
+    );
+    let undeleted = format!("{undeleted:#}");
     assert!(
-        format!("{undeleted:#}").contains(name.as_str())
-            && !format!("{undeleted:#}").contains("Check the session and try again"),
-        "{undeleted:#}"
+        undeleted.contains(record.to_str().unwrap())
+            && undeleted.contains("on its own in the Farhelm app")
+            && undeleted.contains("from Hosts")
+            && !undeleted.contains("try again"),
+        "{undeleted}"
     );
     assert!(!process_is_gone(tab_pid), "nothing ended the tab's host");
 
+    // Force the placeholder's fresh lookup to fail before it can read
+    // the contents, without relying on the test user's permissions.
+    std::fs::remove_file(&record).unwrap();
+    std::fs::create_dir(&record).unwrap();
+    assert!(record.is_dir());
+    let refused = client
+        .close_tab(&session.id, &tab.id)
+        .await
+        .expect_err("a directory cannot identify the tab's host");
+    assert_eq!(
+        refused
+            .downcast_ref::<SupervisorError>()
+            .map(SupervisorError::kind),
+        Some(ErrorKind::Conflict)
+    );
+    let refused = format!("{refused:#}");
+    assert!(
+        refused.contains(record.to_str().unwrap())
+            && refused.contains("is a folder")
+            && refused.contains("which terminal process belongs to this tab")
+            && refused.contains("Move the folder aside")
+            && !refused.contains("on its own in the Farhelm app")
+            && !refused.contains("won't work")
+            && !refused.contains("Reboot"),
+        "{refused}"
+    );
+    assert!(
+        !process_is_gone(tab_pid),
+        "a lookup error cannot authorize closing a tab"
+    );
+    // Unlike a damaged file, a directory cannot be unlinked when the
+    // session goes. Asking for more consent would only stop the session
+    // before hitting the same obstruction.
+    let blocked = client
+        .delete_session(&session.id)
+        .await
+        .expect_err("a directory cannot be removed as a record");
+    assert_eq!(
+        blocked
+            .downcast_ref::<SupervisorError>()
+            .map(SupervisorError::kind),
+        Some(ErrorKind::Conflict)
+    );
+    assert!(format!("{blocked:#}").contains("is a folder"));
+    assert!(!process_is_gone(tab_pid));
+    std::fs::remove_dir(&record).unwrap();
     std::fs::write(&record, sound).expect("repair the record");
     client.delete_session(&session.id).await.expect("delete");
     assert!(process_is_gone(tab_pid), "Delete ended the tab's host");
@@ -1541,8 +1601,16 @@ async fn a_tab_runtime_that_becomes_unreadable_is_untold_and_deleted() {
         .delete_session_with(&session.id, farhelm_proto::DeleteGuard::NothingAlive)
         .await
         .expect_err("whether the tab runs cannot be told");
+    assert_eq!(
+        guarded
+            .downcast_ref::<SupervisorError>()
+            .map(SupervisorError::kind),
+        Some(ErrorKind::DeleteNeedsUnconditional)
+    );
     assert!(
         format!("{guarded:#}").contains("Terminal 1 cannot be read")
+            && format!("{guarded:#}").contains("on its own in the Farhelm app")
+            && format!("{guarded:#}").contains("from Hosts")
             && !format!("{guarded:#}").contains(&tab.id),
         "{guarded:#}"
     );

@@ -1295,7 +1295,7 @@ async fn handle_stop_session(
 /// Only a bare `RequestError`, with no context around it, is such a
 /// refusal. `anyhow`'s `downcast` would also find one under context layers,
 /// so a future `.context(..)` over a `RequestError` deep in the check
-/// (`session_hosts`, say) would replace this Internal answer and drop the
+/// (`session_hosts`, say) would replace the full cause and drop the
 /// context that says what failed. The chain length tells the two apart.
 fn delete_check_error(error: anyhow::Error) -> RequestError {
     let error = if error.chain().count() == 1 {
@@ -1307,7 +1307,7 @@ fn delete_check_error(error: anyhow::Error) -> RequestError {
         error
     };
     RequestError::new(
-        ErrorKind::Internal,
+        ErrorKind::Conflict,
         format!(
             "could not check whether this session is still running, so nothing was deleted: \
              {error:#}"
@@ -1318,14 +1318,15 @@ fn delete_check_error(error: anyhow::Error) -> RequestError {
 /// Both session Delete routes check the displayed run before any
 /// teardown or seal. The lifecycle claim the caller holds until cleanup
 /// finishes keeps a Restart or tab open from slipping past this check.
-async fn prepare_session_delete<'a>(
+pub(super) async fn prepare_session_delete<'a>(
     sup: &'a Supervisor,
     entry: &SessionEntry,
     session_id: &str,
     guard: farhelm_proto::DeleteGuard,
+    mode: super::core::DeleteMode,
 ) -> Result<super::teardown::PreparedTeardown<'a>, RequestError> {
     let (alive, hosts) = sup
-        .still_alive_for_delete(entry, guard)
+        .still_alive_for_delete(entry, guard, mode)
         .await
         .map_err(delete_check_error)?;
     if let Some(alive) = alive {
@@ -1336,7 +1337,18 @@ async fn prepare_session_delete<'a>(
     }
     sup.prepare_teardown(entry, session_id, hosts)
         .await
-        .map_err(|error| RequestError::new(ErrorKind::Internal, teardown_failure_message(error)))
+        .map_err(|error| {
+            // A runtime can become unreadable after its first check,
+            // while teardown takes its root (R-NNGTQ). Give that loss
+            // the same recovery as an earlier one.
+            if let TeardownError::HostDiscovery(why) = &error
+                && let Some(refusal) = why.downcast_ref::<RequestError>()
+                && refusal.kind == ErrorKind::DeleteNeedsUnconditional
+            {
+                return mode.unverified(refusal.message.clone());
+            }
+            RequestError::new(ErrorKind::Conflict, teardown_failure_message(error))
+        })
 }
 
 /// Delete's mutation belongs to the supervisor, not to the connection that
@@ -1356,6 +1368,7 @@ async fn handle_delete_session(
     req_id: u64,
     session_id: String,
     guard: farhelm_proto::DeleteGuard,
+    force_damaged_records: bool,
     refuse_if_agent_request_in_flight: bool,
     bulk_replace: bool,
 ) {
@@ -1366,6 +1379,23 @@ async fn handle_delete_session(
     // the delete waits, and the tracked task still owns the permit once the
     // teardown has actually been admitted.
     let mutation = tokio::spawn(async move {
+        // Force only widens the set of *records* Delete can leave
+        // unaccounted for. Permission to end the session is separate.
+        let mode = if force_damaged_records {
+            if guard != farhelm_proto::DeleteGuard::Unconditional {
+                return (
+                    Err(RequestError::new(
+                        ErrorKind::InvalidRequest,
+                        "Ignoring damaged launch records requires unconditional deletion."
+                            .to_string(),
+                    )),
+                    None,
+                );
+            }
+            super::core::DeleteMode::Force
+        } else {
+            super::core::DeleteMode::Ordinary
+        };
         // Claim the fence before admission so a retained mutation does not
         // consume one of the eight process-wide permits while this delete
         // waits. The claim is still BEFORE the lifecycle lock, and that order
@@ -1428,7 +1458,7 @@ async fn handle_delete_session(
                     )
                 })?;
             let prepared =
-                prepare_session_delete(&mutation_sup, &entry, &mutation_id, guard).await?;
+                prepare_session_delete(&mutation_sup, &entry, &mutation_id, guard, mode).await?;
             // A first report can arrive during the replacement launch or
             // even while settling hosts. This is the last point where a
             // refusal keeps the whole source intact. Keep the ordinary
@@ -1623,8 +1653,14 @@ async fn handle_delete_session_or_seal(
                     refuse_if_tabs_open: false,
                 }
             });
-            let prepared =
-                prepare_session_delete(&mutation_sup, &entry, &mutation_id, guard).await?;
+            let prepared = prepare_session_delete(
+                &mutation_sup,
+                &entry,
+                &mutation_id,
+                guard,
+                super::core::DeleteMode::Environment,
+            )
+            .await?;
             let count = mutation_sup
                 .store
                 .seal_unless_other_sessions(&mutation_id)
@@ -3334,6 +3370,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
             .await
         }
         ControlMsg::DeleteSession {
+            force_damaged_records,
             bulk_replace,
             req_id,
             session_id,
@@ -3347,6 +3384,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
                 req_id,
                 session_id,
                 guard,
+                force_damaged_records,
                 refuse_if_agent_request_in_flight,
                 bulk_replace,
             )
@@ -6759,6 +6797,7 @@ mod tests {
         let (mut delete_tasks, mut delete_rx) = dispatch_for_test(
             &sup,
             ControlMsg::DeleteSession {
+                force_damaged_records: false,
                 bulk_replace: false,
                 req_id: 1,
                 session_id: "s1".to_string(),
@@ -6825,6 +6864,7 @@ mod tests {
             let (mut tasks, mut rx) = dispatch_for_test(
                 &sup,
                 ControlMsg::DeleteSession {
+                    force_damaged_records: false,
                     bulk_replace: false,
                     req_id: 1,
                     session_id: target.into(),
@@ -6868,6 +6908,7 @@ mod tests {
                 dispatch_for_test(
                     &sup,
                     ControlMsg::DeleteSession {
+                        force_damaged_records: false,
                         bulk_replace: false,
                         req_id,
                         session_id: "s1".to_string(),
@@ -7187,6 +7228,7 @@ mod tests {
         let (mut delete_tasks, mut delete_rx) = dispatch_for_test(
             &sup,
             ControlMsg::DeleteSession {
+                force_damaged_records: false,
                 bulk_replace: false,
                 req_id: 2,
                 session_id: "asker".to_string(),

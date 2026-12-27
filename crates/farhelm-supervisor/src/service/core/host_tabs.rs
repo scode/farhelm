@@ -27,8 +27,7 @@
 //! Beside the tag, every tab host start writes a launch record (R-WBJ5C,
 //! the agent launch's record under a tab's name, `host_launch`'s "The launch
 //! record"), before its first stage is given the spec, under the supervisor's
-//! `host_scan` fence as an agent start holds it. The record stays until the
-//! host is confirmed ended or startup recognizes an earlier boot (R-CKFZJ).
+//! `host_scan` fence as an agent start holds it.
 //! It isn't a registry of tabs. It is how Close and Delete find a tab
 //! host no runtime holds, and how a restarted supervisor
 //! knows which socket to ask, cross-checked against the host's tag.
@@ -1057,7 +1056,7 @@ pub(super) enum CloseSource {
 enum MainProgram {
     Running,
     FailedRun,
-    Ended(farhelm_proto::RestartOffer),
+    Ended,
 }
 
 /// A tab that hasn't reconnected since a restart can need the same
@@ -1092,7 +1091,6 @@ fn unreadable_tab_way_out(
             reason,
             Unavailability::Unidentified(_)
                 | Unavailability::UnreadableTabRecord(_)
-                | Unavailability::UnreadableTag(_)
                 | Unavailability::Replaced
         )
     {
@@ -1103,13 +1101,9 @@ fn unreadable_tab_way_out(
             " You can try deleting the session. This also ends the main shell."
         }
         MainProgram::Running => " You can try deleting the session. This also ends the agent.",
-        MainProgram::Ended(offer)
-            if offer.can_restart() && launch.restart_compatibility_refusal().is_none() =>
-        {
-            " You can try restarting the session, then deleting it while the agent is running."
-        }
-        MainProgram::Ended(_) | MainProgram::FailedRun => {
-            " Closing the tab can't end this terminal."
+        MainProgram::Ended => " Deleting the session may end this terminal.",
+        MainProgram::FailedRun => {
+            " Deleting the session may end this terminal. It also stops the agent if it's still running."
         }
     }
 }
@@ -1172,7 +1166,7 @@ impl Supervisor {
             warn!(session = %entry.info.id, tab = %tab_id, %reason, "cannot close an unreadable terminal");
             let info = crate::service::status::entry_info(entry);
             let main = if source == CloseSource::Stop || info.agent_known_ended() {
-                MainProgram::Ended(info.restart_offer)
+                MainProgram::Ended
             } else if info.failed_run_guard().is_some() {
                 MainProgram::FailedRun
             } else {
@@ -1245,15 +1239,42 @@ impl Supervisor {
             ));
         }
         let path = crate::launch::tab_host_record_path(&self.state_dir, id, &tab.tab_id);
-        let path = crate::launch::lookup_host_record(&path, self.boot_tag()).await.map_err(|error| {
-            warn!(session = %id, tab = %tab.tab_id, %error, "could not locate tab record");
-            refused("'s saved record is damaged or unreadable. Deleting the session won't work either while that record can't be read")
-        })?;
+        let path = crate::launch::lookup_host_record(&path, self.boot_tag())
+            .await
+            .map_err(|error| {
+                warn!(session = %id, tab = %tab.tab_id, %error, "could not locate tab record");
+                if error.kind() == std::io::ErrorKind::IsADirectory {
+                    return RequestError::new(
+                        ErrorKind::Conflict,
+                        format!("Farhelm can't tell which terminal process belongs to this tab because {error}. Move the folder aside on this machine and restore the original record before trying to close the tab again."),
+                    );
+                }
+                if error.kind() != std::io::ErrorKind::InvalidData {
+                    return refused(&format!("'s saved record couldn't be located ({error})"));
+                }
+                // The lookup names the non-regular entry or reports multiple
+                // matches. The base path may not exist, and neither case
+                // proves a reboot can clear the obstruction (R-CKFZJ).
+                RequestError::new(
+                    ErrorKind::Conflict,
+                    format!(
+                        "Farhelm can't tell which terminal process belongs to this tab or whether it's still running \
+                         ({error}). If a newer Farhelm wrote the record, update Farhelm on this machine. {}",
+                        crate::service::session_hosts::DELETE_RECOVERY
+                    ),
+                )
+            })?;
         let record = read_launch_record(&path)
             .await
             .map_err(|error| {
                 warn!(session = %id, tab = %tab.tab_id, path = %path.display(), error = %format!("{error:#}"), "unreadable tab record");
-                refused("'s saved record is damaged or unreadable. Deleting the session won't work either while that record can't be read")
+                RequestError::new(
+                    ErrorKind::Conflict,
+                    format!(
+                        "Farhelm can't tell which terminal process belongs to this tab. {}",
+                        crate::service::session_hosts::damaged_record_message(&path, true)
+                    ),
+                )
             })?
             .ok_or_else(|| refused("'s saved record is missing"))?;
         // A fresh refusal about a foreign socket or damaged record
@@ -2339,16 +2360,16 @@ mod tests {
     /// A lost connection can recover even after adoption, and a newer
     /// format needs a newer reader. Neither warrants losing the session.
     /// For lasting failures check what Delete could do with a later peer,
-    /// including an ended session that only offers Restart with.
+    /// even when the main program ended or never identified its run.
     #[farhelm_testtrace::test]
     fn a_refused_close_advises_only_a_delete_that_would_end_the_tab() {
         use crate::hosts::{Unavailable, UnreadableTag};
         use MainProgram::{Ended, FailedRun, Running};
-        use farhelm_proto::{LaunchHarness, LaunchSelection, RestartOffer, SessionLaunch};
+        use farhelm_proto::{LaunchHarness, LaunchSelection, SessionLaunch};
         use farhelm_terminal_emulator::SnapshotError;
 
-        // Only the launch kind and restart compatibility matter here.
-        // Keep the offer separate to exercise a stale Resume after an upgrade.
+        // Advice about the main program that would end must distinguish
+        // a shell from an agent.
         let launch = |harness| SessionLaunch::Agent {
             selection: LaunchSelection {
                 harness,
@@ -2420,25 +2441,27 @@ mod tests {
             unreadable_tab_way_out(&lasting, true, Running, &shell),
             " You can try deleting the session. This also ends the main shell."
         );
-        let resume = Ended(RestartOffer::Resume);
+        let bad_tag = Unavailability::UnreadableTag(UnreadableTag::NotFarhelm);
+        assert_eq!(advice(&bad_tag, false), "");
         assert_eq!(
-            unreadable_tab_way_out(&lasting, true, resume, &agent),
-            " You can try restarting the session, then deleting it while the agent is running."
+            unreadable_tab_way_out(&bad_tag, true, Ended, &agent),
+            " Deleting the session may end this terminal."
         );
-        for (main, session) in [
-            (Ended(RestartOffer::NotCaptured), &agent),
-            (Ended(RestartOffer::NoConversationReporting), &shell),
-            (resume, &launch(LaunchHarness::Grok)),
-            (FailedRun, &agent),
-        ] {
+        // Delete can ask to end whatever is still running. It does
+        // not need a Restart to make the session deletable.
+        for session in [&agent, &shell] {
             assert_eq!(
-                unreadable_tab_way_out(&lasting, true, main, session),
-                " Closing the tab can't end this terminal."
+                unreadable_tab_way_out(&lasting, true, Ended, session),
+                " Deleting the session may end this terminal."
             );
         }
+        // An Error row alone doesn't prove the agent exited.
+        assert_eq!(
+            unreadable_tab_way_out(&lasting, true, FailedRun, &agent),
+            " Deleting the session may end this terminal. It also stops the agent if it's still running."
+        );
         for reason in [
             Unavailability::Unidentified("tagged for another terminal".into()),
-            Unavailability::UnreadableTag(UnreadableTag::NotFarhelm),
             Unavailability::UnreadableTabRecord("damaged".into()),
             Unavailability::Replaced,
         ] {

@@ -44,6 +44,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Undeletable sessions
 
+- 2026-12-26 (R-M9NRD, R-JTD92, R-JGQCF, R-1P2ZG) The maintainer approved the override rules in planning
+  `durable-launch-records-and-force-delete`. A hung host could hide a damaged record, so the supervisor distinguishes
+  refusals only after checking for anything that would defeat both overrides. An unreadable record then takes precedence
+  over a known process the supervisor cannot query or a failed run it cannot identify. An ended-agent guard on an
+  unconfirmed launch with no terminal needs a read-only check because settling can end the first stage. See
+  `spec-lore/HISTORY.md`, "Destructive consent".
+
 - 2026-12-12 (R-1P2ZG): a recorded agent host whose socket directory is refused joined the list of host states that keep
   a session undeletable, since Delete no longer contacts such a host or takes the refusal for a gone host (R-9K9QQ); it
   lasts until the directory is private again; source: plan agent-run-cleanup, PR 01, and its review.

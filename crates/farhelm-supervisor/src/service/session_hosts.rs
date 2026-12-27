@@ -35,7 +35,10 @@
 //!   connection either, but it kept the process its runtime adopted, so it
 //!   counts as that runtime here: its record is not settled, whatever serves
 //!   its socket now is not looked at, and only the adopted process is ended
-//!   (R-MARCS, R-FYA95). A startup placeholder no record names has nothing but
+//!   (R-MARCS, R-FYA95). A runtime left unavailable with no known process
+//!   needs a new connection to verify the session tag before Delete can
+//!   proceed. Only that connection can end its host (R-1THJK).
+//!   A startup placeholder no record names has nothing but
 //!   its host's tag to tie the socket to the session: a host there whose
 //!   tag names the session is taken as a recorded one of the session
 //!   would be, a socket nothing serves is gone, and anything else (another
@@ -45,9 +48,8 @@
 //!   its command line is not shown to be the session's.
 //! - **The session's launch records** (R-RDTSP, `service::core::host_launch`,
 //!   and R-WBJ5C, `service::core::host_tabs`),
-//!   written before every host start the supervisor makes for the session
-//!   and kept until that host is confirmed ended (including by a boot
-//!   change, R-CKFZJ). Each one no runtime holds (an agent
+//!   written before every host start the supervisor makes for the session.
+//!   Each one no runtime holds (an agent
 //!   host of a session with no terminal right now, an earlier generation's
 //!   host left by a crash, a start a crashed supervisor left half done, a tab
 //!   host a restarted supervisor could not adopt) is settled the way a
@@ -60,10 +62,10 @@
 //! - **nothing** (and no process names it): nothing to end; a socket file a
 //!   killed host left is removed, judged gone again first;
 //! - **a host whose tag names this session**: the guard counts a
-//!   tab-role host whose shell runs as an open tab (R-FECXS), while an
-//!   agent-role host's run refuses nothing and is ended with the session
-//!   (R-9BG71, R-QNMRT); its child is pinned over the connection as a
-//!   sweep root, and it is ended over that same connection;
+//!   tab-role host whose shell runs as an open tab (R-FECXS). Leftover
+//!   agent runs need no further consent, but an unconfirmed launch is
+//!   still protected (R-9BG71, R-QNMRT). The checked connection pins the child as a
+//!   sweep root and carries the shutdown request;
 //! - **a host whose tag names anything else**: Delete refuses and keeps the
 //!   session, touching nothing (this session's record names a socket now
 //!   serving someone else's host, which only a person can sort out);
@@ -83,9 +85,13 @@
 //!   signal. A replacement can answer at that socket, but a signal also
 //!   checks the process's start identity and exact `--socket` argument
 //!   (R-BY6RJ);
-//! - **anything else** (no process known, a first stage that could not be
-//!   fenced, a record that cannot be read or decoded, such as a newer
-//!   release's format): Delete refuses and keeps the session.
+//! - **anything else** (no process known or a first stage that could not be
+//!   fenced): Delete refuses and keeps the session.
+//!
+//! A record that cannot be read or decoded gives us no socket to check.
+//! Report it separately, after checking everything else. Only force-delete
+//! skips these files and their unnamed placeholders. It always runs the
+//! marker sweep, but a process we could not identify may survive (R-M9NRD).
 //!
 //! # Ending them
 //!
@@ -102,11 +108,11 @@
 //! sweep and the rest of the teardown between the two count against
 //! neither; a record not settled, or a host not confirmed ended, within its
 //! budget or at all, keeps the session (and its launch records) for a
-//! retry, so Delete never reports a session gone while one of its hosts may
-//! still run.
+//! retry. Only unreadable records skipped with explicit permission fall
+//! outside that accounting.
 //!
-//! What keeps a session undeletable until a person deals with it: a record
-//! that cannot be read or decoded; a refused socket directory (R-9K9QQ);
+//! What keeps a session undeletable until a person deals with it: a
+//! refused socket directory (R-9K9QQ);
 //! a recorded socket no runtime holds (in
 //! the sense above, R-MARCS) serving another terminal's host; a recorded host whose process is not known, whose
 //! command line the verified signal rejects (it does not end with
@@ -154,8 +160,8 @@
 //!   after the sweep, without connecting again (R-JTD92). It has no sweep
 //!   root: its program is reached by the marker sweep, the scope kill and
 //!   the hangup its host's end sends;
-//! - **anything else** refuses, whatever the guard: a record that cannot
-//!   be read, a socket directory refused or unreadable (never taken for a
+//! - **anything else at a recorded socket** refuses, whatever the guard:
+//!   a socket directory refused or unreadable (never taken for a
 //!   gone host, R-9K9QQ), a first stage that may still run, a socket
 //!   another session's runtime drives, a host that does not answer
 //!   usefully and whose process is not known, one whose tag is another
@@ -202,7 +208,6 @@ use tracing::{debug, warn};
 use super::core::{
     AgentLaunchRecord, AtAgentRecord, AtRecordedSocket, HostTab, LaunchHostRecord, Supervisor,
     agent_host_tag_refusal, fence_agent_record_start, look_up_agent_record,
-    read_agent_launch_record, read_launch_record,
 };
 use crate::direct_agent::DirectAgentHandle;
 use crate::direct_agent::runtime::agent_client_problem;
@@ -249,7 +254,7 @@ pub(crate) enum UnreadTabs {
 
 impl UnreadTabs {
     /// What `guard` allows, for a guard whose checks run. An unconditional
-    /// Delete runs none of them and uses [`Self::End`].
+    /// Delete uses [`Self::End`] after the same host checks.
     pub(crate) fn under(guard: farhelm_proto::DeleteGuard) -> Self {
         if guard.warned_about_tabs() {
             UnreadTabs::EndKnown
@@ -268,11 +273,11 @@ impl UnreadTabs {
     }
 }
 
-/// What a fresh Delete can do about a host the guard cannot judge.
-/// Only suggest trying again when a new warning could cover the tab or
-/// the reap could finish closing it (R-1P2ZG).
+/// A hidden live tab needs a fresh Delete. Both kinds of uncertainty
+/// can instead be covered by an unconditional warning (R-JTD92).
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Untold {
+    Live(String),
     Standing(String),
     Retryable(String),
 }
@@ -358,10 +363,9 @@ impl RecordedHost {
     }
 }
 
-/// One agent host (a directly integrated agent's) that a launch record of
-/// the session names, as Delete's preflight found it (module docs, "A
-/// directly integrated agent's agent hosts"). Nothing that refuses is
-/// here: an unreadable record, a first stage that could not be fenced, a
+/// One direct agent host the runtime or a launch record names (module
+/// docs, "A directly integrated agent's agent hosts"). Unreadable
+/// records are kept separately. A first stage that could not be fenced, a
 /// refused socket directory, a host that does not answer usefully whose
 /// process is not known, and one whose tag is not the session's all fail
 /// the preflight instead.
@@ -433,6 +437,10 @@ pub(crate) struct SessionAgentHosts {
 /// consumes it.
 #[derive(Debug)]
 pub(crate) struct SessionHosts {
+    /// A main terminal settled by a fresh tag rather than by its record.
+    unrecorded_main_running: bool,
+    /// These paths block teardown until a force-delete explicitly covers them.
+    pub(super) damaged: Vec<PathBuf>,
     session_id: String,
     hosts: Vec<RecordedHost>,
     /// The agent hosts the session's direct-agent launch records name,
@@ -468,7 +476,119 @@ pub(super) struct HostSweepRoots {
     pub(super) tabs: Vec<ProcessRoot>,
 }
 
+/// The supervisor cannot tell whether this session has its own sandbox
+/// or container. Name both recoveries only where the app can offer one.
+pub(super) const DELETE_RECOVERY: &str = "Deleting this session on its own in the Farhelm app may offer to delete it anyway. If it's in a sandbox or container created for it, delete that whole sandbox or container from Hosts instead.";
+
+/// Delete, Restart and Close all need the path. Only a boot-tagged name
+/// lets startup clear a record without being able to read it (R-CKFZJ).
+pub(super) fn damaged_record_message(path: &std::path::Path, recovery: bool) -> String {
+    if path.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+        return record_directory_message(path);
+    }
+    let mut message = format!(
+        "Farhelm can't read the saved launch record {}, so it can't tell whether what it started \
+         is still running. If a newer Farhelm wrote it, update Farhelm on this machine.",
+        path.display()
+    );
+    if recovery {
+        message.push(' ');
+        message.push_str(DELETE_RECOVERY);
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(crate::launch::record_boot_tag)
+            .is_some()
+            // Startup only clears regular files. In particular, a
+            // symlink with a boot tag survives the reboot.
+            && path.symlink_metadata().is_ok_and(|meta| meta.is_file())
+        {
+            message.push_str(
+                " Rebooting the host clears this record, except for sessions in containers.",
+            );
+        }
+    }
+    message
+}
+
+/// Force can unlink a damaged file, but it cannot remove a directory.
+/// Preserve anything the user might have stored there.
+fn record_directory_message(path: &std::path::Path) -> String {
+    format!(
+        "The saved launch record at {} is a folder. Move the folder aside on this machine, then try again.",
+        path.display()
+    )
+}
+
+/// A complete listing is required even for force-delete. Only individual
+/// files we cannot read or decode may be skipped (R-M9NRD).
+#[derive(Default)]
+pub(super) struct DeleteRecords {
+    terminals: Vec<(PathBuf, LaunchHostRecord)>,
+    agents: Vec<(PathBuf, AgentLaunchRecord)>,
+    pub(super) damaged: Vec<PathBuf>,
+}
+
 impl Supervisor {
+    /// Read without fencing a first stage or contacting a host. When the
+    /// launch is unconfirmed, even fencing it can stop the very program
+    /// the user hasn't agreed to stop (R-MARCS, R-SBZ3E).
+    pub(super) async fn delete_records(&self, id: &str) -> anyhow::Result<DeleteRecords> {
+        let state = std::path::absolute(&self.state_dir)?;
+        crate::hosts::existing_hosts_dir(&state)?;
+        crate::hosts::existing_agents_dir(&state)?;
+        self.read_delete_records(id).await
+    }
+
+    /// On a normal Delete only the sockets still to be contacted need
+    /// directory checks. The read-only preflight above cannot settle
+    /// any of them and checks both directories (R-JTD92).
+    async fn read_delete_records(&self, id: &str) -> anyhow::Result<DeleteRecords> {
+        let mut records = DeleteRecords::default();
+        for path in self.launch_records_of(id).await? {
+            // Never follow a symlink or wait on a FIFO. Force can
+            // unlink either one, but removing a directory would require
+            // a different operation, outside Delete's authority.
+            match tokio::fs::symlink_metadata(&path).await {
+                Ok(meta) if meta.is_dir() => anyhow::bail!(record_directory_message(&path)),
+                Ok(meta) if meta.is_file() => {}
+                Ok(_) => {
+                    records.damaged.push(path);
+                    continue;
+                }
+                Err(error) => {
+                    warn!(record = %path.display(), %error, "cannot check launch record");
+                    records.damaged.push(path);
+                    continue;
+                }
+            }
+            // Decode the same bytes we checked the header on. A read
+            // failure tells us nothing about the kind of host.
+            let error = match tokio::fs::read_to_string(&path).await {
+                Ok(text) if AgentLaunchRecord::is_agent_record(&text) => {
+                    match AgentLaunchRecord::decode(&text) {
+                        Ok(record) => {
+                            records.agents.push((path, record));
+                            continue;
+                        }
+                        Err(why) => why,
+                    }
+                }
+                Ok(text) => match LaunchHostRecord::decode(&text) {
+                    Ok(record) => {
+                        records.terminals.push((path, record));
+                        continue;
+                    }
+                    Err(why) => why,
+                },
+                Err(error) => error.to_string(),
+            };
+            warn!(record = %path.display(), %error, "unreadable launch record");
+            records.damaged.push(path);
+        }
+        Ok(records)
+    }
+
     /// Settle every launch record of `session_id` whose socket no runtime
     /// here holds (module docs, "Which hosts"): neither `agent`'s, when the
     /// session's agent terminal is a host runtime, nor one of `tabs`, the
@@ -483,8 +603,9 @@ impl Supervisor {
     /// Called under the session's lifecycle claim and directory admission,
     /// so nothing starts a host for this session meanwhile. A session with
     /// no launch records costs one directory listing. An error is a refusal
-    /// that changed nothing beyond fencing recorded first stages: a record
-    /// that cannot be read or decoded, a first stage that could not be
+    /// that changed nothing beyond fencing recorded first stages. Damaged
+    /// files are carried to the guard separately so they cannot hide a
+    /// blocker no warning can clear, such as a first stage that could not be
     /// fenced, a socket serving another terminal's host, or one that does
     /// not answer and whose process is not known. A refused socket
     /// directory or an unreadable direct-agent tag also refuses.
@@ -519,41 +640,85 @@ impl Supervisor {
             .iter()
             .filter_map(|tab| tab.host.socket().file_name())
             .collect();
+        let DeleteRecords {
+            terminals,
+            agents: agent_records,
+            damaged,
+        } = self.read_delete_records(session_id).await?;
         let mut records = Vec::new();
-        let mut agent_records = Vec::new();
-        for path in self.launch_records_of(session_id).await? {
-            // A direct agent's record names an agent host, which speaks the
-            // agent host's protocol and lives in its own socket directory:
-            // settled below by the agent client, not as a terminal host.
-            if super::core::is_agent_launch_record(&path).await {
-                let record = read_agent_launch_record(&path).await?.with_context(|| {
-                    format!("the agent launch record {} went away", path.display())
-                })?;
-                agent_records.push((path, record));
-                continue;
-            }
-            let record = read_launch_record(&path)
-                .await?
-                .with_context(|| format!("the launch host record {} went away", path.display()))?;
+        for (path, record) in terminals {
             let socket = self.recorded_socket(&record)?;
             let name = socket.file_name();
             if name != held.as_deref() && !name.is_some_and(|name| held_tabs.contains(&name)) {
                 records.push((path, record, socket));
             }
         }
-        let unrecorded = match placeholder {
-            Some(placeholder) => {
-                let socket = self.placeholder_socket(placeholder)?;
-                (!records.iter().any(|(_, _, recorded)| *recorded == socket)).then_some(socket)
+        // Only a fresh answer with this session's tag can identify
+        // a terminal whose runtime lost the connection and never
+        // learned its process (R-1THJK). As for an unrecorded startup
+        // placeholder, keep that connection through shutdown. Unlike
+        // the placeholder, we know there was a host, and losing its
+        // socket alone cannot identify a process we can safely end.
+        let mut check_by_tag = Vec::new();
+        // A record can become unreadable after reload. The placeholder
+        // still names a socket in that case, and even Force must check
+        // its tag. A tab born from an unreadable record holds only the
+        // record path, which cannot identify a socket (R-DMQQK).
+        let named_tabs = placeholder_tabs.iter().filter(|tab| {
+            !tab.host_ended
+                && !matches!(
+                    tab.host.liveness(),
+                    Liveness::Unavailable {
+                        reason: crate::hosts::Unavailability::UnreadableTabRecord(_),
+                        ..
+                    }
+                )
+        });
+        for host in placeholder
+            .filter(|host| !unnamed_after_damage(host, &damaged))
+            .into_iter()
+            .chain(named_tabs.map(|tab| &tab.host))
+        {
+            let socket = self.placeholder_socket(host)?;
+            let name = socket.file_name();
+            if name != held.as_deref()
+                && !name.is_some_and(|name| held_tabs.contains(&name))
+                && !records.iter().any(|(_, _, recorded)| *recorded == socket)
+                && !check_by_tag.iter().any(|(known, _)| *known == socket)
+            {
+                check_by_tag.push((socket, None));
             }
-            None => None,
-        };
-        // A recorded name bypasses discovery. Check the directory before
-        // either set of futures can fence a first stage or contact a host
-        // (R-9K9QQ). With only held terminals, Delete uses their runtimes
-        // and has no reason to trust anything at their sockets now.
-        if !records.is_empty() || unrecorded.is_some() {
-            crate::hosts::existing_hosts_dir(&std::path::absolute(&self.state_dir)?)?;
+        }
+        let held_main = agent.map(|host| (host, "the main terminal cannot be read"));
+        let open_tabs = tabs
+            .iter()
+            .filter(|tab| !tab.host_ended)
+            .map(|tab| (&tab.host, "a terminal tab cannot be read"));
+        for (host, why) in held_main.into_iter().chain(open_tabs) {
+            if !host.is_startup_placeholder()
+                && host.adopted_process().is_none()
+                && matches!(host.liveness(), Liveness::Unavailable { peer: None, .. })
+            {
+                let socket = self
+                    .placeholder_socket(host)
+                    .map_err(|_| anyhow::anyhow!("{why} and its process is not known"))?;
+                anyhow::ensure!(
+                    socket == host.socket(),
+                    "{why} and its process is not known"
+                );
+                check_by_tag.push((socket, Some(why)));
+            }
+        }
+
+        // Check before fencing even the first stage. Held terminals
+        // with a known process never use their socket for discovery, so
+        // a refused directory cannot invalidate adoption (R-9K9QQ).
+        let state = std::path::absolute(&self.state_dir)?;
+        if !records.is_empty() || !check_by_tag.is_empty() {
+            crate::hosts::existing_hosts_dir(&state)?;
+        }
+        if !agent_records.is_empty() || direct.is_some() {
+            crate::hosts::existing_agents_dir(&state)?;
         }
         // Every record at once, within settling's own budget: each can
         // wait for its first stage and for a stray second stage.
@@ -569,11 +734,8 @@ impl Supervisor {
                 )) as Settling<'_>
             })
             .collect();
-        if let Some(socket) = &unrecorded {
-            settlings.push(Box::pin(settle_unrecorded_placeholder(
-                session_id,
-                socket.clone(),
-            )));
+        for (socket, lost) in &check_by_tag {
+            settlings.push(Box::pin(settle_by_tag(session_id, socket.clone(), *lost)));
         }
         // The runtime's socket is told apart by name (its path is spelled
         // from the absolute state directory, a record's may not be), and
@@ -619,6 +781,20 @@ impl Supervisor {
                 }
             }
         }
+        // A damaged record may have been the only one naming the active
+        // direct runtime. Its own socket still identifies a host we must
+        // check and end after the runtime closes (R-FYA95).
+        if let Some(direct) = direct
+            && !agent_hosts
+                .iter()
+                .any(|host| matches!(host, RecordedAgentHost::Held { .. }))
+        {
+            crate::hosts::check_agent_socket(direct.socket())?;
+            agent_hosts.push(RecordedAgentHost::Held {
+                socket: direct.socket().to_owned(),
+                adopted,
+            });
+        }
         let mut settled = settled.into_iter();
         let mut hosts = Vec::new();
         for ((path, _, _), settled) in records.iter().zip(settled.by_ref()) {
@@ -630,9 +806,19 @@ impl Supervisor {
                 ),
             }
         }
-        if let Some(socket) = &unrecorded {
+        let mut unrecorded_main_running = false;
+        for (socket, _) in &check_by_tag {
             match settled.next().flatten() {
-                Some(host) => hosts.push(host?),
+                Some(host) => {
+                    let host = host?;
+                    if agent.is_some_and(|main| main.socket().file_name() == socket.file_name())
+                        && let RecordedHost::Ours { tag, info, .. } = &host
+                    {
+                        unrecorded_main_running =
+                            matches!(tag.role, HostRole::Agent { .. }) && info.child_exit.is_none();
+                    }
+                    hosts.push(host);
+                }
                 None => anyhow::bail!(
                     "this session's terminal host at {} could not be settled within {budget:?}",
                     socket.display()
@@ -640,6 +826,8 @@ impl Supervisor {
             }
         }
         Ok(SessionHosts {
+            unrecorded_main_running,
+            damaged,
             session_id: session_id.to_owned(),
             hosts,
             agent_hosts,
@@ -761,7 +949,8 @@ impl Supervisor {
     /// path does not end in a host socket name (a startup that could not
     /// tell which socket the row's host is at records the socket directory
     /// itself): then nothing says which host is the session's, and Delete
-    /// refuses rather than guess.
+    /// refuses rather than guess. The unnamed placeholder for a damaged
+    /// record is handled separately by [`unnamed_after_damage`].
     fn placeholder_socket(&self, placeholder: &HostTerminal) -> anyhow::Result<PathBuf> {
         let name = placeholder
             .socket()
@@ -839,6 +1028,30 @@ impl Supervisor {
             })?;
         classify(wanted, path, socket.to_owned(), settled).await
     }
+}
+
+/// Reload leaves the hosts directory itself as the address when a
+/// damaged agent launch has no readable socket name. A damaged tab (or
+/// any damage beside a real socket name) never waives a host check.
+fn unnamed_after_damage(host: &HostTerminal, damaged: &[PathBuf]) -> bool {
+    matches!(
+        host.liveness(),
+        Liveness::Unavailable {
+            reason: crate::hosts::Unavailability::Unidentified(_),
+            ..
+        }
+    ) && host
+        .socket()
+        .file_name()
+        .is_some_and(|name| name == crate::hosts::HOSTS_DIR_NAME)
+        && damaged.iter().any(|path| {
+            matches!(
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .and_then(crate::launch::parse_launch_file_name),
+                Some((_, crate::launch::LaunchFileOf::Launch(_)))
+            )
+        })
 }
 
 /// Close needs to distinguish a foreign terminal from an unreadable
@@ -948,38 +1161,29 @@ async fn classify(
     }
 }
 
-/// Settle the socket of the session's startup placeholder when no launch
-/// record of the session names it (module docs, "Which hosts"). With no
-/// record there is no first stage to fence and no record tying the socket
-/// to the session, so the only evidence that the host there is the
-/// session's is the host's own tag: a host that answers with a tag naming
-/// `session_id` is [`RecordedHost::Ours`] (counted by the guard, rooted and
-/// ended over this connection like a recorded one), and a socket nothing
-/// serves is [`RecordedHost::Gone`].
-///
-/// Everything else is an error, which refuses the Delete and keeps the
-/// session, and nothing is ever signalled from here: a host that is busy,
-/// wedged, speaks another protocol, does not report its `Info` or carries a
-/// tag this build cannot read is only a process whose command line names
-/// the socket, which a process renamed over the path shares, so it is never
-/// [`RecordedHost::Unreadable`] (whose end is the verified signal).
-async fn settle_unrecorded_placeholder(
+/// With no record to authorize a signal, keep a checked connection
+/// or refuse (R-DMQQK, R-1THJK). `lost` names a formerly held terminal
+/// whose process was never pinned. Only an unrecorded startup placeholder
+/// can be settled by the socket alone being gone.
+async fn settle_by_tag(
     session_id: &str,
     socket: PathBuf,
+    lost: Option<&str>,
 ) -> anyhow::Result<RecordedHost> {
     let unproven = |socket: &std::path::Path, why: String| {
+        let cause = lost.unwrap_or("this session's terminal host has no launch record");
         anyhow::anyhow!(
-            "this session's terminal host at {} has no launch record, and {why}, so nothing \
-             shows it is this session's; nothing was signalled",
+            "{cause}, and {why} at {}, so nothing shows it is this session's; nothing was signalled",
             socket.display()
         )
     };
-    let mut connection =
-        match HostConnection::connect_with(&socket, StopLimits::default().client).await {
-            Ok(connection) => connection,
-            Err(ConnectError::Gone(_)) => return Ok(RecordedHost::Gone { socket }),
-            Err(error) => return Err(unproven(&socket, format!("it does not answer ({error})"))),
-        };
+    let mut connection = match HostConnection::connect_with(&socket, StopLimits::default().client)
+        .await
+    {
+        Ok(connection) => connection,
+        Err(ConnectError::Gone(_)) if lost.is_none() => return Ok(RecordedHost::Gone { socket }),
+        Err(error) => return Err(unproven(&socket, format!("it does not answer ({error})"))),
+    };
     let info = match connection.info().await {
         Ok(info) => info,
         Err(error) => {
@@ -1009,6 +1213,37 @@ async fn settle_unrecorded_placeholder(
 }
 
 impl SessionHosts {
+    /// A main terminal settled by tag alone can reveal an agent the
+    /// warning didn't cover. A record normally makes this a leftover
+    /// run (R-QNMRT), except for an unconfirmed launch (R-9BG71).
+    pub(crate) fn unrecorded_main_running(&self) -> bool {
+        self.unrecorded_main_running
+    }
+
+    /// An unconfirmed launch can have a named placeholder after a database
+    /// restore (R-6EKEX). Use the reply from that socket alone. Another
+    /// generation's live host elsewhere is still a leftover run.
+    pub(super) fn placeholder_agent_running(&self, main: &HostTerminal) -> bool {
+        main.is_startup_placeholder()
+            && self.hosts.iter().any(|host| {
+                matches!(host, RecordedHost::Ours { socket, tag, info, .. }
+                if socket.file_name() == main.socket().file_name()
+                    && matches!(tag.role, HostRole::Agent { .. })
+                    && info.child_exit.is_none())
+            })
+    }
+
+    /// An unavailable runtime with no process identity may have lost
+    /// the host since preflight. Only a retained answer can stand in
+    /// for the runtime's missing identity (R-1THJK).
+    pub(super) fn checked_by_tag(&self, host: &HostTerminal) -> bool {
+        host.adopted_process().is_none()
+            && self.hosts.iter().any(|recorded| {
+                matches!(recorded,
+            RecordedHost::Ours { socket, .. } if socket == host.socket())
+            })
+    }
+
     /// Name the tab as the strip does (R-PEVNX). Delete split the list
     /// between held runtimes and placeholders, so put the two back in
     /// creation order before resolving duplicate numbers. A hidden tab
@@ -1066,27 +1301,38 @@ impl SessionHosts {
         unread: UnreadTabs,
     ) -> anyhow::Result<HostSweepRoots> {
         let mut roots = HostSweepRoots::default();
+        let mut unverified = None;
         for tab in self.tabs.iter().chain(&self.placeholder_tabs) {
             let status = tab.host.status();
             // A startup placeholder can never answer, so the guard settled
             // its host from the launch record instead and counted what it
-            // found. Nothing settled the host of any other tab, one whose
-            // re-adoption failed included, so `unread` decides on an
-            // unreadable one.
+            // found. A runtime without a pinned process can also have
+            // a fresh checked connection. If we have neither, even
+            // unconditional permission cannot establish ownership.
             // A tab whose close saw its host end is not unreadable in that
             // sense: its runtime was aborted before it could read the host
             // dead, and the tab strip already hides it.
-            if unread.refuse(tab)
-                && !tab.host_ended
+            if !tab.host_ended
                 && !tab.host.is_startup_placeholder()
-                && let Liveness::Unavailable { reason, .. } = &status.liveness
+                && let Liveness::Unavailable { reason, peer } = &status.liveness
             {
-                debug!(tab = %tab.tab_id, %reason, "tab unreadable before Delete's sweep");
-                anyhow::bail!(
-                    "{} cannot be read ({})",
-                    self.refusal_tab_name(&tab.tab_id),
-                    reason.tab_problem()
-                );
+                let unknown = peer.is_none()
+                    && tab.host.adopted_process().is_none()
+                    && !self.checked_by_tag(&tab.host);
+                if unknown || unread.refuse(tab) {
+                    debug!(tab = %tab.tab_id, %reason, "tab unreadable before Delete's sweep");
+                    let why = format!(
+                        "{} cannot be read ({})",
+                        self.refusal_tab_name(&tab.tab_id),
+                        reason.tab_problem()
+                    );
+                    if unknown {
+                        anyhow::bail!("{why} and its process is not known");
+                    }
+                    // Another root that cannot be pinned would refuse even
+                    // with consent. Keep checking before offering a warning.
+                    unverified = Some(why);
+                }
             }
             match status.pinned_child_root() {
                 Ok(Some(root)) => roots.tabs.push(root),
@@ -1162,6 +1408,13 @@ impl SessionHosts {
                 }
             }
         }
+        if let Some(why) = unverified {
+            return Err(super::core::RequestError::new(
+                farhelm_proto::ErrorKind::DeleteNeedsUnconditional,
+                format!("{why}, so nothing was deleted"),
+            )
+            .into());
+        }
         Ok(roots)
     }
 
@@ -1221,11 +1474,8 @@ impl SessionHosts {
     /// warning that covered the tabs does not cover this one, since the
     /// user was not shown it.
     pub(crate) fn untold(&self, unread: UnreadTabs) -> Option<Untold> {
-        // Prefer a standing refusal. Otherwise the order we read the
-        // records in could send the user back to a Delete bound to fail.
-        if let Some(why) = self.unreadable_agent_host() {
-            return Some(Untold::Standing(why));
-        }
+        // A verified live shell outside the warning always needs a fresh
+        // question. It outranks every host whose state is uncertain.
         let mut retryable = None;
         let hidden_placeholder = |id: &str| {
             self.placeholder_tabs
@@ -1255,11 +1505,16 @@ impl SessionHosts {
                 && info.child_exit.is_none()
                 && hidden_placeholder(tab_id)
             {
-                retryable = Some(Untold::Retryable(
+                return Some(Untold::Live(
                     "a terminal tab that disappeared from the session still has a running shell"
                         .into(),
                 ));
             }
+        }
+        if let Some(why) = self.unreadable_agent_host() {
+            return Some(Untold::Standing(why));
+        }
+        for host in &self.hosts {
             let RecordedHost::Unreadable {
                 socket,
                 why,
@@ -1373,16 +1628,11 @@ impl SessionHosts {
         }
     }
 
-    /// How many of the session's tab hosts still run their program, as
-    /// their `Info` said, or as a tab runtime's processed exit record has
-    /// not yet said otherwise: open tabs, for Delete's guard. A tab whose
-    /// close confirmed its host ended ([`HostTab::host_ended`]) is not open
-    /// even while its aborted runtime still reads the host running, as the
-    /// tab strip and Stop's guard agree (R-FECXS).
-    pub(crate) fn live_tabs(&self) -> usize {
-        let held = self
-            .tabs
-            .iter()
+    /// A launch with no confirmed terminal rules out settling hosts. The
+    /// runtimes we already hold can still prove a tab outlived a restart,
+    /// so count those the same way before and after settling (R-JTD92).
+    pub(super) fn live_held_tabs(tabs: &[HostTab]) -> usize {
+        tabs.iter()
             .filter(|tab| {
                 !tab.host_ended
                     && matches!(
@@ -1390,7 +1640,17 @@ impl SessionHosts {
                         crate::hosts::HostEvidence::Owned { dead: false, .. }
                     )
             })
-            .count();
+            .count()
+    }
+
+    /// How many of the session's tab hosts still run their program, as
+    /// their `Info` said, or as a tab runtime's processed exit record has
+    /// not yet said otherwise: open tabs, for Delete's guard. A tab whose
+    /// close confirmed its host ended ([`HostTab::host_ended`]) is not open
+    /// even while its aborted runtime still reads the host running, as the
+    /// tab strip and Stop's guard agree (R-FECXS).
+    pub(crate) fn live_tabs(&self) -> usize {
+        let held = Self::live_held_tabs(&self.tabs);
         held + self
             .hosts
             .iter()
@@ -1456,7 +1716,7 @@ impl SessionHosts {
                     .hosts
                     .iter()
                     .any(|host| host.socket().file_name() == agent.socket().file_name());
-                if !settled {
+                if !settled && !unnamed_after_damage(&agent, &self.damaged) {
                     return Err(format!(
                         "the terminal host at {} was never settled for this Delete, so it may \
                          still run",
@@ -1465,6 +1725,9 @@ impl SessionHosts {
                 }
                 None
             }
+            // These connections are already in self.hosts. Do not
+            // connect again and displace the one whose tag we checked.
+            Some(agent) if self.checked_by_tag(&agent) => None,
             agent => agent,
         };
         if let Some(agent) = agent {
@@ -1475,7 +1738,10 @@ impl SessionHosts {
                 sup.end_launch_host(Some(&agent), &socket, session_id).await
             }));
         }
-        for tab in self.tabs {
+        for tab in &self.tabs {
+            if self.checked_by_tag(&tab.host) {
+                continue;
+            }
             let socket = tab.host.socket().to_path_buf();
             sockets.push(socket.clone());
             endings.push(Box::pin(async move {
@@ -1704,6 +1970,8 @@ mod tests {
                     retry_at: None,
                 };
                 let mut hosts = SessionHosts {
+                    unrecorded_main_running: false,
+                    damaged: Vec::new(),
                     session_id: session.clone(),
                     hosts: Vec::new(),
                     agent_hosts: Vec::new(),
@@ -1728,6 +1996,8 @@ mod tests {
             }
         }
         let hosts = SessionHosts {
+            unrecorded_main_running: false,
+            damaged: Vec::new(),
             session_id: session.clone(),
             hosts: vec![RecordedHost::Gone {
                 socket: PathBuf::from("unread-tag.sock"),
@@ -1760,6 +2030,8 @@ mod tests {
     async fn a_tab_whose_close_confirmed_its_host_ended_is_not_open_for_delete() {
         let (running, _host) = crate::hosts::terminal::test_host::adopt_test_host(None).await;
         let hosts = |host_ended: bool| SessionHosts {
+            unrecorded_main_running: false,
+            damaged: Vec::new(),
             session_id: uuid::Uuid::new_v4().to_string(),
             hosts: Vec::new(),
             agent_hosts: Vec::new(),
@@ -1807,6 +2079,8 @@ mod tests {
         let shell = adopted.status().pinned_child_identity();
         assert!(shell.is_some(), "premise: the tab's shell is pinned");
         let hosts = |host_ended: bool| SessionHosts {
+            unrecorded_main_running: false,
+            damaged: Vec::new(),
             session_id: uuid::Uuid::new_v4().to_string(),
             hosts: Vec::new(),
             agent_hosts: Vec::new(),
@@ -1865,6 +2139,8 @@ mod tests {
         };
         let untold = |adopted, unread| {
             SessionHosts {
+                unrecorded_main_running: false,
+                damaged: Vec::new(),
                 session_id: uuid::Uuid::new_v4().to_string(),
                 hosts: Vec::new(),
                 agent_hosts: Vec::new(),
@@ -1918,6 +2194,8 @@ mod tests {
             .expect("this process has an identity");
         let busy = || crate::hosts::terminal::Unavailability::Busy;
         let hosts = |held: bool| SessionHosts {
+            unrecorded_main_running: false,
+            damaged: Vec::new(),
             session_id: uuid::Uuid::new_v4().to_string(),
             hosts: Vec::new(),
             agent_hosts: Vec::new(),
@@ -2004,6 +2282,8 @@ mod tests {
             ..newer.clone()
         };
         let mut hosts = SessionHosts {
+            unrecorded_main_running: false,
+            damaged: Vec::new(),
             session_id: "session".into(),
             hosts: Vec::new(),
             agent_hosts: Vec::new(),
@@ -2026,7 +2306,8 @@ mod tests {
             .map(drop)
             .expect_err("the sweep also refuses");
         assert!(
-            refusal.to_string() == "Terminal 2 cannot be read (the terminal is busy)",
+            refusal.to_string()
+                == "Terminal 2 cannot be read (the terminal is busy) and its process is not known",
             "{refusal}"
         );
     }
@@ -2040,6 +2321,8 @@ mod tests {
         let peer = HostProcess::current(std::process::id()).expect("this process");
         let socket = PathBuf::from("recorded.sock");
         let mut hosts = SessionHosts {
+            unrecorded_main_running: false,
+            damaged: Vec::new(),
             session_id: uuid::Uuid::new_v4().to_string(),
             hosts: Vec::new(),
             agent_hosts: Vec::new(),

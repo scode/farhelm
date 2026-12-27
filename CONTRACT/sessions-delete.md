@@ -21,7 +21,7 @@ parts, and the notices bell in the notifications-notices part.
   with an open terminal tab always asks (row menu, header, Delete shortcut, or bulk Delete of marked sessions), even
   with session confirmations skipped.
 - R-W1MDY: Delete gives a live agent or shell its own chance to exit first, and the row stays until the supervisor
-  confirms the whole process tree is gone.
+  confirms the whole process tree is gone (except a confirmed force-delete over an unreadable launch record, detail).
 - R-GDF5Z: The client that started a Delete shows it as an expected wait on the row, the header and a scrim over the
   terminal, holding back the terminal's "Detached" notice until the answer arrives.
 
@@ -113,8 +113,13 @@ Stopping a live agent or shell during Delete can take a few seconds, since it ge
 A directly integrated agent gets the same chance: the supervisor ends its process tree with the same grace, and ends its
 agent host after that.
 
+A force-delete the user confirmed removes the row although a shell or host process behind the unreadable record may keep
+running (R-M9NRD).
+
 enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::delete_kills_the_whole_process_tree,
-test:crates/farhelm/tests/e2e/direct_agents.rs::delete_ends_the_agent_host_and_reaps_every_descendant, review
+test:crates/farhelm/tests/e2e/direct_agents.rs::delete_ends_the_agent_host_and_reaps_every_descendant,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_refuses_an_unreadable_launch_record_and_keeps_the_session,
+review
 
 ### R-GDF5Z: A committed Delete is shown as an expected wait
 

@@ -564,8 +564,9 @@ impl Supervisor {
     /// - anything that cannot be told (a first stage not confirmed ended, a
     ///   record that cannot be read, a host that does not answer usefully or
     ///   whose running program cannot be pinned): an error, which refuses
-    ///   the Restart before anything is stopped. It is worth retrying, since
-    ///   most of these pass.
+    ///   the Restart before anything is stopped. A host may answer on
+    ///   retry. Retrying cannot repair a damaged record, so that refusal
+    ///   names the record and explains how to recover (R-M9NRD).
     ///
     /// Runs under the session's lifecycle claim, which keeps the session's
     /// own creates, Restarts, Deletes and re-adoption away from its hosts.
@@ -622,7 +623,17 @@ impl Supervisor {
             let record = match super::read_launch_record(&path).await {
                 Ok(Some(record)) => record,
                 Ok(None) => continue,
-                Err(error) => return Err(refused(format!("{error:#}"))),
+                Err(error) => {
+                    warn!(record = %path.display(), %error, "unreadable terminal launch record");
+                    return Err(RequestError::new(
+                        ErrorKind::Conflict,
+                        format!(
+                            "Nothing was stopped or restarted. {}",
+                            crate::service::session_hosts::damaged_record_message(&path, true)
+                        ),
+                    )
+                    .into());
+                }
             };
             let socket = self.recorded_socket(&record)?;
             if socket.file_name() == held.as_deref() {

@@ -1634,6 +1634,11 @@ retired: R-CVE73
 
 ## Process cleanup
 
+- 2026-12-26 (R-A2RY0, R-W1MDY) In planning `durable-launch-records-and-force-delete`, the maintainer approved a narrow
+  exception to the 2026-09-28 cleanup decision. The user may accept that an untracked shell or host process behind an
+  unreadable launch record keeps running after the row goes. Force-delete must still confirm cleanup through the scopes,
+  the marker sweep and every host Farhelm can identify.
+
 - 2026-09-28 (R-EWWP0, R-3MGAF, R-MMTRR): confirmed that on launches and tabs without a scope, a detached process that
   hides or overwrites its environment (a non-dumpable `ssh-agent`, a setuid program, a daemon that rewrites its process
   title) survives Stop and Delete, that a create retried after a crash that lost the terminal may launch again beside
@@ -1766,6 +1771,18 @@ retired: R-CVE73
   them; source: triage outcome `openssh-floor-contradiction-blocks-overrides.md`, planned in `ssh-sign-in-completes`.
 
 ## Destructive consent
+
+- 2026-12-26 (R-9BG71, R-M9NRD, R-JGQCF, R-JTD92, R-1P2ZG) In planning `durable-launch-records-and-force-delete`, the
+  maintainer approved two warnings for one session's Delete in the app. The user can agree to stop whatever runs when
+  Farhelm cannot verify it, including a failed run it cannot identify, or to skip unreadable launch records. This is an
+  exception to the maintainer's word-for-word confirmation of 2026-12-13 that unreadable or corrupt launch records and
+  unreadable recorded hosts refuse, and to the 2026-12-24 decision to keep refusing over a hung tab Farhelm could not
+  reconnect to after its own restart. Both otherwise stand, as amended on 2026-12-25 for verified tabs the warning
+  covered, for Replace, bulk Delete, an agent's Delete and an environment session's Delete, and for a first Delete
+  before the warning is confirmed.
+- 2026-12-26 (R-06A3M) In planning `durable-launch-records-and-force-delete`, the maintainer approved replacing the
+  2026-12-24 advice for a damaged record, retained in the later Close decisions. Close can now point to a warned
+  force-delete instead of saying that Delete will also refuse.
 
 - 2026-10-01 (R-MSEN9, R-9BG71, R-SBZ3E, R-7KJS4): the maintainer confirmed that a destructive confirmation authorizes
   only what the prompt the user answered said would happen, including a prompt reworded while open, enforced by a

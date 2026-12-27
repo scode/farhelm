@@ -273,6 +273,7 @@ declare_execution_classes! {
             refuse_if_agent_running: false,
         };
         DeleteSession => OwnedDelete => |c| ControlMsg::DeleteSession {
+            force_damaged_records: false,
             bulk_replace: false,
             req_id: c.req_id,
             session_id: c.session_id.into(),

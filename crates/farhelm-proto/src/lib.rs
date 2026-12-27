@@ -298,7 +298,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// defaults never travel here: the helm resolves them into a concrete launch
 /// bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_126` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_127` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -309,7 +309,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 126;
+pub const PROTOCOL_VERSION: u32 = 127;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -553,6 +553,15 @@ pub enum ErrorKind {
     /// request alone) fits: only `Conflict` names "this identifier already
     /// has a meaning, and it is not the one you just sent."
     Conflict,
+    /// The supervisor cannot verify what still runs. An unconditional
+    /// Delete could end it. Only a user warned about that uncertainty
+    /// can authorize the change of guard (R-BE18C).
+    DeleteNeedsUnconditional,
+    /// An unreadable launch record may hide a running host. Even an
+    /// unconditional Delete needs separate consent to skip that record.
+    /// Neither Delete kind applies if a known blocker would still refuse
+    /// the override. Environment Deletes can report both but never force.
+    DeleteNeedsForce,
     /// A fresh checkout's preview or exclusive mkdir conflicted before this
     /// intent allocated any directory. For keyed creates, the refusal is
     /// durably settled before this is returned and replays with the same kind.
@@ -3709,7 +3718,8 @@ impl TryFrom<String> for FailedRun {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeleteGuard {
-    /// Delete whatever is alive.
+    /// Delete whatever is alive. Skipping an unreadable launch record
+    /// still takes separate consent on the Delete request (R-BE18C).
     Unconditional,
     /// Require proof the agent ended. Close any tabs.
     AgentEnded,
@@ -4794,7 +4804,8 @@ pub enum ControlMsg {
     },
     /// Remove a session and all its stored state — the DB row, the
     /// in-memory entry, and (if the terminal is still live) the agent's
-    /// process tree and its terminal hosts — regardless of whether the
+    /// process tree and its terminal hosts, subject to the exception
+    /// for an unreadable record in R-BE18C — regardless of whether the
     /// agent is running, stopped, or was never live this process
     /// (R-K3WPG's delete works "in any state"). Unlike `StopSession`, this
     /// ends the session's existence outright; a subsequent `ListSessions`
@@ -4815,15 +4826,22 @@ pub enum ControlMsg {
         /// liveness and any failed run before teardown. An unauthorized
         /// run or tab is a `Conflict`. Uncertainty cannot satisfy a check.
         guard: DeleteGuard,
+        /// The user accepted that a process behind an unreadable launch
+        /// record may keep running (R-BE18C). Requires an unconditional
+        /// guard. Keep this separate from the guard shared with Replace
+        /// and agent approvals, which cannot grant that consent.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        force_damaged_records: bool,
         /// Agent deletes must not wait on a target's active command: two
         /// sessions deleting each other would each retain the other's fence.
         /// UI deletes and Replace keep their ordinary wait when false.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         refuse_if_agent_request_in_flight: bool,
     },
-    /// Acknowledges `DeleteSession`: sent only once the row, the session's
-    /// terminals, and (if one existed) the process tree are all positively
-    /// confirmed gone. A teardown failure never yields this reply — it yields
+    /// Acknowledges removal of the row and confirmed teardown of the
+    /// session's terminals and process tree. A confirmed force-delete
+    /// can leave a process known only to an unreadable record (R-A2RY0).
+    /// A teardown failure never yields this reply — it yields
     /// `Error` instead, with the row and in-memory entry left in place for a
     /// retry (see the supervisor's delete handler and
     /// lore/2026-07-27-m2-process-tree-stop.md for why removing the last
@@ -7694,6 +7712,8 @@ mod tests {
     /// reattach. An older viewer cannot pan to see the retained cells.
     /// Version 126 adds `input_failed`. A peer that knows only the
     /// earlier detach codes cannot decode this notice.
+    /// Version 127 adds the two Delete refusal kinds an older helm
+    /// cannot decode and the force flag an older supervisor would ignore.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -7704,8 +7724,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_126() {
-        assert_eq!(PROTOCOL_VERSION, 126);
+    fn protocol_version_is_pinned_at_127() {
+        assert_eq!(PROTOCOL_VERSION, 127);
     }
 
     /// An edit omits empty clears and carries only the requested removals.
@@ -8003,6 +8023,7 @@ mod tests {
             req_id: 3,
             session_id: "target".into(),
             guard: DeleteGuard::NothingAlive,
+            force_damaged_records: false,
             refuse_if_agent_request_in_flight: true,
         };
         let value = serde_json::to_value(&message).unwrap();
@@ -8635,7 +8656,8 @@ mod tests {
     }
 
     /// Pin the Stop and Delete requests and replies, including every
-    /// spelling of the required Delete guard. A serde attribute change
+    /// spelling of the required Delete guard, the separate consent to
+    /// skip unreadable records and the two refusals. A serde attribute change
     /// could pass a round trip while giving a peer on the same protocol
     /// bytes it cannot parse.
     #[farhelm_testtrace::test]
@@ -8745,6 +8767,7 @@ mod tests {
                 req_id: 12,
                 session_id: "s1".to_string(),
                 guard,
+                force_damaged_records: false,
                 refuse_if_agent_request_in_flight: false,
             };
             let mut value = serde_json::json!({
@@ -8762,8 +8785,32 @@ mod tests {
             assert!(serde_json::from_value::<ControlMsg>(value).is_err());
         }
 
+        for (kind, name) in [
+            (
+                ErrorKind::DeleteNeedsUnconditional,
+                "delete_needs_unconditional",
+            ),
+            (ErrorKind::DeleteNeedsForce, "delete_needs_force"),
+        ] {
+            assert_eq!(serde_json::to_value(kind).unwrap(), name);
+        }
+
         let run = FailedRun::Id([0xab; 16]);
         for (msg, wire) in [
+            (
+                ControlMsg::DeleteSession {
+                    req_id: 12,
+                    session_id: "s1".into(),
+                    bulk_replace: false,
+                    force_damaged_records: true,
+                    refuse_if_agent_request_in_flight: false,
+                    guard: DeleteGuard::Unconditional,
+                },
+                serde_json::json!({
+                    "type": "delete_session", "req_id": 12, "session_id": "s1",
+                    "guard": "unconditional", "force_damaged_records": true
+                }),
+            ),
             (
                 ControlMsg::StopSession {
                     req_id: 11,
@@ -8782,6 +8829,7 @@ mod tests {
                     req_id: 12,
                     session_id: "s1".into(),
                     bulk_replace: false,
+                    force_damaged_records: false,
                     refuse_if_agent_request_in_flight: false,
                     guard: DeleteGuard::FailedRun {
                         run,
@@ -8845,12 +8893,9 @@ mod tests {
         );
     }
 
-    /// Round-trip every new variant through the real encode/decode path
-    /// (not just `serde_json::to_value`), matching how
-    /// `frame_roundtrip_control_and_data` exercises `Hello`/data frames
-    /// above — this is what would catch a drift between the codec's
-    /// framing and serde's JSON shape, which the pure-JSON test just
-    /// above cannot see.
+    /// The frame codec must preserve Stop and Delete consent and both
+    /// refusal kinds. Losing a bit or a kind here could change which
+    /// warning the user sees even if the JSON shapes above still match.
     #[farhelm_testtrace::test]
     fn stop_and_delete_roundtrip_through_frames() {
         for msg in [
@@ -8867,13 +8912,42 @@ mod tests {
             },
             ControlMsg::DeleteSession {
                 bulk_replace: false,
+                force_damaged_records: false,
                 req_id: 2,
                 session_id: "s1".to_string(),
+                guard: DeleteGuard::AgentEnded,
+                refuse_if_agent_request_in_flight: false,
+            },
+            ControlMsg::Error {
+                req_id: 2,
+                kind: ErrorKind::DeleteNeedsUnconditional,
+                message: "cannot verify the agent has ended".into(),
+                create_unaccepted: false,
+            },
+            ControlMsg::DeleteSession {
+                bulk_replace: false,
+                force_damaged_records: false,
+                req_id: 3,
+                session_id: "s2".to_string(),
+                guard: DeleteGuard::Unconditional,
+                refuse_if_agent_request_in_flight: false,
+            },
+            ControlMsg::Error {
+                req_id: 3,
+                kind: ErrorKind::DeleteNeedsForce,
+                message: "unreadable record".into(),
+                create_unaccepted: false,
+            },
+            ControlMsg::DeleteSession {
+                bulk_replace: false,
+                force_damaged_records: true,
+                req_id: 4,
+                session_id: "s2".to_string(),
                 guard: DeleteGuard::Unconditional,
                 refuse_if_agent_request_in_flight: false,
             },
             ControlMsg::SessionDeleted {
-                req_id: 2,
+                req_id: 4,
                 archived: false,
                 notice: None,
             },

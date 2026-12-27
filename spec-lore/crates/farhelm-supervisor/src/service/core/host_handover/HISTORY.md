@@ -5,6 +5,10 @@ removing a cited rule; nothing here is a current rule.
 
 ## Hosts that cannot be used
 
+- 2026-12-26 (R-06A3M) In planning `durable-launch-records-and-force-delete`, the maintainer approved explaining how to
+  delete the session when Close cannot read a tab's record. The 2026-12-24 advice that Delete would fail too assumed
+  there was no override. Close itself still requires proof of the tab's identity.
+
 - 2026-12-22 (R-6EKEX): a no-tabs Delete had to settle the socket of every main placeholder afresh, one left by a failed
   retry included, so a session whose host had hung could no longer be deleted that way once a reconnect had failed. Only
   a startup placeholder, which never adopted a process, is settled now; a handle that kept its adopted process is ended
@@ -22,6 +26,10 @@ removing a cited rule; nothing here is a current rule.
   `close-and-delete-frozen-shell-tabs` and `spec-lore/HISTORY.md`, "Destructive consent".
 
 ## The startup reclaim
+
+- 2026-12-26 (R-ZS4XF) After a force-delete a live host may be unknown even if nobody removed a record by hand. The user
+  accepted that possibility before the session went away. The same reclaim may end that orphan on a later start. The
+  database rollback guarantee stands. See plan `durable-launch-records-and-force-delete`, R-M9NRD.
 
 - undated (R-AVBFC, R-ZS4XF): the maintainer approved the startup reclaim of orphaned terminal hosts, recorded with the
   terminal-host design as the user's decision "Approve startup reclaim", as an exception to the rule against start-up

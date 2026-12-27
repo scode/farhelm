@@ -2055,6 +2055,11 @@ fn helm_status(kind: ErrorKind) -> axum::http::StatusCode {
         | ErrorKind::CheckoutConflict
         | ErrorKind::TakenOver
         | ErrorKind::Sealed => axum::http::StatusCode::CONFLICT,
+        // Neither refusal says the request was malformed. The session
+        // needs consent beyond what this Delete supplied.
+        ErrorKind::DeleteNeedsUnconditional | ErrorKind::DeleteNeedsForce => {
+            axum::http::StatusCode::CONFLICT
+        }
         ErrorKind::Unauthorized => axum::http::StatusCode::UNAUTHORIZED,
         ErrorKind::Unavailable => axum::http::StatusCode::SERVICE_UNAVAILABLE,
         ErrorKind::Timeout => axum::http::StatusCode::GATEWAY_TIMEOUT,
@@ -2099,10 +2104,15 @@ fn supervisor_reply_status(kind: ErrorKind) -> axum::http::StatusCode {
         // invocation) against its own host. Clients only display the text.
         ErrorKind::InvalidRequest => axum::http::StatusCode::BAD_REQUEST,
         // Conflicts with the supervisor's own state. Clients display the
-        // text; the one conflict a client acts on, the stale-create
-        // refusal, is signalled by a helm-only header, never by status or
-        // body, so a supervisor's 409 cannot trigger it.
+        // text. A stale-create refusal needs a helm-only header, so a
+        // supervisor's 409 cannot trigger it.
         ErrorKind::Conflict | ErrorKind::TakenOver => axum::http::StatusCode::CONFLICT,
+        // The supervisor can refuse deletion of its own session. A 409
+        // alone never offers to change the guard or skip a record, even
+        // if the peer sends a Delete refusal on an unrelated request.
+        ErrorKind::DeleteNeedsUnconditional | ErrorKind::DeleteNeedsForce => {
+            axum::http::StatusCode::CONFLICT
+        }
         // A sealed environment refusing a new session or run: a conflict
         // with the supervisor's own state like the arm above. Clients that
         // act on it (Replace, the environment Delete) read the kind from the
@@ -2651,6 +2661,30 @@ mod tests {
             "Conflict alone cannot prove an intent was never accepted"
         );
         assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
+    }
+
+    /// A peer can put a Delete refusal on any reply. Neither the kind
+    /// alone nor a copy of the marker in the text may open a prompt.
+    #[farhelm_testtrace::test]
+    fn bare_delete_override_kinds_are_unmarked_conflicts() {
+        use farhelm_proto::ErrorKind::{DeleteNeedsForce, DeleteNeedsUnconditional};
+
+        for kind in [DeleteNeedsUnconditional, DeleteNeedsForce] {
+            let message = "x-farhelm-delete-confirm-force: confirmation-required";
+            for error in [
+                SupervisorError::helm(kind, message.into()),
+                crate::client::supervisor_reply_error_for_test(kind, message.into()),
+            ] {
+                let response = super::http_error(anyhow::Error::new(error));
+                assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
+                assert!(
+                    !response
+                        .headers()
+                        .keys()
+                        .any(|header| header.as_str().starts_with("x-farhelm-"))
+                );
+            }
+        }
     }
 
     /// Only explicit pre-dispatch proof permits the browser to distinguish an

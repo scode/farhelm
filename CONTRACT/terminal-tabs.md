@@ -180,7 +180,7 @@ closes the tab or its shell exits on its own.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::closing_a_frozen_tab_spares_the_agent_and_its_sibling,
 test:crates/farhelm/tests/e2e/host_tabs.rs::close_and_confirmed_delete_end_a_tab_with_an_unreadable_tag,
-test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_with_a_damaged_record_names_it_and_sends_nobody_to_delete,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_with_a_damaged_record_names_it_and_explains_how_to_delete,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::closing_a_tab_kills_its_shell_and_daemonized_child_and_nothing_else,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::closing_a_tab_kills_an_environment_scrubbed_double_fork_through_its_scope,
 test:crates/farhelm/tests/e2e/host_tabs.rs::close_stop_and_delete_kill_a_hangup_immune_unmarked_job_of_a_tab, review
@@ -255,9 +255,10 @@ confirm, never that a sweep succeeded when it did not.
 
 When a tab cannot be read, the advice depends on why. If contact may return, wait a moment and close the tab again while
 Farhelm keeps trying to reconnect. If the tag, protocol or saved screen needs a newer Farhelm, use that version. If the
-saved record cannot be read, the message says Delete is refused too (R-M9NRD). Otherwise suggest Delete only where it
-would end the tab, warning that it ends a running agent or the main shell of a Bash or Zsh session too. Advise Restart
-first only where needed and offered. If none of that would help, say at most that closing cannot end the terminal.
+saved record cannot be read, name it, say Farhelm cannot tell which host belongs to the tab and give the recovery advice
+in R-M9NRD. Otherwise, for a host that doesn't answer or whose tag can't be read, if its process is known, say deleting
+the session may end the tab even if the agent has ended. Warn that Delete also ends a running agent or the main shell of
+a Bash or Zsh session. If none of that would help, say at most that closing cannot end the terminal.
 
 When the host is disconnected (R-85V5V), loses its connection or does not answer in time, the helm gives that reason and
 makes no promise about retrying. At the reply bound it says Farhelm is still waiting for the close. An older host's own

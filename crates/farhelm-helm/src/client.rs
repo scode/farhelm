@@ -4050,20 +4050,23 @@ impl SupervisorClient {
         id: &str,
         guard: farhelm_proto::DeleteGuard,
     ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
-        self.delete_session_fenced(id, guard, false, false).await
+        self.delete_session_fenced(id, guard, false, false, false)
+            .await
     }
 
     /// The shared deletion exchange, optionally refusing an active target
     /// request instead of waiting. Agent deletes use this to break crossing
     /// deletes without weakening the credential fence or delaying either reply.
     /// A batch's Replace also requires that this source still qualifies for
-    /// Replace after the new session started.
+    /// Replace after the new session started. Pass the caller's force flag
+    /// separately from the guard (R-BE18C).
     pub(crate) async fn delete_session_fenced(
         &self,
         id: &str,
         guard: farhelm_proto::DeleteGuard,
         refuse_if_agent_request_in_flight: bool,
         bulk_replace: bool,
+        force_damaged_records: bool,
     ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
         let req_id = self.req_id();
         match self
@@ -4071,6 +4074,7 @@ impl SupervisorClient {
                 req_id,
                 ControlMsg::DeleteSession {
                     bulk_replace,
+                    force_damaged_records,
                     req_id,
                     session_id: id.to_string(),
                     guard,

@@ -139,19 +139,19 @@ Tab hosts are found again beside the agent reload, whatever the session's agent 
 the store holds names a socket, and a live host there whose tag names that session and tab is adopted as recovered into
 the session's cell. A host there that may run and cannot be used, a tag naming anything else, or a record that cannot be
 read leaves the placeholder. A user's Close, Stop's tab close and the session's Delete each settle it afresh from its
-record. They end a verified tab host (R-KW9AD for a close, R-JTD92 for Delete) and refuse a damaged record (R-M9NRD),
-another terminal's host (R-EEMBV, R-W9XEF), an unknown process, a refused socket directory (R-9K9QQ) or a start that
-cannot be settled.
+record. They end a verified tab host (R-KW9AD for a close, R-JTD92 for Delete) and refuse a damaged record (except on a
+confirmed force-delete, R-M9NRD), another terminal's host (R-EEMBV, R-W9XEF), an unknown process, a refused socket
+directory (R-9K9QQ) or a start that cannot be settled.
 
 A refused close names the remedy that fits the cause. For an unreadable record, damaged or in a newer release's format,
-it names the record and says that Delete is refused as well (R-M9NRD). For a tag, protocol or snapshot version newer
-than this build's it advises a newer version of Farhelm. Where the cause may pass (R-WQRM7) it advises waiting and
-closing again. Otherwise it names a Delete only where, going by that tab alone, it would end the tab. It says that
-Delete ends a running agent or main shell too. It advises Restart first only where the session offers it and a guarded
-Delete would refuse the runtime without its adopted process (R-FECXS). It never promises that Delete will succeed, since
-another record of the session may be unreadable (R-M9NRD). With neither to advise, it says at most that closing cannot
-end the terminal. Restart with may still be available (R-0B625), and deleting a session in a sandbox or container may
-still end it (R-1P2ZG).
+it names the record, says Farhelm cannot tell which host belongs to the tab and gives the recovery advice in R-M9NRD.
+For a tag, protocol or snapshot version newer than this build's it advises a newer version of Farhelm. Where the cause
+may pass (R-WQRM7) it advises waiting and closing again. Otherwise, for a host that does not answer or whose tag cannot
+be read, with a known process, it says that deleting the session may end the tab, whether or not the agent has ended.
+When the main program still runs, it says Delete also ends that agent or shell. It never promises that Delete will
+succeed, since another record of the session may be unreadable (R-M9NRD). With no remedy to advise, it says at most that
+closing cannot end the terminal. Restart with may still be available (R-0B625), and deleting a session in a sandbox or
+container may still end it (R-1P2ZG).
 
 A socket the scan found nothing at leaves no tab, but only once its record is settled; a host that comes up then is
 adopted, and a start that cannot be settled leaves a placeholder (R-NCAFY).
@@ -161,7 +161,7 @@ test:crates/farhelm/tests/e2e/host_tabs.rs::a_restarted_supervisor_keeps_a_host_
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_placeholder_checks_a_repaired_record,
 test:crates/farhelm/tests/e2e/host_tabs.rs::closing_a_frozen_tab_spares_the_agent_and_its_sibling,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_frozen_tab_at_restart_is_listed_and_deleted_only_when_covered,
-test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_with_a_damaged_record_names_it_and_sends_nobody_to_delete,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_with_a_damaged_record_names_it_and_explains_how_to_delete,
 test:crates/farhelm/tests/e2e/host_tabs.rs::close_and_confirmed_delete_end_a_tab_with_an_unreadable_tag,
 test:crates/farhelm-supervisor/src/service/session_hosts.rs::a_newer_protocol_survives_a_missing_peer,
 test:crates/farhelm-supervisor/src/service/core/host_tabs.rs::a_refused_close_advises_only_a_delete_that_would_end_the_tab
@@ -186,10 +186,11 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readopt
 
 The reclaim (`crates/farhelm-supervisor/src/service/core/host_reclaim.rs`) is a start-up cleanup the maintainer approved
 under R-7NVTN (R-AVBFC). Premise: Delete ends every host a session records before it removes the session's records and
-row, every host start writes its record first, and a tab's close ends its host before it removes the record, so a live
-host whose session nothing knows is a leftover made by hand. The likelier way a host's session goes missing is a
-database that went backwards (removed, replaced, or restored from an older copy, as the desktop app's identity-mismatch
-message tells people to do).
+row, except for a host behind an unreadable record a confirmed force-delete skipped (R-M9NRD). Every host start writes
+its record first, and a tab's close ends its host before it removes the record. A live host whose session nothing knows
+can therefore be a leftover made by hand or left by that force-delete. A later start may reclaim either. The likelier
+way a host's session goes missing is a database that went backwards (removed, replaced, or restored from an older copy,
+as the desktop app's identity-mismatch message tells people to do).
 
 Why: such a database is the likely cause of an unknown session, and its terminals must survive.
 

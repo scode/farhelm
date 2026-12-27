@@ -3142,7 +3142,21 @@ async fn agent_delete(
             crate::sessions::delete_session_within_environment(state, target, guard, connection)
                 .await
         }
-    }?;
+    }
+    .map_err(|error| {
+        // An agent's card is the full extent of its consent. The two
+        // refusals that can ask the user for more in the app are final
+        // conflicts here. Keep the supervisor's explanation verbatim.
+        match crate::error_kind(&error) {
+            ErrorKind::DeleteNeedsUnconditional | ErrorKind::DeleteNeedsForce => {
+                anyhow::Error::new(crate::SupervisorError::helm(
+                    ErrorKind::Conflict,
+                    format!("{error:#}"),
+                ))
+            }
+            _ => error,
+        }
+    })?;
     // The agent may never relay the warning. Save it for the user, but keep
     // the bell ID local to the helm and app.
     if let Some(detail) = outcome.notice.clone() {
@@ -8745,6 +8759,7 @@ mod tests {
             let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
             let ControlMsg::DeleteSession {
                 bulk_replace: false,
+                force_damaged_records: false,
                 req_id,
                 session_id,
                 guard,
@@ -8891,6 +8906,59 @@ mod tests {
                     }),
             "{notices:?}"
         );
+    }
+
+    /// An agent cannot supply the extra consent the app can ask for.
+    /// Even on a trusted connection, send only the displayed guard and
+    /// return either refusal as a conflict with the supervisor's words.
+    #[farhelm_testtrace::test]
+    async fn agent_delete_reports_override_refusals_as_conflicts() {
+        use crate::rest_harness::FakeSupervisor;
+        use farhelm_proto::{ControlMsg, DeleteGuard};
+
+        for kind in [
+            ErrorKind::DeleteNeedsUnconditional,
+            ErrorKind::DeleteNeedsForce,
+        ] {
+            let (client, peer) = tokio::io::duplex(64 * 1024);
+            let target = session_info("target", SessionStatus::Exited { exit_code: Some(0) });
+            let ((h, local), mut supervisor) = tokio::join!(
+                spliced_local_fleet(client, vec![session("asker", 1), target]),
+                FakeSupervisor::accept(peer)
+            );
+            let handler = HelmAgentRequests::for_state(&h.state);
+            let request = handler.handle(
+                origin_of(&h, local),
+                "asker",
+                AgentVerb::Delete {
+                    session_id: Some(full_id(&h, local, "target")),
+                    stop_if_running: true,
+                },
+            );
+            let message = "cannot verify what is running in target";
+            let (outcome, ()) = tokio::join!(request, async {
+                let ControlMsg::DeleteSession {
+                    req_id,
+                    guard: DeleteGuard::NothingAlive,
+                    force_damaged_records: false,
+                    session_id,
+                    ..
+                } = crate::rest_harness::within_reply_bound(supervisor.recv()).await
+                else {
+                    panic!("expected a guarded, unforced Delete");
+                };
+                assert_eq!(session_id, "target");
+                supervisor
+                    .send(&ControlMsg::Error {
+                        req_id,
+                        kind,
+                        message: message.into(),
+                        create_unaccepted: false,
+                    })
+                    .await;
+            });
+            assert_eq!(refused(outcome), (ErrorKind::Conflict, message.into()));
+        }
     }
 
     /// Auto-approval applies to Delete, but a lost destructive reply remains

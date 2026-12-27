@@ -819,19 +819,18 @@ enum RefusedAction {
 
 /// What to do when Restart can't recover a settled launch's history.
 /// A failed connection can recover on retry. Only suggest the destructive
-/// fallback after that, and only if the app can ask to delete the session.
-/// An Error needs an identified run only while the agent isn't shown as
-/// ended (R-1P2ZG, R-JGQCF). The supervisor can't tell whether deleting
-/// the session will take a whole environment with it.
+/// fallback after that, and leave an unidentified Error's Delete to
+/// the app's separate warning (R-1P2ZG). The supervisor can't tell
+/// whether deleting the session will take a whole environment with it.
 pub(super) fn history_read_refusal(
     shown: &farhelm_proto::SessionInfo,
     unread: HostRunUnread,
 ) -> String {
-    let blocked = shown.failed_run_guard() == Some(FailedRun::Unknown);
+    let unidentified = shown.failed_run_guard() == Some(FailedRun::Unknown);
     match unread {
         HostRunUnread::NotNow(why) => {
             let mut message = format!("{why}, so nothing was restarted. Try again.");
-            if !blocked {
+            if !unidentified {
                 message.push_str(
                     " If it keeps failing, you can try deleting the session. That removes the \
                      session and the conversation history shown in Farhelm. The agent's own \
@@ -841,7 +840,7 @@ pub(super) fn history_read_refusal(
             message
         }
         HostRunUnread::Unusable { reason, stopped } => {
-            stopped_direct_refusal(blocked, stopped, &reason, RefusedAction::Restart)
+            stopped_direct_refusal(unidentified, stopped, &reason, RefusedAction::Restart)
         }
     }
 }
@@ -859,12 +858,11 @@ pub(super) fn history_read_refusal(
 ///   cause, and that Farhelm leaves that host alone. Nothing the user can
 ///   do through Farhelm ends it, so no way out is named;
 /// - any other: deleting the session, which ends the host. Qualify the
-///   advice if a missing run ID blocks Delete from an Error row.
+///   advice when an Error row needs the extra Delete warning.
 ///
 /// Where the refused action is itself a Delete that would end the host, only
-/// its promise that the agent had ended was wrong, so the way out is to
-/// delete again and agree to end an agent that may be running. The session
-/// list asks for that once it shows the authoritative Unknown (R-N0Z5E).
+/// its promise that the agent had ended was wrong. Leave recovery advice
+/// to the caller, which knows the Delete route.
 ///
 /// The reason the runtime reported is quoted where it tells the user
 /// something the wording does not (corrupt state, a host this session does
@@ -872,7 +870,7 @@ pub(super) fn history_read_refusal(
 /// the desktop app, a remote host's has no restart control, and a
 /// supervisor that restarts reads the host the same way.
 fn stopped_direct_refusal(
-    delete_blocked_on_error: bool,
+    unidentified_run: bool,
     stopped: Stopped,
     reason: &str,
     action: RefusedAction,
@@ -907,13 +905,12 @@ fn stopped_direct_refusal(
         RefusedAction::Delete => "deleted",
     };
     let advice = if action == RefusedAction::Delete && stopped.delete_ends_host() {
-        let way_out = if update_helps {
-            "Update Farhelm on this host to use this session, or delete the session again and \
-             confirm ending the agent"
+        let update = if update_helps {
+            ". Update Farhelm on this host to use this session"
         } else {
-            "Delete the session again and confirm ending the agent"
+            ""
         };
-        format!("the agent may still be running and nothing was {verb}. {way_out}")
+        format!("the agent may still be running and nothing was {verb}{update}")
     } else {
         let way_out = match (update_helps, stopped.delete_ends_host()) {
             (true, true) => "update Farhelm on this host to use it, or delete the session",
@@ -925,8 +922,12 @@ fn stopped_direct_refusal(
         };
         format!("nothing was {verb}; {way_out}")
     };
-    let caveat = if stopped.delete_ends_host() && delete_blocked_on_error {
-        ". If the session shows Error, deletion is blocked because the failed run can't be identified"
+    let caveat = if stopped.delete_ends_host()
+        && unidentified_run
+        && action != RefusedAction::Delete
+    {
+        ". If the session shows Error, delete it on its own in the Farhelm app, or, if it's in a \
+         sandbox or container created for it, delete that whole sandbox or container from Hosts"
     } else {
         ""
     };
@@ -1345,11 +1346,9 @@ pub(crate) fn unreadable_direct_stop_refusal(status: &DirectStatus, socket: &Pat
 /// A recorded Error is not: it says that the launch failed, not that its
 /// process went (R-JGQCF, R-CF6Z6).
 ///
-/// The session's Delete settles what the launch left, but not from a row
-/// that shows an Error: the app's Delete then names the failed run, which
-/// nothing here can identify, and is refused (R-1P2ZG). So the message sends
-/// the user to Delete only from another row, and to Restart only where it is
-/// offered.
+/// From an Error row the app can ask again with consent to end any
+/// run (R-1P2ZG). Name both ways to delete there, and Restart only
+/// where it is offered.
 pub(crate) fn unproven_end_stop_refusal(entry: &SessionEntry) -> Option<String> {
     let ended = matches!(
         *entry.run.outcome.lock().expect("outcome mutex poisoned"),
@@ -1368,10 +1367,11 @@ pub(crate) fn unproven_end_stop_refusal(entry: &SessionEntry) -> Option<String> 
     let shows_error = matches!(shown.status, SessionStatus::Error { .. });
     let way_out = match (restart, shows_error) {
         (true, true) => {
-            ". Restart the session to settle it; deletion is blocked because the failed run can't \
-             be identified"
+            ". Restart the session to settle it, or delete it on its own in the Farhelm app. If it's in a sandbox or container created for it, delete that whole sandbox or container from Hosts instead"
         }
-        (false, true) => ". Deletion is blocked too, because the failed run can't be identified",
+        (false, true) => {
+            ". Delete it on its own in the Farhelm app. If it's in a sandbox or container created for it, delete that whole sandbox or container from Hosts instead"
+        }
         (true, false) => ". Restart the session, or delete it to end whatever its launch left",
         (false, false) => ". Delete the session to end whatever its launch left",
     };
@@ -1383,19 +1383,31 @@ pub(crate) fn unproven_end_stop_refusal(entry: &SessionEntry) -> Option<String> 
 
 /// What a Delete that needs the agent ended answers when the runtime cannot
 /// tell whether it has, as [`unreadable_direct_stop_refusal`] answers Stop.
-/// Such a host's Delete goes through once the user agrees to end a running
-/// agent, so the permanent refusal says to delete again with that agreement.
+/// Return just the cause here. The caller adds recovery advice once it
+/// knows which refusal takes precedence (R-JTD92).
 /// A host no Delete ends never gets here: [`undeletable_direct_host`]
 /// refuses it first.
-pub(super) fn unreadable_direct_delete_refusal(status: &DirectStatus, socket: &Path) -> String {
+pub(super) fn unreadable_direct_delete_refusal(
+    status: &DirectStatus,
+    socket: &Path,
+) -> Result<String, super::RequestError> {
     match status.stopped_for_good() {
-        Some((stopped, reason)) => stopped_direct_refusal(
+        Some((stopped, reason)) => Ok(stopped_direct_refusal(
             status.run_id().is_none(),
             stopped,
             reason,
             RefusedAction::Delete,
-        ),
-        None => retrying_host_refusal(socket, "this session's", "nothing was deleted"),
+        )),
+        None => match crate::hosts::check_agent_socket(socket) {
+            Ok(()) => Ok(
+                "this session's agent process cannot be checked right now, so nothing was deleted"
+                    .into(),
+            ),
+            Err(error) => Err(super::RequestError::new(
+                super::ErrorKind::Conflict,
+                retrying_host_refusal_for(Err(error), "this session's", "nothing was deleted"),
+            )),
+        },
     }
 }
 
@@ -1403,11 +1415,9 @@ pub(super) fn unreadable_direct_delete_refusal(status: &DirectStatus, socket: &P
 /// given up on its host: still connecting, retrying, connected without a
 /// restored core, or closed (`Link::Closed`, as between a failed teardown
 /// closing it and its replacement starting). These are the states
-/// [`retrying_host_refusal`] answers for Stop, Restart, a Delete that needs
-/// the agent ended and a bulk Replace's precheck, so all four tell the user
-/// the same thing. A runtime that stopped trying for good is left to each
-/// action's own refusal ([`stopped_direct_refusal`] for Stop, Restart and
-/// Delete).
+/// [`retrying_host_refusal`] answers for Stop, Restart and a bulk
+/// Replace's precheck. Delete has its own recovery unless the socket
+/// folder itself blocks it ([`unreadable_direct_delete_refusal`]).
 pub(crate) fn direct_runtime_retrying(status: &DirectStatus) -> bool {
     status.agent_running().is_none() && status.stopped_for_good().is_none()
 }
@@ -2787,7 +2797,20 @@ impl Supervisor {
                 Some((_, crate::launch::LaunchFileOf::Launch(generation))) => generation,
                 Some((_, crate::launch::LaunchFileOf::Tab(_))) | None => continue,
             };
-            let Some(record) = read_agent_launch_record(&path).await? else {
+            let damaged = || {
+                super::RequestError::new(
+                    super::ErrorKind::Conflict,
+                    format!(
+                        "Nothing was restarted. {}",
+                        crate::service::session_hosts::damaged_record_message(&path, true)
+                    ),
+                )
+            };
+            let Some(record) = read_agent_launch_record(&path).await.map_err(|error| {
+                warn!(record = %path.display(), %error, "unreadable agent launch record");
+                damaged()
+            })?
+            else {
                 // Gone since the listing: that launch's host was settled
                 // and its record removed. A file still there is one this
                 // build does not read as an agent record (a newer
@@ -2795,12 +2818,7 @@ impl Supervisor {
                 // cannot be accounted for, and the Restart is refused as for
                 // any other host that may still run (R-RZ3CE).
                 if tokio::fs::try_exists(&path).await.unwrap_or(true) {
-                    anyhow::bail!(
-                        "the launch record {} is not an agent launch record this build reads \
-                         (if a newer Farhelm wrote it, update Farhelm on this machine), so the \
-                         process it names may still run",
-                        path.display()
-                    );
+                    return Err(damaged().into());
                 }
                 continue;
             };
@@ -2895,7 +2913,7 @@ impl Supervisor {
     /// kept (R-K6QFQ), and becomes [`EarlierLaunches::carried`]. A refusal
     /// drops that connection with the rest and leaves every host and record
     /// as it was. A lost connection calls for a retry before suggesting
-    /// Delete, which an unidentified failed run can block (R-1P2ZG, R-JGQCF).
+    /// Delete, which may need an extra warning (R-1P2ZG, R-JGQCF).
     /// Starting without the history would lose it silently.
     ///
     /// Prompts `old` still held are added to the ones the host's run held,
@@ -4079,19 +4097,9 @@ impl Supervisor {
         // before the runtime is closed.
         // Settling ends no agent host, so a host that may still run, or whose
         // running child cannot be read, refuses the Restart with every host,
-        // record, runtime and viewer as it was. Both refusals say to try
-        // again, since the usual causes (a start not yet confirmed ended, a
-        // host slow to answer) are often transient.
-        // Delete is named only when the blocking host is another launch's
-        // or a tab's of this session (`SessionHostUnsettled`), which Delete
-        // ends and the settle does not touch. Every other cause (a fenced
-        // start, a foreign tag, an unreadable child) stops Delete alike, so
-        // there the refusal states the cause and "try again" alone. A host
-        // that does not answer usefully is the one difference: only an
-        // unconditional Delete ends it (R-JTD92), and a guarded Delete
-        // refuses it; the app's Delete is usually guarded (R-9BG71,
-        // R-399SH), so naming Delete there would mostly send the user to
-        // another refusal.
+        // record, runtime and viewer as it was. A damaged record
+        // already has advice of its own. Retrying may help with a host
+        // that hasn't answered yet or a start not yet confirmed ended.
         // With no runtime, the host refusing may be the row's own launch's
         // rather than an earlier one's. Don't call it an earlier launch then.
         let whose = if old.is_some() {
@@ -4107,7 +4115,7 @@ impl Supervisor {
             Err(error) => {
                 warn!(session = %id, error = %format!("{error:#}"),
                     "a recorded agent host of a session being restarted may still run");
-                // A connection failure already explains the risk and the retry.
+                // Connection and record failures already explain the risk and any recovery.
                 if error.is::<RequestError>() {
                     return Err(error);
                 }

@@ -17,6 +17,11 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 - 2026-12-26 (R-PSX9S, R-48MNQ) Protocol 126 adds `input_failed`. An older peer cannot decode it. Matching the reason's
   wording would silently lose warnings when the message changes. Source is the `terminal-lost-input-warnings` plan.
 
+- 2026-12-26 (R-399SH, R-BE18C, R-BHMV9): Protocol 127 adds `DeleteSession.force_damaged_records` and the error kinds
+  `DeleteNeedsUnconditional` and `DeleteNeedsForce`. An older peer cannot read the kinds, and one that ignored the flag
+  would go on refusing a Delete the user had confirmed. The flag is separate from `DeleteGuard`, which Replace and agent
+  approvals share and which must never force. Source is the `durable-launch-records-and-force-delete` plan.
+
 - 2026-12-26 (R-ATZEG, R-PEVNX, R-GHG95): an older peer can ignore a tab's number because Close and attach still name
   the tab by id. The protocol version stays the same. Source is the `shell-tab-numbers-guard-and-wording` plan.
 
