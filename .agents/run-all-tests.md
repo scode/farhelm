@@ -364,8 +364,8 @@ passes, land it without waiting for unrelated work.
 
 ## 4. Release gate and CI in GitHub
 
-The x86_64 Linux job runs the release gate on `boat-large`. The ARM64 Linux build runs on Ubicloud. Check the runner
-labels in the rehearsal jobs when changing providers.
+The x86_64 Linux job limits Cargo to three compilers and runs the release gate on `boat-large`. The ARM64 Linux build
+runs on Ubicloud. Check the runner labels in the rehearsal jobs when changing providers.
 
 The gate includes the full farhelm integration selection as well as the other workspace targets. Its setup prepares
 rootless Podman, starts the runner's systemd user manager, exports its bus environment and verifies a transient user

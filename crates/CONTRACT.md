@@ -59,8 +59,7 @@ enforced_by: review
 
 ### R-20YJ5: Test fixtures never ship
 
-The package opts out of the release (`dist = false` in `crates/farhelm-fixtures/Cargo.toml`). It provides the fake agent
-that stands in for Claude Code and Codex in integration and e2e tests; its scripts are listed in
-`crates/farhelm-fixtures/src/fake_agent.rs`.
+The release inventory excludes the fixtures. The package provides the fake agent that stands in for Claude Code and
+Codex in integration and e2e tests; its scripts are listed in `crates/farhelm-fixtures/src/fake_agent.rs`.
 
-enforced_by: lint:crates/farhelm-fixtures/Cargo.toml::dist = false, review
+enforced_by: test:releasing/test-payloads.py::test_published_names, review

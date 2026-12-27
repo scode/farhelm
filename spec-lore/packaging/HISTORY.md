@@ -16,3 +16,7 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 The maintainer requested replacing cargo-dist in one cutover. Its two desktop descriptions and duplicate archive
 prevention rules (R-G02WQ, R-83XFN, R-0FY2W) retired with the generic package. The icon and version requirements survive
 in R-YS310 and R-EX39N.
+
+- retired: R-G02WQ. The desktop package is built directly.
+- retired: R-83XFN. A single explicit inventory replaces duplicate package declarations.
+- retired: R-0FY2W. The maintainer chose the native replacement.
