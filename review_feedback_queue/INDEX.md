@@ -39,10 +39,6 @@ consequences.
   (`farhelm-grid-model/src/links.rs`, `paths.rs`) don't know typographic quotes or the ellipsis character, so one
   directly after an address or path breaks the link.
 
-- [`launch-lost-host-answer-says-not-launched.md`](launch-lost-host-answer-says-not-launched.md) — Restart with says
-  'Restart error.' or that there was a problem restarting it (`launcher/launch.rs`) when the host link drops after the
-  restart was sent, though the host may have restarted the agent (`R-Q8HQG`, `R-9972H`).
-
 - [`approval-hides-right-to-left-prompt.md`](approval-hides-right-to-left-prompt.md) — On a directly integrated agent's
   surface, a sentence that mixes Hebrew or Arabic with file names shows its parts in the wrong order within a row
   (`host_text.rs`, R-67S0N).
@@ -2235,8 +2231,8 @@ consequences.
   title and folder while the first is still under way.
 
 - [`dropped-link-error-hides-unknown-outcome.md`](dropped-link-error-hides-unknown-outcome.md) — If a host's connection
-  drops during a Stop, Restart, Rename or Delete, the session says only "the supervisor connection closed after the
-  request was sent", not that the action may have happened.
+  drops during a Stop, Rename or Delete, the session omits that the action may have happened. A request that never went
+  out, including Restart, still needs an explanation.
 
 - [`reconnected-host-refuses-guarded-replace-answer.md`](reconnected-host-refuses-guarded-replace-answer.md) — If the
   host reconnects while Replace's question about running without approvals is open, the guarded answer is refused with

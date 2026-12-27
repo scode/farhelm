@@ -4,20 +4,19 @@ Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 
 ## TLDR
 
-A user presses Restart on a remote session just as the Wi-Fi drops or the host reboots. The session shows "Restart: the
-supervisor connection closed after the request was sent". That describes internal plumbing. It does not say that the
-agent may or may not have been stopped and started again, or that the user should look once the host is back. The
-natural next step is to press Restart again, which can stop the agent that has just started. When the connection closed
-before the request was sent, the message does not say that nothing happened and that trying again is safe.
+A user presses Stop on a remote session just as the Wi-Fi drops. The message says the supervisor connection closed after
+the request was sent. It leaves out that the agent may have stopped and the user should check when the host is back.
+When the connection closed before the request was sent, the message does not say that nothing happened and that trying
+again is safe. This second case still applies to Restart too.
 
 ## Details
 
 `SupervisorTransportError` in `crates/farhelm-helm/src/client.rs:407-417` holds the two sentences. Its doc comments hold
 what the user needs: "nothing happened, so a retry is free" for the unsent request, and that the supervisor "may have
-performed the request and lost only the answer" for the other. The routes for Stop, Restart, Rename and Delete pass the
-error on with `?`, `http_error` sends it as the body, and the app adds only the action's name
-(`crates/gui/farhelm-gui/src/session_list/outcome.rs:77-83`), and nothing for Rename and Delete. Only the second half of
-Replace translates the difference (`crates/farhelm-helm/src/sessions.rs`, about 5355-5370).
+performed the request and lost only the answer" for the other. The routes for Stop, Rename and Delete pass the error on
+with `?`, `http_error` sends it as the body, and the app adds only the action's name
+(`crates/gui/farhelm-gui/src/session_list/outcome.rs:77-83`), and nothing for Rename and Delete. The second half of
+Replace translates the difference. Restart now explains a lost reply after dispatch.
 
 A fix translates both cases at the session routes: "The connection to <host> was lost before it answered. This may or
 may not have happened. Check the session when the host is connected again." And: "The connection to <host> was lost

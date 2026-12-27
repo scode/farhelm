@@ -41,6 +41,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-24 (R-B403W): the rule now names Trash's notice for a delete it couldn't confirm as an exception. The notice
   is older than the exception, which the rule had never mentioned; letting a later listing settle it came with the
   triage outcome `trash-delete-warning-never-clears.md`; source: the `trash-counts-and-warnings` plan.
+- 2026-12-26 (R-B403W): The early lost Restart answer stays with the ordinary operation result. Unlike a request still
+  waiting at the deadline, it has no later reply to watch for. Source: `uncertain-launch-and-restart-notices`.
 - 2026-12-26 (R-B403W): The exceptions now include a session action's waiting line and the Rename editor that stays open
   for its result. The rule also names the existing notices for Stop and suspend and an environment session's Delete, and
   the launcher's warnings about uncertain outcomes. None tracks a command across a window reset. Source was plan

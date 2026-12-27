@@ -61,7 +61,8 @@ The merged list and the viewer marks are the session list module's.
 - R-JEEEJ: Rename, ordinary Delete, plain Stop, Restart, Replace, ordinary create, New terminal and closing a terminal
   tab wait at most 20 s for the host, then reply 504 with `HelmMarker::HostReplyBound` while the helm keeps waiting. An
   ordinary create, Replace's included, whose answer is lost or unusable after it was sent gets 504 without the marker.
-  That request has ended, though a session may still start.
+  That request has ended, though a session may still start. A sent Restart with a lost or unusable answer before the
+  bound gets 500 with `HelmMarker::RestartUnconfirmed`.
 - R-06PFW: The launcher's host reads (Browse, its folder check, checkout preview) stop waiting at the same bound and
   drop the read; the host's own operation may run on.
 - R-KG1D7: Trash routes are bounded the same way: a listing drops its read; a delete replies the host timed out while
@@ -222,7 +223,12 @@ was lost has ended, a Replace's included, and carries no such marker, so the app
 environment session's Delete, a whole-environment Delete, Suspend and Resume answer at the same bound without this
 marker (R-6EA17, R-BN33Z). Stop and suspend has its own (R-F4FQM).
 
+For Restart, only loss of a usable answer to the mutating request before the bound gets `RestartUnconfirmed` with
+Internal. A failed preliminary read gets no such marker. An explicit supervisor timeout is a definite failure.
+
 enforced_by: test:crates/farhelm-helm/src/ui_channel_tests.rs::lifecycle_routes_answer_504_when_the_host_never_answers,
+test:crates/farhelm-helm/src/sessions_tests.rs::only_a_dispatched_restart_without_a_usable_reply_is_unconfirmed,
+test:crates/farhelm-helm/src/sessions_tests.rs::an_unsent_restart_and_a_bare_transport_error_have_no_restart_marker,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::launcher_routes_answer_within_the_bound_when_the_host_never_answers,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::stalled_tab_requests_reply_before_the_ui_watchdog,
 test:crates/farhelm-helm/src/agent_requests.rs::an_environment_delete_answers_at_the_bound_and_its_late_answer_lands,

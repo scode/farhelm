@@ -142,6 +142,7 @@ fn waiting(kind: LaunchNotice) -> Notice {
             LaunchAction::Start
         },
         reason: WaitingReason::Refused,
+        detail: None,
         name: Some(HostText::from_host("build\u{202e}\u{200b}")),
         more: 2,
     }))
@@ -226,8 +227,8 @@ fn waiting_notices_explain_the_next_step() {
             MayStillStart,
             Restart,
             Refused,
-            "The host didn't confirm that “build” restarted.",
-            "The host didn't confirm that the session restarted.",
+            "“build” — The agent may already have restarted.",
+            "The agent may already have restarted.",
             "see what happened",
         ),
         (
@@ -284,6 +285,9 @@ fn waiting_notices_explain_the_next_step() {
                 kind,
                 action,
                 reason,
+                detail: (kind == MayStillStart && action == Restart).then(|| {
+                    HostText::from_host("The agent may already have restarted. Check the session once its host is connected.")
+                }),
                 name,
                 more: 0,
             };
@@ -302,7 +306,12 @@ fn waiting_notices_explain_the_next_step() {
                 kind == StillWaiting,
                 "{words}"
             );
-            if matches!(kind, MayStillStart | StillWaiting) {
+            if kind == MayStillStart && action == Restart {
+                assert!(
+                    words.contains("Check the session once its host is connected."),
+                    "{words}"
+                );
+            } else if matches!(kind, MayStillStart | StillWaiting) {
                 assert!(
                     words.contains("Check the session list before trying again"),
                     "{words}"
@@ -458,6 +467,7 @@ fn only_a_new_waiting_form_reveals_the_notice(cx: &mut TestAppContext) {
         kind: LaunchNotice::NotStarted,
         action: LaunchAction::Restart,
         reason: WaitingReason::Refused,
+        detail: None,
         name: Some(HostText::from_host(name)),
         more,
     };

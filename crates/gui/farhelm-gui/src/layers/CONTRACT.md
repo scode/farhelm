@@ -3,7 +3,7 @@ summary = "The layer manager and notices: the one owner of overlays (dialogs, po
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/voice"]
 wire_depends = ["crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor/src/service/status"]
 implements = ["keyboard-focus","desktop-chrome-and-ui","agent-cli-approvals","terminal-links","file-links","notifications-alerts","notifications-notices","hosts-ui","helm-connection","launcher-flow","templates-quick-launch","session-status-row","open-url-and-tunnels","direct-agents","session-list","session-view","checkouts-trash"]
-implements_rules = ["R-3J7J9","R-GP73S","R-6VHWT","R-E34JP","R-BBMQG","R-FN8KY","R-818J3","R-5YFKT","R-DYVZK","R-G7ACS","R-W9PAV","R-07RYQ","R-Q8HQG","R-PHXYW","R-ZQ22V","R-6Y7V6","R-CP3RF","R-FYHV7","R-RY0KN","R-EDBS2","R-632BV","R-S3ZQR","R-Z6GFB"]
+implements_rules = ["R-3J7J9","R-GP73S","R-6VHWT","R-E34JP","R-BBMQG","R-FN8KY","R-818J3","R-5YFKT","R-DYVZK","R-G7ACS","R-W9PAV","R-07RYQ","R-Q8HQG","R-PHXYW","R-ZQ22V","R-6Y7V6","R-CP3RF","R-FYHV7","R-RY0KN","R-EDBS2","R-632BV","R-S3ZQR","R-Z6GFB","R-N3XXK"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/layers_tests.rs"
@@ -1064,13 +1064,14 @@ reason the same way. A refused tab close carries the session's title and the hos
 notice carries the host's name as its row in Hosts shows it, which is a `HostSentence`, because a session-owned
 environment's label mixes the app's words with host text (R-3YMM2). A waiting launch's notice carries a session title as
 `HostText` when one is known. For Replace with and Restart with this is the source session's live title or the one it
-had when the form opened. For New and Clone it is the name the form shows. The banner draws the host text with the app's
-words in a `HostSentence`.
+had when the form opened. For New and Clone it is the name the form shows. A lost Restart reply also leaves the helm's
+warning in the notice as `HostText` (R-Q8HQG). The banner draws the host text with the app's words in a `HostSentence`.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::interrupted_upload_batches_use_the_first_nonempty_title,
 test:crates/gui/farhelm-gui/src/main_view_tests.rs::every_window_notice_is_announced_in_its_own_words,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::waiting_forms_follow_the_source_title_until_it_disappears,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::only_an_unconfirmed_restart_with_omits_the_error_lead,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_save_outlives_the_hover_and_the_terminal,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::leaving_with_the_file_display_open_cancels_one_copy,
 test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::a_late_result_posts_a_notice_that_opens_the_hosts_row

@@ -2328,12 +2328,10 @@ fn advise_unanswered(mut error: anyhow::Error, advice: String) -> anyhow::Error 
 /// marked: a read made before it can lose its answer the same way, and then
 /// nothing was launched.
 fn mark_unanswered_create(error: anyhow::Error) -> anyhow::Error {
-    use crate::SupervisorTransportError as Lost;
-    match crate::find_cause::<Lost>(&error) {
-        Some(
-            Lost::SentUnanswered | Lost::SentWrongReply { .. } | Lost::SentInvalidReply { .. },
-        ) => error.context(CreateUnanswered::default()),
-        Some(Lost::NotSent) | None => error,
+    if sent_without_answer(&error) {
+        error.context(CreateUnanswered::default())
+    } else {
+        error
     }
 }
 
@@ -3724,6 +3722,10 @@ pub(crate) struct RestartReq {
 /// without listing again. Routed by owner like every other lifecycle
 /// operation, so a session on a non-connected host is refused with that
 /// host's state named rather than reaching a supervisor at all.
+///
+/// A lost or unusable answer after dispatch gives a 500 marked
+/// [`HelmMarker::RestartUnconfirmed`]. The app can then distinguish a
+/// completed wait from the helm's deadline, when work continues (R-JEEEJ).
 pub(crate) async fn restart_session(
     State(state): State<Arc<AppState>>,
     AxPath(id): AxPath<String>,
@@ -3823,6 +3825,23 @@ struct RestartTarget<'a> {
 #[derive(Debug, thiserror::Error)]
 #[error("missing custom agent registration for Restart with…")]
 struct RestartRegistrationMissing;
+
+/// Only a Restart handed to the writer can leave the agent's fate open
+/// (R-JEEEJ). Keep the transport error underneath so late notices and
+/// the agent relay can still classify it independently (R-MBTTZ).
+#[derive(Debug, thiserror::Error)]
+#[error("The host didn't confirm the restart")]
+pub(crate) struct RestartUnconfirmed;
+
+/// Apply at the mutating call alone. A lost preliminary read would
+/// otherwise look just like a lost Restart.
+fn mark_unanswered_restart(error: anyhow::Error) -> anyhow::Error {
+    if sent_without_answer(&error) {
+        error.context(RestartUnconfirmed)
+    } else {
+        error
+    }
+}
 
 /// Resolve a restart's optional edit and selector before the typed dispatch tail.
 ///
@@ -3974,7 +3993,8 @@ async fn do_restart_session_named(
             setup_persistent_hooks,
             extra_instructions,
         )
-        .await?;
+        .await
+        .map_err(mark_unanswered_restart)?;
     // A restarted agent starts over, so whatever it said it was blocked on is
     // gone with the run that said it (R-KAMR0).
     crate::attention::clear_blocked(state, &store::SessionKey::new(claim.host, id)).await;
@@ -4770,10 +4790,9 @@ fn action_failure(
 /// operation, though a refused Delete may have done part of it (R-QV14R).
 ///
 /// Where the operation itself judged that, its own type decides, because the
-/// text it carries was written for that judgment. An unanswered create
-/// retains its transport error under [`CreateUnanswered`].
+/// text it carries was written for that judgment. Create and Restart retain
+/// their transport errors under [`CreateUnanswered`] and [`RestartUnconfirmed`].
 fn outcome_is_unconfirmed(error: &anyhow::Error) -> bool {
-    use crate::SupervisorTransportError as Lost;
     if let Some(replacement) = crate::find_cause::<ReplacementExists>(error) {
         return replacement.original_unknown;
     }
@@ -4783,6 +4802,14 @@ fn outcome_is_unconfirmed(error: &anyhow::Error) -> bool {
     if crate::find_cause::<crate::agent_requests::ReadOnlyPhase>(error).is_some() {
         return false;
     }
+    sent_without_answer(error)
+}
+
+/// The writer took the request and no usable answer came back. Losing
+/// the connection mid-write counts too, since the helm has no delivery
+/// receipt. A timeout the supervisor reports is itself an answer.
+fn sent_without_answer(error: &anyhow::Error) -> bool {
+    use crate::SupervisorTransportError as Lost;
     match crate::find_cause::<Lost>(error) {
         Some(
             Lost::SentUnanswered | Lost::SentWrongReply { .. } | Lost::SentInvalidReply { .. },

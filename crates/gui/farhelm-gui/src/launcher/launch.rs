@@ -21,14 +21,14 @@
 //! - **Success** opens the new session the way the quick switcher opens one, if the user has not moved on since
 //!   pressing Launch; otherwise the row appears, nothing else moves, and the "Started" report says so. A Replace with's
 //!   success is plain Replace's: its replacement opens only while its source is still the open session.
-//! - **A refusal** brings the same launcher back with its draft and the helm's words beside Launch, "Not launched."
-//!   first, if the user has not moved on; otherwise a notice offers it ([`LaunchNotice::NotStarted`]) and the launcher
+//! - **A refusal** brings the same launcher back with its draft and the reason beside the action if the user has
+//!   not moved on. Otherwise a notice offers it ([`LaunchNotice::NotStarted`]) and the launcher
 //!   joins the slot's waiting forms ([`Returned`]) until the user opens that notice or asks for the same action on the
 //!   same session again (R-G2CDR). It no longer keeps the launcher busy, so other launches go ahead beside it and
 //!   several forms can wait at once. One notice per kind names the newest such form and counts the others.
 //! - **The helm is still waiting for the host** (R-JEEEJ). A launch or restart may still happen, so the launcher
-//!   leaves off the failure prefix and its notice points to Notifications. A create whose answer was lost earlier
-//!   can also still happen, but its notice promises no further report (R-Q8HQG).
+//!   leaves off the failure prefix and its notice points to Notifications. A create or restart whose answer was
+//!   lost earlier can also take effect, but its notice promises no further report (R-Q8HQG).
 //!   Once that reply has come, the window no longer counts the launch as in flight, so New,
 //!   another launch and host changes go ahead while the helm may still be creating; a duplicate session is then
 //!   possible, an accepted risk like the one around a lost connection (R-DEQC2).
@@ -122,8 +122,8 @@ pub(super) struct Unidentified {
     pub(super) text: String,
 }
 
-/// A form waiting for the user: its launch was refused, questioned, or prepared out of sight and not started, after the
-/// user had moved on (R-1ZYR9). It keeps its draft and what it has to say until it is opened or a reset drops it, even
+/// A form that would have reopened if the user hadn't moved on (R-1ZYR9). It keeps its draft and the result,
+/// including any warning that the action may have taken effect, until it is opened or a reset drops it, even
 /// if its notice is dismissed.
 struct Returned {
     launcher: Entity<Launcher>,
@@ -155,6 +155,12 @@ impl Returned {
             kind: self.kind,
             action,
             reason: self.reason,
+            detail: match (self.kind, action) {
+                (LaunchNotice::MayStillStart, LaunchAction::Restart) => {
+                    launcher.refusal_words().cloned()
+                }
+                _ => None,
+            },
             name,
             more,
         }
@@ -1020,12 +1026,17 @@ fn settle(
             );
         }
         Outcome::Refused(refusal) => {
-            // Only the helm's deadline leaves a Restart outstanding. An unmarked 504 can mean a create lost
-            // its answer, but on Restart it means the supervisor itself timed out (R-JEEEJ, R-Q8HQG).
+            // Only the helm's deadline leaves a Restart outstanding. An earlier loss is a marked 500.
+            // An unmarked 504 can mean a create lost its answer, but on Restart it means the supervisor
+            // itself timed out (R-JEEEJ, R-Q8HQG).
             let waiting = refusal.status == 504 && refusal.has(HelmMarker::HostReplyBound);
             let unaccepted = refusal.has(HelmMarker::CreateUnaccepted);
-            let may_still_start =
-                waiting || (work != Work::Restart && refusal.status == 504 && !unaccepted);
+            let may_still_start = waiting
+                || if work == Work::Restart {
+                    refusal.status == 500 && refusal.has(HelmMarker::RestartUnconfirmed)
+                } else {
+                    refusal.status == 504 && !unaccepted
+                };
             let moved = source.is_none()
                 && target
                     .as_ref()

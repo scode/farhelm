@@ -175,6 +175,13 @@ pub const HOST_REPLY_BOUND_HEADER: &str = "x-farhelm-reply-bound";
 /// The only value of [`HOST_REPLY_BOUND_HEADER`].
 pub const HOST_REPLY_BOUND: &str = "helm-reply-bound";
 
+/// Both Restart actions can end with a 500 after dispatch if the host's
+/// answer is lost or unusable. The helm has finished waiting in this case
+/// (R-JEEEJ). Repeating the request could restart the agent twice.
+pub const RESTART_OUTCOME_HEADER: &str = "x-farhelm-restart";
+/// The only value of [`RESTART_OUTCOME_HEADER`].
+pub const RESTART_UNCONFIRMED: &str = "unconfirmed";
+
 /// Restart with… could not find the requested custom agent in the helm's catalog.
 /// A missing session also gives a 404, but adding a registration cannot fix that.
 pub const RESTART_REGISTRATION_HEADER: &str = "x-farhelm-restart-registration";
