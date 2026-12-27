@@ -62,10 +62,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Remember maximizing immediately on first launch.** Seed the ordinary frame from the opening size or the safe default
-  if already maximized. Preserve the one-second animation delay and restore maximized on subsequent launches under
-  R-PQG7D. From plan `rules-hosts-and-app`. Plan: `plans/queue/remember-initial-window-size.md`.
-
 - **Exit normally when a reader closes desktop license output.** Match farhelm licenses for a broken pipe on
   farhelm-desktop --licenses. Report other write errors. Retire only the desktop portion of
   closed-output-crashes-listings-and-desktop-licenses.md. From plan `agent-commands-answer-cleanly`. Plan:

@@ -88,8 +88,9 @@ identity-checked stop in `crates/farhelm-supervisor/src/managed_supervisor.rs`.
   is not followed until it reports itself maximized.
 - R-M9CM3: On macOS a window restored maximized is placed, hidden, at its ordinary frame and zoomed before it shows, so
   AppKit's next Zoom restores that frame.
-- R-345Y1: Only the report the window settles on counts; it is written through a private sibling file and rename once
-  the window has stayed unchanged for a second, and the quit handler writes anything still pending.
+- R-345Y1: On first launch keep the opening ordinary frame, or the safe default if already maximized, behind an
+  immediate maximize. Save only the latest report after a second unchanged or on quit, whichever comes first. Write
+  pending changes through a private sibling file and rename.
 - R-RHD38: A crash within about a second of a move or resize can lose that change, parent-directory durability is best
   effort, and save failures only warn (accepted gaps).
 
@@ -394,7 +395,8 @@ side says when the window has stayed unchanged for a second, so a drag is writte
 Why: GPUI gives the quit handlers 200 ms in all, which rules out a single write on close; the steps of a zoom must not
 be remembered.
 
-enforced_by: test:src/window_state.rs::the_steps_of_a_zoom_never_become_the_ordinary_frame,
+enforced_by: test:src/window_state.rs::an_immediate_zoom_survives_the_first_quit,
+test:src/window_state.rs::the_steps_of_a_zoom_never_become_the_ordinary_frame,
 test:src/window_state.rs::reports_only_make_the_frame_pending_and_a_flush_writes_the_last_one, review
 
 ### R-RHD38: What a crash or a failed save can lose
