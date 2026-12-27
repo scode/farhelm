@@ -45,8 +45,8 @@ cut off. It also holds the maintainer's decision that desktop Quit is prompt and
 
 - R-3N6VC: Attachment files land in a per-session directory under the supervisor's own data area, never in the working
   directory. These temporary copies belong to the session.
-- R-A24HN: Attachment files are removed when their session is deleted, even local copies. A failed Delete can remove
-  them first, with a visible error and no rollback.
+- R-A24HN: Attachment files are removed when their session is deleted, even local copies. This includes Replace. Stop
+  and Restart keep them. Delete can remove them before a later failure, with a visible error and no rollback.
 - R-FGZ0Q: Neither Stop nor a supervisor start removes attachment files, even if its database (such as a restored older
   one) does not list the session; a start only finishes an interrupted Delete (detail).
 - R-49MEY: Attachment bytes go client → helm → supervisor; there is no direct client-to-supervisor path, and the window
@@ -208,6 +208,8 @@ enforced_by:
 test:crates/farhelm/tests/e2e/attachment_uploads.rs::an_upload_lands_in_the_sessions_attachments_directory_at_the_reported_path
 
 ### R-A24HN: Delete removes attachments
+
+Prompt copies (R-80P3Q) need no separate warning or recovery. Checkout files have their own lifetime.
 
 Accepted gap: an explicit Delete can leave the session available for retry without its attachments.
 

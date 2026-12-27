@@ -99,28 +99,6 @@
   throughout.
 - Execution: planned in `plans/queue/preserve-answer.md`
 
-## delete-question-omits-attached-files.md
-
-- Outcome: `fix spec`
-- Assessment: Code inspection confirms the reported behavior. Session cleanup removes uploaded files, potentially the
-  only screenshot. The checkout promise that no files are deleted can obscure this separate loss. No live reproduction
-  during triage.
-- Decision: On 2026-12-26, “When you drop a file into a local session, should the agent edit the original or a copy?”
-  settled 2 items. The maintainer chose “Drop these reports — Remove all reports in this question later without changing
-  Farhelm.” The accompanying instruction makes this a spec-only decision. The session’s temporary input is not a
-  permanent file store. Clarify R-FHFW5, R-A24HN, R-MSEN9, R-80P3Q, R-E2PP7, R-MC1DX. In the maintainer’s words, “These
-  are nonsense findings. The basic functionality of pasting text, pasting audio, uploading, dictating audio, uploading,
-  and pasting files: the whole point is to behave as a temporary thing that you can refer to in a prompt. It is not some
-  kind of deposit box or whatever. We don't add a bunch of weird warnings, this and that, and labels, like the user
-  should not even think about it as if something has been permanently uploaded somewhere. It's just a way of "Hey,
-  here's some content" so that the user doesn't have to manually copy it to some temp file and then refer to it. These
-  are all transient pieces of state that are getting uploaded. This needs to be part of the spec so that this stops
-  showing up as code review feedback in the future.”
-- Completion criteria: Specify why Delete and Replace may remove temporary prompt attachments without special warnings
-  or recovery. Cover pasted text, files, images and audio, including dictation. Distinguish attachments from checkout
-  files and retain current Stop and restart behavior. No code changes.
-- Execution: planned in `plans/queue/attachment-lifetime.md`
-
 ## window-raising-click-presses-stop.md
 
 - Outcome: `fix spec+code`

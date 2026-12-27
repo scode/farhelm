@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-26 (R-MSEN9, R-FHFW5, R-A24HN) The maintainer confirmed that Delete and Replace may remove the session's
+  temporary prompt copies without a separate warning or recovery offer. Keeping checkout files does not preserve those
+  copies. Source: triage outcome `delete-question-omits-attached-files.md`.
+
 - 2026-12-26 (R-YPHS5, R-FD7CR) The maintainer decided that a single Enter must never launch in YOLO while the user
   still sees Guarded. The host's choice to skip the YOLO question stands. The launcher gives the user a chance to see
   the change first. See triage outcome `enter-launches-yolo-past-warning.md`.

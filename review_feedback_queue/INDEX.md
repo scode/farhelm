@@ -57,10 +57,6 @@ consequences.
   open, one click on Stop ends a working agent and everything it started, such as a build, without asking. Restart of
   the same agent, which resumes the conversation, asks first.
 
-- [`delete-question-omits-attached-files.md`](delete-question-omits-attached-files.md) — Delete and Replace permanently
-  remove the files that the user attached to the session. Neither question says so, and for a managed checkout the
-  Delete question adds "no files are deleted".
-
 - [`stray-key-hands-sequence-to-agent.md`](stray-key-hands-sequence-to-agent.md) — In a template sequence, a keypad
   digit, an arrow or Shift+Backspace ends the sequence without a word; that key, the rest of the typing and Enter go to
   the agent in the open terminal.
