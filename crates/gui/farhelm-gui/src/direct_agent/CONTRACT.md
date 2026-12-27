@@ -18,7 +18,7 @@ reason = "Nine rules cover the set, stream, escaping, queue, transcript defaults
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "R-A70GF's summary names when the note over a put-back prompt retires, and that setting changes leave the other notes, beside how a prompt in flight settles; with the other 8 rule summaries it comes to about 5.2 KB, over the 2.5 KB cap; left for summary maintenance"
+reason = "R-A70GF's summary distinguishes when notes about prompts and interrupted actions retire, beside how a prompt in flight settles. With the other eight rule summaries this exceeds the 2.5 KB cap."
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -41,8 +41,9 @@ part's; how the surface keeps them is in `INTERNALS.md`.
 
 - R-CZFGC: The surface opens one direct-agent stream through the terminal set. Recent visits retain the surface and its
   lease (R-SXBM3). Independently, the pane parks the whole set while the attachment can settle submitted work or a note
-  names or counts returned prompts outside the editor (a closed run's note until the user returns). An answer to a form
-  (R-YC4WY) counts until its outcome is known. When protection ends only a recent hidden surface stays attached.
+  names or counts returned prompts outside the editor (a closed run's note until the user returns). The note about
+  actions a reconnect cut off (R-A70GF) never parks the set. An answer to a form (R-YC4WY) counts until its outcome is
+  known. When protection ends only a recent hidden surface stays attached.
 - R-A70GF: Beyond R-PXT0D, nothing is resent. The app keeps a copy of each prompt until the supervisor says it is saved,
   refused or taken back. Keep the last observed queue separately for reboot recovery (R-F20D9). A take-back waits for
   its own answer. For a saved prompt listed as undelivered or uncertain, use the host's text under Up, keeping local
@@ -55,9 +56,11 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   replaces the editor and restore it when the editor returns. A put-back note retires when the editor empties (no text
   or chips), when the closed status line replaces the editor, on `/clear`, or when an edit or paste ends a walk without
   chips (keep the count of the others). Refused setting changes and ones leaving chips keep it. Setting changes leave
-  every other note intact. Give any count of others before the quote. While closed offer neither Up nor re-attaching. No
-  note says a prompt with only files is in history or Up recalls it. Unsaved copies go with the UI session (replay and
-  editing gaps in detail).
+  every other note about prompts intact. Give any count of others before the quote. While closed offer neither Up nor
+  re-attaching. No note says a prompt with only files is in history or Up recalls it. Unsaved copies go with the UI
+  session (replay and editing gaps in detail). After a reconnect, use one separate note for unresolved stops, setting
+  changes, `/clear` and take-backs. Quote refusals the reconnect would erase without guessing what they answered. Never
+  retry. See detail for pending changes, delivery, dismissal and run changes.
 - R-48NJ4: An undecodable binary frame, a repeated ID in the undelivered list or a catch-up shape breach (one snapshot,
   then the complete prompt record and list before any live event or replay marker) is a protocol fault the surface
   restarts on the terminal's fault ladder, ending on a red "Agent stream error" band. If no snapshot arrives within 60 s
@@ -142,6 +145,10 @@ Losing a place among the five never ends protection. Returning while protected r
 attached shell tabs. When protection ends out of view, release the rest of the set and keep the surface only if still
 recent. A late settlement callback can release only the parked owner it watched.
 
+The note about actions that a reconnect cut off (R-A70GF) doesn't park the set, even when it names a message, and
+neither does anything kept only for that note. It is kept outside the surface (R-F8PMQ) and checked again when the
+session is opened.
+
 Both forms of parking end on reset, displacement, proven removal, retirement, recovery (R-S4T8H) or a known change to a
 terminal. While parked the surface stays attached and non-inert. It takes bounded updates as a hidden tab does, without
 drawing, ticking visible clocks, accepting new input, marking anything read or generating attention. Returning requires
@@ -154,6 +161,8 @@ still held on a link or a text selection does not carry on, in a shell tab or in
 a tab switch (R-DVRZ1, R-NFHM0). An open voice recording stops too, and what was said is kept (R-2P4J5).
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_the_session_cancels_a_shell_tabs_link_press,
+test:tests/action_notes.rs::a_take_back_reports_delivery_without_stopping_again,
+test:tests/action_notes.rs::a_switch_preserves_only_interrupted_actions,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_answer_on_its_way_settles_while_another_session_is_open,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agents_main_surface_is_its_transcript_and_its_tabs_stay_terminals,
 test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
@@ -201,7 +210,7 @@ absent from both.
 
 | What the record says about this ID                       | What the app does                                                                   |
 | -------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Waiting or sent, saved                                   | Drop the copy. Show the prompt as it is, even if the user asked for it back.        |
+| Waiting or sent, saved                                   | Drop the copy. The note below says what became of a cut-off take-back.              |
 | Any state, unsaved                                       | Keep the copy and wait. Show the text once under Up, by ID.                         |
 | Taken back, saved                                        | Give it back if this app asked for it, otherwise drop the copy.                     |
 | Undelivered or uncertain, saved, listed with text        | Drop the copy. Up uses the host's text.                                             |
@@ -245,9 +254,28 @@ also retires when the closed status line replaces the editor (R-F20D9), even wit
 that note also counted other prompts handed back, retiring it keeps that standalone count (and its lost-attachment
 count) rather than clearing the note. On a closed surface the standalone count omits the Up hint.
 
-A setting change sends no prompt and settles none. A refusal leaves the note alone. Dispatching the change can retire a
-put-back note only as above. A note naming a prompt beside a draft, one naming a possibly delivered prompt and a count
-of other returned prompts all stay.
+A setting change sends no prompt and settles none. A refusal leaves every note about prompts alone. Dispatching the
+change can retire a put-back note only as above. A note naming a prompt beside a draft, one naming a possibly delivered
+prompt and a count of other returned prompts all stay.
+
+A stop, a setting change, a `/clear` or a take-back is cut off when the stream ends by itself before its outcome is
+known. Leaving the chat isn't a reconnect. A cut-off action is never sent again. Once the next snapshot and its prompts'
+record are in, the app checks each against them. One that took effect, that is still pending or whose target is gone
+leaves nothing. One note, apart from the notes about prompts, covers the others. A stop, a setting change or a `/clear`
+may not have gone through, and a message being taken back is still queued or has already gone to the agent. For Escape
+on a message that was still on its way, one that has gone to the agent is noted only while its turn is open, with the
+stop that may not have gone through. A setting can still be waiting while a turn hides it (R-ZE9PQ), even across several
+turns with no wait shown in between. Show the note until the value or a pending change shows up. A refusal that arrived
+before the reconnect is quoted instead, until the user's next action, and tied to an action only if it names one
+(R-MG4R6). With several possible recipients, including an unanswered permission choice, quote the refusal separately and
+keep checking the actions. A permission choice alone leaves no note. Any other outcome that the conversation already
+showed leaves no note at a later reconnect.
+
+What the note says is checked again with every snapshot and live event, and each part goes once it is no longer true.
+Sending a message, a `/clear`, a stop, a take-back or a Restart from this app clears the whole note. A setting change
+that was sent clears only what the note says about that setting, and a command the app refused itself clears nothing. If
+the run is replaced any other way, or the session closes, only a message that has already gone to the agent is still
+noted. The note outlives a session switch and ends with the UI session (R-F8PMQ).
 
 Accepted gap: a `session/load` replay has no prompt IDs. A possibly delivered prompt that did arrive can then be under
 Up twice.
@@ -261,6 +289,33 @@ editor empties, a prompt or command clears the note, or the closed status line r
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_follows_reconnect_and_an_empty_update,
 test:tests.rs::a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent,
+test:tests/action_notes.rs::stops_follow_the_target_across_both_kinds_of_break,
+test:tests/action_notes.rs::a_take_back_reports_delivery_without_stopping_again,
+test:tests/action_notes.rs::prompt_stops_use_the_newest_sent_record,
+test:tests/action_notes.rs::a_prompt_stop_can_still_name_the_older_turn,
+test:tests/action_notes.rs::a_queue_report_does_not_settle_a_prompt_stop,
+test:tests/action_notes.rs::a_retraction_does_not_settle_the_older_turns_stop,
+test:tests/action_notes.rs::commands_are_checked_against_the_new_session,
+test:tests/action_notes.rs::a_change_during_a_turn_can_still_be_pending,
+test:tests/action_notes.rs::a_live_outcome_ends_tracking,
+test:tests/action_notes.rs::a_switch_preserves_only_interrupted_actions,
+test:tests/action_notes.rs::refusal_text_survives_the_rebuilt_transcript,
+test:tests/action_notes.rs::only_a_sent_change_of_the_same_setting_replaces_it,
+test:tests/action_notes.rs::a_delivered_message_outlives_the_run,
+test:tests/action_notes.rs::another_send_dismisses_the_note_at_once,
+test:tests/action_notes.rs::starting_another_turn_does_not_answer_a_setting,
+test:tests/action_notes.rs::a_setting_can_outrun_the_prompt_echo,
+test:tests/action_notes.rs::a_previous_pending_setting_cannot_answer_a_new_one,
+test:tests/action_notes.rs::a_later_effort_wait_does_not_answer_a_lost_model_change,
+test:tests/action_notes.rs::switching_back_before_the_first_model_reply_can_be_interrupted,
+test:tests/action_notes.rs::switching_back_while_the_turn_hides_the_first_change,
+test:tests/action_notes.rs::a_wait_hidden_by_a_turn_cannot_answer_a_new_setting,
+test:tests/action_notes.rs::a_refusal_may_answer_a_permission,
+test:tests/action_notes.rs::a_live_refusal_does_not_leave_a_spurious_warning,
+test:tests/action_notes.rs::a_second_drop_during_catch_up_survives_switching,
+test:tests/action_notes.rs::the_replacement_can_report_delivery,
+test:tests/action_notes.rs::stopping_the_same_prompt_twice_says_it_once,
+test:tests/action_notes.rs::several_take_backs_share_one_note,
 test:outbox.rs::a_snapshot_accounts_for_each_id_even_after_close,
 test:outbox.rs::saved_list_needs_text_to_replace_the_local_copy,
 test:outbox.rs::the_window_starts_at_the_individual_send, test:outbox.rs::saving_the_send_cannot_swallow_a_take_back,
@@ -788,6 +843,7 @@ sent and what was skipped, and for a form nobody answered only its message.
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_survives_leaving_the_session,
 test:tests/draft_kind.rs::an_ended_draft_scrolls_and_copies_the_original_text,
 test:tests.rs::a_shortened_edit_keeps_its_cue_before_its_counts,
+test:tests/action_notes.rs::refusal_text_survives_the_rebuilt_transcript,
 test:tests.rs::a_shortened_drawer_marks_each_cut_file_and_the_preview,
 test:tests.rs::a_partial_call_counts_only_the_output_it_kept,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_turn_that_does_not_stop_says_so_and_names_the_way_out,

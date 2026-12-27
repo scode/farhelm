@@ -35,6 +35,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   frame no longer fits. Restart still loses that frame. See triage outcome `resize-cuts-ended-agents-screen.md` in
   #6855.
 
+- 2026-12-26 (R-ATSYP, R-QHC43) A reconnect can erase the only evidence that a chat action was refused or never reached
+  the host. The maintainer chose a separate note that survives switching chats, including for a setting still waiting
+  during a turn. The app never retries an interrupted action. From plan `chat-reconnect-and-reload-warnings`.
+
 - 2026-12-26 (R-YPHS5, R-FD7CR) The maintainer decided that a single Enter must never launch in YOLO while the user
   still sees Guarded. The host's choice to skip the YOLO question stands. The launcher gives the user a chance to see
   the change first. See triage outcome `enter-launches-yolo-past-warning.md`.

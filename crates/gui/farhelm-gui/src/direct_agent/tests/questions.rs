@@ -2225,7 +2225,7 @@ fn an_input_method_in_the_form_keeps_its_keys(cx: &mut TestAppContext) {
 }
 
 /// The form takes Up before the user even touches it. Hide the shortcut for both kinds of note,
-/// but leave the missing file in sight even after a validation error. Putting the form away or
+/// but leave the missing file and the reconnect note in sight even after a validation error. Putting the form away or
 /// settling it must bring back the hint without a new outbox event.
 #[test]
 fn a_form_hides_only_the_recall_hint() {
@@ -2251,6 +2251,7 @@ fn a_form_hides_only_the_recall_hint() {
             h.refuse("second");
             assert!(h.editor_focused());
             keys(h.cx, "ctrl-c");
+            super::action_notes::with_refusal(&mut h);
             h.cx.update(|_, cx| text_size::step(30, cx));
             h.size_pane(width, height);
             advance(h.cx, IDLE_AFTER);
@@ -2321,7 +2322,9 @@ fn a_form_hides_only_the_recall_hint() {
                 "Re-attach 1 file.",
             );
             assert!(dock.bottom() <= main.top() && main.bottom() == reminder.top());
-            assert!(reminder.bottom() <= node_bounds(&frame, VIEW_ID).bottom());
+            let action = node_bounds(&frame, super::super::view::ACTION_NOTE_ROW_ID);
+            assert!(!action.is_empty() && reminder.bottom() <= action.top());
+            assert!(action.bottom() <= node_bounds(&frame, VIEW_ID).bottom());
             if height == 420. {
                 // A text step adds the secrets warning, and Back can wrap the buttons.
                 h.click_control(&format!("{DOCK_TABS_ID}-1"));

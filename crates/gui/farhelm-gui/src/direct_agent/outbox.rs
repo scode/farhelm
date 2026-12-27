@@ -44,7 +44,7 @@ pub(crate) struct Entry<T> {
     ledger: String,
     /// A take-back reconstructed from a queue listing lacks the original send count.
     accepted: Option<u64>,
-    take_back: bool,
+    take_back: Option<TakeBack>,
     text_missing: bool,
     /// A save can arrive while a take-back is pending. The echo ends the wait
     /// in that case, even when there will be no further save for the ID.
@@ -52,6 +52,14 @@ pub(crate) struct Entry<T> {
     /// Closure is a provisional answer. Keep the evidence for a late save
     /// or the next snapshot after Restart.
     closed: bool,
+}
+
+/// Escape on a sending row can also stop the prompt's turn. Remember which row was on
+/// screen even if the host shows it queued before we hear whether Escape worked.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TakeBack {
+    Sending,
+    Queued,
 }
 
 impl<T> Entry<T> {
@@ -85,7 +93,18 @@ impl<T> Entry<T> {
     }
 
     pub(crate) fn requested(&self) -> bool {
-        self.take_back && self.unsettled()
+        self.take_back.is_some() && self.unsettled()
+    }
+
+    /// The reconnect can still answer a take-back on a closed run, even though there is
+    /// nothing left to park. A confirmed return already has its own note.
+    pub(super) fn take_back_kind(&self) -> Option<TakeBack> {
+        self.take_back.filter(|_| {
+            matches!(
+                self.state,
+                State::Sending | State::Seen(PromptState::Waiting)
+            )
+        })
     }
 
     /// Keep the copy until the host saves the take-back, even if the original send is already safe.
@@ -93,7 +112,7 @@ impl<T> Entry<T> {
     fn keep_after_save(&mut self, snapshot: bool) -> bool {
         self.saved = true;
         match self.state {
-            State::Seen(PromptState::TakenBack) if self.take_back => {
+            State::Seen(PromptState::TakenBack) if self.take_back.is_some() => {
                 self.state = State::Returned(HandedBack::Retracted);
                 true
             }
@@ -101,7 +120,9 @@ impl<T> Entry<T> {
                 self.state = State::History;
                 true
             }
-            State::Seen(PromptState::Waiting) | State::Sending if self.take_back && !snapshot => {
+            State::Seen(PromptState::Waiting) | State::Sending
+                if self.take_back.is_some() && !snapshot =>
+            {
                 true
             }
             State::Returned(_) | State::History | State::Held | State::Ready => true,
@@ -115,7 +136,7 @@ impl<T> Entry<T> {
 pub(crate) struct Outbox<T> {
     pub(crate) entries: Vec<Entry<T>>,
     opening: bool,
-    run: Option<FailedRun>,
+    pub(super) run: Option<FailedRun>,
     conversation: u64,
     ledger: String,
     accepted: u64,
@@ -148,7 +169,7 @@ impl<T> Outbox<T> {
             } else {
                 State::Sending
             },
-            take_back: false,
+            take_back: None,
             text_missing: false,
             saved: false,
             closed: false,
@@ -163,10 +184,14 @@ impl<T> Outbox<T> {
                 entry.state = State::Returned(HandedBack::Retracted);
                 return false;
             }
-            if entry.take_back || entry.returned().is_some() {
+            if entry.take_back.is_some() || entry.returned().is_some() {
                 return false;
             }
-            entry.take_back = true;
+            entry.take_back = Some(if entry.sending() {
+                TakeBack::Sending
+            } else {
+                TakeBack::Queued
+            });
         } else {
             self.entries.push(Entry {
                 id: id.to_owned(),
@@ -174,7 +199,7 @@ impl<T> Outbox<T> {
                 ledger: self.ledger.clone(),
                 accepted: None,
                 state: State::Seen(PromptState::Waiting),
-                take_back: true,
+                take_back: Some(TakeBack::Queued),
                 text_missing: false,
                 saved: true,
                 closed: false,
@@ -236,7 +261,7 @@ impl<T> Outbox<T> {
                 return true;
             }
             entry.state = State::Returned(HandedBack::Retracted);
-            entry.take_back
+            entry.take_back.is_some()
         });
     }
 
@@ -254,7 +279,7 @@ impl<T> Outbox<T> {
                 return true;
             }
             entry.state = State::Seen(PromptState::Sent);
-            entry.take_back = false;
+            entry.take_back = None;
             !entry.saved
         });
     }
@@ -341,7 +366,7 @@ impl<T> Outbox<T> {
                 let keep = !found.saved || entry.keep_after_save(true);
                 // A take-back that already happened but isn't saved yet still matters on rollback.
                 if found.state != PromptState::TakenBack {
-                    entry.take_back = false;
+                    entry.take_back = None;
                 }
                 return keep;
             }

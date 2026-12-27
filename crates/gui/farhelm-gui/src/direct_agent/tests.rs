@@ -60,6 +60,7 @@ use crate::voice::files::{Stopped, Undelivered};
 use crate::voice::recordings;
 use crate::{focus, root};
 
+mod action_notes;
 mod bottom;
 mod clear_hold;
 mod draft_kind;
@@ -31606,8 +31607,8 @@ fn check_warning(
     bounds
 }
 
-/// The file reminder must stay readable when a recording and an upload compete for the
-/// last few pixels. Check the menu, permission controls and editor in the same frame.
+/// The file reminder and a two-line action note must stay readable when a recording and an upload
+/// compete for the last few pixels. Check the menu, permission controls and editor in the same frame.
 #[test]
 fn a_missing_file_fits_with_a_request_menu_and_recording() {
     use super::view::{
@@ -31627,6 +31628,7 @@ fn a_missing_file_fits_with_a_request_menu_and_recording() {
             h.type_in("/m");
             keys(h.cx, "escape");
             h.refuse(&prompt);
+            action_notes::with_refusal(&mut h);
             h.minimum_pane();
             h.cx.update(|_, cx| text_size::step(30, cx));
             h.present();
@@ -31663,6 +31665,7 @@ fn a_missing_file_fits_with_a_request_menu_and_recording() {
                 ASK_KEYS_ID,
                 NOTE_ROW_ID,
                 MISSING_FILES_ROW_ID,
+                super::view::ACTION_NOTE_ROW_ID,
                 ATTACHMENT_NOTE_ROW_ID,
                 CHIPS_ID,
                 COMPOSER_ID,

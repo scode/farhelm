@@ -99,7 +99,11 @@
 //!
 //! Every note and row that names a prompt names it the same way ([`with_prompt`]): by the first line of its text that
 //! is not blank, or, when its text has none (a prompt of attachments alone), by its attachment's name or count. So each
-//! of those notes keeps the prompt's attachments, not its text alone.
+//! of those notes keeps the prompt's attachments or the name it needs from them.
+//!
+//! A reconnect also settles interrupted actions against the complete prompt record
+//! (R-A70GF). Their note lives outside the rebuilt transcript, separately from the
+//! activity line, which forgets a stop as soon as the stream ends.
 //!
 //! Enter submits and Shift+Enter breaks the line (the shared text input's composer).
 //!
@@ -407,8 +411,9 @@
 pub(crate) mod prompt_strip;
 pub(crate) mod question_dock;
 
+use super::action_notes::{Action, Actions, Chat, PromptLabel};
 pub(crate) use super::outbox::HandedBack;
-use super::outbox::Outbox;
+use super::outbox::{Outbox, TakeBack};
 use farhelm_proto::direct_agent::{
     PromptEntry, Undelivered as UndeliveredPrompt, check_prompt_record,
 };
@@ -427,9 +432,9 @@ use farhelm_proto::approvals::PendingApproval;
 use farhelm_proto::direct_agent::{
     ClearObstacle, ConfigCategory, DIRECT_AGENT_MAX_ATTACHMENTS,
     DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentInput,
-    DirectAgentOutput, DirectAgentPhase, IfWaiting, PendingChange, PendingKind, PermissionOption,
-    PermissionOptionKind, PermissionRequest, PromptRecording, QueuedPrompt, StopTarget,
-    clear_refused, diff_common_lines, queued_prompt_bytes,
+    DirectAgentOutput, DirectAgentPhase, IfWaiting, NoticeKind, PendingChange, PendingKind,
+    PermissionOption, PermissionOptionKind, PermissionRequest, PromptRecording, QueuedPrompt,
+    StopTarget, clear_refused, diff_common_lines, queued_prompt_bytes,
 };
 use farhelm_proto::host_appearance::HostColor;
 use farhelm_proto::launch::LaunchHarness;
@@ -1374,6 +1379,8 @@ pub(crate) const TRANSCRIPT_STOP_ID: &str = "direct-agent-transcript-stop";
 pub(crate) const NOTE_ID: &str = "direct-agent-note";
 pub(crate) const CLEAR_REFUSAL_ID: &str = "direct-agent-clear-refusal";
 pub(crate) const NOTE_ROW_ID: &str = "direct-agent-note-row";
+pub(crate) const ACTION_NOTE_ROW_ID: &str = "direct-agent-action-note-row";
+pub(crate) const ACTION_NOTE_ID: &str = "direct-agent-action-note";
 pub(crate) const MISSING_FILES_ROW_ID: &str = "direct-agent-missing-files-row";
 pub(crate) const MISSING_FILES_ID: &str = "direct-agent-missing-files";
 pub(crate) const REFUSAL_ID: &str = "direct-agent-refusal";
@@ -1457,10 +1464,10 @@ const DRAG_SLOP: f32 = 4.;
 /// At most this many lines of a call fit above the permission buttons. Short panes can show fewer.
 const ASK_DETAIL_LINES: f32 = 12.;
 
-/// Rough height in pixels to leave for fixed-size controls with a request up. Allow eight 17 px
-/// lines for the note and refusal previews, the file reminder and the attachment refusal,
+/// Rough height in pixels to leave for fixed-size controls with a request up. Allow ten compact
+/// lines for both notes, the refusal previews, the file reminder and the attachment refusal,
 /// 27 px for chips and 44 px for the upload strip and slash menu together ([`STRIP_ROOM`]). That
-/// leaves about 145 px for the permission buttons, their key hint and the bar's spacing at the narrowest width. The note
+/// leaves about 143 px for the permission buttons, their key hint and the bar's spacing at the narrowest width. The note
 /// about a late paste is not counted: it stands beside an open editor only when the text came after a restart, and goes
 /// with the next edit, so counting it would cost every short pane rows for a rare moment.
 const ASK_CONTROLS: f32 = 354.;
@@ -1503,9 +1510,21 @@ pub struct DirectAgentTarget {
 pub type OpenDirectAgent =
     Box<dyn FnMut(DirectAgentAttach) -> (DirectAgentHandle, DirectAgentEvents)>;
 
-/// The view owns the labels and the spelling of the chips. The outbox can settle
-/// this message without knowing anything about either.
-pub(crate) type SessionOutbox = Rc<RefCell<Outbox<Message>>>;
+/// Share one lifetime in PromptDrafts. Keep the actions separate from the
+/// prompt outbox, which the supervisor tests compile without the GUI transcript.
+#[derive(Clone, Default)]
+pub(crate) struct SessionOutbox {
+    outbox: Rc<RefCell<Outbox<Message>>>,
+    actions: Rc<RefCell<Actions>>,
+}
+
+impl SessionOutbox {
+    /// Restart acknowledges the note at admission. The prompt outbox still
+    /// needs the replacement's record before it can settle any submissions.
+    pub(crate) fn restarting(&self) {
+        self.actions.borrow_mut().dismiss();
+    }
+}
 
 /// A returned message has no place until a draw can inspect the editor. The note
 /// over the editor can retire independently of the other messages in history.
@@ -1532,6 +1551,12 @@ pub(crate) struct Message {
 }
 
 impl Message {
+    /// Keep only the part of a message the action note will quote once the
+    /// outbox releases the submission. Escape it at display time like any other host text.
+    fn label(&self) -> PromptLabel {
+        prompt_label(&self.text, self.names.iter().cloned())
+    }
+
     /// Keep paths and chip labels together when quoting a message or restoring the editor.
     fn handed(&self) -> Handed {
         debug_assert_eq!(self.names.len(), self.attachments.len());
@@ -2205,10 +2230,12 @@ pub struct DirectAgentView {
     /// The current attachment is live: caught up, with its snapshot applied.
     live: bool,
     transcript: Transcript,
-    /// Shared with any later surface of this same session, even after a Restart.
-    outbox: SessionOutbox,
     /// The last complete queue survives a discarded view even after the outbox sees a save.
     waiting: drafts::Waiting,
+    /// Shared with any later surface of this same session, even after a Restart.
+    outbox: Rc<RefCell<Outbox<Message>>>,
+    /// An action note outlives this surface but never asks the pane to park it.
+    actions: Rc<RefCell<Actions>>,
     /// What each render drew for Escape, Ctrl+C and Stop turn to act on, once that frame is on screen, not merely drawn
     /// (R-TS3VJ, [`Stoppable`]). The same things drawn again keep their snapshot, so streaming output never makes a
     /// press wait for a frame.
@@ -2454,12 +2481,15 @@ impl DirectAgentView {
         // The text size shortcut steps while this surface is open, a session with no shell tab included.
         text_size::enroll(cx.weak_entity(), cx);
         let attachment_watch = cx.observe(&attachments, |_, _, cx| cx.notify());
+        let SessionOutbox { outbox, actions } = drafts::outbox(&target.session, cx);
+        actions.borrow_mut().remount();
         let mut view = DirectAgentView {
             frame: chrome::frame_color(&target.session, cx),
             experimental: is_experimental(&target.session, cx),
             agent: agent_origin(&target.session, cx),
-            outbox: drafts::outbox(&target.session, cx),
             waiting: drafts::waiting(&target.session, cx),
+            outbox,
+            actions,
             target,
             hold: None,
             metrics,
@@ -2706,6 +2736,14 @@ impl DirectAgentView {
         self.attachment
     }
 
+    /// Send a real stop without routing Escape through a slash menu. Layout
+    /// fixtures need the refusal alongside the menu's draft and its warnings.
+    #[cfg(test)]
+    pub(super) fn stop_for_layout(&self) {
+        let turn = self.transcript.turn().expect("the fixture has a turn");
+        self.send_stop(StopTarget::Turn { turn: turn.turn });
+    }
+
     /// Choose the rows to draw from the next frame on.
     #[cfg(test)]
     pub(super) fn set_rendering(&mut self, rendering: Rendering, cx: &mut Context<Self>) {
@@ -2811,7 +2849,8 @@ impl DirectAgentView {
     /// so that send ends the note's claim on the set. A run that cannot take prompts (ended, failed to set up, lost
     /// its protocol session) refuses every send. Its note protects an already parked set until the user returns.
     /// Parking for it on every switch would hold the set and all its streams for as long as the session lists.
-    /// If the view itself goes, the outbox reconstructs the note on return.
+    /// If the view itself goes, the outbox reconstructs the note on return. The separate
+    /// note about interrupted actions never needs the connection kept alive.
     pub(crate) fn parks_on_switch(&self) -> bool {
         self.holds_submitted_work() || (self.names_unsent_work() && self.closed().is_none())
     }
@@ -3262,7 +3301,33 @@ impl DirectAgentView {
             self.fail("unexpected protocol data from the agent stream", cx);
             return;
         }
-        // The stop already went out by prompt ID. Only its clock needs the turn number.
+        // Allow the next turn to start in the same step before treating a
+        // missing wait as an answer (R-ZE9PQ).
+        let between_turns = matches!(
+            output,
+            DirectAgentOutput::TurnFinished { .. }
+                | DirectAgentOutput::QueueUpdated { .. }
+                | DirectAgentOutput::UserPrompt { .. }
+        );
+        if let DirectAgentOutput::Notice {
+            kind: NoticeKind::InputRefused,
+            text,
+        } = &output
+        {
+            let taking_back = self
+                .outbox
+                .borrow()
+                .entries
+                .iter()
+                .any(|entry| entry.take_back_kind().is_some());
+            self.actions
+                .borrow_mut()
+                .refused(text, taking_back, self.answering.is_some());
+        }
+        self.actions
+            .borrow_mut()
+            .before(&output, self.transcript.starting());
+        // The stop already went out by prompt ID. Its clock needs the turn number.
         let stopped = match (&output, &self.stopped_prompt) {
             (DirectAgentOutput::TurnStarted { turn, .. }, Some((id, at)))
                 if self.transcript.starting() == Some(id.as_str()) =>
@@ -3305,7 +3370,16 @@ impl DirectAgentView {
             DirectAgentOutput::UserPrompt {
                 prompt_id: Some(id),
                 ..
-            } => self.outbox.borrow_mut().echo(id),
+            } => {
+                let mut outbox = self.outbox.borrow_mut();
+                if let Some(entry) = outbox.entries.iter().find(|entry| {
+                    entry.id == *id && entry.take_back_kind() == Some(TakeBack::Sending)
+                }) {
+                    let label = entry.payload.label();
+                    self.actions.borrow_mut().echoed_escape(id, label);
+                }
+                outbox.echo(id);
+            }
             DirectAgentOutput::PromptRefused { prompt_id, .. } => {
                 self.outbox.borrow_mut().refused(prompt_id)
             }
@@ -3357,6 +3431,9 @@ impl DirectAgentView {
         }
         let was_open = self.closed().is_none();
         self.transcript.apply(output);
+        if !snapshot {
+            self.actions.borrow_mut().settle(self.chat(), between_turns);
+        }
         // A fresh snapshot replaces the conversation the menu was drawn over.
         // Retire it before an input event can reach handlers on the old frame.
         if snapshot || (was_open && self.closed().is_some()) {
@@ -3466,13 +3543,25 @@ impl DirectAgentView {
         });
     }
 
-    /// The attachment is over, and with it every stop asked for on it. The next one's snapshot says what still runs.
+    /// Forget the activity line's clocks when this attachment ends. The evidence
+    /// for a note lives separately and never arms a stop on a later connection.
     ///
     /// The unanswered change stays until that snapshot replaces it ([`Self::follow_unanswered`]), so that a `/clear`
     /// keeps its time. Nothing shows it or acts on it before then.
     fn forget_stops(&mut self) {
         self.stopped_prompt = None;
         self.stopping = None;
+    }
+
+    /// The action check reads the same turn, permission and pending change the
+    /// activity line draws, including when the surface is hidden.
+    fn chat(&self) -> Chat<'_> {
+        Chat {
+            transcript: &self.transcript,
+            pending: self.unanswered.as_ref().map(|u| &u.change),
+            conversation: self.conversation,
+            closed: self.closed().is_some(),
+        }
     }
 
     /// A snapshot may need several messages to carry the prompt IDs and texts.
@@ -3528,6 +3617,29 @@ impl DirectAgentView {
         // An interrupted catch-up must not overwrite the last complete observation.
         self.remember_queue(self.transcript.held());
         let clearing = opening(self.unanswered.as_ref().map(|u| &u.change));
+        // The snapshot ends take-backs and can drop their only copy. First let
+        // the note account for the ones the host still shows as queued or sent.
+        {
+            let outbox = self.outbox.borrow();
+            let same_run = run.check(outbox.run).is_ok();
+            let mut actions = self.actions.borrow_mut();
+            // A replacement can still carry proof of delivery. The run
+            // check in snapshot discards all other outcomes on replacement.
+            for entry in &outbox.entries {
+                if let Some(kind) = entry.take_back_kind()
+                    && let Some(found) = parts.record.iter().find(|p| p.prompt_id == entry.id)
+                {
+                    actions.take_back(
+                        kind,
+                        found,
+                        entry.payload.label(),
+                        &parts.record,
+                        self.chat(),
+                    );
+                }
+            }
+            actions.snapshot(self.chat(), same_run, &parts.record);
+        }
         // A closed surface put even unknown messages into history. A record
         // can now prove that some of them belong back in the empty editor.
         for entry in &mut self.outbox.borrow_mut().entries {
@@ -3655,6 +3767,9 @@ impl DirectAgentView {
 
     /// The stream moved to `state`. The recovery bookkeeping is the attached terminal's (`stream_changed` there).
     fn stream_changed(&mut self, state: StreamState, cx: &mut Context<Self>) {
+        // A snapshot can show a pending setting before ReplayComplete.
+        // Losing that attachment interrupts it again, even during catch-up.
+        self.actions.borrow_mut().interrupted();
         if self.live {
             self.interrupt_voice(Stopped::Disconnected, cx);
         }
@@ -3720,6 +3835,7 @@ impl DirectAgentView {
     /// error with Reconnect, as the terminal does for a message its grid model refused (R-48NJ4). The transcript stays
     /// as it was until the restart's snapshot replaces it.
     fn fail(&mut self, error: &str, cx: &mut Context<Self>) {
+        self.actions.borrow_mut().interrupted();
         self.interrupt_voice(Stopped::Disconnected, cx);
         let failed = self.recovery.is_some();
         if let Some(handle) = self.handle.take() {
@@ -4079,6 +4195,7 @@ impl DirectAgentView {
             return;
         }
         // Keep the only local copy before emptying the draft, including during an unnamed clear.
+        self.actions.borrow_mut().acted(self.chat());
         let dispatch = self.outbox.borrow_mut().send(
             id,
             Message {
@@ -4191,6 +4308,10 @@ impl DirectAgentView {
                     },
                     cx,
                 );
+            } else {
+                // A locally held prompt needs no wire stop, but taking it back
+                // is still a new action in this chat.
+                self.actions.borrow_mut().acted(self.chat());
             }
             return true;
         }
@@ -4498,6 +4619,7 @@ impl DirectAgentView {
         if self.can_stop()
             && let (Some(handle), Some(attachment)) = (&self.handle, self.attachment)
         {
+            self.actions.borrow_mut().stop(&target, self.chat());
             handle.input(attachment, vec![DirectAgentInput::Stop { target }]);
         }
     }
@@ -5395,7 +5517,13 @@ impl DirectAgentView {
         let Some(input) = input else {
             return;
         };
+        if let DirectAgentInput::SetConfigOption { option_id, value } = &input {
+            self.actions
+                .borrow_mut()
+                .setting(option_id, value, self.chat());
+        }
         if clear {
+            self.actions.borrow_mut().clear(self.chat());
             self.clear_kind = self.slash.draft.kind.clone();
             // Don't let the next Enter race PendingChanged into the old conversation.
             self.outbox.borrow_mut().clearing(true);
@@ -9771,14 +9899,136 @@ impl DirectAgentView {
         })
     }
 
+    /// Give the outcome before any host text. Only the first two lines are
+    /// visible, while the accessible name includes the entire escaped refusal.
+    fn action_note(&self) -> Option<HostSentence> {
+        if self.retired || self.awaiting_snapshot || self.catch_up.is_some() {
+            return None;
+        }
+        let actions = self.actions.borrow();
+        let mut words = Vec::<String>::new();
+        let mut queued = 0;
+        let mut sent = 0;
+        let mut sent_with_stop = false;
+        let mut clear_refused = false;
+        let mut refused = false;
+        let mut details = Vec::new();
+        const STOP: &str = "The stop may not have gone through.";
+        for action in actions.shown() {
+            let line = match action {
+                Action::Turn(_)
+                | Action::Request(_)
+                | Action::Pending(_)
+                | Action::Prompt { .. } => STOP,
+                Action::Setting { category, .. } => match category {
+                    ConfigCategory::Model => "The model change may not have gone through.",
+                    ConfigCategory::Effort => "The effort change may not have gone through.",
+                    ConfigCategory::Other => "The setting change may not have gone through.",
+                },
+                Action::Clear(_) => "/clear may not have gone through.",
+                Action::Queued { label, .. } => {
+                    details.push(("Queued: ", label.clone()));
+                    queued += 1;
+                    continue;
+                }
+                Action::Sent(label) => {
+                    details.push(("Sent: ", label.clone()));
+                    sent += 1;
+                    continue;
+                }
+                Action::SentWithStop(_, label) => {
+                    details.push(("Sent: ", label.clone()));
+                    sent += 1;
+                    sent_with_stop = true;
+                    STOP
+                }
+                Action::ClearRefused(text) => {
+                    details.push(("/clear: ", PromptLabel::Host(text.clone())));
+                    clear_refused = true;
+                    continue;
+                }
+                Action::Refused(text) => {
+                    details.push(("Reason: ", PromptLabel::Host(text.clone())));
+                    refused = true;
+                    continue;
+                }
+            };
+            if !words.iter().any(|word| word == line) {
+                words.push(line.to_owned());
+            }
+        }
+        if sent > 0 {
+            words.insert(
+                0,
+                match sent {
+                    1 if sent_with_stop => "The message went to the agent.".into(),
+                    1 => "The message already went to the agent.".into(),
+                    _ => format!("{sent} messages already went to the agent."),
+                },
+            );
+        }
+        if queued > 0 {
+            words.insert(
+                0,
+                if queued == 1 {
+                    "The message is still queued.".into()
+                } else {
+                    format!("{queued} messages are still queued.")
+                },
+            );
+        }
+        if clear_refused {
+            words.push("/clear was refused.".into());
+        }
+        if refused {
+            words.push("An action was refused.".into());
+        }
+        if words.is_empty() {
+            return None;
+        }
+        // A colon ties a quote to the last outcome. Keep explicit labels
+        // when that would tie a message to a stop or mix up two outcomes.
+        let direct = if queued + sent == 0 {
+            clear_refused != refused
+        } else {
+            words.len() == 1
+        };
+        details.retain(|(_, label)| !matches!(label, PromptLabel::Attachments(0)));
+        let lead = words.join(" ");
+        let mut sentence = HostSentence::new(ACTION_NOTE_ID);
+        if details.is_empty() {
+            return Some(sentence.text(lead));
+        }
+        sentence = if direct {
+            sentence.text(format!("{}:", lead.trim_end_matches('.')))
+        } else {
+            sentence.text(lead)
+        };
+        let mut separator = " ";
+        for (tag, detail) in details {
+            sentence = sentence.text(separator);
+            if !direct {
+                sentence = sentence.text(tag);
+            }
+            sentence = detail.append(sentence);
+            separator = " · ";
+        }
+        Some(sentence)
+    }
+
     /// No warning can replace another or scroll away with the transcript (R-1S9PD, R-A70GF): the note about a prompt
-    /// that may not have gone, its file reminder, the editor's refusal of a submission or command, an attachment
+    /// that may not have gone, its file reminder, the action note, the editor's refusal of a submission or command, an attachment
     /// refusal and a paste that came too late each get a row of their own, in that order above the editor.
     /// A quoted prompt or typed value can fill the pane, so limit those previews to two wrapped lines
     /// while keeping the whole line that names the prompt
     /// ([`with_prompt`]) in the sentence's escaped accessible name. What a note says beside the quote comes before it, so
     /// a long quote can't push it past the cut ([`before_quote`]). The attachment count always gets its full row.
     fn prompt_warnings(&self) -> Vec<AnyElement> {
+        // Beside a permission request, the extra two-line note can push
+        // the key hint into the first warning at maximum zoom. Tighten
+        // the spacing across the notices without shrinking their type.
+        let action = self.action_note();
+        let compact = action.is_some() && !self.use_padding();
         let warning = |id: &'static str, sentence| {
             self.line(
                 Mark::Notice.glyph(),
@@ -9793,7 +10043,7 @@ impl DirectAgentView {
             // These pinned notices use the compact controls' type. They keep the transcript's gutter, but
             // growing both with terminal text would crowd out the editor at the narrowest width (R-7V91N).
             .text_size(theme::metrics::TEXT_MD)
-            .line_height(px(17.))
+            .line_height(px(if compact { 14. } else { 17. }))
             .px(px(PANE_PADDING))
         };
         let mut rows = Vec::new();
@@ -9807,6 +10057,14 @@ impl DirectAgentView {
             if let Some(reminder) = note.reminder {
                 rows.push(warning(MISSING_FILES_ROW_ID, reminder).into_any_element());
             }
+        }
+        if let Some(sentence) = action {
+            rows.push(
+                warning(ACTION_NOTE_ROW_ID, sentence)
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .into_any_element(),
+            );
         }
         if let Some(refusal) = &self.refusal {
             rows.push(
@@ -9998,18 +10256,33 @@ fn recording_label(sentence: HostSentence, path: &str, duration_ms: u64) -> Host
 pub(crate) fn with_prompt(
     sentence: HostSentence,
     text: &str,
-    mut names: impl ExactSizeIterator<Item = HostText>,
+    names: impl ExactSizeIterator<Item = HostText>,
 ) -> HostSentence {
+    prompt_label(text, names).append(sentence)
+}
+
+/// Choose the same name whether the row shows now or a later reconnect
+/// reports its fate after the outbox has released the full prompt.
+fn prompt_label(text: &str, mut names: impl ExactSizeIterator<Item = HostText>) -> PromptLabel {
     if let Some(line) = super::transcript::first_prompt_line(text) {
-        return sentence.host(&HostText::from_host(line));
+        return PromptLabel::Host(HostText::from_host(line));
     }
-    match names.len() {
-        0 => sentence,
-        1 => match names.next() {
-            Some(name) => sentence.host(&name),
-            None => sentence,
-        },
-        count => sentence.text(format!("{count} attachments")),
+    if names.len() == 1
+        && let Some(name) = names.next()
+    {
+        return PromptLabel::Host(name);
+    }
+    PromptLabel::Attachments(names.len())
+}
+
+impl PromptLabel {
+    /// Isolate and escape the host's words once. The count is our own.
+    fn append(&self, sentence: HostSentence) -> HostSentence {
+        match self {
+            Self::Host(text) => sentence.host(text),
+            Self::Attachments(0) => sentence,
+            Self::Attachments(count) => sentence.text(format!("{count} attachments")),
+        }
     }
 }
 

@@ -1319,6 +1319,11 @@ impl Operations {
         } = command;
         let baseline = Baseline::capture(key, work, cx);
         let reply = self.handle.command_in_lane(work.lane(), method, path, body);
+        // Every way to ask for Restart comes through here. A queued hold or a local
+        // refusal isn't a request, and a replacement observed later may be someone else's.
+        if let (Work::Restart, Key::Session(session)) = (work, &key.0) {
+            crate::drafts::restarting(session, cx);
+        }
         let settling = key.clone();
         let task = cx.spawn(async move |operations, cx| {
             let result = reply.await;
