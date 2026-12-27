@@ -24,7 +24,7 @@ Priority: direct-agent-codex expedited 2594497fc7ffd397
 - [pending] `confirm-interrupted.md` — Ask before deleting interrupted sessions. (after `delete-jobs.md`, `ended-drafts.md`)
 - [pending] `confirm-stop-work.md` — Ask before stopping busy agents or live shells. (after `confirm-interrupted.md`)
 - [pending] `sandbox-reconnect.md` — Recheck deletion after a sandbox reconnects. (after `confirm-interrupted.md`)
-- [pending] `preserve-final-screen.md` — Keep the last screen after an agent crashes. (after `resize-history.md`)
+- [in-flight 8a3989] `preserve-final-screen.md` — Keep the last screen after an agent crashes. (after `resize-history.md`)
 - [complete] `ssh-signin-service-wait.md` — Give the host service 30 seconds to connect after prompted SSH sign-in finishes.
 - [complete] `hooks-quiet-after-uninstall.md` — Keep Grok and Antigravity hooks quiet when Farhelm is gone.
 - [pending] `terminal-lost-input-warnings.md` — Keep input-loss warnings after reconnect and refuse terminal pastes over 8 MiB before sending. (after `chat-reconnect-and-reload-warnings.md`)
