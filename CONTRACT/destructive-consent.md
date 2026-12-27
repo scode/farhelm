@@ -22,9 +22,10 @@ bulk bar and marks in the session-list part.
   failed-run re-arming in R-G7ACS and R-2PHC8).
 - R-9BG71: Destructive requests carry the shown state as a precondition (verified no-tabs on Delete/Replace showing no
   tabs; same failed run on Stop/Delete/Replace for non-ended direct Errors), enforced in bulk and with confirmations
-  skipped; Delete/Replace ended-agent and failed-run preconditions cover the displayed run (and unconfirmed launches)
-  without refusing verified unreachable leftover agent runs (warnings, an unanswering main terminal or covered tab, and
-  the Restart exception, in detail).
+  skipped, except on a single session's Delete the user confirms again after an override warning (detail).
+  Delete/Replace ended-agent and failed-run preconditions cover the displayed run (and unconfirmed launches) without
+  refusing verified unreachable leftover agent runs (warnings, an unanswering main terminal or covered tab, and the
+  Restart exception, in detail).
 - R-T55JR: A destructive prompt names the processes that are still running and says which ones the action would stop; a
   tab Close's question names the shell and everything it started as a whole. Session and tab help warns that a tmux
   server first started there can end with it, taking work added from other logins too.
@@ -172,6 +173,14 @@ refused socket directories, unreadable recorded hosts (except the session's own 
 the agent, and a tab the warning covered whose process is verified as above), and open terminal tabs the warning did not
 cover still refuse before teardown.
 
+On a single session's Delete in the app, except an environment session's (R-KZ5JW), the user can give broader consent
+after a refusal. If Farhelm cannot verify what still runs, the user can confirm an unconditional Delete after a warning.
+That includes a failed run the supervisor cannot identify. If Farhelm cannot read a saved launch record, the user can
+confirm a force-delete after a warning that an untracked shell or host process may keep running. It skips only records
+it cannot read or decode and still ends what the scopes, the marker sweep and every readable or held host identify.
+Foreign session tags, refused socket directories, unreadable agent-host tags, hosts whose process is unknown, a broken
+scope manager and surviving processes still refuse both.
+
 A tab Close carries no such liveness precondition: its question says that closing kills the terminal's shell and every
 process it started, so the answer covers whatever runs in that tab at the click. What it must match is the tab
 (R-MSEN9).
@@ -188,7 +197,9 @@ test:crates/farhelm/tests/e2e/host_terminals.rs::a_delete_showing_no_tabs_ends_a
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_confirmed_delete_of_an_ended_session_ends_its_hung_tab,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_frozen_tab_at_restart_is_listed_and_deleted_only_when_covered,
 test:crates/farhelm/tests/e2e/host_tabs.rs::close_and_confirmed_delete_end_a_tab_with_an_unreadable_tag,
-test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_with_a_damaged_record_names_it_and_sends_nobody_to_delete,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_with_a_damaged_record_names_it_and_explains_how_to_delete,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::force_requires_unconditional_consent,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_gone_tab_and_a_frozen_tab_beside_damage_get_the_right_confirmation,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_ends_verified_frozen_tabs,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_refuses_unverified_hosts_before_sealing,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_whose_host_went_away_treats_a_hung_tab_as_an_ended_agents,

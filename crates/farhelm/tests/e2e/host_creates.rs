@@ -2182,10 +2182,9 @@ async fn deleting_a_session_fences_its_unbound_recorded_start() {
 /// terminal, no host socket exists, the recorded first stage runs, the launch
 /// record exists), an unguarded Stop fails with a conflict that says the
 /// latest launch was never confirmed and nothing was stopped, and names
-/// Delete; afterwards the row is still launching, its launch record is still
-/// there and the first
-/// stage still runs; an unconditional Delete then succeeds and ends the first
-/// stage, and the agent never started.
+/// Delete. A Delete requiring an ended agent must ask for confirmation
+/// without settling the record (that alone would end its first stage).
+/// Only unconditional Delete ends the first stage. The agent never starts.
 #[farhelm_testtrace::test]
 async fn stop_refuses_an_unconfirmed_start_and_leaves_it_for_delete() {
     let state = farhelm_teststate::tempdir().expect("state");
@@ -2291,6 +2290,29 @@ async fn stop_refuses_an_unconfirmed_start_and_leaves_it_for_delete() {
     );
     assert!(record_path.exists(), "the launch record is kept");
     assert!(!process_is_gone(starter), "nothing was stopped");
+
+    let error = client
+        .delete_session_with(&id, farhelm_proto::DeleteGuard::AgentEnded)
+        .await
+        .expect_err("the unconfirmed start needs explicit consent");
+    assert_eq!(
+        error
+            .downcast_ref::<SupervisorError>()
+            .map(SupervisorError::kind),
+        Some(ErrorKind::DeleteNeedsUnconditional)
+    );
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("never confirmed")
+            && message.contains("on its own in the Farhelm app")
+            && message.contains("from Hosts")
+            && !message.contains("try again"),
+        "{message}"
+    );
+    assert!(
+        record_path.exists() && !process_is_gone(starter),
+        "the refusal must not settle the first stage"
+    );
 
     client.delete_session(&id).await.expect("delete");
     assert!(

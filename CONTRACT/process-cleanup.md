@@ -396,6 +396,10 @@ was the first in a new sandbox or container, the helm may still discard that env
 Exceptions: the accepted limits of unscoped launches and tabs (R-M2CHK), the accepted gaps in R-TMNM3, and coinciding
 rare faults and exactly timed crashes (R-XJFA6, in the durability part).
 
+One more exception applies when the user confirms a force-delete over an unreadable launch record after a warning that
+an untracked shell or host process may keep running (R-9BG71, R-M9NRD). The supervisor must still confirm cleanup
+through the scopes, the marker sweep and every readable or held host.
+
 enforced_by:
 test:crates/farhelm-supervisor/src/service/sweep.rs::a_survivor_that_refuses_signals_fails_the_sweep_and_says_so,
 test:crates/farhelm-supervisor/src/service/teardown.rs::delete_keeps_the_session_when_a_foreign_survivor_outlives_its_hosts,
@@ -406,7 +410,9 @@ test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::deletin
 test:crates/farhelm-supervisor/src/service/core.rs::restart_refuses_while_the_prior_scope_is_unconfirmed,
 test:crates/farhelm-supervisor/src/service/teardown.rs::stop_refuses_when_the_scope_cannot_be_confirmed,
 test:crates/farhelm-supervisor/src/service/teardown.rs::delete_keeps_a_session_when_scope_kill_fails_and_retries,
-test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_close_whose_last_sweep_fails_keeps_the_tab_for_the_reap
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_close_whose_last_sweep_fails_keeps_the_tab_for_the_reap,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_record_naming_another_sessions_host_refuses_and_touches_nothing,
+test:crates/farhelm-supervisor/src/service/teardown.rs::force_delete_requires_the_marker_sweep_and_a_working_manager
 
 ### R-TMNM3: Confirmed means confirmed under every mechanism
 

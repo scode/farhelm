@@ -6743,6 +6743,7 @@ async fn bulk_replace_checks_the_live_offer_before_creating() {
 /// A tab may open during creation, even after a batch checked the source
 /// (R-MSEN9). A bulk Replace requires the same guard on both calls. A
 /// single Replace remains intentional even when the source offers Resume.
+/// Neither form can skip an unreadable launch record.
 #[farhelm_testtrace::test]
 async fn a_replace_forwards_its_source_delete_precondition() {
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
@@ -6843,6 +6844,7 @@ async fn a_replace_forwards_its_source_delete_precondition() {
             let ControlMsg::DeleteSession {
                 req_id,
                 bulk_replace,
+                force_damaged_records: false,
                 session_id,
                 guard,
                 ..

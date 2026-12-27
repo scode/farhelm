@@ -61,7 +61,7 @@
 //! `DeleteSession` itself.
 //!
 use super::connection::notify_detached;
-use super::core::{SessionEntry, Supervisor};
+use super::core::{DeleteMode, SessionEntry, Supervisor};
 use super::launch_artifacts::remove_launch_artifacts_for_session;
 use super::session_hosts::{HostSweepRoots, SessionHosts, UnreadTabs};
 use super::sweep::{OutOfReach, Reaped, ScopeUnits, SweepTarget, reap_process_tree};
@@ -90,9 +90,9 @@ pub(crate) enum TeardownError {
     /// such a process survived that too.
     Sweep(anyhow::Error),
     /// The session's recorded hosts could not be settled, or one's program
-    /// could not be rooted: a launch record that cannot be read or decoded,
-    /// a recorded first stage that could not be fenced, a socket serving
-    /// another terminal's host, a host that does not answer and whose
+    /// could not be rooted: a recorded first stage that could not be
+    /// fenced, a socket serving another terminal's host, a host that
+    /// does not answer and whose
     /// process is not known, or one that stopped answering before its child
     /// was pinned; for a direct agent's record, also a refused or unreadable
     /// socket directory, an agent host that does not answer usefully, or one
@@ -139,22 +139,20 @@ pub(crate) enum CheckoutDisposition {
 /// matched failed run as well.
 pub(crate) struct GuardedDelete {
     pub(super) guard: farhelm_proto::DeleteGuard,
+    pub(super) mode: DeleteMode,
     pub(super) hosts: SessionHosts,
 }
 
-/// Whether a no-tabs Delete can go by other evidence than the main
-/// terminal's own answer (R-NNGTQ). A handle that has an adopted process,
-/// whether its runtime still runs or a re-adoption failed, identifies the
-/// host by that pinned process, and Delete ends it without looking at what
-/// serves the socket now. A startup placeholder has no such process, so
-/// `session_hosts` settles its socket afresh: the host answering there may
-/// be a tab.
+/// A startup placeholder only knows how adoption failed. Delete
+/// checks its socket afresh under every guard (R-DMQQK). Otherwise
+/// only a no-tabs guard and a pinned process let us skip the main
+/// probe, since that consent already covers the agent (R-NNGTQ).
 pub(super) fn can_defer_main_probe(
     guard: farhelm_proto::DeleteGuard,
     host: &crate::hosts::HostTerminal,
 ) -> bool {
-    guard == farhelm_proto::DeleteGuard::NoTabs
-        && (host.is_startup_placeholder() || host.adopted_process().is_some())
+    host.is_startup_placeholder()
+        || (guard == farhelm_proto::DeleteGuard::NoTabs && host.adopted_process().is_some())
 }
 
 /// The read-only findings of [`Supervisor::prepare_teardown`], carried to
@@ -167,8 +165,7 @@ pub(crate) struct PreparedTeardown<'a> {
     host_roots: HostSweepRoots,
     units: ScopeUnits,
     container_runtime: Option<crate::container::ContainerRuntime>,
-    /// Whether this teardown came without checked hosts, as only an
-    /// unconditional Delete (or a test's direct teardown) does: the one
+    /// Whether this teardown carries unconditional permission, the one
     /// consent that lets the agent-host phase signal the process found
     /// serving a runtime's socket, when the runtime knows no adopted process
     /// and the host stops answering (R-JTD92, R-FYA95).
@@ -396,47 +393,18 @@ impl Supervisor {
         // trusts confirmed containment only; an incomplete tab inventory
         // below keeps the portable sweep even without a live root.
         //
-        // Only a guarded Delete brings settled hosts. Its liveness probes
-        // may have passed just before the agent or a tab went silent.
-        // Check each runtime on the snapshot we take its root from
-        // (R-NNGTQ). A tab the user agreed to close may go silent in
-        // between, as long as we know what to end.
-        let unread_tabs = match &found {
-            Some(checked) => UnreadTabs::under(checked.guard),
-            None => UnreadTabs::End,
-        };
-        // Only an unconditional Delete (and a test's direct teardown)
-        // arrives without checked hosts: the one consent that covers ending a
-        // host whose agent's state cannot be read (R-JTD92).
-        let unguarded = found.is_none();
-        let root_identity = match entry.terminal.as_ref() {
-            // A host terminal's root is its child as the runtime pinned it at
-            // adoption, so the sweep reaches the agent's whole tree even
-            // where a reparented descendant carries no marker. The child
-            // can survive its host, so check the pinned process even if
-            // the host is gone.
-            Some(host) => {
-                let status = host.status();
-                if let Some(checked) = &found
-                    && !can_defer_main_probe(checked.guard, host)
-                    && let crate::hosts::Liveness::Unavailable { reason, .. } = &status.liveness
-                {
-                    return Err(TeardownError::FailClosed(format!(
-                        "the terminal host is unavailable ({reason}), so nothing was deleted"
-                    )));
-                }
-                status
-                    .pinned_child_root()
-                    .map_err(|why| {
-                        TeardownError::Sweep(anyhow::anyhow!(
-                            "could not read the terminal host's child before deleting ({why}); \
-                             refusing to report its process tree cleaned up"
-                        ))
-                    })?
-                    .map(|root| (root.pid, root.start))
-            }
-            None => None,
-        };
+        // Every guard now brings checked hosts. Only the guard itself
+        // says whether we may signal a never-adopted host (R-FYA95).
+        // Tests that bypass the handler exercise unconditional teardown.
+        let guard = found
+            .as_ref()
+            .map_or(farhelm_proto::DeleteGuard::Unconditional, |checked| {
+                checked.guard
+            });
+        let force = found
+            .as_ref()
+            .is_some_and(|checked| checked.mode == DeleteMode::Force);
+        let unguarded = guard == farhelm_proto::DeleteGuard::Unconditional;
         // The program of every recorded terminal host of the session that
         // no runtime here holds is a root too: an agent host of a session
         // with no terminal right now, or of an earlier generation, found by
@@ -446,10 +414,9 @@ impl Supervisor {
         // `session_hosts` keeps with them. Nothing has been killed yet, so a
         // failure here is a refusal.
         //
-        // A direct agent's launch records are settled here too, every one
-        // before anything below is torn down, so a record that cannot be
-        // read, a refused socket directory or a host that is not this
-        // session's refuses while the session is still whole. The runtime
+        // A direct agent's readable launch records are settled here too.
+        // Even under force, a refused socket directory or a host that is
+        // not this session's refuses while the session is whole. The runtime
         // stays open through all of it: its own host is left to it until
         // the sweep is over (`session_hosts`).
         let mut hosts = match found {
@@ -464,6 +431,86 @@ impl Supervisor {
                 )
                 .await
                 .map_err(TeardownError::HostDiscovery)?,
+        };
+        if !force && let Some(path) = hosts.damaged.first() {
+            return Err(TeardownError::FailClosed(
+                super::session_hosts::damaged_record_message(path, false),
+            ));
+        }
+        // A runtime can go quiet after the guard was checked. Even then
+        // we must check the manager before offering another warning.
+        let roots = self.delete_roots(entry, &mut hosts, guard).await;
+        let (mut units, container_runtime) = self.delete_units(entry, session_id, &hosts).await?;
+        let (root_identity, host_roots) = roots?;
+        if force {
+            // Even a complete set of known scopes cannot account for
+            // something behind an unreadable record (R-M9NRD).
+            units.require_sweep();
+            for path in &hosts.damaged {
+                warn!(record = %path.display(), "force-delete skipping unreadable launch record");
+            }
+        }
+        Ok(PreparedTeardown {
+            deleting,
+            root_identity,
+            hosts,
+            host_roots,
+            units,
+            container_runtime,
+            unguarded,
+        })
+    }
+
+    /// Check every pinned process, including before offering to end
+    /// unverified hosts. A warning cannot recover a lost child identity.
+    pub(super) async fn delete_roots(
+        &self,
+        entry: &SessionEntry,
+        hosts: &mut SessionHosts,
+        guard: farhelm_proto::DeleteGuard,
+    ) -> Result<(Option<(u32, u64)>, HostSweepRoots), TeardownError> {
+        let unguarded = guard == farhelm_proto::DeleteGuard::Unconditional;
+        let unread_tabs = if unguarded {
+            UnreadTabs::End
+        } else {
+            UnreadTabs::under(guard)
+        };
+        let mut unverified = None;
+        let root_identity = match entry.terminal.as_ref() {
+            // A host terminal's root is its child as the runtime pinned it at
+            // adoption, so the sweep reaches the agent's whole tree even
+            // where a reparented descendant carries no marker. The child
+            // can survive its host, so check the pinned process even if
+            // the host is gone.
+            Some(host) => {
+                let status = host.status();
+                if let crate::hosts::Liveness::Unavailable { reason, peer } = &status.liveness {
+                    if !host.is_startup_placeholder()
+                        && host.adopted_process().is_none()
+                        && peer.is_none()
+                        && !hosts.checked_by_tag(host)
+                    {
+                        return Err(TeardownError::FailClosed(
+                            "The main terminal can't be read and its process is not known.".into(),
+                        ));
+                    }
+                    if !unguarded && !can_defer_main_probe(guard, host) {
+                        unverified = Some(format!(
+                            "The session's main terminal is unavailable ({reason}), so nothing was deleted"
+                        ));
+                    }
+                }
+                status
+                    .pinned_child_root()
+                    .map_err(|why| {
+                        TeardownError::Sweep(anyhow::anyhow!(
+                            "could not read the terminal host's child before deleting ({why}); \
+                             refusing to report its process tree cleaned up"
+                        ))
+                    })?
+                    .map(|root| (root.pid, root.start))
+            }
+            None => None,
         };
         let mut host_roots = hosts
             .sweep_roots(unread_tabs)
@@ -499,6 +546,27 @@ impl Supervisor {
             ))
         })?;
         host_roots.agents.extend(leftover);
+
+        if let Some(why) = unverified {
+            return Err(TeardownError::HostDiscovery(
+                super::core::RequestError::new(
+                    farhelm_proto::ErrorKind::DeleteNeedsUnconditional,
+                    why,
+                )
+                .into(),
+            ));
+        }
+        Ok((root_identity, host_roots))
+    }
+
+    /// Check the manager before offering an override as well as before
+    /// teardown. A fresh warning cannot fix a failed listing (R-QTPAC).
+    pub(super) async fn delete_units(
+        &self,
+        entry: &SessionEntry,
+        session_id: &str,
+        hosts: &SessionHosts,
+    ) -> Result<(ScopeUnits, Option<crate::container::ContainerRuntime>), TeardownError> {
         // Delete takes the agent and all tabs in one whole-session sweep.
         // Stop reaps the agent first and closes the tabs individually.
         // This sweep includes all the tab processes. It
@@ -594,15 +662,7 @@ impl Supervisor {
             units.extend_derived([unit]);
         }
         units.normalize();
-        Ok(PreparedTeardown {
-            deleting,
-            root_identity,
-            hosts,
-            host_roots,
-            units,
-            container_runtime,
-            unguarded,
-        })
+        Ok((units, container_runtime))
     }
 
     /// [`Self::finish_teardown`]'s steps, in order.
@@ -1649,6 +1709,82 @@ mod tests {
             .await
             .insert(id.to_string(), Arc::clone(&entry));
         (state, sup, entry)
+    }
+
+    /// Damage can hide an unscoped tab even when every known program
+    /// has a scope. Force keeps the portable sweep in that case, and
+    /// neither offers nor accepts an override for a failed manager check.
+    #[farhelm_testtrace::test]
+    async fn force_delete_requires_the_marker_sweep_and_a_working_manager() {
+        use super::super::handlers::prepare_session_delete;
+        use crate::scope::{FakeProbe, ScopeManager};
+        use farhelm_proto::{DeleteGuard, ErrorKind};
+
+        for (mode, broken) in [
+            (DeleteMode::Ordinary, true),
+            (DeleteMode::Force, true),
+            (DeleteMode::Force, false),
+        ] {
+            let id = uuid::Uuid::new_v4().to_string();
+            let scopes = if broken {
+                ScopeManager::fake_probing(vec![FakeProbe::Absent], recorded_ops().1)
+            } else {
+                working_scopes()
+            };
+            let (state, sup, original) = scoped_session(scopes, &id).await;
+            // An absent terminal would already require a marker sweep.
+            // This handle stands in for an adopted runtime. Only inspect
+            // preflight, never pass this process to the actual teardown.
+            let host = crate::hosts::HostTerminal::gone_for_test(
+                crate::hosts::HostProcess::current(std::process::id()).expect("this process"),
+            );
+            let mut entry = entry_with(Some(host), LastOutcome::Running);
+            entry.info.id = id.clone();
+            entry.scope = original.scope.clone();
+            let entry = Arc::new(entry);
+            sup.sessions
+                .lock()
+                .await
+                .insert(id.clone(), Arc::clone(&entry));
+            assert!(!sup.delete_scope_selection(&entry, &id).needs_sweep());
+
+            let launch = state.path().join("launch");
+            std::fs::create_dir_all(&launch).unwrap();
+            let path = launch.join(format!("{id}.tab-{}.host", uuid::Uuid::new_v4()));
+            std::fs::write(&path, "broken").unwrap();
+            assert_eq!(sup.delete_records(&id).await.unwrap().damaged, [path]);
+            let _admission = test_admission(&sup).await;
+            let _claim = sup.lifecycle_locks.claim(&id).await;
+            let result =
+                prepare_session_delete(&sup, &entry, &id, DeleteGuard::Unconditional, mode).await;
+            if broken {
+                let error = result.err().expect("an unusable manager must still refuse");
+                assert_eq!(error.kind, ErrorKind::Conflict);
+                assert!(error.message.contains("systemctl --user status"), "{error}");
+                assert_session_kept(&sup, &id).await;
+            } else {
+                let prepared = result.expect("force can skip the damaged tab record");
+                assert!(prepared.units.needs_sweep());
+                assert!(prepared.unguarded);
+
+                // Give the sweep no process roots. Only the session
+                // marker can find this child outside the known scope.
+                let child = MarkedChild::spawn(&id, &[]);
+                reap_process_tree(
+                    &sup.seams.scopes,
+                    prepared.units.with_main_launch(&entry.info.launch),
+                    [],
+                    &id,
+                    &SweepTarget::WholeSession(Default::default()),
+                )
+                .await
+                .expect("sweep the session");
+                assert!(
+                    child.ended(),
+                    "the marker sweep missed a job outside the known scope"
+                );
+            }
+        }
     }
 
     /// The successful retry manager retires its recorded unit once SIGTERM

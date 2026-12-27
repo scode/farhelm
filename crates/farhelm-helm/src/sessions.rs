@@ -4908,7 +4908,7 @@ async fn delete_session_teardown(
     };
     let _deleting = state.approvals.deny_session(key, launch_waits);
     let outcome = client
-        .delete_session_fenced(id, guard, agent_connection.is_some(), false)
+        .delete_session_fenced(id, guard, agent_connection.is_some(), false, false)
         .await?;
     // An archived checkout is new Trash content. Windows whose listing cannot
     // prove the session vanished (a filter, a truncated fleet) learn of it only
@@ -6022,7 +6022,10 @@ async fn finish_replacement(
     // shows a checkout notice wherever a Delete's result is
     // shown, so whatever the host reports is passed on rather than assumed
     // away.
-    let delete_notice = match client.delete_session_fenced(id, guard, false, bulk).await {
+    let delete_notice = match client
+        .delete_session_fenced(id, guard, false, bulk, false)
+        .await
+    {
         Ok(outcome) => {
             // As for Delete: an archived source checkout is new Trash content.
             if outcome.archived {

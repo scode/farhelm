@@ -1127,6 +1127,10 @@ fn error_kind_column(kind: farhelm_proto::ErrorKind) -> &'static str {
         // A sealed supervisor's create refusal records nothing, so this is
         // never written today; spelled for the same no-panic reason.
         K::Sealed => "sealed",
+        // Delete never reserves a create key. Keep the column vocabulary
+        // exhaustive for the same reason as the relay errors above.
+        K::DeleteNeedsUnconditional => "delete_needs_unconditional",
+        K::DeleteNeedsForce => "delete_needs_force",
     }
 }
 
@@ -1146,6 +1150,8 @@ fn error_kind_from_column(text: &str) -> anyhow::Result<farhelm_proto::ErrorKind
         "timeout" => K::Timeout,
         "taken_over" => K::TakenOver,
         "sealed" => K::Sealed,
+        "delete_needs_unconditional" => K::DeleteNeedsUnconditional,
+        "delete_needs_force" => K::DeleteNeedsForce,
         other => anyhow::bail!("reservation row has unrecognized error kind {other:?}"),
     })
 }
@@ -15291,9 +15297,9 @@ mod tests {
     /// The kind is the part worth pinning: a replay must reproduce the
     /// FIRST attempt's answer exactly, and a kind that decayed to
     /// `Internal` in storage would silently turn a 400 into a 500 for a
-    /// byte-identical request. Every `ErrorKind` is exercised, from a list
-    /// kept by hand: the compiler asks for a new kind's spelling, but not for
-    /// reading that spelling back, so a new kind needs its entry here.
+    /// byte-identical request. The list covers the whole enum, including
+    /// kinds that today's create path never returns. Give each kind its
+    /// own key so adding one cannot outrun a separate list of keys.
     ///
     /// Spellings and their inverse mappings compile whether or not they
     /// collide with each other or with an existing word, so a typo there is
@@ -15307,8 +15313,8 @@ mod tests {
     async fn every_reservation_outcome_shape_round_trips() {
         let (_dir, store) = fresh_store().await;
         let mut expected = vec![
-            ("pending-key", ReservationOutcome::Pending),
-            ("created-key", ReservationOutcome::Created),
+            ("pending-key".to_owned(), ReservationOutcome::Pending),
+            ("created-key".to_owned(), ReservationOutcome::Created),
         ];
         expected.extend(
             [
@@ -15322,15 +15328,14 @@ mod tests {
                 farhelm_proto::ErrorKind::CheckoutConflict,
                 farhelm_proto::ErrorKind::TakenOver,
                 farhelm_proto::ErrorKind::Sealed,
+                farhelm_proto::ErrorKind::DeleteNeedsUnconditional,
+                farhelm_proto::ErrorKind::DeleteNeedsForce,
             ]
             .into_iter()
-            .zip([
-                "failed-0", "failed-1", "failed-2", "failed-3", "failed-4", "failed-5", "failed-6",
-                "failed-7", "failed-8", "failed-9",
-            ])
-            .map(|(kind, key)| {
+            .enumerate()
+            .map(|(index, kind)| {
                 (
-                    key,
+                    format!("failed-{index}"),
                     ReservationOutcome::Failed {
                         kind,
                         message: format!("it failed with {kind:?}"),

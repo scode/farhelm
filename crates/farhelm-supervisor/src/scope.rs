@@ -929,6 +929,14 @@ impl ScopeManager {
         self.tools(Recheck::Unusable).await.map(drop)
     }
 
+    /// Would teardown still refuse on a previous timeout? Checking consent
+    /// for an unconfirmed launch must not start a probe. A definite negative
+    /// can be retried immediately, so only a recent timeout rules Delete out.
+    pub(crate) fn teardown_timeout_active(&self) -> bool {
+        let cache = self.cache.lock().expect("scope verdict mutex poisoned");
+        matches!(&cache.verdict, Verdict::TimedOut { at } if at.elapsed() < TIMED_OUT_REPROBE_INTERVAL)
+    }
+
     /// Whether something about to be started runs in a scope: `true` with a
     /// usable manager, `false` on a platform without scopes, and an error
     /// that must refuse the start otherwise.

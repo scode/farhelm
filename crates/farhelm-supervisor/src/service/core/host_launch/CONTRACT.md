@@ -92,8 +92,9 @@ create is unwound, and how the next start converges after a crash are in this mo
   directory fsync) the host's drawn socket name and the first stage's process, pinned to its start identity.
 - R-4PGFK: An agent's launch error does not remove its launch record, since the error settles the agent, not its host.
 - R-WBJ5C: A tab host's start durably writes a launch record (boot-tagged when the boot ID is known, otherwise untagged,
-  R-RDTSP) the same way, under `host_scan` until the tab is published, removed once its host is confirmed ended, or at
-  startup when its name carries another boot (R-CKFZJ). It is not a registry of tabs.
+  R-RDTSP) the same way, under `host_scan` until the tab is published, removed once its host is confirmed ended, at
+  startup when its name carries another boot (R-CKFZJ), or by a confirmed force-delete that cannot read it (R-M9NRD). It
+  is not a registry of tabs.
 - R-SQ25T: A session kept as a launching record because its host could not be confirmed ended has that host ended by its
   Delete, found by the launch record.
 - R-JNRMR: The supervisor-wide `host_scan` lock: host spawns hold it shared; removing an ended host's socket file and
@@ -306,9 +307,9 @@ enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::a_launch_error_keeps
 Like an agent's start, a tab host's start durably writes a launch record before its first stage is given the spec, under
 the same `host_scan` fence (R-JNRMR) until the tab is published. The record
 (`<state>/launch/<id>.tab-<tab id>.boot-<tag>.host`) has the same format, boot tag and fallback to an untagged name as
-an agent's (R-RDTSP). The record is removed once its host is confirmed ended, or at startup when its name carries
-another boot (R-CKFZJ). It is how Delete finds a tab host no runtime holds, and how a restarted supervisor knows which
-socket to ask, cross-checked against the host's tag.
+an agent's (R-RDTSP). The record is removed once its host is confirmed ended, at startup when its name carries another
+boot (R-CKFZJ), or by a confirmed force-delete that cannot read it (R-M9NRD). It is how Delete finds a tab host no
+runtime holds, and how a restarted supervisor knows which socket to ask, cross-checked against the host's tag.
 
 enforced_by: test:crates/farhelm-common/src/files.rs::durable_publication_syncs_file_before_link_and_dir_after,
 test:crates/farhelm-common/src/files.rs::durable_publication_stops_at_each_failure,
@@ -317,6 +318,7 @@ test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::launch_file_name
 test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::host_publication_preserves_untagged_records_on_collision,
 test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::host_record_lookup_requires_unambiguous_evidence,
 test:crates/farhelm/tests/e2e/host_tabs.rs::an_interrupted_tab_start_is_settled_and_adopted_at_restart,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_refuses_an_unreadable_launch_record_and_keeps_the_session,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_frozen_tab_at_restart_is_listed_and_deleted_only_when_covered, review
 
 ### R-SQ25T: Delete ends a host a create could not
@@ -523,6 +525,9 @@ settles its own: the recorded first stage is waited for and then ended with the 
 launch record is removed; a program found running in a host the record names is rooted (at its pinned child) into the
 agent's stop; and a start that cannot be settled refuses the Restart with nothing stopped. Which records Restart leaves
 alone is R-R68CG and R-9QPBX.
+
+When a launch record cannot be read or decoded, the refusal names it and gives the recovery advice in R-M9NRD. Retrying
+alone cannot repair the record.
 
 A directly integrated agent's Restart leaves alone only the host its runtime holds, found by that host's socket rather
 than by a generation, and settles every other record of the session's agent, earlier ones included

@@ -2,7 +2,7 @@
 summary = "The helm-supervisor wire protocol (hello and skew, framing, multiplexing and flow control, request/reply and upcall vocabulary, TCP relay and file-read channels, session identity types, the rule that every wire type exists once, here) and the disposable-environment vocabulary (ProviderKind static policy, recipe shapes and validation grammar)."
 depends = ["crates/farhelm-proto/src/launch","crates/farhelm-proto/src/gui_api"]
 wire_depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-supervisor/src/agent_kind"]
-implements_rules = ["R-5SAXR","R-E7RV8","R-GY219","R-8XZ82","R-J2P84","R-W8CDF","R-1TMAS","R-PEVNX","R-2D97P","R-JWW47","R-W2PMD","R-RHA5A","R-VZRF9","R-V8Z4G","R-GHTWC","R-MHSFN","R-KBW56","R-632BV","R-S2GM6"]
+implements_rules = ["R-5SAXR","R-E7RV8","R-GY219","R-8XZ82","R-J2P84","R-W8CDF","R-1TMAS","R-PEVNX","R-2D97P","R-JWW47","R-W2PMD","R-RHA5A","R-VZRF9","R-V8Z4G","R-GHTWC","R-MHSFN","R-KBW56","R-632BV","R-S2GM6","R-A2RY0"]
 exports = ["crates/farhelm-proto/src/grid","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/ntfy"]
 implements = ["durability-and-upgrades","hosts-connection","agent-cli-core","agent-cli-launch","security","environments-recipes","environments-credentials","environments-containers","tensorlake-hosts","checkouts","open-url-and-tunnels","session-identity","hosts-ui","environments-sandbox-sessions","terminal-core","direct-agents","harness-antigravity","session-view","sessions-restart","sessions-lifecycle","session-list","session-status-row","sessions-delete","destructive-consent","harness-grok","agent-integration","notifications-notices","hosts-provisioning"]
 mixed = ["crates/farhelm-proto/src","crates/farhelm-proto/src/ui_channel"]
@@ -65,7 +65,7 @@ reason = "about 70 atomic wire rules (hello and skew, framing and flow control, 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "69 rule summaries come to 12.3 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "73 wire rules take 14.3 KB to summarize. The hello, version gate, framing and message vocabulary have to agree at both ends of the connection."
 +++
 
 # The helm-supervisor protocol
@@ -163,6 +163,9 @@ supervisor use the protocol; they live here because both ends must agree on them
 - R-399SH: `DeleteSession.guard` is always required; Stop and Delete independently guard tabs and either an ended agent
   or (for a non-ended direct Error) the displayed failed run (never both); hello excludes peers lacking the guard (flag
   mapping in detail).
+- R-BE18C: `DeleteSession.force_damaged_records` (false and omitted by default) requires an `unconditional` guard and
+  skips only launch records that cannot be read or decoded. `DeleteNeedsUnconditional` and `DeleteNeedsForce` mark
+  refusals that an ordinary Delete of one session can override.
 - R-M429Y: Marked Restart and both halves of marked Replace carry the batch precondition through YOLO answers, refusing
   changed actions. Each half of Replace drains reports, refuses a source that can resume or can't be verified even where
   Delete's guard allows stopping it, and enforces that guard (fields, unverifiable cases and version gate in detail).
@@ -591,6 +594,23 @@ test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_forwards_its_prec
 test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_forwards_its_source_delete_precondition,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_preserves_the_card_guard_and_checkout_notice,
 test:crates/farhelm-proto/src/io.rs::handshake_refuses_protocol_mismatch, review
+
+### R-BE18C: Consent to override a refused Delete
+
+Any other guard with `force_damaged_records` is `InvalidRequest`. An unconditional guard alone gives no permission to
+skip a record (R-A2RY0). `DeleteNeedsUnconditional` means only something an unconditional Delete can end is in the way.
+`DeleteNeedsForce` means a launch record cannot be read or decoded. Neither is sent when something no override can clear
+was also found in the way (R-M9NRD, R-JTD92). `DeleteSessionOrSeal` answers with the same kinds but has no override. The
+helm uses them there only to say that deleting the whole environment removes the session.
+
+A peer that ignored the flag or did not know the kinds would act wrongly, so they need a protocol bump (R-GHG95,
+R-BHMV9, R-62WE3).
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::stop_and_delete_json_shapes_are_pinned,
+test:crates/farhelm-proto/src/lib.rs::stop_and_delete_roundtrip_through_frames,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_reports_override_refusals_as_conflicts,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_forwards_its_source_delete_precondition,
+test:crates/farhelm-helm/src/lib.rs::bare_delete_override_kinds_are_unmarked_conflicts, review
 
 ### R-M429Y: Restart/Replace on marked sessions
 

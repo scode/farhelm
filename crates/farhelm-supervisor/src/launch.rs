@@ -1314,8 +1314,7 @@ const TAB_RECORD_PREFIX: &str = "tab-";
 /// The record is the agent launch's record (`service::core::host_launch`,
 /// "The launch record") under a name of its own: a tab has no launch
 /// generation, and its id is what identifies it. It is written before the
-/// tab host's first stage is given its spec. It stays until the host is
-/// confirmed ended or startup recognizes an earlier boot (R-CKFZJ). The same listing
+/// tab host's first stage is given its spec. The same listing
 /// lets Delete find agent and tab hosts that no runtime holds, and a
 /// restarted supervisor finds each tab host's socket again
 /// (`service::core::host_tabs`). Tab ids are UUIDs the supervisor mints, so
@@ -1425,6 +1424,12 @@ async fn record_exists(path: &Path) -> std::io::Result<bool> {
     use std::io::{Error, ErrorKind};
     match tokio::fs::symlink_metadata(path).await {
         Ok(meta) if meta.is_file() => Ok(true),
+        // Unlike an unreadable file, a directory would survive even a
+        // force-delete. Let Close explain that before suggesting Delete.
+        Ok(meta) if meta.is_dir() => Err(Error::new(
+            ErrorKind::IsADirectory,
+            format!("{} is a folder", path.display()),
+        )),
         Ok(_) => Err(Error::new(
             ErrorKind::InvalidData,
             format!("{} is not a regular file", path.display()),

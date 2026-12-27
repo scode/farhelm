@@ -63,7 +63,7 @@ mod direct_agents;
 /// Delete's tests plant such records beside a session.
 pub(crate) use direct_agents::{
     AgentLaunchRecord, AtAgentRecord, agent_host_tag_refusal, fence_agent_record_start,
-    look_up_agent_record, read_agent_launch_record,
+    look_up_agent_record,
 };
 use direct_agents::{DirectStart, LaunchedHost};
 pub(crate) use direct_agents::{
@@ -1758,6 +1758,47 @@ impl RequestError {
             kind,
             message: message.into(),
         }
+    }
+}
+
+/// Only the ordinary route can ask again. The environment route's helm
+/// knows how to remove the whole sandbox or container and adds its advice.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeleteMode {
+    Ordinary,
+    Force,
+    Environment,
+}
+
+impl DeleteMode {
+    /// A damaged file takes precedence over an unresponsive host.
+    /// The caller needs the stronger refusal first (R-M9NRD).
+    fn refusal(self, damaged: &[PathBuf], uncertain: Option<String>) -> Option<RequestError> {
+        if let Some(path) = damaged.first()
+            && self != Self::Force
+        {
+            return Some(RequestError::new(
+                ErrorKind::DeleteNeedsForce,
+                super::session_hosts::damaged_record_message(path, self == Self::Ordinary),
+            ));
+        }
+        uncertain.map(|message| self.unverified(message))
+    }
+
+    /// Add app recovery only for ordinary Delete. The environment route
+    /// gets the cause alone, including if a host went silent late.
+    pub(super) fn unverified(self, mut message: String) -> RequestError {
+        // Causes also occur mid-sentence in other operations. Here
+        // each starts a standalone refusal.
+        if let Some(first) = message.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
+        message.push('.');
+        if self == Self::Ordinary {
+            message.push(' ');
+            message.push_str(super::session_hosts::DELETE_RECOVERY);
+        }
+        RequestError::new(ErrorKind::DeleteNeedsUnconditional, message)
     }
 }
 
@@ -15303,8 +15344,9 @@ impl Supervisor {
         Ok(())
     }
 
-    /// Return the reason Delete would stop more than the user agreed to,
-    /// or `None` when it can proceed. The caller holds the session's
+    /// Return a changed run or unexpected live process for the caller
+    /// to report, a typed error when we cannot verify the request, or
+    /// settled hosts for teardown. The caller holds the session's
     /// lifecycle claim through teardown so no tab or run can start in
     /// between.
     ///
@@ -15327,17 +15369,19 @@ impl Supervisor {
     /// The listing alone misses recorded hosts no runtime holds. Delete
     /// ends those too, including an earlier generation's agent and a tab
     /// whose launch the supervisor never finished. A tab-role host counts
-    /// as an open tab (R-FECXS), and we refuse if we can't settle a record.
-    /// An agent still running in a recorded host no runtime holds, a
-    /// terminal agent of an earlier generation or an earlier run of a
-    /// direct agent (`session_hosts`, "A directly integrated agent's agent
-    /// hosts"), is one no runtime holds, which the user cannot see or
-    /// reach, so it refuses nothing: the consent covers the displayed run
-    /// and the user's tabs, and Delete roots and ends such a leftover run
-    /// like a leftover background job (R-9BG71, R-QNMRT). The host the
-    /// session's runtime drives is judged by the runtime's status, never
-    /// by a second connection (R-K6QFQ). A recorded agent host that does
-    /// not answer usefully still refuses, since whether a run lives there
+    /// as an open tab (R-FECXS). Every readable record must settle,
+    /// even on a force-delete.
+    ///
+    /// Delete roots and ends a verified agent in a recorded host no
+    /// runtime holds like a leftover background job (R-9BG71, R-QNMRT).
+    /// A live agent at a startup placeholder's socket still needs
+    /// consent if it has no launch record or the placeholder stands
+    /// for an unconfirmed launch after a restore.
+    ///
+    /// While the session's runtime drives its host, judge it by the
+    /// runtime's status, never by a second connection (R-K6QFQ).
+    /// A recorded agent host that does not answer usefully still
+    /// refuses a guarded Delete, since whether a run lives there
     /// cannot be told (R-JTD92).
     ///
     /// A direct agent's host whose runtime found its tag is not the
@@ -15350,22 +15394,17 @@ impl Supervisor {
     /// particular failed run. Check that before settling anything,
     /// including for a Delete whose warning covered all tabs, but after the
     /// host no Delete ends, whose run can never be identified.
-    /// A liveness check passes the settled hosts to [`Self::prepare_teardown`]
-    /// so it keeps the very connections it checked. When no liveness
-    /// check is needed, teardown settles the hosts itself.
     ///
-    /// `Err` is usually a failed check. The exceptions refuse with a
-    /// [`RequestError`] whose message is whole, which the caller passes on
-    /// without adding retry advice. These include a direct agent's
-    /// runtime that cannot say whether the agent ended, retrying or refused
-    /// for good ([`direct_agents::unreadable_direct_delete_refusal`]), a
-    /// host its runtime found is not the session's
-    /// ([`direct_agents::undeletable_direct_host`]) and any host check a
-    /// fresh confirmation cannot change ([`Untold::Standing`]).
+    /// A changed run or a known live program outside the warning needs
+    /// a fresh action. Return that reason for the caller to explain.
+    /// Uncertainty instead gets a typed refusal, but only after checking
+    /// for blockers even a force-delete cannot clear. Every successful
+    /// check hands teardown the connections it verified (R-FYA95).
     pub(crate) async fn still_alive_for_delete(
         &self,
         entry: &SessionEntry,
         guard: farhelm_proto::DeleteGuard,
+        mode: DeleteMode,
     ) -> anyhow::Result<(Option<String>, Option<GuardedDelete>)> {
         use farhelm_proto::DeleteGuard;
         // A direct agent's host that its runtime found is not the session's
@@ -15377,8 +15416,9 @@ impl Supervisor {
         if let Some(refused) = direct_agents::undeletable_direct_host(entry) {
             return Err(refused.into());
         }
+        let mut uncertain = None;
         let (require_ended, require_no_tabs) = match guard {
-            DeleteGuard::Unconditional => return Ok((None, None)),
+            DeleteGuard::Unconditional => (false, false),
             DeleteGuard::AgentEnded => (true, false),
             DeleteGuard::NoTabs => (false, true),
             DeleteGuard::NothingAlive => (true, true),
@@ -15386,8 +15426,15 @@ impl Supervisor {
                 run,
                 refuse_if_tabs_open,
             } => {
-                if let Err(reason) = check_failed_run(entry, run) {
-                    return Ok((Some(reason.to_owned()), None));
+                let shown = super::status::entry_info(entry);
+                if let Err(reason) = run.check(shown.failed_run()) {
+                    // A fresh question can name a known run. Only when
+                    // the supervisor itself lacks the identity does the
+                    // user need to authorize ending an unknown run.
+                    if shown.failed_run_guard() != Some(farhelm_proto::FailedRun::Unknown) {
+                        return Ok((Some(reason.to_owned()), None));
+                    }
+                    uncertain = Some(format!("{reason}, so nothing was deleted"));
                 }
                 // A matched run whose host is gone falls back to the
                 // ordinary ended-agent check. A guard sent while that run
@@ -15404,35 +15451,65 @@ impl Supervisor {
                 )
             }
         };
-        if require_ended && terminal_less_launch_may_be_live(entry) {
-            return Ok((
-                Some(
-                    "this session's launch was never confirmed and it has no known terminal, so \
-                     its agent may still be running"
-                        .to_string(),
-                ),
+        let open_tabs = |count| {
+            let tabs = if count == 1 { "tab" } else { "tabs" };
+            (
+                Some(format!("this session has {count} terminal {tabs} open")),
                 None,
-            ));
+            )
+        };
+        if require_ended && terminal_less_launch_may_be_live(entry) {
+            // Fencing a first stage may itself abort this launch. Read
+            // only the files and directories until the user consents.
+            let records = self.delete_records(&entry.info.id).await?;
+            if require_no_tabs {
+                let held = host_tabs::host_tabs_of(&entry.session.host_tabs);
+                let live = super::session_hosts::SessionHosts::live_held_tabs(&held);
+                if live > 0 {
+                    return Ok(open_tabs(live));
+                }
+            }
+            // Match delete_units' UUID gate for cached timeouts (R-EJ80N).
+            // Consult only the cache here, since a fresh probe starts a process.
+            if crate::scope::is_uuid_shaped(&entry.info.id)
+                && self.seams.scopes.teardown_timeout_active()
+            {
+                let error = super::teardown::TeardownError::NoScopeManager(
+                    crate::scope::NoManager::TimedOut,
+                );
+                return Err(RequestError::new(
+                    ErrorKind::Conflict,
+                    super::handlers::teardown_failure_message(error),
+                )
+                .into());
+            }
+            let reason = "This session's launch was never confirmed, so its agent or shell may still be running and nothing was deleted";
+            return Err(mode
+                .refusal(&records.damaged, Some(reason.into()))
+                .expect("an unconfirmed launch always refuses")
+                .into());
         }
-        // A startup placeholder can still report unavailable long after the
-        // host starts answering. With consent to end the agent, let
-        // session_hosts settle its socket and count any tab there. A handle
-        // that knows its adopted process needs no answer either: Delete ends
-        // that process (`can_defer_main_probe`).
-        if let Some(terminal) = entry.terminal.as_ref()
+        // A startup placeholder never updates its probe. Use the fresh
+        // evidence from settling its socket below, even when the guard
+        // needs the agent ended. A runtime that adopted a process can
+        // instead end that process with consent (`can_defer_main_probe`).
+        if guard != DeleteGuard::Unconditional
+            && let Some(terminal) = entry.terminal.as_ref()
             && !can_defer_main_probe(guard, terminal)
         {
-            match terminal
-                .probe()
-                .context("checking whether this session's agent is still running")?
-            {
-                TerminalProbe::Running(_) if require_ended => {
+            match terminal.probe() {
+                Ok(TerminalProbe::Running(_)) if require_ended => {
                     return Ok((
                         Some("this session's agent is still running".to_string()),
                         None,
                     ));
                 }
-                TerminalProbe::Running(_) | TerminalProbe::Dead | TerminalProbe::Gone => {}
+                Ok(_) => {}
+                Err(error) => {
+                    uncertain = Some(format!(
+                        "Farhelm can't tell whether this session's agent is still running ({error:#}), so nothing was deleted"
+                    ))
+                }
             }
         }
         // Delete is also the recovery path for a direct agent whose
@@ -15448,22 +15525,15 @@ impl Supervisor {
                         None,
                     ));
                 }
-                // Worded as Stop and Restart word it: a retrying runtime's
-                // refusal names a socket directory that holds it back, and
-                // one that refused its host for good names the cause and
-                // the way out (R-0GZCQ). Either is a whole message, so it is
-                // the request's error rather than a reason the caller words
-                // around.
                 None => {
-                    return Err(RequestError::new(
-                        ErrorKind::Conflict,
-                        direct_agents::unreadable_direct_delete_refusal(&status, direct.socket()),
-                    )
-                    .into());
+                    uncertain = Some(direct_agents::unreadable_direct_delete_refusal(
+                        &status,
+                        direct.socket(),
+                    )?);
                 }
             }
         }
-        let hosts = self
+        let mut hosts = self
             .session_hosts(
                 &entry.info.id,
                 entry.terminal.as_ref(),
@@ -15473,40 +15543,69 @@ impl Supervisor {
             )
             .await
             .context("checking this session's recorded processes")?;
-        let unread_tabs = UnreadTabs::under(guard);
-        // Only a refusal a fresh question or a later retry can change
-        // goes back as a reason. The caller appends retry advice to it.
-        let refusal = |untold| match untold {
-            Some(Untold::Standing(why)) => Err(RequestError::new(
-                ErrorKind::Conflict,
-                format!("{why}, so nothing was deleted."),
-            )),
-            Some(Untold::Retryable(why)) => Ok(Some(why)),
-            None => Ok(None),
-        };
-        if let Some(reason) = refusal(hosts.untold(unread_tabs))? {
-            return Ok((Some(reason), None));
+        // Reload can find a newer launch but fail to move the restored
+        // row to it. The placeholder then stands for an unconfirmed
+        // launch. An old app's ended-agent guard still covers it (R-9BG71).
+        if require_ended
+            && (hosts.unrecorded_main_running()
+                || entry
+                    .terminal
+                    .as_ref()
+                    .is_some_and(|main| hosts.placeholder_agent_running(main))
+                    && matches!(
+                        *entry.run.outcome.lock().expect("outcome mutex poisoned"),
+                        LastOutcome::Launching
+                    ))
+        {
+            return Ok((Some("this session's agent is still running".into()), None));
         }
-        if require_no_tabs {
-            if let Some(gate) = self.seams.faults.delete_tab_count_gate() {
-                gate().await;
+        if guard != DeleteGuard::Unconditional {
+            // Count first, then check uncertainty. A running tab that
+            // stops answering between the two must not escape both.
+            if require_no_tabs {
+                if let Some(gate) = self.seams.faults.delete_tab_count_gate() {
+                    gate().await;
+                }
+                let live_tabs = hosts.live_tabs();
+                if live_tabs > 0 {
+                    return Ok(open_tabs(live_tabs));
+                }
             }
-            let live_tabs = hosts.live_tabs();
-            // A running tab can become unreadable after the check above.
-            // Count first, then refuse uncertainty, so it cannot escape
-            // both the earlier check and this count without renewed consent.
-            if let Some(reason) = refusal(hosts.untold(unread_tabs))? {
-                return Ok((Some(reason), None));
-            }
-            if live_tabs > 0 {
-                let tabs = if live_tabs == 1 { "tab" } else { "tabs" };
-                return Ok((
-                    Some(format!("this session has {live_tabs} terminal {tabs} open")),
-                    None,
-                ));
+            match hosts.untold(UnreadTabs::under(guard)) {
+                Some(Untold::Live(why)) => return Ok((Some(why), None)),
+                Some(Untold::Standing(why) | Untold::Retryable(why)) => {
+                    uncertain.get_or_insert_with(|| format!("{why}, so nothing was deleted"));
+                }
+                None => {}
             }
         }
-        Ok((None, Some(GuardedDelete { guard, hosts })))
+        // The runtime can discover a foreign tag during the settle.
+        if let Some(refused) = direct_agents::undeletable_direct_host(entry) {
+            return Err(refused.into());
+        }
+        if let Some(refusal) = mode.refusal(&hosts.damaged, uncertain) {
+            // No warning helps with an unpinnable child or a broken
+            // manager. Check the same roots and scopes as teardown, with
+            // no signals, and discard the result on this refusal path.
+            self.delete_roots(entry, &mut hosts, DeleteGuard::Unconditional)
+                .await
+                .map_err(|error| {
+                    RequestError::new(
+                        ErrorKind::Conflict,
+                        super::handlers::teardown_failure_message(error),
+                    )
+                })?;
+            self.delete_units(entry, &entry.info.id, &hosts)
+                .await
+                .map_err(|error| {
+                    RequestError::new(
+                        ErrorKind::Conflict,
+                        super::handlers::teardown_failure_message(error),
+                    )
+                })?;
+            return Err(refusal.into());
+        }
+        Ok((None, Some(GuardedDelete { guard, hosts, mode })))
     }
 
     /// One session's tabs, in the order they were opened: its runtimes for

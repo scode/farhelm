@@ -1061,6 +1061,7 @@ async fn a_retained_direct_start_failure_lists_its_agent_ended_and_deletes_as_en
     let reply = control_reply(
         &sup,
         ControlMsg::DeleteSession {
+            force_damaged_records: false,
             req_id: 2,
             session_id: row.id,
             guard: DeleteGuard::for_session(&shown),
@@ -1192,6 +1193,7 @@ async fn a_recorded_direct_launch_error_remains_deletable_after_its_host_is_gone
     )
     .unwrap();
     let delete = |info| ControlMsg::DeleteSession {
+        force_damaged_records: false,
         req_id: 3,
         session_id: "s1".into(),
         guard: DeleteGuard::for_session(info),
@@ -2494,7 +2496,9 @@ pub(super) fn any_kill(ops: &std::sync::Mutex<Vec<crate::scope::ScopeOp>>) -> bo
 /// A shim failure outlives the shim. If a new supervisor can't read the
 /// checkpoint, the recorded Error still has to let the user delete that
 /// host. A foreign host or a later launch at the recorded address must
-/// never supply the missing identity. Stop should explain each refusal.
+/// never supply the missing identity. A later launch belonging to this
+/// session can be ended with fresh unconditional consent. A foreign one
+/// still refuses. Stop should explain each refusal.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unreadable_checkpoint()
 {
@@ -2531,7 +2535,7 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
             "s1",
             2,
             Stopped::Unusable,
-            "deletion is blocked",
+            "on its own in the Farhelm app",
             "can't identify",
         ),
     ] {
@@ -2589,6 +2593,28 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
             let expected = run_digest(b"agent-host\0", &info.tag);
             assert_eq!(shown.failed_run_guard(), Some(expected));
             assert_refuses_seal(&sup, FailedRun::Id([0; 16]), true).await;
+            // A stale row can lack an identity the supervisor now has.
+            // Refreshing the row fixes that. No override is appropriate.
+            let reply = super::host_terminals::delete_with_force(
+                &sup,
+                "s1",
+                DeleteGuard::FailedRun {
+                    run: FailedRun::Unknown,
+                    refuse_if_tabs_open: true,
+                },
+                false,
+            )
+            .await;
+            assert!(
+                matches!(
+                    reply,
+                    ControlMsg::Error {
+                        kind: ErrorKind::Conflict,
+                        ..
+                    }
+                ),
+                "{reply:?}"
+            );
         } else {
             assert_eq!(shown.failed_run_guard(), Some(FailedRun::Unknown));
         }
@@ -2613,6 +2639,7 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
         let delete = control_reply(
             &sup,
             ControlMsg::DeleteSession {
+                force_damaged_records: false,
                 req_id: 3,
                 session_id: shown.id.clone(),
                 guard: DeleteGuard::for_session(&shown),
@@ -2629,13 +2656,61 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
             assert!(sup.store.session("s1").await.unwrap().is_none());
             assert!(agent_host_ended(&socket).await);
         } else {
-            assert!(
-                matches!(&delete, ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
-                    if message.contains(refusal)),
-                "{delete:?}"
+            let ControlMsg::Error { kind, message, .. } = &delete else {
+                panic!("an unidentified run refuses guarded Delete: {delete:?}");
+            };
+            let can_end = cause == Stopped::Unusable;
+            assert_eq!(
+                *kind,
+                if can_end {
+                    ErrorKind::DeleteNeedsUnconditional
+                } else {
+                    ErrorKind::Conflict
+                },
+                "{message}"
             );
+            assert!(message.contains(refusal), "{message}");
+            super::host_terminals::assert_delete_advice(message, can_end);
             assert!(sup.store.session("s1").await.unwrap().is_some());
             assert!(agent_host_answers(&socket).await);
+            if can_end {
+                // Naming a run from an older listing can't identify the
+                // current run either. The environment can't offer to force.
+                let seal = control_reply(
+                    &sup,
+                    ControlMsg::DeleteSessionOrSeal {
+                        req_id: 4,
+                        session_id: shown.id.clone(),
+                        failed_run: Some(FailedRun::Id([1; 16])),
+                    },
+                )
+                .await;
+                let ControlMsg::Error {
+                    kind: ErrorKind::DeleteNeedsUnconditional,
+                    message,
+                    ..
+                } = &seal
+                else {
+                    panic!("an unidentifiable run must block sealing: {seal:?}");
+                };
+                assert!(message.contains("can't identify"), "{message}");
+                super::host_terminals::assert_delete_advice(message, false);
+                assert!(!sup.store.is_sealed().await.unwrap());
+                let reply = super::host_terminals::delete_with_force(
+                    &sup,
+                    "s1",
+                    DeleteGuard::Unconditional,
+                    false,
+                )
+                .await;
+                assert!(
+                    matches!(reply, ControlMsg::SessionDeleted { .. }),
+                    "{reply:?}"
+                );
+                assert!(agent_host_ended(&socket).await);
+                assert!(sup.store.session("s1").await.unwrap().is_none());
+                continue;
+            }
             sup.end_agent_host(&socket, owner)
                 .await
                 .expect("end the test host");
@@ -2740,7 +2815,14 @@ async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
         "{}",
         refused.message
     );
-    assert!(!refused.message.contains("Farhelm"), "{}", refused.message);
+    assert!(
+        !refused.message.contains("update Farhelm")
+            && refused.message.contains("If the session shows Error")
+            && refused.message.contains("on its own in the Farhelm app")
+            && refused.message.contains("from Hosts"),
+        "{}",
+        refused.message
+    );
 
     runtime.close();
     stored
@@ -2899,6 +2981,7 @@ async fn a_reload_leaves_a_direct_agent_unavailable_while_its_socket_directory_i
     let delete = control_reply(
         &stored.sup,
         ControlMsg::DeleteSession {
+            force_damaged_records: false,
             req_id: 2,
             session_id: stored.id.clone(),
             guard: DeleteGuard::AgentEnded,
@@ -2970,7 +3053,7 @@ async fn a_reload_leaves_a_direct_agent_unavailable_while_its_socket_directory_i
 /// original session that names the unsafe socket folder and its mode and
 /// asks for it to be made private again, not "try again shortly". With the
 /// session's launch record in place, as every launch writes one, an
-/// unconditional Delete is then refused as an internal error naming the
+/// unconditional Delete is then refused with a conflict naming the
 /// directory's mode and saying nothing was deleted; the session, its
 /// launch record and its runtime stay, the runtime never closed. Back at
 /// mode 0700, the same Delete succeeds: the session row and the launch
@@ -3056,6 +3139,7 @@ async fn a_direct_session_behind_a_refused_socket_directory_is_kept_until_the_di
         control_reply(
             &stored.sup,
             ControlMsg::DeleteSession {
+                force_damaged_records: false,
                 req_id,
                 session_id: stored.id.clone(),
                 guard: DeleteGuard::Unconditional,
@@ -3066,7 +3150,7 @@ async fn a_direct_session_behind_a_refused_socket_directory_is_kept_until_the_di
     };
     let refused = delete(1).await;
     assert!(
-        matches!(&refused, ControlMsg::Error { kind: ErrorKind::Internal, message, .. }
+        matches!(&refused, ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
             if message.contains("has mode 0755") && message.contains("nothing was deleted")),
         "{refused:?}"
     );
@@ -3343,8 +3427,7 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
             && unusable.contains("delete the session"),
         "{unusable}"
     );
-    assert!(!unusable.contains("Farhelm"), "{unusable}");
-    assert!(unusable.contains("deletion is blocked"), "{unusable}");
+    super::host_terminals::assert_delete_advice(&unusable, true);
     for refusal in [&newer, &newer_tag, &foreign, &unusable] {
         assert!(refusal.contains("nothing was stopped"), "{refusal}");
         assert!(!refusal.contains("restart Farhelm"), "{refusal}");
@@ -5724,18 +5807,11 @@ fn idle_core_status() -> crate::direct_agent::runtime::CoreStatus {
     }
 }
 
-/// Why: when the host at a session's socket can't be read and may hold
-/// another run than the one the session shows, Delete refuses a session that
-/// lists as Error, so "delete the session" alone would send the user in a
-/// circle (R-BQ832, R-KMFRF). Restart's check at the close left that out
-/// once the runtime had dropped the run it showed.
-///
-/// Specified: for a runtime that showed run A and has stopped trying a host
-/// whose state is newer than this build's, the Restart is refused at the
-/// close. The refusal says deletion is blocked when that host names run B,
-/// and not when it names A.
+/// A newer checkpoint can leave Restart unable to identify the run it
+/// showed. When the host names another run, the refusal at close must
+/// explain how to delete an Error row whose run check won't pass.
 #[farhelm_testtrace::test]
-fn a_restart_refused_over_another_runs_host_says_delete_is_blocked_too() {
+fn a_restart_refused_over_another_runs_host_explains_how_to_delete() {
     use crate::direct_agent::DirectStatus;
     use crate::direct_agent::runtime::{Link, Stopped};
     use crate::service::core::direct_agents::{restart_close_refusal, restart_may_close};
@@ -5744,7 +5820,7 @@ fn a_restart_refused_over_another_runs_host_says_delete_is_blocked_too() {
     let run = |id: u8| Some(FailedRun::Id([id; 16]));
     let mut shown = idle_core_status();
     shown.run_id = run(1);
-    for (found, blocked) in [(run(1), false), (run(2), true)] {
+    for (found, needs_warning) in [(run(1), false), (run(2), true)] {
         // What a runtime is left with once it dropped its run: no core, and
         // that core's final status.
         let runtime = DirectAgentHandle::reporting(DirectStatus {
@@ -5761,12 +5837,7 @@ fn a_restart_refused_over_another_runs_host_says_delete_is_blocked_too() {
             .expect_err("nobody can tell whether that host's agent runs");
         let refused = restart_close_refusal(&reading, runtime.socket(), true);
         assert_eq!(refused.kind, ErrorKind::Conflict);
-        assert_eq!(
-            refused.message.contains("deletion is blocked"),
-            blocked,
-            "{}",
-            refused.message
-        );
+        super::host_terminals::assert_delete_advice(&refused.message, needs_warning);
     }
 }
 
@@ -7711,6 +7782,7 @@ async fn a_reload_settles_an_older_failed_launch_by_its_launch_record() {
         let reply = control_reply(
             &sup,
             ControlMsg::DeleteSession {
+                force_damaged_records: false,
                 req_id: 1,
                 session_id: id.clone(),
                 guard: DeleteGuard::for_session(&shown),
@@ -7788,7 +7860,7 @@ async fn a_reloaded_error_without_proof_of_no_host_is_not_listed_as_ended() {
 /// tell, and changes no outcome, where the row records an Error, a running
 /// agent or a pending Stop and nothing proves that no host is left. The
 /// message names Restart only where it is offered. Where the row shows an
-/// Error it says deletion is blocked, and elsewhere it names Delete. The
+/// Error it names both ways to delete the session. The
 /// same Stop goes through where the launch provably left no host, or an exit
 /// or an interruption is recorded; and a Stop without the guard goes through
 /// in the refused states too.
@@ -7808,12 +7880,12 @@ async fn an_ended_agents_stop_needs_proof_that_a_chat_agent_ended() {
     // (recorded outcome, no host is left, a conversation to resume, the way
     // out the refusal names or `None` where the Stop goes through)
     for (outcome, no_host, captured, refusal) in [
-        (failed(), false, None, Some("Deletion is blocked too")),
+        (failed(), false, None, Some("on its own in the Farhelm app")),
         (
             failed(),
             false,
             Some("conversation-1"),
-            Some("Restart the session to settle it; deletion is blocked"),
+            Some("Restart the session"),
         ),
         (
             LastOutcome::Running,
@@ -7876,6 +7948,10 @@ async fn an_ended_agents_stop_needs_proof_that_a_chat_agent_ended() {
                 panic!("the Stop is refused ({what}): {reply:?}");
             };
             assert_eq!(*kind, ErrorKind::Conflict, "{what}: {message}");
+            if matches!(outcome, LastOutcome::Error { .. }) {
+                super::host_terminals::assert_delete_advice(message, true);
+                assert_eq!(message.contains("Restart"), captured.is_some(), "{message}");
+            }
             assert!(
                 message.contains("can't tell whether this session's agent has ended")
                     && message.contains("nothing was stopped")
@@ -8366,6 +8442,7 @@ async fn delete_reply(
     super::host_terminals::control_reply(
         sup,
         ControlMsg::DeleteSession {
+            force_damaged_records: false,
             req_id: 1,
             session_id: id.to_string(),
             guard,
@@ -8837,6 +8914,7 @@ async fn delete_failed_run(
         }
     } else {
         ControlMsg::DeleteSession {
+            force_damaged_records: false,
             req_id: 1,
             session_id: id.into(),
             guard: farhelm_proto::DeleteGuard::FailedRun {
@@ -9024,9 +9102,89 @@ async fn a_failed_run_delete_ends_verified_frozen_tabs() {
     }
 }
 
+/// Losing a tab's socket doesn't lose the process we adopted. An
+/// unconditional Delete can still end it. Beside a damaged record, ask
+/// for the stronger confirmation up front and still end the frozen tab.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_gone_tab_and_a_frozen_tab_beside_damage_get_the_right_confirmation() {
+    use crate::direct_agent::runtime::tests::{agent_host_ended, agent_host_in};
+    use crate::hosts::{HostTerminal, Unavailability};
+    use farhelm_proto::DeleteGuard;
+    for gone in [true, false] {
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let agent = agent_host_in(state.path(), &id, 0, &incompatible_agent(), launch(None)).await;
+        let agent_record = write_agent_launch_record(&state, &id, 0, &agent);
+        plant_row(&state, confirmed_direct_row(&id, &agent), None).await;
+        let (adopted, shell) = recorded_shell(&state, &id, "t1").await;
+        let sup = restarted_supervisor(&state).await;
+        let runtime = published_runtime(&sup, &id).await;
+        let run = live_failed_run(&sup, &id, &runtime).await;
+        let host = sup.tab_host_for_test(&id, "t1").await.unwrap();
+        assert_eq!(host.adopted_process(), Some(adopted));
+        let _frozen = HeldStopped::stop(adopted.pid).await;
+        host.abort();
+        let damaged = crate::launch::tab_host_record_path(state.path(), &id, "t2");
+        // Pin the runtime's observation while the host is stopped. It
+        // can't reconnect or exit while the supervisor checks the guard.
+        let entry = sup.sessions.lock().await[&id].clone();
+        {
+            let mut tabs = entry.session.host_tabs.lock().unwrap();
+            let tab = tabs.iter_mut().find(|tab| tab.tab_id == "t1").unwrap();
+            tab.host = if gone {
+                std::fs::remove_file(host.socket()).unwrap();
+                HostTerminal::gone(host.socket(), Some(&host))
+            } else {
+                std::fs::write(&damaged, "damaged").unwrap();
+                host.unavailable_again(Unavailability::Busy, None)
+            };
+            assert_eq!(tab.host.adopted_process(), Some(adopted));
+        }
+        assert_eq!(sup.session_tabs(&entry).is_empty(), gone);
+        assert_eq!(shell.is_running(), Ok(true));
+        let guard = DeleteGuard::FailedRun {
+            run,
+            refuse_if_tabs_open: true,
+        };
+        let reply = delete_reply(&sup, &id, guard).await;
+        let ControlMsg::Error { kind, message, .. } = &reply else {
+            panic!("expected the tab to block Delete: {reply:?}");
+        };
+        if gone {
+            assert_eq!(*kind, ErrorKind::DeleteNeedsUnconditional, "{message}");
+            assert!(message.contains("lost its connection"), "{message}");
+        } else {
+            assert_eq!(*kind, ErrorKind::DeleteNeedsForce, "{message}");
+            assert!(message.contains(damaged.to_str().unwrap()), "{message}");
+        }
+        super::host_terminals::assert_delete_advice(message, true);
+        assert_eq!(adopted.is_running(), Ok(true));
+        assert_eq!(shell.is_running(), Ok(true));
+        let reply =
+            super::host_terminals::delete_with_force(&sup, &id, DeleteGuard::Unconditional, !gone)
+                .await;
+        assert!(
+            matches!(reply, ControlMsg::SessionDeleted { .. }),
+            "{reply:?}"
+        );
+        assert_eq!(adopted.is_running(), Ok(false));
+        assert_eq!(shell.is_running(), Ok(false));
+        assert!(agent_host_ended(&agent).await);
+        assert!(sup.store.session(&id).await.unwrap().is_none());
+        assert!(!agent_record.try_exists().unwrap() && !damaged.try_exists().unwrap());
+        assert!(
+            !crate::launch::tab_host_record_path(state.path(), &id, "t1")
+                .try_exists()
+                .unwrap()
+        );
+    }
+}
+
 /// A matching run never authorizes ending an unidentified process or
 /// a tab the strip hid. Both Deletes must refuse before sealing or
-/// stopping the agent. Only the hidden tab can clear on a reap.
+/// stopping the agent. Only the hidden tab has an adopted process
+/// that an unconditional Delete can reach.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_failed_run_delete_refuses_unverified_hosts_before_sealing() {
@@ -9038,9 +9196,16 @@ async fn a_failed_run_delete_refuses_unverified_hosts_before_sealing() {
     let run = live_failed_run(&stored.sup, &stored.id, &runtime).await;
     let entry = stored.sup.sessions.lock().await[&stored.id].clone();
     let process = HostProcess::current(std::process::id()).expect("this process");
+    let socket = crate::hosts::HostName::random()
+        .unwrap()
+        .socket_in(&crate::hosts::ensure_hosts_dir(state.path()).unwrap());
+    assert!(
+        !socket.try_exists().unwrap(),
+        "no host can answer with a tag"
+    );
     for (host, hidden, reason) in [
         (
-            HostTerminal::unnamed_for_test(Unavailability::Busy),
+            HostTerminal::unnamed_at_for_test(&socket, Unavailability::Busy),
             false,
             "a terminal tab cannot be read",
         ),
@@ -9072,26 +9237,106 @@ async fn a_failed_run_delete_refuses_unverified_hosts_before_sealing() {
         assert_eq!(stored.sup.session_tabs(&entry).is_empty(), hidden);
         for environment in [false, true] {
             let reply = delete_failed_run(&stored.sup, &stored.id, run, environment).await;
-            let ControlMsg::Error {
-                kind: ErrorKind::Conflict,
-                message,
-                ..
-            } = &reply
-            else {
-                panic!("expected a conflict for {reason}: {reply:?}");
+            let ControlMsg::Error { kind, message, .. } = &reply else {
+                panic!("expected a refusal for {reason}: {reply:?}");
             };
+            assert_eq!(
+                *kind,
+                if hidden {
+                    ErrorKind::DeleteNeedsUnconditional
+                } else {
+                    ErrorKind::Conflict
+                },
+                "{message}"
+            );
             assert!(message.contains(reason), "{message}");
-            assert_eq!(message.contains("try again"), hidden, "{message}");
+            assert!(!message.contains("try again"), "{message}");
+            super::host_terminals::assert_delete_advice(message, hidden && !environment);
             assert_untouched(&stored, &runtime, &[]).await;
             assert_eq!(runtime.status().agent_running(), Some(true));
             assert!(!stored.sup.store.is_sealed().await.unwrap());
+        }
+        if !hidden {
+            // Permission to stop everything cannot identify the process.
+            // Even force must refuse before taking down the agent.
+            for force in [false, true] {
+                let reply = super::host_terminals::delete_with_force(
+                    &stored.sup,
+                    &stored.id,
+                    farhelm_proto::DeleteGuard::Unconditional,
+                    force,
+                )
+                .await;
+                assert!(
+                    matches!(&reply, ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
+                    if message.contains(reason)),
+                    "{reply:?}"
+                );
+                assert_untouched(&stored, &runtime, &[]).await;
+                assert_eq!(runtime.status().agent_running(), Some(true));
+            }
         }
         entry.session.host_tabs.lock().unwrap().clear();
     }
 }
 
+/// Delete needs neither socket directory when its only terminal is
+/// already adopted. A refused agent folder must not block an unrelated
+/// terminal, and the terminal's own record must not cause a second
+/// connection to a socket its runtime already holds (R-9K9QQ, R-K6QFQ).
+#[farhelm_testtrace::test]
+async fn delete_checks_only_the_socket_directories_it_needs() {
+    use crate::hosts::terminal::test_host::adopt_test_host_at;
+    use crate::hosts::{HostName, HostRole, HostTag, ensure_agents_dir, ensure_hosts_dir};
+    use std::os::unix::fs::PermissionsExt;
+
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    let terminals = ensure_hosts_dir(state.path()).unwrap();
+    let agents = ensure_agents_dir(state.path()).unwrap();
+    let name = HostName::random().unwrap();
+    let socket = name.socket_in(&terminals);
+    let tag = HostTag {
+        session_id: "s1".into(),
+        created_ns: 1,
+        role: HostRole::Agent { generation: 0 },
+    }
+    .encode()
+    .unwrap();
+    let (host, peer) = adopt_test_host_at(&socket, tag, None).await;
+    assert!(host.adopted_process().is_some());
+    let record = super::super::host_launch::LaunchHostRecord {
+        socket: name,
+        starter: super::host_terminals::ended_starter(),
+    };
+    let launch = LaunchArtifacts::for_launch(state.path(), "s1", 0);
+    std::fs::create_dir_all(launch.host().parent().unwrap()).unwrap();
+    std::fs::write(launch.host(), record.encode()).unwrap();
+    let _claim = sup.lifecycle_locks.claim("s1").await;
+    for (dir, check) in [
+        (
+            agents,
+            crate::hosts::existing_agents_dir as fn(&std::path::Path) -> _,
+        ),
+        (terminals, crate::hosts::existing_hosts_dir),
+    ] {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750)).unwrap();
+        assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o777, 0o750);
+        assert!(check(state.path()).is_err(), "the folder check must refuse");
+        assert_eq!(peer.connections(), 1, "only the adoption connected");
+        sup.session_hosts("s1", Some(&host), None, vec![], WAIT)
+            .await
+            .expect("the refused folder is not used");
+        assert_eq!(peer.connections(), 1, "the runtime kept its connection");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    peer.close().await;
+}
+
 /// A tab record names a socket in a directory that has lost its privacy.
-/// Even unconditional consent cannot vouch for the listener. Check the
+/// Even forcing past a damaged record cannot vouch for the listener. Check the
 /// first-stage fence separately from the connection, since it can signal
 /// a process before a single connection attempt (R-9K9QQ).
 #[cfg(target_os = "linux")]
@@ -9133,6 +9378,20 @@ async fn a_refused_terminal_directory_blocks_every_delete_before_contact() {
     std::fs::write(&path, record.encode()).unwrap();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750)).unwrap();
     assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o777, 0o750);
+    let damaged = crate::launch::tab_host_record_path(state.path(), &stored.id, "t2");
+    std::fs::write(&damaged, b"").unwrap();
+    let forced = super::host_terminals::delete_with_force(
+        &stored.sup,
+        &stored.id,
+        DeleteGuard::Unconditional,
+        true,
+    )
+    .await;
+    assert!(
+        matches!(&forced, ControlMsg::Error { kind: ErrorKind::Conflict, message, .. } if message.contains("0700")),
+        "{forced:?}"
+    );
+    assert_untouched(&stored, &runtime, &[&path, &damaged]).await;
 
     // The environment route can seal with or without a failed-run guard.
     // It has no ended-agent variant.
@@ -9160,7 +9419,12 @@ async fn a_refused_terminal_directory_blocks_every_delete_before_contact() {
                     .await
                 }
             };
-            let ControlMsg::Error { message, .. } = &reply else {
+            let ControlMsg::Error {
+                kind: ErrorKind::Conflict,
+                message,
+                ..
+            } = &reply
+            else {
                 panic!("the directory must refuse {guard:?}: {reply:?}");
             };
             assert!(
@@ -9303,6 +9567,7 @@ async fn a_failed_run_delete_whose_host_went_away_treats_a_hung_tab_as_an_ended_
                     run,
                     refuse_if_tabs_open: false,
                 },
+                crate::service::core::DeleteMode::Ordinary,
             )
             .await
             .expect("the check itself succeeds");
@@ -9580,8 +9845,8 @@ impl Drop for HeldStopped {
 /// ended, one guarded on no open tabs, and one guarded on the failed run
 /// shown with and without the tabs condition, are each refused with a
 /// message explaining the uncertainty without naming the socket, blaming a
-/// terminal host or suggesting another try. The
-/// row, both records and the runtime stay, and the stopped host still runs.
+/// terminal host or suggesting another try. Only ordinary Delete mentions
+/// the app. The row, both records and the runtime stay, and the stopped host still runs.
 /// An unconditional Delete then deletes the session: the stopped host's
 /// process is gone, the current host ended and both records removed.
 #[cfg(target_os = "linux")]
@@ -9626,13 +9891,14 @@ async fn a_stopped_earlier_agent_host_is_guarded_and_then_signalled() {
             None => delete_failed_run(&stored.sup, &stored.id, run, true).await,
         };
         let ControlMsg::Error {
-            kind: ErrorKind::Conflict,
+            kind: ErrorKind::DeleteNeedsUnconditional,
             message,
             ..
         } = &refused
         else {
             panic!("a guarded Delete is refused ({guard:?}): {refused:?}");
         };
+        super::host_terminals::assert_delete_advice(message, guard.is_some());
         assert!(
             !message.contains(&earlier_host.display().to_string())
                 && !message.contains("terminal host")
@@ -9734,8 +10000,9 @@ async fn an_unconditional_delete_signals_its_runtimes_stopped_agent_host() {
 /// recorded socket that does not answer (R-FYA95, R-JTD92).
 ///
 /// Specified: a direct session whose host is stopped with SIGSTOP before a
-/// supervisor reloads it; the reloaded runtime has adopted no process. An
-/// unconditional Delete deletes the session, the stopped host's process is
+/// supervisor reloads it. The reloaded runtime has adopted no process.
+/// A guarded Delete must offer unconditional consent without taking
+/// the runtime down. With that consent, the stopped host's process is
 /// gone and its record removed.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
@@ -9769,6 +10036,22 @@ async fn an_unconditional_delete_signals_a_stopped_host_its_runtime_never_adopte
         "premise: the reloaded runtime never adopted the stopped host"
     );
     let record = write_agent_launch_record(&state, &stored.id, 1, &stored.socket);
+    assert!(super::super::direct_agents::direct_runtime_retrying(
+        &runtime.status()
+    ));
+    let refused = delete_reply(&stored.sup, &stored.id, DeleteGuard::AgentEnded).await;
+    let ControlMsg::Error {
+        kind: ErrorKind::DeleteNeedsUnconditional,
+        message,
+        ..
+    } = &refused
+    else {
+        panic!("expected an offer for the retrying runtime: {refused:?}");
+    };
+    assert!(message.contains("agent process"), "{message}");
+    super::host_terminals::assert_delete_advice(message, true);
+    assert_untouched(&stored, &runtime, &[&record]).await;
+    assert_eq!(host.is_running(), Ok(true));
 
     let deleted = delete_reply(&stored.sup, &stored.id, DeleteGuard::Unconditional).await;
     assert!(
@@ -9805,9 +10088,8 @@ async fn an_unconditional_delete_signals_a_stopped_host_its_runtime_never_adopte
 /// Specified: a reloaded direct session with its current run's record and
 /// an earlier launch's record that is either corrupt (the agent header
 /// with no socket line) or names a socket served by a host tagged for
-/// another session. An unconditional Delete is refused as an internal
-/// error saying nothing was deleted and naming the cause (the record names
-/// no socket; the host belongs to another session); the row, both records
+/// another session. An unconditional Delete offers force only for damage
+/// and names the cause in both cases. The row, both records
 /// and the runtime stay, no scope is signalled, the runtime's link stays
 /// `Connected` (nothing took the current host over), and any foreign host
 /// still answers. Once the earlier record names only a
@@ -9859,16 +10141,17 @@ async fn delete_refuses_an_unsafe_agent_launch_record_before_tearing_anything_do
         let ControlMsg::Error { kind, message, .. } = &refused else {
             panic!("the Delete is refused (foreign: {foreign}): {refused:?}");
         };
-        assert_eq!(*kind, ErrorKind::Internal, "{message}");
-        let cause = if foreign {
-            "belongs to another session"
+        super::host_terminals::assert_delete_advice(message, !foreign);
+        if foreign {
+            assert_eq!(*kind, ErrorKind::Conflict, "{message}");
+            assert!(message.contains("belongs to another session"), "{message}");
         } else {
-            "names no socket"
-        };
-        assert!(
-            message.contains("nothing was deleted") && message.contains(cause),
-            "the refusal names its cause (foreign: {foreign}): {message}"
-        );
+            assert_eq!(*kind, ErrorKind::DeleteNeedsForce, "{message}");
+            assert!(
+                message.contains(&earlier.display().to_string()),
+                "{message}"
+            );
+        }
         // The runtime's status speaks for the current host: connecting to
         // it here would take it over from the runtime (R-K6QFQ).
         link.assert_stayed_connected("the current host is left to the runtime")
@@ -10076,6 +10359,7 @@ async fn a_failed_runs_delete_names_the_host_no_delete_ends() {
             message.contains("nothing was deleted") && message.contains(said),
             "{cause:?}: {message}"
         );
+        super::host_terminals::assert_delete_advice(message, false);
         assert!(
             !message.contains("identify"),
             "the refusal is about the host, not the run ({cause:?}): {message}"
@@ -10115,15 +10399,24 @@ async fn a_failed_runs_delete_names_the_host_no_delete_ends() {
 /// supervisor refuses for good, once because a newer Farhelm wrote its
 /// checkpoint and once because it is another launch of this session:
 /// - it lists as an authoritative Unknown, with no annotation;
-/// - a Delete that needs the agent ended is refused with a `Conflict` naming
-///   the cause, saying nothing was deleted, and telling the user to delete
-///   again and confirm ending the agent, never to retry or wait; only the
+/// - a Delete that needs the agent ended is refused with `DeleteNeedsUnconditional` naming
+///   the cause, saying nothing was deleted, and giving the recovery advice
+///   once, never telling the user to retry or wait. Only the
 ///   newer checkpoint also names updating Farhelm. Nothing is torn down;
-/// - the Delete that the listed row itself leads to succeeds and ends the
-///   host.
+/// - both the Delete from a fresh listing and an unconditional Delete
+///   from the follow-up question succeed and end the host.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_refused_host_s_guarded_delete_names_the_delete_that_works() {
+    for follow_up in [false, true] {
+        check_delete_after_a_permanent_refusal(follow_up).await;
+    }
+}
+
+/// A fresh row can supply its own consent. Exercise the follow-up from
+/// the stale row separately so neither success can mask the other's failure.
+#[cfg(target_os = "linux")]
+async fn check_delete_after_a_permanent_refusal(follow_up: bool) {
     use crate::direct_agent::runtime::tests::{
         agent_host_answers, agent_host_ended, agent_host_in,
     };
@@ -10166,13 +10459,10 @@ async fn a_refused_host_s_guarded_delete_names_the_delete_that_works() {
         let ControlMsg::Error { kind, message, .. } = &reply else {
             panic!("the guarded Delete is refused: {reply:?}");
         };
-        assert_eq!(*kind, ErrorKind::Conflict, "{message}");
-        for said in [
-            reason,
-            "nothing was deleted",
-            "may still be running",
-            "elete the session again and confirm ending the agent",
-        ] {
+        assert_eq!(*kind, ErrorKind::DeleteNeedsUnconditional, "{message}");
+        super::host_terminals::assert_delete_advice(message, true);
+        assert!(!message.contains("the session again"), "{message}");
+        for said in [reason, "nothing was deleted", "may still be running"] {
             assert!(message.contains(said), "{said:?} in {message}");
         }
         assert_eq!(
@@ -10192,6 +10482,11 @@ async fn a_refused_host_s_guarded_delete_names_the_delete_that_works() {
             !guard.only_if_agent_ended() && !guard.only_if_nothing_alive(),
             "the premise: the row's own Delete promises nothing about the agent: {guard:?}"
         );
+        let guard = if follow_up {
+            DeleteGuard::Unconditional
+        } else {
+            guard
+        };
         let reply = delete_reply(&sup, "s1", guard).await;
         assert!(
             matches!(reply, ControlMsg::SessionDeleted { .. }),
@@ -11360,11 +11655,9 @@ async fn a_restart_refuses_an_earlier_launch_record_this_build_cannot_read() {
         .downcast_ref::<RequestError>()
         .unwrap_or_else(|| panic!("a request error: {error:#}"));
     assert_eq!(refused.kind, ErrorKind::Conflict, "{}", refused.message);
+    super::host_terminals::assert_delete_advice(&refused.message, true);
     assert!(
         refused.message.contains(&record.display().to_string())
-            && refused
-                .message
-                .contains("is not an agent launch record this build reads")
             && refused.message.contains("update Farhelm on this machine"),
         "the refusal names the record it cannot read: {}",
         refused.message
@@ -11377,9 +11670,10 @@ async fn a_restart_refuses_an_earlier_launch_record_this_build_cannot_read() {
         .expect_err("a damaged launch record refuses Restart");
     let refused = error.downcast_ref::<RequestError>().unwrap();
     assert_eq!(refused.kind, ErrorKind::Conflict, "{}", refused.message);
+    super::host_terminals::assert_delete_advice(&refused.message, true);
     assert!(
         refused.message.contains(&record.display().to_string())
-            && refused.message.contains("it names no starter"),
+            && refused.message.contains("still running"),
         "the refusal names the damaged record and the problem: {}",
         refused.message
     );
@@ -12869,11 +13163,7 @@ fn history_read_advice_tracks_the_guard_on_an_unidentified_error() {
             },
         );
         assert!(message.contains("or delete the session"), "{message}");
-        assert_eq!(
-            message.contains("deletion is blocked"),
-            !agent_ended,
-            "{message}"
-        );
+        super::host_terminals::assert_delete_advice(&message, !agent_ended);
     }
 }
 
@@ -14027,6 +14317,7 @@ async fn a_moved_sessions_unscoped_processes_are_swept() {
     let reply = control_reply_within(
         &sup,
         ControlMsg::DeleteSession {
+            force_damaged_records: false,
             req_id: 1,
             session_id: id.clone(),
             guard: farhelm_proto::DeleteGuard::Unconditional,
