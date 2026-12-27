@@ -582,7 +582,7 @@ fn update_all_with_nothing_to_update_does_not_blame_the_launch(cx: &mut TestAppC
     assert_eq!(label(cx, "hosts-update-all").as_deref(), Some("Update all"));
     assert_eq!(
         hover_help(cx, "hosts-update-all").as_deref(),
-        Some("Update every remote host with an available update")
+        Some("Update every remote host with an available update. Sessions keep running.")
     );
 }
 
@@ -590,7 +590,7 @@ fn update_all_with_nothing_to_update_does_not_blame_the_launch(cx: &mut TestAppC
 /// host's own build string must not be able to disguise which side is older. Specified: an older build is optional, an
 /// older protocol required, and a current, newer, equal-protocol, newer-protocol or unconnected host has none; the
 /// optional hover names the host's build, this build and "update optional", the required one both builds with their
-/// protocols and "update required", both ending in "click to update this host to the helm's version"; every spoofing
+/// protocols and "update required", both saying that sessions keep running; every spoofing
 /// value is escaped in the hover's text. A required one on a host that another Farhelm manages names that Farhelm and
 /// the protocol it must run to connect afterwards, before the call to click: the update can lock it out.
 #[test]
@@ -612,14 +612,14 @@ fn the_hover_names_both_builds_the_urgency_and_the_action() {
     assert_eq!(
         optional,
         format!(
-            "Host runs Farhelm 0.15.0, helm runs {}. Update is optional — click to update.",
+            "Host runs Farhelm 0.15.0, helm runs {}. Update is optional — click to update. Sessions keep running.",
             farhelm_proto::BUILD_VERSION
         )
     );
     let required = hover(&skew(1, 2)).unwrap().accessible_name();
     assert_eq!(
         required,
-        "Host runs Farhelm 9.0.0 (protocol 1), helm runs 0.16.0 (protocol 2). Update required — click to update."
+        "Host runs Farhelm 9.0.0 (protocol 1), helm runs 0.16.0 (protocol 2). Update required — click to update. Sessions keep running."
     );
     let elsewhere = skew_managed_elsewhere(1, 2);
     assert_eq!(urgency(&elsewhere), Some(Urgency::Required));
@@ -627,7 +627,7 @@ fn the_hover_names_both_builds_the_urgency_and_the_action() {
         hover(&elsewhere).unwrap().accessible_name(),
         "Host runs Farhelm 9.0.0 (protocol 1), helm runs 0.16.0 (protocol 2). Another Farhelm (ab12) manages this \
          host. After the update, that Farhelm can only connect if it also runs protocol 2. Update required — click to \
-         update."
+         update. Sessions keep running."
     );
     for (raw, shown) in SPOOFING_CORPUS {
         let named = hover(&old(raw)).unwrap().accessible_name();

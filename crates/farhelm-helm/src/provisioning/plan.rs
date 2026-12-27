@@ -411,7 +411,7 @@ impl ProvisioningAction {
                 ("Remove the launchd job's plist", vec![destination], None)
             }
             Self::StopLaunchAgent { label, .. } => (
-                "Stop the supervisor and its terminal and agent hosts",
+                "Stop Farhelm’s background service and end any remaining terminals and agents on this host",
                 vec![],
                 Some(format!("Job: {label}")),
             ),
@@ -441,7 +441,7 @@ impl ProvisioningAction {
                 ("Remove the systemd user unit", vec![destination], None)
             }
             Self::StopSupervisor { .. } => (
-                "Stop the supervisor and its terminal and agent hosts",
+                "Stop Farhelm’s background service and end any remaining terminals and agents on this host",
                 vec![],
                 None,
             ),

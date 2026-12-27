@@ -70,22 +70,21 @@ use crate::session_list::menu::{LAUNCH_PENDING, waiting_for_launch};
 #[cfg(test)]
 pub(super) mod tests;
 
-/// Describe what the user can edit. Name refers to the Alias field in
-/// Connection. Only SSH can be retargeted. An unfamiliar host kind
-/// has no appearance controls.
+/// Only SSH hosts offer Credentials and Tunnels or let the user change the
+/// destination. An unfamiliar host kind has no appearance controls.
 fn settings_words(kind: HostKind) -> (&'static str, &'static str) {
     match kind {
         HostKind::Ssh => (
             "Connection, appearance, and permissions",
-            "Edit this host's connection, appearance, checkouts, and permissions",
+            "Edit this host's connection, appearance, checkouts, permissions, credentials, and tunnels",
         ),
         HostKind::Local | HostKind::Tensorlake | HostKind::Podman => (
-            "Name, appearance, checkouts, and permissions",
-            "Edit this host's name, appearance, checkouts, and permissions",
+            "Alias, appearance, checkouts, and permissions",
+            "Edit this host's alias, appearance, checkouts, and permissions",
         ),
         HostKind::Unrecognized => (
-            "Name, checkouts, and permissions",
-            "Edit this host's name, checkouts, and permissions",
+            "Alias, checkouts, and permissions",
+            "Edit this host's alias, checkouts, and permissions",
         ),
     }
 }

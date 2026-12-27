@@ -695,7 +695,7 @@ impl Render for HostsPanel {
             HoverHelp::tooltip(if update_all_waits {
                 LAUNCH_PENDING
             } else {
-                "Update every remote host with an available update"
+                "Update every remote host with an available update. Sessions keep running."
             })
             .below(),
             Role::Button,

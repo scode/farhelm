@@ -75,7 +75,7 @@ pub(crate) fn reference_steps() -> PlanSteps {
             step("reload-units", "Reload systemd user units", &[]),
             step(
                 "stop-supervisor",
-                "Stop the supervisor and its terminal and agent hosts",
+                "Stop Farhelm’s background service and end any remaining terminals and agents on this host",
                 &[],
             ),
             step(

@@ -5225,7 +5225,7 @@ async fn require_no_running_sessions(
     let mut named = running
         .iter()
         .take(UNINSTALL_REFUSAL_NAMED_SESSIONS)
-        .map(|session| format!("\"{}\"", peer_text(&session.title)))
+        .map(|session| peer_text(&session.title))
         .collect::<Vec<_>>()
         .join(", ");
     if running.len() > UNINSTALL_REFUSAL_NAMED_SESSIONS {

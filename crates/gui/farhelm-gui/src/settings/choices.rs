@@ -454,7 +454,7 @@ impl Choice {
             Choice::ColorTerminalFrames => "Color each terminal's frame to match its host icon",
             Choice::AutoUpdateRemoteHosts => {
                 "Update remote hosts automatically when an update is available while Farhelm is open. Never updates \
-                 the helm's own machine."
+                 the helm's own machine. Sessions keep running during updates."
             }
             Choice::SkipHostSetupConfirmation => {
                 "Set up a new host as soon as it has been checked, without showing the plan first"

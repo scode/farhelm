@@ -230,12 +230,14 @@ pub(super) fn repair_refusal<T>(kind: RecordKind, path: &Path, reason: &str) -> 
 /// How to remove a Linux installation that uninstall refuses, given the place
 /// of its record.
 ///
-/// A host the app set up has the program without a record, and the app's own
-/// uninstall removes it completely, so that comes first.
+/// An absent record cannot distinguish an ordinary SSH host from a disposable
+/// environment, so give both remedies and flag the risk of data loss.
 fn linux_way_on(record: &Path) -> String {
     format!(
-        "If the Farhelm app set this computer up as a host, choose Uninstall in this host's menu in \
-         that app. Otherwise, {}.",
+        "In Farhelm, open Hosts and use the host's menu. For an SSH host, choose Uninstall. \
+         For a sandbox or container, Delete sandbox or Delete container removes the entire \
+         sandbox or container and its files. \
+         For a standalone Linux installation, {}.",
         remove_by_hand(record)
     )
 }
@@ -666,13 +668,14 @@ pub(crate) mod tests {
         Fixture::replace_field(&record, 3, &vec![b'x'; RECORD_LIMIT as usize]);
         refused_for("64 KiB record limit");
     }
-    /// The two ways on a Linux refusal has to name, and the one it must not:
-    /// the installer refuses Linux, so "rerun the installer" leads nowhere.
+    /// The Linux installer cannot help. Keep the warning about deleting files
+    /// separate from the manual steps for a standalone installation.
     fn assert_linux_way_on(error: &str) {
         assert!(
             error.contains(
-                ". If the Farhelm app set this computer up as a host, choose Uninstall in this \
-                 host's menu in that app. Otherwise, stop Farhelm, then delete "
+                "For an SSH host, choose Uninstall. For a sandbox or container, Delete sandbox or \
+                 Delete container removes the entire sandbox or container and its files. \
+                 For a standalone Linux installation, stop Farhelm, then delete "
             ),
             "{error}"
         );
@@ -867,7 +870,7 @@ pub(crate) mod tests {
         );
         assert!(
             error.starts_with(&format!(
-                "Resolving flat directory {} from ownership record {} failed: {}. If the",
+                "Resolving flat directory {} from ownership record {} failed: {}. In Farhelm,",
                 path_text(&gone),
                 path_text(&record),
                 std::io::Error::from_raw_os_error(libc::ENOENT)

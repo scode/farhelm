@@ -609,9 +609,9 @@ check "Linux never downloads" [ ! -e "$HOME_LINUX-download" ]
 check "Linux has no stdout report" [ -z "$OUT" ]
 LINUX_REFUSAL="$(cat <<'MESSAGE'
 ❌ This installer only supports macOS for now.
-   Linux remains supported for session hosts, and the Farhelm app runs on
-   Linux with its own helm, but no Linux build of the app is released yet.
-   If you want to install on Linux, please open an issue and it will be
+   To run agents on Linux, install Farhelm on your Mac and choose Add host
+   in Hosts to connect to the Linux machine. Farhelm handles setup over SSH.
+   To request a Linux desktop release, please open an issue and it will be
    prioritized: https://github.com/scode/farhelm/issues
 MESSAGE
 )"
@@ -1746,7 +1746,7 @@ HOMEINTEL="$WORKDIR/homeintel"
 mkdir -p "$HOMEINTEL"
 run_install "$INTEL_TOOLS" "$HOMEINTEL" "$BASE/good" 1.2.3
 check "F12: a genuine Intel Mac (no arm64 hardware sysctl) is still rejected" [ "$RC" -ne 0 ]
-check "F12: genuine Intel Mac rejection names the platform" contains "$ERR" "no release build for Darwin x86_64"
+check "F12: genuine Intel Mac rejection explains the requirement" contains "$ERR" "Farhelm requires a Mac with Apple silicon. Intel Macs are not supported."
 
 # ===========================================================================
 # Scenario: 404 (no SHA256SUMS at all).

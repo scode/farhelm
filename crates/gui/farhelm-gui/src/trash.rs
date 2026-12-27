@@ -456,18 +456,29 @@ impl TrashButton {
                 .any_in_flight(|work| work == Work::TrashDelete)
         });
         let kept = self.current.read(cx);
-        let hosts = collections
-            .ordered::<HostView>()
-            .into_iter()
-            .map(|view| {
+        let registry = collections.ordered::<HostView>();
+        let hosts = registry
+            .iter()
+            .map(|&view| {
                 let key = HostView::key(view.id);
                 let connected = listing::connected(view);
+                // Preserve explicit aliases. An SSH alias can also equal the expanded local
+                // name, so use the distinct registry spelling in that case for deletion prompts.
+                let mut name = crate::hosts::identity::display_name(view);
+                if view.is_local()
+                    && (view.alias.is_some()
+                        || registry
+                            .iter()
+                            .any(|other| other.id != view.id && other.name == name.raw()))
+                {
+                    name = HostText::from_host(view.name.as_str());
+                }
                 let state = kept
                     .and_then(|kept| kept.hosts.get(&view.id))
                     .filter(|state| connected && state.incarnation == view.incarnation);
                 HostSnapshot {
                     id: view.id,
-                    name: HostText::from_host(view.name.as_str()),
+                    name,
                     incarnation: view.incarnation,
                     connected,
                     listing: state.and_then(|state| state.listing.clone()),

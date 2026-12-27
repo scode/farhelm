@@ -531,7 +531,9 @@ fn a_menus_help_reaches_a_screen_reader(cx: &mut TestAppContext) {
     );
     assert_eq!(
         test_support::spoken_description(cx, "Settings").as_deref(),
-        Some("Edit this host's connection, appearance, checkouts, and permissions")
+        Some(
+            "Edit this host's connection, appearance, checkouts, permissions, credentials, and tunnels"
+        )
     );
     keys(cx, "escape");
 

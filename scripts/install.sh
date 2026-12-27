@@ -739,9 +739,9 @@ PLIST_EOF
     if [ "$os" != Darwin ]; then
       error 'This installer only supports macOS for now.\n'
       printf '%s\n' \
-        '   Linux remains supported for session hosts, and the Farhelm app runs on' \
-        '   Linux with its own helm, but no Linux build of the app is released yet.' \
-        '   If you want to install on Linux, please open an issue and it will be' \
+        '   To run agents on Linux, install Farhelm on your Mac and choose Add host' \
+        '   in Hosts to connect to the Linux machine. Farhelm handles setup over SSH.' \
+        '   To request a Linux desktop release, please open an issue and it will be' \
         "   prioritized: ${ERR_CYAN}https://github.com/scode/farhelm/issues${ERR_RESET}" >&2
       exit 1
     fi
@@ -753,7 +753,7 @@ PLIST_EOF
         if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = "1" ]; then
           TARGET=aarch64-apple-darwin
         else
-          error 'farhelm has no release build for %s %s; see %s\n' "$os" "$machine" "$RELEASES_PAGE"
+          error 'Farhelm requires a Mac with Apple silicon. Intel Macs are not supported.\n'
           exit 1
         fi
         ;;

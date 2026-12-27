@@ -170,6 +170,9 @@ fn run_with_inputs(
     let kept_hooks = kept_hook_notes(home, inputs.grok_home.as_deref());
     preview.push_str(&kept_hooks);
     preview.push_str("Other custom data locations, projects, agent tools and dependencies are untouched.\nAn install or upgrade running now makes uninstall refuse, and one started during it refuses instead.\n");
+    if options.dry_run {
+        preview.push_str("Dry run complete. Nothing was changed. To uninstall, run the same command without --dry-run.\n");
+    }
     output
         .write_all(preview.as_bytes())
         .context("writing uninstall plan")?;
@@ -193,6 +196,14 @@ fn run_with_inputs(
             output.write_all(b"Cancelled; no changes made.\n")?;
             return Ok(());
         }
+    }
+    if !app_supervisors.is_empty() {
+        // Give feedback before taking the installation and runtime locks so a blocked
+        // pipe cannot tie them up. A failed write must not undo the confirmation.
+        let _ = output.write_all(
+            b"Preparing to stop Farhelm's background service. This may take a moment.\n",
+        );
+        let _ = output.flush();
     }
     // Held until the removal below has finished, and released before the
     // report is written, so a blocked output pipe cannot keep them; see
@@ -1713,6 +1724,7 @@ mod tests {
         ];
         let (result, output) = uninstall_with(&inputs);
         result.expect("uninstall stops the app's supervisors and proceeds");
+        assert_eq!(output.matches("Preparing to stop").count(), 1);
         for (dir, stand_in) in dirs.iter().zip(&stand_ins) {
             assert!(output.contains(&stop_line(stand_in, dir)), "{output}");
             assert_eq!(
@@ -1878,6 +1890,8 @@ mod tests {
         .expect("dry run");
         let output = String::from_utf8_lossy(&output);
         assert!(output.contains(&stop_line(&stand_in, &dir)), "{output}");
+        assert!(output.contains("Dry run complete. Nothing was changed."));
+        assert!(!output.contains("Preparing to stop"));
         assert!(stand_in.running(), "a dry run stops nothing");
         assert!(app_program(&fixture).exists());
     }

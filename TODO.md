@@ -102,10 +102,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Near term
 
-- **Hosts, installation and updates.** Clarify host controls, installation and uninstall messages. Limit work to the 12
-  reports named in the plan and their small presentation fixes. Effort: `efforts/user-experience-tweaks.md`. Plan:
-  `plans/queue/host-install-guidance.md`.
-
 - **Notifications, prompts, approvals and sessions.** Explain notifications, prompt limits, approvals and session
   actions. Limit work to the 9 reports named in the plan and their small presentation fixes. Effort:
   `efforts/user-experience-tweaks.md`. Plan: `plans/queue/session-action-wording.md`.
