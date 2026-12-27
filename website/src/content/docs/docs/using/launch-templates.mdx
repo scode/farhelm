@@ -23,7 +23,8 @@ its own settings — editing or deleting a template later never changes existing
 
 The fastest way to create a template is from a setup you already put together in the session launcher. Click **Save as
 template** at the bottom of the launcher when starting a session from **+** (New session), **Clone**, or **Restart
-with** (**Replace with** does not offer it).
+with** (**Replace with** does not offer it). This works for **New sandbox** and **New container** setups too, saving the
+recipe and destination directly.
 
 <Screenshot
   name="launch-templates/save-as-template"
@@ -32,8 +33,8 @@ with** (**Replace with** does not offer it).
 
 Farhelm pre-checks the choices you explicitly set for this launch (and any chosen GitHub repository), while leaving
 remembered defaults unchecked so they do not slip into the template by accident. Template names must be unique and
-cannot contain spaces. Press `Enter` in the name field to save; saving opens the new template in **Templates** without
-starting a session.
+cannot contain spaces, `/`, or `\` (**Duplicate** replaces those characters with `-`). Press `Enter` in the name field
+to save; saving opens the new template in **Templates** without starting a session.
 
 To create a template from scratch or manage the ones you have, click **Templates** beside **+** (New session) above the
 session list.
@@ -79,10 +80,10 @@ Changes are only saved when you click **Save** (there is no autosave); leaving w
 editing, discard, or save. **Duplicate** opens an unsaved copy (`<name>-copy`). **Delete** removes the template
 immediately and gives you about ten seconds to undo it before you close the dialog.
 
-A template that targets a local or remote host stays tied to that specific machine's Farhelm setup — if you later
-replace that host with a different machine, applying the template warns that the host field no longer matches rather
-than silently launching on the wrong machine. Any command stored in a template still has to exist on the host where the
-session runs.
+A template that targets a local, remote, or container host stays tied to that specific machine's Farhelm setup — if you
+later replace that host with a different machine, applying the template warns that the host field no longer matches
+rather than silently launching on the wrong machine. Any command stored in a template still has to exist on the host
+where the session runs.
 
 ## Apply templates in the session launcher
 
@@ -136,11 +137,13 @@ filled in.
 
 ### What a direct launch fills in
 
-If a quick-launched template omits a host or folder, Farhelm uses the same defaults as **+** (New session): the host of
-the session you are currently viewing (falling back to your Mac when you are viewing a sandbox or container session) and
-that host's last-used folder. If the launch needs [YOLO confirmation](/docs/using/start-a-session/#confirm-a-yolo-launch),
+A direct launch (`Cmd+P`, `Cmd+J`, `Cmd+1`–`Cmd+0`, `Cmd+X` outside the launcher, or **Quick launch** in `Cmd+K`) does
+not inherit defaults from your open session or launch history. Whenever the template omits a field, a direct launch
+starts on **your Mac** in the destination's home folder (`~`), with the agent's own default permission mode and no
+remembered wrapper prefix. If the launch needs [YOLO confirmation](/docs/using/start-a-session/#confirm-a-yolo-launch),
 is missing a required choice, or [fails to start](/docs/using/start-a-session/#when-a-launch-fails), Farhelm opens the
-session launcher with the template's choices already applied so you can finish or fix it.
+session launcher with that same draft so you can finish or fix it. (By contrast, picking a `tl:` template in the quick
+switcher `Cmd+K` opens ordinary **New**, using your open session's host and recent folder.)
 
 ### Naming after a quick launch
 

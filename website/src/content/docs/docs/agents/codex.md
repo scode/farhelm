@@ -1,12 +1,19 @@
 ---
 title: Codex
-description: Running Codex in Farhelm — sign-in, models, permissions, per-session profiles, Restart, and quirks.
+description: Running Codex in Farhelm — sign-in, models, permissions, per-session profiles, Restart, and experimental Codex (Farhelm).
 sidebar:
   order: 10
 ---
 
-Codex is one of Farhelm's first-class agents. Farhelm tracks whether it is running, waiting on you, or idle, captures
-its conversation for **Restart**, and tells it how to use `farhelm agent` automatically.
+Farhelm runs Codex (`codex`) in two ways:
+
+- **Codex**: runs `codex` inside a normal session terminal. It is one of Farhelm's first-class agents — Farhelm tracks
+  whether it is running, waiting on you, or idle, captures its conversation for **Restart**, and tells it how to use
+  `farhelm agent` automatically. Use this for everyday work.
+- **[Codex (Farhelm)](#codex-farhelm)** (experimental): runs `codex --no-daemon app-server --listen stdio://` and draws
+  a local transcript and prompt editor inside Farhelm instead of Codex's terminal UI.
+
+Everything below up to [Codex (Farhelm)](#codex-farhelm) applies to standard terminal Codex.
 
 ## Installing and signing in
 
@@ -37,8 +44,8 @@ Codex offers three [permission modes](/docs/agents/#permission-modes):
 - **YOLO**: passes `--yolo`. Hosts set to confirm YOLO launches ask you to
   [confirm before starting](/docs/using/start-a-session/#confirm-a-yolo-launch).
 - **Custom**: passes your own permission flags instead of Farhelm's, and counts as YOLO for host confirmations. Do not
-  include `-p` or `--profile` in Custom flags — Farhelm uses `--profile` for its own per-session profile and refuses
-  duplicates.
+  include `-p`, `--profile`, `--no-daemon`, or `--dangerously-bypass-hook-trust` in Custom flags — Farhelm manages those
+  itself and refuses duplicates.
 
 You can [supply the first message](/docs/using/start-a-session/#supply-the-first-message) from the launcher, or enter a
 conversation ID to [continue a conversation you know](/docs/using/start-a-session/#continue-a-conversation-you-know).
@@ -46,13 +53,16 @@ conversation ID to [continue a conversation you know](/docs/using/start-a-sessio
 ## Folder trust
 
 On your Mac, remote SSH hosts, and standalone Tensorlake sandboxes added with **Add host**, **Settings** → **Agents** →
-**Codex** → **Answer Codex's folder-trust question** is off by default. While Codex's folder-trust prompt is on screen
-and that switch is off, Farhelm shows a hint above the terminal.
+**Codex** → **Trust folders automatically in Codex** is off by default (this switch governs both terminal Codex and
+experimental **Codex (Farhelm)**). While Codex's folder-trust prompt is on screen and that switch is off, Farhelm shows
+a hint above the terminal.
 
-Turning the switch on sends folder trust through Farhelm's temporary per-session profile rather than editing your
-`config.toml`. As when you approve it yourself, trusting a folder lets the repository's hooks, settings, and commands
-run. In a sandbox session or container session, folder trust is granted automatically. See
-[Folder trust](/docs/using/start-a-session/#folder-trust) for details.
+Turning the switch on sends folder trust through Farhelm's temporary per-session profile (or launch option for **Codex
+(Farhelm)**) rather than editing your `config.toml`. Even with the switch off, starting **Codex (Farhelm)** in a folder
+with no saved trust choice can cause Codex itself to save trust before your first message when it has write access, so
+later Codex sessions can load that project's settings. As when you approve it yourself, trusting a folder lets the
+repository's hooks, settings, and commands run. In a sandbox session or container session, folder trust is granted
+automatically. See [Folder trust](/docs/using/start-a-session/#folder-trust) for details.
 
 ## The profile Farhelm writes
 
@@ -63,10 +73,12 @@ none of those settings to pass, no profile file is written at all.
 
 Right before launching Codex from the **Agent** tab, Farhelm briefly asks Codex for its configuration folder so the
 profile lands in the right place even if `CODEX_HOME` is customized or set by an
-[agent wrapper](/docs/agents/agent-wrappers/). That check adds about a second to startup and runs any wrapper prefix
-twice (once for the check, once for the session). If Codex or your wrapper cannot answer, or the folder is not writable,
-the launch fails with an error instead of starting silently without your settings. (Custom commands declaring Codex skip
-this check and use the login shell's `CODEX_HOME` directly — see below.)
+[agent wrapper](/docs/agents/agent-wrappers/). That check adds about a second to startup, runs any wrapper prefix twice
+(once for the check, once for the session), and runs without the session's terminal — so a wrapper cannot prompt for a
+password (such as `sudo`) or other interactive input during it. If Codex or your wrapper cannot answer, or the folder is
+not writable, the launch fails with an error instead of starting silently without your settings (use a
+[custom command](/docs/agents/custom-commands/) declaring Codex if your wrapper needs interactive input). (Custom
+commands declaring Codex skip this check and use the login shell's `CODEX_HOME` directly — see below.)
 
 Farhelm deletes the temporary profile file when the session restarts, is deleted, or fails to start.
 
@@ -116,6 +128,76 @@ Before resuming, Farhelm verifies that the recorded transcript still exists and 
 - **Status detection:** Codex has a dedicated screen reader in Farhelm, so busy indicators, the idle prompt, and
   approval prompts update the [session list](/docs/using/session-list/) directly; unrecognized screens fall back to
   output-change detection.
+
+## Codex (Farhelm)
+
+:::caution[Experimental]
+
+Codex (Farhelm) is early and not recommended for everyday work yet. Behavior and layout may change or break between
+releases. Use standard **Codex** above for daily driving.
+
+:::
+
+Codex (Farhelm) runs `codex --no-daemon app-server --listen stdio://` and speaks Codex's app-server protocol directly
+instead of running Codex's terminal UI. Farhelm draws the session itself as a local, terminal-styled transcript with a
+prompt editor at the bottom, sharing the same layout, work-group folding, links, attachments, and keyboard shortcuts as
+[Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) (see
+[Work in a session](/docs/using/work-in-a-session/#antigravity-farhelm-sessions)).
+
+Here is what works differently from standard terminal Codex:
+
+- **Sign-in and API endpoints**: Codex (Farhelm) uses your existing Codex installation and sign-in on the session's host
+  — Farhelm never signs you in or forwards subscription credentials. Launches are refused on any host or recipe that has
+  a Farhelm-configured Codex API endpoint (even without a token), and Farhelm never sends a Codex endpoint token to a
+  Codex (Farhelm) process.
+- **No per-session profile or home check**: Because launch settings travel over the protocol rather than a temporary
+  profile file, Codex (Farhelm) skips the pre-launch `CODEX_HOME` check and never writes a profile file. It still runs
+  with `--no-daemon`, and its instructions are appended to Codex's developer instructions over the protocol (when
+  readable cleanly; written into Codex's thread history on disk).
+- **Steering vs. queueing**: While a turn is running, pressing `Enter` steers the active turn immediately, while
+  clicking **Queue** or pressing `Ctrl+Enter` queues your message to send after the current turn finishes. Queued
+  messages live in the host-side queue, survive disconnects and Farhelm restarts, and can be pulled back with `Esc`.
+- **Mid-session `/model` and `/effort`**: Changing `/model` or `/effort` applies on the next new turn (not on a steer)
+  and appears below the editor as a pending next-turn change until confirmed. Plain **Restart** keeps `/model` and
+  `/effort` choices only once a turn has confirmed them.
+- **Permissions and question forms**: Codex (Farhelm) asks inline for single-turn file edits (showing the patch) and
+  network or file access requests, and supports structured question forms (which always require reviewing your answers
+  before **Submit**; **Decline** and **Cancel question** are not offered). Command-execution approvals and MCP input
+  requests are refused.
+- **Linked subagents and background work**: When Codex spawns linked subagents, up to three rows pin above the activity
+  line without mixing their chat history into the main transcript. A subagent's permission request marks the session
+  **Waiting** without blocking you from prompting the main agent. Confirmed background work and subagents keep the
+  session **Running** after a turn ends (and can outlive a `/clear`, with a warning in the new conversation).
+- **Restart, Open by ID, and active-goal confirmation**: **Restart**, **Restart with…**, and opening by **Conversation
+  ID** accept only a root conversation saved by Codex (Farhelm) on that host in the same folder (not terminal Codex
+  conversations or subagent threads, and not in a new sandbox or container). Before stopping or resuming, Farhelm checks
+  whether the conversation has an active goal; if a goal is active or Farhelm cannot tell, it asks for explicit
+  confirmation (starting on **Cancel**, and requiring **Allow** on an approval dialog for agent requests — never skipped
+  by **Skip session confirmations** or standing host permissions, and skipped by bulk **Restart/Replace**) because Codex
+  may start work and spend money before your first message.
+
+### Start a Codex (Farhelm) session
+
+In the [session launcher](/docs/using/start-a-session/), pick **Codex (Farhelm)** (marked with an **Experimental**
+badge). Typing a Codex model or family name such as `sol` without picking an agent still selects standard **Codex**, so
+select **Codex (Farhelm)** explicitly when you want it.
+
+Codex (Farhelm) shares standard Codex's model catalog and reasoning efforts (`low`, `medium`, `high`), applied over the
+protocol. Permission modes are **Guarded** (default — workspace-write sandbox and automatic review over the protocol;
+human review is unavailable) and **YOLO** (unrestricted access over the protocol, with no CLI flag). There is no
+**Custom** permission-flags mode, though [agent wrappers](/docs/agents/agent-wrappers/) are supported (keep stdout
+clean).
+
+Codex (Farhelm) shares **Settings → Agents → Codex → Trust folders automatically in Codex** (linked via **Open Codex
+folder trust** on **Settings → Agents → Codex (Farhelm)**). Even with that switch off, starting Codex (Farhelm) in a
+folder with no saved trust choice can cause Codex itself to save trust before your first message when it has write
+access.
+
+Initial prompts become the session's first protocol turn, and voice dictation attaches audio only when the chosen model
+has confirmed audio support. From the CLI (`farhelm agent create` or `farhelm spawn`), pass `--agent codex-direct`.
+Codex (Farhelm) runs only as an agent launch, not as a custom **Command** launch.
+
+---
 
 Next: see [Agents](/docs/agents/), [Start a session](/docs/using/start-a-session/),
 [Stop, restart, and resume](/docs/using/stop-restart-resume/), or [Agent wrappers](/docs/agents/agent-wrappers/).

@@ -301,6 +301,25 @@ class Bridge:
         except RuntimeError as error:
             raise RuntimeError(f"waiting for {target}: {error}") from error
 
+    def wait_matching_ids(self, pattern: str, *, count: int = 1) -> list[str]:
+        """Wait for at least `count` visible element ids matching `pattern`, returned in element-tree order.
+
+        Used when rows carry content-hashed ids (such as `launcher-recent-<hash>`) rather than positional indices,
+        so a shot's steps can resolve the live ids before capture reads its regions and annotations.
+        """
+        regex = re.compile(pattern)
+
+        def found():
+            tree = json.loads(self._call("tree"))
+            ids = [
+                node["id"] for node in tree.get("nodes", [])
+                if isinstance(node.get("id"), str) and regex.fullmatch(node["id"])
+                and node["visible"]["w"] > 0 and node["visible"]["h"] > 0
+            ]
+            return (ids if len(ids) >= count else None), f"matching ids for {pattern!r}: {ids}"
+
+        return self.gui.poll(f"at least {count} ids matching {pattern!r}", found, 10, 0.25)
+
 
 def reset(bridge: Bridge):
     """Dismiss layers before each shot so one shot's dialogs cannot become the next shot's starting state.

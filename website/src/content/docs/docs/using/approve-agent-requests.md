@@ -27,8 +27,10 @@ exception is `farhelm agent instructions`, which prints the built-in manual offl
 ## The approval dialog
 
 When an agent requests an action that needs approval, an approval dialog appears centered near the top of the main area
-(below an open session's tabs), leaving the sidebar and your terminal usable. If more than one request is waiting, the
-oldest stays expanded and the rest sit as clickable headers underneath with a count of how many are waiting.
+(below an open session's tabs), leaving the sidebar and your terminal usable. Press `Cmd+Shift+A` from anywhere in the
+window (even from a focused terminal or over another dialog) to focus a waiting approval dialog, and press `Escape` to
+return without answering. If more than one request is waiting, the oldest stays expanded and the rest sit as clickable
+headers underneath with a count of how many are waiting.
 
 Every approval dialog shows who asked (the host, session title, and session ID), the action, and what it targets: the
 destination host, folder or [managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout), agent or
@@ -44,8 +46,11 @@ While a request waits:
   declined.
 - If no Farhelm window is open when the request arrives, Farhelm refuses it immediately and tells the agent to have you
   open Farhelm and retry.
-- Waiting for approval does not block the rest of the app, though the asking session cannot queue a second change until
-  its current one is answered. Link requests do not block other session commands.
+- Waiting for approval leaves terminals and the rest of the app usable, except that permission requests and
+  question-form submissions in [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) and **Codex
+  (Farhelm)** sessions are held back (`Answer the approval above first`) until all waiting approval dialogs are
+  answered. The asking session also cannot queue a second change until its current one is answered. Link requests do not
+  block other session commands.
 - A session cannot delete itself through the agent CLI (it can stop itself, and restarting itself warns that its own CLI
   reply may be cut off).
 
@@ -69,10 +74,11 @@ agents on that host control over your other hosts as well — including editing 
 so leave it off on hosts you do not trust with that reach. See [Security model](/docs/how-it-works/security-model/) for
 how Farhelm separates trust across hosts.
 
-Even with **Run farhelm commands without asking** on, three kinds of requests always require your explicit approval with
+Even with **Run farhelm commands without asking** on, four kinds of requests always require your explicit approval with
 no **Always allow** option: [host changes](#host-changes), agent-supplied
 [wrapper prefixes](#yolo-sessions-and-custom-commands) (including template edits that leave a wrapper prefix in place),
-and [new sandboxes or containers](#new-sandboxes-and-containers).
+[new sandboxes or containers](#new-sandboxes-and-containers), and resuming a **Codex (Farhelm)** conversation that has
+an active or unknown goal (since Codex may start work and spend money before your first message).
 
 ## YOLO sessions and custom commands
 
@@ -91,8 +97,8 @@ The refusal names the host and says that turning on **Start YOLO sessions withou
 launch.
 
 Non-YOLO agent launches, [Bash and Zsh shells](/docs/agents/shells/), and plain restarts of existing sessions (including
-YOLO ones, because Restart only re-runs the session's already-saved launch) pass this check and follow the host's normal
-approval rules.
+YOLO ones, because Restart only re-runs the session's already-saved launch — except a **Codex (Farhelm)** session with
+an active or unknown goal, which always asks) pass this check and follow the host's normal approval rules.
 
 [Agent wrappers](/docs/agents/agent-wrappers/) have one extra safeguard on hosts that ask before YOLO launches. A
 wrapper prefix coming from a launch template you configured counts as yours and follows the host's normal approval
@@ -110,17 +116,18 @@ icon, or color (`farhelm agent host edit`), or remove a host from your list (`fa
 Host changes always require your explicit approval. Neither **Manage sessions on this host without asking** nor **Run
 farhelm commands without asking** covers them, and their approval dialogs never offer **Always allow**.
 
-- **Adding a host** never opens the Add host dialog by itself or steals focus. The approval dialog offers **Open add
-  dialog** and **Deny**. Clicking **Open add dialog** opens the prefilled Add host dialog where you can review or edit
-  the destination, alias, and **Tailscale host** checkbox; clicking **Add** approves with the values currently in the
-  dialog (and if Farhelm needs to set up the host, it still asks before installing regardless of your settings).
-  Canceling or pressing Escape denies the request.
+- **Adding a host** never opens the Add host dialog by itself or steals focus. The approval dialog offers **Review
+  host…** and **Deny**. Clicking **Review host…** opens the prefilled Add host dialog where you can review or edit the
+  destination, alias, and **Tailscale host** checkbox; clicking **Add** approves with the values currently in the dialog
+  (and if Farhelm needs to set up the host, it still asks before installing regardless of your settings). Canceling or
+  pressing Escape denies the request.
 - **Editing a host** can change only its alias, icon, and color — never its SSH destination or permissions. The approval
   dialog shows each changed field's old and new values.
 - **Removing a host** forgets it from your list without stopping its [supervisor](/docs/how-it-works/the-pieces/) or
   sessions, just like removing a host from the UI. An agent cannot remove your Mac or its own host.
-- If you change any of the shown fields or retarget the host in the UI while the approval dialog is waiting, Farhelm
-  refuses the agent's edit or removal rather than overwriting your change.
+- If you change any of the shown fields or retarget the host in the UI while an edit approval dialog is waiting, Farhelm
+  refuses the edit rather than overwriting your change. A waiting removal is refused only if the host was retargeted to
+  a different address (renaming or recoloring does not cancel it).
 
 ## Open links from a remote session
 
@@ -192,7 +199,9 @@ Tensorlake sandboxes without asking** is off), and **Deny** creates nothing.
 
 After you approve, Farhelm runs the launch with progress shown in the app. The CLI waits up to 30 minutes for the new
 session to come up and prints its ID when ready; if the wait ends while the launch is still running, the launch
-continues in the background and the session appears in the [session list](/docs/using/session-list/) once it starts.
+continues in the background and the session appears in the [session list](/docs/using/session-list/) once it starts. If
+the launch later fails after nobody is waiting and Farhelm removes the environment, **Notifications** in the navigation
+rail reports why.
 
 ## Next
 

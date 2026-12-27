@@ -43,9 +43,11 @@ template.
 
 Picking an **Agent type** tells Farhelm which agent your command launches. You can declare any built-in terminal agent
 ([Claude Code](/docs/agents/claude/), [Codex](/docs/agents/codex/), [Muse](/docs/agents/muse/),
-[Goose](/docs/agents/goose/), [Pi](/docs/agents/pi/), [OMP](/docs/agents/omp/), [Grok](/docs/agents/grok/),
-[Antigravity](/docs/agents/antigravity/), or OpenCode) or a [custom agent](/docs/agents/custom-agents/). Bash, Zsh, and
-[Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) cannot be declared on the **Command** tab.
+[Goose](/docs/agents/goose/), [Pi](/docs/agents/pi/), [OMP](/docs/agents/omp/), [Grok Build 2.x](/docs/agents/grok/),
+[Antigravity](/docs/agents/antigravity/), or [OpenCode](/docs/agents/opencode/)) or a
+[custom agent](/docs/agents/custom-agents/). Bash, Zsh,
+[Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm), and **Codex (Farhelm)** cannot be declared on
+the **Command** tab.
 
 When you declare an **Agent type**:
 
@@ -56,8 +58,9 @@ When you declare an **Agent type**:
 - **You get that agent's status reading** (such as waiting-for-approval detection on Claude Code and Codex) instead of
   generic running/idle activity.
 - **You get conversation tracking** through [agent hook injection](/docs/how-it-works/agent-hook-injection/) where the
-  agent supports it. [Grok](/docs/agents/grok/#setup) and [Antigravity](/docs/agents/antigravity/#set-up-restart) still
-  require their opt-in hook setup in Settings before conversations are captured.
+  agent supports it (unless a Claude command passes its own `--settings` flag — see below).
+  [Grok](/docs/agents/grok/#setup) and [Antigravity](/docs/agents/antigravity/#set-up-restart) still require their
+  opt-in hook setup in Settings before conversations are captured.
 - **You can opt into Restart** by checking **Resume** and writing a **Resume command** that uses `{conversation}` for
   the captured conversation ID (or verified session file path for [Pi](/docs/agents/pi/) and [OMP](/docs/agents/omp/)).
 
@@ -79,8 +82,13 @@ codex {farhelm_args} --approve-for-me
 codex {farhelm_args} --approve-for-me resume {conversation}
 ```
 
-Two details to watch out for when declaring an agent:
+A few details to watch out for when declaring an agent:
 
+- For **Claude Code**, a custom command can pass `--settings` (unlike **Custom** permission flags on the **Agent** tab,
+  which refuse it). If your start or resume command contains `--settings` before any bare `--`, Farhelm keeps your flag
+  and leaves out its tracking hooks so it does not override your settings, and **Restart** may be unavailable. Passing
+  `--settings` indirectly (through a wrapper script, variable, or after `--`) can instead let Farhelm's `--settings`
+  override yours, since Claude Code honors only the last one.
 - For **Codex**, put `{farhelm_args}` where Codex accepts `--no-daemon` (before subcommands like `resume`, not after
   `exec`). Codex commands can also use `{codex:trusted-cwd}` or `{codex:untrusted-cwd}` as standalone words if you want
   Farhelm to substitute its trust markers.

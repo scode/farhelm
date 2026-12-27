@@ -66,15 +66,16 @@ To turn on Restart support, do either of the following:
 - Choose **Set up and launch** when the session launcher offers it on an Antigravity launch. Choosing **Launch without**
   keeps the offer for next time; **Don't ask again** dismisses it across Farhelm.
 - Open **Settings → Agents → Antigravity** (or click the link in the hint bar above a running Antigravity session) and
-  turn on **Set up conversation hooks on all hosts**.
+  turn on **Set up conversation hooks on all hosts at launch**.
 
 When this setting is on, Farhelm writes `plugin.json` and `hooks.json` under `~/.gemini/config/plugins/farhelm/` before
 each Antigravity launch on every host. Keep two things in mind:
 
 - The files stay on each machine and also run in `agy` sessions you start outside Farhelm, where the hook does nothing
-  except return an empty response so Antigravity continues normally.
-- Turning the setting off stops Farhelm from installing or updating the plugin on future launches, but leaves existing
-  files in place. To remove them, delete `~/.gemini/config/plugins/farhelm/`.
+  except return an empty response so Antigravity continues normally (and hooks installed by an updated supervisor return
+  cleanly if `farhelm` is uninstalled).
+- Turning the setting off — or uninstalling Farhelm — stops Farhelm from installing or updating the plugin on future
+  launches, but leaves existing files in place. To remove them, delete `~/.gemini/config/plugins/farhelm/`.
 
 Farhelm owns `~/.gemini/config/plugins/farhelm/` and may overwrite it on future starts; any manual hooks you keep
 elsewhere in your Antigravity configuration are left alone.
@@ -104,9 +105,9 @@ first, and `--limit 0` shows all of them.
   sessions automatic instructions about the `farhelm agent` CLI or notifying you when blocked
   ([Antigravity (Farhelm)](#antigravity-farhelm) gets both). You can still run `farhelm agent` commands or ask
   Antigravity to use them yourself (see [Approve what agents do](/docs/using/approve-agent-requests/)).
-- **Picking an effort without a model**: If you leave **Model** on **Harness default** and choose an effort level,
-  Farhelm still passes `--effort` without `--model`. Antigravity may print a startup warning about the effort before its
-  models finish loading, or ignore the effort if your saved default is an Orchestrator model that does not accept one.
+- **Picking an effort without a model**: If you leave **Model** on **Agent default** and choose an effort level, Farhelm
+  still passes `--effort` without `--model`. Antigravity may print a startup warning about the effort before its models
+  finish loading, or ignore the effort if your saved default is an Orchestrator model that does not accept one.
   Selecting a model explicitly in the launcher avoids both.
 - **Transcript format changes**: Farhelm checks Antigravity's transcript to make sure subagent activity does not
   overwrite the main conversation used by **Restart**. If an Antigravity CLI update changes that transcript format, new
@@ -127,12 +128,22 @@ and follows your shared terminal text size.
 
 Here is what works differently from standard Antigravity:
 
-- **Exact waiting status and inline approvals**: When Antigravity asks permission to run a command or edit a file,
-  Farhelm pins the permission prompt directly above the editor — keeping your draft visible alongside it — showing the
-  full command, path, or diff, and marks the session **waiting** until you answer. You can click an option, use arrow
-  keys and `Enter` when the editor has no text or attachments, or press `Option+1`, `Option+2`, and so on even while you
-  have a draft typed. If an option is partly out of view, the first press scrolls to it and a second press sends your
-  answer.
+- **Exact waiting status and inline approvals**: When Antigravity asks permission to run a command or edit a file — or
+  sends a blocking question form — Farhelm marks the session **waiting** until you answer. Permission prompts pin
+  directly above the editor, keeping your draft visible alongside them and showing the command, path, or diff reported
+  in the agent's public fields (details an agent puts only in private protocol fields are not shown). Plain typing and
+  `Enter` stay in the prompt editor even when it is empty; you can click an option, press `Tab` to move focus to the
+  permission answers (then `Up`/`Down` and `Enter`, `Space` on a focused button, or `y`/`a`/`n`/`1`–`9`), or press
+  `Option+1`, `Option+2`, and so on directly from the editor after a brief 0.4-second safety delay. While any Farhelm
+  [approval dialog](/docs/using/approve-agent-requests/) is waiting, chat permission requests are dimmed and held back
+  (`Answer the approval above first`) until you answer it. If an option is partly out of view, the first press scrolls
+  to it and a second press sends your answer.
+- **Question forms**: When Antigravity asks a structured question (multiple-choice or write-in), a form opens in place
+  of the prompt editor and marks the session **waiting**. Step through questions with **Next** / **Back**, check your
+  choices on **Review answers** before clicking **Submit** (or **Submit answers**), or choose **Decline** or **Cancel
+  question**. Press `Esc` or click **Minimize** to put the form away while keeping your partial answers across session
+  switches (quitting or replacing asks before discarding unsent form answers), and click **Answer →** on the activity
+  line to reopen it. Once settled, a single-line summary row stays in the transcript.
 - **No hook or folder-trust setup**: Conversation tracking, **Restart**, and Farhelm's agent instructions (including
   blocked-agent notifications when enabled in Settings) all travel over the protocol. Nothing is written to
   `~/.gemini/config/plugins/farhelm/`, and **Settings → Agents → Antigravity (Farhelm)** needs no setup switches.
@@ -148,21 +159,25 @@ Here is what works differently from standard Antigravity:
   voice prompts fold to show the recording name and duration (open one to view the dictation instruction and full path;
   anything you typed or edited stays visible).
 - **Slash commands**: Type `/` at the start of a single-line prompt to open the command menu above the activity line.
-  **Farhelm**'s built-in commands appear first — `/clear` (starts a fresh conversation when the agent is idle and ready,
-  discarding any queued prompts), `/model`, and `/effort` — followed by commands advertised by **Antigravity
-  (Farhelm)**, each with its mark and origin label (if both define the same name such as `/clear`, typing it and
-  pressing `Enter` runs Farhelm's unless you pick or `Tab`-complete the agent's row). Accepted `/model` and `/effort`
-  choices persist across `/clear` and plain **Restart** (even after a host reboot) while the new or restarted
-  conversation still offers them; **Restart with…** opens on the launch settings and clears saved mid-session choices on
-  submit, while the session row and details bar continue showing the original launch settings. Any unrecognized
-  `/command` is sent as a normal prompt.
+  **Farhelm**'s built-in commands appear first — `/clear` (starts a fresh conversation when the agent is idle and ready;
+  refused while a turn, permission request, blocking question form, or queued prompt is active, keeping your draft and
+  saying what is in the way), `/model`, and `/effort` — followed by commands advertised by **Antigravity (Farhelm)**,
+  each with its mark and origin label (if both define the same name such as `/clear`, typing it and pressing `Enter`
+  runs Farhelm's unless you pick or `Tab`-complete the agent's row). Accepted `/model` and `/effort` choices persist
+  across `/clear` and plain **Restart** (even after a host reboot) while the new or restarted conversation still offers
+  them; **Restart with…** opens on the launch settings and clears saved mid-session choices on submit, while the session
+  row and details bar continue showing the original launch settings. Any unrecognized `/command` is sent as a normal
+  prompt.
 - **Mid-turn prompts and host-side prompt queue**: Press `Enter` to send a prompt (`Shift+Enter` adds a new line). If
-  you send a prompt while Antigravity is mid-turn, Farhelm hands it straight to Antigravity and ends the open turn as
-  finished — any commands the agent left running keep going into the new turn, and cancelling with `Esc` or `Ctrl+C`
-  ends them too. Prompts sent while the agent is still starting or waiting on a permission question wait in a queue on
-  the session's host, surviving session switches, app restarts, disconnects, and Farhelm restarts on the host. With an
-  empty editor, `Esc` pulls the newest queued prompt back into the editor, or cancels the running turn when nothing is
-  queued.
+  you send a prompt while Antigravity is mid-turn, Farhelm hands it straight to Antigravity and marks the open turn as
+  overtaken — any commands the agent left running keep going in place, and cancelling with `Esc` or `Ctrl+C` ends them
+  too. While a blocking question form is waiting, `Enter` keeps your draft and asks you to answer the question first,
+  and `Ctrl+C` does not stop the turn (**Stop turn** stops it immediately). Prompts sent while the agent is still
+  starting or waiting on a permission question wait in a queue on the session's host, surviving session switches, app
+  restarts, disconnects, and Farhelm restarts on the host. Pressing `Esc` works even with a draft or attachments in the
+  editor (keeping your draft intact) and steps through putting away an open question form, taking back the newest queued
+  prompt, stopping the open turn, refusing a permission request between turns, or cancelling an unanswered setting
+  change or `/clear`.
 - **Shell tabs alongside it**: Additional tabs you open in the session are regular shell terminals in the same folder,
   independent of the Antigravity (Farhelm) transcript.
 
@@ -174,24 +189,34 @@ viewable and a status line replaces the prompt editor.
 
 ### Transcript layout and timing
 
-- **Activity line**: One line pinned directly above the prompt editor shows the agent's state or current action, plan
-  progress, and elapsed turn time. It reads `Ready` between turns, `Sending` as soon as you send a prompt to an idle
-  agent, the latest unfinished tool call (with `(+N more)` when several are open), `Thinking`, `Working`, or
-  `Not connected` when the connection stops and will not return on its own. A spinner moves while a prompt is sending or
-  a turn runs (standing still under reduced motion or when the window is unfocused), and a steady amber
-  `Waiting for your answer` takes its place whenever a permission request waits — even between turns.
-- **Grouped reads, folded commands, and expandable previews**: Folded thoughts, tools, groups, and voice recordings each
-  take one line, and two or more adjacent completed reads and searches in the same turn collapse into a single grouped
-  row (click to open the individual drawers). Completed commands fold as soon as Antigravity reports completion, marked
-  `exit unknown` because Antigravity does not report an exit status (a folded command may still have exited with an
-  error); running, failed, cancelled, and rejected commands stay open. Open tool, edit, and thought drawers show a
-  12-line preview with a `… N more lines` toggle to expand or fold the full retained body.
+- **Activity line and settings strip**: Short conversations sit right above the prompt until they fill the pane. One
+  activity line pinned above the prompt editor appears while the agent is busy or waiting, showing `Sending`, the latest
+  unfinished tool call (with its own elapsed time after 5 seconds and `(+N more)` when several are open), `Thinking`,
+  `Working`, plan progress, and elapsed turn time, or `Not connected` when the connection stops and will not return on
+  its own. When a ready agent is idle and nothing waits, the activity line disappears — there is no `Ready` line. A
+  spinner moves while a prompt is sending or a turn runs (standing still under reduced motion or when the window is
+  unfocused), and a steady amber `Waiting for your answer` (or question form status) takes its place whenever a
+  permission request or question form waits. The live **Model**, **Effort**, and **Permissions** strip sits along the
+  top edge of the prompt editor, joined to your draft by a line that turns green once ready, with a green block caret
+  while the editor has focus. When Antigravity reports context usage and space allows, that strip also shows a
+  `Context 42%` gauge (dim below 75%, amber at 75%+, red at 90%+) with exact token counts on hover.
+- **Folded work groups and expandable previews**: All uninterrupted thoughts and tool calls of every kind between a
+  prompt and reply fold into one initially closed work-group row (showing live counts such as
+  `13 reads · 2 commands · 1 failed`, and settling to a compact duration such as `Worked for 48s` or `Turn 1m 03s` when
+  the turn ends normally). Inside an open work group, consecutive successful reads and searches fold together, and only
+  failed, cancelled, or rejected calls start open — completed commands fold marked `exit unknown` because Antigravity
+  does not report an exit status. Open tool, edit, and thought drawers show a 12-line preview with a `… N more lines`
+  toggle to expand or fold the full retained body.
 - **Reply ages and elapsed durations**: Completed replies show how long ago they arrived (hover for the exact local
-  time), and turns, individual tool calls (including inside expanded groups), and permission waits show live and frozen
-  elapsed durations (`m:ss` or `h:mm:ss`). Times are left blank when Farhelm lacks live observations, such as replies
-  loaded from earlier conversations or across output gaps.
-- **Prompt history and uploads**: Walking prompt history with `Up` and `Down` saves an unsent draft in history if you
-  leave the walk another way (such as sending or editing a recalled prompt), pasting prefers copied files or images over
+  time). Finished turn durations appear on the settled work-group row (plain replies with no work show no turn duration,
+  and overtaken turns omit turn duration); activity-line turn and tool times use compact units (`1m 5s`, `38s`), while
+  open tool drawers and permission waits use `m:ss` or `h:mm:ss`. Times are left blank when Farhelm lacks live
+  observations, such as replies loaded from earlier conversations or across output gaps.
+- **Prompt history, undelivered recall, and uploads**: Walking prompt history with `Up` and `Down` saves an unsent draft
+  in history if you leave the walk another way (such as sending or editing a recalled prompt). When a run ends or
+  restarts with messages the agent did not receive (or may not have received), Farhelm warns about them, notes how many
+  attached files to add again, and makes their full text recallable with `Up` until a new conversation opens (after a
+  host reboot, the last seen queue stays copyable while Farhelm stays open). Pasting prefers copied files or images over
   accompanying text, and upload progress or errors appear in their own scrollable row between the transcript and the
   prompt editor rather than covering recent replies.
 

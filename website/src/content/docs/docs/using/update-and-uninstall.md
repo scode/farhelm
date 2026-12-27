@@ -11,7 +11,9 @@ separately, and you can turn automatic updates off or uninstall Farhelm whenever
 ## How app updates work
 
 When you run Farhelm from `~/Applications/Farhelm.app`, it checks for a new stable release shortly after starting and
-roughly once a day after that. Prereleases are not installed automatically.
+roughly once a day after that. Prereleases are not installed automatically. If you open Farhelm from another folder (for
+example, after moving it to `/Applications`), it cannot update itself and shows a warning explaining how to return to
+the installed copy.
 
 If a newer stable release is available, Farhelm verifies its signed checksums and installer against compiled-in keys,
 then installs it quietly in the background. Updates are never forced: the running app stays on its current version and
@@ -39,7 +41,7 @@ You can check for and install a newer stable release on demand from any of these
 - Click the version number at the top of the sidebar.
 - Open **?** at the bottom of the [navigation rail](/docs/using/manage-hosts/) and select **Check for updates**.
 - Open [Settings](/docs/using/settings/) → **App** and click **Check for updates**.
-- Open your Mac's host menu in the session list and select **Update**.
+- Open your Mac's host menu in **Hosts** (or right-click your Mac's icon in the navigation rail) and select **Update**.
 
 Progress (**Checking…**, **Installing…**) and the outcome (**Up to date** or **Check failed**, with the reason on hover)
 appear beside the version number in the sidebar.
@@ -89,13 +91,15 @@ To remove Farhelm from your Mac:
 2. Run `farhelm uninstall` in a terminal.
 
 `farhelm uninstall` shows the files it will remove (`~/Applications/Farhelm.app` and the `~/.local/bin/farhelm` symlink)
-and the data it will keep, stops the app's local [supervisor](/docs/how-it-works/the-pieces/) if it is still running,
-and asks you to confirm before removing anything. Use `--dry-run` to preview what it will do without making changes, or
-`--yes` to skip the confirmation prompt.
+and the data it will keep, asks you to confirm before changing anything, and then stops the app's local
+[supervisor](/docs/how-it-works/the-pieces/) if it is still running and removes the files. Use `--dry-run` to preview
+what it will do without making changes, or `--yes` to skip the confirmation prompt.
 
-Uninstalling keeps your persistent user data on disk — session history, host list, settings, credentials, logs, and
-cached repository checkouts — and prints those folder paths when it finishes so you can delete them yourself if you want
-a clean slate. It never touches your project folders, your agents, or your remote hosts (sessions on remote hosts keep
+Uninstalling keeps your persistent user data on disk — session history, host list, settings, credentials, and logs — and
+prints the existing data folder path(s) (`~/.local/state/farhelm` and/or `$XDG_STATE_HOME/farhelm`) when it finishes so
+you can delete them yourself if you want a clean slate. It also leaves your project folders, managed checkouts (without
+printing their paths), installed agents, any Grok or Antigravity hook files Farhelm set up (naming those found in
+standard locations with how to remove them), and everything on your remote hosts (sessions on remote hosts keep
 running).
 
 For the full uninstall guide, manual cleanup paths, and removing Farhelm from remote hosts, see

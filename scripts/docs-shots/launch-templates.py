@@ -168,7 +168,8 @@ SHOTS = [
         park="id:save-template-choices-heading",
         annotations=[
             # Down the left of the launcher, each level with what it explains.
-            Callout("id:save-template-name", "Give the template a unique name (no spaces).", side="left", dy=-20),
+            Callout("id:save-template-name", "Give the template a unique name (no spaces, /, or \\).", side="left",
+                    dy=-20),
             Callout("id:save-template-field-agent",
                     "Only checked fields are saved into the template. Uncheck anything you want to keep flexible.",
                     side="left", dy=20),

@@ -32,11 +32,14 @@ is **Install updates automatically** under **App**.
 Controls how session actions, quick launches, and terminal frames behave:
 
 - **Skip session confirmations** (off by default): Stop, delete, replace, restart, and close terminal tabs on the first
-  click. Deleting a session that still has open terminal tabs, or deleting any
-  [sandbox session](/docs/using/tensorlake-sandboxes/) or [container session](/docs/agents/containerized-sessions/),
-  still asks first. For **Suspend** and **Stop and suspend**, this switch skips only the open-tabs check — host activity
-  and mixed-selection warnings still ask. YOLO launches, host actions, trash, and configuration imports follow their own
-  confirmation rules. See [Stop, restart, and resume](/docs/using/stop-restart-resume/#stop-or-delete).
+  click. Even with this on, Farhelm still asks before deleting or replacing a session with open terminal tabs or a lost
+  status, replacing a chat session with an unsent draft or recovery copy, deleting a stuck session it cannot verify,
+  deleting any [sandbox session](/docs/using/tensorlake-sandboxes/) or
+  [container session](/docs/agents/containerized-sessions/), resuming a **Codex (Farhelm)** session with an active or
+  unknown goal, or acting on `Cmd+W` immediately after a shown terminal tab closes on its own. For **Suspend** and
+  **Stop and suspend**, this switch skips Stop warnings about busy agents, live shells, and open tabs, while host
+  activity and mixed-selection warnings still ask. YOLO launches, host actions, trash, and configuration imports follow
+  their own confirmation rules. See [Stop, restart, and resume](/docs/using/stop-restart-resume/#stop-or-delete).
 - **Name sessions on quick launch** (on by default): Prompts you to name a quick-launched session while its agent
   starts. Press `Enter` to keep the default name. See [Quick launch](/docs/using/launch-templates/#quick-launch).
 - **Color terminal frames by host** (off by default): Tints the thin frame around each session's terminal to match its
@@ -86,13 +89,13 @@ to the agent as a WAV attachment without external transcription):
   `farhelm agent notify` when they get stuck, and optionally customize what counts as blocked. Telling an agent in
   conversation not to notify always overrides this instruction.
 - **ntfy alerts**: Optional push alerts when a session waits for you or when an agent reports itself blocked. Turn on
-  **Enable ntfy alerts**, choose which alerts to send (**Agent is waiting for an answer** covers questions and approvals
-  in Claude Code, Codex, Muse Code, and Antigravity (Farhelm) plus folder-trust prompts in Antigravity, while **Agent is
-  blocked** starts off and handles blocked reports from any agent), and configure the server URL (`https://ntfy.sh` by
-  default), topic, optional access token, priority, **Grace period** (default 10 seconds), and optional **Quiet hours**
-  (in your helm machine's local time). Click **Save**, then use **Send test** to verify the saved configuration even
-  while alerts are turned off — connection errors and server rejections appear inline. See
-  [ntfy alerts](/docs/using/session-list/#ntfy-alerts).
+  **Enable ntfy alerts**, choose which alerts to send (**Agent is waiting for an answer** covers questions, blocking
+  forms, and approvals in Claude Code, Codex, **Codex (Farhelm)**, Muse Code, and Antigravity (Farhelm) plus
+  folder-trust prompts in Antigravity, while **Agent is blocked** starts off and handles blocked reports from any
+  agent), and configure the server URL (`https://ntfy.sh` by default), topic, optional access token, priority, **Grace
+  period** (default 10 seconds), and optional **Quiet hours** (in your helm machine's local time). Click **Save**, then
+  use **Send test** to verify the saved configuration even while alerts are turned off — connection errors and server
+  rejections appear inline. See [ntfy alerts](/docs/using/session-list/#ntfy-alerts).
 
 ### Credentials
 
@@ -100,8 +103,10 @@ Holds named **GitHub tokens** and **API endpoint tokens** that you attach to env
 [SSH hosts](/docs/using/manage-hosts/#choose-credentials-for-an-ssh-host), along with your **Tensorlake API key** (the
 same key shown under **Tensorlake**).
 
-Saved secrets are stored unencrypted on disk and are write-only once saved — Settings never displays a secret back, and
-you cannot delete a credential while a recipe or SSH host still references it. See
+Saved secrets are stored unencrypted on disk and are write-only once saved — Settings never displays a secret back,
+deleting a saved credential always asks to confirm, and you cannot delete one while a recipe or SSH host still
+references it. Saving a replacement **Tensorlake API key** checks which recorded sandboxes and snapshots the new key can
+see and asks before saving if any stay unconfirmed. See
 [Save named credentials](/docs/using/tensorlake-sandboxes/#save-named-credentials) and
 [The security model](/docs/how-it-works/security-model/).
 
@@ -111,8 +116,9 @@ Move your Farhelm configuration to another machine without re-entering hosts, te
 
 **Export configuration…** writes a `.tar.gz` bundle containing your shared preferences (including your voice shortcut
 and preamble), remote SSH hosts, launch templates, checkout settings, custom agents, recipes, alert settings, and recent
-GitHub repositories. It leaves out this machine's identity, running sessions, launch and folder history, notices and
-announcements, your pinned microphone choice, and per-app settings such as automatic updates and window layout.
+GitHub repositories. It leaves out this machine's identity, running sessions, remote session organization (groups, pins,
+mutes, and read marks), launch and folder history, kept voice recordings, notices and announcements, your pinned
+microphone choice, and per-app settings such as automatic updates and window layout.
 
 Two opt-in checkboxes reset to unchecked every time Settings opens:
 
@@ -136,16 +142,20 @@ temporary copy forward). Files from a newer database schema are refused.
 **Replace configuration** (or **Import anyway**) replaces your active configuration completely rather than merging:
 
 - Your Mac's local host and any sessions running locally stay intact.
-- Remote SSH hosts are replaced with the ones in the file, and open remote-session tunnels close. If the file lists this
-  machine as a remote SSH host, Farhelm still imports the host but clears its permissions, credential choices, and
-  outbound tunnels so you can fix its address and re-enable them after connecting.
+- Remote SSH hosts are replaced with the ones in the file, and open remote-session tunnels close. Remote sessions lose
+  their groups, pins, mutes, read marks, and recent remote folders even when the file lists the same hosts, and import
+  replaces folder trust, imported SSH host permissions, and post-clone commands. If the file lists this machine as a
+  remote SSH host, Farhelm still imports the host but clears its permissions, credential choices, and outbound tunnels
+  so you can fix its address and re-enable them after connecting.
 - Remote SSH hosts still managed by your old machine show **Take over** in **Hosts** until you claim them here. See
   [Take over a host from another Farhelm](/docs/using/manage-hosts/#take-over-a-host-from-another-farhelm).
 
-Farhelm refuses to import while this machine still has a Tensorlake sandbox, a container session, or a recipe with built
-images or unfinished work (naming what to delete first), or while another Settings save, host change, or launch is in
-flight. If a connection error leaves the outcome uncertain mid-import, Farhelm reports that the configuration may have
-been replaced rather than claiming nothing changed.
+Farhelm refuses to import until this machine's own host has connected to this Farhelm once, or while it has an
+unresolved changed or duplicate identity (resolve it in **Hosts** — for example, with **Take over** — first). It also
+refuses while this machine still has a Tensorlake sandbox, a container session, or a recipe with built images or
+unfinished work (naming what to delete first), or while another Settings save, **Clear cache**, unanswered Tensorlake
+key prompt, host change, or launch is in flight. If a connection error leaves the outcome uncertain mid-import, Farhelm
+reports that the configuration may have been replaced rather than claiming nothing changed.
 
 ### App
 
@@ -160,11 +170,14 @@ default; shared across your helm). See [Update and uninstall](/docs/using/update
 Helm-wide defaults for host lifecycle actions:
 
 - **Update remote hosts automatically** (on by default): Updates remote hosts whenever a newer Farhelm release is
-  available while Farhelm is open. Never updates your Mac.
+  available while Farhelm is open. Never updates your Mac, development builds, hosts with a changed identity, hosts on
+  another protocol version managed by another Farhelm or never connected under their current settings, or a host after a
+  failed uninstall (until you act on it again, adopt a new identity, or restart Farhelm).
 - **Set up new hosts without asking** (off by default): Sets up a new SSH host as soon as Farhelm finishes checking it,
   without showing the plan first. Does not apply to Tensorlake sandboxes.
 - **Remove hosts without asking** (off by default): Forgets an SSH host as soon as you choose **Remove** (its sessions
-  keep running). Deleting a Tensorlake sandbox still asks.
+  keep running). Deleting a Tensorlake sandbox or choosing **Forget this host** for an unreachable container host still
+  asks.
 - **Auto-suspend idle Tensorlake sandboxes** (**30 minutes** by default): Automatically suspends idle Tensorlake
   sandboxes while connected (**Off**, **15 minutes**, **30 minutes**, **1 hour**, **2 hours**, or **4 hours**). Waiting
   agents count as idle, typing resets the timer, and commands in extra shell tabs do not keep a sandbox awake.
@@ -181,30 +194,39 @@ Defaults for [managed checkouts](/docs/using/start-a-session/#start-from-a-manag
   default.
 - **Post-clone command**: An optional multi-line command that runs in each new managed checkout after cloning and before
   the agent starts. Applies to all hosts unless overridden per host from the CLI.
-- **Keep a checkout ready for faster launches** (on by default): Keeps one cached copy of each repository per host in
-  the background so the next managed checkout updates that copy instead of cloning from scratch. Keeping that cached
-  copy uses extra disk space, prepares without prompting for credentials, leaves unchanged files with older timestamps,
-  and runs Git hooks ahead of time. See
+- **Keep a checkout ready for faster launches** (on by default): Keeps a ready copy of each repository per host in the
+  background (in addition to a shared repository cache kept regardless of the switch) so the next managed checkout
+  updates that copy instead of cloning from scratch. Turning it off asks connected hosts to discard unused ready copies
+  right away (busy repositories and offline hosts discard theirs on the next checkout of that repository), and unused
+  copies expire automatically after 30 days. Keeping that cached copy uses extra disk space, prepares without prompting
+  for credentials, leaves unchanged files with older timestamps, and runs Git hooks ahead of time. See
   [how cached checkouts differ from a fresh clone](/docs/using/start-a-session/#prepared-checkouts).
+- **Cached repositories**: Lists your hosts with a **Clear cache** button on each connected host to remove both shared
+  repository caches and unused ready checkouts (skipping busy repositories and leaving working checkouts and Trash
+  alone).
 
 ### Containers
 
 Shows whether each Linux host is ready to run [container sessions](/docs/agents/containerized-sessions/) with rootless
-Podman, along with a refreshable **Containers not on this helm** list for leftover containers from interrupted launches
-that you can delete explicitly.
+Podman. When a usable Linux host's account does not linger (so sessions can end at logout), it warns and offers **Keep
+sessions running** to turn lingering on for that account. Below that sits a refreshable **Containers not on this helm**
+list for leftover containers from interrupted launches that you can delete explicitly (listing hosts it did not ask
+under **Not checked**).
 
 ### Recipes
 
 The helm-wide catalog of environment recipes used by [container sessions](/docs/agents/containerized-sessions/) and
 [Tensorlake sandboxes](/docs/using/tensorlake-sandboxes/#make-a-recipe): optional display label, base image, Ubuntu
-packages, outbound tunnels, GitHub token, agent API endpoints, and (for Tensorlake-capable bases) CPU, memory, and disk
-size. Each recipe lists readiness separately for your **Tensorlake** account and each eligible container host, with
-**Build snapshot** and **Rebuild** actions, along with the hosts currently using it.
+packages, outbound tunnels, GitHub token, agent API endpoints (a Codex API endpoint applies to terminal Codex only and
+prevents **Codex (Farhelm)** launches), and (for Tensorlake-capable bases) CPU, memory, and disk size. Each recipe lists
+readiness separately for your **Tensorlake** account (**Build snapshot** / **Rebuild snapshot**) and each eligible
+container host (**Rebuild**), along with the hosts currently using it.
 
 ### Tensorlake
 
-Experimental cloud sandboxes in your Tensorlake project: save, test, or clear your **Tensorlake API key**, create and
-copy the `tl sbx ssh keys add` registration command for Farhelm's SSH key, toggle **Create Tensorlake sandboxes without
+Experimental cloud sandboxes in your Tensorlake project: save, test, or clear your **Tensorlake API key** (replacing a
+key checks which recorded sandboxes and snapshots the new key can see and asks if any stay unconfirmed), create and copy
+the `tl sbx ssh keys add` registration command for Farhelm's SSH key, toggle **Create Tensorlake sandboxes without
 asking** (off by default), and inspect or delete unowned sandboxes under **Sandboxes not on this helm**. See
 [Tensorlake sandboxes](/docs/using/tensorlake-sandboxes/).
 
@@ -213,17 +235,21 @@ asking** (off by default), and inspect or delete unowned sandboxes under **Sandb
 Every built-in agent has its own page here (shells like Bash and Zsh do not). Agents with no configurable options still
 have a page saying so.
 
-- **Folder trust**: [Claude](/docs/agents/claude/), [Codex](/docs/agents/codex/), [Muse](/docs/agents/muse/),
-  [Pi](/docs/agents/pi/), and [Antigravity](/docs/agents/antigravity/) each have an off-by-default switch to trust
-  folders (or, for Pi, project settings and extensions) automatically when starting agent sessions on your Mac, SSH
-  hosts, and standalone Tensorlake sandboxes added with **Add host**, plus (except Pi) a switch to show or hide the
-  trust hint above the terminal. Sandbox sessions and container sessions trust their folders automatically regardless of
-  these switches. See [Folder trust](/docs/using/start-a-session/#folder-trust).
+- **Folder trust**: [Claude](/docs/agents/claude/), [Codex](/docs/agents/codex/) (**Trust folders automatically in
+  Codex**), [Muse](/docs/agents/muse/), [Pi](/docs/agents/pi/), and [Antigravity](/docs/agents/antigravity/) each have
+  an off-by-default switch to trust folders (or, for Pi, project settings and extensions) automatically when starting
+  agent sessions on your Mac, SSH hosts, and standalone Tensorlake sandboxes added with **Add host**, plus (except Pi) a
+  switch to show or hide the trust hint above the terminal. Sandbox sessions and container sessions trust their folders
+  automatically regardless of these switches. See [Folder trust](/docs/using/start-a-session/#folder-trust).
 - **Conversation hooks**: [Grok](/docs/agents/grok/) and [Antigravity](/docs/agents/antigravity/) have an opt-in switch
   to install persistent conversation hooks in the agent's configuration across all hosts so **Restart** can resume
   conversations, plus a switch for the hook setup prompt and hint.
 - **[Antigravity (Farhelm)](/docs/using/work-in-a-session/#antigravity-farhelm-sessions)**: Explains that the
   experimental protocol integration needs no hook or folder-trust setup.
+- **[Codex (Farhelm)](/docs/agents/codex/#codex-farhelm)**: Explains that the experimental protocol integration uses
+  your existing Codex sign-in on the session host, links via **Open Codex folder trust** to the shared **Trust folders
+  automatically in Codex** switch under **Codex**, and warns that Codex (Farhelm) can still save trust for a new project
+  before your first message even when that switch is off.
 
 See [Agents](/docs/agents/) for per-agent behavior and setup details.
 

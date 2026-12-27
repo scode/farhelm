@@ -13,7 +13,7 @@ without automatic conversation tracking or **Restart**.
 Open the [session launcher](/docs/using/start-a-session/#choose-the-agent-and-how-it-runs) and pick **OpenCode**:
 
 - **Model**: Optional. Leave it blank to use OpenCode's own configured default. When you choose a model explicitly,
-  Farhelm suggests seven OpenCode Zen models (`opencode/...`) and also accepts any custom Zen model name — either
+  Farhelm suggests OpenCode Zen models (`opencode/...`) and also accepts any custom Zen model name — either
   `opencode/<model>` or a bare `<model>` name, which Farhelm qualifies as `opencode/<model>`. Other provider prefixes
   are refused.
 - **Effort**: Not offered for OpenCode.

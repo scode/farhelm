@@ -34,7 +34,11 @@ Claude offers three [permission modes](/docs/agents/#permission-modes):
 - **YOLO**: runs with `--dangerously-skip-permissions`. On hosts set to confirm YOLO launches, Farhelm asks you to
   [confirm before starting](/docs/using/start-a-session/#confirm-a-yolo-launch).
 - **Custom**: passes your own permission flags instead of Farhelm's. Because Farhelm cannot know what custom flags
-  allow, it treats Custom launches as YOLO for confirmation checks.
+  allow, it treats Custom launches as YOLO for confirmation checks. Do not include `--settings` in Custom flags —
+  Farhelm passes `--settings` for conversation tracking and Claude Code honors only the last `--settings` flag, so
+  Farhelm refuses it here (put your settings in Claude's own settings files instead; on the **Command** tab, a custom
+  command declaring Claude can still pass `--settings` before `--`, in which case Farhelm keeps your flag and skips
+  conversation tracking, so **Restart** may be unavailable).
 
 You can also [supply the first message](/docs/using/start-a-session/#supply-the-first-message) from the launcher, or
 enter a conversation ID to
@@ -77,8 +81,11 @@ on disk (see [how agent hooks work](/docs/how-it-works/agent-hook-injection/)). 
 soon as Claude starts and follows it across `/clear` and compaction, so [Restart](/docs/using/stop-restart-resume/)
 resumes that exact conversation with `--resume <id>`, even when several sessions share a folder.
 
-If you hit **Restart** before Claude has saved a transcript (for example, before you send a first prompt), or if the
-saved transcript file is gone, Farhelm starts Claude fresh instead of failing to resume.
+Once Claude has finished a turn in the conversation, **Restart** resumes by ID without checking for the transcript file
+on disk — if Claude itself cannot find the conversation, it exits with its own error
+(`No conversation found with session ID`) until you **Replace**. Before a finished turn is recorded (for example, before
+your first prompt), if Farhelm finds no saved transcript file, **Restart** starts Claude fresh and adds a notice on the
+session's bell naming the dropped conversation ID (with a **Copy** button) and how to try reopening it.
 
 ## Gotchas and quirks
 

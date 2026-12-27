@@ -13,8 +13,8 @@ hidden.
   output changes, **idle** when quiet).
 - **Restart**, **Restart with**, and plain **Replace** are unavailable for Cursor sessions.
 - If a Cursor session was interrupted, Farhelm offers **Replace with…** and **Delete**.
-- Saved templates that select or declare Cursor stay readable in [Settings](/docs/using/settings/), but cannot be saved
-  or applied until you change or remove the Cursor choice.
+- Saved templates that select or declare Cursor stay readable in [Templates](/docs/using/launch-templates/), but cannot
+  be saved or applied until you change or remove the Cursor choice.
 
 ## Start another session
 

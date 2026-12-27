@@ -20,8 +20,10 @@ effects:
 - **Delete** stops anything still running and removes the session altogether.
 
 You do not need to wait on a session while one of these actions finishes. Switching to another session does not cancel
-it, and if anything fails, the error stays visible on that session's row in the
-[session list](/docs/using/session-list/) and at the top when you reopen it.
+it, and if it fails right away, the error stays visible on that session's row in the
+[session list](/docs/using/session-list/) and at the top when you reopen it. If the host has not answered after 20
+seconds, the row shows a neutral waiting line, and any late failure or unconfirmed outcome clears that line and lands in
+the navigation rail's **Notifications** bell instead (for single and bulk actions alike).
 
 ## The header's actions
 
@@ -50,8 +52,10 @@ conversation. Farhelm tracks each session's conversation separately, so restarti
 same folder resumes each one's own thread rather than picking the most recent conversation in that folder.
 
 Farhelm only asks for confirmation before **Restart** when the agent's status reads **running**. If the agent is idle,
-waiting, exited, or interrupted, **Restart** runs on one click. The host re-checks that status at the moment it acts, so
-if an agent starts working between your click and the restart, Farhelm refuses instead of cutting it off.
+waiting, exited, or interrupted, **Restart** runs on one click (though it can still stop background jobs started by the
+agent). The host re-checks that status at the moment it acts, so if an agent starts working between your click and the
+restart, Farhelm refuses instead of cutting it off. On a Linux host without a working `systemd` user manager,
+**Restart** is refused before anything is stopped.
 
 Your [terminal tabs](/docs/using/work-in-a-session/) stay running across a **Restart**. The main terminal itself is
 replaced with a new one that carries over your previous scrollback (oldest lines trimmed first if it exceeds the
@@ -71,8 +75,11 @@ specific reason:
 - **Custom command sessions** only offer **Restart** when you declared an agent and configured a resume command for the
   session.
 
-One narrow exception: if you restart a Claude Code session before Claude has written its transcript to disk (for
-example, before your first prompt), **Restart** starts a fresh session rather than failing on a missing file.
+One narrow exception for Claude Code: once Claude has finished a turn in the conversation, **Restart** resumes by ID
+without checking for the transcript file (so if Claude itself cannot find it, Claude exits with an error until you
+**Replace**). Before a finished turn is recorded, if Farhelm finds no saved transcript file on disk, **Restart** starts
+a fresh conversation and adds a notice on the session's bell naming the dropped conversation ID and how to try reopening
+it.
 
 ### Restart with…
 
@@ -101,8 +108,9 @@ right from the prompt without opening the launcher.
 **Replace with…** (from the **Replace** button's caret menu, or the row menu) opens the session launcher pre-filled from
 the session so you can change what runs in place—switch to a different agent or custom command, adjust model, effort,
 permissions, initial prompt, or title—while staying in the same folder (including the same
-[managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout)) on the same host. Submitting runs the
-same create-then-delete replacement.
+[managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout)) on the same host. When **Restart** can
+resume the session's conversation, **Replace with…** reminds you that replacing removes Farhelm's link to that
+conversation. Submitting runs the same create-then-delete replacement.
 
 **Clone** opens the ordinary session launcher pre-filled with the session's host, folder, title, and launch choices, and
 leaves the original session alone. Everything is editable before you launch. If the original session uses a managed
@@ -121,10 +129,11 @@ environment or its files. **Clone** starts a fresh sandbox or container from the
 />
 
 Use **Stop** when you want the agent out of the way without throwing away the session. **Stop** ends the agent (or
-shell) together with its process tree—dev servers and other background jobs it spawned—and closes any open terminal
-tabs, asking first if tabs are open. The session remains in the list with its main terminal viewable, so you can read
-its final output, open a shell tab later, or **Restart** it to resume the conversation. For Bash and Zsh sessions,
-Farhelm sends a hangup signal first so the shell has a chance to save its command history.
+shell) together with its process tree—dev servers and other background jobs it spawned, even if the agent or shell has
+already exited—and closes any open terminal tabs. It asks first when ending a working agent, a live shell, or open
+terminal tabs. The session remains in the list with its main terminal viewable, so you can read its final output, open a
+shell tab later, or **Restart** it to resume the conversation. For Bash and Zsh sessions, Farhelm sends a hangup signal
+first so the shell has a chance to save its command history.
 
 Use **Delete** when you are done with the session. **Delete** works in any state, ends the agent and any open terminal
 tabs, and removes the session and its stored state. Stopping a live agent can take a few seconds because Farhelm gives
@@ -137,8 +146,8 @@ disconnect error.
 - **Managed checkouts on your Mac or a remote host**: deleting the last session using a managed checkout moves that
   folder to [trash](/docs/using/session-list/#managed-checkout-trash) so you can clean it up from the session list. If
   moving it to trash fails for any reason, Delete still removes the session and tells you where the folder was left
-  behind. When a Delete finishes after timing out—or was requested by an agent—that notice lands in the navigation
-  rail's bell.
+  behind. Late Delete or Replace failures, unconfirmed outcomes, and leftover-checkout notices arriving after the
+  20-second wait—or from an agent-requested Delete—land in the navigation rail's bell.
 - **Sandbox and container sessions**: deleting the last session in a
   [Tensorlake sandbox](/docs/using/tensorlake-sandboxes/) or [container session](/docs/agents/containerized-sessions/)
   removes the sandbox or container along with all of its files. On a sandbox session, **Stop and suspend** replaces
@@ -156,11 +165,18 @@ If you prefer fewer prompts, turn on **Skip session confirmations** under Sessio
 It skips routine confirmations for **Stop**, **Delete**, **Replace**, **Restart**, and closing terminal tabs. Even with
 the switch on, Farhelm still asks before:
 
-- deleting any session that has open terminal tabs (single or bulk — bulk Delete lists every session being deleted,
-  while bulk Stop still closes tabs without asking),
+- deleting or replacing any session that has open terminal tabs (single or bulk — bulk Delete lists every session being
+  deleted, while bulk Stop still closes tabs without asking),
+- deleting or replacing a session whose status Farhelm has permanently lost,
+- deleting a single stuck session when Farhelm cannot verify what is running or cannot read its launch record (offers a
+  warned delete starting on **Cancel**; does not apply to bulk Delete or sandbox/container sessions),
+- replacing an [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) or **Codex (Farhelm)** session
+  that has an unsent draft or saved recovery messages,
 - deleting a sandbox or container session,
-- host-wide activity or mixed-selection checks on **Suspend** and **Stop and suspend** (the switch skips only the
-  open-tabs trigger there), and
+- host-wide activity or mixed-selection checks on **Suspend** and **Stop and suspend** (the switch skips Stop warnings
+  about busy agents, live shells, and open tabs there),
+- resuming a **Codex (Farhelm)** conversation when a goal is active or Farhelm cannot tell,
+- pressing `Cmd+W` immediately after a visible terminal tab closes on its own (until another key or click), and
 - confirming a [YOLO launch](/docs/using/start-a-session/#confirm-a-yolo-launch).
 
 ### Acting on several sessions at once
@@ -172,7 +188,10 @@ while the host list cannot be read. Bulk **Stop and suspend** stops the marked s
 or container, freezing any unmarked sessions on that host (keeping the host up if a Stop fails); **Resume** runs without
 asking and starts stopped containers without restoring their processes. **Restart/Replace** appears once every marked
 session has ended or been interrupted: it restarts each session Farhelm can resume and replaces the ones it cannot,
-skipping any session whose replacement would end something still running unless confirmations are skipped.
+asking once before replacing any marked sessions (including sessions with open terminal tabs once confirmed, while
+skipping replacements that would stop a running agent and **Codex (Farhelm)** sessions needing goal confirmation). Even
+with **Skip session confirmations** on, it still asks before replacing sessions with open terminal tabs, lost status, or
+unsent drafts.
 
 ## After a reboot
 
@@ -196,26 +215,36 @@ the reboot, though the agent's conversation on disk did. From there you can:
 If you open an interrupted session and leave it without clicking anything, it stays **Interrupted** until you decide
 what to do with it.
 
-## Restart an Antigravity (Farhelm) session
+## Restart an Antigravity (Farhelm) or Codex (Farhelm) session
 
-[Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) is experimental and renders its own transcript
-and prompt editor instead of running inside a terminal, so a few lifecycle details work differently:
+[Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) and
+[Codex (Farhelm)](/docs/agents/codex/#codex-farhelm) are experimental modes that render their own transcript and prompt
+editor instead of running inside a terminal, so a few lifecycle details work differently:
 
 - **After Stop or exit**: the transcript stays readable in the session view, with a quiet status line replacing the
   prompt editor. Shell tabs still close on **Stop** and stay open across **Restart**, just like any other session.
-- **Conversation tracking**: Antigravity (Farhelm) reports and resumes its conversation natively over its protocol—no
-  hooks are involved.
+- **Conversation tracking**: both report and resume their conversations natively over their protocols—no hooks are
+  involved.
 - **What Restart keeps and resets**: plain **Restart** keeps any `/model` or `/effort` choice you made during the run
-  (even after a host reboot) as long as the restarted conversation still offers it; otherwise Farhelm warns and keeps
-  the agent's own setting. **Restart with…** opens on the session's original launch settings and clears any saved
-  mid-session `/model` or `/effort` choices when you submit it (the session row and details bar still show the original
-  launch settings). Your previous transcript stays visible above a separator line—with any unfinished tool calls marked
-  cancelled—or is replaced by the agent's own replay of the conversation if it reloads rather than resuming in place.
-- **Queued prompts**: prompts still waiting in the host's prompt queue when you **Restart** are not carried into the new
-  run. Farhelm clears the queue and lists those dropped prompts in a warning so nothing runs unexpectedly (prompts lost
-  to a host reboot cannot be named).
+  (even after a host reboot; in **Codex (Farhelm)**, only once a turn has confirmed the choice) as long as the restarted
+  conversation still offers it; otherwise Farhelm warns and keeps the agent's own setting. **Restart with…** opens on
+  the session's original launch settings and clears any saved mid-session `/model` or `/effort` choices when you submit
+  it (the session row and details bar still show the original launch settings). Your previous transcript stays visible
+  above a separator line—with any unfinished tool calls marked cancelled—or is replaced by the agent's own replay of the
+  conversation if it reloads rather than resuming in place.
+- **Drafts and queued prompts**: **Restart** keeps your current draft in the prompt editor (and if the agent exited
+  while you were typing, you can still copy your draft). Prompts still waiting in the host's prompt queue when you
+  **Restart** are not carried into the new run: Farhelm clears the queue, warns about messages the agent did not receive
+  (or may not have received, noting any attached files to add again), and lets you recall their full text with `Up`.
+  After a host reboot, while Farhelm stays open, the interrupted session keeps the last queue the app saw so you can
+  copy those messages before restarting or replacing.
+- **Codex (Farhelm) active-goal check and Restart with…**: before stopping or resuming a **Codex (Farhelm)**
+  conversation, Farhelm checks whether a goal is active; if active or unknown, it asks for explicit confirmation
+  (starting on **Cancel**; skipped by bulk **Restart/Replace**) because Codex may start work and spend money before your
+  first message. **Restart with…** accepts only a root conversation saved by **Codex (Farhelm)** on that host in the
+  same folder (unlike Antigravity (Farhelm), which can open any conversation ID over its protocol).
 - **When Restart is unavailable**: if Farhelm does not have a resumable conversation for the session yet, you can still
-  open **Restart with…** to resume a conversation by ID, or use **Replace** to start fresh.
+  open **Restart with…** to resume an eligible conversation by ID, or use **Replace** to start fresh.
 
 ## Where to go next
 

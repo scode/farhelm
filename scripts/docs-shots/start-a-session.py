@@ -78,10 +78,29 @@ def search_name(bridge):
     bridge.wait("id:launcher-search-option-name-6-claude")
 
 
+# Recent setup rows carry content-hashed ids (`launcher-recent-<16-hex>`), so `recent_setups` resolves the live rows
+# in order and fills these shared lists before capture reads them (like `session-list.py` reorders `STATUS_CALLOUTS`).
+RECENT_REGIONS = ["id:launcher-command-navigation", "id:launcher-recents"]
+RECENT_ANNOTATIONS = [
+    Callout("id:launcher-command-navigation",
+            "With search empty, press ↓ to browse Recent setups and Enter to launch.",
+            side="left", dy=-22),
+]
+
+
 def recent_setups(bridge):
     """Open the launcher and wait for the recent setups that match its starting directory."""
     bridge.click("id:new-session-button")
-    bridge.wait("id:launcher-recent-0")
+    rows = bridge.wait_matching_ids(r"launcher-recent-[0-9a-f]{16}", count=3)
+    first, third = f"id:{rows[0]}", f"id:{rows[2]}"
+    RECENT_REGIONS[:] = ["id:launcher-command-navigation", first, third]
+    RECENT_ANNOTATIONS[:] = [
+        Highlight(first, pad=3),
+        Callout("id:launcher-command-navigation",
+                "With search empty, press ↓ to browse Recent setups and Enter to launch.",
+                side="left", dy=-22),
+        Callout(first, "Click any recent setup to fill the form.", side="left", dy=80),
+    ]
 
 
 def yolo_question(bridge):
@@ -233,15 +252,9 @@ SHOTS = [
     Shot(
         "recent-setups",
         recent_setups,
-        ["id:launcher-command-navigation", "id:launcher-recent-0", "id:launcher-recent-2"],
+        RECENT_REGIONS,
         park=LAUNCHER_PARK,
-        annotations=[
-            Highlight("id:launcher-recent-0", pad=3),
-            Callout("id:launcher-command-navigation",
-                    "With search empty, press ↓ to browse Recent setups and Enter to launch.",
-                    side="left", dy=-22),
-            Callout("id:launcher-recent-0", "Click any recent setup to fill the form.", side="left", dy=80),
-        ],
+        annotations=RECENT_ANNOTATIONS,
         max_width=900,
     ),
     Shot(
