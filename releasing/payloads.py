@@ -1,6 +1,6 @@
 """Build and check the four Farhelm archives. Run from the checkout root with Python 3.11+.
 
-The builders own native execution. Assembly and the public validator both run on Linux x86-64
+The Mac builder and separate ARM verifier execute their native CLIs. Assembly and public validation run on x86-64
 and check the entire set. Hashes bind the native checks to the bytes crossing those boundaries.
 """
 
@@ -21,7 +21,7 @@ X86 = "x86_64-unknown-linux-musl"
 DESKTOP = "farhelm-desktop"
 TARGETS = {"mac": MAC, "arm": ARM, "linux": X86}
 # Adding a binary crate must never opt it into distribution. The parity test compares
-# these four choices with the payloads the installed helm knows how to provision.
+# these four choices with the shared installer and provisioning inventory.
 ARCHIVES = {f"farhelm-{target}.tar.gz": ("farhelm", target) for target in TARGETS.values()}
 ARCHIVES[f"{DESKTOP}-{MAC}.tar.gz"] = (DESKTOP, MAC)
 ICON = Path("packaging/farhelm-desktop/Farhelm.icns")

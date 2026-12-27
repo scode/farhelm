@@ -132,6 +132,7 @@ second clippy run on floating stable is needed.
 - `python3 releasing/check-changelog.py format` and `python3 releasing/check-changelog.py --self-test` (release-note
   format, including the v0.40.0 policy section, optional `General release commentary`, folded PR coverage and headlines
   in finalized highlights, and fragment and announcement checks)
+- `python3 -B releasing/test-payloads.py`
 - `python3 releasing/finalize-release-notes.py --self-test`
 - `python3 releasing/notes-review-page.py --self-test` (legacy standalone page; includes link attribute escaping and
   HTTP(S)/relative-only targets)
@@ -361,8 +362,6 @@ Running it in the middle of the sweep competes with the sweep for the machine; p
 its timing-sensitive phases (the nextest phases come first) or after it finishes, and do not count the sweep's own
 pre-fix result as evidence for the fix. A fix waiting for that required check is not ready to land; once the check
 passes, land it without waiting for unrelated work.
-
-Run `python3 -B releasing/test-payloads.py` before the hosted rehearsal to check archive layout and handoff failures.
 
 ## 4. Release gate and CI in GitHub
 
