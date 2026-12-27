@@ -3,7 +3,6 @@
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
 - [`stop-first-then-clear`](reports/stop-first-then-clear.report.md) landed 2026-12-26 in #6721, #6722, #6723: Let Escape always stop an agent in the Farhelm interface, and make `/clear` refuse on a busy one instead of discarding messages.
-- [`file-link-refusal-advice`](reports/file-link-refusal-advice.report.md) landed 2026-12-26 in #6747: Give closed-preview file-link click refusals accurate hover-again advice and preserve repeat-click explanations in terminals and conversations.
 - [`failed-agent-delete-replace-words`](reports/failed-agent-delete-replace-words.report.md) landed 2026-12-26 in #6746: Stop claiming a failed Antigravity (Farhelm) agent "has ended" in Delete and Replace confirmation prompts.
 - [`claude-settings-flag-clash`](reports/claude-settings-flag-clash.report.md) landed 2026-12-26 in #6761, #6764: Skip Farhelm's `--settings` injection at spawn (with a notification) when a declared-Claude command or pre-reservation stored Claude launch passes `--settings`, add UI hints and silent-hook advice, and record the verified Claude 2.1.358 probe.
 - [`question-box-scroll-cursor`](reports/question-box-scroll-cursor.report.md) landed 2026-12-26 in #6765: Keep the active typing line in view smoothly as growing text boxes wrap inside focus scroll regions, and reveal single-line fields on edit too.
