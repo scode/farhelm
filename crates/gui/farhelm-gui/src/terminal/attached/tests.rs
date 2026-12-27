@@ -11372,6 +11372,42 @@ fn a_composition_reaches_the_program_only_when_it_commits(cx: &mut TestAppContex
     assert_eq!(h.sent(), [(text("é"), true), (key("Enter", 13), true)]);
 }
 
+/// A dead key pressed inside a template sequence must not outlive it. On Linux the sequence takes the letter that ends
+/// the composition, so a mark left on the terminal would hold back Enter and Ctrl+C from the agent until another
+/// character was typed. Specified: with the key capture armed a mark leaves the terminal as not composing, and Enter
+/// reaches the program once the capture is over.
+#[gpui::test]
+fn a_dead_key_in_a_sequence_leaves_no_composition_behind(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_showing("screen");
+    let owner = h.owner.clone();
+    h.choose(&owner);
+    h.cx.update(|_, cx| {
+        assert!(actions::arm_key_capture(
+            |_, _, _| actions::Captured::Consumed,
+            |_| (),
+            cx
+        ));
+    });
+    let marked = text_input(&mut h, |handler, window, cx| {
+        handler.replace_and_mark_text_in_range(None, "´", None, window, cx);
+        handler.marked_text_range(window, cx)
+    });
+    let mac = THIS_PLATFORM == Platform::Mac;
+    assert_eq!(marked, mac.then_some(0..1));
+    if mac {
+        // The input method takes the letter there, and hands the terminal the finished text.
+        text_input(&mut h, |handler, window, cx| {
+            handler.replace_text_in_range(None, "á", window, cx)
+        });
+    } else {
+        keys(h.cx, "a");
+    }
+    h.cx.update(|_, cx| actions::disarm_key_capture(cx));
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(key("Enter", 13), true)]);
+}
+
 /// A Linux dead key is composed by the platform: the dead key itself types nothing, and the composed key arrives with
 /// the composed character as its text, which goes to the program through the input handler. That ends the dead-key
 /// sequence: left pending, the mapping held back the next key that sends a sequence, so Enter after a composed `é`

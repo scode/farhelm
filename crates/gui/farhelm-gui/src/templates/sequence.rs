@@ -66,8 +66,8 @@ pub enum Input {
 
 /// The character a key's printed text types into the word, or `None` when it is not one printable character: a dead
 /// key's name, a control character, or several scalars. The armed listener's rule in the old app, which counted Unicode
-/// scalars rather than UTF-16 units so an astral character such as an emoji is still one character. A key with no
-/// printable character cancels the sequence, which is the caller's to do. Space passes this rule too, so the caller
+/// scalars rather than UTF-16 units so an astral character such as an emoji is still one character. What a
+/// key with no printable character does is the caller's to decide (R-RQRZR). Space passes this rule too, so the caller
 /// classifies Space as [`Input::Space`] before asking.
 pub fn printable(text: &str) -> Option<char> {
     let mut chars = text.chars();

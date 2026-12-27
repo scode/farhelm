@@ -49,7 +49,8 @@ in the root parts `templates` and `templates-quick-launch`.
 - R-V68XJ: Launcher text fields begin a sequence on the chord only with nothing selected; with a selection a Mac field
   keeps Cut and a Linux field leaves the chord to the field (per-platform details in detail).
 - R-RQRZR: While a sequence is armed, every key-down goes to it first: sequence keys feed it, Escape and a second prefix
-  cancel and are consumed, anything else cancels and passes on (refused prefix excepted, R-HMNHB).
+  cancel and are consumed. Keep unexpected keys inside the sequence. Only deliberate unrelated shortcuts cancel and pass
+  on (refused prefix excepted, R-HMNHB).
 - R-VWH4W: A press in the window, the window going inactive, a reset, or a dialog opened since the prefix (at the next
   key) also cancel a sequence; commits without a key-down are dropped while armed.
 - R-SG8P5: The sequence pill is the layer manager's display-only amber pill with a halo, anchored to the main pane in
@@ -326,13 +327,18 @@ accepted prefix:
   bare main-row digit, by physical key, together with the character it prints; the number and ⚡ chords; Space; Tab;
   Backspace.
 - Escape and a second prefix cancel the sequence and are consumed.
-- Anything else, including a keypad digit and a key that types nothing (a dead key on Linux, a key mid-composition),
-  cancels and goes on to its normal target.
+- Plain Enter resolves the sequence.
+- Unrelated app shortcuts, including the configured dictation key, cancel and pass through. So do character or Space
+  chords with Control, the platform modifier or Linux Alt. Mac Option can type text, so Option alone with a character
+  stays in the bar.
+- Ignore other unexpected input, including keypad digits, modified editing keys and keys that produce no text (a dead
+  key on Linux, a key mid-composition).
 
-Held repeats of a sequence key are taken and add nothing.
+Held repeats during capture are taken and add nothing.
 
 enforced_by: test:armed_tests.rs::sequence_keys_are_sorted_as_the_old_classifier_did,
-test:armed_tests.rs::other_keys_sort_as_cancelling_and_passing_on,
+test:armed_tests.rs::only_unrelated_shortcuts_pass_through,
+test:armed_tests.rs::the_configured_dictation_key_passes_through,
 test:armed_tests.rs::escape_cancels_and_never_reaches_the_program,
 test:armed_tests.rs::modifiers_alone_and_held_repeats_change_nothing
 

@@ -19,10 +19,9 @@
 //!   and neither runs anything. The user may already be typing a name into what looks like a normal sequence.
 //! - **The capture.** While armed, the actions module's key capture slot hands every key-down here first, ahead of the
 //!   terminal, the bindings and the number-key rows. For accepted sequences, [`classify`] sorts the keys.
-//!   Sequence keys feed the model.
-//!   Escape and a second prefix end the sequence and stop there; Enter ends it and resolves it; anything else ends it
-//!   and goes on to wherever it would have gone ([`Captured::Cancel`]). Held repeats of a sequence key are taken and do
-//!   nothing. The key that ends the sequence and stops there arms the focus coordinator's held-key guard
+//!   Sequence keys feed the model. Escape and a second prefix cancel. Enter resolves the sequence. Only an unrelated
+//!   shortcut cancels and passes through ([`Captured::Cancel`]). Unexpected keys and repeats stay in the bar.
+//!   The key that ends the sequence arms the focus coordinator's held-key guard unless it passes through
 //!   ([`crate::focus::note_closing`]), so the rest of its hold reaches neither what has focus nor what Enter opened.
 //!   Modifiers alone never arrive (GPUI reports them as modifier changes), so they cancel nothing. There is no timeout.
 //! - **Other cancels**: a press anywhere in the window ([`watch_presses`]), the window going inactive, and a reset of
@@ -39,12 +38,13 @@
 //!   applies the queue to the launcher's draft or shows the refusal there, opening nothing.
 //!
 //! A composition can send committed text without a key-down, so it bypasses the capture slot. The terminal's input
-//! handler drops these commits while the sequence is armed.
+//! handler drops these commits while the sequence is armed. A launcher field takes them (R-52JBW). On
+//! Linux the letter that finishes a dead key's accent arrives as an ordinary key, which goes to the sequence, so
+//! [`on_key`] has the field discard the accent it marked. If the next key doesn't finish the accent, or a click
+//! interrupts it, the system types its own copy of the accent into the field.
 //!
-//! NOTE: A keypad digit cancels the sequence and goes on to its target, as in the old app ("Numpad digits retain
-//! cancellation and pass-through"), so a word never starts with a keypad digit by accident. Only a key that carries its
-//! native identity can be told apart: a keypad digit an input method commits, or one the test bridge injects, has none
-//! and reads as the main row's digit (`actions::PhysicalKeyId::typed_in`).
+//! NOTE: A keypad digit with native identity stays out of both the word and the number shortcuts. Without that
+//! identity a simulated digit looks like the main row's digit (`actions::PhysicalKeyId::typed_in`).
 
 use farhelm_input_mapping::{NativeIdentity, Platform, physical_keypad_digit};
 use gpui::{
@@ -97,20 +97,15 @@ pub(super) enum Key {
     /// dropped the chord, so nothing else happened; here the key would otherwise reach the prefix's binding and arm a
     /// new, empty sequence.
     Prefix,
-    /// Anything else (arrows, other chords, Shift+Enter, a key that types nothing, a keypad digit): cancel, and let the
-    /// key go on to its normal target.
-    Other,
+    /// Keep capture even though the bar has no edit for this key. The next Enter still belongs here.
+    Ignore,
+    /// A deliberate shortcut such as Ctrl+C cancels and goes to its normal target.
+    Shortcut,
 }
 
-/// Sort `event` as typed on `platform`, by the old armed listener's rules, in its order: Escape; a number chord, by
-/// physical key; a bare number key, by physical key, with the character the layout prints; the ⚡ chord; plain Enter;
-/// the prefix; a keypad digit (which cancels); Space with or without Shift; plain Tab and Backspace; a printable
-/// character with nothing but Shift held; and everything else. The platform is a parameter so the Mac's chords can be
-/// tested where the suite runs.
-///
-/// A character is the one the platform reports the key types (`key_char`), never the key's name, so a dead key on
-/// Linux or a key held mid-composition, which types nothing yet, cancels. A Mac accent key reports its accent as text and
-/// adds it.
+/// Recognize the sequence's own chords before letting unrelated shortcuts through. Unknown keys stay in the bar
+/// even when they produce no text, as happens for a dead key on Linux. A Mac accent key can type its own accent.
+/// Taking the platform explicitly lets the suite exercise both sets of chords.
 pub(super) fn classify(platform: Platform, event: &KeyDownEvent) -> Key {
     let keystroke = &event.keystroke;
     let held = &keystroke.modifiers;
@@ -129,13 +124,17 @@ pub(super) fn classify(platform: Platform, event: &KeyDownEvent) -> Key {
     if key == "escape" {
         return Key::Escape;
     }
-    if let Some(digit) = actions::physical_on(platform, event).and_then(number_key) {
-        return Key::Input(Input::NumberChord(digit));
+    // A layout can give a physical shortcut a nonprinting key name, even a dead key.
+    if let Some(row) = actions::physical_on(platform, event) {
+        return match number_key(row) {
+            Some(digit) => Key::Input(Input::NumberChord(digit)),
+            None => Key::Shortcut,
+        };
     }
     if bare && let Some(digit) = actions::physical_key_at(event).and_then(number_key) {
         return match typed(keystroke) {
             Some(text) => Key::Input(Input::Digit { key: digit, text }),
-            None => Key::Other,
+            None => Key::Ignore,
         };
     }
     if is_chord(keystroke, mark) {
@@ -148,15 +147,25 @@ pub(super) fn classify(platform: Platform, event: &KeyDownEvent) -> Key {
         return Key::Prefix;
     }
     if keypad_digit(event) {
-        return Key::Other;
+        return Key::Ignore;
     }
+    // Option on a Mac types characters, including dead accents. An unsupported edit must stay in the bar.
+    let meta = held.alt && platform == Platform::Linux;
     match key {
         "space" if textual => Key::Input(Input::Space),
         "tab" if bare => Key::Tab,
         "backspace" if bare => Key::Input(Input::Backspace),
         _ => match typed(keystroke) {
             Some(c) if textual => Key::Input(Input::Character(c)),
-            _ => Key::Other,
+            // A shortcut can produce no text (Ctrl+C) or use an editing key (Delete Session on Linux).
+            // Check the app's own bindings before rejecting modified editing keys.
+            _ if actions::owner_on(platform, event) == actions::KeyOwner::App => Key::Shortcut,
+            _ if (held.control || held.platform || meta)
+                && (key.chars().count() == 1 || key == "space") =>
+            {
+                Key::Shortcut
+            }
+            _ => Key::Ignore,
         },
     }
 }
@@ -324,6 +333,12 @@ fn on_key(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> Captured {
         end(window, cx);
         return Captured::Cancel;
     }
+    if actions::THIS_PLATFORM == Platform::Linux {
+        // The system marks the accent in the focused field before it reports the dead key itself. Left there, it would
+        // turn into ordinary text when the field loses focus, though its letter went to the sequence. A Mac's input
+        // method takes the next letter only while it sees the mark, and finishes the text in the field itself.
+        window.dispatch_action(Box::new(actions::DiscardComposition), cx);
+    }
     let key = classify(actions::THIS_PLATFORM, event);
     if view.read(cx).refusal.is_some() {
         // Even a stray key must stay here. Passing it on would also send the rest of the name to the program.
@@ -334,12 +349,6 @@ fn on_key(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> Captured {
         return Captured::Consumed;
     }
     if event.is_held {
-        // R-22S0V: "Repeated held keys add nothing to a sequence and never launch again". A held key that is not the
-        // sequence's is one more non-sequence key.
-        if key == Key::Other {
-            end(window, cx);
-            return Captured::Cancel;
-        }
         return Captured::Consumed;
     }
     match key {
@@ -365,7 +374,8 @@ fn on_key(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> Captured {
             end(window, cx);
             focus::note_closing(true, window, cx);
         }
-        Key::Other => {
+        Key::Ignore if !actions::voice_shortcut_matches(event, window, cx) => {}
+        Key::Shortcut | Key::Ignore => {
             end(window, cx);
             return Captured::Cancel;
         }

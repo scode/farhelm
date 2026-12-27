@@ -75,7 +75,7 @@ fn chords(platform: Platform) -> [&'static str; 3] {
     }
 }
 
-/// The old classifier's oracle is the specification of which keys belong to a sequence, and a key sorted wrong either
+/// The accepted sequence keys still follow the old classifier's oracle. A key sorted wrong either
 /// leaks into the terminal's program or silently drops typing. Specified, on both platforms: the number chord queues its
 /// digit and the ⚡ chord the mark, by the platform's modifiers; the prefix is the prefix; a bare digit is a number key
 /// carrying the character its layout prints (`é` on the key at 1's position); letters, Shift capitals and an astral
@@ -135,18 +135,30 @@ fn sequence_keys_are_sorted_as_the_old_classifier_did() {
     }
 }
 
-/// Every key the sequence does not take must cancel it and reach its normal target, so it must sort as `Other`: an
-/// over-eager rule would eat a chord or an arrow the user meant for the terminal. Specified, from the oracle, on both
-/// platforms: Shift+Tab, Shift+Backspace, Shift+Enter and Ctrl+Enter, arrows and function keys, letters with Ctrl or
-/// Alt, the number and ⚡ chords with a modifier too many, a key that types nothing (a dead key) or a control
-/// character, and a keypad digit, which never starts a word.
+/// A stray key must never hand the next Enter to the program. Both platforms keep unsupported input in the
+/// bar, including modified editing keys, while still letting deliberate unrelated shortcuts through.
 #[test]
-fn other_keys_sort_as_cancelling_and_passing_on() {
+fn only_unrelated_shortcuts_pass_through() {
+    assert_eq!(classify(Platform::Linux, &typed("alt-a")), Key::Shortcut);
+    let mut option = typed("alt-l");
+    option.keystroke.key_char = Some("@".into());
+    assert_eq!(classify(Platform::Mac, &option), Key::Ignore);
+
+    let mut enlarge = native(NativeKeyIdentity::Xkb("AE12".into()), "dead_grave", None);
+    enlarge.keystroke.modifiers.control = true;
+    enlarge.native_key.as_mut().unwrap().shift = true;
+    assert_eq!(classify(Platform::Linux, &enlarge), Key::Shortcut);
+
     for platform in [Platform::Mac, Platform::Linux] {
         let sorted = |event: &KeyDownEvent| classify(platform, event);
         let extra = match platform {
-            Platform::Mac => ["cmd-shift-3", "cmd-shift-p", "cmd-alt-3"],
-            Platform::Linux => ["ctrl-shift-alt-3", "ctrl-shift-alt-p", "ctrl-3"],
+            Platform::Mac => ["cmd-shift-3", "cmd-shift-p", "cmd-alt-3", "cmd-w"],
+            Platform::Linux => [
+                "ctrl-shift-alt-3",
+                "ctrl-shift-alt-p",
+                "ctrl-3",
+                "ctrl-shift-backspace",
+            ],
         };
         for chord in [
             "shift-tab",
@@ -156,29 +168,33 @@ fn other_keys_sort_as_cancelling_and_passing_on() {
             "down",
             "left",
             "f5",
-            "ctrl-a",
-            "alt-a",
-        ]
-        .into_iter()
-        .chain(extra)
-        {
-            assert_eq!(sorted(&typed(chord)), Key::Other, "{platform:?}: {chord}");
+            "ctrl-left",
+            "alt-backspace",
+        ] {
+            assert_eq!(sorted(&typed(chord)), Key::Ignore, "{platform:?}: {chord}");
+        }
+        for chord in ["ctrl-a"].into_iter().chain(extra) {
+            assert_eq!(
+                sorted(&typed(chord)),
+                Key::Shortcut,
+                "{platform:?}: {chord}"
+            );
         }
         let dead = native(
             NativeKeyIdentity::Xkb("AD11".into()),
             "dead_circumflex",
             None,
         );
-        assert_eq!(sorted(&dead), Key::Other, "a dead key types nothing yet");
+        assert_eq!(sorted(&dead), Key::Ignore, "a dead key types nothing yet");
         let control = native(NativeKeyIdentity::Xkb("AD07".into()), "u", Some("\u{1}"));
-        assert_eq!(sorted(&control), Key::Other, "a control character");
+        assert_eq!(sorted(&control), Key::Ignore, "a control character");
         let keypad = match platform {
             Platform::Mac => NativeKeyIdentity::Mac(0x55),
             Platform::Linux => NativeKeyIdentity::Xkb("KP3".into()),
         };
         assert_eq!(
             sorted(&native(keypad, "3", Some("3"))),
-            Key::Other,
+            Key::Ignore,
             "{platform:?}: a keypad digit"
         );
     }
@@ -503,17 +519,33 @@ fn the_pill_fades_in_once_per_sequence(cx: &mut TestAppContext) {
     );
 }
 
-/// R-APRGK: "Non-sequence keys, including arrows, other chords and Shift+Enter, cancel and reach their normal target".
-/// A cancelling key that was swallowed would lose the user's keystroke. Specified: an arrow ends the sequence and is
-/// sent to the program, once; so is Shift+Enter on a new sequence.
+/// A stray key followed by more typing and Enter could answer a permission question in the focused terminal.
+/// Exercise the native keypad path too. A simulated "3" alone would exercise the main row instead.
 #[gpui::test]
-fn a_non_sequence_key_cancels_and_reaches_the_program(cx: &mut TestAppContext) {
+fn unexpected_keys_keep_typing_and_the_terminator_out_of_the_program(cx: &mut TestAppContext) {
     let mut main = open_main(cx, true);
-    for key in ["down", "shift-enter"] {
+    for finish in ["escape", "enter"] {
         main.arm();
-        keys(main.cx, key);
-        assert_ended(&mut main, key);
-        assert_eq!(main.program_input(), 1, "{key} reached the program once");
+        keys(main.cx, "w");
+        let keypad = match actions::THIS_PLATFORM {
+            Platform::Mac => NativeKeyIdentity::Mac(0x55),
+            Platform::Linux => NativeKeyIdentity::Xkb("KP3".into()),
+        };
+        main.cx.simulate_event(native(keypad, "3", Some("3")));
+        settle(main.cx);
+        keys(
+            main.cx,
+            "down left home end delete shift-tab shift-enter shift-backspace",
+        );
+        main.held("down");
+        keys(main.cx, "e b");
+        assert_eq!(main.state(), (vec![], "web".into()));
+        assert!(main.pill_drawn());
+        // Finish with an empty word so Enter has no template to launch.
+        keys(main.cx, "backspace backspace backspace");
+        keys(main.cx, finish);
+        assert_ended(&mut main, finish);
+        assert_eq!(main.program_input(), 0, "nothing leaked through {finish}");
     }
 }
 
@@ -639,18 +671,35 @@ fn a_key_held_after_it_ends_a_sequence_leaves_new_session_alone(cx: &mut TestApp
     assert_eq!(main.program_input(), 0, "nothing reached the program");
 }
 
-/// Why this matters: a key that is not the sequence's cancels it and goes on to where the user aimed it (R-APRGK), and
-/// holding it there is as deliberate as the press: held Down keeps walking an agent's menu.
-///
-/// Specified: Down pressed while a sequence is armed ends it and reaches the program, and so does each of its repeats.
+/// A function key has no edit in the bar, but the user can bind one to dictation. Only the configured
+/// key should cancel entry and reach the dictation handler.
+#[gpui::test]
+fn the_configured_dictation_key_passes_through(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, true);
+    main.helm.push(change(preferences_state(Preferences {
+        visit_history: vec!["a".into()],
+        voice_shortcut: Some("f8".into()),
+        ..Default::default()
+    })));
+    settle(main.cx);
+    main.arm();
+    keys(main.cx, "f7");
+    assert!(main.armed());
+    keys(main.cx, "f8");
+    assert_ended(&mut main, "dictation");
+    assert_eq!(main.program_input(), 0);
+}
+
+/// The ending-key guard protects keys the sequence consumed. It must leave an unrelated shortcut and its
+/// repeats alone so a user can still send the chord straight to the terminal.
 #[gpui::test]
 fn a_cancelling_key_that_passes_on_keeps_its_repeats(cx: &mut TestAppContext) {
     let mut main = open_main(cx, true);
     main.arm();
-    keys(main.cx, "down");
-    assert_ended(&mut main, "Down");
-    main.held("down");
-    main.held("down");
+    keys(main.cx, "ctrl-c");
+    assert_ended(&mut main, "Ctrl+C");
+    main.held("ctrl-c");
+    main.held("ctrl-c");
     assert_eq!(main.program_input(), 3, "the press and both repeats");
 }
 

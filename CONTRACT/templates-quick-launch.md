@@ -78,7 +78,7 @@ terminal-core part.
 - R-DBRVK: Number chords: other visible modals keep the keyboard, held keys act once, and the chord never reaches the
   terminal.
 - R-1SFYJ: Number shortcuts match the physical digit key regardless of the printed character; the numeric keypad is
-  excluded.
+  excluded from number shortcuts but stays inside an active sequence (R-APRGK).
 - R-JPF35: Each template row's key button opens a menu (No shortcut, 1–9, 0) with descriptions naming occupants;
   choosing moves the key.
 - R-W02KS: A template has at most one number key and each key at most one template.
@@ -125,8 +125,9 @@ terminal-core part.
   its bottom over the launcher.
 - R-RJXBB: While a word is typed, up to five matching names from the current template list show below the pill (exact
   first), follow template changes live, and never decide what Enter launches unless Tab completes one (R-NRR41).
-- R-APRGK: A sequence has no timeout; Escape, a click, a window switch, a dialog or any non-sequence key cancels it
-  (lone modifiers do not). For a refused prefix see R-HMNHB.
+- R-APRGK: A sequence has no timeout. Escape, a second prefix, a click, a window switch, a dialog or a deliberate
+  unrelated shortcut cancels it. Keypad digits and unsupported editing keys stay in the bar. For a refused prefix see
+  R-HMNHB.
 - R-22S0V: Repeated held keys add nothing to a sequence and never launch again or start one, and the key that ends a
   sequence does nothing more until it is pressed again (exceptions in detail).
 
@@ -376,8 +377,11 @@ test:crates/gui/farhelm-gui/src/actions_tests.rs::every_physical_shortcut_runs_f
 
 ### R-1SFYJ: Physical digit keys
 
+Inside a sequence, ignore keypad digits even when they print the same character as a main-row key.
+
 enforced_by: test:crates/gui/farhelm-gui/src/actions_tests.rs::the_position_decides_whatever_the_layout_prints,
-test:crates/gui/farhelm-gui/src/actions_tests.rs::keypad_digits_and_extra_modifiers_do_not_match
+test:crates/gui/farhelm-gui/src/actions_tests.rs::keypad_digits_and_extra_modifiers_do_not_match,
+test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::unexpected_keys_keep_typing_and_the_terminator_out_of_the_program
 
 ### R-JPF35: The key menu
 
@@ -577,12 +581,14 @@ test:crates/gui/farhelm-gui/src/templates/sequence_tests.rs::matching_names_are_
 
 ### R-APRGK: What cancels a sequence
 
-For a refused prefix R-HMNHB governs the keys. Otherwise Escape cancels and is consumed. A click, switching windows or
-opening a dialog cancels. Non-sequence keys, including arrows, other chords and Shift+Enter, cancel and reach their
-normal target. Meta, Control and Shift on their own do not cancel.
+For a refused prefix R-HMNHB governs the keys. Otherwise Escape cancels and is consumed. A second prefix does the same.
+A click, switching windows or opening a dialog cancels. Only a deliberate unrelated shortcut such as Ctrl+C cancels and
+reaches its normal target. Ignore unexpected keys, including keypad digits, arrows, Shift+Backspace and Shift+Enter. The
+sequence keeps the next keystrokes through Enter or Escape. Meta, Control and Shift on their own do not cancel.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::escape_cancels_and_never_reaches_the_program,
-test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::a_non_sequence_key_cancels_and_reaches_the_program,
+test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::unexpected_keys_keep_typing_and_the_terminator_out_of_the_program,
+test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::a_cancelling_key_that_passes_on_keeps_its_repeats,
 test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::a_press_or_the_window_going_inactive_cancels,
 test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::a_dialog_keeps_the_keyboard_from_the_prefix_and_an_armed_sequence,
 test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::modifiers_alone_and_held_repeats_change_nothing

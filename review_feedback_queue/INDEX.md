@@ -49,10 +49,6 @@ consequences.
   open, one click on Stop ends a working agent and everything it started, such as a build, without asking. Restart of
   the same agent, which resumes the conversation, asks first.
 
-- [`stray-key-hands-sequence-to-agent.md`](stray-key-hands-sequence-to-agent.md) — In a template sequence, a keypad
-  digit, an arrow or Shift+Backspace ends the sequence without a word; that key, the rest of the typing and Enter go to
-  the agent in the open terminal.
-
 - [`resize-cuts-ended-agents-screen.md`](resize-cuts-ended-agents-screen.md) — After a full-screen agent dies without
   leaving full screen, narrowing the window or enlarging the text cuts off the right side of its last screen for good,
   though that screen is the only copy of its last words.
@@ -2750,8 +2746,8 @@ consequences.
   the keys instead of starting a second.
 
 - [`accented-names-untypable-in-sequence.md`](accented-names-untypable-in-sequence.md) — In a template sequence, text
-  composed with an accent key or an input method is dropped, or ends the sequence and sends the rest to the agent, so
-  names such as `análisis` cannot be typed.
+  composed with an input method, or typed with Option on a Mac, is dropped without a word, and a Mac accent key adds a
+  bare accent, so some template names cannot be typed.
 
 - [`folder-template-refused-beside-sandbox.md`](folder-template-refused-beside-sandbox.md) — With a sandbox or container
   session open, New starts out set to a new one like it, so any template with a folder is refused because of a choice
