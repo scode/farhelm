@@ -1192,8 +1192,9 @@ systemd or SSH substrate ran.
   The website build also checks the generated page against the checked-in changelog. Run both on generator changes. CI's
   website job runs this test after the website build.
 - `python3 -B releasing/test-payloads.py` checks release packaging, missing files and the CLI release mark.
-- `python3 -B releasing/test-candidate.py` checks release prerequisites, announcements, handoff IDs and skip detection.
-  Push the plain commit to `rehearsal/candidate/<unique id>` to exercise the parallel read-only gate separately.
+- `python3 -B releasing/test-candidate.py` checks release prerequisites, announcements, retries, handoff IDs and skip
+  detection. Push the plain commit to `rehearsal/candidate/<unique id>` to exercise the parallel read-only gate
+  separately.
 - `python3 -B releasing/test-publication.py` checks exact release inventory, metadata, tag binding and publication
   arguments, listing retries and public download hashes. Only the tag workflow publishes.
 - `python3 scripts/install-pinned-cargo-deny.py`, then `<printed directory>/cargo-deny --locked check licenses sources`
