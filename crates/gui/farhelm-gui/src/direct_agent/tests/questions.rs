@@ -1194,40 +1194,137 @@ fn a_cover_restarts_the_forms_guard(cx: &mut TestAppContext) {
     }
 }
 
-/// Why: a permission can be holding up a command, so it comes first (R-N40W8), but the form must neither vanish from
-/// the count nor lose what was entered.
-///
-/// Spec: a permission request that arrives over an open form takes its place and the line counts both. The permission's
-/// keys answer the permission. The form is a strip afterwards, with its answers.
+/// A command can wait for permission while the user picks a drink. The activity line counts both
+/// waits and Tab lets a number answer the permission without changing the selected drink.
 #[gpui::test]
-fn a_permission_request_takes_the_place_of_an_open_form(cx: &mut TestAppContext) {
+fn a_permission_request_keeps_the_open_form(cx: &mut TestAppContext) {
     let mut h = Harness::waiting(cx);
     h.ask_open(coffee("q1"));
     keyboard(&mut h, "1", false);
     h.send(Event::PermissionRequested(three_way_ask("r1", None)));
     h.present();
-    assert!(!h.dock_drawn());
+    assert!(h.dock_drawn());
     assert!(test_support::drawn(h.cx, ASK_BAR_ID));
     assert!(h.status().contains("2 waiting"), "{}", h.status());
-    assert!(h.editor_focused(), "the request leaves focus in chat");
     advance(h.cx, ASK_GUARD);
-    tab_to_answers(&mut h);
+    keys(h.cx, "tab");
     keyboard(&mut h, "2", false);
     assert_eq!(h.sent(), [answered("r1", "o-always")]);
     h.send(resolved("r1", "o-always"));
     h.present();
-    assert!(!h.dock_drawn());
-    h.click_control(ANSWER_ID);
+    assert!(h.dock_drawn());
     assert_eq!(h.chosen(), ["Espresso"]);
 }
 
-/// Why: a permission request comes at any moment, also while an input method still holds the last word, which no change
-/// event has reported. And a form that gave way must not later come back over a prompt the user has begun since.
-///
-/// Spec: text being composed in a form's text box when a permission request takes the form's place is in the form
-/// afterwards. A view made again for the session then shows the form as a strip, and it is still there when opened.
+/// A replacement request or late acknowledgement must never restore an older answer.
+/// Escape and answering both return to the field immediately, even before the agent replies.
 #[gpui::test]
-fn a_form_put_away_keeps_what_was_being_composed_and_stays_away(cx: &mut TestAppContext) {
+fn permission_navigation_preserves_edits_across_requests(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask_open(request("q1", vec![text("name", "Which name?")]));
+    keys(h.cx, "tab");
+    h.type_in("keep");
+    let input = h.read(|view, _| view.question_input_state()).unwrap();
+    h.send(Event::PermissionRequested(three_way_ask("r1", None)));
+    h.present();
+    advance(h.cx, ASK_GUARD);
+    h.type_in("a");
+    keys(h.cx, "tab");
+    assert!(option_node(&test_support::frame(h.cx), 0).flags.focused);
+    keys(h.cx, "escape");
+    assert!(h.cx.update(|window, cx| input.focus_handle(cx).is_focused(window)));
+    h.type_in("b");
+    assert!(h.sent().is_empty());
+    h.send(resolved("r1", "o-no"));
+    h.send(Event::PermissionRequested(three_way_ask("r2", None)));
+    h.present();
+    advance(h.cx, ASK_GUARD);
+    keys(h.cx, "tab");
+    pick_answer(&mut h, "down", 1);
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [answered("r2", "o-always")]);
+    assert!(h.cx.update(|window, cx| input.focus_handle(cx).is_focused(window)));
+    h.type_in("c");
+    h.send(resolved("r2", "o-always"));
+    h.present();
+    assert_eq!(h.read(|_, cx| input.text(cx).to_string()), "keepabc");
+}
+
+/// Choosing the session is different from returning from a permission request. Even if the last
+/// edit was in a mixed step's text box, the session's home target must still take a choice by number.
+#[gpui::test]
+fn choosing_the_session_returns_to_choices_after_editing_optional_text(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask_open(coffee("q1"));
+    keyboard(&mut h, "2", false);
+    let input = h.read(|view, _| view.question_input_state()).unwrap();
+    h.cx.update(|window, cx| {
+        focus::focus_control(&input.focus_handle(cx), &focus::Mark::take(cx), window, cx);
+    });
+    settle(h.cx);
+    h.type_in("table ");
+    assert!(h.cx.update(|window, cx| input.focus_handle(cx).is_focused(window)));
+    assert_eq!(h.read(|_, cx| input.text(cx).to_string()), "table ");
+    h.choose();
+    keyboard(&mut h, "1", false);
+    assert_eq!(h.chosen(), ["Espresso"]);
+}
+
+/// On a step with both choices and a text box, returning to the step alone would send the
+/// next digit to the choices. A pointer answer must return to the box. Clearing the choice
+/// afterwards deliberately moves back to the choices, where a digit picks again.
+#[gpui::test]
+fn clicking_permission_returns_to_the_mixed_steps_text_box(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask_open(coffee("q1"));
+    keyboard(&mut h, "2", false);
+    let input = h.read(|view, _| view.question_input_state()).unwrap();
+    h.cx.update(|window, cx| {
+        focus::focus_control(&input.focus_handle(cx), &focus::Mark::take(cx), window, cx);
+    });
+    settle(h.cx);
+    h.type_in("table ");
+    h.send(Event::PermissionRequested(three_way_ask("r1", None)));
+    h.present();
+    advance(h.cx, ASK_GUARD);
+    h.click_option(0);
+    assert_eq!(h.sent(), [answered("r1", "o-once")]);
+    assert!(h.cx.update(|window, cx| input.focus_handle(cx).is_focused(window)));
+    h.type_in("1");
+    assert_eq!(h.read(|_, cx| input.text(cx).to_string()), "table 1");
+    h.send(resolved("r1", "o-once"));
+    h.present();
+    h.click_control(&format!("{DOCK_GO_ID}-clear"));
+    keyboard(&mut h, "1", false);
+    assert_eq!(h.chosen(), ["Espresso"]);
+}
+
+/// Tab must still reach Submit after visiting permission answers. In an access review, returning
+/// directly to Submit would also let a second Enter grant access without a deliberate focus move.
+#[gpui::test]
+fn permission_navigation_leaves_an_access_review_unsubmitted(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask_open(access_question(true));
+    keyboard(&mut h, "1", false);
+    keyboard(&mut h, "enter", false);
+    h.present();
+    h.send(Event::PermissionRequested(three_way_ask("r1", None)));
+    h.present();
+    advance(h.cx, ASK_GUARD);
+    keys(h.cx, "tab");
+    assert!(option_node(&test_support::frame(h.cx), 0).flags.focused);
+    keys(h.cx, "escape");
+    keyboard(&mut h, "enter", false);
+    assert!(h.sent().is_empty());
+    h.tab_to(&Harness::act("submit"));
+    keys(h.cx, "tab");
+    assert!(!option_node(&test_support::frame(h.cx), 0).flags.focused);
+}
+
+/// An input method can still hold a word that no edit event has reported. Keep the composing
+/// field focused through the request and preserve the whole answer even across a remount.
+#[gpui::test]
+fn a_permission_request_keeps_the_composing_field(cx: &mut TestAppContext) {
     let mut h = Harness::waiting(cx);
     let asked = request("q1", vec![text("name", "Which name?")]);
     h.ask_open(asked.clone());
@@ -1237,7 +1334,7 @@ fn a_form_put_away_keeps_what_was_being_composed_and_stays_away(cx: &mut TestApp
     h.cx.update(|window, cx| state.compose_for_test(Some("日本"), window, cx));
     h.send(Event::PermissionRequested(three_way_ask("r1", None)));
     h.present();
-    assert!(!h.dock_drawn());
+    assert!(h.cx.update(|window, cx| state.focus_handle(cx).is_focused(window)));
     h.send(resolved("r1", "o-always"));
     h.present();
     h.remount();
@@ -1247,8 +1344,7 @@ fn a_form_put_away_keeps_what_was_being_composed_and_stays_away(cx: &mut TestApp
     ));
     h.choose();
     h.present();
-    assert!(!h.dock_drawn(), "it was put away");
-    h.click_control(ANSWER_ID);
+    assert!(h.dock_drawn());
     let state = h.read(|view, _| view.question_input_state()).unwrap();
     assert_eq!(h.read(|_, cx| state.text(cx).to_string()), "a日本");
 }
@@ -3323,4 +3419,52 @@ fn a_live_form_can_change_steps_and_type_under_an_approval(cx: &mut TestAppConte
     h.tab_to_text_box();
     h.type_in(" out");
     assert_eq!(h.read(|_, cx| input.text(cx)), "keep");
+}
+
+/// A long request can push the field being edited below the question's scroll edge. Even at
+/// maximum zoom in the smallest pane, keep that field and the form's buttons in view. The
+/// request must leave room to read the action and scroll to a fully visible answer.
+#[test]
+fn a_long_permission_request_leaves_the_answer_in_view() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = Harness::waiting(cx);
+        h.cx.update(|_, cx| text_size::step(30, cx));
+        h.minimum_pane();
+        let mut form = request("q1", vec![text("name", "Which name?")]);
+        form.message = vec!["A long explanation."; 30].join("\n");
+        h.ask_open(form);
+        assert!(!h.whole(DOCK_INPUT_ID));
+        h.tab_to_text_box();
+        let answer = "keep\n".repeat(5);
+        h.paste_text(&answer);
+        let input = h.read(|view, _| view.question_input_state()).unwrap();
+        check_answer_end(&mut h, &input, &answer);
+
+        let mut ask = overflowing_ask();
+        let last = ask.options.len() - 1;
+        ask.body = long_edit_body();
+        h.send(Event::PermissionRequested(ask));
+        h.present();
+        check_answer_end(&mut h, &input, &answer);
+        let frame = test_support::frame(h.cx);
+        let bounds = |id| node_bounds(&frame, id);
+        assert!(!bounds(super::super::view::TRANSCRIPT_ID).is_empty());
+        assert!(!bounds(ASK_DETAILS_ID).is_empty());
+        assert!(bounds(ASK_DETAILS_ID).bottom() <= bounds(ASK_OPTIONS_ID).top());
+        assert!(bounds(ASK_KEYS_ID).bottom() <= bounds(DOCK_ID).top());
+        let submit = h.control(&Harness::act("submit")).unwrap();
+        assert!(!submit.bounds.is_empty());
+        assert_eq!(submit.visible_bounds, submit.bounds);
+        let first = option_node(&frame, 0);
+        assert!(!first.bounds.is_empty());
+        assert_eq!(first.visible_bounds, first.bounds);
+        assert!(option_node(&frame, last).visible_bounds.is_empty());
+        keys(h.cx, "tab");
+        assert!(option_node(&test_support::frame(h.cx), 0).flags.focused);
+        keys(h.cx, "end");
+        let frame = test_support::frame(h.cx);
+        let answer = option_node(&frame, last);
+        assert_eq!(answer.visible_bounds, answer.bounds);
+        assert!(h.sent().is_empty());
+    });
 }

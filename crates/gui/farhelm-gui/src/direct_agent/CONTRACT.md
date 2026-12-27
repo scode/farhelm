@@ -78,12 +78,13 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   pass. A still-matching typed fragment reopens the menu on Enter only after a close without Escape, with room and no
   blocking form waiting. Shift+Enter breaks the line unless dictation takes it (R-6VHWT). The menu hint names Enter and
   Tab only with a highlight, otherwise just Esc. A blocking form (R-YC4WY) prevents prompt sends and hides the send
-  hint. A minimized optional form leaves both alone, including voice auto-send. With the form open Enter is the form's.
-  Require review and explicit Submit for consequential answers. During a steerable turn, show and announce that Enter
-  steers and Ctrl+Enter queues, alongside a Queue button, even when settings fill the strip. With `Steer`, keep the
-  draft if the shown destination changed and require confirmed audio support before recording and again before
-  auto-send. Keep the recording for manual submission if the voice checks below fail. A child permission request alone
-  blocks voice auto-send but leaves manual starts, steering and Queue available.
+  hint. A minimized optional form leaves both alone, including voice auto-send. With the form open Enter is the form's
+  unless focus is in the permission answers (R-N40W8). Require review and explicit Submit for consequential answers.
+  During a steerable turn, show and announce that Enter steers and Ctrl+Enter queues, alongside a Queue button, even
+  when settings fill the strip. With `Steer`, keep the draft if the shown destination changed and require confirmed
+  audio support before recording and again before auto-send. Keep the recording for manual submission if the voice
+  checks below fail. A child permission request alone blocks voice auto-send but leaves manual starts, steering and
+  Queue available.
 - R-F20D9: Fold each uninterrupted stretch of thoughts and tool calls in a turn into one initially closed work-group row
   showing live counts (or `Thinking` / `Tool details`) and an inline amber failure count, settling on a matching normal
   turn end with a known duration to `Worked for <compact>` for a single uncut group or `Turn <compact>` on the last
@@ -116,11 +117,11 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   after five seconds (detail). For an idle, ready agent with none of these it is not drawn, and the lit elbow and an
   accessible `Ready` say so. The prompt strip fits its pane by moving labels above values, then cutting values after a
   picked command's name (detail). Fit context only in spare rule space, dropping its gauge first, then the whole reading
-  (R-3VV6W). Shrink permission details before scrolling options to keep the draft visible. For R-3WY57's reply ages and
-  live and frozen turn, tool, subagent and approval times, use one shared clock at a time and expose values on demand
-  (detail). Pin subagents above the line. Show confirmed background work on an otherwise idle agent. An optional form
-  keeps Answer on the line even between turns. Each undelivered prompt's warning quotes its start where available, says
-  whether it might have reached the agent and counts files to add again.
+  (R-3VV6W). Shrink permission details before scrolling options to keep the draft or open form visible. For R-3WY57's
+  reply ages and live and frozen turn, tool, subagent and approval times, use one shared clock at a time and expose
+  values on demand (detail). Pin subagents above the line. Show confirmed background work on an otherwise idle agent. An
+  optional form keeps Answer on the line even between turns unless a permission request waits. Each undelivered prompt's
+  warning quotes its start where available, says whether it might have reached the agent and counts files to add again.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9/R-47Y29: on macOS, remote loopback links, tunnelable or not, require the remote-host
@@ -530,9 +531,9 @@ says to answer the question first. `/clear` is refused the same way (R-QHC43). `
 host, which refuses them. Over a form that opened by itself, Enter in the empty editor does nothing until the guard is
 over (R-K1HWE). Then it takes the form up and goes on with a choice as it stands, or only moves into a form that has
 none, since nothing on that screen shows what Enter would agree to. In the form it goes to the next step, or submits
-where the screen has a Submit, except on a consequential review (R-K1HWE). Shift+Enter breaks a line in a plain text
-field or write-in. An optional question starts minimized. While it stays there, Enter, Queue, the slash menu and its
-shortcuts keep their ordinary meanings.
+where the screen has a Submit, except on a consequential review (R-K1HWE). With focus in the permission answers, Enter
+acts only there (R-N40W8). Shift+Enter breaks a line in a plain text field or write-in. An optional question starts
+minimized. While it stays there, Enter, Queue, the slash menu and its shortcuts keep their ordinary meanings.
 
 enforced_by: test:tests/questions.rs::a_waiting_form_holds_back_a_prompt_and_a_clear,
 test:tests/questions.rs::an_optional_form_leaves_steering_and_queue_available,
@@ -722,10 +723,10 @@ A recording starts folded to its line. The `sending…` and queued rows name a p
 the file name from the last component of its host path in every state. Only a local copy keeps the original chip name
 (R-A70GF).
 
-At every supported text size down to a 720×560 window, keep the exact permission request above the draft (R-N40W8).
-Allow for chips, warnings, uploads, the voice dictation status, the prompt strip and the slash menu. Shrink the
-scrollable details first so ordinary lists of answers still fit when they wrap. Only when the answers still overflow do
-they scroll separately (R-7Q1B1).
+At every supported text size down to a 720×560 window, keep the exact permission request above the draft or open form
+(R-N40W8). Allow for chips, warnings, uploads, the voice dictation status, the prompt strip and the slash menu. Shrink
+the scrollable details first so ordinary lists of answers still fit when they wrap. Only when the answers still overflow
+do they scroll separately (R-7Q1B1).
 
 Once the user answers a permission request, the ask bar goes and the transcript keeps one line recording the answer. A
 prompt the host holds shows as queued, apart from the prompts already sent, until it goes or is taken back, and one on
@@ -767,7 +768,8 @@ Escape gives up.
 Otherwise, for a ready agent, show the operation on one line in this order (R-P2FZ3). Only the permission request and
 the form can appear without a running turn.
 
-- A pending permission request takes precedence (`Waiting for your answer`).
+- A pending permission request takes precedence on the line (`Waiting for your answer`). Keep an open form visible and
+  editable alongside the request (R-YC4WY).
 - A blocking or open form comes next (R-YC4WY). Show `Question`, `Questions` or `Review answers` while it is open. Only
   a blocking form says `Waiting for your answer` while put away. Each includes the agent's name.
 - Show the most recently reported unfinished tool's action and first title line. Consider the whole current run,
@@ -887,9 +889,9 @@ replaces the prompt editor and says which of the three happened, without blame a
 the unsent draft text available to copy from this session, including on the recovery card.
 
 While a form waits, `Stop turn` (omitted for an optional form between turns) and `Answer →` or `Minimize` end the
-activity line, on a row of their own when the line would keep less than 180 px. Down to a 720×560 window and at every
-text size, an open form keeps its buttons and what is wrong in view and scrolls the rest, with part of the transcript
-above it.
+activity line, on a row of their own when the line would keep less than 180 px. While a permission request waits, omit
+`Answer →` for a closed form but keep `Minimize` for an open one. Down to a 720×560 window and at every text size, an
+open form keeps its buttons and what is wrong in view and scrolls the rest, with part of the transcript above it.
 
 A settled form (R-YC4WY) starts folded to one line with its age: the question and its answer when there is one answer,
 the answers joined with `·` for several, or `Question declined`, `Question dismissed` or
@@ -897,6 +899,7 @@ the answers joined with `·` for several, or `Question declined`, `Question dism
 sent and what was skipped, and for a form nobody answered only its message.
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_survives_leaving_the_session,
+test:tests/questions.rs::a_long_permission_request_leaves_the_answer_in_view,
 test:tests/pinned_time.rs::a_child_counts_time_across_the_end_of_the_turn,
 test:tests/pinned_time.rs::a_reattach_replaces_the_pinned_rows,
 test:tests/questions.rs::an_optional_question_between_turns_keeps_answer_in_reach,

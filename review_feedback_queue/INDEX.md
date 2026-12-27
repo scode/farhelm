@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`permission-interrupts-form-answer.md`](permission-interrupts-form-answer.md) — When an agent's permission request
-  arrives while the user types an answer into its question form, the form goes away, the next letters go to the prompt
-  or answer the request, and the form does not come back afterwards.
-
 - [`restart-to-update-drops-unsent-prompts.md`](restart-to-update-drops-unsent-prompts.md) — Restart to update says
   'Your sessions keep running' and quits at once. Prompts typed but not sent to agents Farhelm runs directly,
   half-filled answers to their questions and open tunnels are gone, with no question or mention.

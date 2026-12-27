@@ -84717,3 +84717,20 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   shortcuts for answering.
 - Execution: Change `mqpxuvpnrzqtvyxwtyxlvylwpqtorrox`, bookmark `plan/enter-in-chat/01-outcome`,
   [#7023](https://github.com/scode/farhelm/pull/7023/changes).
+
+## permission-interrupts-form-answer.md
+
+- Outcome: `fix spec+code`
+- Assessment: Partly confirmed by code inspection. The form saves its text and yields to the permission bar. Shortcuts
+  can resume. Whether typing mid-field actually approves a real overlapping request remains unverified. No live
+  reproduction.
+- Decision: On 2026-12-26, “Should typing in chat ever count as approving an agent’s request?” settled three items. The
+  maintainer chose “Tab to answer — Keep typing in chat. Tab moves to the answers and enables their shortcuts. Keep
+  Option or Alt plus a number from chat. Medium change.” Let the user decide when to leave an answer in progress. Update
+  R-N40W8, R-YC4WY.
+- Completion criteria: Show the permission request without taking over the form. Tab deliberately moves to the answers.
+  Preserve partial text and restore it on Escape or after answering without overwriting newer text. Keep keyboard access
+  throughout.
+- Execution: The permission request leaves the form in place. Tab visits its answers and Escape returns to the field.
+  Change `zxkqlnmszoykztpyosptnlorvpxpkksr`, bookmark `plan/preserve-answer/01-outcome`,
+  [#7026](https://github.com/scode/farhelm/pull/7026/changes).
