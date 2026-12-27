@@ -42,7 +42,7 @@
 //! region of `KERN_PROCARGS2`, with the argv region deliberately excluded
 //! (see `parse_procargs2`). A process can be claimed by a sweep only for
 //! what its parent handed it at exec, never for text it happens to have on
-//! its command line. NOTE: macOS 26+ withholds that region entirely for
+//! its command line. NOTE: macOS can withhold that region entirely for
 //! Apple platform binaries — see [`read_environ`] for the observation and
 //! what it costs the caller.
 //!
@@ -275,15 +275,16 @@ pub(crate) fn finished_exiting(pid: u32, start: u64) -> Result<bool, String> {
 /// cgroup can close that.
 ///
 /// One macOS-specific answer shape callers must know about: for an Apple
-/// PLATFORM binary, macOS 26+ answers `Some` with the environment region
+/// PLATFORM binary, macOS can answer `Some` with the environment region
 /// simply ABSENT (argv-only, even for a same-uid direct child — observed
 /// on macOS 26.5.1, where `/bin/sleep` answered 29 bytes from a megabyte
 /// buffer while a locally built child answered in full). To this module
 /// that is indistinguishable from a genuinely empty environment, so it is
 /// NOT collapsed to `None`; it surfaces as "no marker", and the residual
 /// it creates for the sweep is documented where the sweep reasons about
-/// residuals. The test pinning the behavior is
-/// `a_platform_binary_childs_environment_is_withheld_on_modern_macos`.
+/// residuals. A hosted macOS 26.7.3 runner returned the marker for
+/// the same binary. XNU’s sysctl_procargsx considers more than the
+/// image, including System Integrity Protection and caller entitlements.
 pub(crate) fn read_environ(pid: u32) -> Option<Vec<u8>> {
     imp::read_environ(pid)
 }
@@ -1927,19 +1928,17 @@ mod imp {
 /// A marked, long-lived child process for kill-sweep and environ tests —
 /// THIS test binary re-invoked in a sleeper mode, never a system binary.
 ///
-/// Why the contortion instead of `sh -c "sleep 30"`: macOS 26+ withholds
+/// Why the contortion instead of `sh -c "sleep 30"`: macOS can withhold
 /// the entire environment region of `KERN_PROCARGS2` when the target's
 /// exec'd image is an Apple PLATFORM binary — observed on macOS 26.5.1,
 /// where `/bin/sleep` and `sh` children answered argv-only (`len` covering
 /// exactly argc + exec path + argv) while the same read of a locally
 /// compiled child returned the full environment. A test child that the
 /// marker scan cannot see does not exercise the marker mechanism; it
-/// proves nothing and fails on every modern Mac. The one binary a test can
+/// proves nothing on a host that withholds it. The one binary a test can
 /// rely on being locally built — and therefore readable — is the test
 /// executable itself, which libtest happily re-invokes as a single-test
-/// child. (The withholding itself is pinned by its own test below, so if
-/// Apple ever lifts it, the record gets corrected rather than silently
-/// drifting.)
+/// child.
 ///
 /// The child announces itself on stdout before sleeping and [`spawn`]
 /// waits for that line. The handshake is load-bearing, not tidiness:
@@ -2370,9 +2369,9 @@ mod tests {
     ///
     /// The child is the test binary itself in sleeper mode, not a system
     /// binary, and on macOS that choice is what the test MEANS: see
-    /// [`super::sleeper`] for the platform-binary withholding that makes a
+    /// [`super::sleeper`] for the platform-binary withholding that can make a
     /// `sh` child unreadable there, and the companion macOS test below
-    /// that pins the withholding itself.
+    /// for the two observed answers.
     #[farhelm_testtrace::test]
     fn a_childs_exec_time_environment_is_readable_as_nul_delimited_entries() {
         let mut child = sleeper::spawn(&[("FARHELM_PROCS_TEST_MARKER", "sentinel-value")]);
@@ -2388,25 +2387,14 @@ mod tests {
         );
     }
 
-    /// macOS 26+ withholds the ENVIRONMENT region of `KERN_PROCARGS2` for
-    /// Apple platform binaries, even for a same-uid direct child: the
-    /// fetch succeeds and answers argv-only. Observed on macOS 26.5.1
-    /// (2026-08): a `/bin/sleep` child answered with `len` covering
-    /// exactly argc + exec path + argv, while the same read of this test
-    /// binary's own child returned the full environment.
-    ///
-    /// This pins a LIMITATION, deliberately: the sweep's marker scan
-    /// cannot see a reparented descendant whose exec'd image is a platform
-    /// binary (shells, chiefly), which is an accepted residual documented
-    /// on `sweep::environ_markers_of` — the deferred follow-up is a
-    /// session-id membership channel. If the marker assertion fails, Apple has
-    /// started returning environments for platform binaries again: good
-    /// news, and the cue to update that documentation rather than a bug.
-    /// Only successful reads after the sleep argv is visible count: failed
-    /// observations or the pre-exec image cannot establish withholding.
+    /// A platform child's environment can be empty (observed on macOS
+    /// 26.5.1) or include its marker (26.7.3 on a hosted runner). A
+    /// nonempty answer missing the marker would be a third behavior
+    /// worth investigating. Require a successful post-exec read so a
+    /// failed query cannot masquerade as the known gap (R-W3ZFV).
     #[cfg(target_os = "macos")]
     #[farhelm_testtrace::test]
-    fn a_platform_binary_childs_environment_is_withheld_on_modern_macos() {
+    fn a_platform_binary_childs_environment_is_empty_or_contains_its_marker() {
         let mut child = std::process::Command::new("/bin/sleep")
             .arg("30")
             .env("FARHELM_PROCS_TEST_MARKER", "sentinel-value")
@@ -2416,7 +2404,7 @@ mod tests {
             .spawn()
             .expect("spawning /bin/sleep");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        let mut marker_seen = false;
+        let mut unexpected_environment = false;
         let mut exec_seen = false;
         let mut observations = 0;
         while std::time::Instant::now() < deadline {
@@ -2430,10 +2418,14 @@ mod tests {
             if exec_seen {
                 if let Some(environ) = read_environ(child.id()) {
                     observations += 1;
-                    marker_seen = environ
+                    let marker_seen = environ
                         .split(|&b| b == 0)
                         .any(|entry| entry == b"FARHELM_PROCS_TEST_MARKER=sentinel-value");
                     if marker_seen {
+                        break;
+                    }
+                    if !environ.is_empty() {
+                        unexpected_environment = true;
                         break;
                     }
                 }
@@ -2454,9 +2446,8 @@ mod tests {
             "the platform child exited during observation"
         );
         assert!(
-            !marker_seen,
-            "macOS returned a platform binary's environment — the withholding this test \
-             pins has been lifted; update the marker-scan residual docs accordingly"
+            !unexpected_environment,
+            "macOS returned a nonempty environment without the marker"
         );
     }
 

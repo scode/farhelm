@@ -293,9 +293,11 @@ preserved and uninstall through an indirect Terminal link). The focused macOS CI
 crate, its entry test in the CLI, the agent host crate and its entry test, and the supervisor's spawning, its client,
 its host terminal runtime, discovery, the test-state cleanup and the stop command) runs only with
 `gh workflow run ci.yml --ref <branch> -f suite=uninstall-macos`; its Linux side is part of the sweep's workspace
-nextest. The same goes for that job's desktop supervisor record and stop tests and the stop's macOS process-exit check
-(`managed_supervisor::`, `procs::tests::finished_exiting`). The job also checks the updater's installed, symlinked and
-moved app cases on macOS. The sweep and rehearsal already include those tests in desktop nextest.
+nextest. The same goes for that job's desktop supervisor record and stop tests (`managed_supervisor::`). Both the
+focused job and the rehearsal's macOS leg run the supervisor's process tracking and cleanup tests (`procs::` and
+`service::sweep::`) through the recorder, including the stop's process-exit check. The focused job also checks the
+updater's installed, symlinked and moved app cases on macOS. The sweep and rehearsal already include those tests in
+desktop nextest.
 
 The workspace nextest selection includes `scoped_podman` lifecycle coverage with a real systemd user manager and fake
 Podman and conmon. Read any `SKIPPED` output as missing scope coverage. The ignored `scoped_podman_real` test runs when

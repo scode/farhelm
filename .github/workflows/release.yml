@@ -301,6 +301,14 @@ jobs:
             --kind release --selection 'macOS installed uninstall acceptance' --concurrency 'one fixture at a time' \
             --output-root "$RUNNER_TEMP/test-run-evidence" \
             -- python3 scripts/test-uninstall.py --binary target/debug/farhelm --installer scripts/install.sh
+
+          # The sweep reads the Mac process table through sysctl. The Linux
+          # workspace run exercises the same cleanup logic against procfs.
+          python3 scripts/record-test-run.py \
+            --runner nextest --kind release --selection 'macOS process tracking and cleanup tests' --concurrency '4 nextest slots; retries 0' \
+            --output-root "$RUNNER_TEMP/test-run-evidence" \
+            -- cargo nextest run --locked "${shared[@]}" \
+            -E 'package(farhelm-supervisor) & kind(lib) & test(/^procs::|^service::sweep::/)'
       - name: "Compile and test the window half of the Mac release"
         if: "runner.os == 'macOS'"
         run: |

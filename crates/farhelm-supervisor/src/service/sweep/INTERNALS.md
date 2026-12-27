@@ -29,8 +29,8 @@ the environment Delete's lock order, and what is left of the retired supervisor-
   log a capped best-effort member snapshot or mark it unavailable.
 - R-M91P1: On macOS the marker is read only from the environment region of `KERN_PROCARGS2`, with argv discarded, so
   command-line text never claims a process.
-- R-W3ZFV: macOS 26+ withholds the environment of Apple platform binaries, so a reparented descendant exec'd into one
-  escapes the marker scan; the PPID closure still reaps it in-tree (accepted).
+- R-W3ZFV: macOS can withhold the environment of Apple platform binaries. A reparented descendant with a hidden
+  environment escapes the marker scan. The PPID closure still reaps it in-tree (accepted).
 - R-80D5P: A session-ID membership channel is the planned close for the macOS residual, deferred until the gap proves to
   matter in practice.
 
@@ -192,13 +192,15 @@ test:crates/farhelm-supervisor/src/procs.rs::a_marker_on_the_command_line_never_
 
 ### R-W3ZFV: The macOS platform-binary residual
 
-Beyond R-VWAAM (processes whose environment the system withholds can survive on unscoped launches): macOS 26 and later
-withhold the environment region of `KERN_PROCARGS2` for Apple platform binaries even from a same-uid parent (observed on
-real hardware, pinned by a macOS-only test). A reparented descendant exec'd into `/bin/sh` or another platform binary
-therefore escapes the marker scan on macOS; the PPID closure still reaps it while it remains in the terminal's tree.
+XNU (`bsd/kern/kern_sysctl.c`, `sysctl_procargsx`) normally withholds the environment of a restricted child on a release
+kernel with System Integrity Protection enabled. An entitlement can allow the read. On macOS 26.5.1 a same-uid parent
+received only argv from `KERN_PROCARGS2` for an Apple platform binary (`/bin/sleep`). A hosted 26.7.3 runner returned
+the marker too. When the kernel withholds the environment, a reparented descendant running such a binary escapes the
+marker scan (R-VWAAM). The PPID closure still reaps it while it remains in the terminal's tree.
 
 enforced_by:
-test:crates/farhelm-supervisor/src/procs.rs::a_platform_binary_childs_environment_is_withheld_on_modern_macos, review
+test:crates/farhelm-supervisor/src/procs.rs::a_platform_binary_childs_environment_is_empty_or_contains_its_marker,
+review
 
 ### R-80D5P: The planned close for the macOS residual
 

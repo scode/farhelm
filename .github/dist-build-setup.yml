@@ -149,7 +149,7 @@
 # is the whole change.) macOS is the one that genuinely cannot: the suite wants
 # a systemd user manager and the tests' ssh loopback, neither of which that
 # runner has, which is why its leg runs only the suites that need neither:
-# the uninstall, lock and desktop app tests and the GUI crates' tests (see
+# the uninstall, lock, process tracking, cleanup, desktop and GUI tests (see
 # "The macOS half of the gate" below).
 #
 # Ordinary CI retains only fast compile, lint, formatter, installer, generated
@@ -361,8 +361,8 @@
 # ---------------------------------------------------------------------------
 # The macOS half of the gate.
 #
-# Every release validates Apple compilation, desktop unit behavior and native
-# installer/uninstaller filesystem behavior here. The focused uninstall job in
+# Every release validates Apple compilation, desktop behavior, process tracking
+# and cleanup, and native install and uninstall here. The focused uninstall job in
 # ci.yml is also available on demand. Keeping this gate inside the artifact
 # job makes any failure block publication.
 #
@@ -374,7 +374,7 @@
 - name: Validate standalone uninstall on macOS
   # Exercise the installed CLI headlessly; file removal needs no window.
   #
-  # The three nextest commands select the same packages and targets and pick
+  # All nextest commands select the same packages and targets and pick
   # their tests with a filter, so the first builds everything and the others
   # reuse it. Separate `-p` selections resolved different features (the
   # supervisor's `test-seams`, which farhelm's tests turn on) and recompiled
@@ -411,6 +411,14 @@
       --kind release --selection 'macOS installed uninstall acceptance' --concurrency 'one fixture at a time' \
       --output-root "$RUNNER_TEMP/test-run-evidence" \
       -- python3 scripts/test-uninstall.py --binary target/debug/farhelm --installer scripts/install.sh
+
+    # The sweep reads the Mac process table through sysctl. The Linux
+    # workspace run exercises the same cleanup logic against procfs.
+    python3 scripts/record-test-run.py \
+      --runner nextest --kind release --selection 'macOS process tracking and cleanup tests' --concurrency '4 nextest slots; retries 0' \
+      --output-root "$RUNNER_TEMP/test-run-evidence" \
+      -- cargo nextest run --locked "${shared[@]}" \
+      -E 'package(farhelm-supervisor) & kind(lib) & test(/^procs::|^service::sweep::/)'
 
 - name: Compile and test the window half of the Mac release
   # The desktop app and the GPUI GUI crates, built against GPUI's macOS

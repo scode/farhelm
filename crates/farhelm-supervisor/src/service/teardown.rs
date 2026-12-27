@@ -573,7 +573,7 @@ impl Supervisor {
         // roots its walk at every tab host's child as well as the
         // agent's (`SessionHosts::sweep_roots`): the marker scan
         // reaches a tab's processes only by expanding from a marked
-        // shell, macOS hides its platform binaries' markers, and a
+        // shell, macOS can hide its platform binaries' markers, and a
         // tab without a scope (on macOS, or opened by an earlier
         // release) has nothing else that holds them.
         //

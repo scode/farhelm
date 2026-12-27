@@ -15,14 +15,14 @@ with the pinned dist on PATH. Edit the config, the build setup or the generator 
 only (`pr-run-mode = "skip"`, D19), so a PR exercises none of it: the release path is validated when a tag is cut, by
 the gate `.github/dist-build-setup.yml` puts at the top of every build job — the tag-shape assertion, the changelog
 format and announcement checks, then the retained Rust targets, the desktop app's tests, the GPUI end-to-end smoke, the
-OMP reporter's JS scenarios and CentOS provisioning on x86_64 Linux. The macOS job runs standalone uninstall validation
-and the desktop app's and GPUI crates' tests. The Linux workspace selection includes the full farhelm integration suite,
-with rootless Podman and its offline Ubuntu image prepared before execution. The GPUI smoke runs the debug app through
-its automation bridge on a private headless Mutter display with Mesa's software renderer. Its recorder output goes to
-the same failure evidence collection as the other release tests. The gate lives inside the build jobs rather than in a
-`plan-jobs` workflow because dist 0.32 lets a failed plan job skip the build jobs, and its `host` job accepts a skip. A
-gate failure inside the build job gives `host` a failed dependency directly. Farhelm's added artifact handoff checks
-also block publication when the required outputs are missing.
+OMP reporter's JS scenarios and CentOS provisioning on x86_64 Linux. The macOS job runs standalone uninstall validation,
+the supervisor's process tracking and cleanup tests, and the desktop app's and GPUI crates' tests. The Linux workspace
+selection includes the full farhelm integration suite, with rootless Podman and its offline Ubuntu image prepared before
+execution. The GPUI smoke runs the debug app through its automation bridge on a private headless Mutter display with
+Mesa's software renderer. Its recorder output goes to the same failure evidence collection as the other release tests.
+The gate lives inside the build jobs rather than in a `plan-jobs` workflow because dist 0.32 lets a failed plan job skip
+the build jobs, and its `host` job accepts a skip. A gate failure inside the build job gives `host` a failed dependency
+directly. Farhelm's added artifact handoff checks also block publication when the required outputs are missing.
 
 The artifact downloader can succeed with the artifacts GitHub listed at that instant. Platform builds fetch the plan by
 name. The checksum and host jobs require the plan, all three build manifests, all four archives and their sidecars
