@@ -6,7 +6,8 @@
 //! checkpoint costs:
 //!
 //! - **One event** encodes to at most [`MAX_EVENT_BYTES`]. A longer text
-//!   delta is split into several. A long tool body shares its allowance
+//!   append splits into several deltas. A replacement has to fit in one
+//!   event, so a long replacement gets a cut marker. A long tool body shares its allowance
 //!   among the parts that need it. Count live edits before cutting
 //!   them (R-BGGMT). The whole encoded event must fit too, paths and
 //!   escaping included. Missing parts are
@@ -38,16 +39,18 @@
 //! Adjacent text and thought deltas are merged as they are kept (up to the
 //! event bound), so a reply streamed a token at a time costs one event, not
 //! thousands. A viewer renders a merged delta exactly as the deltas it
-//! replaced.
+//! replaced. When a tool update supplies a body, it replaces the whole
+//! previous one. Keep only the last body update for each running call.
 
 use std::collections::{HashMap, VecDeque};
 
 use farhelm_proto::direct_agent::{
     CUT_DIFF_TEXT, ContextUsage, DIRECT_AGENT_MAX_ID_BYTES, DIRECT_AGENT_MAX_LABEL_BYTES,
     DIRECT_AGENT_MAX_OUTPUT_MESSAGE, DIRECT_AGENT_MAX_PATH_BYTES, DIRECT_AGENT_MAX_SNAPSHOT_EVENTS,
-    DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, NoticeKind, PermissionRequest,
-    PlanEntry, RESTART_SEPARATOR, SessionMeta, ToolBody, ToolDiffTotals, ToolLocation, ToolOutcome,
-    diff_as_drawn, diff_common_lines, diff_line_counts,
+    DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, NoticeKind, PatchKind,
+    PermissionRequest, PlanEntry, RESTART_SEPARATOR, SessionMeta, ToolBody, ToolDiffTotals,
+    ToolLocation, ToolOutcome, diff_as_drawn, diff_common_lines, diff_line_counts,
+    patch_line_counts,
 };
 use sha2::Digest as _;
 
@@ -221,6 +224,10 @@ pub(crate) fn fit_locations(locations: Vec<ToolLocation>) -> Vec<ToolLocation> {
 pub(crate) fn fit_body(mut body: Vec<ToolBody>) -> (Vec<ToolBody>, Option<ToolDiffTotals>, u32) {
     body.retain(|part| match part {
         ToolBody::Diff { path, .. } => wire_path(path).is_some(),
+        ToolBody::Patch { path, kind, .. } => {
+            wire_path(path).is_some()
+                && !matches!(kind, PatchKind::Update { move_path: Some(dest) } if wire_path(dest).is_none())
+        }
         ToolBody::Text { .. } => true,
     });
     let omitted = body.len().saturating_sub(MAX_KEPT_LIST) as u32;
@@ -251,8 +258,91 @@ fn text_room(with_text: impl Fn(String) -> DirectAgentOutput) -> usize {
     MAX_EVENT_BYTES.saturating_sub(encoded_len(&with_text(String::new()))) / 6
 }
 
-/// Make `event` fit [`MAX_EVENT_BYTES`]: a long text or thought delta
-/// becomes several, anything else that is still too large after its parts
+/// Enough of the last retained event to continue unkeyed chunks without
+/// copying the growing text. ACP and old checkpoints have the same rule.
+#[derive(Debug)]
+pub(crate) struct TextTail {
+    thought: bool,
+    item_id: String,
+    revision: u64,
+}
+
+impl TextTail {
+    /// A different kind of event ends the preceding block.
+    pub(super) fn of(event: &DirectAgentOutput) -> Option<Self> {
+        match event {
+            DirectAgentOutput::AssistantTextDelta {
+                item_id, revision, ..
+            }
+            | DirectAgentOutput::ThoughtDelta {
+                item_id, revision, ..
+            } => Some(Self {
+                thought: matches!(event, DirectAgentOutput::ThoughtDelta { .. }),
+                item_id: item_id.clone(),
+                revision: *revision,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// Continue adjacent chunks of one kind across checkpoints. Every piece
+/// of a split event has its own revision, so continue from the last piece.
+pub(super) fn append_text(
+    run_tag: u64,
+    number: u128,
+    thought: bool,
+    text: String,
+    observed_at_ms: Option<u64>,
+    previous: Option<TextTail>,
+) -> DirectAgentOutput {
+    let (item_id, revision) = match previous {
+        Some(tail) if tail.thought == thought && tail.revision < u64::MAX => {
+            (tail.item_id, tail.revision + 1)
+        }
+        _ => (format!("i{run_tag:016x}-{number}"), 1),
+    };
+    if thought {
+        DirectAgentOutput::ThoughtDelta {
+            item_id,
+            revision,
+            replace: false,
+            text,
+        }
+    } else {
+        DirectAgentOutput::AssistantTextDelta {
+            item_id,
+            revision,
+            replace: false,
+            text,
+            observed_at_ms,
+        }
+    }
+}
+
+/// Replacements must reach the viewer in one step. Only an append can
+/// split, since no prefix of a replacement is a valid revision to show.
+/// The widest revision reserves room for all pieces even at digit changes.
+fn fit_text(
+    text: String,
+    revision: u64,
+    replace: bool,
+    build: impl Fn(String, u64) -> DirectAgentOutput,
+) -> Vec<DirectAgentOutput> {
+    let room = text_room(|text| build(text, u64::MAX));
+    // A damaged checkpoint can leave too few revisions to number
+    // even the pieces of this one append. Cut it in that case too.
+    if replace || revision.checked_add(text.len() as u64).is_none() {
+        return vec![build(clamp_text(&text, room), revision)];
+    }
+    split(&text, room)
+        .enumerate()
+        .map(|(i, text)| build(text, revision + i as u64))
+        .collect()
+}
+
+/// Make `event` fit [`MAX_EVENT_BYTES`]. A long text or thought append
+/// becomes several. Anything else that is still too large after its parts
 /// were fitted has its free text cut. Events a driver builds are already
 /// within the stream's identifier and list bounds; this is the size bound.
 ///
@@ -284,19 +374,33 @@ pub(crate) fn fit_event(mut event: DirectAgentOutput) -> Vec<DirectAgentOutput> 
     }
     match event {
         DirectAgentOutput::AssistantTextDelta {
+            item_id,
+            revision,
+            replace,
             text,
             observed_at_ms,
-        } => {
-            let delta = |text| DirectAgentOutput::AssistantTextDelta {
+        } => fit_text(text, revision, replace, |text, revision| {
+            DirectAgentOutput::AssistantTextDelta {
+                item_id: item_id.clone(),
+                revision,
+                replace,
                 text,
                 observed_at_ms,
-            };
-            split(&text, text_room(delta)).map(delta).collect()
-        }
-        DirectAgentOutput::ThoughtDelta { text } => {
-            let thought = |text| DirectAgentOutput::ThoughtDelta { text };
-            split(&text, text_room(thought)).map(thought).collect()
-        }
+            }
+        }),
+        DirectAgentOutput::ThoughtDelta {
+            item_id,
+            revision,
+            replace,
+            text,
+        } => fit_text(text, revision, replace, |text, revision| {
+            DirectAgentOutput::ThoughtDelta {
+                item_id: item_id.clone(),
+                revision,
+                replace,
+                text,
+            }
+        }),
         DirectAgentOutput::UserPrompt {
             text,
             attachments,
@@ -489,15 +593,16 @@ pub(crate) fn cut_to_fit(event: &DirectAgentOutput) -> bool {
 fn whole_counts(body: &[ToolBody]) -> Option<ToolDiffTotals> {
     let mut totals = None;
     for part in body {
-        if let ToolBody::Diff {
-            old_text, new_text, ..
-        } = part
-        {
-            let count = diff_line_counts(old_text.as_deref(), new_text);
-            let sum = totals.get_or_insert_with(ToolDiffTotals::default);
-            sum.added += count.added;
-            sum.removed += count.removed;
-        }
+        let count = match part {
+            ToolBody::Diff {
+                old_text, new_text, ..
+            } => diff_line_counts(old_text.as_deref(), new_text),
+            ToolBody::Patch { kind, patch, .. } => patch_line_counts(kind, patch),
+            ToolBody::Text { .. } => continue,
+        };
+        let sum = totals.get_or_insert_with(ToolDiffTotals::default);
+        sum.added += count.added;
+        sum.removed += count.removed;
     }
     totals
 }
@@ -508,6 +613,9 @@ fn has_truncated_diff(body: &[ToolBody]) -> bool {
         matches!(
             part,
             ToolBody::Diff {
+                truncated: true,
+                ..
+            } | ToolBody::Patch {
                 truncated: true,
                 ..
             }
@@ -522,6 +630,7 @@ fn text_bytes(part: &ToolBody) -> usize {
         ToolBody::Diff {
             old_text, new_text, ..
         } => old_text.as_ref().map_or(0, String::len) + new_text.len(),
+        ToolBody::Patch { patch, .. } => patch.len(),
         ToolBody::Text { text } => text.len(),
     }
 }
@@ -561,6 +670,15 @@ fn cut_body_text(body: &mut [ToolBody], total: usize) {
                     ..
                 } => {
                     *truncated |= cut_diff(old_text, new_text, share);
+                }
+                ToolBody::Patch {
+                    patch, truncated, ..
+                } => {
+                    // A cut marker in the patch itself could become a line
+                    // of the edit. The drawer has a separate cut flag.
+                    patch.truncate(patch.floor_char_boundary(share));
+                    patch.shrink_to_fit();
+                    *truncated = true;
                 }
                 ToolBody::Text { text } => *text = clamp_text(text, share),
             }
@@ -824,6 +942,15 @@ fn without_text(part: &ToolBody) -> ToolBody {
             old_text: old_text.as_ref().map(|_| String::new()),
             new_text: String::new(),
         },
+        ToolBody::Patch {
+            path, status, kind, ..
+        } => ToolBody::Patch {
+            path: path.clone(),
+            status: *status,
+            kind: kind.clone(),
+            patch: String::new(),
+            truncated: true,
+        },
         ToolBody::Text { .. } => ToolBody::Text {
             text: String::new(),
         },
@@ -977,6 +1104,79 @@ pub(crate) struct Transcript {
 }
 
 impl Transcript {
+    /// On replay the first retained piece can stand alone. Mark it as a
+    /// replacement so a later trim of unrelated rows doesn't make this
+    /// stream look incomplete. A live replacement would cancel gestures.
+    /// If an evicted item ID turned up again, preserve the same append
+    /// semantics the live viewer saw instead of discarding its old text.
+    pub(super) fn mark_start(&self, piece: &mut DirectAgentOutput) {
+        let (DirectAgentOutput::AssistantTextDelta {
+            item_id, replace, ..
+        }
+        | DirectAgentOutput::ThoughtDelta {
+            item_id, replace, ..
+        }) = piece
+        else {
+            return;
+        };
+        if !self.events().any(|e| {
+            matches!(e,
+            DirectAgentOutput::AssistantTextDelta {item_id:id,..}
+            | DirectAgentOutput::ThoughtDelta {item_id:id,..} if id == item_id)
+        }) {
+            *replace = true;
+        }
+    }
+
+    /// A full snapshot can repeat a streamed summary or a reply too
+    /// long for the driver's preview. Sending the same text again would
+    /// change its age and interrupt a selection in the pane.
+    ///
+    /// Compare the original replacement against all retained pieces in
+    /// order, even across intervening tools. After a trim, only a saved
+    /// replacement proves the first piece isn't a suffix. Always forward
+    /// withdrawals. An attached viewer can still have a row we dropped.
+    pub(super) fn confirms_text(&self, event: &DirectAgentOutput) -> bool {
+        // Reply and thought IDs share one namespace (R-5B6V2).
+        fn fragment(event: &DirectAgentOutput) -> Option<(&str, &str, bool)> {
+            match event {
+                DirectAgentOutput::AssistantTextDelta {
+                    item_id,
+                    text,
+                    replace,
+                    ..
+                }
+                | DirectAgentOutput::ThoughtDelta {
+                    item_id,
+                    text,
+                    replace,
+                    ..
+                } => Some((item_id, text, *replace)),
+                _ => None,
+            }
+        }
+        let Some((item_id, text, true)) = fragment(event) else {
+            return false;
+        };
+        if text.is_empty() {
+            return false;
+        }
+        let mut rest = text;
+        for (id, piece, replace) in self.events().filter_map(fragment) {
+            if id != item_id {
+                continue;
+            }
+            if self.omitted && rest.len() == text.len() && !replace {
+                return false;
+            }
+            let Some(suffix) = rest.strip_prefix(piece) else {
+                return false;
+            };
+            rest = suffix;
+        }
+        rest.is_empty()
+    }
+
     /// A transcript holding `events`, as restored from a checkpoint, with
     /// the budget applied again.
     pub(crate) fn from_events(events: Vec<DirectAgentOutput>, omitted: bool) -> Self {
@@ -1014,6 +1214,8 @@ impl Transcript {
     /// A live runtime can still need information from a row the transcript
     /// no longer has room for. Let it inspect every eviction, even when
     /// merging a delta into the last row pushed us over the limit.
+    /// Replaced text and tool bodies disappear from history before we
+    /// enforce the bounds. Neither replacement counts as an eviction.
     pub(crate) fn push_observing_trim(
         &mut self,
         event: DirectAgentOutput,
@@ -1042,6 +1244,55 @@ impl Transcript {
             return;
         }
         let len = encoded_len(&event);
+        if let DirectAgentOutput::AssistantTextDelta {
+            item_id,
+            text,
+            replace: true,
+            ..
+        }
+        | DirectAgentOutput::ThoughtDelta {
+            item_id,
+            text,
+            replace: true,
+            ..
+        } = &event
+        {
+            // Keep the first retained position, even if a tool or another
+            // reply intervened. No checkpoint or snapshot may replay the
+            // superseded text, even briefly. Withdrawal leaves no row.
+            let mut position = None;
+            let mut at = 0;
+            self.events.retain(|(prior, size)| {
+                if matches!(prior, DirectAgentOutput::AssistantTextDelta { item_id: id, .. }
+                    | DirectAgentOutput::ThoughtDelta { item_id: id, .. } if id == item_id)
+                {
+                    position.get_or_insert(at);
+                    self.bytes -= size;
+                    false
+                } else {
+                    at += 1;
+                    true
+                }
+            });
+            if !text.is_empty() {
+                self.bytes += len;
+                self.events.insert(position.unwrap_or(at), (event, len));
+            }
+            if self.pins.is_some() {
+                self.pin_startup_notices();
+            }
+            self.trim(on_trim);
+            return;
+        }
+        if let DirectAgentOutput::ToolCallUpdated {
+            id, body: Some(_), ..
+        }
+        | DirectAgentOutput::ToolCallFinished {
+            id, body: Some(_), ..
+        } = &event
+        {
+            self.forget_previous_body(id);
+        }
         if let Some((last, last_len)) = self.events.back_mut()
             && let Some(new_len) = merge_delta(last, &event, *last_len + len)
         {
@@ -1062,6 +1313,59 @@ impl Transcript {
             pins.push(self.events.len() - 1);
         }
         self.trim(on_trim);
+    }
+
+    /// A busy command sends its whole output tail on every update. Keeping
+    /// each copy can push the call's own start out of the snapshot. Find
+    /// the superseded body even across updates to other calls, and leave
+    /// the new event at the end so replay knows which call reported last.
+    ///
+    /// Keep title and location changes where they were. Moving them onto
+    /// the new body could exceed the event bound or undo an intervening
+    /// change. Repeated starts and finishes bound the search even in an
+    /// older transcript that reused the same ID.
+    fn forget_previous_body(&mut self, id: &str) {
+        for (at, (event, len)) in self.events.iter_mut().enumerate().rev() {
+            if is_restart_separator(event) {
+                return;
+            }
+            match event {
+                DirectAgentOutput::ToolCallStarted { id: prior, .. }
+                | DirectAgentOutput::ToolCallFinished { id: prior, .. }
+                    if prior == id =>
+                {
+                    return;
+                }
+                DirectAgentOutput::ToolCallUpdated {
+                    id: prior,
+                    title,
+                    locations,
+                    body,
+                    diff_totals,
+                    omitted_parts,
+                } if prior == id && body.is_some() => {
+                    self.bytes -= *len;
+                    if title.is_some() || locations.is_some() {
+                        *body = None;
+                        *diff_totals = None;
+                        *omitted_parts = 0;
+                        *len = encoded_len(event);
+                        self.bytes += *len;
+                    } else {
+                        self.events.remove(at);
+                        // A tool update is never pinned. Only the
+                        // positions of later notices changed.
+                        if let Some(pins) = &mut self.pins {
+                            for pin in pins.iter_mut().filter(|pin| **pin > at) {
+                                *pin -= 1;
+                            }
+                        }
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Drop the oldest events past the bounds, marking the drop. Pinned
@@ -1297,6 +1601,7 @@ pub(crate) fn open_call_endings<'a>(
     open.sort_unstable();
     open.into_iter()
         .map(|(_, id)| DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
             diff_totals: None,
             omitted_parts: 0,
             id: id.to_string(),
@@ -1307,11 +1612,11 @@ pub(crate) fn open_call_endings<'a>(
         .collect()
 }
 
-/// Merge adjacent deltas of the same kind if the result fits, returning
+/// Merge adjacent chunks of the same item if the result fits, returning
 /// its encoded length. A failed merge leaves the old delta intact.
 /// JSON escapes text character by character. Of the two envelopes in
-/// `combined_len`, subtract the old one, including its timestamp. The
-/// last chunk dates the whole reply even when that leaves it undated.
+/// `combined_len`, keep the first chunk's replace flag and the final
+/// revision and time. An undated last chunk leaves the reply undated.
 ///
 /// Merging in place matters for a long reply: an agent streams it in small
 /// chunks, and rebuilding and re-encoding the whole merged event for each
@@ -1329,30 +1634,56 @@ fn merge_delta(
     match (last, next) {
         (
             DirectAgentOutput::AssistantTextDelta {
+                item_id,
+                revision,
                 text: a,
                 observed_at_ms: old,
+                ..
             },
             DirectAgentOutput::AssistantTextDelta {
+                item_id: id,
+                revision: new,
+                replace: false,
                 text: b,
                 observed_at_ms,
             },
-        ) => {
+        ) if item_id == id && *new > *revision => {
+            // The merged event keeps the first chunk's replace flag. So
+            // subtract the append envelope at the old revision and time.
             let len = fitted_len(DirectAgentOutput::AssistantTextDelta {
+                item_id: id.clone(),
+                revision: *revision,
+                replace: false,
                 text: String::new(),
                 observed_at_ms: *old,
             })?;
             a.push_str(b);
+            *revision = *new;
             *old = *observed_at_ms;
             Some(len)
         }
         (
-            DirectAgentOutput::ThoughtDelta { text: a },
-            DirectAgentOutput::ThoughtDelta { text: b },
-        ) => {
+            DirectAgentOutput::ThoughtDelta {
+                item_id,
+                revision,
+                text: a,
+                ..
+            },
+            DirectAgentOutput::ThoughtDelta {
+                item_id: id,
+                revision: new,
+                replace: false,
+                text: b,
+            },
+        ) if item_id == id && *new > *revision => {
             let len = fitted_len(DirectAgentOutput::ThoughtDelta {
+                item_id: id.clone(),
+                revision: *revision,
+                replace: false,
                 text: String::new(),
             })?;
             a.push_str(b);
+            *revision = *new;
             Some(len)
         }
         _ => None,
@@ -1488,6 +1819,62 @@ mod tests {
         CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, DirectAgentPhase, ModeInfo,
         NoticeKind, PlanStatus, QueuedPrompt, SessionMeta,
     };
+
+    /// An unchanged completion must leave the streamed row alone, even
+    /// when a single replacement couldn't carry it all. Interleaved
+    /// summaries can confirm one part and correct or withdraw another.
+    #[test]
+    fn confirmations_compare_all_retained_text_before_fitting() {
+        let mut kept = Transcript::default();
+        let answer = |revision, replace, text: &str| DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision,
+            replace,
+            text: text.into(),
+            observed_at_ms: Some(revision),
+        };
+        let thought = |id: &str, revision, replace, text: &str| DirectAgentOutput::ThoughtDelta {
+            item_id: id.into(),
+            revision,
+            replace,
+            text: text.into(),
+        };
+        // A trim in an earlier turn must not force every later long
+        // answer into a single fitted excerpt when it completes.
+        for _ in 0..=TRANSCRIPT_EVENTS {
+            kept.push(DirectAgentOutput::OutputGap { omitted: None });
+        }
+        assert!(kept.omitted);
+        let long = "a".repeat(MAX_EVENT_BYTES + 1);
+        let mut parts = fit_event(answer(1, false, &long));
+        assert!(parts.len() > 1, "the reply spans several events");
+        kept.mark_start(&mut parts[0]);
+        for part in parts {
+            kept.push(part);
+        }
+        let mut first = thought("one", 1, false, "α");
+        kept.mark_start(&mut first);
+        kept.push(first);
+        kept.push(thought("two", 1, true, "γ"));
+        kept.push(answer(256, false, "end"));
+        kept.push(thought("one", 2, false, "β"));
+        let completed = answer(512, true, &format!("{long}end"));
+        assert!(kept.confirms_text(&completed));
+        assert!(!kept.confirms_text(&answer(512, true, &long)));
+        assert!(kept.confirms_text(&thought("one", 3, true, "αβ")));
+        assert!(kept.confirms_text(&thought("two", 2, true, "γ")));
+        assert!(!kept.confirms_text(&thought("one", 3, true, "αγ")));
+        assert!(!kept.confirms_text(&thought("two", 2, true, "")));
+        assert!(!kept.confirms_text(&thought("two", 2, false, "γ")));
+
+        // A correction to just the suffix must still reach a viewer
+        // with the old prefix. A retained replacement starts afresh.
+        let tail =
+            Transcript::from_events(kept.events().skip(kept.len() - 3).cloned().collect(), true);
+        assert!(!tail.confirms_text(&thought("one", 3, true, "β")));
+        assert!(tail.confirms_text(&thought("two", 2, true, "γ")));
+        assert!(!tail.confirms_text(&thought("missing", 3, true, "")));
+    }
 
     /// Why: the marker is all the user gets about what a cut left out. It
     /// used to give the length of the whole text, so a page of output that
@@ -1796,17 +2183,22 @@ mod tests {
         let mut state = snapshot_state();
         let base = encoded_len(&DirectAgentOutput::Snapshot(state.clone()));
         let mut transcript = Transcript::default();
-        let delta = |n| DirectAgentOutput::ThoughtDelta {
+        let delta = |n, revision| DirectAgentOutput::ThoughtDelta {
+            item_id: "thought".into(),
+            revision,
+            replace: false,
             text: "x".repeat(n),
         };
-        let overhead = encoded_len(&delta(0)) + 1;
+        let overhead = encoded_len(&delta(0, 1)) + 1;
+        let mut revision = 1;
         let mut room = DIRECT_AGENT_MAX_OUTPUT_MESSAGE - SNAPSHOT_SLACK - base;
         while room >= MAX_EVENT_BYTES {
-            transcript.push(delta(MAX_EVENT_BYTES - overhead));
+            transcript.push(delta(MAX_EVENT_BYTES - overhead, revision));
+            revision += 1;
             room -= MAX_EVENT_BYTES;
         }
         assert!(room > overhead);
-        transcript.push(delta(room - overhead));
+        transcript.push(delta(room - overhead, revision));
         assert_eq!(
             base + transcript.bytes() + transcript.len(),
             DIRECT_AGENT_MAX_OUTPUT_MESSAGE - SNAPSHOT_SLACK
@@ -1847,6 +2239,9 @@ mod tests {
             text: RESTART_SEPARATOR.to_string(),
         };
         let reply = |n: usize| DirectAgentOutput::AssistantTextDelta {
+            item_id: format!("r{n}"),
+            revision: 1,
+            replace: false,
             observed_at_ms: None,
             text: format!("{n:04}{}", "x".repeat(100_000)),
         };
@@ -1988,6 +2383,9 @@ mod tests {
             text: text.to_string(),
         };
         let reply = |n: usize| DirectAgentOutput::AssistantTextDelta {
+            item_id: format!("r{n}"),
+            revision: 1,
+            replace: false,
             observed_at_ms: None,
             text: format!("{n:04}{}", "x".repeat(100_000)),
         };
@@ -2033,14 +2431,17 @@ mod tests {
     #[test]
     fn merged_deltas_count_their_exact_encoded_size() {
         let mut transcript = Transcript::default();
-        for (chunk, observed_at_ms) in [
+        for (revision, (chunk, observed_at_ms)) in (8..).zip([
             ("a \"quoted\" ", None),
             ("back\\slash ", Some(1)),
             ("tab\tnew\nline ", Some(u64::MAX)),
             ("\u{1}ctl ", Some(42)),
             ("ünï ☃", None),
-        ] {
+        ]) {
             transcript.push(DirectAgentOutput::AssistantTextDelta {
+                item_id: "reply".into(),
+                revision,
+                replace: revision == 8,
                 text: chunk.into(),
                 observed_at_ms,
             });
@@ -2058,7 +2459,10 @@ mod tests {
     /// must stay separate, each with its own observation time.
     #[test]
     fn a_timestamp_that_prevents_a_merge_stays_on_its_own_delta() {
-        let delta = |text, observed_at_ms| DirectAgentOutput::AssistantTextDelta {
+        let delta = |text, observed_at_ms: Option<u64>| DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: if observed_at_ms.is_some() { 2 } else { 1 },
+            replace: false,
             text,
             observed_at_ms,
         };
@@ -2081,15 +2485,27 @@ mod tests {
     #[test]
     fn adjacent_deltas_merge_into_one_event() {
         let mut transcript = Transcript::default();
-        for word in ["Hel", "lo", " world"] {
+        for (revision, word) in (1..).zip(["Hel", "lo", " world"]) {
             transcript.push(DirectAgentOutput::AssistantTextDelta {
+                item_id: "r".into(),
+                revision,
+                replace: false,
                 text: word.into(),
                 observed_at_ms: Some(10),
             });
         }
-        transcript.push(DirectAgentOutput::ThoughtDelta { text: "a".into() });
-        transcript.push(DirectAgentOutput::ThoughtDelta { text: "b".into() });
+        let thought = |revision, text: &str| DirectAgentOutput::ThoughtDelta {
+            item_id: "t".into(),
+            revision,
+            replace: false,
+            text: text.into(),
+        };
+        transcript.push(thought(1, "a"));
+        transcript.push(thought(2, "b"));
         transcript.push(DirectAgentOutput::AssistantTextDelta {
+            item_id: "r".into(),
+            revision: 4,
+            replace: false,
             text: "!".into(),
             observed_at_ms: Some(20),
         });
@@ -2098,16 +2514,282 @@ mod tests {
             events,
             vec![
                 DirectAgentOutput::AssistantTextDelta {
+                    item_id: "r".into(),
+                    revision: 3,
+                    replace: false,
                     observed_at_ms: Some(10),
                     text: "Hello world".into()
                 },
-                DirectAgentOutput::ThoughtDelta { text: "ab".into() },
+                thought(2, "ab"),
                 DirectAgentOutput::AssistantTextDelta {
+                    item_id: "r".into(),
+                    revision: 4,
+                    replace: false,
                     text: "!".into(),
                     observed_at_ms: Some(20)
                 },
             ]
         );
+    }
+
+    /// Two commands reporting in alternation must leave room for their
+    /// prompt and both drawers on reattach. The last tail of each stays
+    /// in reporting order, even when a call ends without repeating it.
+    #[test]
+    fn interleaved_output_tails_do_not_evict_their_own_calls() {
+        use farhelm_proto::direct_agent::ToolKind;
+        let start = |id: &str| DirectAgentOutput::ToolCallStarted {
+            id: id.into(),
+            kind: ToolKind::Execute,
+            title: id.into(),
+            started_at_ms: Some(1),
+            locations: vec![],
+            body: vec![],
+            diff_totals: None,
+            omitted_parts: 0,
+        };
+        let update = |id: &str, n: usize| DirectAgentOutput::ToolCallUpdated {
+            id: id.into(),
+            title: None,
+            locations: None,
+            body: Some(vec![ToolBody::Text {
+                text: format!("{} {id} {n}", "x".repeat(1024)),
+            }]),
+            diff_totals: None,
+            omitted_parts: 0,
+        };
+        let mut expected = vec![
+            DirectAgentOutput::UserPrompt {
+                text: "build and test".into(),
+                attachments: vec![],
+                recordings: vec![],
+                prompt_id: None,
+            },
+            start("a"),
+            start("b"),
+        ];
+        let mut transcript = Transcript::from_events(expected.clone(), false);
+        transcript.pin_startup_notices();
+        transcript.push(update("a", 0));
+        let notice = DirectAgentOutput::Notice {
+            kind: NoticeKind::CheckoutPrep,
+            text: "checkout".into(),
+        };
+        transcript.push(notice.clone());
+        assert_eq!(transcript.pins, Some(vec![4]));
+        let rounds = TRANSCRIPT_BYTES / 2 / 1024;
+        for n in 1..=rounds {
+            for id in ["b", "a"] {
+                transcript.push_observing_trim(update(id, n), |_| panic!("unexpected eviction"));
+            }
+        }
+        expected.extend([notice, update("b", rounds), update("a", rounds)]);
+        for id in ["a", "b"] {
+            let finish = DirectAgentOutput::ToolCallFinished {
+                id: id.into(),
+                finished_at_ms: Some(2),
+                outcome: ToolOutcome::Completed,
+                exit_code: Some(0),
+                body: None,
+                diff_totals: None,
+                omitted_parts: 0,
+            };
+            transcript.push(finish.clone());
+            expected.push(finish);
+        }
+        assert_eq!(transcript.pins, Some(vec![3]));
+        assert_eq!(
+            transcript.bytes(),
+            expected.iter().map(encoded_len).sum::<usize>()
+        );
+        let DirectAgentOutput::Snapshot(state) = snapshot(snapshot_state(), &transcript) else {
+            panic!("expected a snapshot");
+        };
+        assert!(!state.earlier_omitted);
+        assert_eq!(state.transcript, expected);
+    }
+
+    /// A tool's title and paths can change independently of its body.
+    /// A finish with an empty body clears both counts but must leave the
+    /// latest metadata intact and an older use of the ID alone.
+    #[test]
+    fn replacing_a_tool_body_keeps_independent_updates() {
+        let title = |name: &str| DirectAgentOutput::ToolCallUpdated {
+            id: "a".into(),
+            title: Some(name.into()),
+            locations: Some(vec![]),
+            body: None,
+            diff_totals: None,
+            omitted_parts: 0,
+        };
+        let mut initial = title("early");
+        if let DirectAgentOutput::ToolCallUpdated {
+            body,
+            diff_totals,
+            omitted_parts,
+            ..
+        } = &mut initial
+        {
+            *body = Some(vec![ToolBody::Text {
+                text: "running".into(),
+            }]);
+            *diff_totals = Some(ToolDiffTotals {
+                added: 4,
+                removed: 2,
+            });
+            *omitted_parts = 2;
+        }
+        let finish = |body| DirectAgentOutput::ToolCallFinished {
+            id: "a".into(),
+            finished_at_ms: None,
+            outcome: ToolOutcome::Completed,
+            exit_code: None,
+            body,
+            diff_totals: None,
+            omitted_parts: 0,
+        };
+        let mut transcript = Transcript::from_events(
+            vec![
+                initial.clone(),
+                finish(None),
+                initial.clone(),
+                title("late"),
+            ],
+            false,
+        );
+        transcript.push(finish(Some(vec![])));
+        let expected = [
+            initial,
+            finish(None),
+            title("early"),
+            title("late"),
+            finish(Some(vec![])),
+        ];
+        assert!(transcript.events().eq(&expected));
+        assert_eq!(
+            transcript.bytes(),
+            expected.iter().map(encoded_len).sum::<usize>()
+        );
+    }
+
+    /// Reattachment must never replay withdrawn text. An item can span
+    /// other entries, even entries of the same kind. Replacing it keeps
+    /// the first position and drops all its pieces, including their cost.
+    #[test]
+    fn a_replacement_rewrites_only_its_item() {
+        let reply =
+            |id: &str, revision, replace, text: &str| DirectAgentOutput::AssistantTextDelta {
+                item_id: id.into(),
+                revision,
+                replace,
+                text: text.into(),
+                observed_at_ms: Some(42),
+            };
+        let notice = DirectAgentOutput::Notice {
+            kind: NoticeKind::CheckoutPrep,
+            text: "checkout".into(),
+        };
+        let other = reply("other", 1, false, "keep");
+        let mut transcript = Transcript::from_events(
+            vec![
+                reply("first", 1, false, "hidden"),
+                other.clone(),
+                notice.clone(),
+                reply("first", 2, false, " too"),
+            ],
+            false,
+        );
+        assert_eq!(transcript.len(), 4);
+        transcript.pin_startup_notices();
+        let replacement = reply("first", 3, true, "revised");
+        transcript.push(replacement.clone());
+        let expected = vec![replacement, other.clone(), notice.clone()];
+        assert!(transcript.events().eq(&expected));
+        assert_eq!(
+            transcript.bytes(),
+            expected.iter().map(encoded_len).sum::<usize>()
+        );
+        assert!(
+            Transcript::from_events(expected, false)
+                .events()
+                .eq(transcript.events())
+        );
+        transcript.push(reply("first", 4, true, ""));
+        assert!(transcript.events().eq([&other, &notice]));
+        assert_eq!(
+            transcript.bytes(),
+            encoded_len(&other) + encoded_len(&notice)
+        );
+        assert_eq!(transcript.pins, Some(vec![1]));
+        assert!(!transcript.omitted);
+    }
+
+    /// A large revision gets one marked excerpt. Splitting a replacement
+    /// would let an attachment see part of a correction as the whole item.
+    #[test]
+    fn an_oversized_replacement_stays_one_revision() {
+        let pieces = fit_event(DirectAgentOutput::ThoughtDelta {
+            item_id: "t".into(),
+            revision: 8,
+            replace: true,
+            text: "é".repeat(MAX_EVENT_BYTES),
+        });
+        let [
+            DirectAgentOutput::ThoughtDelta {
+                item_id,
+                revision: 8,
+                replace: true,
+                text,
+            },
+        ] = pieces.as_slice()
+        else {
+            panic!("expected one replacement at revision 8");
+        };
+        assert_eq!(item_id, "t");
+        assert!(text.starts_with('é') && text.ends_with("bytes cut]"));
+        assert!(encoded_len(&pieces[0]) <= MAX_EVENT_BYTES);
+    }
+
+    /// A cut patch needs the full counts and the status even if its
+    /// excerpt no longer reaches the last changed line.
+    #[test]
+    fn a_patch_excerpt_keeps_whole_counts_and_status() {
+        use farhelm_proto::direct_agent::PatchStatus;
+        let patch = format!("@@ -1 +1 @@\n-{}\n+after\n", "é".repeat(MAX_EVENT_BYTES));
+        let (parts, totals, omitted) = fit_body(vec![ToolBody::Patch {
+            path: "before".into(),
+            kind: PatchKind::Update {
+                move_path: Some("after".into()),
+            },
+            status: PatchStatus::Failed,
+            patch: patch.clone(),
+            truncated: false,
+        }]);
+        assert_eq!(omitted, 0);
+        assert_eq!(
+            totals,
+            Some(ToolDiffTotals {
+                added: 1,
+                removed: 1
+            })
+        );
+        let [
+            ToolBody::Patch {
+                kind:
+                    PatchKind::Update {
+                        move_path: Some(dest),
+                    },
+                patch: excerpt,
+                truncated: true,
+                status: PatchStatus::Failed,
+                ..
+            },
+        ] = parts.as_slice()
+        else {
+            panic!("expected one shortened, failed patch with its move destination");
+        };
+        assert_eq!(dest, "after");
+        assert!(!excerpt.is_empty() && patch.starts_with(excerpt) && !excerpt.contains("+after"));
     }
 
     /// Why: the transcript's bound is what keeps every checkpoint far
@@ -2147,20 +2829,28 @@ mod tests {
     fn oversized_events_are_split_or_cut_to_fit() {
         let text = "\u{1}".repeat(32 * 1024) + &"é".repeat(200 * 1024);
         let pieces = fit_event(DirectAgentOutput::AssistantTextDelta {
+            item_id: "r".into(),
+            revision: 9,
+            replace: false,
             text: text.clone(),
             observed_at_ms: Some(u64::MAX),
         });
         assert!(pieces.len() > 1);
         let mut joined = String::new();
-        for piece in &pieces {
+        for (expected, piece) in (9..).zip(&pieces) {
             assert!(encoded_len(piece) <= MAX_EVENT_BYTES);
             let DirectAgentOutput::AssistantTextDelta {
+                item_id,
+                revision,
+                replace: false,
                 text,
                 observed_at_ms,
             } = piece
             else {
                 panic!("a delta splits into deltas")
             };
+            assert_eq!(item_id, "r");
+            assert_eq!(*revision, expected);
             assert_eq!(*observed_at_ms, Some(u64::MAX));
             joined.push_str(text);
         }
@@ -2168,11 +2858,14 @@ mod tests {
 
         let thought = "\u{1}".repeat(25 * 1024);
         let pieces = fit_event(DirectAgentOutput::ThoughtDelta {
+            item_id: "t".into(),
+            revision: 1,
+            replace: false,
             text: thought.clone(),
         });
         let joined = pieces.iter().map(|piece| {
             assert!(encoded_len(piece) <= MAX_EVENT_BYTES);
-            let DirectAgentOutput::ThoughtDelta { text } = piece else {
+            let DirectAgentOutput::ThoughtDelta { text, .. } = piece else {
                 panic!("a thought splits into thoughts")
             };
             text.as_str()
@@ -2205,6 +2898,7 @@ mod tests {
         }
 
         let tool = fit_event(DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
             diff_totals: None,
             omitted_parts: 0,
             finished_at_ms: None,
@@ -2331,6 +3025,7 @@ mod tests {
             body: None,
         };
         let finished = DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
             diff_totals: None,
             omitted_parts: 0,
             finished_at_ms: Some(30),
@@ -2767,6 +3462,7 @@ mod tests {
     #[test]
     fn a_cut_call_keeps_its_totals_through_the_event_bound() {
         let finish = |body| DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
             id: "c1".into(),
             finished_at_ms: None,
             outcome: ToolOutcome::Completed,

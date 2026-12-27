@@ -1319,11 +1319,23 @@ fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
         json!({ "configOptions": [mode_option("default")] }),
     );
     agent.events.clear();
-    agent.update(json!({ "sessionUpdate": "agent_message_chunk",
-                          "content": { "type": "text", "text": "Hello" } }));
+    agent.line_at(
+        update_in(
+            "s1",
+            json!({ "sessionUpdate": "agent_message_chunk",
+                          "content": { "type": "text", "text": "Hello" } }),
+        ),
+        100,
+    );
     let reply_at = agent.now;
-    agent.update(json!({ "sessionUpdate": "agent_thought_chunk",
-                          "content": { "type": "text", "text": "hmm" } }));
+    agent.line_at(
+        update_in(
+            "s1",
+            json!({ "sessionUpdate": "agent_thought_chunk",
+                          "content": { "type": "text", "text": "hmm" } }),
+        ),
+        200,
+    );
     agent.update(
         json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Edit a.rs",
                           "kind": "edit", "status": "pending",
@@ -1361,6 +1373,12 @@ fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
     assert_eq!(
         agent.events[0],
         DirectAgentOutput::AssistantTextDelta {
+            item_id: format!(
+                "i{TEST_RUN_TAG:016x}-{}",
+                2 * crate::direct_agent::transcript::TRANSCRIPT_EVENTS + 100
+            ),
+            revision: 1,
+            replace: false,
             observed_at_ms: Some(reply_at),
             text: "Hello".to_string()
         }
@@ -1368,6 +1386,12 @@ fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
     assert_eq!(
         agent.events[1],
         DirectAgentOutput::ThoughtDelta {
+            item_id: format!(
+                "i{TEST_RUN_TAG:016x}-{}",
+                2 * crate::direct_agent::transcript::TRANSCRIPT_EVENTS + 200
+            ),
+            revision: 1,
+            replace: false,
             text: "hmm".to_string()
         }
     );
@@ -1402,6 +1426,7 @@ fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
     assert_eq!(
         agent.events[3],
         DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
             diff_totals: None,
             omitted_parts: 0,
             finished_at_ms: Some(finished),
@@ -3425,6 +3450,7 @@ fn a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one() 
                           "status": "completed" }),
     );
     assert!(agent.events.contains(&DirectAgentOutput::ToolCallFinished {
+        exit_code: None,
         diff_totals: None,
         omitted_parts: 0,
         finished_at_ms: Some(agent.now),
@@ -3733,6 +3759,7 @@ fn cancelling_after_a_mid_turn_prompt_ends_the_carried_commands() {
     agent.input(prompt("now check it")).expect("two");
     cancel_latest_prompt(&mut agent, 2);
     assert!(agent.events.contains(&DirectAgentOutput::ToolCallFinished {
+        exit_code: None,
         diff_totals: None,
         omitted_parts: 0,
         finished_at_ms: None,
@@ -3817,6 +3844,7 @@ fn carried_commands_keep_their_own_identity_beside_a_colliding_id() {
     assert_eq!(
         events_since(&agent, from),
         [DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
             diff_totals: None,
             omitted_parts: 0,
             finished_at_ms: Some(agent.now),
@@ -3837,6 +3865,7 @@ fn carried_commands_keep_their_own_identity_beside_a_colliding_id() {
     assert_eq!(
         endings,
         [DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
             diff_totals: None,
             omitted_parts: 0,
             finished_at_ms: None,
@@ -3877,6 +3906,7 @@ fn a_call_started_again_with_its_ending_is_not_cancelled_with_its_turn() {
     assert_eq!(
         endings,
         [DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
             diff_totals: None,
             omitted_parts: 0,
             finished_at_ms: None,
@@ -5145,6 +5175,7 @@ fn a_call_started_between_turns_ends_with_the_run() {
             .collect();
         let [
             DirectAgentOutput::ToolCallFinished {
+                exit_code: None,
                 diff_totals: None,
                 omitted_parts: 0,
                 id,
@@ -9536,6 +9567,7 @@ fn a_loaded_conversations_calls_lend_nothing_to_the_new_runs_requests() {
     agent.line(json!({ "jsonrpc": "2.0", "id": load, "result": {} }));
     assert!(
         events_since(&agent, from).contains(&DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
             diff_totals: None,
             omitted_parts: 0,
             finished_at_ms: None,
@@ -12175,6 +12207,7 @@ fn after_a_gap_only_a_call_started_since_can_be_asked_about() {
     assert_eq!(
         finished,
         [DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
             diff_totals: None,
             omitted_parts: 0,
             id: before.clone(),

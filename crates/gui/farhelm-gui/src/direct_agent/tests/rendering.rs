@@ -60,7 +60,13 @@ impl Fixture {
                         } else {
                             "The parser keeps its last line open.".into()
                         };
-                        reply(&format!("Answer {entry}. {end}"))
+                        // The delivery steps append to the final answer through reply().
+                        let answer = format!("Answer {entry}. {end}");
+                        if entry + 1 == entries {
+                            reply(&answer)
+                        } else {
+                            reply_with_id(&format!("reply-{entry}"), &answer)
+                        }
                     }
                 })
                 .collect(),
@@ -246,6 +252,7 @@ pub(super) fn work(turn: usize) -> Vec<DirectAgentOutput> {
             body: vec![],
         });
         events.push(DirectAgentOutput::ToolCallFinished {
+            exit_code: None,
             diff_totals: None,
             omitted_parts: 0,
             id,
@@ -256,13 +263,24 @@ pub(super) fn work(turn: usize) -> Vec<DirectAgentOutput> {
             }]),
         });
     }
-    events.push(reply(&format!("Step {turn} is done.")));
+    events.push(reply_with_id(
+        &format!("reply-{turn}"),
+        &format!("Step {turn} is done."),
+    ));
     events
 }
 
 /// `text` as the agent writes it, with a time as a host sends it.
 pub(super) fn reply(text: &str) -> DirectAgentOutput {
+    reply_with_id("reply", text)
+}
+
+/// A multi-turn history has one stream per answer. Only the final one grows.
+pub(super) fn reply_with_id(id: &str, text: &str) -> DirectAgentOutput {
     DirectAgentOutput::AssistantTextDelta {
+        item_id: id.into(),
+        revision: crate::direct_agent::tests::next_revision(),
+        replace: false,
         observed_at_ms: Some(1000),
         text: text.into(),
     }
@@ -710,6 +728,35 @@ fn benchmark(fixture: Fixture) {
             h.fake().output(reply(&fixture.next(time)));
         });
         assert_eq!(bench.h.rows().len(), rows + 20, "the premise: a row each");
+
+        if let Fixture::Plain(_) = fixture {
+            // Time input and one four-byte reply delta together, including all the frames they cause. The desktop may
+            // receive several deltas in a burst. This measures the work per pair, without assuming a delivery rate.
+            // The last reply is still open. A new row every tenth delta makes a dropped stream visible to the test.
+            let chunk = |time: usize| reply(if time % 10 == 9 { "\nend" } else { "word" });
+            bench.h.choose();
+            assert!(bench.h.editor_focused());
+            bench.step("typing with output", 60, |h, time| {
+                h.fake().output(chunk(time));
+                h.cx.simulate_input("b");
+            });
+            assert_eq!(
+                bench.h.read(|view, cx| view.draft(cx)),
+                Some("a".repeat(20) + &"b".repeat(60)),
+            );
+            assert_eq!(bench.h.rows().len(), rows + 26);
+
+            bench.h.rest_pointer();
+            bench.h.turn_wheel(60.);
+            let (before, _) = bench.h.scroll();
+            assert!(before < px(-2400.), "the premise: room to scroll up");
+            bench.step("wheel with output", 60, |h, time| {
+                h.fake().output(chunk(time));
+                h.turn_wheel(40.);
+            });
+            assert!(bench.h.scroll().0 > before, "the transcript scrolled up");
+            assert_eq!(bench.h.rows().len(), rows + 32);
+        }
         if fixture.next_wider(0).is_some() {
             bench.step("append a wider row", 5, |h, time| {
                 h.fake().output(reply(&fixture.next_wider(time).unwrap()));

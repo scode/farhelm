@@ -635,6 +635,9 @@ mod tests {
     /// care about.
     fn text(text: &str) -> DirectAgentOutput {
         DirectAgentOutput::AssistantTextDelta {
+            item_id: "prior".into(),
+            revision: 1,
+            replace: false,
             observed_at_ms: Some(10),
             text: text.to_string(),
         }

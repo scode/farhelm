@@ -804,4 +804,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   `… [N parts not shown]` text itself, because an agent's output could contain it. Sources are the TODO entry "Improve
   shortened file edits in the chat view" and the `chat-shortened-file-edits` plan.
 
+- 2026-12-27 (R-F20D9, R-W4Y0S, R-Q76YA, R-9AFFA, R-NZ6AQ, R-NFHM0): the direct-agent-codex plan gives both replies and
+  thoughts stable item IDs. Interleaved updates can correct or withdraw an earlier preview. A thought's position in a
+  turn could change after a snapshot cut, which used to cost it its fold choice. A command may now carry its exit code
+  and an edit can supply a patch without whole-file contents.
+
 retired: R-89Q4W

@@ -750,3 +750,10 @@ cited rule; nothing here is a current rule.
 - 2026-12-27 (R-A6JEC, R-K32D7, R-HCKBW): A queued prompt can outlive both a model pick and an uploaded file. A steer
   can even go to a different model than the next queued message. Check media support for the actual destination and
   check publication again before handoff. A reroute changes no saved preference. Source: plan `direct-agent-codex`.
+- 2026-12-27 (R-AE47K, R-PS4ZX, R-ZE9PQ): Codex can correct or withhold a reply after streaming a preview. Appending the
+  correction would let reattachment replay the old answer. The maintainer chose one keyed stream for both protocols. ACP
+  and older checkpoints supply no IDs, so adjacent pieces continue the same item and the journal provides fresh numbers
+  beyond the ranges reserved for saved text. Source: plan `direct-agent-codex`, decision 8.
+- 2026-12-27 (R-2G0T3, R-ZE9PQ): A Codex command can finish during another turn. Keep the turn-end cancellation rule
+  specific to ACP. A patch reports an operation and its outcome, even on failure. Inventing file contents from it would
+  misrepresent both what Codex proposed and what it changed. Source: plan `direct-agent-codex`.

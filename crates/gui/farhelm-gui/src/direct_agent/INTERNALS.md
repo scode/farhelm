@@ -29,21 +29,20 @@ links are found and followed.
   growing line closes unless its new text already has an open fold. Identical lines share a fold. Work-group folds,
   exploration-group folds, drawer folds and full-body folds are stored apart, and closing the outer row leaves the rest
   untouched. Exploration folds follow surviving calls, and work folds surviving calls and thoughts, across appends,
-  trims and snapshot cuts, even once a Restart separator is gone. Conflicting choices split a group, and a thought's
-  choice never passes to another thought: a reattach drops the choices whose numbering a cut, a Restart or a load may
-  have moved (exceptions after lost output and after a `/clear` in detail). A settled form's row (R-YC4WY) keeps its
-  fold by its form.
+  trims and snapshot cuts, even once a Restart separator is gone. Conflicting choices split a group. Match thoughts by
+  item ID, even with the start of the turn missing. A settled form's row (R-YC4WY) keeps its fold by its form.
 - R-Q76YA: Bottom-align short transcripts above the prompt with a non-interactive leading gap (`max(0, V - H)` for
   viewport height V and content height H, vanishing on overflow without placing rows above offset zero, counted once in
   row layout). Follow newest rows via explicit state (bottom/clamp/End/pill/send/`/clear` sets; upward scroll clears);
-  otherwise preserve the reader's row and count appended rows on `↓ N new lines`, excluding folds, expansion,
-  regrouping, work-group label changes and turn settlement (gaps in detail). Opening a work group suspends following,
-  keeps a short transcript bottom-aligned, holds its header in place through overflow as far as the scroll bounds allow,
-  and keeps a clamp or a short transcript from resuming it, until the user closes the group or goes to the newest rows.
-  When rows get another height, because the pane's width, the text size or a table's columns changed, keep the first
-  surviving readable logical row below any pinned heading at its pixel inset where possible. Count logical rows within a
-  reply separately. Reclassification, delimiter removal, wrapping and sticking are not new output. Panning never sets
-  following. Leaving out the call a settled form came from (R-YC4WY) is not new output either.
+  otherwise preserve the reader's row and count appended rows on `↓ N new lines`, excluding replacements, withdrawals,
+  folds, expansion, regrouping, work-group label changes and turn settlement (gaps in detail). Opening a work group
+  suspends following, keeps a short transcript bottom-aligned, holds its header in place through overflow as far as the
+  scroll bounds allow, and keeps a clamp or a short transcript from resuming it, until the user closes the group or goes
+  to the newest rows. When rows get another height, because the pane's width, the text size or a table's columns
+  changed, keep the first surviving readable logical row below any pinned heading at its pixel inset where possible.
+  Count logical rows within a reply separately. Reclassification, delimiter removal, wrapping and sticking are not new
+  output. Panning never sets following. Leaving out the call a settled form came from (R-YC4WY) is not new output
+  either.
 - R-9AFFA: Trim oldest items to three-quarters past 8192 items or 2 MiB (keeping the newest, the item that only refusals
   of this viewer's input follow, and shown startup notices, excluding waiting permission requests). Count rows lost from
   the two-level grouped layout, never a header that survives, and prune both group folds with the members they are on. A
@@ -58,7 +57,8 @@ links are found and followed.
   Panning redraws without rebuilding row content. Keep sparse rows sparse, bound per-table adaptive sizing evidence and
   live rescoring (retaining no `ShapedLine` per cell, zero rescoring on clock/spinner ticks), and retire horizontal and
   sizing state with its table occurrence (dropping stale evidence on replacement, eviction or metric change). A waiting
-  form is held apart from the items too, and a trim never touches it.
+  form is held apart from the items too, and a trim never touches it. Ignore stale or repeated text revisions and retire
+  replaced row and table state (withdrawal limits below).
 
 **Focus**
 
@@ -131,19 +131,20 @@ links are found and followed.
 **Links**
 
 - R-NFHM0: Beyond R-Z6HX9/R-99F5K, match links across styled host text (excluding recording headers, escapes, ambiguous
-  fragments, anything that may continue past a cut in a shortened diff line, anything touching a shortened path or a
-  label that opens a line and every link in a cut folded row) via painted `TextProbe` layout. Require a whole attachment
-  path and a whole disclosed target except for a Markdown path's `:line` suffix. A link moved under the pointer by
-  toggling a line, any drawer, or a work/exploration group header gets no hover, check or click until the pointer moves.
-  Clicks require one undisturbed primary press/release on the same link, with its disclosure visible when it has one. A
-  clamped self-covering display is held back like a terminal's (R-8CCXS), and a refused click's explanation is raised
-  above approval cards while its link is held back (cancellation, hold and tunnel rules in detail). Within tables
-  recognize across styles only inside one cell, applying length limits to the original line. Never link an altered
-  target or fragment. Use clipped painted probes, only for rows and cells with a link, and require the whole target in
-  view. Discard stale hits, checks and presses on pan or reflow. Apply the toggle hold to links moved under the pointer
-  by table layout or pan, keeping ordinary vertical scroll hover refresh. When the gap above a short transcript changes
-  (R-Q76YA), drop a link press under way, a click that would open or close a line, a drawer or a group, and a hover
-  whose link left the pointer, but arm no hold: a link that new output brings under a still pointer gets its hover.
+  fragments, anything that may continue past a cut in a shortened diff or patch line, anything touching a shortened path
+  or a label that opens a line and every link in a cut folded row) via painted `TextProbe` layout. Require a whole
+  attachment path and a whole disclosed target except for a Markdown path's `:line` suffix. A link moved under the
+  pointer by toggling a line, any drawer, or a work/exploration group header gets no hover, check or click until the
+  pointer moves. Clicks require one undisturbed primary press/release on the same link, with its disclosure visible when
+  it has one. A clamped self-covering display is held back like a terminal's (R-8CCXS), and a refused click's
+  explanation is raised above approval cards while its link is held back (cancellation, hold and tunnel rules in
+  detail). Within tables recognize across styles only inside one cell, applying length limits to the original line.
+  Never link an altered target or fragment. Use clipped painted probes, only for rows and cells with a link, and require
+  the whole target in view. Discard stale hits, checks and presses on pan, reflow, replacement or withdrawal. Apply the
+  toggle hold to links moved under the pointer by table layout or pan, keeping ordinary vertical scroll hover refresh.
+  When the gap above a short transcript changes (R-Q76YA), drop a link press under way, a click that would open or close
+  a line, a drawer or a group, and a hover whose link left the pointer, but arm no hold: a link that new output brings
+  under a still pointer gets its hover.
 
 ## Rules
 
@@ -296,25 +297,10 @@ test:tests/tables.rs::a_table_after_reply_padding_counts_only_its_heading_until_
 
 ### R-W4Y0S: Folds are the user's
 
-Beyond R-P2FZ3 (a fold the user changes stays as they left it): the fold state lives in the transcript model keyed by
-the tool call's ID, which names one call (R-5B6V2), or a thought's run-stable turn identity (turn number paired with
-`TurnStarted`'s start timestamp) and its ordinal within that turn, and a snapshot's rebuild carries it over, so repeated
-turn numbers across Restart stay distinct even after earlier runs and the Restart separator age out of a snapshot and
-the defaults never undo a choice. In R-5B6V2's exception and accepted cases after lost output, where a call shows under
-a new ID or two calls share one, a fold choice resets or carries over to the other call. A thought outside any turn (one
-from before the first `TurnStarted`, or whose turn the bound cut away) is keyed by no turn at all, so it never shares a
-key with a real turn's thought. Its number counts from where the history was cut or the load began. So, as an exception
-to the carrying over above, a snapshot's rebuild drops the choices made on thoughts outside any turn, full-body
-expansion included, in three cases: the view leaves out earlier output before or after it; the snapshot names another
-run (R-6A50T), whose loaded conversation can be a different one; or the agent was still starting before the reattach,
-since a load's replay replaces the transcript within the run (R-ZE9PQ). It also drops the choice on such a thought if
-the snapshot holds too few thoughts outside any turn to have one with its number, as right after a `/clear` (R-BWGME),
-which the run outlives. Only a thought that the new conversation has before its first turn, and before this viewer
-attaches again, can still take the choice. A running turn whose `TurnStarted` a snapshot doesn't hold has its next live
-thought numbered from the start again. So the rebuild also drops the choices on that turn's thoughts if its start is
-missing from the snapshot or was missing from the snapshot before it, the work group's choice on them included. A start
-that only the desktop's own trim dropped (R-9AFFA) moves no number and drops no choice. Otherwise a loaded history shown
-whole keeps its choices for as long as the run lasts.
+Beyond R-P2FZ3, key each tool or thought drawer and its full-body choice by the supervisor's ID (R-5B6V2). Preserve the
+choice on a replacement or replay, including one that omits the start of a turn or restores it after a cut. A thought
+outside a turn has the same guarantee. Even identical text in another item gets its own choice. After lost output, a
+tool that shows under a new ID loses its choice, and two calls under one ID share a choice.
 
 Key a recording's fold (R-MQKCY) by its attachment's host path. Every upload gets a path of its own (R-YWXPG), so the
 choice holds across a rebuild. Two prompts that carry the same file open together.
@@ -326,14 +312,12 @@ surviving member carries it through regrouping, a local trim or a snapshot cut. 
 drawer or group. Split at conflicting choices. A group toggle acts on the clicked group even where R-5B6V2 allows a
 shared ID. Across a snapshot, match repeated IDs from the newest end.
 
-Keep a work group's choice (R-P2FZ3) the same way but in a store of its own, on every member: a call by its stream ID, a
-thought by its key `(turn, started_at_ms, ordinal)`. The same call can be in a group of each level with opposite
-choices, and closing the outer one must not touch the inner one. A member that joins takes the choice, and any surviving
-member carries it through a trim and a snapshot's rebuild, including one that no longer holds the Restart separator
-between two runs. A thought cut from its turn has no key that stays its own, so it neither gives nor takes a choice
-across a snapshot. Two stretches that a cut or a vanished item brings together stay two groups if the user chose
-differently for them. Which group the user is reading (R-Q76YA) is kept on its members too. Nothing here outlives the
-view.
+Keep a work group's choice (R-P2FZ3) the same way but in a store of its own, on every member: each by its stream ID. The
+same call can be in a group of each level with opposite choices, and closing the outer one must not touch the inner one.
+A member that joins takes the choice, and any surviving member carries it through a trim and a snapshot's rebuild,
+including one that no longer holds the Restart separator between two runs. Two stretches that a cut or a vanished item
+brings together stay two groups if the user chose differently for them. Which group the user is reading (R-Q76YA) is
+kept on its members too. Nothing here outlives the view.
 
 A reply line or attachment row opened to its full text (R-Z6HX9) has a fold of its own, keyed by its source text.
 Identical lines open and close together. When the line grows it takes the new text's fold, closed by default. A tool
@@ -359,14 +343,11 @@ test:transcript.rs::a_full_thought_stays_full_across_growth_and_replay,
 test:tests.rs::distinct_calls_fold_apart_and_a_reported_again_call_folds_as_one,
 test:transcript.rs::a_manual_choice_outlasts_a_commands_completion_and_a_reattach,
 test:transcript.rs::a_snapshot_rebuilds_the_transcript_and_keeps_the_users_folds,
-test:transcript.rs::a_thought_cut_from_its_turn_never_takes_a_real_turns_key,
+test:transcript.rs::a_thought_keeps_its_choice_by_id_across_cuts,
 test:transcript.rs::a_refusal_inside_a_thought_moves_no_later_choice,
-test:transcript.rs::a_choice_goes_when_the_start_of_its_turn_is_cut,
-test:transcript.rs::a_choice_in_a_loaded_history_stays_only_while_its_beginning_does,
 test:transcript.rs::a_start_only_the_trim_dropped_keeps_the_choices,
-test:transcript/work.rs::a_choice_does_not_follow_thoughts_numbered_from_a_cut,
+test:transcript/work.rs::a_choice_follows_a_thought_after_a_cut,
 test:transcript.rs::a_thought_fold_survives_a_rebuild_after_a_restart_reuses_its_turn_number,
-test:transcript.rs::a_finish_without_its_start_leaves_the_next_thought_without_a_turn,
 test:transcript.rs::a_click_flips_the_drawer_it_lands_on_under_a_reused_id
 
 ### R-Q76YA: Following the newest rows
@@ -432,8 +413,9 @@ surviving readable logical row below any pinned heading at its pixel inset where
 reply separately. Reclassification, delimiter removal, wrapping and sticking are not new output. Panning never sets
 following.
 
-Accepted gap on the move to ready: a snapshot rebuild has no matching layout to adjust, so a reattach whose snapshot
-first reports ready can move the reader's rows by the hidden notices' height.
+A replacement or withdrawal changes the count like a fold. Keep surviving items' row anchors, shifting slots on
+withdrawal as on a trim. Across replay, match replies and thoughts to the last draw by item ID. If nothing matches, a
+reattach that first reports ready can move the reader's rows by the hidden startup notices' height.
 
 A snapshot's rebuild counts its rows afresh, and a reattach's snapshot can bring back rows a trim dropped, which the
 trimmed count already holds. So the count is rebased as the snapshot is applied, not at the next draw: the rows counted
@@ -447,6 +429,7 @@ when it completes with nothing to say, on its own or out of a group. That change
 the reader's row in place, as a regrouping does.
 
 enforced_by: test:tests/bottom.rs::a_short_conversation_stands_on_the_prompt_until_it_fills_the_pane,
+test:tests/tables.rs::a_rewritten_table_and_a_withdrawal_match_a_fresh_view,
 test:tests/bottom.rs::a_short_conversation_stays_on_the_prompt_through_resizes,
 test:tests/bottom.rs::folding_a_long_output_brings_the_conversation_back_to_the_prompt,
 test:tests/bottom.rs::open_work_is_held_from_the_moment_the_pane_is_full,
@@ -507,6 +490,12 @@ Count neither kept startup notices nor an outer or inner group row that still st
 Carry both folds by the surviving members and drop the choices of the ones that went (R-W4Y0S). The slack keeps trims
 rare: trimming only to the budget would cut again on every later delta once a long session reached it, moving the rows
 under a reader and every row's index.
+
+Keep the slot and latest revision of each retained reply and thought. A cut can leave a first revision greater than one.
+Ignore stale or repeated revisions. On withdrawal keep only the ID and revision for up to 8192 recent withdrawals on
+this attachment. Rebuild the index on replay. A replacement gets a new occurrence so no table can inherit the previous
+text's column measurements or pan. Reparse Markdown and tables and recompute the affected heights and accessible
+sentences, including those outside the viewport. Rebuild work groups across a withdrawal.
 
 While startup output shows (R-20EX4), a trim keeps the current run's checkout-preparation notices however old, up to the
 supervisor's own bound on those it keeps ahead of a longer transcript (64 notices, 128 KiB), and drops the oldest of the
@@ -600,6 +589,7 @@ A waiting form (R-YC4WY) is no item either. The model keeps each one whole, in t
 or a snapshot leaves it out. The settled form's row is an ordinary item and goes with a trim as any other does.
 
 enforced_by: test:tests/questions.rs::history_never_brings_a_form_back,
+test:tests/tables.rs::a_rewritten_table_and_a_withdrawal_match_a_fresh_view,
 test:transcript.rs::the_model_drops_its_oldest_items_past_its_bounds_and_says_so,
 test:transcript.rs::a_trim_keeps_the_reply_above_a_refusal,
 test:transcript/work.rs::a_cut_through_a_group_counts_only_what_left,
@@ -614,7 +604,7 @@ test:tests.rs::a_waiting_request_keeps_its_whole_action_past_the_byte_bound,
 test:transcript.rs::a_resolution_releases_its_requests_record,
 test:transcript.rs::a_new_runs_request_shows_none_of_an_earlier_runs_call_under_its_id,
 test:tests.rs::a_resolution_in_the_background_releases_the_bars_drawing,
-test:transcript.rs::a_trim_forgets_the_thought_counts_of_the_turns_it_drops,
+test:transcript.rs::text_slots_follow_trims_and_withdrawals,
 test:transcript.rs::a_trim_keeps_the_choice_about_a_call_that_is_reported_again,
 test:transcript.rs::a_trim_forgets_a_refusal_once_nothing_holds_it,
 test:tests/tables.rs::a_redraw_leaves_the_columns_alone, test:tests/tables.rs::only_what_a_row_says_sizes_its_columns,
@@ -1336,15 +1326,17 @@ test:tests.rs::voice_preserves_the_draft_set_aside_during_a_walk, test:view.rs::
 ### R-NZ6AQ: A copy is the drawn text
 
 Beyond R-Z6HX9: selection is by whole rows, by index into the view's cached rows, and is dropped when a snapshot
-rebuilds the rows, a fold opens or closes, the surface goes inert (R-NFHM0), or the rows it covers change (R-9AFFA). The
-copy joins each selected row's sentence as `HostSentence::shown_text` gives it (the same builder the row draws with, so
-markdown markers are gone and host values are escaped), plus its stat and visible timing. A folded row cut at the pane's
-edge copies its whole sentence, without the edge's `…` but keeping the `…` in each shortened path (R-Z6HX9). Its stat is
-copied whole too, whatever a narrow pane cuts or leaves out of it (R-F20D9). A work-group header copies its full
-untruncated summary with the time it displays, even when a narrow pane shortens the counts, the label or the failures on
-screen, and never what the group holds. Use the row's timing metadata and the clock reading from the draw so a copy
-between ticks matches the display. Omit the gutter, disclosure marks, body rule and hover-only text. Write with
-`components::write_clipboard`, which counts the write (R-1JGRX).
+rebuilds the rows, a fold opens or closes, the surface goes inert (R-NFHM0), or the rows it covers change (R-9AFFA). A
+replacement or withdrawal invalidates selection through the last selected row, even if a replacement happens to read the
+same. Recheck before copying from an older frame. The copy joins each selected row's sentence as
+`HostSentence::shown_text` gives it (the same builder the row draws with, so markdown markers are gone and host values
+are escaped), plus its stat and visible timing. A folded row cut at the pane's edge copies its whole sentence, without
+the edge's `…` but keeping the `…` in each shortened path (R-Z6HX9). Its stat is copied whole too, whatever a narrow
+pane cuts or leaves out of it (R-F20D9). A work-group header copies its full untruncated summary with the time it
+displays, even when a narrow pane shortens the counts, the label or the failures on screen, and never what the group
+holds. Use the row's timing metadata and the clock reading from the draw so a copy between ticks matches the display.
+Omit the gutter, disclosure marks, body rule and hover-only text. Write with `components::write_clipboard`, which counts
+the write (R-1JGRX).
 
 Use R-Z6HX9's table spelling across all cells, including offscreen ones, with `shown_text` giving each explicit cell.
 Selection keeps the usual metadata. Copy table writes the complete retained table including headings without metadata
@@ -1368,10 +1360,14 @@ test:tests.rs::a_selection_goes_when_the_rows_above_it_change,
 test:tests.rs::the_edit_menus_copy_copies_selected_rows_from_the_transcripts_stop,
 test:tests.rs::a_selection_left_in_a_hidden_editor_does_not_block_copying_the_rows,
 test:tests.rs::a_selection_left_in_an_unfocused_editor_does_not_block_copying_the_rows,
+test:tests/tables.rs::a_replacement_retires_link_presses_and_copy_ranges,
 test:tests/tables.rs::copy_table_copies_what_every_cell_shows,
 test:tests/tables.rs::a_selection_copies_whole_table_rows, test:tests/reach.rs::leaving_out_rows_shows_in_nothing
 
 ### R-NFHM0: How a row's links are found and followed
+
+Retire outgoing link hits, pending checks and presses on text replacement or withdrawal before the next frame can draw
+the new targets. Check shortened patch lines as excerpts as for shortened diffs.
 
 Beyond R-Z6HX9, recognize complete addresses and paths in the row's displayed host text across style boundaries
 (`farhelm_grid_model::text_links`). A fragment recognized only when a styled span is read in isolation is ambiguous and
@@ -1470,6 +1466,7 @@ through the app's browser opener. Other web addresses have no display. The tunne
 line in the transcript's top overlay, hidden while the surface is inert.
 
 enforced_by: test:tests.rs::a_printed_web_address_opens_on_click,
+test:tests/tables.rs::a_replacement_retires_link_presses_and_copy_ranges,
 test:tests.rs::a_file_preview_held_back_over_a_moved_pointer_still_fits,
 test:tests.rs::a_click_after_escape_closed_the_file_preview_says_to_hover_again,
 test:tests.rs::a_recording_copies_only_what_it_discloses,

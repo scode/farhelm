@@ -1372,6 +1372,11 @@ impl Core {
         // A single host record can contain several replies. Each needs
         // its own position, stable even if replay splits the record.
         let unsent = start.map(|start| self.unsent_through(start));
+        out.previous_text = self
+            .transcript
+            .events()
+            .next_back()
+            .and_then(super::transcript::TextTail::of);
         self.driver.on_line(
             line,
             unsent.as_deref(),
@@ -2554,9 +2559,11 @@ impl Core {
     fn apply(&mut self, out: Effects, now_ms: u64) {
         let Effects {
             event_time: _,
+            previous_text: _,
             outbound,
             withdraw_unsent,
             events,
+            first_append,
             rehydrate,
             fresh_transcript,
             queue_removed,
@@ -2703,7 +2710,7 @@ impl Core {
             self.emit(warning);
         }
         let mut dropped = Some(dropped_prompts).filter(|d| !d.is_empty());
-        for event in events {
+        for (index, event) in events.into_iter().enumerate() {
             if matches!(&event, DirectAgentOutput::QueueUpdated { .. })
                 && let Some(batch) = dropped.take()
             {
@@ -2712,7 +2719,7 @@ impl Core {
                     self.output_is_over() || matches!(self.driver.phase(), DriverPhase::Failed(_));
                 self.report_losses(&batch, None, ending);
             }
-            self.emit(event);
+            self.emit_with_boundary(event, first_append == Some(index));
         }
         // A submission rejected after it went out no longer occupies
         // a queue slot. Its reply needn't change the queue at all.
@@ -2762,6 +2769,12 @@ impl Core {
     }
 
     fn emit(&mut self, event: DirectAgentOutput) {
+        self.emit_with_boundary(event, false);
+    }
+
+    /// Fit the live append first. Only its first piece starts the retained
+    /// item, even when the agent sent several frames' worth of text at once.
+    fn emit_with_boundary(&mut self, event: DirectAgentOutput, first_append: bool) {
         // A phase change comes before the events of the step that made it,
         // except the move to ready, which comes after them (R-ZE9PQ). The
         // step that opens the session can also send a prompt (the launch's,
@@ -2775,6 +2788,11 @@ impl Core {
         if self.direct_agent_phase() != DirectAgentPhase::Ready {
             self.note_phase();
         }
+        // Compare before fitting. Cutting the completion first would
+        // replace an unchanged long answer with a short excerpt.
+        if self.transcript.confirms_text(&event) {
+            return;
+        }
         // A permission request goes to viewers whole, with the action it asks
         // about, even past the event bound the transcript keeps its copy to
         // (`fit_event`): the ask bar shows what the user approves from the
@@ -2782,9 +2800,13 @@ impl Core {
         // within the stream's bound. Every other event goes live as kept.
         let whole =
             matches!(event, DirectAgentOutput::PermissionRequested(_)).then(|| event.clone());
-        for part in fit_event(event) {
+        for (index, part) in fit_event(event).into_iter().enumerate() {
+            let mut kept = part.clone();
+            if first_append && index == 0 {
+                self.transcript.mark_start(&mut kept);
+            }
             self.transcript
-                .push_observing_trim(part.clone(), |event| self.record.losing_echo(event));
+                .push_observing_trim(kept, |event| self.record.losing_echo(event));
             if whole.is_none() {
                 self.fresh.push(part);
             }

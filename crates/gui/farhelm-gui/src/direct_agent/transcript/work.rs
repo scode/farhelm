@@ -352,11 +352,18 @@ impl Transcript {
                 .summary
                 .count(call.latest, missing[call.group]);
         }
-        if let Some(group) = work.groups.last_mut() {
-            // A thought with no turn running (loaded history can end in one) is only the last thing that came. Whether
-            // something came after the thought is for `thinking` to say, which passes over ordinary notices.
-            group.summary.thinking =
-                self.thinking && self.turn.is_some() && !self.closed() && !group.summary.tools;
+        // Reasoning can resume in an earlier group. A thought at the end of loaded
+        // history, with no turn running, is never evidence of current work.
+        if let Some(slot) = self.thinking
+            && self.turn.is_some()
+            && !self.closed()
+            && let Some(group) = work
+                .groups
+                .iter_mut()
+                .rev()
+                .find(|group| group.items.contains(&slot))
+        {
+            group.summary.thinking = !group.summary.tools;
         }
         work
     }
@@ -419,7 +426,12 @@ mod tests {
     // ---- A conversation in few words --------------------------------------------------------------------------------
 
     fn think(text: &str) -> Event {
-        Event::ThoughtDelta { text: text.into() }
+        Event::ThoughtDelta {
+            item_id: format!("item-{}", crate::direct_agent::tests::next_revision()),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
+            text: text.into(),
+        }
     }
 
     fn start(id: &str, kind: ToolKind) -> Event {
@@ -437,6 +449,7 @@ mod tests {
 
     fn finish(id: &str, outcome: ToolOutcome) -> Event {
         Event::ToolCallFinished {
+            exit_code: None,
             diff_totals: None,
             omitted_parts: 0,
             id: id.into(),
@@ -457,6 +470,9 @@ mod tests {
 
     fn reply() -> Event {
         Event::AssistantTextDelta {
+            item_id: format!("item-{}", crate::direct_agent::tests::next_revision()),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
             text: "Done.".into(),
             observed_at_ms: None,
         }
@@ -565,8 +581,7 @@ mod tests {
             viewer.t.next_occurrence = self.t.next_occurrence;
             viewer.t.earlier_omitted = self.t.earlier_omitted;
             viewer.t.phase = self.t.phase;
-            viewer.t.run = self.t.run;
-            viewer.t.startless = self.t.startless;
+
             viewer.t.groups = SlotFolds(self.t.groups.0.clone());
             viewer.t.work_folds = SlotFolds(self.t.work_folds.0.clone());
             viewer.t.inspected = SlotFolds(self.t.inspected.0.clone());
@@ -933,6 +948,7 @@ mod tests {
             assert!(matches!(rows[2].mark, Mark::Running { .. }));
             assert!(rows[1].source.is_some() && rows[2].source.is_some());
             viewer.apply(Event::ToolCallFinished {
+                exit_code: None,
                 id: "server".into(),
                 outcome: ToolOutcome::Completed,
                 body: None,
@@ -1348,8 +1364,7 @@ mod tests {
     /// (R-W4Y0S). A choice about one piece of work must not open another.
     ///
     /// Spec: work added to an open group joins it, and work after a boundary doesn't. Any call or thought left after a
-    /// cut brings the choice back, a Restart later on or not. A thought cut from its turn names nothing to match, so it
-    /// starts folded.
+    /// cut brings the choice back, even when the cut removes the start of a turn.
     #[test]
     fn a_choice_follows_the_work_that_is_left() {
         let mut events = vec![begin(1), think("t"), start("a", ToolKind::Read)];
@@ -1397,17 +1412,14 @@ mod tests {
         let orphan = viewer.reattached(replay(&thoughts, 1, Some(running)));
         assert_eq!(
             orphan.headings(),
-            ["Thinking details · partial", "Thinking"]
+            ["+Thinking details · partial", "Thinking"]
         );
     }
 
-    /// Why: while a turn runs whose start a snapshot lacked, its thoughts are numbered from the cut. A later snapshot that
-    /// has the start gives their numbers to others, so a choice about work must not follow them there (R-W4Y0S).
-    ///
-    /// Spec: work of such a turn that the user opened starts folded after that snapshot if it holds only thoughts. Work
-    /// that also holds a call is known by the call and stays open.
+    /// A snapshot can restore the start of a turn. A thought keeps its work open through
+    /// that change even when there is no call to identify the group (R-W4Y0S).
     #[test]
-    fn a_choice_does_not_follow_thoughts_numbered_from_a_cut() {
+    fn a_choice_follows_a_thought_after_a_cut() {
         let running = ActiveTurn {
             turn: 1,
             started_at_ms: 100_000,
@@ -1437,7 +1449,7 @@ mod tests {
         let whole = viewer.reattached(replay(&events, 0, Some(running)));
         assert_eq!(
             whole.headings(),
-            ["Thinking details", "Thinking details", "+1 read"]
+            ["Thinking details", "+Thinking details", "+1 read"]
         );
     }
 
@@ -1523,8 +1535,7 @@ mod tests {
         for seed in 1..=300u64 {
             let mut dice = Dice::new(seed);
             let mut events = Vec::new();
-            // As a real viewer does, begin with a snapshot. It names the run, without which choices on thoughts outside
-            // any turn don't outlast a replay (R-W4Y0S).
+            // Begin with a snapshot, as every real attachment does.
             let mut viewer = Viewer::live([replay(&[], 0, None)]);
             let mut known: Vec<Known> = Vec::new();
             let mut rejected = HashSet::<(usize, String)>::new();
@@ -1700,8 +1711,10 @@ mod tests {
             .filter_map(super::super::identity)
             .collect();
         assert_eq!(named.len(), 3);
-        assert!(matches!(named[0], FoldKey::Thought { turn: None, .. }));
-        assert!(matches!(named[1], FoldKey::Thought { turn: Some(_), .. }));
+        assert!(matches!(named[0], FoldKey::Thought(_)));
+        assert!(matches!(named[1], FoldKey::Thought(_)));
+        assert_ne!(named[0], named[1]);
+
         assert_eq!(named[2], FoldKey::Tool("a".into()));
     }
 
@@ -1888,6 +1901,9 @@ mod tests {
         for middle in [
             think(&big),
             Event::AssistantTextDelta {
+                item_id: format!("item-{}", crate::direct_agent::tests::next_revision()),
+                revision: crate::direct_agent::tests::next_revision(),
+                replace: false,
                 text: big.clone(),
                 observed_at_ms: None,
             },
@@ -2030,7 +2046,7 @@ mod tests {
             assert_eq!(viewer.being_read(), Some(1..4));
             viewer
         };
-        let viewer = opened(think("first"));
+        let viewer = opened(opening[1].clone());
         for (cut, left) in [(0, Some(1..4)), (2, Some(0..2)), (4, Some(0..1)), (6, None)] {
             let cut = viewer.reattached(replay(&events, cut, None));
             assert_eq!(cut.being_read(), left);
@@ -2066,8 +2082,7 @@ mod tests {
     fn clicks_at_both_levels_never_count_as_output() {
         for seed in 1..=100u64 {
             let mut dice = Dice::new(seed);
-            // As a real viewer does, begin with a snapshot. It names the run, without which choices on thoughts outside
-            // any turn don't outlast a replay (R-W4Y0S).
+            // Begin with a snapshot, as every real attachment does.
             let mut viewer = Viewer::live([replay(&[], 0, None)]);
             let turn = |turn| ActiveTurn {
                 turn,
