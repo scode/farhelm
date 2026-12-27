@@ -5352,6 +5352,123 @@ class PinnedRulesAndScopedBlastRadiusTest(unittest.TestCase):
             files[f"crates/{name}/src/lib.rs"] = "// v1\n"
         return files
 
+    def test_enforcing_tests_supplement_manifest_pins_without_following_mentions(self):
+        """Only a declared test in the input file adds a pin. A comment can mention unrelated rules,
+        and even the same test file may be listed as a lint or a check for another obligation.
+        """
+        files = self._pinning_files()
+        path = "crates/pin_a/src/lib.rs"
+        part = "CONTRACT/sessions.md"
+        files[path] = "// R-3SE55\n"
+        files[part] = spec(
+            "Sessions", {"R-1SE55": "First.", "R-2SE55": "Second.", "R-3SE55": "Unrelated."},
+            'kind = "area"\nscope = "sessions"',
+        )
+        # One pin already comes from the manifest. Only the second rule has a test in this file.
+        for enforcement in (
+            "test:crates/pin_b/src/lib.rs::other",
+            f"test:/{path}::one, test:{path}::two",
+            f"lint:{path}::two, check:{path}",
+        ):
+            files[part] = files[part].replace("enforced_by: review", f"enforced_by: {enforcement}", 1)
+        mapping = mapping_of(files)
+        result = sf.finish(mapping, sf.resolve(mapping, [path]), 50)
+        self.assertGreater(len(result.shards), 1)
+        listed = entry(result, part)
+        self.assertEqual(listed.pinned_rules, ("R-1SE55", "R-2SE55"))
+        self.assertEqual(listed.index_text.count("R-2SE55"), 1)
+        self.assertNotIn("R-3SE55", listed.index_text)
+        self.assertEqual(listed.also.count(f"enforced by tests in {path} (R-2SE55)"), 1)
+        self.assertEqual(listed.index_bytes, len(listed.index_text.encode()))
+        self.assertEqual(sum(part in shard.paths for shard in result.shards), 1)
+        wide = entry(sf.resolve(mapping, [path, "crates/helm/src/lib.rs"]), part)
+        self.assertEqual((wide.tier, wide.pinned_rules), (sf.INDEX, ()))
+        self.assertIn("R-3SE55", wide.index_text)
+        self.assertEqual(entry(sf.resolve(mapping, [path, part]), part).tier, sf.SUMMARY)
+
+    def test_module_relative_test_in_a_child_routes_only_its_rule(self):
+        """The child owns the test. Resolve its path relative to the declaring module, including
+        the checker's ambiguity rule when a second file exists at the root.
+        """
+        files = base_files()
+        source = "crates/helm/store/db.rs"
+        part = "crates/helm/SHARED/other.md"
+        files[part] = spec("Other", {"R-90THR": "One."}, 'participants = ["crates/proto"]',
+                           enforced="test:store/db.rs::one")
+        mapping = mapping_of(files)
+        self.assertEqual(entry(sf.resolve(mapping, [source]), part).pinned_rules, ("R-90THR",))
+        files["store/db.rs"] = "// ambiguous\n"
+        self.assertNotIn(part, [e.path for e in sf.resolve(mapping_of(files), [source]).entries])
+        files[part] = files[part].replace("test:store/", "test:/store/")
+        rooted = mapping_of(files)
+        self.assertNotIn(part, [e.path for e in sf.resolve(rooted, [source]).entries])
+        self.assertEqual(entry(sf.resolve(rooted, ["store/db.rs"]), part).pinned_rules, ("R-90THR",))
+
+    def test_an_external_test_does_not_bind_the_whole_legacy_spec(self):
+        """A pin reaches one rule, not the terminal host implementation. Only an independent
+        reason to read that module should add the full compatibility contract.
+        """
+        files = base_files()
+        path = "crates/helm/tests/basic.rs"
+        contract = "crates/terminal-host/CONTRACT.md"
+        legacy = "crates/terminal-host/SPEC.md"
+        files[contract] = spec("Host", {"R-10HST": "Keep."}, enforced=f"test:{path}::one")
+        mapping = mapping_of(files)
+        result = sf.resolve(mapping, [path])
+        self.assertEqual(entry(result, contract).pinned_rules, ("R-10HST",))
+        self.assertNotIn(legacy, [e.path for e in result.entries])
+        wider = sf.resolve(mapping, [path, "crates/terminal-host/src/lib.rs"])
+        self.assertEqual(entry(wider, legacy).tier, sf.LEGACY)
+
+    def test_a_new_test_edge_counts_even_when_the_part_was_already_read(self):
+        """Reviewers of the first edit saw the part but never checked the test that changed later.
+        The new reason must reach the delta even though the whole index was already required.
+        """
+        repo = GitRepo(self)
+        files = base_files()
+        path = "crates/helm/tests/basic.rs"
+        part = "CONTRACT/sessions.md"
+        files[part] = spec("Sessions", {"R-1SE55": "First."}, enforced=f"test:{path}::first")
+        repo.write(files)
+        base = repo.commit("base")
+        repo.write({"crates/helm/src/lib.rs": "// changed\n"})
+        prev = repo.commit("edit the implementing module")
+        repo.write({path: "fn first() {}\n"})
+        head = repo.commit("edit the enforcing test")
+        code, out, err = repo.cli("--json", "--diff", f"{base}..{head}", "--since", prev)
+        self.assertEqual(code, 0, err)
+        self.assertIn(part, json.loads(out)["newly_routed"])
+
+    def test_renamed_and_deleted_tests_route_from_the_revision_that_still_has_them(self):
+        """A test can disappear without its rule changing. The base must still supply that pin,
+        and a later deletion must widen the same file in the review delta.
+        """
+        repo = GitRepo(self)
+        files = base_files()
+        part = "CONTRACT/sessions.md"
+        old, new, gone = ("crates/proto/" + name + ".rs" for name in ("old", "new", "gone"))
+        files[part] = spec(
+            "Sessions", {"R-1SE55": "First.", "R-2SE55": "Second."}, 'kind = "area"\nscope = "sessions"',
+            enforced=f"test:{gone}::second",
+        ).replace(f"test:{gone}::second", f"test:{old}::first", 1)
+        files.update({old: "fn first() {}\n", gone: "fn second() {}\n"})
+        repo.write(files)
+        base = repo.commit("both tests")
+        repo.git("mv", old, new)
+        prev = repo.commit("rename the first test")
+        code, out, err = repo.cli("--json", "--diff", f"{base}..{prev}")
+        self.assertEqual(code, 0, err)
+        first = next(e for e in json.loads(out)["entries"] if e["path"] == part)
+        self.assertEqual((first["mapping"], first["pinned_rules"]), ("base", ["R-1SE55"]))
+        repo.remove(gone)
+        head = repo.commit("remove the other test")
+        code, out, err = repo.cli("--json", "--diff", f"{base}..{head}", "--since", prev)
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertIn(part, data["newly_routed"])
+        both = next(e for e in data["entries"] if e["path"] == part)
+        self.assertCountEqual(both["pinned_rules"], ["R-1SE55", "R-2SE55"])
+
     def test_implements_rules_routes_pinned_summaries_and_widens_cleanly(self):
         """Pinning individual root-part rules pulls only those rules' summary lines, unioning across pinning modules
         and widening to full index or SUMMARY whenever another reason requests the whole part.

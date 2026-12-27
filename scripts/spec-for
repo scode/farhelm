@@ -102,14 +102,17 @@ first listing winning:
    contract itself, then the part's implementers (and modules pinning a touched rule via `implements_rules`) and docs
    pages or the SHARED contract's participants. In diff mode, when a changed spec edits specific rule IDs, modules
    pinning only untouched rules via `implements_rules` are skipped, while implementers, dependents or participants whose
-   specs cite or enforce a touched rule are promoted to `SUMMARY`;
+   specs cite or enforce a touched rule are promoted to `SUMMARY`. Also list rules enforced by tests in the exact
+   input files, as individual summary lines at `INDEX` unless a wider read already covers them. Only parsed
+   `enforced_by` test paths count. Comments, lints, checks and files reached through routing add no such pins.
+   Each side of a diff resolves its own test paths. A part alone has no input files to match;
 8. process instructions: the root `AGENTS.md` "Instructions by path" list, parsed at run time, and the nested legacy
    specs in `NESTED_LEGACY_SPECS`;
 9. history files of the modules listed, in their own section;
 10. for claimed files, the INTERNALS of the modules that contain them by directory;
 11. a nested legacy spec of `module` mode (`NESTED_LEGACY_SPECS`), in full, whenever any spec file of its module
-    subtree was listed above, with that file's reason; a file listed only because a trigger's `open` named that exact
-    file does not count, since the trigger asked for the file rather than the module.
+    subtree was listed above, with that file's reason. A test pin or a trigger naming one exact file alone does
+    not bring in a whole module.
 
 Process instructions (step 8's AGENTS.md entries and the `process`-mode legacy specs) are not spec must-read: they
 are listed for the agent to read when the change is about that process (validation, releasing, docs media). Totals
@@ -1324,6 +1327,25 @@ class Mapping:
         """False before the cutover: then nothing can be owned, and resolution and check say so once."""
         return "." in self.modules
 
+    @functools.cached_property
+    def test_rules(self) -> dict[str, dict[str, list[str]]]:
+        """Index declared tests by exact file, then by the spec whose rules they enforce.
+
+        Check 16 resolves many paths against one snapshot. Scan its rules once, but never share the result
+        across revisions. A rename can leave a test path resolvable only in the base tree.
+        """
+        by_path: dict[str, dict[str, list[str]]] = {}
+        for spec in self.specs.values():
+            for rule in spec.rules.values():
+                for value in rule.enforced_by:
+                    kind, _, target = value.partition(":")
+                    file, separator, _ = target.partition("::")
+                    if kind == "test" and separator:
+                        found, _ = enforcer_path(self, spec.path, file)
+                        if found is not None:
+                            by_path.setdefault(found, {}).setdefault(spec.path, []).append(rule.id)
+        return by_path
+
     def rule_index(self) -> dict[str, list[Rule]]:
         """Every rule ID in every spec file, with all its definitions (more than one is a duplicate error)."""
         index: dict[str, list[Rule]] = {}
@@ -1825,15 +1847,15 @@ class Entry:
     summary_text: str = ""
     index_bytes: int = 0
     index_text: str = ""
-    # Non-empty only for an INDEX-tier entry scoped to specific root-part rules (`implements_rules`). Empty means the
+    # Non-empty only for an INDEX-tier entry scoped to specific rules (manifest pins or tests). Empty means the
     # whole file's rule-title index (or a heavier tier). Widens to empty whenever any listing requests the whole file.
     pinned_rules: tuple[str, ...] = ()
     every_shard: bool = False
     # Other reasons the same file was listed for, in order: JSON `also_reasons`, and one `also:` line each in the
     # listing. After a diff's merge, a reason only the base mapping gave ends in "(base mapping)" (see `merge_base`).
     also: list[str] = dataclasses.field(default_factory=list)
-    # The reasons (first or `also`) that do not bind a nested legacy spec (step 11): a trigger naming this exact spec
-    # file in its `open` asks for that file alone. A reason any other listing also gave is never in here, so whether
+    # Test pins and triggers naming an exact spec file do not bind a nested legacy spec (step 11).
+    # A reason any other listing also gave is never in here, so whether
     # the file binds does not depend on which listing came first. Meaningful only until step 11 has run: `merge_base`
     # rewrites reasons without maintaining it, and nothing reads it after that.
     nonbinding: set[str] = dataclasses.field(default_factory=set)
@@ -2407,6 +2429,13 @@ def resolve(
                     tier=SUMMARY if direct else INDEX,
                 )
 
+    # Tests can enforce another module's rules. Follow only the input files, never files this lookup lists.
+    for path in routed:
+        for spec_path, pins in mapping.test_rules.get(path, {}).items():
+            ids = tuple(dict.fromkeys(pins))
+            reason = f"enforced by tests in {path} ({', '.join(ids)})"
+            listing.add(spec_path, reason, INDEX, path, binds_legacy=False, pinned_rules=ids)
+
     for path in paths:
         for instruction in mapping.instructions:
             label = instruction.match(path)
@@ -2495,8 +2524,8 @@ def bind_legacy_specs(mapping: Mapping, listing: Listing) -> None:
 
     Whatever pulled the module in (ownership, a dependency, a trigger opening the module, blast radius, a claimed
     file's physical location), the legacy spec is binding as a whole, so it follows with the same reason. The one
-    exception is a spec file listed only because a trigger's `open` named that exact file (`Entry.nonbinding`): such
-    a trigger asked for the file, not the module. It replaces a PROCESS listing of the same file (AGENTS.md routes
+    exception is a file reached only by test pins or exact-file triggers (`Entry.nonbinding`), which ask for
+    less than the module. The legacy spec replaces a PROCESS listing of the same file (AGENTS.md routes
     `crates/terminal-host/` paths to it), because must-read wins; the replaced entry's reasons become `also` reasons of
     the legacy entry, as the listing promises for every reason.
     """
@@ -3045,7 +3074,7 @@ NEW_ROUTING_REASON_PREFIXES = (
     "trigger ", "part implemented by ", "shared contract of ", "participant of changed ", "implements changed part ",
     "rules pinned by ", "implements pinned rules of changed part ", "implements changed rules ",
     "dependency of ", "wire dependency of ", "docs page documents this part", "documents changed part ",
-    "physical location of claimed ",
+    "physical location of claimed ", "enforced by tests in ",
 )
 
 
@@ -5591,7 +5620,8 @@ def build_parsers() -> tuple[
     )
     parser.add_argument(
         "--index", action="store_true",
-        help="with paths, --diff or --part: print the compact rule-title index for all index-tier files inline",
+        help="with paths, --diff or --part: print each index inline, with all rule titles or just the summary lines "
+        "pinned by manifests or tests in input files",
     )
     check = argparse.ArgumentParser(prog="spec-for check", parents=[common], description="structural checks")
     check.add_argument(
