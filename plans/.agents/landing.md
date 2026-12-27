@@ -98,9 +98,9 @@ in the record. Look at its flags:
 Any other flag is for information and needs nothing. These flags stay up across rounds, so notify for each once (per
 claim id, or per plan for the second), and keep what has been notified in the monitor log.
 
-Answer every `[blocked]` plan the monitor log does not record as left for the maintainer, per
-`plans/.agents/landing.md`, "Answering blocks". Answering takes nothing from the round: a blocked plan is not landed,
-and an answered one goes back to an executor.
+Handle each `[blocked]` plan per `plans/.agents/landing.md`, "Answering blocks", unless the log already leaves that
+specific block for the maintainer. Answering takes nothing from the round: a blocked plan is not landed, and an answered
+one goes back to an executor.
 
 If no plan is `[complete]`, the round is over: end it with `landing.py round-end` like any other round. Every round, an
 empty one included, ends with `round-end`, whose `r<n> ended` entry is what marks it finished for a resume and for
@@ -137,13 +137,13 @@ and record its task handle and baseline in the monitor log. It wakes only for a 
 its baseline. On a block wake (`watcher exit 0: changed ...` or `blocked <slug>`), run `queue status`, answer per
 `plans/.agents/landing.md`, "Answering blocks", each `[blocked]` plan in it not already left for the maintainer, and
 restart the watcher with that status's head as baseline and any block left for the maintainer added to
-`--ignore-blocked`. A block the monitor made itself at landing and is already answering needs only the restart.
-Answering goes through GitHub alone and does not touch the checkout, so it can run beside the round's checks; its TODO
-entries stay pending in the monitor log until the round ends, as step 4 there says. A block wake never changes the
-round: the list above still holds, and a plan that completed meanwhile waits for the next round. If it exits with a
-usage or argument error (`wake watcher exit 2: usage: ...` or an `idle-watch.ts` argument error), fix the command line
-and start it again once. Any other exit means the mid-round wake is not working: record it in the log and carry on
-without it, since the round's end answers blocks anyway. Stop it before starting the watcher between rounds.
+`--ignore-blocked`. A block the monitor made itself at landing and is already answering needs only the restart. The
+council can deliberate beside the round's checks. Keep its record PR separate from the stack under test ("Answering
+blocks" below). TODO entries stay pending in the monitor log until the round ends, as step 4 there says. A block wake
+never changes the round: the list above still holds, and a plan that completed meanwhile waits for the next round. If it
+exits with a usage or argument error (`wake watcher exit 2: usage: ...` or an `idle-watch.ts` argument error), fix the
+command line and start it again once. Any other exit means the mid-round wake is not working: record it in the log and
+carry on without it, since the round's end answers blocks anyway. Stop it before starting the watcher between rounds.
 
 Before anything merges, review on purpose what has landed on main since each complete plan's stack was based, and what
 is about to land together: the diffs, not the titles, read against each other. Look for interactions that produce no
@@ -230,8 +230,10 @@ Then, for each `[complete]` plan in queue order:
    via delta review, or re-reviewed in full), any leftover or follow-up the landing leaves behind with a brief
    explanation of why it is a leftover (`plans/.agents/maintainer-writing.md`, "Writing for the maintainer"), the checks
    run, reused and skipped (as redacted commands and recorder run ids, per `.agents/test-evidence.md`), and anything in
-   the executor's report that the landing made untrue. `landing.py assemble-notes` fills the round's shared checks into
-   a plan's notes and rewraps them.
+   the executor's report that the landing made untrue. Check the report against every council answer in the plan's
+   Decisions. Supply any missing account of the block and decision in the landing notes, including the confidence level,
+   tradeoff and record link. This also covers plans delivered under older instructions. `landing.py assemble-notes`
+   fills the round's shared checks into a plan's notes and rewraps them.
 7. Write `recording` to the monitor log, push the records, then
    `queue landed <slug> --claim <id> --merged <every PR number that landed> --notes <file>`, which refuses while any of
    the plan's PRs is still open and checks that each named PR merged. Clear the claim from the monitor log, and return
@@ -265,36 +267,42 @@ what ends the run.
 
 ### Answering blocks
 
-The maintainer delegated most blocks to the monitor on 2026-10-28: "unless it's a HUGE issue, make a call and record the
-todo item just like you did so that progress can be unblocked". So a `[blocked]` plan, whether its executor blocked it
-or the monitor did at landing, does not wait for the maintainer unless its question is huge.
+Apply this to blocks from executors and from landing, even when the maintainer is present. A status request changes
+nothing. If a decision already covers the question, use it. Send a plain test failure back for repair. In either case
+skip the council and go straight to writing the answer. For any unsettled product choice, including one the monitor
+would otherwise leave for the maintainer, consult the product council before answering or notifying.
 
-A huge question is one whose answer drops or reverses a feature or behavior the maintainer asked for, risks losing user
-data or weakens security, is irreversible or published (a release, a publication, deleting user data), or needs a
-required authorization (`AGENTS.md`, "Unattended runs"), which never becomes the monitor's decision. Spending within a
-budget the maintainer granted in the current session (a number of Tensorlake sandboxes, say) is an answer already given
-under that section, not a required authorization. Leave a huge block for the maintainer: notify (`plans/AGENTS.md`,
-"Notifications") and record the slug in the monitor log as left for the maintainer. Only such a block is put to the
-maintainer, in conversation too, and the monitor then says which part of this test it meets. Push the records right
-after recording the block as left for the maintainer, before notifying, so that a replacement monitor neither notifies
-nor triages it twice.
+1. Read `product-council/AGENTS.md`, `product-council/PRINCIPLES.md` and `product-council/.agents/convening.md` in full.
+   Follow the convening procedure through debate, verification and landing the record. Give the council the original
+   problem and relevant decisions, including what has already merged. Mark reserved questions as usual. If the monitor's
+   checkout is busy, use a separate clean checkout of main under the monitor's scratch directory for the council PR.
+   Push the monitor records from its own checkout before GitHub writes. Log the plan, blocking claim or commit, run
+   directory and record PR so a resume can finish the same consultation. Recheck the block on main before acting. If it
+   changed, discard the stale answer and reassess. Reuse an already landed record for the same block.
+2. Apply the outcome to each question:
+   - **Confident or tentative** — once the record is on main, follow the council's choice on the maintainer's behalf.
+     This delegation covers reserved product choices too. It does not supply a separately required authorization
+     (`AGENTS.md`, "Unattended runs"). Check for approvals already given. If any required approval is missing, leave the
+     plan blocked and notify with the recommendation and the approval still needed.
+   - **Deadlocked** — leave the plan blocked and notify the maintainer. Explain the competing positions or missing fact
+     in conversation and link the record. Never break the tie yourself. One unresolved question holds the plan.
+   - If a member fails, follow `product-council/AGENTS.md`, "A missing model stops the council". Leave the block in
+     place and notify if the council cannot finish. Continue with unrelated plans.
 
-The maintainer being present in the monitor's conversation changes none of this. A non-huge block is answered as below,
-and then the monitor tells the maintainer what it decided; a later change of mind is a follow-up. A request like "what's
-blocked" asks for status, not for a decision. In one session the monitor put four non-huge blocks to the maintainer in
-conversation because they happened to be there and asked that, and the maintainer asked for this rule afterwards.
+   For a block left for the maintainer, record its slug, blocking claim or commit, reason and any council record in the
+   monitor log, push immediately, then notify once per block per `plans/AGENTS.md`, "Notifications". Ignore only that
+   block while waiting. Stop here for this block. A later block on the same plan gets a fresh decision.
 
-Answer every other block:
-
-1. Take the option that best fits the plan, its Decisions and the specs; usually that is the Blocked question's
-   recommendation. A landing that failed mainly because tests fail goes back with an instruction to fix them.
-2. Write the decision per `plans/.agents/maintainer-writing.md`, "Writing for the maintainer", and `plans/AGENTS.md`,
-   "Public-repo hygiene": say that the landing monitor answered it on the maintainer's behalf under this section, state
-   each decision in product terms, and say that a later change of mind is a follow-up, not a reason to stop the plan.
+   When all questions are settled, write the answer per `plans/.agents/maintainer-writing.md`, "Writing for the
+   maintainer", and `plans/AGENTS.md`, "Public-repo hygiene". Identify the monitor as acting under this delegation. For
+   each council choice give its outcome, the decision, tradeoff, any remaining uncertainty and a link to the record.
+   Require the executor to include the original block and the choice in the report as an FYI or possible follow-up. A
+   later change of mind is a follow-up.
 3. Record the answer you are about to give in the monitor log, push the records, and run
    `queue answer <slug> --decision <file>`, never with `--hold`, which is the maintainer's to ask for. A plan that
    blocked while on hold goes back on hold by itself; it still needs the answer. Exit 10 means someone else answered or
-   changed the plan first: leave it.
+   changed the plan first: leave it. Verify that the original question and answer appear together under `## Decisions`
+   on main. This is how the next executor gets the decision even if it claims the plan immediately.
 4. For every judgment call the answer makes (not for a plain instruction to fix failing tests), add a TODO entry: one
    entry per call, in TODO.md's `## Plan decisions to revisit` section, never another bucket, starting with a bold
    `**Revisit <the decision>.**` handle and saying what was decided on the maintainer's behalf, on which date, for which

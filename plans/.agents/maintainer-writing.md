@@ -24,6 +24,11 @@ terms, per `AGENTS.md`, "Talking to the user", state:
   routine summary-to-detail wording alignments that already match approved behavior as open questions for the
   maintainer.
 
+For each block the product council settled, read the plan's Decisions and include the original problem and the choice in
+"things you should know" or "open questions and possible follow-ups". Say whether the outcome was confident or
+tentative, explain the tradeoff and link the decision record. For a tentative answer, say what was uncertain or disputed
+so the maintainer can reconsider it. Preserve this account on redelivery, including any later change of decision.
+
 Keep "open questions and possible follow-ups" and landing notes for real decisions, genuine follow-up work, and caveats
 the maintainer needs to know — not small, unambiguous details that belong in the PRs (`plans/AGENTS.md`, "Trivial fixes
 go in the work, not the report").

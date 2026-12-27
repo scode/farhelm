@@ -58,7 +58,7 @@ part you need by what it does.
 A limit is anything the user would still run into, miss or be surprised by if Farhelm did what was decided. It is
 avoidable when it follows only from how the code works today, or from the choices the council was given, and nothing
 fundamental requires it. All three members can agree on a decision with such a hole in it, and be sure of themselves,
-because each of them saw the hole and took it as given. That is why it goes to the maintainer.
+because each of them saw the hole and took it as given. That is why the outcome is tentative at best.
 
 An avoidable limit matters when a typical user would plausibly run into it and be bothered by it. Almost every decision
 leaves some small inconvenience behind, and those don't need the maintainer. They are still listed, so that the
@@ -68,6 +68,14 @@ Agreement is not proof. The models share blind spots, and members can give in du
 the first, independent answers next to the final ones.
 
 ## What the caller may do with an outcome
+
+For a blocked plan, the maintainer delegates the product choice to the landing monitor on either a confident or a
+tentative outcome, including on a reserved question. Still mark reserved questions. The exception covers only the
+product choice. It grants no separate required authorization. A deadlock keeps the plan blocked and the monitor notifies
+the maintainer. Follow `plans/.agents/landing.md`, "Answering blocks", including the record on main and the account in
+the plan and its report. This exception does not apply to review of already landed plans or to triage.
+
+Other callers follow these rules.
 
 - A **confident** decision may be acted on without asking the maintainer, once its record is on main, unless the flow
   that asked says otherwise.
