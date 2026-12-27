@@ -168,33 +168,50 @@ pub(super) fn take_reaped(result: anyhow::Result<Reaped>) -> (Option<Reaped>, an
 /// Delete: the end of the session's terminal, which comes after its sweep,
 /// normally ends such a program too, so Delete goes on and asks
 /// [`Self::confirm_gone`] afterwards. A sweep with any other fault never
-/// returns this type, so finding it in an error's chain means that nothing
-/// else went wrong.
+/// returns this type. A scope confirmed still loaded may be waiting for
+/// these same processes. Delete must confirm its retirement too (R-6NT3B).
 #[derive(Debug)]
 pub(crate) struct OutOfReach {
     /// The survivors, pid to start time; never empty. Ordered, so that the
     /// message reads the same each time.
     survivors: BTreeMap<u32, u64>,
+    blocked_scopes: Vec<String>,
 }
 
 impl OutOfReach {
     /// `None` when nothing survived.
     pub(crate) fn new(survivors: impl IntoIterator<Item = (u32, u64)>) -> Option<Self> {
         let survivors: BTreeMap<_, _> = survivors.into_iter().collect();
-        (!survivors.is_empty()).then_some(Self { survivors })
+        (!survivors.is_empty()).then_some(Self {
+            survivors,
+            blocked_scopes: Vec::new(),
+        })
     }
 
-    /// Wait for these processes to end after the session's terminals have,
-    /// for at most [`KILL_GRACE`]. Those that still run are the error again,
+    /// After the hosts end, allow these processes and any blocked scopes
+    /// one [`KILL_GRACE`]. Processes that still run are the error again,
     /// and one that cannot be read counts as unconfirmed, never as gone
     /// (R-TMNM3).
     ///
     /// The bound is the polite grace, not the shorter wait after a SIGKILL:
     /// the kernel refused every signal of the sweep, so the hangup from the
     /// ending terminal is the first one that reaches such a program.
-    pub(crate) async fn confirm_gone(&self) -> anyhow::Result<()> {
-        let found = self.survivors.iter().map(|(&pid, &start)| (pid, start));
-        let (remaining, errors) = poll_until_gone(&found.collect(), KILL_GRACE).await;
+    pub(crate) async fn confirm_gone(
+        &self,
+        scopes: &crate::scope::ScopeManager,
+    ) -> anyhow::Result<()> {
+        let deadline = tokio::time::Instant::now() + KILL_GRACE;
+        let found = self
+            .survivors
+            .iter()
+            .map(|(&pid, &start)| (pid, start))
+            .collect();
+        // The terminal hung up once for all of them. A slow manager
+        // must neither multiply that grace nor hide a surviving process.
+        let ((remaining, errors), retired) = tokio::join!(
+            poll_until_deadline(&found, deadline),
+            self.confirm_retirement(scopes, deadline)
+        );
         if !errors.is_empty() {
             anyhow::bail!(
                 "checking other users' processes hit {}",
@@ -203,13 +220,64 @@ impl OutOfReach {
         }
         match Self::new(remaining) {
             Some(still_running) => Err(still_running.into()),
-            None => Ok(()),
+            None => retired,
         }
+    }
+
+    /// The last signal here was the terminal hangup. Use the remaining
+    /// shared grace even for a manager that stops answering mid-query.
+    async fn confirm_retirement(
+        &self,
+        scopes: &crate::scope::ScopeManager,
+        deadline: tokio::time::Instant,
+    ) -> anyhow::Result<()> {
+        let mut pending: Vec<_> = self.blocked_scopes.iter().collect();
+        while !pending.is_empty() {
+            let mut unresolved = Vec::new();
+            for unit in pending {
+                let reason = match tokio::time::timeout_at(deadline, scopes.exists(unit)).await {
+                    Ok(Ok(false)) => continue,
+                    Ok(Ok(true)) => anyhow::anyhow!(
+                        "systemd scope {unit} is still loaded after shutdown. Check `systemctl --user status {unit}` on the host, end any remaining processes, and try again."
+                    ),
+                    Ok(Err(error)) => anyhow::anyhow!(
+                        "couldn't check systemd scope {unit} after shutdown ({error:#}). Check `systemctl --user status` on the host and try again."
+                    ),
+                    Err(_) => anyhow::bail!(
+                        "timed out checking systemd scope {unit} after shutdown. Try again in a minute."
+                    ),
+                };
+                unresolved.push((unit, reason));
+            }
+            if unresolved.is_empty() {
+                break;
+            }
+            // Retry transient errors too. Preserve the final answer when
+            // another poll would only start at an expired deadline.
+            let next = tokio::time::Instant::now() + SCOPE_GRACE_POLL;
+            if next < deadline {
+                tokio::time::sleep_until(next).await;
+            }
+            if next >= deadline || tokio::time::Instant::now() >= deadline {
+                return Err(unresolved.remove(0).1);
+            }
+            pending = unresolved.into_iter().map(|(unit, _)| unit).collect();
+        }
+        Ok(())
     }
 }
 
 impl std::fmt::Display for OutOfReach {
     fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.blocked_scopes.as_slice() {
+            [] => {}
+            [unit] => write!(output, "systemd scope {unit} is still loaded, and ")?,
+            units => write!(
+                output,
+                "systemd scopes {} are still loaded, and ",
+                units.join(", ")
+            )?,
+        }
         let pids: Vec<String> = self
             .survivors
             .keys()
@@ -1306,6 +1374,15 @@ async fn poll_until_gone(
     timeout: Duration,
 ) -> (HashMap<u32, u64>, Vec<String>) {
     let deadline = tokio::time::Instant::now() + timeout;
+    poll_until_deadline(found, deadline).await
+}
+
+/// Delete shares its deadline with scope collection. As in the zero
+/// duration case, always check each process at least once.
+async fn poll_until_deadline(
+    found: &HashMap<u32, u64>,
+    deadline: tokio::time::Instant,
+) -> (HashMap<u32, u64>, Vec<String>) {
     let mut remaining = found.clone();
     let mut errors = Vec::new();
     loop {
@@ -1357,7 +1434,8 @@ async fn poll_until_gone(
         if remaining.is_empty() || tokio::time::Instant::now() >= deadline {
             break;
         }
-        tokio::time::sleep(KILL_CONFIRM_STEP).await;
+        tokio::time::sleep_until(deadline.min(tokio::time::Instant::now() + KILL_CONFIRM_STEP))
+            .await;
     }
     (remaining, errors)
 }
@@ -1625,6 +1703,11 @@ pub(crate) fn launch_scope_unit(id: &str, generation: i64, scoped: bool) -> Opti
 /// from downgrading the row's stronger evidence.
 #[derive(Default)]
 pub(crate) struct ScopeUnits {
+    /// A test of Delete's combined verdict needs the portable failure
+    /// before it is combined with a scope failure. The later survivor
+    /// hook alone cannot distinguish those failures once flattened.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) sweep_error: Option<anyhow::Error>,
     recorded: Vec<String>,
     derived: Vec<String>,
     /// Scope names also encode re-probe policy, so even a `recorded` name
@@ -1752,13 +1835,15 @@ impl ScopeUnits {
 ///
 /// # When a scope failure fails the operation
 ///
-/// Always, whatever the caller. An operation whose cleanup cannot be
+/// An operation whose cleanup cannot be
 /// confirmed fails visibly (R-A2RY0), and confirmed means confirmed under
 /// every mechanism used (R-TMNM3): a scope that could not be confirmed gone,
 /// or could not be checked at all, may still hold a scrubbed daemon the sweep
 /// cannot see, so a clean sweep is not enough. There is deliberately no
 /// lenient mode a caller could pick. One that has nothing left to refuse
-/// still says in its error or its log what was not confirmed.
+/// still says in its error or its log what was not confirmed. Delete
+/// alone gets a second chance to confirm a still-loaded unit when the
+/// sweep found only other users' processes. See [`OutOfReach`].
 ///
 /// `units.recorded` holds scopes recorded by the main launch or terminal
 /// tabs. `units.derived` contains names inferred later from manager globs or
@@ -1802,9 +1887,27 @@ pub(crate) async fn reap_process_tree_with_podman_deadline(
     podman_deadline: Option<tokio::time::Instant>,
 ) -> anyhow::Result<Reaped> {
     let hangup_main = units.hangup_main;
-    reap_process_tree_with_sweep(scopes, units, roots, session_id, podman_deadline, |roots| {
-        kill_process_tree(roots, session_id, target, hangup_main)
-    })
+    #[cfg(all(test, target_os = "linux"))]
+    let (units, sweep_error) = {
+        let mut units = units;
+        let error = units.sweep_error.take();
+        (units, error)
+    };
+    reap_process_tree_with_sweep(
+        scopes,
+        units,
+        roots,
+        session_id,
+        podman_deadline,
+        |roots| async move {
+            kill_process_tree(roots, session_id, target, hangup_main).await?;
+            #[cfg(all(test, target_os = "linux"))]
+            if let Some(error) = sweep_error {
+                return Err(error);
+            }
+            Ok(())
+        },
+    )
     .await
 }
 
@@ -1920,10 +2023,16 @@ where
     // up: a delete that stopped at the first unresponsive tab scope would
     // skip the agent's, which is the one most likely to have worked.
     let had_scopes = !units.is_empty();
+    let mut blocked_scopes = Vec::new();
     for unit in units {
         match kill_scope(scopes, unit, session_id, hangup_main).await {
             Ok(was_live) => needs_sweep |= !was_live,
-            Err(e) => scope_errors.push(format!("{e:#}")),
+            Err(e) => {
+                if e.still_loaded {
+                    blocked_scopes.push(unit.clone());
+                }
+                scope_errors.push(e.message);
+            }
         }
     }
     let scope_error = (!scope_errors.is_empty()).then(|| scope_errors.join("; "));
@@ -1954,11 +2063,23 @@ where
              scope(s) could not be confirmed gone ({e})"
         )),
         (Ok(()), None) => Ok(()),
-        // Flattened to text rather than kept as the source: an `OutOfReach`
-        // in the chain tells Delete that nothing else went wrong.
-        (Err(sweep), Some(e)) => Err(anyhow::anyhow!(
-            "a cgroup scope also could not be fully torn down ({e}): {sweep:#}"
-        )),
+        (Err(mut sweep), Some(e)) => {
+            // A single unknown scope, or a sweep that couldn't inspect a
+            // process, must keep Delete from closing the hosts. Flatten
+            // those errors so a downcast cannot recover a partial verdict.
+            if usable
+                && blocked_scopes.len() == scope_errors.len()
+                && let Some(survivors) = sweep.downcast_mut::<OutOfReach>()
+            {
+                warn!(session = %session_id, error = %e, "scopes stayed loaded beside another user's processes");
+                survivors.blocked_scopes = blocked_scopes;
+                Err(sweep)
+            } else {
+                Err(anyhow::anyhow!(
+                    "a cgroup scope also could not be fully torn down ({e}): {sweep:#}"
+                ))
+            }
+        }
         (Err(sweep), None) => Err(sweep),
     };
     match swept {
@@ -2136,7 +2257,7 @@ async fn kill_scope(
     unit: &str,
     session_id: &str,
     hangup_main: bool,
-) -> anyhow::Result<bool> {
+) -> Result<bool, ScopeFailure> {
     kill_scope_with_grace(scopes, unit, session_id, KILL_GRACE, hangup_main).await
 }
 
@@ -2170,7 +2291,7 @@ async fn kill_scope_with_grace(
     session_id: &str,
     grace: Duration,
     hangup_main: bool,
-) -> anyhow::Result<bool> {
+) -> Result<bool, ScopeFailure> {
     // Two buckets on purpose. `advisory` holds what `systemctl` REPORTED
     // (a failed existence check, a non-zero kill exit); the confirmation
     // below decides whether those reports were about anything real.
@@ -2250,12 +2371,15 @@ async fn kill_scope_with_grace(
             // stopped answering. Now every earlier report is evidence
             // about a teardown that may not have happened, and all of it
             // goes to the caller.
-            let mut errors = vec![format!("{e:#}")];
+            let mut errors = vec![e.message];
             errors.extend(advisory);
-            anyhow::bail!(
-                "tearing down cgroup scope {unit} hit {}",
-                summarize_errors(&errors)
-            )
+            Err(ScopeFailure {
+                still_loaded: e.still_loaded,
+                message: format!(
+                    "tearing down cgroup scope {unit} hit {}",
+                    summarize_errors(&errors)
+                ),
+            })
         }
     }
 }
@@ -2287,6 +2411,15 @@ async fn wait_for_scope_to_retire(
     }
 }
 
+/// Only an affirmative last answer can justify trying a terminal
+/// hangup. Earlier failures to signal another user's processes are
+/// advisory and don't change that answer.
+#[derive(Debug)]
+struct ScopeFailure {
+    still_loaded: bool,
+    message: String,
+}
+
 /// Poll until `unit` is gone, or [`SCOPE_CONFIRM_TIMEOUT`] elapses.
 ///
 /// A unit that outlives its SIGKILL is a cgroup that still holds
@@ -2294,7 +2427,10 @@ async fn wait_for_scope_to_retire(
 /// member exits — so "still there" is the one answer that must not be
 /// read as success. A manager that cannot be ASKED is reported for the
 /// same reason: an unconfirmed teardown is unconfirmed either way.
-async fn confirm_scope_gone(scopes: &crate::scope::ScopeManager, unit: &str) -> anyhow::Result<()> {
+async fn confirm_scope_gone(
+    scopes: &crate::scope::ScopeManager,
+    unit: &str,
+) -> Result<(), ScopeFailure> {
     let deadline = tokio::time::Instant::now() + SCOPE_CONFIRM_TIMEOUT;
     loop {
         // Carried out of the match rather than accumulated across rounds, so
@@ -2307,7 +2443,8 @@ async fn confirm_scope_gone(scopes: &crate::scope::ScopeManager, unit: &str) -> 
             Err(e) => Some(e),
         };
         if tokio::time::Instant::now() >= deadline {
-            return Err(match why_not_gone {
+            let still_loaded = why_not_gone.is_none();
+            let error = match why_not_gone {
                 Some(e) => e.context(format!(
                     "could not confirm scope {unit} was collected within \
                      {SCOPE_CONFIRM_TIMEOUT:?}"
@@ -2316,6 +2453,10 @@ async fn confirm_scope_gone(scopes: &crate::scope::ScopeManager, unit: &str) -> 
                     "scope {unit} was still loaded {SCOPE_CONFIRM_TIMEOUT:?} after its SIGKILL, \
                      so its cgroup may still hold processes"
                 ),
+            };
+            return Err(ScopeFailure {
+                still_loaded,
+                message: format!("{error:#}"),
             });
         }
         tokio::time::sleep(SCOPE_CONFIRM_POLL).await;
@@ -2841,11 +2982,15 @@ mod tests {
         let survivors = error
             .downcast::<OutOfReach>()
             .expect("the error says that nothing else failed");
-        let again = survivors.confirm_gone().await;
+        let scopes = crate::scope::ScopeManager::disabled();
+        let again = survivors.confirm_gone(&scopes).await;
         assert_eq!(again.expect_err("it still runs").to_string(), words);
         child.0.kill().expect("end the fixture");
         child.0.wait().expect("reap the fixture");
-        survivors.confirm_gone().await.expect("it is gone now");
+        survivors
+            .confirm_gone(&scopes)
+            .await
+            .expect("it is gone now");
     }
 
     /// A process that refuses the signals and then ends by itself does not
@@ -2876,8 +3021,8 @@ mod tests {
     ///
     /// Why: Delete goes on past an [`OutOfReach`] and ends the session's
     /// hosts. It may do that only when nothing else went wrong. Specified: a
-    /// signal that failed for another reason, and a scope that could not be
-    /// confirmed gone, each give an error that is no [`OutOfReach`] and
+    /// signal that failed for another reason, and a manager that could
+    /// not answer, each give an error that is no [`OutOfReach`] and
     /// still names both faults.
     #[farhelm_testtrace::test]
     async fn another_fault_beside_a_foreign_survivor_is_an_ordinary_sweep_error() {
@@ -2906,7 +3051,7 @@ mod tests {
 
         let unit = crate::scope::unit_name(&session_id, 0).expect("a UUID names a unit");
         let error = reap_process_tree_with_sweep(
-            &crate::scope::ScopeManager::fake_failing_kills(Arc::new(|_| {})),
+            &crate::scope::ScopeManager::fake_dead_after_probe(Arc::new(|_| {})),
             ScopeUnits::recorded(Some(unit.clone())),
             None,
             &session_id,
@@ -2920,6 +3065,34 @@ mod tests {
         assert!(
             error.contains(&unit) && error.contains("process 4242 runs as another user"),
             "{error}"
+        );
+    }
+
+    /// A failed kill of a scope holding another user's processes is
+    /// advisory when the manager can still answer. Only Delete can use
+    /// that answer to go on. Everyone else needs both facts in the error.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_loaded_scope_preserves_the_foreign_survivor() {
+        let id = uuid::Uuid::new_v4().to_string();
+        let unit = crate::scope::unit_name(&id, 0).unwrap();
+        let error = reap_process_tree_with_sweep(
+            &crate::scope::ScopeManager::fake_failing_kills(Arc::new(|_| {})),
+            ScopeUnits::recorded(Some(unit.clone())),
+            None,
+            &id,
+            None,
+            |_| async { Err(OutOfReach::new([(4242, 1)]).unwrap().into()) },
+        )
+        .await
+        .expect_err("still loaded");
+        let message = format!("{error:#}");
+        assert!(
+            message.contains(&unit) && message.contains("process 4242 runs as another user"),
+            "{message}"
+        );
+        assert_eq!(
+            error.downcast::<OutOfReach>().unwrap().blocked_scopes,
+            [unit]
         );
     }
 

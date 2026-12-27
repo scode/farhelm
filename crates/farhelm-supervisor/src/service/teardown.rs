@@ -90,7 +90,7 @@ pub(crate) enum TeardownError {
     TabScopeEnumeration(anyhow::Error),
     /// The session's processes could not be confirmed gone. When only
     /// processes of other users were left, its hosts were ended first and
-    /// such a process survived that too.
+    /// such a process or a scope it blocked could not be confirmed gone.
     Sweep(anyhow::Error),
     /// The session's recorded hosts could not be settled, or one's program
     /// could not be rooted: a recorded first stage that could not be
@@ -812,12 +812,12 @@ impl Supervisor {
             .end(self, self.timeouts.delete_host_end, unguarded)
             .await
             .map_err(TeardownError::AgentShutdown)?;
-        // Another user's process that outlived even its terminal fails the
-        // Delete with the words the sweep had for it. The row and its launch
-        // records stay for a retry, as after any failure.
+        // Even if another user's process ended with the terminal, a
+        // scope it blocked may hold processes the sweep couldn't see.
+        // Keep the row and its launch records until both are settled.
         if let Some(survivors) = out_of_reach {
             survivors
-                .confirm_gone()
+                .confirm_gone(&self.seams.scopes)
                 .await
                 .map_err(TeardownError::Sweep)?;
         }
@@ -3103,6 +3103,195 @@ mod tests {
                     .await
                     .unwrap()
             );
+        }
+    }
+
+    /// Each case starts with a recorded host. The fake manager can
+    /// distinguish an unknown scope from one that retires with that host.
+    #[cfg(target_os = "linux")]
+    #[derive(Debug, Clone, Copy)]
+    enum BlockedScope {
+        Retires,
+        Survivor,
+        StaysLoaded,
+        LostAfterEnd,
+        Unusable,
+        Unanswered,
+        Mixed,
+        UnreadableProcess,
+    }
+
+    /// Use the host itself as the process that ends on hangup and a
+    /// separate monitor for the one that doesn't. The fake scope answers
+    /// from the host's pinned identity, so success proves a fresh check
+    /// was made after shutdown. No real cross-user signals are needed.
+    #[cfg(target_os = "linux")]
+    async fn delete_with_blocked_scope(case: BlockedScope) {
+        use super::super::core::tests::user_manager::tab_monitor;
+        use crate::scope::{FakeProbe, ScopeManager};
+        use BlockedScope::*;
+        let id = uuid::Uuid::new_v4().to_string();
+        let main = crate::scope::unit_name(&id, 0).unwrap();
+        let other = crate::scope::unit_name(&id, 1).unwrap();
+        let monitor = tab_monitor();
+        let pid = monitor.0.id();
+        let (_, start, _) = crate::procs::read_process(pid)
+            .unwrap()
+            .expect("monitor alive");
+        let host = Arc::new(std::sync::OnceLock::<crate::hosts::HostProcess>::new());
+        let scopes = ScopeManager::fake_failing_kills(Arc::new(|_| {}))
+            .with_monitor(pid, dummy_exe())
+            .with_scope_answer(Box::new({
+                let host = Arc::clone(&host);
+                let other = other.clone();
+                move |unit| {
+                    if matches!(case, Unanswered) || (matches!(case, Mixed) && unit == other) {
+                        anyhow::bail!("manager unavailable for {unit}");
+                    }
+                    if host.get().expect("host started").is_running().unwrap() {
+                        return Ok(true);
+                    }
+                    if matches!(case, LostAfterEnd) {
+                        anyhow::bail!("manager lost after shutdown");
+                    }
+                    Ok(matches!(case, StaysLoaded | Survivor))
+                }
+            }));
+        let (state, sup, entry) = scoped_session(scopes, &id).await;
+        let (socket, _) = recorded_agent_host(state.path(), &id, 0).await;
+        let process = crate::hosts::process::socket_process(&socket)
+            .unwrap()
+            .expect("live host");
+        host.set(process).unwrap();
+        let admission = test_admission(&sup).await;
+        let mut prepared = sup
+            .prepare_teardown(&entry, &id, None)
+            .await
+            .unwrap_or_else(|_| panic!("preflight"));
+        if matches!(case, Mixed) {
+            prepared.units.extend_derived([other.clone()]);
+        }
+        if matches!(case, Unusable) {
+            // A negative before preflight would exercise only listing.
+            sup.seams.scopes.start_over(vec![FakeProbe::Absent]);
+        }
+        let survivor = if matches!(case, Survivor) {
+            (pid, start)
+        } else {
+            (process.pid, process.start)
+        };
+        prepared.units.sweep_error = Some(if matches!(case, UnreadableProcess) {
+            anyhow::anyhow!("could not inspect a process")
+        } else {
+            OutOfReach::new([survivor]).unwrap().into()
+        });
+        // Preflight already holds the connection Delete must use.
+        // A second client could displace it.
+        assert_eq!(process.is_running(), Ok(true));
+        let outcome = sup
+            .finish_teardown(
+                &entry,
+                &id,
+                admission,
+                prepared,
+                CheckoutDisposition::Archive,
+            )
+            .await;
+        if matches!(case, Retires | Survivor | StaysLoaded | LostAfterEnd) {
+            assert!(agent_host_ended(&socket).await, "{case:?}");
+        } else {
+            assert!(agent_host_answers(&socket).await, "{case:?}");
+        }
+        let kept = sup.store.session(&id).await.unwrap().is_some();
+        let message = match outcome {
+            Ok(_) => {
+                assert!(matches!(case, Retires) && !kept, "{case:?}");
+                return;
+            }
+            Err(error) => crate::service::handlers::teardown_failure_message(error),
+        };
+        assert!(kept, "{message}");
+        match case {
+            Retires => panic!("{message}"),
+            Survivor => {
+                assert!(
+                    message.contains(&format!("process {pid} runs as another user"))
+                        && message.contains("End it in a terminal"),
+                    "{message}"
+                );
+                assert!(
+                    message.contains("tab-container") && message.contains("podman ps -a"),
+                    "{message}"
+                );
+                assert!(
+                    sup.store
+                        .has_session_notification(&id, 0, "podman_stop_failed")
+                        .await
+                        .unwrap()
+                );
+            }
+            StaysLoaded => assert!(
+                message.contains(&format!("scope {main} is still loaded")),
+                "{message}"
+            ),
+            LostAfterEnd => assert!(
+                message.contains(&main) && message.contains("manager lost after shutdown"),
+                "{message}"
+            ),
+            Unusable => assert!(
+                message.contains(&main) && message.contains("not usable now"),
+                "{message}"
+            ),
+            Unanswered => assert!(
+                message.contains(&main) && message.contains("manager unavailable"),
+                "{message}"
+            ),
+            Mixed => assert!(
+                message.contains(&main)
+                    && message.contains(&other)
+                    && message.contains("manager unavailable"),
+                "{message}"
+            ),
+            UnreadableProcess => assert!(
+                message.contains(&main) && message.contains("could not inspect a process"),
+                "{message}"
+            ),
+        }
+    }
+
+    /// A failed signal needn't strand the session. The terminal hangup
+    /// can end the last process and retire the scope (R-6NT3B).
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test]
+    async fn delete_rechecks_a_loaded_scope_after_ending_the_host() {
+        delete_with_blocked_scope(BlockedScope::Retires).await;
+    }
+
+    /// The user needs both recovery instructions if a foreign process
+    /// outlives its terminal and a container might still be running.
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test]
+    async fn delete_reports_the_surviving_process_and_container() {
+        delete_with_blocked_scope(BlockedScope::Survivor).await;
+    }
+
+    /// An empty sweep proves nothing about scrubbed descendants. Keep the
+    /// session unless the manager positively confirms retirement too.
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test]
+    async fn delete_requires_the_blocked_scope_to_retire() {
+        delete_with_blocked_scope(BlockedScope::StaysLoaded).await;
+        delete_with_blocked_scope(BlockedScope::LostAfterEnd).await;
+    }
+
+    /// The terminal is a sweep root for a retry. A manager or inspection
+    /// fault must preserve it even beside a confirmed loaded scope.
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test]
+    async fn delete_preserves_the_host_on_a_manager_or_inspection_fault() {
+        use BlockedScope::*;
+        for case in [Unusable, Unanswered, Mixed, UnreadableProcess] {
+            delete_with_blocked_scope(case).await;
         }
     }
 

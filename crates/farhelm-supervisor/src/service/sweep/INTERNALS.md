@@ -49,6 +49,9 @@ the environment Delete's lock order, and what is left of the retired supervisor-
   and generation at every use, never stored.
 - R-00GZB: Stop kills through the scope first: SIGTERM, the sweep's grace, SIGKILL, then confirms the unit was actually
   collected.
+- R-6NT3B: Delete ends the session's hosts before failing a still-loaded Linux scope only when a usable user manager
+  confirms every failing scope is still loaded and the fallback sweep finds only confirmed other-user processes
+  (`OutOfReach`), then re-verifies both those processes and every blocked scope within `KILL_GRACE`.
 - R-YR8KD: A usable manager is cached; a negative or timed-out probe (15 s overall, 5 s per query) never is for a
   launch, Restart or tab open, which probes again; teardown follows R-EJ80N after a time-out.
 - R-JYC0E: Without scope-only conditions the portable sweep runs unchanged; a named scope must be seen live before
@@ -261,6 +264,21 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/sweep.rs::a_scope_that_outlives_sigterm_waits_the_whole_grace_before_the_sigkill,
 test:crates/farhelm-supervisor/src/service/sweep.rs::a_scope_that_retires_on_sigterm_ends_the_grace_early_without_a_sigkill,
 test:crates/farhelm-supervisor/src/service/sweep.rs::a_failed_kill_exit_status_is_forgiven_once_the_unit_is_confirmed_gone
+
+### R-6NT3B: When closing the terminal can retire a scope
+
+The user manager must be usable, and the last existence check of every scope that failed must have answered that it is
+still loaded, whatever the kill commands reported. The sweep must have returned `OutOfReach`, so no process went
+unexamined. Scope-only cleanup never qualifies. Anything else is an ordinary failure that leaves the hosts for a retry.
+After the hosts have ended, the processes and the blocked scopes are polled under one shared `KILL_GRACE`, the polite
+bound, because the terminal's hangup is the first signal that reaches such a program (R-TMNM3).
+
+enforced_by: test:crates/farhelm-supervisor/src/service/sweep.rs::a_loaded_scope_preserves_the_foreign_survivor,
+test:crates/farhelm-supervisor/src/service/sweep.rs::another_fault_beside_a_foreign_survivor_is_an_ordinary_sweep_error,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_rechecks_a_loaded_scope_after_ending_the_host,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_reports_the_surviving_process_and_container,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_requires_the_blocked_scope_to_retire,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_preserves_the_host_on_a_manager_or_inspection_fault
 
 ### R-YR8KD: Caching the manager probe
 

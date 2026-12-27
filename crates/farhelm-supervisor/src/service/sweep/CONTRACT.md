@@ -398,6 +398,11 @@ earlier Delete had stopped it), the verified signal to the process the runtime a
 adoption whatever happens to it since. Never whatever now serves the socket: a process renamed over the socket is
 neither shut down nor signalled, and its socket file stays.
 
+On Linux, a scope still loaded after its SIGKILL normally refuses the Delete with the hosts untouched. When a responsive
+user manager confirms it is still loaded and the sweep found only other users' processes, with no manager or inspection
+error, Delete ends the hosts first and decides afterwards whether those processes and every such scope are gone
+(R-TMNM3).
+
 A verified recorded terminal host tagged for this session that no runtime holds (an earlier generation's agent, a tab
 whose launch the supervisor never finished) has its running child pinned as a sweep root over the connection its tag was
 checked on, before the sweep (`crates/farhelm-supervisor/src/hosts/terminal/CONTRACT.md`, R-KQHJK; R-E9QT5), and is shut
@@ -423,6 +428,10 @@ found by the runtime (which then stops trying it), it makes every Delete refuse 
 connection, the session is kept for a retry.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_rechecks_a_loaded_scope_after_ending_the_host,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_reports_the_surviving_process_and_container,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_requires_the_blocked_scope_to_retire,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_preserves_the_host_on_a_manager_or_inspection_fault,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_after_a_failed_readoption_ends_the_adopted_host_and_no_replacement,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_delete_after_a_failed_one_ends_a_host_that_stopped_answering,
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_the_adopted_host_and_never_one_that_replaced_it,
@@ -519,9 +528,12 @@ to pin it; a recorded host whose socket directory is refused (R-9K9QQ), until th
 agent host no runtime holds answering with a tag this build cannot read or that is not the session's, an agent host
 whose tag the session's runtime found foreign or cannot read (R-FYA95); and a root process of another user, such as an
 agent started through `sudo`, that a process sweep (R-V41AF) finds running and that survives the end of its terminal or
-agent host, until someone ends it. A directory in place of a record blocks deletion until moved aside (R-M9NRD). A
-terminal runtime that lost its connection without learning its process needs a fresh answer identifying the host. If its
-socket is gone too, deletion stays blocked until the supervisor reloads the session.
+agent host, until someone ends it. On Linux that includes such a process in a session's scope, and a scope it blocked
+that is still loaded, or cannot be checked, after the hosts have ended.
+
+A directory in place of a record blocks deletion until moved aside (R-M9NRD). A terminal runtime that lost its
+connection without learning its process needs a fresh answer identifying the host. If its socket is gone too, deletion
+stays blocked until the supervisor reloads the session.
 
 A record that cannot be read or decoded keeps Replace, bulk Delete, an agent's Delete and an environment session's
 Delete refusing (R-M9NRD). Even where unconditional Delete could end a known process, Replace, bulk Delete or an agent's
@@ -549,7 +561,8 @@ recovery with a warning (R-9BG71). A force-delete skips unreadable records (R-M9
 host with a known process or a failed run the supervisor cannot identify (R-JTD92, R-JGQCF). Startup clears records
 whose names carry an earlier boot (R-CKFZJ).
 
-enforced_by:
+enforced_by: test:crates/farhelm-supervisor/src/service/teardown.rs::delete_reports_the_surviving_process_and_container,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_requires_the_blocked_scope_to_retire,
 test:crates/farhelm-supervisor/src/service/teardown.rs::delete_keeps_the_session_when_a_foreign_survivor_outlives_its_hosts,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_record_naming_another_sessions_host_refuses_and_touches_nothing,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_roots_an_unreadable_hosts_child_and_keeps_the_session_if_the_host_may_run,
