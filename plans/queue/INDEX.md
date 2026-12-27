@@ -5,7 +5,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 Priority: direct-agent-codex expedited f9e85cb0b703d79c
 - [in-flight 75fbd7] `direct-agent-codex.md` — Add experimental Codex (Farhelm) using the host's existing sign-in, with steering, explicit Queue, supported decisions, pinned subagents, recovery, atomic `/clear`, and Restart, exposed after launch and recovery checks pass. (after `direct-agent-viewport-rendering.md`, `keep-typed-messages.md`, `slash-menu-keeps-the-pick.md`)
 - [pending] `post-restore-recovery-follow-ups.md` — Post-restore unreadable past-launches recovery, verified chat reuse, Restart launch numbers, and OMP reporter wording. (after `keep-typed-messages.md`)
-- [pending] `restart-and-teardown-follow-ups.md` — Grok version isolation, Restart read-retry guard, macOS process CI tests, Linux sudo Delete order, Podman warnings, and agent ID labels.
+- [in-flight a5d77c] `restart-and-teardown-follow-ups.md` — Grok version isolation, Restart read-retry guard, macOS process CI tests, Linux sudo Delete order, Podman warnings, and agent ID labels.
 - [pending] `enter-in-chat.md` — Keep Enter in chat from granting permission. (after `tab-to-answer.md`)
 - [pending] `preserve-answer.md` — Keep focus on the answer being typed. (after `enter-in-chat.md`)
 - [pending] `quit-drafts.md` — Ask before quitting with unfinished messages. (after `ended-drafts.md`, `failed-first-message.md`, `preserve-answer.md`)
