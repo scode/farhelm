@@ -366,6 +366,10 @@ pub struct TerminalView {
     rows: Vec<Rc<CachedRow>>,
     /// Where the view is: following the bottom, or anchored to a line.
     viewport: Viewport,
+    /// Logical pixels scrolled to the right on an ended alternate screen. The owner
+    /// moves the element as a whole so rows keep their original columns, including
+    /// wide characters and links that straddle the edge of the pane.
+    pan: f32,
     /// What the element draws, row by row: the screen while following, otherwise the lines from the view's top.
     shown: Vec<ShownRow>,
     /// The history lines shown now, cached with their shaped glyphs by line number, so scrolling a line at a time
@@ -412,6 +416,7 @@ impl TerminalView {
     /// disconnected terminal gets no such output, and must still show the new size at once (R-KG94Z).
     pub fn set_metrics(&mut self, metrics: CellMetrics, cx: &mut Context<Self>) {
         if self.metrics != metrics {
+            self.painted_grid.set(None);
             self.metrics = metrics;
             self.invalidate_shapes();
             cx.notify();
@@ -425,6 +430,7 @@ impl TerminalView {
             model: GridModel::new(theme::TERMINAL_GRID),
             rows: Vec::new(),
             viewport: Viewport::default(),
+            pan: 0.,
             shown: Vec::new(),
             history_rows: HashMap::new(),
             wheel_remainder: 0.,

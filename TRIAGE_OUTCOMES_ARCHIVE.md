@@ -84604,3 +84604,20 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   subsequent typing and the terminating Enter or Escape out of the underlying terminal.
 - Execution: change `mlwuqksqrmkmwzzswkzztztsmnokuyov`, bookmark `plan/invalid-template-keys/01-outcome`,
   [#6954](https://github.com/scode/farhelm/pull/6954/changes).
+
+## resize-cuts-ended-agents-screen.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed in code. If an agent dies with its full-screen interface still displayed, shrinking its terminal
+  can permanently remove columns or rows. The agent can no longer redraw them. Frequency is unknown. No live
+  reproduction.
+- Decision: On 2026-12-26, “What should Farhelm keep when you resize a terminal?” settled two items. The maintainer
+  chose “Fix both resize problems — Limit stored content by size and preserve the final screen after a crash. Indicate
+  when new output exceeds the budget. Larger change.” Preserve an ended agent’s final display across size changes.
+  Clarify R-0BN45 and R-7BF1B while retaining the Restart exception in R-YHMHC.
+- Completion criteria: Keep the full final screen at its original dimensions. Allow scrolling to see the entire display
+  in smaller windows, including after increasing the font size or reopening the session. Widening again must reveal the
+  original content. Leave Restart unchanged.
+- Execution: The terminal keeps the last full-screen frame at its original size after exit.
+  Change `pnoqwzptpszuzrmlzmuyklzxvtstlrwo`, bookmark `plan/preserve-final-screen/01-outcome`,
+  [#6953](https://github.com/scode/farhelm/pull/6953/changes).

@@ -14,9 +14,11 @@
 //! it. Here's the TLDR of what it adds on top of the stream and the renderer, each a rule the old app or the GPUI
 //! prototype learned the hard way:
 //!
-//! - Fit before attach. The stream is opened only once the pane has been measured, at the size it will be drawn at,
-//!   because the attach's size is what the replay is rendered at (the prototype lost 9 of 12,000 lines to an eager
+//! - Fit before attach. Ask for the measured size from the start (the prototype lost 9 of 12,000 lines to an eager
 //!   80x24 attach followed by a resize). Later size changes go out as resizes, only when the size changes.
+//!   If the program ended on its alternate screen, the supervisor keeps that screen's dimensions (R-7BF1B).
+//!   The exit line's existing lift puts excess rows in reach of scrollback, even with no history. Left and Right,
+//!   a horizontal wheel or Shift+wheel move the grid sideways under the same clip. The exit line stays put.
 //! - Staged replay. Each attachment replays the whole screen and history from nothing, so its output goes into a fresh
 //!   view kept off screen until the helm says the replay is complete; only then does it replace what is shown. A
 //!   reconnect, a detach or a refusal therefore never replaces a shown screen with half a replay, and the last
@@ -197,7 +199,7 @@
 //!   ([`actions::ScrollTerminalPageUp`] and its sibling), and on a Mac select all and copy, Cmd+A and Cmd+C
 //!   ([`actions::SelectAllInTerminal`], [`actions::CopyTerminalSelection`]). Should one of their keys reach the
 //!   listener anyway it is dropped rather than sent, so a program never learns to depend on getting it.
-//! - Every other key is the program's. `farhelm-input-mapping`'s `map_key` decides what it means (the supervisor
+//! - Every other key is the running program's. `farhelm-input-mapping`'s `map_key` decides what it means (the supervisor
 //!   encodes the bytes). A key it sends as a key goes out as one, and the listener stops it there. A key it leaves to
 //!   text input (a Shift letter, a space, an Option character, a dead key, a key typed while an input method composes)
 //!   keeps propagating, so GPUI hands it to the platform's text input, which commits whatever text it makes through the
@@ -457,9 +459,9 @@ pub struct AttachedTerminal {
     resized_since_attach: bool,
     /// The display's scale at the last fit, which the exit line's placement needs to know the grid's cell.
     scale: Option<f32>,
-    /// The height the grid actually has, the pane less the status line and padding, which is where the exit line must
-    /// fit. Measured apart from the fit because the fit deliberately ignores the status line.
-    room: Option<f32>,
+    /// Room for the grid and exit line, measured separately from the fit. The fit ignores
+    /// the status line and uses reference cells that can differ from the ones drawn.
+    room: Option<gpui::Size<Pixels>>,
     /// Where the grid's area (inside the padding, below the status line) sits in the window, measured with `room`:
     /// where a wheel event's position is turned into a cell.
     grid_origin: Option<Point<Pixels>>,
@@ -1091,18 +1093,19 @@ impl AttachedTerminal {
         }
     }
 
-    /// The grid's area was drawn `height` pixels tall (inside its padding, below the status line).
+    /// The grid's clip inside its padding, below the status line. A frozen screen can
+    /// keep its size indefinitely, so a change in the clip alone must redraw it.
     fn grid_measured(
         &mut self,
-        origin: Point<Pixels>,
-        height: f32,
+        bounds: Bounds<Pixels>,
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.grid_origin = Some(origin);
-        if self.room != Some(height) {
-            self.room = Some(height);
-            if self.committed.is_some() {
+        self.grid_origin = Some(bounds.origin);
+        if self.room != Some(bounds.size) {
+            self.room = Some(bounds.size);
+            if let Some(view) = &self.committed {
+                view.read(cx).painted_grid.set(None);
                 cx.notify();
             }
         }
@@ -1192,9 +1195,10 @@ impl AttachedTerminal {
 
     /// Apply consecutive output to the view that should get it: the staged replay, or the live screen.
     fn output(&mut self, run: Vec<GridOutput>, cx: &mut Context<Self>) {
-        // The pane owns the program's size (R-0BN45: "the PTY resizes to it"): a first screen at another size than the
-        // pane fits (an attach-time resize the supervisor clamped or lost) gets one resize back to the fit, unless a
-        // resize already on its way will correct it.
+        // If the first screen doesn't fit, request the pane's size once
+        // (R-0BN45), unless a resize is already on its way.
+        // Hello precedes State, so only the supervisor knows yet whether the program
+        // ended on its alternate screen. It holds the correction until that screen closes.
         for message in &run {
             if let GridOutput::Hello { cols, rows, .. } = message
                 && let (Some(fit), Some(handle)) = (self.fit, &self.handle)
@@ -1479,6 +1483,20 @@ impl AttachedTerminal {
         match route {
             KeyRoute::Send(input) => {
                 cx.stop_propagation();
+                // Wait for the mapping above so an input method composing
+                // text still has first use of the arrows.
+                let direction = match event.keystroke.key.as_str() {
+                    "left" => -1.,
+                    "right" => 1.,
+                    _ => 0.,
+                };
+                if direction != 0.
+                    && !event.keystroke.modifiers.modified()
+                    && let Some(cell) = self.cell(cx)
+                    && self.pan_by(direction * cell.width, cx)
+                {
+                    return;
+                }
                 if let Some(attachment) = self.attachment {
                     self.send_user(attachment, vec![input], cx);
                 }
@@ -1552,9 +1570,36 @@ impl AttachedTerminal {
             rows: placement.rows,
         };
         geometry.cell(
-            f64::from(f32::from(position.x - origin.x)),
+            f64::from(f32::from(position.x - origin.x) + placement.pan),
             f64::from(f32::from(position.y - origin.y) + placement.lift),
         )
+    }
+
+    /// Consume horizontal navigation only where there are columns to reach. At
+    /// either edge the gesture still belongs to the view. A new column under the
+    /// pointer cannot be clicked until the translated grid has actually painted.
+    fn pan_by(&mut self, pixels: f32, cx: &mut Context<Self>) -> bool {
+        let Some(view) = self.committed.clone() else {
+            return false;
+        };
+        let Some(placement) = self.placement(view.read(cx), cx) else {
+            return false;
+        };
+        if placement.max_pan == 0. {
+            return false;
+        }
+        let pan = (placement.pan + pixels).clamp(0., placement.max_pan);
+        if pan != placement.pan {
+            view.update(cx, |view, _| {
+                view.pan = pan;
+                view.painted_grid.set(None);
+            });
+            if !self.pressing() {
+                self.hover_link_at(self.hover_point, cx);
+            }
+            cx.notify();
+        }
+        true
     }
 
     /// The wheel over the terminal, by the old app's policy (grid-terminal.js's wheel listener at the reference
@@ -1578,9 +1623,13 @@ impl AttachedTerminal {
             return;
         };
         cx.stop_propagation();
-        let (unit, delta) = match event.delta {
-            ScrollDelta::Pixels(delta) => (WheelUnit::Pixels, f64::from(f32::from(delta.y))),
-            ScrollDelta::Lines(delta) => (WheelUnit::Lines, f64::from(delta.y)),
+        let (unit, horizontal, delta) = match event.delta {
+            ScrollDelta::Pixels(delta) => (
+                WheelUnit::Pixels,
+                f64::from(f32::from(delta.x)),
+                f64::from(f32::from(delta.y)),
+            ),
+            ScrollDelta::Lines(delta) => (WheelUnit::Lines, f64::from(delta.x), f64::from(delta.y)),
         };
         let modifiers = event.modifiers;
         let (mouse, alternate) = program_mouse_state(view.read(cx).state);
@@ -1621,6 +1670,21 @@ impl AttachedTerminal {
             };
             self.send_user(attachment, vec![wheel], cx);
             return;
+        }
+        // Some platforms turn Shift+wheel horizontal for us. Take the
+        // dominant axis so a sideways swipe doesn't also move through history.
+        let sideways = horizontal.abs() > delta.abs();
+        if sideways || modifiers.shift {
+            let pixels = wheel_pixels(
+                if sideways { horizontal } else { delta },
+                unit,
+                modifiers.alt,
+                false,
+                actions::THIS_PLATFORM == Platform::Mac,
+            );
+            if self.pan_by(-pixels as f32, cx) {
+                return;
+            }
         }
         let pixels = wheel_pixels(
             delta,
@@ -2220,8 +2284,8 @@ impl AttachedTerminal {
         cx.notify();
     }
 
-    /// Where the shown screen goes in the room it has: how far it is lifted, and its cell height and row count. `None`
-    /// until the room and the display's scale have been measured, when the screen is drawn unlifted.
+    /// Paint and hit testing use the same translation from the grid into the pane.
+    /// Before the first measurement the grid starts at the pane's origin.
     ///
     /// NOTE: The room is measured after the frame that draws it, so when the status line appears or goes away, the
     /// lift follows one frame later: for one frame the newest rows are clipped under a new band, or the screen keeps a
@@ -2229,13 +2293,32 @@ impl AttachedTerminal {
     fn placement(&self, shown: &TerminalView, cx: &App) -> Option<Placement> {
         let (scale, room) = (self.scale?, self.room?);
         let rows = u16::try_from(shown.rows.len()).unwrap_or(u16::MAX);
-        let cell_height = shown.metrics.cell_size(shown.cols, rows, scale).height;
+        let cell = shown.metrics.cell_size(shown.cols, rows, scale);
+        let cell_height = cell.height;
+        let frozen = shown
+            .state
+            .is_some_and(|state| state.alt_screen && state.exit.is_some());
+        // Leave the same gutter as the live fit so the scrollbar cannot
+        // cover the last column when the user reaches the right edge.
+        let max_pan = if frozen {
+            (f32::from(shown.cols) * cell.width + SCROLLBAR_WIDTH - f32::from(room.width)).max(0.)
+        } else {
+            0.
+        };
         // Held notices take no room, so the screen is not lifted for a line nobody sees.
         let held = self.notices_held(cx);
         let exit = !held && shown.state.and_then(|state| state.exit).is_some();
         let band = !held && self.status_line().is_some();
-        let lifted_rows = lift_rows(rows, cell_height, room, exit, band);
+        let lifted_rows = lift_rows(
+            rows,
+            cell_height,
+            f32::from(room.height),
+            exit,
+            band || frozen,
+        );
         Some(Placement {
+            pan: shown.pan.min(max_pan),
+            max_pan,
             lift: f32::from(lifted_rows) * cell_height,
             lifted_rows,
             cell_height,
@@ -2244,9 +2327,12 @@ impl AttachedTerminal {
     }
 }
 
-/// Where the shown screen is drawn: lifted by `lift` pixels, `rows` rows of `cell_height`.
+/// The grid starts `pan` pixels to the left and `lift` pixels above the pane's clip.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Placement {
+    /// Pixels clipped off the left, bounded again on each fit or text size change.
+    pan: f32,
+    max_pan: f32,
     lift: f32,
     /// Also used by navigation and selection so they agree with the physical clip.
     lifted_rows: u16,
@@ -2363,16 +2449,16 @@ fn program_input(
 /// newest rows (a program's latest output, a shell's prompt) are the ones that show.
 ///
 /// With an `exit` line the screen needs a row more, and any shortfall lifts it, so the line never covers a row: the old
-/// app's `layoutExit`. Without one the screen is lifted only while the status line shows (`band`), which takes room
-/// from the top of the pane while the fit (deliberately) ignores it. Otherwise nothing is lifted, whatever the
+/// app's `layoutExit`. Without one, keep the last row in view when the status band takes space the fit ignores
+/// or the grid is frozen at its original dimensions. Otherwise nothing is lifted, whatever the
 /// shortfall: the fit sizes rows by an 80x24 reference cell while the grid is drawn with its own, so at fractional
 /// scales (1.25, 1.75, 2.5) a fitted grid can be a pixel or two taller than its room, and lifting a whole row of a live
 /// terminal away for that would hide its top row for nothing. The bottom few pixels are clipped instead.
-fn lift_rows(rows: u16, cell_height: f32, room: f32, exit: bool, band: bool) -> u16 {
+fn lift_rows(rows: u16, cell_height: f32, room: f32, exit: bool, keep_bottom: bool) -> u16 {
     let rows_height = f32::from(rows) * cell_height;
     let needed = if exit {
         rows_height + cell_height
-    } else if band {
+    } else if keep_bottom {
         rows_height
     } else {
         return 0;
@@ -2416,7 +2502,8 @@ impl AttachedTerminal {
         )
     }
 
-    /// The shown screen, lifted to fit its room, with its exit line below its last row.
+    /// Move the whole element so its text, backgrounds, links and selection agree.
+    /// The exit line stays at the left of the pane even at the rightmost column.
     fn screen(&self, view: &Entity<TerminalView>, cx: &App) -> Vec<AnyElement> {
         let shown = view.read(cx);
         let Some(placement) = self.placement(shown, cx) else {
@@ -2424,6 +2511,7 @@ impl AttachedTerminal {
         };
         let screen = div()
             .mt(px(-placement.lift))
+            .ml(px(-placement.pan))
             .child(view.clone())
             .into_any_element();
         let exit = shown.state.and_then(|state| state.exit);
@@ -2485,11 +2573,14 @@ impl Render for AttachedTerminal {
         // is dirty against what was known before this frame, keep its old paint and show the old cursor.
         let phase = self.cursor_phase(window, cx);
         if let Some(view) = &self.committed {
-            let padding = self
+            let (padding, pan) = self
                 .placement(view.read(cx), cx)
-                .map_or(0, |placement| placement.lifted_rows);
+                .map_or((0, 0.), |placement| (placement.lifted_rows, placement.pan));
             view.update(cx, |view, cx| {
                 view.set_cursor_phase(phase, cx);
+                // Once the pane widens, shrinking again starts where the user
+                // last saw the grid, without reviving a discarded offset.
+                view.pan = pan;
                 // The layout and navigation agree before the uncached child draws in this frame.
                 if view.viewport.set_top_padding(padding) {
                     view.update_shown();
@@ -2626,13 +2717,10 @@ impl Render for AttachedTerminal {
                             }
                         });
                     });
-                    let height = f32::from(bounds.size.height);
-                    let origin = bounds.origin;
                     let pointer = window.mouse_position();
                     window.defer(cx, move |_, cx| {
-                        let _ = owner.update(cx, |owner, cx| {
-                            owner.grid_measured(origin, height, pointer, cx)
-                        });
+                        let _ =
+                            owner.update(cx, |owner, cx| owner.grid_measured(bounds, pointer, cx));
                     });
                 },
             )
@@ -3024,7 +3112,11 @@ impl AttachedTerminal {
         let view = self.committed.as_ref()?.read(cx);
         let placement = self.placement(view, cx)?;
         let cell = self.cell(cx)?;
-        let x = f32::from(position.x - origin.x);
+        let local_x = f32::from(position.x - origin.x);
+        if local_x < 0. || local_x >= f32::from(self.room?.width) {
+            return None;
+        }
+        let x = local_x + placement.pan;
         let y = f32::from(position.y - origin.y) + placement.lift;
         let width = f32::from(view.cols) * cell.width;
         let height = f32::from(placement.rows) * placement.cell_height;
@@ -3097,7 +3189,7 @@ impl AttachedTerminal {
         let placement = self.placement(view, cx)?;
         let cell = self.cell(cx)?;
         let position = gpui::point(
-            origin.x + px((f32::from(col) + 0.5) * cell.width),
+            origin.x + px((f32::from(col) + 0.5) * cell.width - placement.pan),
             origin.y + px((f32::from(row) + 0.5) * placement.cell_height - placement.lift),
         );
         (self.link_cell(position, cx) == Some((col, row))).then_some(position)
@@ -4481,7 +4573,10 @@ impl AttachedTerminal {
             rows: placement.rows,
         };
         let (col, row) = geometry.selection_cell(
-            f64::from(f32::from(position.x - origin.x)),
+            f64::from(
+                f32::from(position.x - origin.x).clamp(0., f32::from(self.room?.width))
+                    + placement.pan,
+            ),
             f64::from(f32::from(position.y - origin.y) + placement.lift),
             boundary,
         )?;

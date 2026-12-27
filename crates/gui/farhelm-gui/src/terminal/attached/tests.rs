@@ -1521,7 +1521,10 @@ fn the_status_line_keeps_the_newest_rows_in_view(cx: &mut TestAppContext) {
     let placed = |h: &mut Harness| {
         h.read(|owner, cx| {
             let shown = owner.committed.as_ref().unwrap().read(cx);
-            (owner.placement(shown, cx).unwrap(), owner.room.unwrap())
+            (
+                owner.placement(shown, cx).unwrap(),
+                f32::from(owner.room.unwrap().height),
+            )
         })
     };
     assert_eq!(placed(&mut h).0.lift, 0.);
@@ -3303,6 +3306,154 @@ fn a_held_app_shortcut_never_reaches_the_program(cx: &mut TestAppContext) {
 
 // ---- Scrollback ----------------------------------------------------------------------------------------------------
 
+/// A crashed program cannot redraw a smaller grid. Both axes must reach the
+/// original corners, and the cell that opens or copies a link must move with
+/// its paint. Widening restores the left edge without waiting for any output.
+#[test]
+fn a_smaller_pane_scrolls_the_final_frame_on_both_axes() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let url = "https://example.com/last";
+        let bottom = format!("{url:>width$}", width = usize::from(FITTED.0));
+        let last = FITTED.1 - 1;
+        h.attach_below_history(
+            vec![text_row("earlier", false)],
+            serde_json::json!([
+                [0, text_row("top", false)],
+                [last, text_row(&bottom, false)]
+            ]),
+        );
+        let owner = h.owner.clone();
+        h.choose(&owner);
+        let mut state =
+            h.read(|owner, cx| owner.committed.as_ref().unwrap().read(cx).state.unwrap());
+        state.mouse = MouseMode::Motion;
+        state.alt_screen = true;
+        state.exit = Some(ExitState::Signal(9));
+        h.fake().output(GridOutput::State(state));
+        settle(h.cx);
+        assert!(h.cx.debug_bounds("terminal-exit").is_some());
+        let original = h.read(|owner, cx| owner.place_of("last", cx)).unwrap();
+
+        h.size.set(SECOND_PANE);
+        redraw(h.cx);
+        assert!(h.read(|owner, cx| owner.place_of("last", cx)).is_none());
+        assert!(h.read(|owner, cx| owner.place_of("top", cx)).is_none());
+        let origin = h.read(|owner, _| owner.grid_origin.unwrap());
+        let first = origin + point(px(1.), px(1.));
+        assert_eq!(h.read(|owner, cx| owner.link_cell(first, cx).unwrap().0), 0);
+        keys(h.cx, "right");
+        assert_eq!(h.read(|owner, cx| owner.link_cell(first, cx).unwrap().0), 1);
+        keys(h.cx, "left");
+        assert_eq!(h.read(|owner, cx| owner.link_cell(first, cx).unwrap().0), 0);
+
+        h.cx.simulate_event(ScrollEvent {
+            position: first,
+            delta: ScrollDelta::Lines(point(0., -1000.)),
+            modifiers: Modifiers::shift(),
+            ..Default::default()
+        });
+        settle(h.cx);
+        let on = h.read(|owner, cx| owner.place_of("last", cx)).unwrap();
+        assert_eq!(h.hover_at(on).as_deref(), Some(url));
+        let from = h.at_cell(FITTED.0 - 4, last);
+        let to = h.at_cell(FITTED.0, last);
+        h.drag(from, to, Modifiers::none());
+        assert_eq!(h.clipboard().as_deref(), Some("last"));
+        assert_eq!(h.cx.opened_url(), None);
+        h.click_at(on);
+        assert_eq!(h.cx.opened_url().as_deref(), Some(url));
+
+        // Stay inside one update to observe the interval between the scroll
+        // and the next paint, even when the same link stays under the pointer.
+        h.cx.update(|_, cx| {
+            owner.update(cx, |owner, cx| {
+                let view = owner.committed.clone().unwrap();
+                assert!(view.read(cx).painted_grid.get().is_some());
+                assert!(owner.pan_by(-1., cx));
+                assert!(view.read(cx).painted_grid.get().is_none());
+            })
+        });
+        settle(h.cx);
+        h.cx.simulate_event(ScrollEvent {
+            position: first,
+            delta: ScrollDelta::Lines(point(1000., 0.)),
+            ..Default::default()
+        });
+        settle(h.cx);
+        h.wheel_at(first, 1000.);
+        assert!(h.read(|owner, cx| owner.place_of("earlier", cx)).is_some());
+        assert!(h.read(|owner, cx| owner.place_of("top", cx)).is_some());
+        h.wheel_at(first, -1000.);
+        keys(h.cx, "right");
+        assert!(h.following());
+        assert_eq!(h.sent(), [], "navigation and mouse input stay local");
+        h.size.set(PANE);
+        redraw(h.cx);
+        assert_eq!(
+            h.read(|owner, cx| owner.place_of("last", cx)),
+            Some(original)
+        );
+    });
+}
+
+/// A viewer reopening at a smaller size gets the original dimensions in Hello.
+/// Stepping the font then changes the clip again. Even without a new frame,
+/// both the final column and the history above the frame must be reachable.
+#[test]
+fn a_larger_font_scrolls_the_replayed_final_frame() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.size.set(SECOND_PANE);
+        redraw(h.cx);
+        let asked = h.fake().attach();
+        assert!(asked.resize_on_open.unwrap().0 < FITTED.0);
+        let mut replay = first_screen(FITTED.0, FITTED.1, "");
+        let GridOutput::State(state) = &mut replay[1] else {
+            panic!("expected state")
+        };
+        state.alt_screen = true;
+        state.exit = Some(ExitState::Signal(9));
+        let bottom = format!("{:>width$}", "end", width = usize::from(FITTED.0));
+        replay[2] = serde_json::from_value(serde_json::json!({
+            "t":"rows","rows":[[FITTED.1 - 1, text_row(&bottom, false)]]
+        }))
+        .unwrap();
+        replay.push(history(1, FITTED.0));
+        for message in replay {
+            h.fake().output(message);
+        }
+        h.fake().replay_complete();
+        settle(h.cx);
+        let owner = h.owner.clone();
+        h.choose(&owner);
+        assert!(h.cx.debug_bounds("terminal-exit").is_some());
+        let before = h.read(|owner, cx| owner.cell(cx).unwrap());
+        h.cx.update(|_, cx| super::super::text_size::step(14, cx));
+        settle(h.cx);
+        let after = h.read(|owner, cx| owner.cell(cx).unwrap());
+        assert!(after.width > before.width && after.height > before.height);
+        assert!(h.read(|owner, cx| owner.place_of("end", cx)).is_none());
+        let origin = h.read(|owner, _| owner.grid_origin.unwrap());
+        let at = origin + point(px(5.), px(5.));
+        h.wheel_at(at, 1000.);
+        assert!(h.read(|owner, cx| owner.place_of("h0", cx)).is_some());
+        h.wheel_at(at, -1000.);
+        h.cx.simulate_event(ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(point(px(-5000.), px(0.))),
+            ..Default::default()
+        });
+        settle(h.cx);
+        let end = h.read(|owner, cx| owner.place_of("end", cx)).unwrap();
+        assert_eq!(
+            h.read(|owner, cx| owner.link_cell(end, cx)),
+            Some((FITTED.0 - 2, FITTED.1 - 1))
+        );
+        assert!(end.y < test_support::bounds(h.cx, "terminal-exit").top());
+    });
+}
+
 /// A full-screen program keeps its final frame below primary history when it exits. The painted rows and Select All
 /// must agree about which output is reachable, including when recovery left a gap before the oldest retained line.
 #[gpui::test]
@@ -3728,7 +3879,7 @@ impl Harness<'_> {
             let width = owner.cell(cx).unwrap().width;
             owner.grid_origin.unwrap()
                 + point(
-                    px(f32::from(col) * width + 1.),
+                    px(f32::from(col) * width + 1. - placement.pan),
                     px((f32::from(row) + 0.5) * placement.cell_height - placement.lift),
                 )
         })

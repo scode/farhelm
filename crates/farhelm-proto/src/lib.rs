@@ -298,7 +298,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// defaults never travel here: the helm resolves them into a concrete launch
 /// bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_124` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_125` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -309,7 +309,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 124;
+pub const PROTOCOL_VERSION: u32 = 125;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -5094,6 +5094,10 @@ pub enum ControlMsg {
     /// without any new vocabulary). An attach under the SAME lease
     /// replaces only the named terminal's channel — an ordinary
     /// reconnect.
+    ///
+    /// If the program exited with the alternate screen still showing,
+    /// `cols` and `rows` describe only the viewer's window. The grid keeps
+    /// its size at exit and the viewer scrolls to see the rest (R-7BF1B).
     Attach {
         req_id: u64,
         session_id: String,
@@ -5297,7 +5301,9 @@ pub enum ControlMsg {
     /// client session view rides the helm's single supervisor connection, so
     /// connection identity alone cannot tell them apart). A grid terminal
     /// ignores a resize to the size it already has ([`grid`], "Client to
-    /// supervisor").
+    /// supervisor"). While an exited program's alternate screen is
+    /// showing, the supervisor keeps the latest request and applies it
+    /// only if that screen closes.
     Resize {
         session_id: String,
         channel: u32,
@@ -7634,6 +7640,9 @@ mod tests {
     /// cannot decode either tag.
     /// Version 124 adds the oldest retained line to grid history batches,
     /// which a viewer can no longer work out from a row count.
+    /// Version 125 keeps the alternate screen at its size at exit. An
+    /// older supervisor could discard rows and columns on resize or
+    /// reattach. An older viewer cannot pan to see the retained cells.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -7644,8 +7653,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_124() {
-        assert_eq!(PROTOCOL_VERSION, 124);
+    fn protocol_version_is_pinned_at_125() {
+        assert_eq!(PROTOCOL_VERSION, 125);
     }
 
     /// An edit omits empty clears and carries only the requested removals.

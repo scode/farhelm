@@ -30,6 +30,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   A keypad digit or arrow could otherwise send the next Enter to an agent waiting for permission. See the triage outcome
   for `stray-key-hands-sequence-to-agent.md` in #6855.
 
+- 2026-12-26 (R-0BN45, R-1G35Z, R-7BF1B) The maintainer chose to preserve the full-screen display left by a crashed
+  agent. The agent can no longer redraw lost rows or columns. Keep the original dimensions and scroll the view when the
+  frame no longer fits. Restart still loses that frame. See triage outcome `resize-cuts-ended-agents-screen.md` in
+  #6855.
+
 - 2026-12-26 (R-YPHS5, R-FD7CR) The maintainer decided that a single Enter must never launch in YOLO while the user
   still sees Guarded. The host's choice to skip the YOLO question stands. The launcher gives the user a chance to see
   the change first. See triage outcome `enter-launches-yolo-past-warning.md`.

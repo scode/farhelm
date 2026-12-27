@@ -32,7 +32,8 @@
 //!   viewer's size was asked for before the sender started, it waits
 //!   briefly ([`ATTACH_SIZE_WAIT`]) for that to take effect, so that the
 //!   history is not sent at the old width only to be reflowed and sent
-//!   again. The viewer's catch-up ends once every history line
+//!   again. A retained final alternate screen skips the size wait.
+//!   The viewer's catch-up ends once every history line
 //!   that was held when it started has been sent or has scrolled off the
 //!   far end, or as soon as history's layout changes under it: the reset
 //!   and the history again are then the live path's to send, after the
@@ -552,13 +553,15 @@ impl GridStream {
     }
 
     /// Wait, at most [`ATTACH_SIZE_WAIT`], until the terminal has the size
-    /// the viewer attached with.
+    /// the viewer attached with or keeps a final screen at its own size.
     async fn await_attach_size(&mut self) {
         let Some(size) = self.attach_size else {
             return;
         };
-        self.await_status(ATTACH_SIZE_WAIT, |status| status.size == size)
-            .await;
+        self.await_status(ATTACH_SIZE_WAIT, |status| {
+            status.size == size || status.retains_final_screen()
+        })
+        .await;
     }
 
     /// Wait until the terminal's status satisfies `reached`, for at most

@@ -388,7 +388,12 @@ test:attached/tests.rs::a_sequence_pill_over_a_link_display_refuses_the_click
 
 ### R-ESYF1: A link press must hit the painted cell
 
-enforced_by: test:attached/tests.rs::a_wrapped_link_waits_for_the_scrolled_cell_to_paint, review
+An ended program's full-screen grid can be wider than the pane (R-7BF1B). Move the whole grid under the clip and
+translate the pointer back to its original column for links and selection. A horizontal scroll invalidates the paint
+record even when the same link extends across both cells.
+
+enforced_by: test:attached/tests.rs::a_wrapped_link_waits_for_the_scrolled_cell_to_paint,
+test:attached/tests.rs::a_smaller_pane_scrolls_the_final_frame_on_both_axes, review
 
 ### R-DVRZ1: A click or drag is one undisturbed gesture
 

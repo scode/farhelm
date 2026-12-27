@@ -1301,6 +1301,98 @@ async fn the_exit_shows_in_state_and_the_stream_goes_on() {
     assert!(!viewer.stream.is_finished());
 }
 
+/// A smaller or larger viewer gets the entire alternate screen and the
+/// primary history at the original width. Waiting for the requested size
+/// would delay every reattach by a second since the program can't redraw.
+#[farhelm_testtrace::test]
+async fn reattaching_keeps_the_final_alternate_screen_and_primary_history() {
+    let (host, test_host) = host_with(1000).await;
+    let mut viewer = Viewer::start(&host);
+    let mut output = numbered(0, 30);
+    output.extend_from_slice(b"\x1b[?1049h\x1b[1;1Htop\x1b[24;77Hedge");
+    test_host.output(&output);
+    test_host.exit(5);
+    viewer
+        .until("the final screen", |v| {
+            v.converged(output.len() as u64)
+                && v.client
+                    .state
+                    .is_some_and(|s| s.alt_screen && s.exit == Some(ExitState::Code(5)))
+        })
+        .await;
+    assert_eq!(top_row(&viewer), "top");
+    assert!(row_text(&viewer.client.screen[23]).ends_with("edge"));
+    assert_eq!(viewer.history_texts(), lines(0, 7));
+    let screen = viewer.client.screen.clone();
+    drop(viewer);
+
+    tokio::time::pause();
+    for (cols, rows) in [(40, 10), (100, 30)] {
+        let size = Size { cols, rows };
+        host.resize(size).expect("a valid size");
+        let attached = tokio::time::Instant::now();
+        let mut viewer = Viewer::start_with(
+            &host,
+            ViewerOptions {
+                attach_size: Some(size),
+                ..ViewerOptions::default()
+            },
+        );
+        viewer
+            .until("the replay", |v| v.replay_complete_after.is_some())
+            .await;
+        assert!(attached.elapsed() < ATTACH_SIZE_WAIT);
+        assert_eq!((viewer.client.cols, viewer.client.rows), (80, 24));
+        assert_eq!(viewer.client.screen, screen);
+        assert_eq!(viewer.history_texts(), lines(0, 7));
+        assert!(viewer.client.history.iter().all(|(_, cols, _)| *cols == 80));
+        let state = viewer.client.state.unwrap();
+        assert!(state.alt_screen);
+        assert_eq!(state.exit, Some(ExitState::Code(5)));
+    }
+}
+
+/// A running full-screen program still gets a chance to redraw. Leaving
+/// the alternate screen during cleanup also leaves the primary screen
+/// free to reflow after exit.
+#[farhelm_testtrace::test]
+async fn live_and_normally_restored_screens_still_resize() {
+    let (host, test_host) = host_with(1000).await;
+    let mut viewer = Viewer::start(&host);
+    test_host.output(b"primary\x1b[?1049h");
+    viewer
+        .until("live alternate screen", |v| {
+            v.client
+                .state
+                .is_some_and(|s| s.alt_screen && s.exit.is_none())
+        })
+        .await;
+    let small = Size { cols: 40, rows: 10 };
+    host.resize(small).unwrap();
+    sized(&host, small).await;
+    test_host.output(b"\x1b[1;1Hredrawn");
+    viewer
+        .until("live redraw", |v| {
+            (v.client.cols, v.client.rows) == (40, 10) && top_row(v) == "redrawn"
+        })
+        .await;
+    test_host.output(b"\x1b[?1049l");
+    test_host.exit(0);
+    viewer
+        .until("exit on the primary screen", |v| {
+            v.client
+                .state
+                .is_some_and(|s| !s.alt_screen && s.exit == Some(ExitState::Code(0)))
+        })
+        .await;
+    host.resize(Size { cols: 80, rows: 24 }).unwrap();
+    viewer
+        .until("resized primary screen", |v| {
+            (v.client.cols, v.client.rows) == (80, 24) && top_row(v) == "primary"
+        })
+        .await;
+}
+
 /// A host that becomes unreadable ends the stream as failed.
 ///
 /// Why: an unavailable host may still run, but its runtime can no longer

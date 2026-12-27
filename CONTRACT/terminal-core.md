@@ -72,8 +72,9 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
 
 **Text size**
 
-- R-1G35Z: Terminal text size steps with Cmd+Shift +/− (macOS), Ctrl+Shift elsewhere, or the top row's −/+ buttons;
-  every open terminal changes together, within a fixed range, and is resized.
+- R-1G35Z: Terminal text size steps with Cmd+Shift +/− (macOS), Ctrl+Shift elsewhere, or the top row's −/+ buttons. All
+  open terminals change text size together within a fixed range. Resize each terminal unless it still shows an ended
+  program's full-screen frame. In that case only the viewport resizes (R-7BF1B).
 - R-H6KZ6: A fixed-width, display-only readout between the buttons shows the size in points, follows every change and
   adds no tab stop.
 - R-WQ1JJ: While a terminal is open (a directly integrated agent's surface counts, R-Q52B9), the text size shortcut
@@ -98,7 +99,9 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
 - R-WCB6F: The launch-failure excerpt is an error detail, not conversation history: a host reboot loses terminal
   contents, and recovering the conversation is the agent's job.
 - R-7BF1B: A stopped or exited session's terminal stays viewable while its host is up, showing what the terminal itself
-  holds (a full-screen program's last frame only if it did not leave the full-screen display).
+  holds. If the program left its full-screen display showing, keep the whole frame at its original dimensions across
+  resizes, text size changes and reattachments. Scroll to any row or column that doesn't fit (controls in detail).
+  Restart loses the frame (R-YHMHC).
 - R-8W4RD: No picture of a screen is ever taken to be painted into another terminal.
 - R-XSEK7: Every terminal runs in its own terminal host process on the host, and a directly integrated agent in an agent
   host of its own; either keeps its program running across supervisor restarts and updates, and its session keeps its
@@ -372,13 +375,15 @@ enforced_by: review
 ### R-1G35Z: Stepping the text size
 
 The buttons are the magnifier − / + at the start of the action group on the right of the session's top row. Each step
-changes every open terminal's text size together, hidden tabs included, within a fixed range, and each terminal is
-resized so the program inside sees its new rows and columns.
+changes every open terminal's text size together, hidden tabs included, within a fixed range. A running program sees its
+new rows and columns. For a full-screen frame left showing at exit (R-7BF1B), only the number of original rows and
+columns that fit in the pane changes.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_text_size_buttons_step_the_shared_size_and_the_readout_follows,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_text_size_stops_at_the_ends_of_its_range,
-test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_text_size_step_resizes_every_open_terminal
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_text_size_step_resizes_every_open_terminal,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_larger_font_scrolls_the_replayed_final_frame
 
 ### R-H6KZ6: The size readout
 
@@ -458,12 +463,19 @@ enforced_by: review
 
 ### R-7BF1B: An ended session's terminal stays viewable
 
-The terminal outlives the process. A full-screen program that leaves its full-screen display as it exits leaves nothing
-of its last frame; one that does not (because it was killed, say) leaves that frame showing, and the terminal keeps it
-across supervisor restarts like the rest of its contents.
+The terminal outlives the process. If the program switches back to the ordinary screen on exit, its full-screen frame is
+gone. If it dies with the full-screen display still showing, it can no longer redraw. Keep the frame as it stands,
+including across supervisor restarts like the rest of the terminal's contents (recovery limits in R-32BEC and R-VFYDK).
+
+Even when reopening the session in a smaller window, you can scroll vertically through the frame and into the earlier
+scrollback (R-DQE5Y). Scroll sideways with a horizontal gesture, Shift+wheel or the Left and Right arrows (R-W4PPP).
+Making the pane wide enough again shows all the original columns.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_terminals.rs::stop_kills_a_host_agents_tree_and_leaves_the_host_showing_its_screen,
+test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::a_resize_journaled_after_exit_keeps_the_final_alternate_screen,
+test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::a_recovered_final_screen_keeps_its_size_until_a_descendant_restores_the_primary,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_smaller_pane_scrolls_the_final_frame_on_both_axes,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_replayed_exit_shows_its_line_with_the_screen, review
 
 ### R-8W4RD: No captured screens
