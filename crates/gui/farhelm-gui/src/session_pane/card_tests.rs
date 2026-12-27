@@ -1241,7 +1241,7 @@ fn an_ended_draft_keeps_the_card_and_header_asking_even_with_skip(cx: &mut TestA
         assert!(
             words
                 .iter()
-                .any(|line| line.contains("You'll lose your unsent draft.")),
+                .any(|line| line.contains(crate::drafts::DRAFT_LOSS_WARNING)),
             "{words:?}"
         );
         assert_eq!(sent(&mut main.helm), []);

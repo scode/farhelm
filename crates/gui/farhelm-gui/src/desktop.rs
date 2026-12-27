@@ -51,6 +51,7 @@ use crate::ticker;
 pub(crate) mod licenses;
 pub(crate) mod linux_title_bar;
 pub(crate) mod menu;
+mod quit;
 #[cfg(test)]
 mod tests;
 pub(crate) mod title_band;
@@ -71,6 +72,9 @@ pub fn install_menus(cx: &mut App) {
 /// What keeps the main window's close wired to quitting: dropping the subscription would silently undo it, so the app
 /// holds it as a global for its whole life.
 struct QuitWhenClosed {
+    main: AnyWindowHandle,
+    question: Option<crate::layers::LayerId>,
+    quit: std::rc::Rc<dyn Fn(&mut App)>,
     _closed: Subscription,
 }
 
@@ -83,15 +87,10 @@ impl Global for QuitWhenClosed {}
 /// Needed on both platforms, for different reasons: on macOS GPUI keeps an app running after its last window closes,
 /// and on Linux it quits only once every window has, so an open notices window would keep it running.
 pub fn quit_when_closed(main: AnyWindowHandle, cx: &mut App) {
-    when_closed(
-        main,
-        |cx| {
-            // The window's views are released before the quit handlers run.
-            crate::voice::recordings::quit(cx);
-            cx.quit();
-        },
-        cx,
-    );
+    when_closed(main, |cx| cx.quit(), cx);
+    let _ = main.update(cx, |_, window, cx| {
+        window.on_window_should_close(cx, quit::should_close);
+    });
 }
 
 /// Whether the main window's close quits the app yet, for the bootstrap's startup test.
@@ -103,13 +102,19 @@ pub(crate) fn quits_when_closed(cx: &App) -> bool {
 /// Run `quit` when `main` closes, and only then: [`quit_when_closed`] with the quit passed in, because GPUI's test
 /// platform ignores a quit, so a test needs its own to see whether one was asked for.
 fn when_closed(main: AnyWindowHandle, quit: impl Fn(&mut App) + 'static, cx: &mut App) {
-    let main = main.window_id();
     let closed = cx.on_window_closed(move |cx, closed| {
-        if closed == main {
-            quit(cx);
+        if closed == main.window_id() {
+            // The window's views are released before the quit handlers run.
+            crate::voice::recordings::quit(cx);
+            quit::finish(cx);
         }
     });
-    cx.set_global(QuitWhenClosed { _closed: closed });
+    cx.set_global(QuitWhenClosed {
+        main,
+        question: None,
+        quit: std::rc::Rc::new(quit),
+        _closed: closed,
+    });
 }
 
 // ---- Open-source notices --------------------------------------------------------------------------------------------

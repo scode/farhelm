@@ -88,6 +88,8 @@ fn up_recalls_undelivered_prompts_in_place_until_clear(cx: &mut TestAppContext) 
         "newest",
     ];
     assert_eq!(h.history(), expected);
+    assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
+    assert!(!h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
     for text in expected.into_iter().rev() {
         keys(h.cx, "up");
         assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some(text));
@@ -119,6 +121,7 @@ fn up_recalls_undelivered_prompts_in_place_until_clear(cx: &mut TestAppContext) 
 /// Reaching the list doesn't prove the host has saved it. Up still shows
 /// one copy per ID on both sides of the save. If the host omitted text the
 /// outbox fills in the same slot instead of appending a second copy.
+/// That local text needs a warning on Quit or Replace until the ID goes away.
 #[gpui::test]
 fn a_live_list_uses_local_text_only_while_its_id_survives(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -144,6 +147,8 @@ fn a_live_list_uses_local_text_only_while_its_id_survives(cx: &mut TestAppContex
     });
     assert!(!h.read(|v, _| v.holds_submitted_work()));
     assert_eq!(h.history(), ["local", "saved"]);
+    assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
+    assert!(h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
     h.fake().drop_proven_link();
     settle(h.cx);
     let DirectAgentOutput::Snapshot(mut opened) = snapshot(vec![], None, vec![]) else {
@@ -153,4 +158,63 @@ fn a_live_list_uses_local_text_only_while_its_id_survives(cx: &mut TestAppContex
     h.attach(DirectAgentOutput::Snapshot(opened));
     assert!(h.read(|v, _| v.is_live()));
     assert!(h.history().is_empty());
+    assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
+    assert!(!h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
+}
+
+/// A later send dismisses the refusal notice, leaving Up as the only way
+/// back to that text. The loss warning has to outlive the notice.
+#[gpui::test]
+fn a_return_in_history_still_needs_a_warning(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![], turn_one(), vec![]));
+    h.choose();
+    assert!(h.editor_focused());
+    h.submit("first");
+    assert_eq!(h.sent(), [send_prompt("first")]);
+    h.type_in("second");
+    h.refuse("first");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("second"));
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("second")]);
+    h.send_ours(queue_updated(&["second"], 1));
+    h.present();
+    assert_eq!(h.history(), ["first", "second"]);
+    assert!(h.read(|_, cx| crate::drafts::prompt_text("s1", cx).is_none()));
+    assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
+    assert!(h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
+}
+
+/// A reboot can leave the desktop as the only place to copy even a saved
+/// queue. The same bare ID on another host must keep its own delivery status.
+/// Nothing from either host can trigger a warning after a UI session reset.
+#[gpui::test]
+fn only_interrupted_queues_need_recovery(cx: &mut TestAppContext) {
+    use crate::drafts;
+
+    let (mut helm, connection) = test_support::started(cx);
+    let mut rows = test_support::sessions(&["a:s", "b:s", "c:s"]);
+    for row in &mut rows.entries[..2] {
+        row.value["status"] = serde_json::json!({"state": "interrupted"});
+    }
+    helm.connect(vec![rows]);
+    cx.run_until_parked();
+    assert!(test_support::current(&connection, cx).is_some());
+    cx.update(|cx| {
+        for key in ["c:s", "b:s", "a:s"] {
+            drafts::waiting(key, cx).borrow_mut().messages = queue(&["waiting"], 1);
+        }
+        assert_eq!(drafts::unfinished(cx), ["a:s", "b:s"]);
+        assert!(drafts::replacement_loss("a:s", cx));
+        assert!(!drafts::replacement_loss("c:s", cx));
+        drafts::keep_initial("a:s", "also failed".into(), cx);
+        assert_eq!(drafts::unfinished(cx), ["a:s", "b:s"]);
+    });
+    helm.break_channel();
+    cx.run_until_parked();
+    assert!(test_support::current(&connection, cx).is_none());
+    cx.update(|cx| {
+        assert!(drafts::unfinished(cx).is_empty());
+        assert!(!drafts::replacement_loss("a:s", cx));
+    });
 }

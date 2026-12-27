@@ -649,8 +649,8 @@ pub(super) struct SourceConsent {
     /// A conversation can become resumable without changing `NothingAlive`. Launch and the inline answers
     /// must wait for the frame that shows the new warning even then.
     shows_replace_warning: bool,
-    /// The draft warning can appear alongside an existing warning without changing the Delete guard.
-    /// Keep it in the frame and through a wait. Only the app knows whether there is a draft.
+    /// A draft or recovery copy can add a warning without changing the Delete guard.
+    /// Keep it in the frame and through a wait. Only the app knows about these copies.
     loses_draft: bool,
 }
 
@@ -1842,11 +1842,11 @@ impl Launcher {
     /// Replace with deletes the source even when its row has fallen out of the listing. Restart with
     /// keeps its key, so the same draft is still there after the restart.
     fn loses_draft(&self, cx: &App) -> bool {
-        matches!(&self.draft.mode, Mode::ReplaceWith { source } if crate::drafts::has_prompt(source, cx))
+        matches!(&self.draft.mode, Mode::ReplaceWith { source } if crate::drafts::replacement_loss(source, cx))
     }
 
-    /// The first draft can appear while an answer waits. Nothing sent to the helm
-    /// can guard against losing that draft, so check locally before dispatch and across setting writes.
+    /// A failed send can leave its only copy here while an answer waits. As with a new draft,
+    /// check locally before dispatch and across setting writes. The helm can't guard this loss.
     fn unwarned_draft(&self, source: SourceConsent, cx: &App) -> bool {
         !source.loses_draft && self.loses_draft(cx)
     }

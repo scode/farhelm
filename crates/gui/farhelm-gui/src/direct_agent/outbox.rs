@@ -71,6 +71,29 @@ pub(super) enum TakeBack {
 }
 
 impl<T> Entry<T> {
+    /// A submitted prompt can still be the user's only way back to the text.
+    /// A listed loss needs the local copy until saved, then only if the host omitted
+    /// the text. A saved start can still be refused by ID alone, even while the
+    /// last queue listing still shows it. Keep warning until the agent accepts it.
+    pub(super) fn needs_local_copy(&self) -> bool {
+        self.returned().is_some()
+            || self.sending()
+            || self.requested()
+            || (self.awaiting_acceptance
+                && matches!(
+                    self.state,
+                    State::Seen(PromptState::Waiting | PromptState::Sent)
+                ))
+            || matches!(
+                self.state,
+                State::Listed
+                    | State::History
+                    | State::Seen(
+                        PromptState::Refused | PromptState::Undelivered | PromptState::Uncertain
+                    )
+            )
+    }
+
     pub(crate) fn returned(&self) -> Option<HandedBack> {
         match self.state {
             State::Returned(why) => Some(why),
@@ -152,6 +175,9 @@ impl<T> Entry<T> {
 /// conversation they're leaving. Once ready, it's the only one they may go to.
 pub(crate) struct Outbox<T> {
     pub(crate) entries: Vec<Entry<T>>,
+    /// Slots in the session's append-only prompt history whose only copy is still local.
+    /// Remember indices so a later send can retire the warning without keeping a second copy.
+    pub(super) recovery_in_history: Vec<usize>,
     opening: bool,
     pub(super) run: Option<FailedRun>,
     conversation: u64,
@@ -163,6 +189,7 @@ impl<T> Default for Outbox<T> {
     fn default() -> Self {
         Self {
             entries: Vec::new(),
+            recovery_in_history: Vec::new(),
             opening: false,
             run: None,
             conversation: 0,
@@ -480,6 +507,7 @@ mod tests {
 
     /// Reattach can lose the refusal or the echo. Only the agent's read
     /// evidence lets a saved message go, even after it left the queue.
+    /// Until then quitting can lose the only copy, even with a saved send record.
     #[test]
     fn a_saved_start_or_steer_survives_until_its_answer() {
         for (intent, turn) in [
@@ -501,6 +529,7 @@ mod tests {
                     outbox.snapshot(RUN, 0, false, "host", 1, &[entry(state, true)], &[]);
                     assert_eq!(outbox.entries.len(), 1);
                     assert!(outbox.entries[0].unsettled());
+                    assert!(outbox.entries[0].needs_local_copy());
                 }
                 let mut answer = entry(
                     if accepted {
@@ -524,6 +553,7 @@ mod tests {
 
     /// The save can beat the reply. If the prompt is refused, even a
     /// delayed queue listing must leave its text and files recoverable.
+    /// The quit warning must already apply before the private refusal arrives.
     #[test]
     fn a_refused_queued_start_outlives_an_older_listing() {
         let mut outbox = Outbox::default();
@@ -538,6 +568,7 @@ mod tests {
         outbox.queued("a");
         outbox.saved(&["a".into()], 1);
         assert!(outbox.entries[0].unsettled());
+        assert!(outbox.entries[0].needs_local_copy());
         outbox.refused("a");
         outbox.queued("a");
         outbox.saved(&["a".into()], 1);

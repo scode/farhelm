@@ -421,7 +421,7 @@ fn with_confirmations_skipped_replace_still_asks_about_an_unsent_draft(cx: &mut 
         assert!(
             lines
                 .iter()
-                .any(|line| line == "You'll lose your unsent draft.")
+                .any(|line| line == crate::drafts::DRAFT_LOSS_WARNING)
         );
         assert!(!lines.iter().any(|line| line.contains("private text")));
         assert_eq!(pending(&mut fake), []);
@@ -438,6 +438,35 @@ fn with_confirmations_skipped_replace_still_asks_about_an_unsent_draft(cx: &mut 
         answered(&mut fake),
         [replace("b", DeleteGuard::NothingAlive)]
     );
+}
+
+/// A failed launch can leave its first message on the recovery card without ever
+/// opening an editor. Skip must still ask and Cancel must preserve the copy.
+#[gpui::test]
+fn replace_asks_before_losing_only_the_first_message(cx: &mut TestAppContext) {
+    let source = session("b").ended_failed_direct(&"ab".repeat(16));
+    let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (source, 0)], true));
+    pending(&mut fake);
+    cx.update(|_, cx| {
+        crate::drafts::keep_initial("b", "private message".into(), cx);
+        assert!(crate::drafts::prompt_text("b", cx).is_none());
+        assert!(crate::drafts::replacement_loss("b", cx));
+    });
+    choose(cx, "session-menu-b", "session-menu-replace");
+    let lines = texts(cx);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("failed or unconfirmed messages"))
+    );
+    assert!(!lines.iter().any(|line| line.contains("private message")));
+    assert_eq!(pending(&mut fake), []);
+    test_support::click(cx, "prompt-cancel");
+    assert_eq!(pending(&mut fake), []);
+    cx.update(|_, cx| {
+        let copy = crate::drafts::last_queue("b", cx).unwrap();
+        assert_eq!(copy.borrow().initial(), Some(("private message", false)));
+    });
 }
 
 /// A running agent has no ended line, but Replace still strands its draft. Skip
@@ -480,7 +509,7 @@ fn a_new_draft_refuses_an_unwarned_replace_and_its_yolo_retry(cx: &mut TestAppCo
                 "/file".into(),
             ));
             crate::drafts::keep_prompt("b", draft, cx);
-            assert!(!crate::drafts::has_prompt("b", cx));
+            assert!(!crate::drafts::replacement_loss("b", cx));
         });
         choose(cx, "session-menu-b", "session-menu-replace");
         assert!(drawn(cx, "prompt-confirm"));
@@ -498,7 +527,7 @@ fn a_new_draft_refuses_an_unwarned_replace_and_its_yolo_retry(cx: &mut TestAppCo
             let mut draft = crate::drafts::PromptDraft::default();
             draft.draft.text = "typed later".to_owned();
             crate::drafts::keep_prompt("b", draft, cx);
-            assert!(crate::drafts::has_prompt("b", cx));
+            assert!(crate::drafts::replacement_loss("b", cx));
         });
         test_support::click(
             cx,

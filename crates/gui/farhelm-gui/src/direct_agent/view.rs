@@ -1525,6 +1525,18 @@ pub(crate) struct SessionOutbox {
 }
 
 impl SessionOutbox {
+    /// A prompt put back in the editor follows the editor's rules from then on.
+    /// Its note can outlive an edit, and carries no additional recoverable text.
+    pub(crate) fn has_recovery(&self) -> bool {
+        let outbox = self.outbox.borrow();
+        !outbox.recovery_in_history.is_empty()
+            || outbox.entries.iter().any(|entry| {
+                entry.payload.place != Some(Place::Editor)
+                    && entry.needs_local_copy()
+                    && recallable(&entry.payload.text)
+            })
+    }
+
     /// Restart acknowledges the note at admission. The prompt outbox still
     /// needs the replacement's record before it can settle any submissions.
     pub(crate) fn restarting(&self) {
@@ -2113,6 +2125,17 @@ impl HistoryExit {
         let walked = history.is_some();
         let retire = match self {
             Self::Interrupt => {
+                // A deliberate clear normally retires the draft. A failed send put back in
+                // the editor can still be recovered with Up after its notice disappears.
+                if !walked
+                    && recallable(&slash.draft.text)
+                    && outbox
+                        .entries
+                        .iter()
+                        .any(|entry| entry.payload.place == Some(Place::Editor))
+                {
+                    outbox.recovery_in_history.push(kept.len());
+                }
                 kept.push(std::mem::take(&mut slash.draft));
                 !has_chips
             }
@@ -2124,6 +2147,9 @@ impl HistoryExit {
                         return true;
                     }
                     if entry.payload.place != Some(Place::Editor) {
+                        if recallable(&entry.payload.text) {
+                            outbox.recovery_in_history.push(kept.len());
+                        }
                         kept.push(slash::message(&entry.payload.text));
                     }
                     false
@@ -2141,7 +2167,19 @@ impl HistoryExit {
         if let Some(walk) = history.take()
             && !walk.draft.text.is_empty()
         {
+            if recallable(&walk.draft.text) {
+                outbox.recovery_in_history.push(kept.len());
+            }
             kept.push(walk.draft);
+        }
+        // Sent runs just after appending the submission. The new outbox entry now protects
+        // these words until the host accounts for them, even if the connection drops.
+        if matches!(self, Self::Sent)
+            && let Some(sent) = outbox.entries.last().filter(|entry| entry.sending())
+        {
+            outbox
+                .recovery_in_history
+                .retain(|&index| kept[index].text != sent.payload.text);
         }
         if retire {
             put_back_gone(outbox);
@@ -11899,6 +11937,7 @@ mod history_exit_tests {
                 );
                 assert!(history.is_none());
                 assert_eq!(kept.last(), Some(&walk().draft));
+                assert_eq!(note.recovery_in_history, [kept.len() - 1]);
                 if retains {
                     assert_eq!(note.entries.len(), 2);
                     assert_eq!(note.entries[0].payload.place, Some(Place::Editor));
@@ -11930,6 +11969,7 @@ mod history_exit_tests {
                 true,
             );
             assert!(note.entries.is_empty());
+            assert_eq!(note.recovery_in_history.is_empty(), text.is_empty());
             if text.is_empty() {
                 assert!(kept.is_empty());
             } else {

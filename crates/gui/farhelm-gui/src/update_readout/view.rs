@@ -630,7 +630,7 @@ impl Render for UpdateMenu {
         .focus(&self.restart_focus)
         .on_click(move |_, window, cx| {
             UpdateMenu::close(&restart_menu, window, cx);
-            updates::restart_to_update(cx);
+            updates::restart_to_update(window, cx);
         });
         let whats_new = MenuItem::new(
             "update-menu-whats-new",

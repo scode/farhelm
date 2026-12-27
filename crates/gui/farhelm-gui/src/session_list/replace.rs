@@ -9,7 +9,8 @@
 //! - **Only copy a launch that's still offered.** A legacy launch or a retired agent requires editing in Replace
 //!   with, even when confirmations are skipped ([`unavailable`]).
 //! - **Individual Replace asks** unless Skip session confirmations applies ([`begin`], R-CR7XB).
-//!   A draft belongs to the old session. Warn even with Skip and keep that consent separate from YOLO.
+//!   Drafts and local recovery copies belong to the old session. Warn even with Skip and keep that consent
+//!   separate from YOLO.
 //!   An individual Replace can deliberately start over a resumable session. A batch ([`super::bulk`]) has no such
 //!   consent, so every request it sends carries the batch marker (R-M429Y), including a retry after a YOLO question.
 //! - **Removal uses Delete's guard.** Freeze [`delete::guard`] from the row that supplied the question, or the
@@ -177,8 +178,8 @@ pub(crate) struct Frozen {
     pub(crate) key: String,
     pub(crate) guard: DeleteGuard,
     pub(crate) surface: Surface,
-    /// A draft can appear after the question opened. Only a question that
-    /// mentioned the loss can authorize replacing a session with a draft.
+    /// One warning covers both the unsent draft and local recovery copies. Either can
+    /// appear while the question is open, without any change to the host's guard.
     warned_about_draft: bool,
 }
 
@@ -347,7 +348,7 @@ pub(crate) fn unavailable(row: &SessionRow) -> Option<&'static str> {
 
 /// Start a Replace of `row`, filed under `key`, on `surface` in `window`, with Skip session confirmations as `skipped`:
 /// the one statement of Replace's ask-or-send rule, for the row's menu, the open session's header and the recovery card
-/// alike (R-KJ5VF). A local draft can veto Skip independently of the row's tab and status checks (R-CR7XB).
+/// alike (R-KJ5VF). Losing local text can veto Skip independently of the row's tab and status checks (R-CR7XB).
 /// Both immediate dispatch and the question for [`confirm`] take the Delete guard from `row` as drawn.
 /// Callers check [`menu::refused`] while the session has a request in flight or its YOLO question is open,
 /// so a Replace never races the one that question's answer sends.
@@ -363,18 +364,18 @@ pub(crate) fn begin<'a>(
         return None;
     }
     let guard = delete::guard(row);
-    let draft = crate::drafts::has_prompt(key, cx);
-    if skipped && !delete::always_asks(row) && !draft {
+    let loss = crate::drafts::replacement_loss(key, cx);
+    if skipped && !delete::always_asks(row) && !loss {
         send(key, guard, surface, window, cx);
         return None;
     }
-    Some(move || question(key, row, guard, surface, draft))
+    Some(move || question(key, row, guard, surface, loss))
 }
 
 /// The supervisor checks the frozen Delete guard. Only the desktop can refuse a draft loss
 /// that the question didn't cover.
 pub(crate) fn confirm(frozen: Frozen, window: &mut Window, cx: &mut App) {
-    if !frozen.warned_about_draft && crate::drafts::has_prompt(&frozen.key, cx) {
+    if !frozen.warned_about_draft && crate::drafts::replacement_loss(&frozen.key, cx) {
         replace_yolo::source_changed(&frozen.key, None, cx);
         return;
     }
@@ -393,8 +394,8 @@ pub(crate) fn confirm(frozen: Frozen, window: &mut Window, cx: &mut App) {
 pub(crate) struct Sent {
     guard: DeleteGuard,
     bulk: bool,
-    /// Keep the draft check from the request that met the YOLO refusal. The user can go
-    /// back to editing before answering the permission question.
+    /// The permission question cannot authorize a new loss. A draft or the only copy of a
+    /// failed message can appear between the original request and the YOLO answer.
     pub(super) had_draft: bool,
     /// Where to draw the question if the host asks for YOLO consent.
     pub(super) surface: Surface,
@@ -428,7 +429,7 @@ pub(crate) fn send(
     cx: &mut App,
 ) {
     let sent = Sent {
-        had_draft: crate::drafts::has_prompt(key, cx),
+        had_draft: crate::drafts::replacement_loss(key, cx),
         ..Sent::single(guard, surface, Mark::take(cx))
     };
     send_as(key, sent, None, window, cx);
@@ -520,7 +521,7 @@ pub(super) fn start(
         bulk: true,
         // The batch checks queued rows for a new draft before dispatch. Keep that decision
         // through any later YOLO question, just as for an individual Replace.
-        had_draft: crate::drafts::has_prompt(key, cx),
+        had_draft: crate::drafts::replacement_loss(key, cx),
         surface: Surface::Row,
         mark,
     };

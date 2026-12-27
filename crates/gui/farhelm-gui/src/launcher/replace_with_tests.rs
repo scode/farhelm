@@ -545,13 +545,14 @@ fn add_draft(cx: &mut VisualTestContext) {
         let mut draft = crate::drafts::PromptDraft::default();
         draft.draft.text = "private words".into();
         crate::drafts::keep_prompt("a", draft, cx);
-        assert!(crate::drafts::has_prompt("a", cx));
+        assert!(crate::drafts::replacement_loss("a", cx));
     });
     settle(cx);
     assert_eq!(
         name_of(cx, "launcher-source-warning").as_deref(),
         Some(
-            "If you replace this session, you can't use Restart to resume this conversation in Farhelm. You'll lose your unsent draft."
+            "If you replace this session, you can't use Restart to resume this conversation in Farhelm. \
+             You'll lose any unsent draft or copies of failed or unconfirmed messages."
         )
     );
 }
@@ -572,12 +573,37 @@ fn a_draft_leaves_the_wrapper_refusal_visible(cx: &mut TestAppContext) {
 /// under Skip, only the fresh press after the combined warning is shown can replace the session.
 #[gpui::test]
 fn replace_with_waits_for_the_draft_warning(cx: &mut TestAppContext) {
+    assert_waits_for_loss(cx, add_draft);
+}
+
+/// A late launch reply can put the only recovery copy on a session whose conversation
+/// warning was already visible. The old frame must not authorize that additional loss.
+#[gpui::test]
+fn replace_with_waits_for_the_recovery_warning(cx: &mut TestAppContext) {
+    assert_waits_for_loss(cx, |cx| {
+        cx.update(|_, cx| {
+            crate::drafts::keep_initial("a", "private words".into(), cx);
+            assert!(crate::drafts::prompt_text("a", cx).is_none());
+            assert!(crate::drafts::replacement_loss("a", cx));
+        });
+        settle(cx);
+    });
+}
+
+/// Draw the new warning without presenting it. Only the second press can carry consent
+/// to lose the local text, which must stay out of both the warning and the request.
+fn assert_waits_for_loss(cx: &mut TestAppContext, add_text: impl FnOnce(&mut VisualTestContext)) {
     let (mut helm, cx) = replace_ended_agent(cx);
     tab_to_chip(cx, "launcher-launch");
     test_support::show_next_frame(cx);
     assert_eq!(focused_id(cx).as_deref(), Some("launcher-launch"));
     assert!(shown_refusal(cx).is_none());
-    add_draft(cx);
+    add_text(cx);
+    let warning = name_of(cx, "launcher-source-warning").unwrap();
+    assert!(
+        warning.contains("can't use Restart") && warning.contains("failed or unconfirmed messages")
+    );
+    assert!(!warning.contains("private words"));
     assert_eq!(focused_id(cx).as_deref(), Some("launcher-launch"));
     cx.simulate_keystrokes("space");
     assert!(replaces(&mut helm, cx).is_empty());

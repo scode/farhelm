@@ -201,7 +201,12 @@ fn perform(command: Command, window: &mut Window, cx: &mut App) {
     match command {
         Command::Minimize => window.minimize_window(),
         Command::Zoom => window.zoom_window(),
-        Command::Close => window.remove_window(),
+        // Removing a window programmatically bypasses the platform's should-close hook.
+        Command::Close => {
+            if super::quit::should_close(window, cx) {
+                window.remove_window();
+            }
+        }
     }
 }
 

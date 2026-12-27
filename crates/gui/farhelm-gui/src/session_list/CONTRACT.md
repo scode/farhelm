@@ -3,7 +3,7 @@ summary = "The sidebar's session list and host rail: rows, status marks, selecti
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/launcher/launch","crates/gui/farhelm-gui/src/launcher/recents","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates"]
 wire_depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor/src/checkouts/trash","crates/farhelm-supervisor/src/service/status"]
 implements = ["session-list","session-status-row","direct-agents","session-view","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","session-identity","checkouts-trash","hosts-ui","hosts-connection","desktop-chrome-and-ui","environments-sandbox-sessions","environments-containers","environments-credentials","environments-recipes","settings-and-preferences","keyboard-focus","templates-quick-launch","launch-agent-options","launcher-flow","harness-custom","notifications-alerts","notifications-notices","security","harness-cursor","harness-grok","helm-connection","tensorlake-hosts","durability-and-upgrades"]
-implements_rules = ["R-XWERQ","R-9XT34","R-2P4J5","R-4MQ7F","R-WEFWM","R-M0DN7","R-6PA0Z","R-DYVZK","R-W9PAV","R-Z6GFB","R-XEDC6","R-D5TWK","R-A2RY0"]
+implements_rules = ["R-XWERQ","R-9XT34","R-2P4J5","R-4MQ7F","R-WEFWM","R-M0DN7","R-6PA0Z","R-DYVZK","R-W9PAV","R-Z6GFB","R-XEDC6","R-D5TWK","R-A2RY0","R-WP6AH"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/session_list.rs"
@@ -174,9 +174,9 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   directory stays fixed for that session.
 - R-WCVME: If, before a one-time, permanent or guarded answer to Replace's YOLO question, the helm no longer lists or
   carries the source (a filter alone does not remove the open session, R-4J40Y), the source moves to another host, its
-  saved launch changes or it gains an unsent draft the user wasn't warned about, the desktop sends no Replace and
-  records the note asking the user to choose Replace again; a permanent answer checks this before it saves the host
-  setting (accepted gap for a source that is no longer listed in detail).
+  saved launch changes or it gains an unsent draft or recovery text the user wasn't warned about, the desktop sends no
+  Replace and records the note asking the user to choose Replace again; a permanent answer checks this before it saves
+  the host setting (accepted gap for a source that is no longer listed in detail).
 - R-GX1XF: The desktop app's Replace with sends no `intent_key`.
 - R-HTBMC: A single ordinary Delete from a row, the header or its shortcut can ask once on either override marker, even
   when the first question was skipped. Keep the refusal. Ask only if the user hasn't moved on and the session still

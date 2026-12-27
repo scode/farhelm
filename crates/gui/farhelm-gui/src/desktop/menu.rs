@@ -94,7 +94,7 @@ fn edit(name: &'static str, command: EditCommand, os: OsAction) -> MenuItem {
 pub(crate) fn install(cx: &mut App, mac: bool) {
     // Quitting the ordinary way runs the host's quit handler once (`bootstrap::Host::on_quit`), as Cmd+Q, the close
     // button and SIGTERM all must (R-W8J6F: Cmd+Q and the close button close the app).
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Quit, cx| cx.defer(super::quit::from_menu));
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOtherApps, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAllApps, cx| cx.unhide_other_apps());

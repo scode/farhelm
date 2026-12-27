@@ -1684,12 +1684,27 @@ fn a_reopened_session_keeps_the_answers_of_the_same_form_only(cx: &mut TestAppCo
 /// waiting for nothing.
 ///
 /// Spec: when the agent ends with a form open, the form is gone at once. If the agent is restarted and its first form
-/// happens to have the same ID and words, that form starts empty.
+/// happens to have the same ID and words, that form starts empty. Only the
+/// user's choice before exit puts an answer at risk on Quit, even while the session list still
+/// shows the previous run's exit.
 #[gpui::test]
 fn a_form_goes_with_its_agent(cx: &mut TestAppContext) {
     let mut h = Harness::waiting(cx);
+    // The stream can lead the listing after Restart. Keep that race in the fixture.
+    assert!(h.read(
+        |_, cx| crate::session::current_store(cx).is_some_and(|store| {
+            store
+                .read(cx)
+                .collections()
+                .get::<farhelm_proto::ui_channel::SessionRow>("s1")
+                .is_some_and(|row| row.info.agent_known_ended())
+        })
+    ));
     h.ask_open(coffee("q1"));
+    assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
     keyboard(&mut h, "1", false);
+    assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
+    assert!(!h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
     h.send(Event::Exited {
         code: Some(0),
         signal: None,
@@ -1698,6 +1713,7 @@ fn a_form_goes_with_its_agent(cx: &mut TestAppContext) {
     assert!(!h.dock_drawn());
     assert!(h.control(ANSWER_ID).is_none());
     assert!(h.sent().is_empty());
+    assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
 
     h.fake().drop_proven_link();
     settle(h.cx);

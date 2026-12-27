@@ -92,8 +92,10 @@ the installer itself promises is in the updater-installer shared contract and th
   warning mark.
 - R-EJ3YB: The update reminder (bouncing arrow and pill brightening) plays when an update becomes ready and then every
   15 minutes during recent input (timing and motion rules in detail).
-- R-R5MY8: Clicking the update pill opens a menu with Restart to update (quit and reopen on the new version; sessions
-  keep running) and What's new (release notes page in the browser).
+- R-R5MY8: Clicking the update pill opens a menu with Restart to update and What's new (release notes page in the
+  browser). Before starting the restart, let the user cancel if the app would lose drafts, partial answers or the only
+  recoverable copies of failed or uncertain messages (R-WP6AH) and name the affected sessions. On proceeding, quit and
+  reopen on the new version with sessions still running.
 - R-VA304: Without a waiting update, selecting the version checks for updates, hinted by a dim refresh glyph; where no
   updater runs the readout is plain text without it.
 
@@ -433,11 +435,12 @@ test:crates/gui/farhelm-gui/src/update_readout/view/tests.rs::reduced_motion_lea
 
 ### R-R5MY8: The update menu
 
-Sessions keep running across Restart to update, as they do across any quit. What's new opens
-`https://farhelm.io/docs/release-notes/` in the system browser.
+Check for unfinished input (R-WP6AH) before starting the relaunch helper (R-SQDGV). Sessions keep running across Restart
+to update, as they do across any quit. What's new opens `https://farhelm.io/docs/release-notes/` in the system browser.
 
 enforced_by: test:crates/gui/farhelm-gui/src/update_readout/view/tests.rs::the_update_menu_offers_restart_and_whats_new,
-test:crates/gui/farhelm-gui/src/desktop/updates/tests.rs::restart_to_update_quits_only_when_the_restart_started
+test:crates/gui/farhelm-gui/src/desktop/updates/tests.rs::restart_to_update_quits_only_when_the_restart_started,
+test:crates/gui/farhelm-gui/src/desktop/tests.rs::restart_rechecks_sessions_and_update_before_relaunch
 
 ### R-VA304: The version is a check button
 

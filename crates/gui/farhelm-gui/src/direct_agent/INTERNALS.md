@@ -118,12 +118,13 @@ links are found and followed.
   under the same session key. A history walk leaves out entries without text (blank text counts as none) and keeps the
   draft it set aside, never the entry it shows, and leaving a walk without restoring it saves a non-empty set-aside
   draft to the session's prompt history, kept alongside the outbox (R-A70GF) for the UI session. What the user filled
-  into a waiting form (R-YC4WY) is kept beside it, for that form only. Merge undelivered prompts into history by ID
-  after the prompt last seen when settled. Up collapses adjacent identical recall choices (missing rows, replay and list
-  limits in detail). Actions a reconnect cut off and the note about them (R-A70GF) stay in the same store until the UI
-  session ends, so a view made again shows the note without parking the set (R-CZFGC). Keep a form submission in place
-  until it settles. Otherwise offer the oldest blocking question first, then the oldest optional one. Restore a
-  displaced optional draft minimized.
+  into a waiting form (R-YC4WY) is kept beside it, for that form only. Include drafts and partial answers across
+  sessions in the cancellable exit check (R-WP6AH). Merge undelivered prompts into history by ID after the prompt last
+  seen when settled. Up collapses adjacent identical recall choices (missing rows, replay and list limits in detail).
+  Actions a reconnect cut off and the note about them (R-A70GF) stay in the same store until the UI session ends, so a
+  view made again shows the note without parking the set (R-CZFGC). Keep a form submission in place until it settles.
+  Otherwise offer the oldest blocking question first, then the oldest optional one. Restore a displaced optional draft
+  minimized.
 - R-2TX7X: What a form asks, holds and may send (R-YC4WY) is a model without GPUI (`question.rs`), which guesses nothing
   about how fields relate and tells no answer from an empty one. A write-in replaces the listed option in the same
   field. Consequential requests have no defaults and require an answer to every field. The view alone decides when a key
@@ -1259,6 +1260,9 @@ What the user entered in a waiting form (R-YC4WY) is kept in the same place and 
 open and what became of the last answer to it. It holds the whole form it belongs to and comes back only for a form that
 asks exactly the same, since a request ID can come back for another question (R-FW5K0). It goes as soon as the form is
 settled, by anyone. The prompt draft is untouched by a form that takes the editor's place, a history walk included.
+
+Check the whole UI session before quitting (R-WP6AH). A draft can outlive its editor, a minimized form can still hold
+answers and the only copy of a failed or uncertain message can be outside the editor.
 
 Offer the oldest blocking question first, then the oldest optional one. Only a blocking question may open by itself. If
 it displaces an optional one, retain both drafts and bring the optional one back minimized. A submission in flight keeps

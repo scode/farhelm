@@ -138,7 +138,8 @@ filters in the session-list part, and the terminal's own behavior in the termina
   R-DK175; Cancel follows R-DK175).
 - R-3VXG8: Skip session confirmations applies to the top row's Stop, Delete, Replace and Restart questions, the
   interrupted card's Replace and tab Close, with the screen's consent and existing guards (limits in R-CR7XB). Replace
-  still asks before losing an unsent draft. Resuming an active or unknown goal still asks (R-HXPNJ).
+  still asks for open terminal tabs, permanently lost status or loss of an unsent draft or recovery text (R-WP6AH).
+  Resuming an active or unknown goal still asks (R-HXPNJ).
 - R-TB8SP: Split menus follow the shared keyboard rules: hover focuses without scrolling, arrows and Home/End move, only
   the focused enabled choice is highlighted (more in detail).
 
@@ -649,8 +650,8 @@ test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::escape_returns_to_
 Beyond R-CR7XB (what the switch skips, and what it still asks about): the session view's skipped questions are the top
 row's Stop, Delete, Replace and Restart, the interrupted card's Replace, and tab Close, and each acts with the screen's
 consent and the existing guards. Replace, from the top row or the card, still asks while the session has an open
-terminal tab or permanently lost status, or replacing it would strand an unsent draft. Name the draft loss in that
-question.
+terminal tab or permanently lost status, or replacing it would strand an unsent draft or recovery text (R-WP6AH). Warn
+about that loss in the same question.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::an_ended_draft_keeps_the_card_and_header_asking_even_with_skip,

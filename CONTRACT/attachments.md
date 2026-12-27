@@ -7,7 +7,7 @@ scope = "Paste/drop uploads to the session host, pasted text as file, storage ou
 
 This part is what happens when the user pastes or drops files, images or text into a session's terminal: what is
 uploaded to the session's host, where it lands, how long it stays, and what the user sees when a transfer fails or is
-cut off. It also holds the maintainer's decision that desktop Quit is prompt and interrupts transfers.
+cut off. It also covers when the desktop asks before quitting and what happens to transfers on quit.
 
 ## Summary
 
@@ -83,8 +83,10 @@ cut off. It also holds the maintainer's decision that desktop Quit is prompt and
 
 **Desktop Quit and expected use**
 
-- R-WP6AH: Quit closes the desktop app promptly without waiting for in-flight uploads or requests; no
-  graceful-completion window may delay it.
+- R-WP6AH: Before Quit, main-window close or Restart to update discards drafts, partial answers or the only locally
+  recoverable copies of failed or uncertain messages, name the affected sessions and allow cancellation. Apply the same
+  protection to those copies as to drafts when replacing a session. Once confirmed, quit promptly without waiting for
+  uploads or requests.
 - R-W5BYY: Quitting the desktop app interrupts unfinished transfers rather than keeping the app open for them.
 - R-ZBSXP: Ordinary cleanup of work interrupted by Quit still applies, with the accepted final-publication race; a
   completed attachment is not rolled back.
@@ -368,9 +370,14 @@ enforced_by: review
 
 ### R-WP6AH: Quit is prompt
 
-Interrupting in-flight work is intentional product behavior, not merely an acceptable simplification.
+Ask once for all affected sessions, including those out of view. Recovery text here means the only locally recoverable
+copy of a message that failed or whose delivery is uncertain. It counts even with an empty editor. The question
+identifies the sessions without quoting the user's input. Cancelling keeps the app open, including on Restart to update.
 
-enforced_by: review
+With nothing at risk, or once the user confirms, quit promptly. Interrupting in-flight work is intentional. Never add a
+grace period for uploads or requests.
+
+enforced_by: test:crates/gui/farhelm-gui/src/desktop/tests.rs::unfinished_input_guards_each_user_exit
 
 ### R-W5BYY: Quit interrupts transfers
 

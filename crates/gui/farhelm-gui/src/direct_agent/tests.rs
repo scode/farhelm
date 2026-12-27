@@ -3672,6 +3672,9 @@ fn a_take_back_before_the_queue_listing_can_be_asked_again_after_takeover(cx: &m
         let id = h.id_of("mine");
         keys(h.cx, "escape");
         assert_eq!(h.sent(), [take_back_if_waiting()]);
+        // Until the next snapshot settles the take-back, even a listed message
+        // might already have lost its host copy.
+        assert!(h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
         let mut held = queue(&["mine"], 1);
         held[0].prompt_id = id.clone();
         measure_queued(&mut held[0]);
@@ -3692,6 +3695,7 @@ fn a_take_back_before_the_queue_listing_can_be_asked_again_after_takeover(cx: &m
         assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some(""));
         assert_eq!(h.held(), ["mine"]);
         assert!(h.sent().is_empty());
+        assert!(!h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
         keys(h.cx, "escape");
         assert_eq!(
             h.sent(),
@@ -4254,6 +4258,9 @@ fn a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent(
     assert_eq!(h.sent(), [send_prompt("deploy it")]);
     h.fake().drop_proven_link();
     settle(h.cx);
+    // Before a snapshot can put it back, the unacknowledged send is the only copy.
+    assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
+    assert!(h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("deploy it".into()));
     assert_eq!(
@@ -10701,7 +10708,7 @@ impl Harness<'_> {
 ///
 /// Spec: with `first` in the transcript and `my draft` typed, Up shows `first` and Enter sends it. Once the host echoes
 /// it, the prompt history holds `first` then `my draft`, Up shows `my draft`, and the UI session keeps no draft, since
-/// the editor is empty.
+/// the editor is empty. Only sending the displaced draft clears its loss warning.
 #[gpui::test]
 fn sending_a_recalled_prompt_keeps_the_set_aside_draft_in_the_history(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -10727,12 +10734,17 @@ fn sending_a_recalled_prompt_keeps_the_set_aside_draft_in_the_history(cx: &mut T
         None,
         "the editor is empty, so the UI session keeps no draft"
     );
+    assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
     keys(h.cx, "up");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
         Some("my draft"),
         "Up brings the set-aside draft back"
     );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("my draft")]);
+    h.send_ours(user_prompt("my draft"));
+    assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
 }
 
 /// Once the send settles, a view left behind goes when its session leaves the five recent conversations (R-SXBM3).
