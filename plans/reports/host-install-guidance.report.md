@@ -80,3 +80,38 @@ Opus High caught a repeated phrase in the startup alert and unclear help. I corr
 behavior. The three-part spec review found three misleading comments about lock timing, host labels and deletion. I
 corrected and verified them locally. The wording review led to four edits across the startup alerts, Linux advice and
 automatic update help. All required findings are resolved.
+
+### Landing
+
+An SSH host can have the alias “Local (this machine)”. Expanding the local name in that case made two permanent deletion
+questions look alike. We resolved that ambiguity at landing without changing which aliases are allowed. We kept the
+registry spelling for the local host when the expanded name collides or the user gave it an alias. A test now checks
+both cards, the local Delete all button and the confirmation. Normal host labels keep the wording in the report.
+
+The session wording plan also changed Add host advice, in a separate refusal. The earlier Codex work and this round's
+process cleanup changes leave the distinction between updating and uninstalling intact.
+
+We reviewed all six plans together against main. Independent readers checked every rebased plan in full. Three more
+readers checked the corrections to the probe, Restart, command guidance and Trash. We verified the two relay comments
+against the call path and checked the screenshot references locally.
+
+We ran the Linux tests through `python3 scripts/record-test-run.py`. The first arm64 SSH worker build stopped before
+tests because the Grok change removed a type the Codex probe needs and a new test still used the previous Restart
+signature (`288ec250-72e9-40bb-95e4-ea5bc31e5b6b`). Review also caught a caller missing the new advice argument. After
+those fixes, `cargo nextest run --locked --lib` passed all 7,947 selected CLI, protocol, supervisor, helm and GUI cases
+with four slots and no retries (`97ed0a0a-1077-4e94-8f70-96ce890a5548`, `ab497acc`). Later changes outside Trash were
+comments and reference images. All 88 Trash tests passed with the label fix on x86-64
+(`cargo nextest run --locked -p farhelm-gui --lib -E 'test(/trash::/)'`, `f0004900-9472-4929-84ec-e01bcc945d10`).
+
+On x86-64, `python3 scripts/check-gui-goldens.py --update` captured 822 scenes (`cd320afb-239d-4978-b91a-9b20dd0800a6`,
+`b457b398`). We reviewed and published 32 changed Settings pictures. The later alias correction only affects Trash when
+an alias is present or two names would coincide. The captured fixtures don't have that collision.
+
+`python3 -B scripts/spec-for check` passed each plan with 370 to 379 warnings. Rust formatting, shell syntax,
+ShellCheck, instruction links, changelog format, TODOs and the test delay check passed. Repository-wide dprint flagged
+six unchanged files. The changed Markdown passed separately. We skipped unrelated suites and hosted Mac reruns because
+these landing edits didn't change the Mac process checks or installer. CI runs only on demand.
+
+The additional x86-64 run passed all 252 selected process, report, probe and cleanup tests
+(`cargo nextest run --locked -p farhelm-supervisor --lib`, `d699a2b3-28bd-4f92-99c8-6a79b84526b7`). Gemini 4 Neon High
+found no wording issues in the landing corrections.
