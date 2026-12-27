@@ -239,17 +239,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   From plans `hosts-reconnect-with-reasons`, `host-settings-keep-edits`. Plan:
   `plans/queue/permanent-refusals-and-missing-hosts.md`.
 
-- **Make it possible to recover when another entry or another Farhelm has this computer at startup.** Check the local
-  host before opening the window (R-JWFRY, R-X4HJ6, R-QPEP8).
-  - If the built-in entry is a duplicate, open the app as for a host managed elsewhere. Let Hosts identify the extra SSH
-    entry so the user can remove it and choose Retry instead of timing out on every start.
-  - On incompatible versions show the other Farhelm's four-character ID when reported. If it comes from an earlier
-    connection, say who last managed the host. Explain which side needs updating and warn that changing versions can
-    disconnect the other Farhelm. Give recovery steps that don't rely on rebooting. Keep the product rule and draft
-    release note accurate about when the window opens and offers Take over.
-
-  From plan `app-starts-and-explains`. Plan: `plans/queue/startup-duplicate-and-version-recovery.md`.
-
 - **Explain when a released Mac app can no longer update and keep busy installs on the retry schedule.**
   - On opening a release outside the Applications folder in the user's home folder, warn visibly that updates cannot run
     there. Explain how to move it back, distinguishing a second copy when Farhelm is already there. Have the installer
