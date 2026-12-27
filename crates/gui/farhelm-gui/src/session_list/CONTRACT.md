@@ -3,7 +3,7 @@ summary = "The sidebar's session list and host rail: rows, status marks, selecti
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/launcher/launch","crates/gui/farhelm-gui/src/launcher/recents","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates"]
 wire_depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor/src/checkouts/trash","crates/farhelm-supervisor/src/service/status"]
 implements = ["session-list","session-status-row","direct-agents","session-view","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","session-identity","checkouts-trash","hosts-ui","hosts-connection","desktop-chrome-and-ui","environments-sandbox-sessions","environments-containers","environments-credentials","environments-recipes","settings-and-preferences","keyboard-focus","templates-quick-launch","launch-agent-options","launcher-flow","harness-custom","notifications-alerts","notifications-notices","security","harness-cursor","harness-grok","helm-connection","tensorlake-hosts","durability-and-upgrades"]
-implements_rules = ["R-XWERQ","R-9XT34","R-2P4J5","R-4MQ7F","R-WEFWM","R-M0DN7","R-6PA0Z","R-DYVZK","R-W9PAV","R-Z6GFB","R-XEDC6"]
+implements_rules = ["R-XWERQ","R-9XT34","R-2P4J5","R-4MQ7F","R-WEFWM","R-M0DN7","R-6PA0Z","R-DYVZK","R-W9PAV","R-Z6GFB","R-XEDC6","R-A2RY0"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/session_list.rs"
@@ -58,7 +58,7 @@ reason = "user-visible trash, attention and Replace behavior moved here from INT
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "34 rule summaries come to 7.0 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "The summaries of row operations, checkout trash and the attention list exceed the 2.5 KB cap for a module CONTRACT. Splitting them needs the same submodules as the size allowance above."
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -176,6 +176,10 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   records the note asking the user to choose Replace again; a permanent answer checks this before it saves the host
   setting (accepted gap for a source that is no longer listed in detail).
 - R-GX1XF: The desktop app's Replace with sends no `intent_key`.
+- R-HTBMC: A single ordinary Delete from a row, the header or its shortcut can ask once on either override marker, even
+  when the first question was skipped. Keep the refusal. Ask only if the user hasn't moved on and the session still
+  accepts actions (header checks, placement and warning contents in detail). Confirming sends the escalated Delete once
+  and never asks again.
 - R-P529B: Desktop environment-session Delete sends `?delete_environment_session=true` (plus `failed_run` for non-ended
   direct Errors), while whole-environment consent covers all sessions. A reconnect replaces an open whole-environment
   offer with a fresh session question that explains last-session removal. On a 504 carry-on, a session Delete keeps the
@@ -566,19 +570,22 @@ terminal agent's Error. Stop and suspend sends the same guards. Skipping a quest
 
 A directly integrated agent's Error can still mean a live process (R-NDD3T, R-N0Z5E) until its listing reports that the
 agent ended (`agent_ended`). Until then, Stop, session Delete and Replace (including Replace with) carry the failed run
-from that same snapshot. Refuse before teardown and require a fresh action if the run has changed or cannot be
-identified, even when the new run shows the same Error. Once the row shows the agent ended, they take the ended-agent
-guards and carry no run. Delete and Replace word it as an agent that failed (without claiming it may still run, has
-ended, or never started). As on ordinary completion, the tabless row can then skip the ordinary Delete question (header
-Delete still asks, R-PWN9D, and an environment's Delete always asks). An interrupted session needs confirmation even
-without Resume, subject to the skip preference (R-PAD9D). A change of run, or of whether the agent is shown ended, in an
-open bulk Stop, Delete, or Stop and suspend question requires a fresh answer even when all the words stay the same.
+from that same snapshot. Refuse before teardown if the run has changed or cannot be identified, even when the new run
+shows the same Error. A changed run needs a fresh action. A single session's Delete over a run the supervisor cannot
+identify gets the override warning (R-SBZ3E), except an environment session's. Once the row shows the agent ended, they
+take the ended-agent guards and carry no run. Delete and Replace word it as an agent that failed (without claiming it
+may still run, has ended, or never started). As on ordinary completion, the tabless row can then skip the ordinary
+Delete question (header Delete still asks, R-PWN9D, and an environment's Delete always asks). An interrupted session
+needs confirmation even without Resume, subject to the skip preference (R-PAD9D). A change of run, or of whether the
+agent is shown ended, in an open bulk Stop, Delete, or Stop and suspend question requires a fresh answer even when all
+the words stay the same.
 
 Accepted gap: that fresh answer needs only one frame of the reworded question on screen (R-45WFZ). When a newer run
 failed with the same error text, the user sees no change, and Confirm then carries the newer run (R-G7ACS).
 
 enforced_by: test:lifecycle_tests.rs::stop_asks_only_about_tabs_and_carries_what_its_row_showed,
 test:delete.rs::a_direct_agents_error_row_does_not_promise_that_nothing_runs,
+test:menu_tests.rs::a_refused_row_delete_warns_once_and_sends_only_the_confirmed_override,
 test:bulk_tests.rs::a_new_failed_run_requires_a_fresh_bulk_answer_even_with_identical_words,
 test:delete.rs::an_ended_direct_agents_error_row_takes_the_ended_agent_consents,
 test:bulk_tests.rs::an_ended_failed_agent_requires_a_fresh_bulk_answer,
@@ -630,6 +637,25 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_create_that_lost_its_answer_ma
 See `replace.rs`.
 
 enforced_by: review
+
+### R-HTBMC: One warning after a refused Delete
+
+The warning (R-4QCZA) shares environment Delete's follow-up path (R-P529B) and branches only on the helm markers
+(R-4NHYT). Anchor it to the row or header control if drawn when the refusal arrives. Otherwise center it. Nothing opens
+if the user moved on (R-51X61), the session is gone or takes no new action, or the Delete belongs to a batch. For a
+header Delete (including the shortcut), nothing opens if the header no longer shows that session or has another question
+open. The refusal stays on the session in all those cases, while the warning is open and after Cancel, until the
+session's next operation (R-FYHV7).
+
+Both warnings say that confirming stops any running agent or shell and closes all open terminal tabs. The force-delete
+warning limits that promise to what Farhelm can identify and adds that an untracked shell or host process may keep
+running (R-A2RY0). Both keep the managed-checkout consequence when it applies.
+
+enforced_by: test:menu_tests.rs::a_refused_row_delete_warns_once_and_sends_only_the_confirmed_override,
+test:menu_tests.rs::a_delete_warning_keeps_the_refusal_after_cancel,
+test:menu_tests.rs::a_scrolled_away_row_gets_a_centered_delete_warning,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_header_and_shortcut_never_skip_a_delete_warning,
+review
 
 ### R-P529B: Environment session Delete on the wire and after a 504
 

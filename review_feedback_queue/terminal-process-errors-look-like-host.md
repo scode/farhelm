@@ -32,8 +32,8 @@ The helm and the window pass these texts on unchanged.
 Fix: say "a background terminal process of this session does not respond" and never "host". Name sessions by title, and
 leave tab ids and debug values out. Say that the session was kept. Advise another try only when the cause can pass
 (`Unavailability::may_pass`), and otherwise name what helps, such as ending that process on the machine, with its number
-when known. Keep the socket path for the log or the end of the message. `hung-exited-chat-session-undeletable.md` is
-about the missing way to get past the refusal.
+when known. Keep the socket path for the log or the end of the message. The app's separate warning for a single
+session's Delete addresses how to get past the refusal. It excludes bulk Delete and environment sessions.
 
 Rules: R-S2AWK defines a host as a machine. R-0GZCQ asks for an actionable error. R-6GBV1 calls these processes and
 their sockets an implementation detail. R-1P2ZG (`service/sweep/CONTRACT.md`) lists the states as a known gap and says

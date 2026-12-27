@@ -1778,6 +1778,85 @@ fn the_delete_shortcut_asks_the_headers_question_even_with_nothing_alive(cx: &mu
     assert_eq!(path, "/api/sessions/a?only_if_nothing_alive=true");
 }
 
+/// The header button disappears during Delete. Its follow-up still has to reach the user, centered and on
+/// Cancel, whether the first question was answered or skipped. The shortcut has exactly the same contract.
+#[gpui::test]
+fn the_header_and_shortcut_never_skip_a_delete_warning(cx: &mut TestAppContext) {
+    use crate::operations::HelmMarker::{DeleteConfirmForce, DeleteConfirmUnconditional};
+
+    let (mut fake, cx) = open_main(cx, snapshot_of(vec![entry(&session("a"), 0)], false));
+    pending(&mut fake);
+    for skip in [false, true] {
+        push_skip(&mut fake, &["a"], skip, cx);
+        for shortcut in [false, true] {
+            for marker in [DeleteConfirmForce, DeleteConfirmUnconditional] {
+                if shortcut {
+                    test_support::keys(cx, DELETE_SESSION_CHORD);
+                } else {
+                    test_support::click(cx, "session-header-delete");
+                }
+                assert_eq!(drawn(cx, "prompt"), !skip);
+                if !skip {
+                    test_support::click(cx, "prompt-confirm");
+                }
+                let [(id, path, _)] = &pending(&mut fake)[..] else {
+                    panic!("expected a single Delete");
+                };
+                assert_eq!(path, "/api/sessions/a?refuse_if_tabs_open=true");
+                assert!(drawn(cx, "session-header-delete-progress"));
+                assert!(!drawn(cx, "session-header-delete"));
+                let before = test_support::focused_handle(cx);
+                fake.reply_marked(*id, 409, vec![marker], Some(json!("refused")));
+                test_support::settle(cx);
+                assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+                let words = texts(cx);
+                assert!(
+                    words.iter().any(|text| text == "Delete session"),
+                    "the centered dialog has a title"
+                );
+                let risk = if marker == DeleteConfirmForce {
+                    "untracked shell"
+                } else {
+                    "can't verify"
+                };
+                assert!(words.iter().any(|text| text.contains(risk)), "{words:?}");
+                assert_eq!(
+                    label_of(cx, "session-header-outcome-a").as_deref(),
+                    Some("refused")
+                );
+                if shortcut {
+                    test_support::keys(cx, "escape");
+                    assert_eq!(focused_id(cx).as_deref(), Some("terminal-grid"));
+                } else {
+                    test_support::click(cx, "prompt-cancel");
+                    assert!(test_support::focused(cx, &before));
+                }
+                assert!(!any_layer(cx));
+                assert_eq!(pending(&mut fake), []);
+            }
+        }
+    }
+}
+
+/// A Replace may already have created a new session. A Delete marker must never offer to remove its source.
+#[gpui::test]
+fn a_refused_replace_never_offers_a_delete_override(cx: &mut TestAppContext) {
+    let (mut fake, cx, id) = replacing_from_the_header(cx);
+    fake.reply_marked(
+        id,
+        409,
+        vec![crate::operations::HelmMarker::DeleteConfirmForce],
+        Some(json!("source remains")),
+    );
+    test_support::settle(cx);
+    assert!(!any_layer(cx));
+    assert_eq!(
+        label_of(cx, "session-outcome-a").as_deref(),
+        Some("Replace: source remains")
+    );
+    assert_eq!(pending(&mut fake), []);
+}
+
 // ---- Clone, and the split buttons' carets ---------------------------------------------------------------------------
 
 /// Restart's caret's id.

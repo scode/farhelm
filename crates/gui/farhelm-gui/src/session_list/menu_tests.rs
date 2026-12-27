@@ -37,7 +37,7 @@ use crate::actions::{
 };
 use crate::hosts::tests::{connected, host, hosts};
 use crate::launcher::view_tests::{search_focused, search_text};
-use crate::operations::OpKey;
+use crate::operations::{HelmMarker, OpKey};
 use crate::test_support::{focused_id, frame, meta};
 use crate::{layers, session, test_support, theme};
 
@@ -2408,6 +2408,261 @@ fn a_refusal_shows_on_the_row_until_the_next_delete_starts(cx: &mut TestAppConte
     let texts = painted(&frame(cx));
     assert!(!texts.iter().any(|text| text == "the agent is busy"));
     assert!(texts.iter().any(|text| text == "Stopping agent…"));
+}
+
+// ---- A refused Delete of one session -------------------------------------------------------------------------------
+
+/// Check the entire query. In particular, no failed-run or tab check may travel with the user's new consent.
+fn one_delete(fake: &mut FakeHelm, expected: &str) -> u64 {
+    let requests = deletes(fake);
+    assert_eq!(paths(&requests), [expected]);
+    requests[0].0
+}
+
+/// Give both markers the same words so no test can pass by recognizing a supervisor's prose.
+fn refuse_delete(fake: &mut FakeHelm, id: u64, marker: HelmMarker, cx: &mut VisualTestContext) {
+    assert!(!any_layer(cx), "the initial question has closed");
+    fake.reply_marked(id, 409, vec![marker], Some(json!("check this record")));
+    test_support::settle(cx);
+}
+
+/// The original question may have been skipped, but neither override is covered by that choice. A failed run
+/// also gives us two guards to lose on confirmation. The typed refusal alone decides whether to skip records.
+/// Even if the supervisor discovers a different problem on that attempt, there is no third question.
+#[gpui::test]
+fn a_refused_row_delete_warns_once_and_sends_only_the_confirmed_override(cx: &mut TestAppContext) {
+    use HelmMarker::{DeleteConfirmForce, DeleteConfirmUnconditional};
+    let run = "ab".repeat(16);
+    for skip in [false, true] {
+        for (marker, path) in [
+            (
+                DeleteConfirmForce,
+                "/api/sessions/a?force_damaged_records=true",
+            ),
+            (DeleteConfirmUnconditional, "/api/sessions/a"),
+        ] {
+            let (mut fake, cx) =
+                open_main(cx, snapshot(&[(session("a").failed_direct(&run), 0)], skip));
+            deletes(&mut fake);
+            choose_delete(cx, "session-menu-a");
+            assert_eq!(drawn(cx, "prompt"), !skip);
+            if !skip {
+                test_support::click(cx, "prompt-confirm");
+            }
+            let id = one_delete(
+                &mut fake,
+                &format!("/api/sessions/a?refuse_if_tabs_open=true&failed_run={run}"),
+            );
+            refuse_delete(&mut fake, id, marker, cx);
+            assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+            assert_eq!(
+                label_of(cx, "prompt-confirm").as_deref(),
+                Some("Delete anyway")
+            );
+            assert_eq!(
+                label_of(cx, "session-outcome-a").as_deref(),
+                Some("check this record")
+            );
+            assert!(
+                test_support::bounds(cx, "prompt").left()
+                    > test_support::bounds(cx, "session-menu-a").right()
+            );
+            let lines = texts_within(&frame(cx), "prompt");
+            let warning = &lines[0].text;
+            if marker == DeleteConfirmForce {
+                assert!(
+                    warning.contains("stops any tracked agent or shell"),
+                    "{warning}"
+                );
+                assert!(
+                    warning.contains("closes all tracked terminal tabs"),
+                    "{warning}"
+                );
+                assert!(warning.contains("can't read a saved launch record"));
+                assert!(warning.contains("untracked shell or host process may keep running"));
+            } else {
+                assert!(
+                    warning.contains("stops any running agent or shell"),
+                    "{warning}"
+                );
+                assert!(
+                    warning.contains("closes all open terminal tabs"),
+                    "{warning}"
+                );
+                assert!(warning.contains("can't verify what's still running"));
+                assert!(!warning.contains("host"), "{warning}");
+            }
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.text.as_ref() == super::delete::MANAGED_CHECKOUT)
+            );
+            assert_eq!(deletes(&mut fake), []);
+            test_support::click(cx, "prompt-confirm");
+            let id = one_delete(&mut fake, path);
+            fake.reply_marked(
+                id,
+                409,
+                vec![DeleteConfirmForce],
+                Some(json!("still refused")),
+            );
+            test_support::settle(cx);
+            assert!(!any_layer(cx));
+            assert_eq!(
+                label_of(cx, "session-outcome-a").as_deref(),
+                Some("still refused")
+            );
+            assert_eq!(deletes(&mut fake), []);
+        }
+    }
+}
+
+/// The override, Resume warning, checkout line and quoted title share a twelve-line budget. Only the title shrinks.
+/// Exercise the actual line breaks in the smallest supported window so a longer warning can't hide the target.
+#[test]
+fn a_force_delete_warning_leaves_the_session_title_in_view() {
+    use crate::host_text::tests::painted_words;
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        for interrupted in [false, true] {
+            let row = if interrupted {
+                session("a").status(json!({"state": "interrupted"}))
+            } else {
+                ended("a")
+            };
+            let (mut fake, cx) = open_main(cx, snapshot(&[(row.title("build"), 0)], false));
+            cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+            test_support::settle(cx);
+            deletes(&mut fake);
+            test_support::click(cx, "session-menu-a");
+            test_support::keys(cx, "end");
+            assert_eq!(focused_id(cx).as_deref(), Some("session-menu-delete"));
+            test_support::keys(cx, "enter");
+            if interrupted {
+                test_support::click(cx, "prompt-confirm");
+            }
+            let id = one_delete(&mut fake, "/api/sessions/a?only_if_nothing_alive=true");
+            refuse_delete(&mut fake, id, HelmMarker::DeleteConfirmForce, cx);
+            let lines = texts_within(&frame(cx), "prompt");
+            assert!(
+                lines[0].text.contains("untracked shell"),
+                "the anchored warning"
+            );
+            let title = 1 + usize::from(interrupted);
+            if interrupted {
+                assert_eq!(lines[1].text.as_ref(), super::delete::SHORT_RESUME_LOSS);
+            }
+            assert_eq!(painted_words(&lines[title].text), "\"build\"");
+            assert_eq!(
+                lines[title + 1].text.as_ref(),
+                super::delete::MANAGED_CHECKOUT
+            );
+            for line in &lines[..title + 2] {
+                assert_eq!(line.bounds, line.visible_bounds, "{}", line.text);
+            }
+        }
+    });
+}
+
+/// An ended row deletes without asking. The only place that names the damaged record must survive both opening
+/// the follow-up and cancelling it. Empty space leaves Enter on Cancel, and dismissal returns to the menu button.
+#[gpui::test]
+fn a_delete_warning_keeps_the_refusal_after_cancel(cx: &mut TestAppContext) {
+    use super::environment_tests::{Provider, connected, environment_host, open};
+    let mut standalone = environment_host(Provider::Sandbox, connected());
+    standalone.is_session_owned = false;
+    let (mut fake, cx) = open(cx, &[(ended("a"), 0)], false, &standalone);
+    deletes(&mut fake);
+    for dismiss in ["enter", "escape"] {
+        choose_delete(cx, "session-menu-a");
+        let id = one_delete(&mut fake, "/api/sessions/a?only_if_nothing_alive=true");
+        assert_eq!(focused_id(cx).as_deref(), Some("session-menu-a"));
+        refuse_delete(&mut fake, id, HelmMarker::DeleteConfirmForce, cx);
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        let corner = test_support::bounds(cx, "prompt").origin;
+        cx.simulate_click(corner + point(px(3.), px(3.)), Modifiers::none());
+        test_support::settle(cx);
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        test_support::keys(cx, dismiss);
+        assert!(!any_layer(cx));
+        assert_eq!(focused_id(cx).as_deref(), Some("session-menu-a"));
+        assert_eq!(
+            label_of(cx, "session-outcome-a").as_deref(),
+            Some("check this record")
+        );
+        assert_eq!(deletes(&mut fake), []);
+    }
+}
+
+/// Scrolling doesn't count as moving on. With the row out of view the warning must still be reachable and
+/// identify the same target. The centered dialog paints its title, unlike the anchored prompt.
+#[gpui::test]
+fn a_scrolled_away_row_gets_a_centered_delete_warning(cx: &mut TestAppContext) {
+    let rows: Vec<_> = "a b c d e f g h i j k l m n o p q r s t u v w x y z"
+        .split_whitespace()
+        .map(|key| (ended(key), 0))
+        .collect();
+    let (mut fake, cx) = open_main(cx, snapshot(&rows, false));
+    deletes(&mut fake);
+    choose_delete(cx, "session-menu-a");
+    let id = one_delete(&mut fake, "/api/sessions/a?only_if_nothing_alive=true");
+    super::tests::scroll_list(cx, px(2000.));
+    // The list keeps the focused row drawn even outside the viewport.
+    // Its position determines whether the warning can be anchored.
+    let list = test_support::bounds(cx, "session-rows");
+    assert!(!test_support::bounds(cx, "session-menu-a").intersects(&list));
+    refuse_delete(&mut fake, id, HelmMarker::DeleteConfirmUnconditional, cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert!(
+        texts_within(&frame(cx), "prompt")
+            .iter()
+            .any(|line| line.text.as_ref() == "Delete session")
+    );
+    assert_eq!(
+        label_of(cx, "session-delete-title-a").as_deref(),
+        Some("\"a\"")
+    );
+}
+
+/// A key press after sending Delete makes the result a row message only. A batch, even one with just one
+/// marked session, never offers an override. An environment session has its own recovery through Hosts.
+#[gpui::test]
+fn moved_on_bulk_and_environment_deletes_keep_the_refusal_without_an_override(
+    cx: &mut TestAppContext,
+) {
+    use super::environment_tests::{Provider, connected, environment_host, registry};
+    use super::marking_tests::{click_with, count, ctrl};
+    for case in ["moved on", "bulk", "environment"] {
+        let mut state = snapshot(&[(ended("a"), 0)], true);
+        if case == "environment" {
+            state.push(registry(&environment_host(Provider::Sandbox, connected())));
+        }
+        let (mut fake, cx) = open_main(cx, state);
+        deletes(&mut fake);
+        if case == "bulk" {
+            click_with(cx, "session-row-a", ctrl());
+            assert_eq!(count(cx).as_deref(), Some("1 marked"));
+            test_support::click(cx, super::bulk::DELETE_ID);
+        } else {
+            choose_delete(cx, "session-menu-a");
+        }
+        let path = if case == "environment" {
+            test_support::click(cx, "prompt-confirm");
+            "/api/sessions/a?delete_environment_session=true"
+        } else {
+            "/api/sessions/a?only_if_nothing_alive=true"
+        };
+        let id = one_delete(&mut fake, path);
+        if case == "moved on" {
+            test_support::keys(cx, "escape");
+        }
+        refuse_delete(&mut fake, id, HelmMarker::DeleteConfirmForce, cx);
+        assert!(!any_layer(cx), "{case}");
+        assert_eq!(
+            label_of(cx, "session-outcome-a").as_deref(),
+            Some("check this record")
+        );
+        assert_eq!(deletes(&mut fake), []);
+    }
 }
 
 /// A row's menu shows the session's last refusal uncut, under its commands, and the helm's words can make it taller

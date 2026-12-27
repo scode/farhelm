@@ -724,19 +724,19 @@ impl Target {
     ) -> Result<(), NotStarted> {
         match (self.guard, &self.environment) {
             (Guard::Stop(guard), _) => stop::start(&self.key, guard, |cx| then(false, cx), cx),
-            // No way to ask again: in a batch an "unasked" answer leaves the helm's words on the row.
-            (Guard::Delete(guard), Some(asked)) => environment_delete::start(
-                delete::Frozen {
+            // Neither an ordinary nor an environment Delete can offer wider consent from a batch.
+            (Guard::Delete(guard), environment) => {
+                let frozen = delete::Frozen {
                     key: self.key.clone(),
                     guard,
-                    environment: Some(asked.clone()),
-                },
-                None,
-                then,
-                cx,
-            ),
-            (Guard::Delete(guard), None) => {
-                delete::start(&self.key, guard, |cx| then(false, cx), cx)
+                    environment: environment.clone(),
+                    warning: None,
+                };
+                if environment.is_some() {
+                    environment_delete::start(frozen, None, then, cx)
+                } else {
+                    delete::start(&frozen, None, |cx| then(false, cx), cx)
+                }
             }
             (Guard::Start(start), _) => match start.how {
                 How::Restart { stop_if_running } => {

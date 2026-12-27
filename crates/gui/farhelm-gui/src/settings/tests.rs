@@ -2255,6 +2255,15 @@ fn added(before: &[gpui::Hsla], mut now: Vec<gpui::Hsla>) -> Vec<gpui::Hsla> {
     now
 }
 
+/// Opting out of the ordinary Delete question never authorizes either override. The switch must say when
+/// the user will still see a warning, even for a session with no open tabs.
+#[test]
+fn skip_session_confirmations_help_names_both_delete_warnings() {
+    let help = Choice::SkipSessionConfirmations.help(false);
+    assert!(help.contains("still warns before deleting a stuck session"));
+    assert!(help.contains("can't verify what's running or read a saved launch record"));
+}
+
 /// Each card row keeps its description beside the toggle it explains. A description that overflows the row can read
 /// as part of the next switch, especially when the copy wraps.
 #[gpui::test]

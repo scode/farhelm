@@ -66,15 +66,13 @@
 //! per environment the helm cannot ask. It settles each the same way but never asks again: an "unasked" answer leaves
 //! the helm's words on the row, as the old bulk Delete did.
 
-use std::rc::Rc;
-
 use farhelm_helm_client::{ApiPath, Collections, Method, PathError};
 use farhelm_proto::FailedRun;
 use farhelm_proto::ui_channel::{HostStateView, HostView, SessionRow};
 use gpui::App;
 
 use super::bulk::BulkStatement;
-use super::delete::{self, Frozen};
+use super::delete::{self, AskAgain, Frozen};
 use super::delete_notice;
 use super::environment::{self, CARRIES_ON, Environment};
 use super::status::HostLookup;
@@ -114,12 +112,6 @@ pub(crate) struct Asked {
     /// The environment's name, raw host text; empty when the helm has none, and then the question names no resource.
     pub(crate) name: String,
 }
-
-/// How a Delete asked somewhere asks the whole-lane question there again once the helm answers "unasked": handed the
-/// frozen question to ask and the mark the prompt opens under, it says whether the question opened. The row's and the
-/// header's ask their own way (`super::delete`'s `SessionList::delete`, `session_pane/header.rs`), so each hands its own
-/// to the answer it confirms with ([`super::delete::confirming`]).
-pub(crate) type AskAgain = Rc<dyn Fn(Frozen, Mark, &mut App) -> bool>;
 
 // ---- Which lane, and what the questions say ---------------------------------------------------------------------
 

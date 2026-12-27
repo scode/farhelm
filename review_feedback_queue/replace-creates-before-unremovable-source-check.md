@@ -34,6 +34,5 @@ uncommon and the extra session can be deleted.
 R-5ET5A requires the new session to be created first, so that a failed creation leaves the source untouched, and accepts
 that the source may be left over after a failed removal. A check before the creation is compatible with both. The plan
 `deletes-finish-or-say-why.md` keeps refusing a Delete over an unreadable main terminal, so this stays after it lands.
-`hung-exited-chat-session-undeletable.md` records a Delete refusal of a similar kind in the chat view. The ids in the
-message are recorded in `half-finished-replace-names-raw-ids.md`. This came from the whole-product user-experience
-review.
+The app can offer a separate confirmation for a single Delete. Replace has no such offer. The ids in the message are
+recorded in `half-finished-replace-names-raw-ids.md`. This came from the whole-product user-experience review.
