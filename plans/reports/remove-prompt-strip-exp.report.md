@@ -48,3 +48,55 @@ how they interact.
 
 Opus high found two text issues. The contracts were reformatted and the changelog no longer implies that Codex provides
 a context reading. Whole-plan spec review and Gemini 4 Neon high wording review were clean at `457f5e8d`.
+
+### Landing
+
+The line above the prompt in Antigravity (Farhelm) and Codex (Farhelm) sessions no longer ends in `· exp`. The Agent
+tab, the first line of the conversation, the launcher and Settings still mark both as experimental.
+
+This was the only plan in the round. Since the work was based, main had gained only new TODO entries and planning files,
+so nothing there interacted with it. The rebase had no conflicts, and the landing changed nothing in the pull request.
+
+I skipped the spec review at landing because the executor's review of the whole change was clean and the same patch went
+onto a main with no new code or rules. A separate review of the change itself, and of how it meets main, found no bugs.
+It checked sessions with and without settings, picked commands and queued prompts, as well as narrow panes, large text,
+open forms and ended sessions.
+
+That review left three small notes, and I left all three as they are:
+
+- An idea in the user experience collection is now partly out of date ("The strip above the prompt has no hover help for
+  anything on it"). It proposes hover help for the settings on this line and for `· exp`, which is now gone. The part
+  about settings still applies: hovering a cut-off model name shows nothing. A picked command and the context reading
+  already have hover help. I left the idea's text alone because it belongs to separate work this plan didn't cover.
+  Whoever picks it up should drop the part about the mark.
+- The test that keeps the mark away looks for text ending in `exp` or a stray `·`. It wouldn't recognize a differently
+  worded mark, though the checks on where the line ends would still notice the space it took. I left it because it
+  covers what was removed.
+- When the line stands alone, under an open form or in an ended session, its test checks for the mark but not that the
+  line reaches the right edge. The same drawing code is checked for that above the prompt, so I saw no need for another
+  test.
+
+I ran no new runtime tests. Main had gained no code, so I reused the executor's three runs described above: 1,413
+passing chat and terminal tab tests, the full screenshot comparison with its 188 inspected images, and the final check
+of the chat screens against the published references. Their run ids are in the report. The code and references haven't
+changed since.
+
+On the test worker (arm64 Linux), the Rust linter passed for the whole desktop interface crate. I allowed one lint,
+because a chat test from #6960 already failed it on main before this plan. That line still needs a fix, and I left it
+because it is unrelated to this work.
+
+The spec check reported no errors and the same 371 warnings the executor saw. The formatting, whitespace, changelog,
+instruction, TODO and test delay checks passed. Main now matches the tree I checked, apart from status lines in the plan
+queue's index. I skipped the other test suites because nothing outside the desktop interface changed.
+
+```sh
+cargo clippy --locked -p farhelm-gui --all-targets -- -D warnings -A clippy::cloned-ref-to-slice-refs
+python3 -B scripts/spec-for check --warnings
+python3 scripts/check-agents-md.py
+python3 -B scripts/todo-picker.py check
+python3 releasing/check-changelog.py format
+python -B scripts/check-test-sleeps.py
+dprint check <changed-Markdown>
+cargo fmt --all --check
+git diff --check <base> <tip>
+```
