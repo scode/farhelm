@@ -46,7 +46,8 @@ side of the UI channel is the helm's.
 - R-GTBE3: Each terminal or agent surface has its own stream, reconnecting apart from the UI channel and writing input
   in order, only to the attachment it is for.
 - R-EKDXV: File uploads and downloads use plain HTTP; a failed transfer is its own visible outcome and the user retries
-  it.
+  it. For file uploads, downloads, and configuration export, inspection and import, the client follows no HTTP redirects
+  and treats a redirect response as a failed transfer.
 - R-V8FA7: A save into Downloads reports its progress as it runs, and only the helm's `saved` event completes it. A
   stream that ends early or can't be read is a failed transfer. Dropping the transfer cancels it unless the helm has
   begun to publish the file (R-ESSR9).
@@ -135,11 +136,13 @@ review
 ### R-EKDXV: Transfers are plain HTTP
 
 Beyond R-HTCR3 (a failed upload or download is that transfer's own visible outcome): file uploads and downloads go over
-plain HTTP, not the UI channel, and the user retries a failed transfer.
+plain HTTP, not the UI channel, and the user retries a failed transfer. For file uploads, downloads, and configuration
+export, inspection and import, the client follows no HTTP redirects and treats a redirect response as a failed transfer.
 
 enforced_by:
 test:crates/farhelm-helm-client/src/transfers/tests.rs::a_dead_connection_fails_visibly_and_says_whether_an_upload_may_have_landed,
-test:crates/farhelm-helm-client/src/transfers/tests.rs::a_refusal_carries_the_helms_status_and_words, review
+test:crates/farhelm-helm-client/src/transfers/tests.rs::a_refusal_carries_the_helms_status_and_words,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::a_redirect_is_refused_and_never_followed, review
 
 ### R-V8FA7: Progress and the outcome of a save into Downloads
 
