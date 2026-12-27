@@ -121,3 +121,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`invisible-chars-and-undo`](reports/invisible-chars-and-undo.report.md) landed 2026-12-27 in #6936: Keep edited wrapper prefixes editable and preserve Undo when pasting invisible characters.
 - [`ssh-signin-service-wait`](reports/ssh-signin-service-wait.report.md) landed 2026-12-27 in #6933: Give the host service 30 seconds to connect after prompted SSH sign-in finishes.
 - [`hooks-quiet-after-uninstall`](reports/hooks-quiet-after-uninstall.report.md) landed 2026-12-27 in #6929: Keep Grok and Antigravity hooks quiet when Farhelm is gone.
+- [`startup-duplicate-and-version-recovery`](reports/startup-duplicate-and-version-recovery.report.md) landed 2026-12-27 in #6939: Open the app for a duplicate local host and explain how to recover from incompatible versions without rebooting.

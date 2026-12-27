@@ -27,7 +27,6 @@ Priority: direct-agent-codex expedited 2594497fc7ffd397
 - [in-flight 8a3989] `preserve-final-screen.md` — Keep the last screen after an agent crashes. (after `resize-history.md`)
 - [pending] `terminal-lost-input-warnings.md` — Keep input-loss warnings after reconnect and refuse terminal pastes over 8 MiB before sending. (after `chat-reconnect-and-reload-warnings.md`)
 - [pending] `permanent-refusals-and-missing-hosts.md` — Explain lasting terminal and chat refusals and point to Delete when a sandbox or container is gone. (after `terminal-lost-input-warnings.md`)
-- [landing 671b9c] `startup-duplicate-and-version-recovery.md` — Open the app for a duplicate local host and explain how to recover from incompatible versions without rebooting.
 - [complete] `mac-moved-app-and-retry-schedule.md` — Warn when a moved Mac app cannot update and keep retrying busy installs every minute through clock changes.
 - [complete] `mac-release-test-evidence.md` — Check Mac update and relaunch evidence, judge zoom consistently and show which component timed out.
 - [complete] `recipe-delete-keeps-snapshots.md` — Keep usable Tensorlake snapshots on Cancel and restore survivors after failed recipe deletion.
