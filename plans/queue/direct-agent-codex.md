@@ -1026,29 +1026,48 @@ credentials to hosts (R-RCF9H) is unchanged.
 Waiting for OpenAI to confirm, and replanning around a separate sign-in for Farhelm, were the alternatives. The
 maintainer chose neither.
 
-## Blocked
+### 2026-12-27: answer to a blocked question
 
-Blocked on 2026-12-27 (claim e51110).
+The question, as the executor put it:
 
-### Should Codex (Farhelm) ignore saved folder trust when the trust switch is off?
+> Blocked on 2026-12-27 (claim e51110).
+>
+> ### Should Codex (Farhelm) ignore saved folder trust when the trust switch is off?
+>
+> Starting a Codex (Farhelm) chat in a folder Codex has never trusted would permanently trust it, even with Settings →
+> Agents → Codex folder trust off. Later Codex sessions could then load the project's own settings without the user
+> having agreed to trust it.
+>
+> The plan shares the switch with terminal Codex and promises to leave Codex's saved settings alone. With the switch
+> off, the plan passes no trust override. In isolated homes on Codex 0.177.4, 0.178.0, 0.179.0 and 0.180.0, starting a
+> thread that way wrote trust to the user's config file before the first message. A second settings read picked up the
+> project's instructions. Explicitly marking the folder untrusted for that launch prevented the write on all four
+> versions, but also suppressed project instructions in an already trusted folder.
+>
+> I recommend making off mean “treat this folder as untrusted for this chat” for Codex (Farhelm) and explaining that
+> difference in Settings. Keep terminal Codex, the on setting and automatic trust in disposable environments unchanged.
+> The alternative is to refuse Codex (Farhelm) launches with the switch off until Codex supports preserving existing
+> trust without granting new trust. That would keep saved choices intact but require turning on automatic trust to use
+> the new chat on an ordinary host.
+>
+> The current launch rule says “omitted trust adds no Codex override” (R-HZQNR). I propose “For terminal Codex, omitted
+> trust adds no override. For Codex (Farhelm), omitted trust explicitly marks the folder untrusted for this launch, even
+> when Codex already trusts it. Neither choice changes saved folder trust.” The stored choice can still be true or
+> omitted (R-Q3STY).
 
-Starting a Codex (Farhelm) chat in a folder Codex has never trusted would permanently trust it, even with Settings →
-Agents → Codex folder trust off. Later Codex sessions could then load the project's own settings without the user having
-agreed to trust it.
+The maintainer's answer:
 
-The plan shares the switch with terminal Codex and promises to leave Codex's saved settings alone. With the switch off,
-the plan passes no trust override. In isolated homes on Codex 0.177.4, 0.178.0, 0.179.0 and 0.180.0, starting a thread
-that way wrote trust to the user's config file before the first message. A second settings read picked up the project's
-instructions. Explicitly marking the folder untrusted for that launch prevented the write on all four versions, but also
-suppressed project instructions in an already trusted folder.
+The maintainer explicitly approved proceeding on 2026-12-27 with Codex (Farhelm) accepting the app server's automatic
+folder trust. Keep the planned launch. With the switch off, Farhelm passes no trust override. When starting a thread
+with an explicit working directory and write access, Codex itself can save trust for a project with no recorded choice
+before the first message. Later Codex sessions can then load that project's settings. Leave explicit saved choices
+alone.
 
-I recommend making off mean “treat this folder as untrusted for this chat” for Codex (Farhelm) and explaining that
-difference in Settings. Keep terminal Codex, the on setting and automatic trust in disposable environments unchanged.
-The alternative is to refuse Codex (Farhelm) launches with the switch off until Codex supports preserving existing trust
-without granting new trust. That would keep saved choices intact but require turning on automatic trust to use the new
-chat on an ordinary host.
+This supersedes Decision 1's promise of unchanged saved settings for this case. Farhelm still makes no direct edits to
+Codex's settings. Reflect the exception in the affected trust rules and Settings disclosure. Keep terminal Codex, the on
+setting and disposable environments as planned. Do not force an untrusted override or refuse the launch.
 
-The current launch rule says “omitted trust adds no Codex override” (R-HZQNR). I propose “For terminal Codex, omitted
-trust adds no override. For Codex (Farhelm), omitted trust explicitly marks the folder untrusted for this launch, even
-when Codex already trusts it. Neither choice changes saved folder trust.” The stored choice can still be true or omitted
-(R-Q3STY).
+Include the original block and this decision in the delivery report as a possible follow-up to reconsider. In
+particular, starting the app server in the project and omitting the thread's working directory preserved the directory
+and saved trust choices in an isolated Codex 0.180.0 test. Revisit whether that works across supported versions and
+launch paths. This follow-up does not gate delivery.
