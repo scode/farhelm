@@ -1861,7 +1861,7 @@ impl EnvironmentProvider for Podman {
                             .pending_create_at
                             .is_some_and(|sent| now()
                                 >= sent + crate::environment::build::CREATE_SETTLE_SECS),
-                        "an unanswered container create may still be running; the row was retained"
+                        "The container may still be starting, so its entry stays in the list for now. Wait until 15 minutes after Farhelm asked to create it, then try Delete container in Hosts."
                     );
                     return Ok(Destroyed::Podman(ContainerDeleted::attest(binding.host)));
                 }

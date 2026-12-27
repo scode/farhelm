@@ -709,6 +709,92 @@ async fn lost_session_create_records_login_and_refuses_an_automatic_second_run()
     );
 }
 
+/// Record the creation request at the point where the helm has committed
+/// the login and endpoint but has yet to learn the container ID.
+async fn pending_container(
+    commands: &Commands,
+    sent: i64,
+) -> (HostId, crate::environment::recipes::PreparedInstallFacts) {
+    let store = &commands.store;
+    let place = commands.place;
+    let host = store
+        .register_pending_session_container("farhelm-sess-test".into(), "dev".into(), place, None)
+        .await
+        .unwrap();
+    let row = commands.session_row(host).await;
+    let facts = crate::environment::recipes::PreparedInstallFacts {
+        home: "/home/ubuntu".into(),
+        farhelm_path: "/home/ubuntu/farhelm".into(),
+        state_dir: "/home/ubuntu/state".into(),
+        farhelm_version: farhelm_proto::BUILD_VERSION.into(),
+    };
+    assert!(
+        store
+            .set_podman_prepared_create(
+                crate::store::PodmanInstallGuard::of(&row).unwrap(),
+                sent,
+                &facts,
+                &ContainerUser {
+                    name: "ubuntu".into(),
+                    home: facts.home.to_str().unwrap().to_owned(),
+                    uid: 1000
+                },
+                Some(&original_endpoint()),
+            )
+            .await
+            .unwrap()
+    );
+    (host, facts)
+}
+
+/// An empty lookup can miss a create still in progress. Delete must explain
+/// when to retry and keep the original request time so each attempt leaves
+/// the same deadline. After 15 minutes an empty lookup permits removal.
+#[farhelm_testtrace::test]
+async fn delete_waits_fifteen_minutes_from_the_unanswered_create() {
+    let (_directory, provider, commands, _) = fixture().await;
+    let sent = now() - 14 * 60;
+    let (host, _) = pending_container(&commands, sent).await;
+    let row = commands.session_row(host).await;
+    let pending = row.podman.as_ref().unwrap();
+    assert_eq!(pending.pending_create_at, Some(sent));
+    assert!(pending.container_id.is_none());
+    assert!(!commands.model.lock().unwrap().exists);
+
+    let refusal = provider
+        .destroy(&row.environment_binding().unwrap())
+        .await
+        .err()
+        .expect("the original create may still finish");
+    assert_eq!(
+        refusal.to_string(),
+        "The container may still be starting, so its entry stays in the list for now. Wait until 15 minutes after Farhelm asked to create it, then try Delete container in Hosts."
+    );
+    let retained = commands.session_row(host).await.podman.unwrap();
+    assert_eq!(retained.pending_create_at, Some(sent));
+    assert!(retained.container_id.is_none());
+
+    // Age the stored request instead of waiting for the wall clock.
+    let expired = now() - 15 * 60;
+    assert!(
+        commands
+            .store
+            .set_podman_pending_create(host, Some(expired))
+            .await
+            .unwrap()
+    );
+    let row = commands.session_row(host).await;
+    assert_eq!(
+        row.podman.as_ref().unwrap().pending_create_at,
+        Some(expired)
+    );
+    let proof = provider
+        .destroy(&row.environment_binding().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(proof.host(), host);
+}
+
 /// A connected container with an admitted install and cached session. Both
 /// lifecycle and deletion need the real actor checking the modeled engine.
 async fn connected_container() -> (crate::rest_harness::Harness, Podman, Arc<Commands>, HostId) {
@@ -727,33 +813,7 @@ async fn connected_container() -> (crate::rest_harness::Harness, Podman, Arc<Com
         .unwrap();
     let harness = builder.podman(Arc::new(provider.clone())).start().await;
     let store = &harness.store;
-    let host = store
-        .register_pending_session_container("farhelm-sess-test".into(), "dev".into(), place, None)
-        .await
-        .unwrap();
-    let row = commands.session_row(host).await;
-    let facts = crate::environment::recipes::PreparedInstallFacts {
-        home: "/home/ubuntu".into(),
-        farhelm_path: "/home/ubuntu/farhelm".into(),
-        state_dir: "/home/ubuntu/state".into(),
-        farhelm_version: farhelm_proto::BUILD_VERSION.into(),
-    };
-    assert!(
-        store
-            .set_podman_prepared_create(
-                crate::store::PodmanInstallGuard::of(&row).unwrap(),
-                now(),
-                &facts,
-                &ContainerUser {
-                    name: "ubuntu".into(),
-                    home: facts.home.to_str().unwrap().to_owned(),
-                    uid: 1000
-                },
-                Some(&original_endpoint()),
-            )
-            .await
-            .unwrap()
-    );
+    let (host, facts) = pending_container(&commands, now()).await;
     assert!(store.set_podman_container_id(host, ID).await.unwrap());
     let row = commands.session_row(host).await;
     assert!(
