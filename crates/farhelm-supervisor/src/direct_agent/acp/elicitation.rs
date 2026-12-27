@@ -25,6 +25,7 @@ use farhelm_proto::text::is_presentation_unsafe;
 use serde::{Deserialize, Serialize};
 use serde_json::{Number, Value};
 
+use super::super::json::{Json, Members};
 use super::super::transcript::clamp_label;
 use super::fits_rpc_id;
 
@@ -183,21 +184,6 @@ pub(super) fn mint_question_id(run_tag: u64, number: u64) -> String {
 // meaning to show. So this one method's line is read a second time, into
 // [`Json`].
 
-/// JSON as the agent wrote it: members in their order, and none repeated.
-#[derive(Debug, Clone, PartialEq)]
-enum Json {
-    Null,
-    Bool(bool),
-    Number(Number),
-    Text(String),
-    List(Vec<Json>),
-    Object(Members),
-}
-
-/// An object's members in the order they were written.
-#[derive(Debug, Clone, PartialEq, Default)]
-struct Members(Vec<(String, Json)>);
-
 impl Members {
     /// A member's value. An explicit `null` reads as absent, which is what
     /// ACP's schema makes of it for every optional member; a required one
@@ -215,67 +201,6 @@ impl Members {
         self.0.iter().all(|(key, value)| {
             key == "_meta" || *value == Json::Null || known.contains(&key.as_str())
         })
-    }
-}
-
-impl<'de> Deserialize<'de> for Json {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Json, D::Error> {
-        struct Reader;
-        impl<'de> serde::de::Visitor<'de> for Reader {
-            type Value = Json;
-            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-                formatter.write_str("JSON without a repeated member")
-            }
-            fn visit_unit<E>(self) -> Result<Json, E> {
-                Ok(Json::Null)
-            }
-            fn visit_bool<E>(self, value: bool) -> Result<Json, E> {
-                Ok(Json::Bool(value))
-            }
-            fn visit_i64<E>(self, value: i64) -> Result<Json, E> {
-                Ok(Json::Number(value.into()))
-            }
-            fn visit_u64<E>(self, value: u64) -> Result<Json, E> {
-                Ok(Json::Number(value.into()))
-            }
-            fn visit_f64<E: serde::de::Error>(self, value: f64) -> Result<Json, E> {
-                Number::from_f64(value)
-                    .map(Json::Number)
-                    .ok_or_else(|| E::custom("a number that is not finite"))
-            }
-            fn visit_str<E>(self, value: &str) -> Result<Json, E> {
-                Ok(Json::Text(value.to_owned()))
-            }
-            fn visit_string<E>(self, value: String) -> Result<Json, E> {
-                Ok(Json::Text(value))
-            }
-            fn visit_seq<A: serde::de::SeqAccess<'de>>(
-                self,
-                mut items: A,
-            ) -> Result<Json, A::Error> {
-                let mut list = Vec::new();
-                while let Some(item) = items.next_element()? {
-                    list.push(item);
-                }
-                Ok(Json::List(list))
-            }
-            fn visit_map<A: serde::de::MapAccess<'de>>(
-                self,
-                mut entries: A,
-            ) -> Result<Json, A::Error> {
-                let mut members = Vec::new();
-                let mut seen = HashSet::new();
-                while let Some((key, value)) = entries.next_entry::<String, Json>()? {
-                    if !seen.insert(key.clone()) {
-                        // Without the name: the error could reach a log.
-                        return Err(serde::de::Error::custom("a repeated member"));
-                    }
-                    members.push((key, value));
-                }
-                Ok(Json::Object(Members(members)))
-            }
-        }
-        deserializer.deserialize_any(Reader)
     }
 }
 

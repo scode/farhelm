@@ -5792,6 +5792,8 @@ impl DirectAgentDriver for AcpDriver {
                 // so the agent gets them in the order they came.
                 if !self.takes_prompt_now() || !self.state.queued.is_empty() {
                     let prompt = QueuedPrompt {
+                        intent: Default::default(),
+                        steer_turn: None,
                         text,
                         attachments,
                         recordings: recordings.into_iter().map(QueuedRecording::from).collect(),
@@ -6732,6 +6734,11 @@ pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
         if format < FORMAT_V7 && holds("prompt_id", 3) {
             return Err("a queued prompt's ID requires format 7".to_string());
         }
+        // Only Codex steers. Even a null target is a field no ACP
+        // checkpoint has ever written, including format 11.
+        if holds("intent", 4) || holds("steer_turn", 5) {
+            return Err("an ACP queue cannot hold a steering choice".into());
+        }
         if format < FORMAT_V6 && holds("recordings", 2) {
             return Err("queued recordings require format 6".to_string());
         }
@@ -7568,7 +7575,7 @@ enum CarriedChoice {
 /// conversation under a turn.
 ///
 /// Each check is a property every build that writes checkpoints keeps
-/// (formats 1 to 10, R-AE47K), so no session a running host holds is
+/// (formats 1 to 11, R-AE47K), so no session a running host holds is
 /// refused by it:
 ///
 /// - A turn opens only in a ready session: the launch prompt moves the

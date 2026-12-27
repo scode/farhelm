@@ -59,12 +59,10 @@ maps them onto replies.
 
 **Screen evidence: YOLO and workspace trust**
 
-- R-FFRWB: A run's first definite YOLO footer reading, or a directly integrated agent's switch to an unrestricted mode,
-  latches `screen_yolo`; later non-YOLO, unrecognized or covered footers cannot clear it, and helms are hinted only when
-  it changes.
-- R-30RW7: The YOLO latch belongs to the run: Rename keeps it, a restart starts it false, and after a supervisor restart
-  it is false until the next definite sample (a directly integrated agent's keeps its saved value only when its
-  checkpoint records an unrestricted current mode, R-3CZP5).
+- R-FFRWB: A definite YOLO footer or a direct agent's switch to unrestricted permissions latches `screen_yolo`,
+  including a Guarded Codex (Farhelm) run that fails over that switch. Later readings cannot clear it. Hint on change.
+- R-30RW7: Rename keeps the latch. Restart starts it false. A supervisor restart clears it until definite evidence. Keep
+  a saved latch for Codex (Farhelm) or, for ACP, only with a listed unrestricted current mode (R-3CZP5).
 - R-CB51Q: `screen_yolo` is an additive wire bool omitted when false; helm cache merges take the incoming value as
   given, including a restart's false.
 - R-VJZ1J: The Claude trust-prompt flag starts false on reload or replacement, follows the sampled screen, is shared by
@@ -80,7 +78,8 @@ maps them onto replies.
 
 - R-09ZDC: `unsaved_conversation` is an additive wire string, omitted when absent. With nothing saved, it names the
   recordable conversation last seen before a direct agent's host went, even across pending or failed starts (detail). It
-  is for display only and never authorizes a resume.
+  is for display only and never authorizes a resume. An unconfirmed Codex (Farhelm) root hides both its ID and any
+  earlier one.
 
 **Last activity**
 
@@ -286,8 +285,8 @@ that value changes. Later non-YOLO readings, unrecognized modes and covered foot
 
 Why: restoring a safer shield would risk leaving it there if a later switch back to YOLO went unnoticed.
 
-A directly integrated agent's evidence is its protocol's: the runtime latches a switch to an unrestricted mode
-(R-3CZP5), and that latch is the session's `screen_yolo`.
+A direct agent's runtime supplies `screen_yolo` (R-3CZP5). For Codex (Farhelm) the evidence is unrestricted sandbox
+settings in the opening reply or a settings update for the Guarded root. Failing the run must leave the warning visible.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/ticker.rs::permission_evidence_reaches_replies_and_resets_with_the_run
@@ -297,9 +296,9 @@ test:crates/farhelm-supervisor/src/service/ticker.rs::permission_evidence_reache
 Beyond R-P951M (a new run starts with no evidence): the latch is held in the run's activity sample cell. Rename shares
 that cell, so it keeps the latch; a restart replaces it. After a supervisor restart the value is false until the next
 definite sample. A directly integrated agent's latch is held in its runtime's protocol state, which its checkpoint
-carries; the starting supervisor keeps it as saved only when the mode that checkpoint records as current is one of the
-agent's modes and unrestricted, a definite sample, and clears it otherwise, a checkpoint that records no such mode
-included (R-3CZP5). A Restart starts a new agent host and with it a false latch.
+carries. For ACP, keep the saved latch only when the checkpoint records a listed, unrestricted current mode. For Codex
+(Farhelm), keep the saved latch itself. The switch failed the run, so no later mode could supersede that observation
+(R-3CZP5). Neither case sets a latch that was false. A Restart starts a new agent host with a false latch.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/ticker.rs::permission_evidence_reaches_replies_and_resets_with_the_run,
@@ -341,12 +340,13 @@ test:crates/farhelm-proto/src/lib.rs::workspace_trust_hint_defaults_off_and_roun
 ### R-09ZDC: An unsaved conversation for Restart with…
 
 Set `SessionInfo.unsaved_conversation` only while Restart is `not_captured` with no saved conversation and the capture
-would record the ID. Use the last conversation seen before the runtime's host went. Keep using it across later starts
-until a new run reports a conversation (R-BQ832). That includes a failed start that left no runtime, and a pending or
-failed opening while the new runtime is connected or once its host is gone. A runtime still connecting, reconnecting,
-closed or done retrying never sets the field (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-K32D7), nor
-does a cleared conversation no accepted checkpoint holds (R-BWGME) or a run that can continue none (R-A6JEC). Changes to
-the field owe a listing hint (R-MQYER), including when the host goes or a later save clears the field.
+would record the ID. An unconfirmed Codex (Farhelm) root supersedes earlier observations without supplying an ID of its
+own (R-W5NN8). Use the last conversation seen before the runtime's host went. Keep using it across later starts until a
+new run reports a conversation (R-BQ832). That includes a failed start that left no runtime, and a pending or failed
+opening while the new runtime is connected or once its host is gone. A runtime still connecting, reconnecting, closed or
+done retrying never sets the field (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-K32D7), nor does a
+cleared conversation no accepted checkpoint holds (R-BWGME) or a run that can continue none (R-A6JEC). Changes to the
+field owe a listing hint (R-MQYER), including when the host goes or a later save clears the field.
 
 The supervisor does not store the field, so restarting it clears the field. Older senders and rows the helm cached
 before the field existed read as absent. Helm cache merges take the incoming value. The supervisor decides whether to

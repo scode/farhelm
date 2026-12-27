@@ -96,13 +96,14 @@ conversations are captured and resumed is the sessions-restart part.
 
 **The instructions pointer**
 
-- R-ANJE2: On a hooked launch the hook prints exactly one line for the agent (plus the blocked-agent instruction when
-  enabled) pointing at `farhelm agent`, and a directly integrated agent gets the same in its system prompt; nothing
-  reaches the user's terminal or disk (exceptions: R-035YF, R-B7TTN; Codex's start hook, with the blocked-agent
-  instruction, sits in its per-session profile file, R-T7RS3).
-- R-035YF: The instructions pointer is on by default; `FARHELM_AGENT_INSTRUCTIONS=off` in the supervisor's environment
-  removes it without affecting identity capture.
-- R-V10HW: A launch with no hook and no directly integrated system prompt has no instructions pointer.
+- R-ANJE2: A hook prints one line pointing the agent to `farhelm agent`, plus the blocked instruction when enabled
+  (exceptions R-035YF, R-B7TTN). Antigravity (Farhelm) gets them in its system prompt. Codex (Farhelm) gets them
+  appended to verified effective developer instructions at each open, clear or resume, omitted when uncertain. Nothing
+  reaches the user's terminal. Nothing reaches disk except in terminal Codex's profile (R-T7RS3) or the direct Codex
+  thread's history (compaction and child limits in detail).
+- R-035YF: The instructions pointer is on by default. `FARHELM_AGENT_INSTRUCTIONS=off` in the supervisor's environment
+  withholds it without affecting identity capture or erasing Codex (Farhelm) history (R-ANJE2).
+- R-V10HW: A launch without a hook or direct protocol delivery has no instructions pointer.
 - R-ZJ8DX: The full agent instructions are printed only when `farhelm agent instructions` runs; a session that never
   mentions farhelm pays only the pointer line (and blocked instruction).
 - R-B7TTN: Farhelm's Grok and Antigravity (TUI) hooks currently omit `--announce` and carry no instructions pointer.
@@ -114,15 +115,16 @@ conversations are captured and resumed is the sessions-restart part.
 - R-B8NGY: Settings saved before the ask-when-blocked switch existed keep asking exactly when they did: while ntfy
   alerts and their blocked switch were both on.
 - R-WZ1M0: While Ask agents to notify when blocked is on, sessions started or restarted afterwards get the blocked-agent
-  instruction after the pointer (Claude, Codex, Muse, Goose, Pi, OMP, Antigravity (Farhelm)).
+  instruction wherever the pointer is delivered, after it (Claude, both Codex launches, Muse, Goose, Pi, OMP,
+  Antigravity (Farhelm), subject to R-ANJE2).
 - R-MS2CB: The blocked-agent instruction asks an agent about to stop unfinished because it is blocked to run
   `farhelm agent notify` first instead of stopping silently, unless the user explicitly asks it not to notify (or to
   ignore Farhelm notifications); it is not a request to try harder.
 - R-ZVSZZ: "What counts as blocked" uses Farhelm's wording or the user's own; the stored choice is "Farhelm's" or
   "mine", so never-chosen configurations follow Farhelm's wording changes.
 - R-2353K: `FARHELM_AGENT_INSTRUCTIONS=off` withholds the blocked-agent instruction together with the pointer.
-- R-ZWYMS: Turning the blocked-agent setting on affects only sessions started or restarted afterwards; running sessions
-  keep what they started with, and it is never stored with a session.
+- R-ZWYMS: The blocked-agent setting applies at start and Restart. Running sessions keep their launch instructions.
+  Farhelm never saves the setting with the session. Codex (Farhelm) can retain the message until compaction (R-ANJE2).
 - R-3Y98W: A GitHub checkout create that Farhelm finishes after an interruption, from what it recorded, starts without
   the blocked-agent instruction.
 
@@ -481,19 +483,36 @@ enforced_by: review
 This is Farhelm's own exception to R-EM332, deliberate rather than tolerated. On a launch that gets the hook, the hook
 prints exactly one line for the agent to read: that `$farhelm <request>` in the user's message means "use the
 `farhelm agent` CLI", and that `farhelm agent instructions` explains the rest. While agents are asked to notify when
-blocked, the blocked-agent instruction follows it (R-WZ1M0). A directly integrated agent has no hook: the supervisor
-appends the same line, and the instruction when enabled, to the agent's system prompt over its protocol (part
-`direct-agents`), and `FARHELM_AGENT_INSTRUCTIONS=off` withholds both there too.
+blocked, the blocked-agent instruction follows it (R-WZ1M0). Directly integrated agents get the same text over their
+protocol. For Antigravity (Farhelm) the supervisor appends it to the system prompt.
+
+For Codex (Farhelm), read the effective `developer_instructions` with `config/read` for the session directory before
+each `thread/start` (including `/clear`) or `thread/resume`. The `developerInstructions` parameter replaces that value,
+so preserve the whole text and append the pointer and any extra launch instructions in order. An explicit null means
+there is nothing to preserve. Omit the parameter when instructions are off or the effective value is uncertain,
+including when starting the thread could enable a disabled project layer (R-ZED3J). Never change `baseInstructions` or
+the project’s instruction files. A failed read can also prevent verifying the provider or permissions and so fail the
+start (R-072SE).
+
+Codex writes the developer message into the thread's history on disk. Restart changes what Codex puts back at the next
+compaction. It neither rewrites the resumed conversation before then nor erases earlier history. A child with its own
+developer instructions need not inherit the parent's.
 
 Exceptions: `FARHELM_AGENT_INSTRUCTIONS=off` removes the line (R-035YF), and Farhelm's Grok and Antigravity (TUI) hooks
-carry no pointer (R-B7TTN). Codex's start hook, with the blocked-agent instruction, sits in its per-session profile file
-(R-T7RS3), so for Codex that instruction is on disk until the profile is unlinked.
+carry no pointer (R-B7TTN). Terminal Codex's start hook, with the blocked-agent instruction, sits in its per-session
+profile file (R-T7RS3) until the profile is unlinked.
 
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::an_announcing_hook_prints_exactly_the_pointer_line,
 test:crates/farhelm/src/hook.rs::announce_writes_one_line_and_nothing_else,
-test:crates/farhelm/src/hook.rs::an_announcing_hook_prints_extra_instructions_after_the_pointer
+test:crates/farhelm/src/hook.rs::an_announcing_hook_prints_extra_instructions_after_the_pointer,
+test:crates/farhelm-supervisor/src/direct_agent/codex/policy.rs::append_only_to_an_established_effective_value,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests/codex.rs::format_eleven_codex_adopts_an_unfinished_opening,
+review
 
 ### R-035YF: The pointer is on by default
+
+For Codex (Farhelm), turning it off on Restart leaves Codex's own developer instructions in force. Earlier messages
+remain subject to R-ANJE2.
 
 Why: an agent that has never heard of the CLI will not go looking for it.
 
@@ -503,7 +522,7 @@ test:crates/farhelm-supervisor/src/agent_kind/mod.rs::agent_instructions_announc
 
 ### R-V10HW: No hook, no pointer
 
-There is nothing to print it. A directly integrated agent's system prompt counts as delivery (R-ANJE2).
+Direct delivery includes both the system prompt and Codex (Farhelm)'s developer instructions (R-ANJE2).
 
 enforced_by: review
 
@@ -538,9 +557,9 @@ test:crates/gui/farhelm-gui/src/settings/tests.rs::asking_agents_when_blocked_up
 ### R-WZ1M0: Who gets the blocked-agent instruction
 
 Beyond R-0QJFB (the switch, under Settings → Notifications → Blocked agents, with or without ntfy): the instruction is
-delivered after the pointer wherever the pointer is delivered, to Claude, Codex, Muse, Goose, Pi, OMP and Antigravity
-(Farhelm), which receives both in its system prompt. The switch names these agents from the same list the supervisor's
-delivery is tested against.
+delivered after the pointer wherever the pointer is delivered. Codex (Farhelm) gets both together or neither, with the
+same limits at resume, compaction and child creation (R-ANJE2). The switch names the offered agents from the same list
+the supervisor's delivery is tested against.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/hook_identity.rs::extra_instructions_reach_the_injected_claude_start_hook_and_print_after_the_pointer,
@@ -568,7 +587,8 @@ enforced_by: review
 ### R-ZWYMS: Only later starts get the instruction
 
 Turning the setting on does not affect existing sessions, whether they are waiting or not. Running sessions keep what
-they started with until their next Restart.
+they started with until their next Restart, including across `/clear`. For Codex (Farhelm), changing the setting at
+Restart changes what future compactions include, without replacing an earlier instruction in the resumed history.
 
 enforced_by: review
 

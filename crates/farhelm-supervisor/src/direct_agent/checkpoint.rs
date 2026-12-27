@@ -93,6 +93,10 @@
 //! and evidence of which requests the agent has read. A pre-10
 //! checkpoint gets its missing IDs from the run and position on restore.
 //!
+//! Format 11 adds the Codex protocol, its Guarded reviewer and a second
+//! ID on each Codex prompt write. Only that second ID goes to Codex.
+//! It also distinguishes a held steer from a prompt for a later turn.
+//!
 //! ## Restored blobs are untrusted
 //!
 //! The blob comes back from a process on the same machine that the
@@ -158,6 +162,9 @@ pub(crate) const FORMAT_V9: u16 = 9;
 /// The first format that tracks each prompt independently of its turn.
 pub(crate) const FORMAT_V10: u16 = 10;
 
+/// The first format whose protocol may be Codex.
+pub(crate) const FORMAT_V11: u16 = 11;
+
 /// The most a checkpoint this build writes may hold. Well under the agent
 /// host's `MAX_CHECKPOINT` (16 MiB): the budgets below keep a checkpoint
 /// far smaller in practice. An encoder that exceeds it sheds context,
@@ -190,12 +197,12 @@ pub(crate) const MAX_INTENT_BYTES: usize = 2 * 1024 * 1024;
 /// The most stderr lines kept for an error excerpt.
 pub(crate) const MAX_STDERR_TAIL: usize = 5;
 
-// ---- Formats 1 to 10 --------------------------------------------------------------
+// ---- Formats 1 to 11 --------------------------------------------------------------
 //
 // Frozen: R-AE47K. Fields are never renamed, retyped or removed, and none
 // is added without a new format. The outer body keeps format 1's shape.
 
-/// The common body, as this build writes it (in format 10).
+/// The common body, as this build writes it (in format 11).
 #[derive(Debug, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CheckpointV1Out {
@@ -224,6 +231,10 @@ pub(crate) struct RuntimeV1Out {
     pub(crate) earlier_omitted: bool,
     pub(crate) set_aside: Option<Vec<DirectAgentOutput>>,
     pub(crate) stdout_partial: String,
+    /// Replay starts at the incomplete stdout line. Interleaved stderr
+    /// through this position is already in the checkpoint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) stderr_through: Option<u64>,
     pub(crate) stderr_partial: String,
     pub(crate) stdout_skipping: bool,
     /// Whether the runtime is discarding an overlong stderr line up to its
@@ -255,6 +266,7 @@ struct RuntimeV1In {
     earlier_omitted: bool,
     set_aside: Option<Vec<Value>>,
     stdout_partial: String,
+    stderr_through: Option<u64>,
     stderr_partial: String,
     stdout_skipping: bool,
     #[serde(default)]
@@ -301,6 +313,14 @@ pub(crate) struct IntentV1 {
         deserialize_with = "present"
     )]
     pub(crate) prompt_id: Option<String>,
+    /// Format 11. Keep the ID Codex can echo alongside the submission
+    /// ID so recovery needn't infer identity from the prompt's text.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub(crate) client_user_message_id: Option<String>,
 }
 
 /// How the agent's process ended, as the host reported it.
@@ -333,6 +353,7 @@ pub(crate) struct Restored {
     pub(crate) unrecorded_loss: bool,
     pub(crate) set_aside: Option<Vec<DirectAgentOutput>>,
     pub(crate) stdout_partial: Vec<u8>,
+    pub(crate) stderr_through: Option<u64>,
     pub(crate) stderr_partial: Vec<u8>,
     pub(crate) stdout_skipping: bool,
     pub(crate) stderr_skipping: bool,
@@ -355,6 +376,7 @@ pub(crate) struct Restored {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RestoredIntent {
     pub(crate) prompt_id: Option<String>,
+    pub(crate) client_user_message_id: Option<String>,
     pub(crate) start: Option<u64>,
     pub(crate) bytes: Vec<u8>,
     pub(crate) kind: OutboundKind,
@@ -385,12 +407,12 @@ impl Unreadable {
     /// newer build that writes a format this one knows keeps its frozen
     /// fields as they were (R-AE47K), so this build still reads it.
     pub(crate) fn is_newer_format(&self) -> bool {
-        matches!(self, Self::Format(format) if *format > FORMAT_V10)
+        matches!(self, Self::Format(format) if *format > FORMAT_V11)
     }
 }
 
 /// Encode a body as a checkpoint of the format this build writes,
-/// [`FORMAT_V10`]. Over [`CHECKPOINT_BUDGET`], omit the optional context
+/// [`FORMAT_V11`]. Over [`CHECKPOINT_BUDGET`], omit the optional context
 /// reading, then the set-aside transcript of an interrupted history load,
 /// then the oldest transcript events, marking the drop.
 ///
@@ -399,7 +421,7 @@ pub(crate) fn encode(mut body: CheckpointV1Out) -> Vec<u8> {
     loop {
         let mut blob = Vec::with_capacity(64 * 1024);
         blob.extend_from_slice(&MAGIC);
-        blob.extend_from_slice(&FORMAT_V10.to_be_bytes());
+        blob.extend_from_slice(&FORMAT_V11.to_be_bytes());
         serde_json::to_writer(&mut blob, &body).expect("a checkpoint body always encodes");
         if blob.len() <= CHECKPOINT_BUDGET {
             return blob;
@@ -454,7 +476,7 @@ pub(crate) fn decode(blob: &[u8]) -> Result<Restored, Unreadable> {
             .and_then(only_format_one)
             .and_then(|restored| intents_fit(FORMAT_V1, restored))
             .and_then(|restored| driver_fits(FORMAT_V1, restored)),
-        FORMAT_V2..=FORMAT_V10 => decode_body(version, &blob[6..])
+        FORMAT_V2..=FORMAT_V11 => decode_body(version, &blob[6..])
             .and_then(|restored| intents_fit(version, restored))
             .and_then(|restored| driver_fits(version, restored)),
         other => Err(Unreadable::Format(other)),
@@ -521,15 +543,18 @@ fn decode_plan(format: u16, raw: &str) -> Result<LaunchPlan, Unreadable> {
             "the saved launch settings are not a JSON object".into(),
         ));
     }
-    if format < FORMAT_V4
-        && serde_json::from_str::<Value>(raw)
-            .map_err(bad)?
-            .get("exact_config_overrides")
-            .is_some()
-    {
-        return Err(Unreadable::Body(format!(
-            "a format {format} checkpoint contains saved model and effort settings, which require format 4"
-        )));
+    if format < FORMAT_V11 {
+        let fields = serde_json::from_str::<Value>(raw).map_err(bad)?;
+        if fields.get("guarded_reviewer").is_some() {
+            return Err(Unreadable::Body(format!(
+                "a format {format} checkpoint contains a Guarded reviewer, which requires format 11"
+            )));
+        }
+        if format < FORMAT_V4 && fields.get("exact_config_overrides").is_some() {
+            return Err(Unreadable::Body(format!(
+                "a format {format} checkpoint contains saved model and effort settings, which require format 4"
+            )));
+        }
     }
     let plan: LaunchPlan = serde_json::from_str(raw).map_err(bad)?;
     if plan.exact_config_overrides
@@ -554,6 +579,14 @@ fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
     let body: CheckpointV1In<'_> =
         serde_json::from_slice(body).map_err(|error| Unreadable::Body(error.to_string()))?;
     let plan = decode_plan(format, body.plan.get())?;
+    let codex = body.protocol == super::PROTOCOL_CODEX;
+    if let Some(reviewer) = plan.guarded_reviewer
+        && !(codex && plan.guarded && reviewer == farhelm_proto::GuardedReviewer::AutoReview)
+    {
+        return Err(Unreadable::Body(
+            "unsupported Guarded reviewer for this launch".into(),
+        ));
+    }
     let runtime = body.runtime;
     let (record, undelivered, conversation) =
         match (runtime.record, runtime.undelivered, runtime.conversation) {
@@ -561,6 +594,16 @@ fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
                 if format >= FORMAT_V10 && number <= i64::MAX as u64 =>
             {
                 record.validate().map_err(bound)?;
+                if format < FORMAT_V11
+                    && record
+                        .entries
+                        .iter()
+                        .any(|p| p.state == super::prompts::PromptState::Refused)
+                {
+                    return Err(Unreadable::Body(
+                        "a refused prompt requires format 11".into(),
+                    ));
+                }
                 list.validate().map_err(bound)?;
                 (record, list, number)
             }
@@ -571,9 +614,9 @@ fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
                 0,
             ),
             _ => {
-                return Err(Unreadable::Body(
-                    "prompt record, list or conversation number inconsistent with format 10".into(),
-                ));
+                return Err(Unreadable::Body(format!(
+                    "prompt record, list or conversation number inconsistent with format {format}"
+                )));
             }
         };
     if runtime.transcript.len() > TRANSCRIPT_EVENTS {
@@ -606,7 +649,20 @@ fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
     let mut intents = Vec::with_capacity(runtime.intents.len());
     let mut intent_bytes = 0usize;
     let mut ids = std::collections::HashSet::new();
+    let mut client_ids = std::collections::HashSet::new();
     for intent in runtime.intents {
+        if intent.client_user_message_id.is_some()
+            != (format >= FORMAT_V11 && codex && intent.kind == OutboundKind::Prompt)
+            || intent.client_user_message_id.as_ref().is_some_and(|id| {
+                !fits_stream_id(id)
+                    || Some(id) == intent.prompt_id.as_ref()
+                    || !client_ids.insert(id.clone())
+            })
+        {
+            return Err(Unreadable::Body(
+                "invalid client message ID in write-ahead record".into(),
+            ));
+        }
         if intent.prompt_id.is_some()
             != (format >= FORMAT_V10 && intent.kind == OutboundKind::Prompt)
             || intent
@@ -627,6 +683,7 @@ fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
         intent_bytes += bytes.len();
         intents.push(RestoredIntent {
             prompt_id: intent.prompt_id,
+            client_user_message_id: intent.client_user_message_id,
             start: intent.start,
             bytes,
             kind: intent.kind,
@@ -675,6 +732,7 @@ fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
             .set_aside
             .map(|events| restore_events(format, events)),
         stdout_partial,
+        stderr_through: runtime.stderr_through,
         stderr_partial,
         stdout_skipping: runtime.stdout_skipping,
         stderr_skipping: runtime.stderr_skipping,

@@ -1135,6 +1135,12 @@ pub(super) fn restart_carry(
     let Some(run) = run else {
         return Ok(CarriedRun::default());
     };
+    if !named && run.unconfirmed {
+        return Err(super::RequestError::new(
+            super::ErrorKind::Conflict,
+            "Codex hasn't confirmed a message in this conversation. Use Replace to start over.",
+        ));
+    }
     if !named
         && let Some(current) = &run.conversation
         && current != conversation
@@ -1177,13 +1183,15 @@ pub(super) fn carry_at_close(
     conversation: &str,
 ) -> CarriedRun {
     if !named
-        && closed
-            .conversation
-            .as_deref()
-            .is_some_and(|id| id != conversation)
+        && (closed.unconfirmed
+            || closed
+                .conversation
+                .as_deref()
+                .is_some_and(|id| id != conversation))
     {
         closed.transcript = decided.transcript;
         closed.conversation = decided.conversation;
+        closed.unconfirmed = decided.unconfirmed;
         closed
     } else {
         separated(closed)
@@ -1660,8 +1668,12 @@ pub(super) fn start_reloaded_runtime(
     generation: i64,
     kind: AgentKind,
     socket: &Path,
+    capture: Option<crate::service::DirectCapture>,
 ) -> DirectAgentHandle {
-    DirectAgentHandle::start(runtime_config(id, generation, kind, socket, true))
+    DirectAgentHandle::start(RuntimeConfig {
+        capture,
+        ..runtime_config(id, generation, kind, socket, true)
+    })
 }
 
 /// The runtime configuration for session `id`'s agent host of launch
@@ -1678,6 +1690,7 @@ fn runtime_config(
     after_supervisor_start: bool,
 ) -> RuntimeConfig {
     RuntimeConfig {
+        capture: None,
         socket: socket.to_path_buf(),
         tag: HostTag {
             session_id: id.to_string(),
@@ -1997,6 +2010,7 @@ impl Supervisor {
                 guarded: selection.as_ref().is_none_or(|selection| {
                     selection.permissions != Some(farhelm_proto::LaunchPermission::Yolo)
                 }),
+                guarded_reviewer: selection.as_ref().and_then(|s| s.guarded_reviewer),
                 initial_prompt: start.initial_prompt,
                 // The pointer and the launch's extra instructions, as a hooked
                 // agent's `{farhelm_args}` would carry them, or nothing when
@@ -2305,6 +2319,13 @@ impl Supervisor {
         known: KnownRun,
     ) -> DirectAgentHandle {
         let handle = DirectAgentHandle::start(RuntimeConfig {
+            capture: Some(crate::service::DirectCapture::new(
+                id,
+                generation,
+                &self.store,
+                &self.capture_locks,
+                &self.may_record,
+            )),
             #[cfg(any(test, feature = "test-seams"))]
             wire_tap: self.seams.direct_wire_tap.clone(),
             #[cfg(any(test, feature = "test-seams"))]
@@ -2348,6 +2369,9 @@ impl Supervisor {
     /// The status watch beside a direct agent's runtime (module docs, "The
     /// runtime and its watch"): one per runtime, ending when it closes.
     pub(crate) fn watch_direct_status(&self, handle: &DirectAgentHandle) {
+        if let Some(capture) = handle.capture() {
+            capture.watch(&self.change_hints);
+        }
         let hints = Arc::clone(&self.change_hints);
         let mut watch = handle.subscribe_status();
         // Start comparing before the handle is published. A permanent
@@ -3717,6 +3741,10 @@ impl Supervisor {
     /// Restart with a launch that can continue still resumes the capture
     /// (or, named, the conversation the user gives).
     ///
+    /// An unconfirmed root likewise reports no conversation. In that
+    /// case the runtime itself withdraws the old capture under this
+    /// same claim before viewers can see the new root (R-K32D7).
+    ///
     /// The check against what is committed, the attempt mark and the write
     /// all happen under the session's capture claim. A caller that finds a
     /// value it has to commit therefore waits for any attempt in flight
@@ -3757,6 +3785,12 @@ impl Supervisor {
             return;
         }
         let _capture_claim = self.claim_capture_for_report(&entry.info.id).await;
+        // Delete can fail and reopen the same generation. A tick that
+        // still holds the old handle must not restore its report after
+        // the new runtime has withdrawn it.
+        if direct.is_closed() {
+            return;
+        }
         // Sampled again under the claim: while this waited, a clear may have
         // moved the run on, and the value read before the wait would then
         // commit a conversation the run left.

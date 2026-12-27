@@ -1,7 +1,7 @@
 +++
 summary = "Conversation capture framework: only accepted reports introduce identities, report files and their drain, the five-step admission and default process attribution, ownership provenance and the offer gate, the per-launch identity hook and instructions pointer, the silent-hook warning."
-depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/store"]
-implements = ["sessions-restart","session-list","agent-integration","session-status-row","durability-and-upgrades","notifications-notices","harness-claude","harness-grok","session-creation","harness-codex","harness-omp","harness-muse","harness-antigravity","harness-custom"]
+depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/store"]
+implements = ["sessions-restart","session-list","agent-integration","session-status-row","durability-and-upgrades","notifications-notices","harness-claude","harness-grok","session-creation","harness-codex","harness-omp","harness-muse","harness-antigravity","harness-custom","direct-agents"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/hook_report.rs"
@@ -87,9 +87,8 @@ accepted report (R-H4XZZ); this module is where reports are accepted. The user-f
 
 **Per-launch hooks**
 
-- R-32V9K: Per-launch hooks write nothing to Claude's configuration home, and nothing to Codex's beyond its temporary
-  per-session profile file (R-T7RS3); they leave no trust state outside that file, and only that file can outlive the
-  process.
+- R-32V9K: Per-launch hooks write nothing to Claude's configuration home and only a temporary profile to terminal
+  Codex's (R-T7RS3). Only that file can outlive the process. Codex (Farhelm) uses neither a hook nor a profile.
 - R-G0FD4: Sessions launched before Stop was injected keep their old argv until relaunch: a Codex pending clear cannot
   be confirmed, Claude's correction waits for another SessionStart, and Claude's Restart keeps checking the transcript
   file (R-KFY26) (accepted).
@@ -98,8 +97,8 @@ accepted report (R-H4XZZ); this module is where reports are accepted. The user-f
   makes a launch with a resume command eligible for Restart at once, subject to the old Grok compatibility check
   (R-F9K19).
 - R-6K6BY: The helm resolves the blocked-agent instruction from its ntfy settings at each create and Restart and sends
-  it as `extra_instructions`; it is never stored with the session or fingerprinted (Codex's per-launch profile carries
-  it for that one launch, R-T7RS3).
+  it as `extra_instructions`. It stays out of the stored launch and fingerprint. Terminal Codex's profile carries it for
+  one launch (R-T7RS3). Codex (Farhelm) can retain it in the thread's history (R-ZWYMS).
 
 **The offer gate**
 
@@ -107,10 +106,10 @@ accepted report (R-H4XZZ); this module is where reports are accepted. The user-f
   versions keep their data but refuse Resume and promotion (Codex exception: R-ZFRHN).
 - R-ZFRHN: Valid `codex:` v1 tokens admitted before the provenance column existed stay resumable at version 0; nothing
   ever upgrades a version after the fact.
-- R-X4A5H: Codex, Grok and OMP require ownership version 1 for exact Resume through one per-kind predicate every surface
-  consults (Codex exception: R-ZFRHN); Claude, Muse, Antigravity (TUI) and custom agents need positional pin checks at
-  version 0; Goose and Pi keep their existing behavior (accepted gap in detail); a directly integrated agent's
-  conversation comes from its protocol report.
+- R-X4A5H: Terminal Codex, Grok and OMP require ownership version 1 for exact Resume through one per-kind predicate
+  every surface consults (Codex exception: R-ZFRHN); Claude, Muse, Antigravity (TUI) and custom agents need positional
+  pin checks at version 0; Goose and Pi keep their existing behavior (accepted gap in detail). Direct agents report over
+  their protocol. Codex (Farhelm) needs a confirmed root (R-W5NN8).
 - R-JCX4P: Claude takes no versioned ownership proof: no transcript verification, ownership version 0 and a false
   per-kind offer predicate, so existing captures stay resumable.
 
@@ -245,15 +244,16 @@ enforced_by: test:crates/farhelm-supervisor/src/hook_report.rs::the_report_file_
 ### R-32V9K: Per-launch hooks leave nothing behind
 
 Beyond R-TMZS8 (a hook passed on the command line for one launch writes nothing the vendor owns): nothing is written to
-~/.claude, and the flags cannot outlive the process they were passed to. Codex's configuration home (for a structured
-launch, the one Codex reports when the launch asks it, with no fallback so an unanswered probe fails; asking runs Codex,
-which keeps its own state files there as the session does; for a command launch declared as Codex, the login shell's
-`$CODEX_HOME` or `$HOME/.codex` when unset or empty, without probing; R-T7RS3) gets only the launch's own per-session
-profile file, which carries its hooks, and any workspace trust the launch selected, because Codex's command-line
-overrides for them are deprecated: it outlives the process until a failed launch's unwind, a Restart or a Delete unlinks
-it, best-effort, and a crash can leave it behind (R-T7RS3).
+~/.claude, and the flags cannot outlive the process they were passed to. Terminal Codex's configuration home (for a
+structured launch, the one Codex reports when the launch asks it, with no fallback so an unanswered probe fails; asking
+runs Codex, which keeps its own state files there as the session does; for a command launch declared as Codex, the login
+shell's `$CODEX_HOME` or `$HOME/.codex` when unset or empty, without probing; R-T7RS3) gets only the launch's own
+per-session profile file, which carries its hooks, and any workspace trust the launch selected, because Codex's
+command-line overrides for them are deprecated: it outlives the process until a failed launch's unwind, a Restart or a
+Delete unlinks it, best-effort, and a crash can leave it behind (R-T7RS3).
 
-Why: this keeps the rule against changing agent configuration (R-AHMF8) intact rather than merely bent.
+The hooks leave no trust state outside the file. Codex (Farhelm) has no such file. What the app server itself can save
+about folder trust is covered by R-ZED3J.
 
 enforced_by: review
 
@@ -275,11 +275,10 @@ test:crates/gui/farhelm-gui/src/session_list/restart.rs::restart_hover_explains_
 
 ### R-6K6BY: Extra instructions on create and Restart
 
-Beyond R-ZWYMS (the instruction applies at start and Restart and is never stored with a session): the blocked-agent
-instruction is sent as `extra_instructions` on `CreateSession` and `RestartSession` (protocol 94), and since it is not
-fingerprinted a retried create uses the retry's value. Delivery is R-E8CAF's. "Never stored" means the session's stored
-record: Codex's per-launch profile (R-T7RS3) carries the instruction for that launch only, and each Restart writes a new
-one from the value it was sent.
+The blocked-agent instruction travels as `extra_instructions` on `CreateSession` and `RestartSession` (protocol 94). A
+retried create uses the retry's value. Each terminal Codex Restart writes a fresh profile with the value it was sent.
+Changing the setting cannot erase instructions Codex (Farhelm) already put in a thread (R-ZWYMS). See R-E8CAF for
+delivery.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::a_retry_takes_its_own_extra_instructions_and_is_not_refused_for_them
@@ -305,13 +304,13 @@ test:crates/farhelm-supervisor/src/store.rs::codex_pin_migration_preserves_old_c
 
 ### R-X4A5H: Proofs per kind
 
-Codex and Grok admission require foreground and record proofs, and their exact resume additionally requires versioned
-proof that the binding was admitted under those proofs (version 1), subject to R-ZFRHN; OMP requires version 1 too.
-Claude, Muse, Antigravity (TUI) and custom-agent admission require the positional attribution and pin checks (R-24QZG),
-and these captures use version 0; Antigravity (TUI) also verifies the reported transcript at admission (R-NEACN). Goose
-and Pi keep their existing admission, resume and offer behavior. A directly integrated agent (Antigravity (Farhelm)) has
-no hook and no pin: its conversation id is admitted from what its protocol reported to the supervisor's own runtime
-(R-H4XZZ), which needs neither proof.
+Terminal Codex and Grok admission require foreground and record proofs, and their exact resume additionally requires
+versioned proof that the binding was admitted under those proofs (version 1), subject to R-ZFRHN; OMP requires version 1
+too. Claude, Muse, Antigravity (TUI) and custom-agent admission require the positional attribution and pin checks
+(R-24QZG), and these captures use version 0; Antigravity (TUI) also verifies the reported transcript at admission
+(R-NEACN). Goose and Pi keep their existing admission, resume and offer behavior. Direct agents need neither hook nor
+pin. Their protocol reports the conversation ID to the supervisor's own runtime (R-H4XZZ). For Codex (Farhelm) only the
+root thread qualifies, and opening it alone does not establish that Codex saved it (R-W5NN8).
 
 Accepted gap: for Goose and Pi the discriminator alone adds no foreground protection.
 

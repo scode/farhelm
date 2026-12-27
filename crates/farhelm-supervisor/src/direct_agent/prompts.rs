@@ -3,15 +3,14 @@
 //! agent can be shown to have read. A transcript trim must never settle
 //! a prompt. All three are checkpointed together.
 //!
-//! The types serialized here belong to checkpoint format 10, except for
-//! the queue whose encoding goes back to format 1 (R-AE47K).
+//! The record dates from checkpoint format 10 and the queue from
+//! format 1. Format 11 adds steering and refusal (R-AE47K).
 
 use std::collections::{HashSet, VecDeque};
 
 use farhelm_proto::direct_agent::{
     self as wire, DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES as MAX_QUEUED_PROMPT_BYTES,
     DIRECT_AGENT_MAX_QUEUED_PROMPTS as MAX_QUEUED_PROMPTS, DirectAgentOutput, PromptRecording,
-    queued_prompt_bytes,
 };
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +34,9 @@ pub(crate) enum PromptState {
     TakenBack,
     Undelivered,
     Uncertain,
+    /// The protocol rejected a write, or its target turn ended before
+    /// release. Both are conclusive even after the agent host took bytes.
+    Refused,
 }
 
 /// One send, including when two prompts have identical contents. A
@@ -520,6 +522,9 @@ impl From<&PromptEntry> for wire::PromptEntry {
                 PromptState::TakenBack => wire::PromptState::TakenBack,
                 PromptState::Undelivered => wire::PromptState::Undelivered,
                 PromptState::Uncertain => wire::PromptState::Uncertain,
+                // No driver produces this state before steering is
+                // available and restore rejects it at the core boundary.
+                PromptState::Refused => unreachable!("steering is unavailable"),
             },
             read: entry.read,
             saved: entry.saved,
@@ -580,6 +585,22 @@ impl PromptRecord {
 
 // ---- Waiting prompts --------------------------------------------------------
 
+/// Format 11 keeps an explicit request to wait for a new turn across
+/// adoption. Absent on older queues, which use the driver's default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PromptIntent {
+    #[default]
+    Default,
+    Queue,
+}
+
+impl PromptIntent {
+    fn is_default(&self) -> bool {
+        *self == Self::Default
+    }
+}
+
 /// Everything the driver needs to send a waiting prompt and echo it to
 /// viewers after a supervisor restart.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -595,6 +616,11 @@ pub(crate) struct QueuedPrompt {
     /// queued. It never enters an ACP message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) prompt_id: Option<String>,
+    #[serde(default, skip_serializing_if = "PromptIntent::is_default")]
+    pub(crate) intent: PromptIntent,
+    /// The only turn a held steer may join. Never release it as a new turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) steer_turn: Option<u64>,
 }
 
 /// Format 6 freezes this shape even if the viewer protocol later changes
@@ -633,17 +659,10 @@ impl QueuedPrompt {
     }
 
     /// What it counts against [`MAX_QUEUED_PROMPT_BYTES`]: its encoded
-    /// size, since escaping can multiply a prompt's length. The protocol
-    /// crate's measure writes the same fields this entry's checkpoint
-    /// encoding does, so the desktop app's estimate agrees with this count
-    /// (`a_queue_entry_measures_as_the_protocol_measures_it` pins that).
+    /// size, since escaping can multiply a prompt's length. Count even
+    /// the steering fields the driver alone needs after adoption.
     pub(crate) fn bytes(&self) -> usize {
-        queued_prompt_bytes(
-            &self.text,
-            &self.attachments,
-            &self.stream_recordings(),
-            self.prompt_id.as_deref(),
-        )
+        serde_json::to_vec(self).map_or(usize::MAX, |bytes| bytes.len())
     }
 }
 

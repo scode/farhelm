@@ -3835,6 +3835,7 @@ fn relaunched_entry_with(
     } else {
         None
     };
+    let capture = capture.for_run(direct.as_ref());
     Arc::new(SessionEntry {
         info,
         terminal,
@@ -3852,7 +3853,7 @@ fn relaunched_entry_with(
             outcome: Arc::new(std::sync::Mutex::new(outcome)),
             first_input: Arc::new(std::sync::Mutex::new(None)),
             handoff_seen: hook_flag(false),
-            capture: Arc::new(std::sync::Mutex::new(capture)),
+            capture,
             // Fresh cells with fresh VALUES, on every relaunch. Both describe a
             // launch's hook setup and the warning spent on it. `publish_relaunched` arms the flag for this run
             // after its launch confirms. Carrying over a spent warning would silence a failed hook in the new run.
@@ -5043,7 +5044,9 @@ pub(crate) struct RunCells {
     /// Where this session stands on conversation-identity capture. See
     /// [`CaptureState`]. Shared across title-only replacements like the
     /// two cells above — a report refresh in flight must be advancing the
-    /// same state the published entry is read from.
+    /// same state the published entry is read from. A direct agent's
+    /// runtime shares the cell too, since it withdraws a stale capture
+    /// before it shows viewers a new conversation.
     pub(crate) capture: Arc<std::sync::Mutex<CaptureState>>,
     /// Whether THIS launch's argv carried the conversation-reporting hook
     /// ([`Supervisor::with_farhelm_args`], which is what decides it).
@@ -5836,7 +5839,7 @@ pub struct Supervisor {
     /// Read by the request paths that observe exits, so it is an atomic
     /// rather than a plain bool: `serve`'s reload can flip it while
     /// handlers are already running.
-    pub(crate) may_record: std::sync::atomic::AtomicBool,
+    pub(crate) may_record: Arc<std::sync::atomic::AtomicBool>,
     /// Last key reserved for an observed work burst in this process.
     ///
     /// Seeded from every loaded row, including ended sessions. This is a
@@ -7022,11 +7025,17 @@ impl Supervisor {
         // database this build cannot read refuses startup before discovery
         // contacts any host (the plan's ordering for downgrades, where an
         // older build must never misread host rows).
-        let (sessions, may_record, boot_tag) = Self::reload_sessions_with_hosts(
+        // Direct agents can adopt a checkpoint before the supervisor
+        // exists. Their capture writes need the same authority and claims.
+        let capture_locks = Arc::new(KeyedLocks::default());
+        let may_record = Arc::new(std::sync::atomic::AtomicBool::new(ownership.is_some()));
+        let (sessions, can_record, boot_tag) = Self::reload_sessions_with_hosts(
             &state_dir,
             &store,
             &seams,
             ownership.is_some(),
+            &capture_locks,
+            &may_record,
             HostDiscovery {
                 owns_state_dir: ownership.is_some(),
                 options: Self::host_reload_options(&seams, &host_liveness),
@@ -7041,6 +7050,7 @@ impl Supervisor {
         )
         .await?;
 
+        may_record.store(can_record, std::sync::atomic::Ordering::SeqCst);
         let work_start_seed = sessions
             .values()
             .map(|entry| entry.info.effective_work_started_at())
@@ -7093,7 +7103,7 @@ impl Supervisor {
             timeouts,
             seams,
             ownership,
-            may_record: std::sync::atomic::AtomicBool::new(may_record),
+            may_record,
             boot_tag: boot_tag.map(Into::into).unwrap_or_default(),
             work_start_allocator: AtomicI64::new(work_start_seed),
             intent_locks: Arc::new(KeyedLocks::default()),
@@ -7106,7 +7116,7 @@ impl Supervisor {
             trash_remover: Arc::new(super::trash_remover::Remover::default()),
             user_home,
             grok_home,
-            capture_locks: Arc::new(KeyedLocks::default()),
+            capture_locks,
             report_drain: tokio::sync::Mutex::new(()),
             report_watch_lifetime: tokio::sync::watch::channel(()).0,
             report_retries: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -7279,6 +7289,8 @@ impl Supervisor {
         store: &SessionStore,
         seams: &SupervisorSeams,
         may_write: bool,
+        capture_locks: &Arc<KeyedLocks>,
+        may_record: &Arc<std::sync::atomic::AtomicBool>,
         mut hosts: HostDiscovery,
     ) -> anyhow::Result<(HashMap<String, Arc<SessionEntry>>, bool, Option<String>)> {
         // Startup-exclusive archive reconciliation (Design E): this runs
@@ -7391,6 +7403,9 @@ impl Supervisor {
                      without recording anything this pass"
                 );
                 may_write = false;
+                // An adopted runtime may still be serving an earlier
+                // reload. Its capture writes must degrade with this pass.
+                may_record.store(false, std::sync::atomic::Ordering::SeqCst);
                 false
             }
             (Ok(Some(current)), Some(previous)) => current != previous,
@@ -8165,6 +8180,15 @@ impl Supervisor {
             // the check when its tag was read.
             let direct = match row.terminal_kind {
                 TerminalKind::AgentHost => {
+                    let binding = || {
+                        super::DirectCapture::new(
+                            &row.id,
+                            row.generation,
+                            store,
+                            capture_locks,
+                            may_record,
+                        )
+                    };
                     let kept = held_direct
                         .remove(&row.id)
                         .filter(|(generation, _)| *generation == row.generation)
@@ -8179,6 +8203,7 @@ impl Supervisor {
                                     row.generation,
                                     snapshot.kind,
                                     &socket,
+                                    Some(binding()),
                                 )),
                                 Err(error) => {
                                     warn!(session = %row.id, error = %format!("{error:#}"),
@@ -8193,6 +8218,7 @@ impl Supervisor {
                                 row.generation,
                                 snapshot.kind,
                                 &socket,
+                                Some(binding()),
                             )
                         }),
                         (None, Some(_)) => None,
@@ -8200,6 +8226,7 @@ impl Supervisor {
                 }
                 TerminalKind::Host => None,
             };
+            let capture = capture.for_run(direct.as_ref());
             sessions.insert(
                 row.id.clone(),
                 Arc::new(SessionEntry {
@@ -8278,7 +8305,7 @@ impl Supervisor {
                         // already there.
                         first_input: Arc::new(std::sync::Mutex::new(None)),
                         handoff_seen: hook_flag(!row.handoff_marker_expected),
-                        capture: Arc::new(std::sync::Mutex::new(capture)),
+                        capture,
                         // Restore the launch's recorded argv policy, not a
                         // guess from its command. Its clock remains unset
                         // until the first qualifying Enter after this reload.
@@ -8465,9 +8492,17 @@ impl Supervisor {
             direct: HashMap::new(),
             later_unread: HashSet::new(),
         };
-        Self::reload_sessions_with_hosts(state_dir, store, seams, may_write, hosts)
-            .await
-            .map(|(sessions, write, _)| (sessions, write))
+        Self::reload_sessions_with_hosts(
+            state_dir,
+            store,
+            seams,
+            may_write,
+            &Arc::new(KeyedLocks::default()),
+            &Arc::new(std::sync::atomic::AtomicBool::new(may_write)),
+            hosts,
+        )
+        .await
+        .map(|(sessions, write, _)| (sessions, write))
     }
 
     /// The options a reload adopts a host row's host with: reporting to the
@@ -9169,6 +9204,8 @@ impl Supervisor {
                 &self.store,
                 &self.seams,
                 true,
+                &self.capture_locks,
+                &self.may_record,
                 HostDiscovery {
                     owns_state_dir: true,
                     options: Self::host_reload_options(&self.seams, &self.host_liveness),
@@ -13313,6 +13350,7 @@ impl Supervisor {
             Some(direct) => direct.status().host_missing(),
             None => super::status::agent_terminal_missing(terminal.as_ref()),
         };
+        let capture = CaptureState::Unclaimed.for_run(direct.as_ref());
         sessions.insert(
             id,
             Arc::new(SessionEntry {
@@ -13333,7 +13371,7 @@ impl Supervisor {
                     // Input starts only the diagnostic timer, never identity admission.
                     first_input: Arc::new(std::sync::Mutex::new(None)),
                     handoff_seen: hook_flag(false),
-                    capture: Arc::new(std::sync::Mutex::new(CaptureState::Unclaimed)),
+                    capture,
                     // What the launch actually did to this launch's argv,
                     // recorded on the entry that describes that launch. A
                     // create publishes exactly once, so this is the only

@@ -108,6 +108,13 @@
 //! checkpoint sooner without the wait would not do: the connection can be
 //! lost before any checkpoint is accepted.
 //!
+//! A new root that needs confirmation has a second commit point. Its
+//! checkpoint knows the new ID, but Restart must know neither ID. Before
+//! the opening reaches viewers, withdraw the old capture from supervisor.db.
+//! An adoption of that checkpoint repeats the withdrawal in case the
+//! supervisor stopped between the two writes. Confirmation waits for its
+//! own checkpoint, so a reconnect can't roll it back after capture.
+//!
 //! ## Publishing a removal from the queue (R-650Q4)
 //!
 //! Both kinds of stop that take a prompt back remove it from the queue
@@ -306,9 +313,9 @@ const VIEWER_BACKLOG: usize = 4096;
 /// later, so a batch can hold several steps that ran before one publish,
 /// but never part of one.
 ///
-/// A step's events form one unit on the viewer stream. A prompt's
-/// `UserPrompt` is directly followed by its `TurnStarted` (R-6A50T), and a
-/// startup step's prompts come ahead of the deferred `PhaseChanged`. Sent
+/// A step's events form one unit on the viewer stream. ACP keeps
+/// its prompt and turn start together. Both drivers keep the startup
+/// step's events ahead of the deferred phase change (R-6A50T). Sent
 /// one at a time, a viewer's own refusal could land between them
 /// (`service::direct_stream`), and the desktop app would then read a
 /// startup prompt's turn as not started yet, which decides whether an early
@@ -405,6 +412,7 @@ impl Delivery {
 struct Intent {
     delivery: Delivery,
     prompt_id: Option<String>,
+    client_user_message_id: Option<String>,
     bytes: Vec<u8>,
     kind: OutboundKind,
     /// A user's mode or setting change goes out as protocol bookkeeping
@@ -622,6 +630,10 @@ pub(crate) struct Core {
     /// that interrupts the replay carries it on ([`Core::carried_run`]).
     set_aside: Option<Transcript>,
     stdout: Lines,
+    /// Journal offsets include stderr, so the length of a partial stdout
+    /// line alone cannot locate its first byte after a takeover.
+    stdout_start: u64,
+    stderr_through: u64,
     stderr: Lines,
     stderr_tail: VecDeque<String>,
     /// The nonblank stderr lines seen while the protocol starts, past the
@@ -715,6 +727,13 @@ pub(crate) struct Core {
     /// the clear in the old conversation (R-BWGME). Not checkpointed: a
     /// core rebuilt from a checkpoint holding the step has it saved.
     unsaved_opening: Option<u64>,
+    /// Track both edges of confirmation. Until the host has accepted
+    /// the promotion, adoption can still restore an unconfirmed root.
+    unconfirmed: bool,
+    /// The host and supervisor.db have independent commit points. A
+    /// restored unconfirmed checkpoint still owes this write, even if
+    /// replay already contains proof of the first turn.
+    withdraw_capture: bool,
     /// A switch may have settled just before the clear, between ticks.
     /// Keep it available even if setup fails or replaces it with a
     /// fallback before the opening's checkpoint is acknowledged.
@@ -792,6 +811,8 @@ impl Core {
             unsaved_losses: Default::default(),
             prompt_warnings: None,
             conversation: 0,
+            unconfirmed: false,
+            withdraw_capture: false,
             #[cfg(any(test, feature = "test-seams"))]
             wire_tap: None,
             run_id: None,
@@ -801,6 +822,8 @@ impl Core {
             transcript: Transcript::from_events(carried, false),
             set_aside: None,
             stdout: Lines::default(),
+            stdout_start: 0,
+            stderr_through: 0,
             stderr: Lines::default(),
             stderr_tail: VecDeque::new(),
             stderr_notices: 0,
@@ -845,6 +868,18 @@ impl Core {
         mut driver: Box<dyn DirectAgentDriver>,
         protocol: &'static str,
     ) -> Result<Self, Unreadable> {
+        // Format 11 reserves Refused. Until viewers can distinguish it
+        // from delivery, leave any host that needs it untouched.
+        if restored
+            .record
+            .entries
+            .iter()
+            .any(|entry| entry.state == PromptState::Refused)
+        {
+            return Err(Unreadable::Body(
+                "this build cannot display a refused steer".into(),
+            ));
+        }
         driver
             .restore_prompts(&mut restored)
             .map_err(Unreadable::Body)?;
@@ -858,6 +893,7 @@ impl Core {
                     .map_or(Delivery::Unassigned, |start| Delivery::Assigned { start }),
                 bytes: intent.bytes,
                 prompt_id: intent.prompt_id,
+                client_user_message_id: intent.client_user_message_id,
                 kind: intent.kind,
                 user_setting: false,
                 recorded: true,
@@ -878,6 +914,8 @@ impl Core {
             conversation: restored.conversation,
             protocol,
             before_clear: driver.prior_choices(),
+            unconfirmed: driver.unconfirmed_conversation().is_some(),
+            withdraw_capture: driver.unconfirmed_conversation().is_some(),
             driver,
             transcript: Transcript::from_events(restored.transcript, restored.earlier_omitted),
             set_aside: restored
@@ -887,6 +925,8 @@ impl Core {
                 partial: restored.stdout_partial,
                 skipping: restored.stdout_skipping,
             },
+            stdout_start: offset,
+            stderr_through: restored.stderr_through.unwrap_or(0),
             stderr: Lines {
                 partial: restored.stderr_partial,
                 skipping: restored.stderr_skipping,
@@ -958,6 +998,17 @@ impl Core {
         self.offset
     }
 
+    /// Leave an unfinished private reply in the host journal. Its first
+    /// byte is after the last driver step, so replay cannot apply a step
+    /// twice. If the host drops the prefix, ordinary gap handling applies.
+    fn checkpoint_offset(&self) -> u64 {
+        if self.driver.replay_partial_stdout() && !self.stdout.partial.is_empty() {
+            self.stdout_start
+        } else {
+            self.offset
+        }
+    }
+
     /// Whether this core, restored on a host whose adoption `Info` is
     /// `info`, has caught up with what the host held then: it processed
     /// the output through `info.end`, and the exit too when `info` reported
@@ -1016,13 +1067,9 @@ impl Core {
             return false;
         }
         let previous_turn = self.driver.open_work().turn;
-        // The saved request may be undated, but withdrawing it is
-        // our own live action, after the last replayed line.
-        let mut out = if settle {
-            Effects::observed(now_ms)
-        } else {
-            Effects::default()
-        };
+        // Both starting a handshake and withdrawing a saved request
+        // are live actions, even after replay of undated history.
+        let mut out = Effects::observed(now_ms);
         if start {
             self.driver.begin(&self.plan, &mut out);
         }
@@ -1033,6 +1080,51 @@ impl Core {
         // Withdrawing the request can send the next queued prompt.
         self.date_turn_start(previous_turn, now_ms);
         true
+    }
+
+    /// A reply or the agent's exit may already be in the journal. Let
+    /// replay run first, including after a deferred read. A broken pipe
+    /// during startup has its own grace so Stop can still win (R-650Q4).
+    fn driver_deadline_ms(&self) -> Option<u64> {
+        let deadline = self.driver.next_deadline_ms()?;
+        if self.ended()
+            || self.error.is_some()
+            || self.input_lost_pending()
+            || self.leaves_unread()
+            || self.replay_exit
+            || !self.step_room()
+        {
+            return None;
+        }
+        Some(deadline)
+    }
+
+    /// Recheck under the same lock as input. A wake can be stale because
+    /// a viewer cancelled the request or a reply arrived during a flush.
+    fn settle_driver_deadline(&mut self, now_ms: u64) {
+        if self.driver_deadline_ms().is_none_or(|at| at > now_ms) {
+            return;
+        }
+        let previous_turn = self.driver.open_work().turn;
+        let mut out = Effects::observed(now_ms);
+        self.driver.on_deadline(now_ms, &mut out);
+        self.apply(out, now_ms);
+        self.date_turn_start(previous_turn, now_ms);
+        self.urgent = true;
+    }
+
+    /// Wake a quiet connection for the first decision that needs a
+    /// clock. During adoption even an overdue request waits for the
+    /// start step, which can itself settle saved requests.
+    fn wake_after(&self, now_ms: u64, began: bool) -> Option<Duration> {
+        let grace = self.closed_output_grace_left(now_ms);
+        if !began {
+            return grace;
+        }
+        let request = self
+            .driver_deadline_ms()
+            .map(|at| Duration::from_millis(at.saturating_sub(now_ms)));
+        grace.into_iter().chain(request).min()
     }
 
     // ---- Deferral (R-PS4ZX) ------------------------------------------------
@@ -1130,6 +1222,10 @@ impl Core {
             Stream::Stdout => self.on_stdout(start, data, now_ms),
             Stream::Stderr => {
                 self.offset = end;
+                // The driver hasn't seen the partial stdout line yet, but
+                // stderr notices and the excerpt survive adoption intact.
+                let skip = self.stderr_through.saturating_sub(start).min(end - start);
+                let data = &data[skip as usize..];
                 // Piece by piece, so that a line cut for its length keeps
                 // its place among the others (`Lines::feed`): the excerpt
                 // quotes the newest lines.
@@ -1199,6 +1295,9 @@ impl Core {
             // Only read for a line this piece drops or completes, which is
             // never one being skipped.
             let line_start = at.saturating_sub(self.stdout.partial.len() as u64);
+            if self.stdout.partial.is_empty() {
+                self.stdout_start = at;
+            }
             at += len as u64;
             self.offset = at;
             rest = tail;
@@ -2287,9 +2386,8 @@ impl Core {
         }
     }
 
-    /// Whether the agent named a cleared conversation that no checkpoint the
-    /// host accepted holds yet ([`Self::unsaved_opening`]): the switch is
-    /// the driver's, but not yet the session's to show or act on.
+    /// Whether a new conversation or a change in its confirmation
+    /// still waits for the host checkpoint and any capture withdrawal.
     pub(crate) fn opening_unsaved(&self) -> bool {
         self.unsaved_opening.is_some()
     }
@@ -2404,10 +2502,39 @@ impl Core {
 
     // ---- Effects -----------------------------------------------------------
 
+    /// A permission change can overtake a checkpoint or arrive in the
+    /// same host frame that released a prompt. Keep the entire handed-off
+    /// prefix. The host may already own those bytes. Only cancels in the
+    /// waiting suffix can still go out, at new positions once checkpointed.
+    ///
+    /// Settle prompts before removing the suffix. Their loss reports use
+    /// the intents to tell certain non-delivery from a possible write.
+    fn withdraw_unsent(&mut self) {
+        self.settle_prompts();
+        for mut intent in std::mem::take(&mut self.intents) {
+            if !intent.delivery.waits_to_send() {
+                self.intents.push_back(intent);
+            } else if intent.kind == OutboundKind::Cancel {
+                intent.delivery = Delivery::Unassigned;
+                self.intents.push_back(intent);
+            } else if intent.kind.is_users() && intent.kind != OutboundKind::Prompt {
+                self.notice(
+                    NoticeKind::Warning,
+                    format!(
+                        "{} was not delivered because the session failed",
+                        capitalized(intent.kind.noun())
+                    ),
+                );
+            }
+        }
+        self.urgent = true;
+    }
+
     fn apply(&mut self, out: Effects, now_ms: u64) {
         let Effects {
             event_time: _,
             outbound,
+            withdraw_unsent,
             events,
             rehydrate,
             fresh_transcript,
@@ -2442,6 +2569,14 @@ impl Core {
         // to accept a checkpoint holding this step (module docs, "Publishing
         // a cleared conversation"), so the step asks for one at once rather
         // than at the next due checkpoint.
+        let unconfirmed = self.driver.unconfirmed_conversation().is_some();
+        if fresh_transcript || self.unconfirmed != unconfirmed {
+            self.unconfirmed = unconfirmed;
+            self.withdraw_capture |= unconfirmed;
+            self.unsaved_opening = Some(self.next_input_seq);
+            self.next_input_seq += 1;
+            self.urgent = true;
+        }
         if fresh_transcript {
             self.conversation += 1;
             let prior = std::mem::take(&mut self.undelivered);
@@ -2454,9 +2589,6 @@ impl Core {
             self.transcript = Transcript::default();
             self.set_aside = None;
             self.reset_viewers = true;
-            self.unsaved_opening = Some(self.next_input_seq);
-            self.next_input_seq += 1;
-            self.urgent = true;
             // The warnings an adoption gave about lost input went into the
             // transcript just dropped; the new one carries them again.
             for warning in std::mem::take(&mut self.repeat_recovery_warnings) {
@@ -2540,6 +2672,9 @@ impl Core {
             self.emit(event);
         }
         debug_assert!(dropped.is_none(), "a dropped prompt needs a queue update");
+        if withdraw_unsent {
+            self.withdraw_unsent();
+        }
         for message in outbound {
             // Only one opening can be in flight (R-BWGME). Issuing
             // our own means any inherited one is over.
@@ -2552,6 +2687,7 @@ impl Core {
             }
             self.intents.push_back(Intent {
                 prompt_id: message.prompt_id,
+                client_user_message_id: message.client_user_message_id,
                 delivery: Delivery::Unassigned,
                 bytes: message.bytes,
                 kind: message.kind,
@@ -2583,7 +2719,7 @@ impl Core {
         // except the move to ready, which comes after them (R-ZE9PQ). The
         // step that opens the session can also send a prompt (the launch's,
         // or one held while the agent started), and every viewer must have
-        // that prompt's `UserPrompt` and `TurnStarted` by the time it reads
+        // the turn's Stop target by the time it reads
         // `Ready` (R-6A50T). Sending `Ready` first would briefly make a busy
         // agent look idle to the viewer (R-0STE1, R-DBDAA). A failure or a
         // lost session still comes first, ahead of the notice saying why.
@@ -3010,7 +3146,8 @@ impl Core {
     /// named the new conversation, whose empty transcript is what viewers
     /// then hold, and that conversation never took a prompt. A session
     /// that opened and then lost its protocol stream while the agent kept
-    /// running (R-8SQ2T), or whose agent broke the protocol (R-FW5K0), is
+    /// running (R-8SQ2T), whose agent broke the protocol (R-FW5K0), or
+    /// whose driver could no longer enforce the agreed permissions, is
     /// `SessionLost`, so a viewer never calls it a failed start. A clear in
     /// progress stays `Ready`, as the driver's phase does: the agent is not
     /// starting again. An agent's exit is told by its own `Exited` event and
@@ -3019,6 +3156,7 @@ impl Core {
     pub(crate) fn direct_agent_phase(&self) -> DirectAgentPhase {
         match self.driver.phase() {
             DriverPhase::NotStarted | DriverPhase::Starting => DirectAgentPhase::Starting,
+            DriverPhase::Failed(_) if self.driver.lost_session() => DirectAgentPhase::SessionLost,
             DriverPhase::Failed(_) => DirectAgentPhase::Failed,
             DriverPhase::Ready if self.error.is_some() => DirectAgentPhase::SessionLost,
             DriverPhase::Ready => DirectAgentPhase::Ready,
@@ -3088,6 +3226,7 @@ impl Core {
         CarriedRun {
             transcript,
             conversation: self.driver.view().conversation,
+            unconfirmed: self.unconfirmed,
             ..Default::default()
         }
     }
@@ -3116,6 +3255,7 @@ impl Core {
             transcript,
             warnings,
             conversation: self.driver.view().conversation,
+            unconfirmed: self.unconfirmed,
             saved_conversation: self.conversation,
             prompts: Some((record, list)),
         }
@@ -3213,7 +3353,14 @@ impl Core {
                     .set_aside
                     .as_ref()
                     .map(|kept| kept.events().cloned().collect()),
-                stdout_partial: checkpoint::base64(&self.stdout.partial),
+                stdout_partial: if self.driver.replay_partial_stdout() {
+                    String::new()
+                } else {
+                    checkpoint::base64(&self.stdout.partial)
+                },
+                stderr_through: (self.checkpoint_offset() < self.offset
+                    || self.stderr_through > self.offset)
+                    .then_some(self.offset.max(self.stderr_through)),
                 stderr_partial: checkpoint::base64(&self.stderr.partial),
                 stdout_skipping: self.stdout.skipping,
                 stderr_skipping: self.stderr.skipping,
@@ -3224,6 +3371,7 @@ impl Core {
                     .iter()
                     .map(|intent| IntentV1 {
                         prompt_id: intent.prompt_id.clone(),
+                        client_user_message_id: intent.client_user_message_id.clone(),
                         start: intent.delivery.start(),
                         bytes: checkpoint::base64(&intent.bytes),
                         kind: intent.kind,
@@ -3440,6 +3588,7 @@ impl Core {
         Recovery {
             run: CarriedRun {
                 prompts: Some((record, list)),
+                unconfirmed: self.unconfirmed && !self.opening_unsaved(),
                 warnings,
                 ..Default::default()
             },
@@ -3457,6 +3606,9 @@ pub(crate) struct CarriedRun {
     /// They follow the separator so a load in the new run repeats them.
     pub(crate) warnings: Vec<DirectAgentOutput>,
     pub(crate) conversation: Option<String>,
+    /// An older capture cannot stand in for this root, even while a
+    /// Restart still holds a snapshot from before its withdrawal.
+    pub(crate) unconfirmed: bool,
     /// When reading an old host, the generation it actually saved.
     /// Replaying an opening can advance the live generation again.
     pub(crate) saved_conversation: u64,
@@ -3511,8 +3663,8 @@ pub(crate) struct ClosingReading {
 pub(crate) struct DirectReading {
     pub(crate) status: DirectStatus,
     pub(crate) conversation: Option<String>,
-    /// A clear lost with the host supersedes both an older ID still
-    /// kept for bulk Replace and an earlier launch's ID (R-BWGME).
+    /// A clear lost with the host or a root still awaiting confirmation
+    /// supersedes an earlier launch's ID (R-BWGME).
     pub(crate) lost_clear: bool,
     pub(crate) continues_none: bool,
     /// Whether the host held output nobody read, so that `conversation` may
@@ -3687,6 +3839,9 @@ impl DirectStatus {
 
 /// What the task and the handle share.
 struct Shared {
+    /// Shared by the host task and the session entry. Only runtimes
+    /// in isolated protocol tests have no session to update.
+    capture: Option<crate::service::DirectCapture>,
     /// Closing normally leaves the host untouched. Only the supervisor's
     /// final close supplies a deadline. The runtime watches it separately
     /// from `wake` so even a request waiting for a silent host ends in time.
@@ -3762,7 +3917,13 @@ impl LastConversation {
     /// The displaced core may have read more bytes before losing the
     /// connection, and either core can be dropped first.
     fn observe(&mut self, core: &Core) {
-        if core.opening_unsaved() {
+        if core.unconfirmed && !core.opening_unsaved() {
+            // No older named conversation survives an unconfirmed root.
+            // Keep the same fence against an earlier launch's ID as a
+            // lost clear until the first turn confirms this one.
+            self.named = None;
+            self.pending_clear = Some(core.conversation);
+        } else if core.opening_unsaved() {
             if self
                 .named
                 .as_ref()
@@ -3896,6 +4057,8 @@ struct SharedState {
 #[cfg_attr(not(any(test, feature = "test-seams")), derive(Debug))]
 #[derive(Clone)]
 pub(crate) struct RuntimeConfig {
+    /// Production runtimes share their capture with the session map.
+    pub(crate) capture: Option<crate::service::DirectCapture>,
     #[cfg(any(test, feature = "test-seams"))]
     pub(crate) wire_tap: Option<DirectWireTap>,
     /// See `FaultHooks::agent_adoption_gate`.
@@ -4089,6 +4252,7 @@ impl DirectAgentHandle {
             refused_before: known.refused,
         });
         let shared = Arc::new(Shared {
+            capture: config.capture.take(),
             stop_deadline: watch::channel(None).0,
             state: Mutex::new(SharedState {
                 core: None,
@@ -4132,6 +4296,7 @@ impl DirectAgentHandle {
         let last_named = Self::named_in(&status);
         let (viewers, _) = broadcast::channel(VIEWER_BACKLOG);
         let shared = Arc::new(Shared {
+            capture: None,
             stop_deadline: watch::channel(None).0,
             state: Mutex::new(SharedState {
                 core: None,
@@ -4257,6 +4422,11 @@ impl DirectAgentHandle {
             .commit_attempted
             .lock()
             .expect("direct agent commit lock") = None;
+    }
+
+    /// The session entry must mirror the same withdrawals as this task.
+    pub(crate) fn capture(&self) -> Option<&crate::service::DirectCapture> {
+        self.shared.capture.as_ref()
     }
 
     /// The agent host's socket this runtime drives.
@@ -4695,7 +4865,10 @@ impl DirectAgentHandle {
         let (status, core) = (self.status(), state.core.as_ref());
         let view = core.map(|core| core.driver.view());
         DirectReading {
-            lost_clear: core.is_none() && state.last_named.pending_clear.is_some(),
+            lost_clear: core.map_or_else(
+                || state.last_named.pending_clear.is_some(),
+                |core| core.unconfirmed,
+            ),
             // As [`Self::continues_no_conversation`] answers.
             continues_none: !state.replaced_launch
                 && (view.as_ref())
@@ -4714,14 +4887,18 @@ impl DirectAgentHandle {
     }
 
     /// Read only the history that could survive a racing clear. With
-    /// no core there is no live conversation to check (R-BQ832).
+    /// no core there is no live conversation to check (R-BQ832), but
+    /// an unconfirmed root still rules out a pre-clear snapshot.
     pub(crate) fn restart_decision(&self) -> CarriedRun {
         let state = self.shared.state.lock().expect("direct agent state lock");
         state
             .core
             .as_ref()
             .map(Core::restart_decision)
-            .unwrap_or_default()
+            .unwrap_or_else(|| CarriedRun {
+                unconfirmed: state.recovery.run.unconfirmed,
+                ..Default::default()
+            })
     }
 
     /// What a Restart carries from this run, read together under the
@@ -5444,6 +5621,7 @@ async fn start_replay(
     // the presence of a checkpoint establish whose launch this is.
     // Decoding the checkpoint decides whether we can drive the agent.
     let run_id = Some(run_digest(b"agent-host\0", &info.tag));
+    let end = info.end;
     let restored = tokio::task::spawn_blocking(move || {
         let mut restored = checkpoint::decode(&blob)?;
         if restored.format < checkpoint::FORMAT_V10
@@ -5453,6 +5631,12 @@ async fn start_replay(
         }
         let (driver, protocol) =
             super::restore_driver(kind, &restored.protocol, restored.driver.clone())?;
+        if restored
+            .stderr_through
+            .is_some_and(|at| !driver.replay_partial_stdout() || at < offset || at > end)
+        {
+            return Err(Unreadable::Bound("invalid stderr replay position".into()));
+        }
         // Only the host supplies the checkpoint offset. Accepting a
         // position beyond it could fence out genuine later switches.
         if driver.config_accepted_at() > offset {
@@ -5677,6 +5861,9 @@ async fn serve(
         Ok(started) => started,
         Err(ended) => return ended,
     };
+    // An opening found later in the journal is still speculative.
+    // Its first checkpoint, below, will own the withdrawal instead.
+    let restored_unconfirmed = core.unconfirmed;
     // Only a starting supervisor's runtime, and only until the host has
     // stored a checkpoint this runtime took. After that the stored
     // checkpoint already holds what the clear settled, and anything the run
@@ -5794,6 +5981,12 @@ async fn serve(
         // to viewers or start the protocol on it.
         Ended::Closed
     } else {
+        // The checkpoint can outlive a supervisor that died between
+        // its acceptance and the database write. Do this before marking
+        // the link connected, while no snapshot can reach a viewer.
+        if restored_unconfirmed && let Err(ended) = withdraw_capture(shared).await {
+            return ended;
+        }
         publish_status(shared, true);
         follow(
             shared,
@@ -5855,6 +6048,17 @@ async fn follow(
                 Err(ended) => return ended,
             };
         }
+        if began {
+            // A restored request can already be overdue. Check before
+            // the first handoff and on every round, even with busy stdout.
+            let mut state = shared.state.lock().expect("direct agent state lock");
+            if state.closed {
+                return Ended::Closed;
+            }
+            if let Some(core) = &mut state.core {
+                core.settle_driver_deadline(now_ms());
+            }
+        }
         let flushed = match flush(shared, connection, last_seq).await {
             Ok(flushed) => flushed,
             Err(ended) => return ended,
@@ -5877,7 +6081,7 @@ async fn follow(
         });
         if due == Some(true) {
             match publish_checkpoint(shared, connection, last_seq).await {
-                Ok(at) => {
+                Ok((_, at)) => {
                     checkpointed_at = tokio::time::Instant::now();
                     checkpointed_offset = at;
                 }
@@ -5890,11 +6094,11 @@ async fn follow(
         // first send (module docs of `hosts::agent_client`).
         let ask_info = !connection.input_drained()
             && with_core(shared, |core| core.has_inherited() || core.has_unsent()) == Some(true);
-        let grace = with_core(shared, |core| {
+        let wake_after = with_core(shared, |core| {
             let now = now_ms();
             core.settle_closed_output(now);
             core.settle_lost_input(now);
-            core.closed_output_grace_left(now)
+            core.wake_after(now, began)
         })
         .flatten();
         // A request above (an `Input`'s write, a checkpoint) hands the
@@ -5946,10 +6150,8 @@ async fn follow(
                 }
             }
             () = tokio::time::sleep(config.checkpoint_interval) => {}
-            // Wakes the loop when a closed stdout's or a broken startup
-            // input's grace runs out, so the settles above decide then
-            // rather than at the next checkpoint.
-            () = tokio::time::sleep(grace.unwrap_or_default()), if grace.is_some() => {}
+            // A silent agent may never produce another host event.
+            () = tokio::time::sleep(wake_after.unwrap_or_default()), if wake_after.is_some() => {}
         }
     }
 }
@@ -6213,22 +6415,59 @@ enum Flushed {
     Refused,
 }
 
+/// Stop reporting the previous ID before taking the capture claim.
+/// A ticker holding the claim can still save that ID, but will finish
+/// before our withdrawal. One waiting for it re-reads this watch. No
+/// runtime state lock is held across the claim or the database write.
+async fn withdraw_capture(shared: &Shared) -> Result<(), Ended> {
+    if with_core(shared, |core| {
+        if core.withdraw_capture {
+            shared.status.send_if_modified(|status| {
+                status
+                    .core
+                    .as_mut()
+                    .and_then(|old| old.conversation.take())
+                    .is_some()
+            });
+        }
+        core.withdraw_capture
+    }) != Some(true)
+    {
+        return Ok(());
+    }
+    if let Some(capture) = &shared.capture {
+        capture
+            .withdraw(|| is_closed(shared))
+            .await
+            .map_err(|error| {
+                Ended::Lost(format!(
+                    "could not withdraw the previous conversation: {error:#}"
+                ))
+            })?;
+    }
+    with_core(shared, |core| core.withdraw_capture = false);
+    Ok(())
+}
+
 /// Checkpoint the core as it is now, encoding on the blocking pool, and wait
-/// for the host to accept it. Returns the offset it stands at.
+/// for the host to accept it. Return the journal position for reconnect
+/// and the processed position for checkpoint cadence. They differ while
+/// a private reply is split across reads.
 async fn publish_checkpoint(
     shared: &Shared,
     connection: &mut AgentConnection,
     last_seq: &mut u64,
-) -> Result<u64, Ended> {
-    let Some((offset, body, mark, saved)) = with_core(shared, |core| {
+) -> Result<(u64, u64), Ended> {
+    let Some((offset, processed, body, mark, saved)) = with_core(shared, |core| {
         (
+            core.checkpoint_offset(),
             core.offset(),
             core.checkpoint_body(),
             core.input_mark(),
             core.prompt_acknowledgement(),
         )
     }) else {
-        return Ok(0);
+        return Ok((0, 0));
     };
     let blob = tokio::task::spawn_blocking(move || checkpoint::encode(body))
         .await
@@ -6247,13 +6486,27 @@ async fn publish_checkpoint(
     match reply {
         Ok(CheckpointReply::Accepted { seq, .. }) => {
             *last_seq = seq;
+            // Output fed during the request can open a later root.
+            // Only release the switch covered by this acknowledgement.
+            if with_core(shared, |core| {
+                core.unsaved_opening.is_some_and(|seq| seq < mark)
+            }) == Some(true)
+                && !is_closed(shared)
+                && let Err(ended) = withdraw_capture(shared).await
+                && !is_closed(shared)
+            {
+                return Err(ended);
+            }
+            // Close can also win while withdrawal waits for the capture
+            // lock. No viewer can attach then. Adoption owes the withdrawal,
+            // but this host already saved the input and needs no retry.
             with_core(shared, |core| core.checkpoint_accepted(mark, saved));
             shared
                 .state
                 .lock()
                 .expect("direct agent state lock")
                 .checkpoint_stored = true;
-            Ok(offset)
+            Ok((offset, processed))
         }
         Ok(CheckpointReply::Rejected { reason, .. }) => Err(Ended::Lost(format!(
             "the agent process rejected a checkpoint: {reason:?}"
@@ -6299,7 +6552,7 @@ async fn resume_deferred_output(
     connection: &mut AgentConnection,
     last_seq: &mut u64,
 ) -> Result<u64, Ended> {
-    let at = publish_checkpoint(shared, connection, last_seq).await?;
+    let (at, processed) = publish_checkpoint(shared, connection, last_seq).await?;
     // The new connection is held to what every contact is (module docs,
     // "Deferring the agent's output"): a closed runtime makes none, and the
     // socket directory is checked first. Both end the connection the way
@@ -6334,7 +6587,7 @@ async fn resume_deferred_output(
         core.resume_output();
     });
     *connection = resumed;
-    Ok(at)
+    Ok(processed)
 }
 
 #[cfg(test)]

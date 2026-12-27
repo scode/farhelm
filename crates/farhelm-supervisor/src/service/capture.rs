@@ -1,7 +1,9 @@
 //! Durable conversation identities and report reconciliation.
 //!
-//! Only accepted reports introduce new identities. Historical stored identities
-//! remain usable regardless of their source; this module never selects a vendor
+//! Only accepted reports introduce new identities. A directly integrated
+//! agent can also explicitly withdraw one before publishing a new root.
+//! Historical stored identities remain usable regardless of their
+//! source. This module never selects a vendor
 //! record by searching a directory. Each refresh takes the session's report claim
 //! before copying the stored binding into its mirror. It never reads Codex or
 //! Grok vendor files; reports establish readiness and Restart checks it when used.
@@ -12,8 +14,8 @@ use super::core::{SessionEntry, Supervisor};
 use crate::agent_kind::screen_reader::{ScreenState, reader_for};
 use crate::launch::LaunchArtifacts;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tracing::warn;
 
@@ -44,7 +46,8 @@ pub type CaptureGate =
 /// identity so memory and row-derived offers use the same evidence.
 #[derive(Debug, Clone)]
 pub(crate) enum CaptureState {
-    /// No stored conversation is available; use the uncaptured fallback.
+    /// No stored conversation is available. A direct agent with an
+    /// unconfirmed root also withholds the runtime fallback.
     Unclaimed,
     /// A committed identity, loaded from a row or installed after a report write.
     /// Another accepted report can replace it when the agent starts a new
@@ -55,7 +58,97 @@ pub(crate) enum CaptureState {
     },
 }
 
+/// The runtime can adopt its host before the session map exists. Give
+/// it the same capture claim as report admission, and bind the session
+/// entry to the same mirror whichever of them gets there first.
+#[derive(Clone, Debug)]
+pub(crate) struct DirectCapture {
+    id: String,
+    generation: i64,
+    store: crate::store::SessionStore,
+    locks: Arc<super::core::KeyedLocks>,
+    may_record: Arc<std::sync::atomic::AtomicBool>,
+    mirror: Arc<OnceLock<Arc<Mutex<CaptureState>>>>,
+    hints: Arc<OnceLock<Arc<super::hints::ChangeHints>>>,
+}
+
+impl DirectCapture {
+    /// Bind the write to the row's generation. Its adopted host can
+    /// still carry an earlier generation after an unsuccessful Restart.
+    pub(super) fn new(
+        id: &str,
+        generation: i64,
+        store: &crate::store::SessionStore,
+        locks: &Arc<super::core::KeyedLocks>,
+        may_record: &Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        Self {
+            id: id.to_owned(),
+            generation,
+            store: store.clone(),
+            locks: Arc::clone(locks),
+            may_record: Arc::clone(may_record),
+            mirror: Default::default(),
+            hints: Default::default(),
+        }
+    }
+
+    /// A withdrawal before entry publication wins over the older row
+    /// the reload read. A second reload keeps a held runtime's mirror.
+    pub(super) fn mirror(&self, initial: CaptureState) -> Arc<Mutex<CaptureState>> {
+        Arc::clone(self.mirror.get_or_init(|| Arc::new(Mutex::new(initial))))
+    }
+
+    /// Startup has no listeners until the runtime's status watch starts.
+    pub(super) fn watch(&self, hints: &Arc<super::hints::ChangeHints>) {
+        self.hints.get_or_init(|| Arc::clone(hints));
+    }
+
+    /// Serialize with the ticker's second read of the runtime report.
+    /// The runtime must already have stopped reporting the old ID. It
+    /// must hold no state lock here, as offer computation can take that
+    /// lock under the mirror mutex.
+    pub(crate) async fn withdraw(&self, closed: impl FnOnce() -> bool) -> anyhow::Result<()> {
+        let _claim = self.locks.claim(&self.id).await;
+        // A failed Delete can reopen the same generation while this
+        // runtime waits. The closed runtime has no viewers, and its
+        // replacement will repeat any withdrawal the host saved.
+        anyhow::ensure!(!closed(), "the agent runtime was closed");
+        anyhow::ensure!(
+            self.may_record.load(Ordering::SeqCst),
+            "session recording is unavailable"
+        );
+        anyhow::ensure!(
+            self.store
+                .withdraw_direct_conversation(&self.id, self.generation)
+                .await?,
+            "the session changed before the previous conversation could be withdrawn"
+        );
+        let mirror = self.mirror(CaptureState::Unclaimed);
+        let mut state = mirror.lock().expect("capture mutex poisoned");
+        if state.committed_conversation().is_some() {
+            *state = CaptureState::Unclaimed;
+            if let Some(hints) = self.hints.get() {
+                hints.mark();
+            }
+        }
+        Ok(())
+    }
+}
+
 impl CaptureState {
+    /// A direct agent can change the offer before its entry exists.
+    /// Other sessions always start with the value read by the caller.
+    pub(super) fn for_run(
+        self,
+        direct: Option<&crate::direct_agent::DirectAgentHandle>,
+    ) -> Arc<Mutex<Self>> {
+        match direct.and_then(|handle| handle.capture()) {
+            Some(capture) => capture.mirror(self),
+            None => Arc::new(Mutex::new(self)),
+        }
+    }
+
     /// The committed identity used to construct the session's restart offer.
     pub(crate) fn committed_conversation(&self) -> Option<&str> {
         match self {
@@ -77,8 +170,8 @@ impl CaptureState {
     }
 
     /// Publish a committed report, including replacements after `/clear` or `/new`.
-    /// An empty observation cannot erase a stored identity; explicit withdrawal
-    /// is represented by the integration's committed, non-ready locator.
+    /// An empty observation cannot erase a stored identity. A direct
+    /// agent's explicit withdrawal goes through [`DirectCapture::withdraw`].
     pub(crate) fn advance(&mut self, next: CaptureState) -> bool {
         if matches!(next, Self::Reported { .. }) {
             *self = next;

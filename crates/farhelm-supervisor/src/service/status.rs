@@ -576,11 +576,8 @@ pub(super) fn session_restart_offer(entry: &SessionEntry) -> RestartOffer {
 /// [`DirectAgentHandle::reading`], which take the runtime's state lock. The listing reads it before it
 /// locks the capture, but [`super::capture::advance_capture`] reads it
 /// while its callers hold the capture mutex, so the runtime's lock is
-/// taken inside a capture mutex there. That is safe only because the
-/// runtime (`crate::direct_agent`) never takes a capture mutex. A change
-/// that lets it take one makes this nesting a possible deadlock, and must
-/// first move the flag's read in `advance_capture`'s callers ahead of
-/// their capture lock.
+/// taken inside a capture mutex there. A runtime withdrawing a capture
+/// therefore releases its state lock before taking the capture mutex.
 pub(crate) fn entry_restart_offer(
     entry: &SessionEntry,
     continues_none: bool,
@@ -678,7 +675,8 @@ pub(super) fn gone_conversation<'a>(
     direct: Option<&'a DirectReading>,
 ) -> Option<&'a str> {
     if let Some(reading) = direct {
-        // Bulk Replace can still see an older ID in this reading.
+        // A lost clear or an unconfirmed root supersedes the previous
+        // launch's ID even though neither supplies a new one.
         if reading.lost_clear {
             return None;
         }

@@ -9,6 +9,14 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-27 (R-072SE, R-X3YRS, R-ANJE2, R-035YF, R-WZ1M0, R-ZWYMS, R-3XDE5, R-S249S) The maintainer chose automatic
+  review for Guarded Codex (Farhelm), with human review conditional on being able to show the full permissions and
+  decisions. A switch to unrestricted access ends the protocol run because interrupting a turn alone cannot establish
+  containment. Codex reintroduces developer instructions at compaction, so the maintainer chose to append to the
+  effective value despite the copy in the thread's history. Opening a thread doesn't prove Codex has saved it. The
+  maintainer chose to withdraw the old Restart target before showing a new conversation and accepted that even a
+  confirmed thread might not yet be on disk. See decisions 4–6 in plan `direct-agent-codex`.
+
 - 2026-12-27 (R-ZED3J, R-3WWNF, R-HMFAM, R-JQ5EK, R-04E0J) The maintainer chose to let Codex (Farhelm) use the
   destination's existing sign-in. The app-server guide allows continued use by local or open-source apps but leaves the
   case of a new local app unclear. With the trust switch off, the maintainer chose to let Codex save trust for a project

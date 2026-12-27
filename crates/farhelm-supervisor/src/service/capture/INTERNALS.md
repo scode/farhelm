@@ -10,7 +10,7 @@ a product promise holds are in the harness parts; the facts below are how this m
 **Capture state and reconciliation**
 
 - R-ABQ1B: A session's in-memory capture state holds either no identity or one stored identity with its ownership
-  version.
+  version. A direct agent's explicit withdrawal clears the mirror under the capture claim before publication.
 - R-6GQX1: Beyond R-SMPC8, reload preserves historical identities regardless of source, without re-verifying old scan
   locators.
 - R-JX26X: Each capture refresh takes the per-session capture claim before reloading the durable row into its mirror,
@@ -132,27 +132,31 @@ a product promise holds are in the harness parts; the facts below are how this m
 **The instructions pointer**
 
 - R-8WV94: Beyond R-ANJE2, with `--announce` the start hook prints its one pointer line after writing its report.
-- R-36P1Z: There is no Codex fallback for the pointer: no file under the state directory and no
-  `model_instructions_file` or `instructions` override.
+- R-36P1Z: Terminal Codex gets the pointer through its start hook, Codex (Farhelm) through developer instructions when
+  safe (R-ANJE2). Neither gets a fallback file or a base instruction override.
 - R-FK6ZG: Muse gets the same `--announce` pointer line through SessionStart stdout, with no delivery overlay; its Stop
   command omits `--announce`.
 - R-X04V0: The pointer is one short ASCII line and must not start with `{` and end with `}`.
-- R-E8CAF: Extra instructions are delivered only beside the pointer and only at start, per agent (list in detail);
-  nothing extra is written to disk beyond Codex's per-launch profile, which holds its start hook.
+- R-E8CAF: Deliver extra instructions only beside the pointer at conversation start or resume (including a direct
+  agent's `/clear`). Terminal Codex's profile and Codex (Farhelm)'s thread can hold them on disk (R-6K6BY).
 - R-0HP9G: The full instructions print only on demand through `farhelm agent instructions`, whose verb list is generated
   from the binary's clap definition.
 - R-4YEEQ: Beyond R-035YF, `FARHELM_AGENT_INSTRUCTIONS` (`on` by default, also when unset or empty; `off`) is read once
   at supervisor start and carried as a seam value.
-- R-T4TAR: Beyond R-V10HW, the hooks switch and the instructions switch stay separate; any skip that suppresses
-  injection also suppresses the pointer.
+- R-T4TAR: The hooks switch and the instructions switch stay separate. Skipping hook injection suppresses a pointer
+  delivered by that hook. Direct agents need no hook (R-V10HW).
 
 ## Rules
 
 ### R-ABQ1B: In-memory capture state
 
-New identities come only from accepted reports (R-H4XZZ).
+New identities come only from accepted reports (R-H4XZZ). An empty observation leaves the capture alone. An explicit
+withdrawal (R-W5NN8) leaves the mirror empty, even on adoption before the session entry exists. Hold the same claim from
+the durable write through the mirror change that the ticker takes before rereading a report (R-K32D7). Otherwise an
+earlier report could put the cleared conversation back. A changed offer owes a listing hint (R-MQYER).
 
 enforced_by: test:crates/farhelm-supervisor/src/service/capture.rs::only_another_identity_can_replace_a_stored_identity,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_withdrawal_serializes_with_conversation_reports,
 review
 
 ### R-6GQX1: Reload keeps historical identities
@@ -631,10 +635,9 @@ test:crates/farhelm/tests/e2e/hook_identity.rs::an_announcing_hook_prints_exactl
 
 ### R-36P1Z: No Codex fallback
 
-Codex injects a `SessionStart` hook's plain-text stdout as developer context, so the pointer uses that path for Codex
-too.
-
-Why: the overrides exist but replace the vendor's own base instructions rather than adding to them.
+Terminal Codex injects the `SessionStart` hook's plain-text stdout as developer context. Codex (Farhelm) can append to
+the effective `developer_instructions`. If their value is uncertain, omit the whole addition (R-ANJE2). A file under the
+state directory or a `model_instructions_file` or `instructions` override would risk replacing Codex's own text.
 
 enforced_by: review
 
@@ -656,11 +659,13 @@ enforced_by: test:crates/farhelm/src/hook.rs::the_pointer_line_is_plain_single_l
 
 ### R-E8CAF: Delivering extra instructions
 
-- Claude, Codex and Muse: on the injected start hook as `--extra-instructions` (carried on the command because Muse
-  scrubs its hooks' environment). Codex's start hook, and so the instructions, sit in its per-launch profile file in
-  `$CODEX_HOME` until a Restart or Delete unlinks it (R-T7RS3).
+- Claude, terminal Codex and Muse: on the injected start hook as `--extra-instructions` (carried on the command because
+  Muse scrubs its hooks' environment). Codex's start hook, and so the instructions, sit in its per-launch profile file
+  in `$CODEX_HOME` until a Restart or Delete unlinks it (R-T7RS3).
 - Goose: in `FARHELM_GOOSE_EXTRA_INSTRUCTIONS` for its reporter.
 - Pi and OMP: in the one `--append-system-prompt` value they already get (OMP keeps only the last such flag).
+- Direct agents receive the launch's instructions over their protocol (R-ANJE2), including on `/clear`. For Codex
+  (Farhelm) the same conditions as for the pointer apply to the entire block (R-36P1Z).
 
 The hook prints them on the line after the pointer, so stdout still starts with the pointer.
 
@@ -690,10 +695,10 @@ test:crates/farhelm-supervisor/src/service/core.rs::a_startup_instructions_switc
 
 ### R-T4TAR: Two separate switches
 
-Beyond R-V10HW (a launch with no hook has no pointer either).
+Direct agents get the pointer over their protocol even when hooks are off, subject to R-ANJE2.
 
-Why: they fail in different directions: no hooks costs identity capture, no pointer costs an agent knowing the CLI
-exists.
+For an agent that reports through a hook, skipping the hook costs identity capture. Skipping just the pointer can leave
+the agent unaware of the CLI.
 
 enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::instruction_delivery_follows_the_start_expansion,
 review

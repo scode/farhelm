@@ -20,7 +20,7 @@ part.
   `--settings` and R-Q6EV7's older launches with a bare `--` in Custom flags; evidence loss: R-XH7Z4).
 - R-3XDE5: Restart is offered only when Farhelm knows the agent type, has captured the conversation and can resume it;
   otherwise Restart is unavailable, never a fresh start or another command (only R-KFY26 runs a fresh command, see also
-  R-X7AK4 and R-Q6EV7's older launches).
+  R-X7AK4 and R-Q6EV7's older launches). A new Codex (Farhelm) root needs confirmation (R-S249S).
 - R-KFY26: When the session's Claude conversation has no recorded finished turn and its reported transcript file is
   missing after stop, Restart runs the start command, clears the capture (R-XV9Y4) and notifies, naming the dropped
   conversation — the only case Restart runs a fresh command (see R-X7AK4; named/plain-ID/pre-stop exceptions in detail).
@@ -103,8 +103,9 @@ part.
 - R-4JAN2: Conversation-identity integration is required for Claude Code, Codex, Goose, Pi, Muse, Grok, Antigravity
   (TUI) and the directly integrated harnesses (Antigravity (Farhelm)), subject to the accepted gaps in this part and the
   harness parts.
-- R-H4XZZ: Farhelm identifies an agent's conversation only from the harness's own explicit, accepted report (for a
-  directly integrated harness, the conversation its protocol reports), never by scanning vendor state or inference.
+- R-H4XZZ: Farhelm identifies an agent's conversation only from the harness's own explicit, accepted report, never by
+  scanning vendor state or inference. A directly integrated harness reports the conversation over its protocol. For
+  Codex (Farhelm) only the persistent root in the opening reply counts.
 - R-A01NM: Every identity report through an external hook or extension channel carries a closed vendor discriminator; a
   report for a session of another agent type is refused before vendor state is read. The discriminator routes; it does
   not prove.
@@ -120,8 +121,10 @@ part.
 - R-JY2D3: Unreliable heuristics such as correlating vendor files with a launch are not supported; checking the exact
   file a report names is verification, not identification.
 - R-S249S: A launch with no accepted report has no captured identity and refuses Restart (pointing to Replace / Replace
-  with, R-2RVX3), including after a fresh Claude start clears capture (R-XV9Y4; Grok/Antigravity notes and R-1DHJ0 in
-  detail).
+  with, R-2RVX3), including after a fresh Claude start clears capture (R-XV9Y4, Grok/Antigravity notes and R-1DHJ0 in
+  detail). Before showing a new Codex (Farhelm) root, including after `/clear`, durably withdraw any previous capture
+  for that run. Keep Restart unavailable until Codex accepts or completes the first user turn or a cold read verifies
+  the root. Confirmation cannot guarantee that Codex has flushed the record.
 - R-SMPC8: Identities stored by earlier versions remain usable under the same per-type Resume rules, whatever their
   source. Old Grok additionally requires proof that unified Grok can reopen that conversation using the unchanged stored
   command and permissions.
@@ -194,6 +197,9 @@ silently loses the conversation is a bug, not a fallback, apart from the accepte
 R-AZTQ6, R-6HGQG, R-WB6GW, R-T7RS3 and R-6BT3F name, R-ESR6G's Claude launches with hooks skipped or overridden by
 `--settings` and R-Q6EV7's older launches with a bare `--` in Custom flags. Only R-KFY26 runs a fresh command. Grok
 Build 2.x may itself open a new conversation after a visible failure (R-X7AK4).
+
+For Codex (Farhelm), knowing the root thread ID alone does not establish that Codex can reopen it (R-S249S). A later
+failure to resume is visible. Never fall back to a fresh thread or a thread from before `/clear`.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::only_a_resume_offer_relaunches,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::the_restart_offer_reflects_exactly_what_could_honestly_be_run
@@ -566,10 +572,13 @@ naming another conversation than the one asked for is refused and fails the star
 (`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC). Farhelm talks to the agent directly, so no hook or callback is
 involved, and hook reports for such a session are refused.
 
+For Codex (Farhelm) only the persistent root named in the opening reply identifies the conversation. A child thread or a
+thread announcement cannot supply that identity. Confirmation for Restart is separate (R-S249S).
+
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::an_unhooked_claude_session_cannot_be_restarted_after_input,
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_resumes_with_session_resume_keeping_the_carried_transcript,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_opening_keeps_the_capture_and_records_none,
-review
+test:crates/farhelm-supervisor/src/direct_agent/codex/tests.rs::unsafe_opening_never_publishes_a_root, review
 
 ### R-A01NM: The vendor discriminator
 
@@ -656,8 +665,17 @@ and start fresh again, silently leaving the new run's turns behind.
 A directly integrated agent whose protocol never reported a conversation is such a launch too: its Restart is refused
 with that reason, and Replace starts it over.
 
+Codex (Farhelm) can name a new thread before it has saved anything. Before publishing that conversation, the supervisor
+must withdraw the prior Restart target on disk for the same launch generation. An older run cannot withdraw its
+successor's capture. Reconnecting or rebooting after a published clear cannot bring back the old ID. The new thread
+stays unconfirmed until Codex accepts or completes its first user turn or an independent cold metadata read verifies it.
+Even then Codex gives no assurance that the write has reached disk (R-3XDE5).
+
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::an_unhooked_claude_session_cannot_be_restarted_after_input,
 test:crates/farhelm/tests/e2e/structured_launches.rs::a_stored_direct_agent_session_without_a_conversation_refuses_a_plain_restart,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests/codex.rs::format_eleven_codex_adopts_an_unfinished_opening,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unconfirmed_root_withdraws_only_its_own_generations_capture,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_withdrawal_serializes_with_conversation_reports,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::a_claude_restart_starts_fresh_until_claude_saves_then_resumes,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_restart_before_claude_saved_anything_runs_the_start_command,
 test:crates/gui/farhelm-gui/src/session_list/restart.rs::restart_hover_explains_grok_hook_setup_from_the_launch, review

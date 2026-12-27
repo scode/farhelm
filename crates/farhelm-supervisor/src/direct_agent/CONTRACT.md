@@ -1,7 +1,7 @@
 +++
-summary = "Directly integrated agents in the supervisor: the runtime that drives an agent host and speaks the agent's protocol (ACP for Antigravity (Farhelm)), status derivation, checkpoints readable forever, write-ahead delivery of what the user does, the bounded transcript, pending permission requests and question forms across reconnects, viewers served a snapshot and live events, prompts delivered by other agents; and the lifecycle side: re-adoption across supervisor restarts, Restart, Stop, Delete, protocol capture and the agent-host orphan reclaim."
+summary = "Directly integrated agents in the supervisor: the runtime that drives an agent host and speaks the agent's protocol (ACP for Antigravity, app-server for Codex), status derivation, checkpoints readable forever, write-ahead delivery of what the user does, the bounded transcript, pending permission requests and question forms across reconnects, viewers served a snapshot and live events, prompts delivered by other agents; and the lifecycle side: re-adoption across supervisor restarts, Restart, Stop, Delete, protocol capture and the agent-host orphan reclaim."
 depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/agent-host","crates/terminal-host"]
-implements = ["direct-agents","environments-credentials","agent-integration","agent-cli-launch","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts","destructive-consent","host-operation-waits","hosts-provisioning","session-view"]
+implements = ["direct-agents","environments-credentials","agent-integration","agent-cli-launch","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","harness-codex","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts","destructive-consent","host-operation-waits","hosts-provisioning","session-view"]
 implements_rules = ["R-CH7N8", "R-07RYQ", "R-G9KB0", "R-1E79V", "R-0NRH2", "R-AM9XZ"]
 
 [[owns]]
@@ -579,6 +579,11 @@ path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v10/"
 tag = "permanent"
 reason = "checkpoint format 10 goldens and their expected views (permanent surface, never regenerated)"
 
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v11/"
+tag = "permanent"
+reason = "checkpoint format 11 goldens and their expected views (permanent surface, never regenerated)"
+
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
@@ -629,8 +634,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 **Checkpoints**
 
 - R-AE47K: Every checkpoint format, a launch's initial one included, stays readable by every later supervisor. Each
-  format keeps golden blobs adopted under test. Format 10 freezes the prompt record, list and delivery evidence (field
-  checks, older prompts and derived IDs in detail).
+  format keeps golden blobs adopted under test. Format 11 adds Codex alongside ACP and keeps format 10's prompt record,
+  list and delivery evidence (field checks, older prompts and derived IDs in detail).
 - R-HADPJ: Refuse an unreadable checkpoint (one a newer supervisor wrote, or a malformed, truncated or hostile blob)
   without a panic and leave its host untouched (authoritative Unknown unless Error applies under R-BDDCN); an unreadable
   or unfittable event in a readable checkpoint becomes one notice, never a silent gap.
@@ -649,7 +654,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   exclude each other (late output and local refusals in detail). A retraction is shown to viewers only once an accepted
   checkpoint holds it. Announce the first checkpoint holding a prompt as waiting or sent and the first holding its
   undelivered entry. Warn on broken-stdin loss (which fails a start whose agent outlives it by five seconds) and
-  uncheckpointed loss after reconnect (detail).
+  uncheckpointed loss after reconnect (detail). On a Codex protocol failure withdraw unsafe writes still in the
+  runtime's hands.
 - R-2G0T3: Pending permission requests survive viewer disconnects and supervisor restarts with their fixed arrival
   action and options independent of trimmed history; cancel oversize or unshowable requests, ones with a blank choice
   label or a missing, empty or duplicate agent answer ID (a saved one is hidden, then cancelled once adoption has caught
@@ -670,17 +676,19 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 
 **The protocol**
 
-- R-A6JEC: Apply mode, model and effort before the first turn and after `/clear` (a model or effort the agent does not
-  offer is a warning: R-ZE9PQ). Save the active pair on an accepted `/model` or `/effort`. When plain Restart carries
-  it, its exact IDs replace both launch selectors (an absent ID leaves that setting to the agent), and a fallback at
-  Restart or `/clear` updates it only when setup finishes normally. Warn when any setting answer, the user's own
-  included, reports another value or omits the requested choice, or, for the user's own mode change, does not say which
-  mode is active. A named start continues by resume or load or fails (uncontinuable runs capture nothing new and
-  withdraw Restart of that launch; unusable or >128 B opening IDs, a resume or load answered with another conversation,
-  and a protocol version other than 1 fail; load replay, superseded changes and answer order in detail).
-- R-GB1W8: Unhandled agent updates show once as a dim notice, unhandled agent requests are refused (except under a
-  waiting request's ID, R-FW5K0), and non-protocol output is noticed a few times then skipped, though a broken JSON line
-  can count as lost output, which is always noticed, or make later permission requests be cancelled (R-2G0T3; detail).
+- R-A6JEC: Codex checks the gateway, provider, instructions and effective permissions before accepting a root. On ACP
+  apply mode, model and effort before the first turn and after `/clear` (a model or effort the agent does not offer is a
+  warning: R-ZE9PQ). Save the active pair on an accepted `/model` or `/effort`. When plain Restart carries it, its exact
+  IDs replace both launch selectors (an absent ID leaves that setting to the agent), and a fallback at Restart or
+  `/clear` updates it only when setup finishes normally. Warn when any setting answer, the user's own included, reports
+  another value or omits the requested choice, or, for the user's own mode change, does not say which mode is active. A
+  named start continues by resume or load or fails (uncontinuable runs capture nothing new and withdraw Restart of that
+  launch; unusable or >128 B opening IDs, a resume or load answered with another conversation, and a protocol version
+  other than 1 fail; load replay, superseded changes and answer order in detail).
+- R-GB1W8: Codex keeps client and server IDs separate and fails on ambiguous messages or unanswered setup requests. On
+  ACP unhandled agent updates show once as a dim notice, unhandled agent requests are refused (except under a waiting
+  request's ID, R-FW5K0), and non-protocol output is noticed a few times then skipped, though a broken JSON line can
+  count as lost output, which is always noticed, or make later permission requests be cancelled (R-2G0T3; detail).
   Consume session info and usage quietly. Keep only valid context for the current ready run, conversation and model
   (validation and resets in detail).
 - R-FW5K0: On a connection that was offered ACP forms, hold each form of the open turn for the user and answer its
@@ -691,7 +699,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   an answer (reply table and withdrawals in detail).
 - R-3CZP5: Switching to an unrestricted mode latches YOLO for the run (kept across `/clear`); a Guarded launch that
   cannot be guarded, or a Guarded clear that loses output after its new conversation opened and before its setup
-  finished, fails before the first turn or cleared conversation's first (detail).
+  finished, fails before the first turn or cleared conversation's first (detail). Codex also fails if it loses the
+  agreed permissions during a session, withholding prompts and grants and interrupting the active root turn.
 - R-BWGME: `/clear` opens a fresh conversation (resetting the transcript and detaching viewers to attach again) only on
   a ready, idle run that holds no prompt, never resending the initial prompt. Otherwise it is refused with the reason
   and changes nothing. Until the agent names the new conversation, refuse a viewer's prompt by ID. The app holds
@@ -706,14 +715,14 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-ZE9PQ: Take the snapshot, prompt record and undelivered list under the attachments lock that replaces the old
   viewer. Attach serves one snapshot, the record and list in `Prompts` messages, `ReplayComplete`, then live events,
   only while connected to the host (refused before takeover otherwise, with the link's reason, or as not found with the
-  way out once the host is gone, and refused to retry while a cleared conversation or a queue removal awaits its
-  checkpoint); detach viewers on re-adoption, a host refused for good or gone, Restart, transcript replacement or a
-  refusal that won't fit the backlog. `PromptsSaved` is live only. Phase, queue, pending-change and turn uncertainty
-  changes are live only. The snapshot supplies all four, including lost continuity even without a retained gap. Keep the
-  uncertain turn's start for identity and omit elapsed time through its end. Pass over stdout and gaps after the exit,
-  or once the protocol stream closed or was given up on with an Error (ordering in detail). In snapshots and live
-  metadata, drop context before it costs any other data. Omit it from both and skip usage-only updates unless the full
-  metadata fits a live update with the largest pair (detail).
+  way out once the host is gone, and refused to retry while a cleared conversation, a change of root confirmation or a
+  queue removal awaits publication). Detach viewers on re-adoption, a host refused for good or gone, Restart, transcript
+  replacement or a refusal that won't fit the backlog. `PromptsSaved` is live only. Phase, queue, pending-change and
+  turn uncertainty changes are live only. The snapshot supplies all four, including lost continuity even without a
+  retained gap. Keep the uncertain turn's start for identity and omit elapsed time through its end. Pass over stdout and
+  gaps after the exit, or once the protocol stream closed or was given up on with an Error (ordering in detail). In
+  snapshots and live metadata, drop context before it costs any other data. Omit it from both and skip usage-only
+  updates unless the full metadata fits a live update with the largest pair (detail).
 - R-HCKBW: Hold the attachments lock from ownership check through delivery, and refuse input from an attachment made
   before the runtime last rebuilt its state from a checkpoint or a clear last opened a conversation (a stop aimed at a
   queued prompt from one does nothing, silently). Runtime refusals go to that viewer alone, naming the prompt, the
@@ -768,11 +777,12 @@ the refusal until it adopts the host or finds it gone.
 
 Error is the product's Error for a directly integrated agent (R-NDD3T, R-158VX): the run could not open its protocol
 session (a failed start, including a startup message lost to a stdin the agent closed while staying alive, R-650Q4) or
-lost it (stdout closing with no exit, R-8SQ2T, or a request ID used for two waiting requests, R-FW5K0). Its failure
-report ranks above the agent's exit (R-BDDCN), so the session keeps showing Error, with the message naming the cause,
-after the process ends. A user's Stop while the session was still starting, before any failure, is not a failure, even
-when stopping the agent breaks its stdin before it is reaped within R-650Q4's five seconds: the session is Exited with
-the stop's annotation (R-158VX, R-BDDCN). A run that had already failed keeps its Error after a Stop.
+lost it (stdout closing with no exit, R-8SQ2T, a request ID used for two waiting requests, R-FW5K0, or losing
+confirmation of the root's permissions, R-3CZP5). Its failure report ranks above the agent's exit (R-BDDCN), so the
+session keeps showing Error, with the message naming the cause, after the process ends. A user's Stop while the session
+was still starting, before any failure, is not a failure, even when stopping the agent breaks its stdin before it is
+reaped within R-650Q4's five seconds: the session is Exited with the stop's annotation (R-158VX, R-BDDCN). A run that
+had already failed keeps its Error after a Stop.
 
 The Error's `agent_ended` says whether the runtime knows the agent's process has ended: set when nothing serves the host
 any more (`Link::Gone`) or an open runtime witnessed the exit on a host it has not refused for good, and clear while the
@@ -782,7 +792,7 @@ witnessed, since a closed or refused runtime cannot speak for the host (R-1PMHJ)
 treat a stopped failed agent as ended while the session keeps showing its Error.
 
 A failed start stays failed: an answer the agent gives late to a request the start was waiting on changes nothing, and
-nothing more is sent to the agent.
+nothing more is sent to the agent except refusals of Codex requests.
 
 A conversation clear (R-BWGME) is no startup: the session stays Idle while it runs, with no Running in between, and the
 agent's stderr meanwhile is not shown as checkout notices (R-8SQ2T). A clear whose new conversation cannot be guarded
@@ -854,11 +864,24 @@ renamed, retyped or removed, and a change that cannot keep that is a new format 
 golden blobs are adopted by a real runtime against a real host, not only decoded, and are never regenerated: a new
 format adds its own beside them.
 
-This build writes format 10. It adds the prompt record and undelivered list, the number of conversations opened by
-`/clear` in this run, the prompt ID on each unwritten prompt and on the turn it started, and the driver's evidence about
-outstanding prompt requests, including those whose turns have split (R-ACCKR). These are frozen fields (R-FTVTY). Refuse
-them under an older header, even empty or null. Refuse a record or list past its bounds (R-PS4ZX) or with a repeated ID
-(R-HADPJ). A transcript row remains an ordinary stream event.
+This build writes format 11. The launch kind selects the driver. Its protocol must match the checkpoint's, and only
+format 11 can name `codex`. Keep the run tag, request counter and outstanding calls with their absolute deadlines,
+provider ID, root and confirmation state, active turn ID, initial prompt ID, failure and warning state and YOLO latch
+across adoption. Refuse inconsistent setup phases and repeated outstanding request IDs. Continue from the saved step,
+even partway through an opening reply. Never initialize an established connection again.
+
+Format 11 adds the optional Guarded reviewer to the launch plan (only automatic review on Guarded Codex), and a distinct
+`client_user_message_id` to every Codex prompt in the write-ahead record and nowhere else (R-650Q4). Reject either field
+under an older header even when null. Reserve the queue's intent (default or explicit queue) and target turn for a held
+steer. An ACP queue holds neither field. A Codex turn must keep every prompt ID it takes, including steers. The prompt
+record reserves `Refused` for a conclusive refusal. A supervisor unable to display that outcome refuses adoption
+(R-HADPJ).
+
+Format 10 adds the prompt record and undelivered list, the number of conversations opened by `/clear` in this run, the
+prompt ID on each unwritten prompt and on the turn it started, and the driver's evidence about outstanding prompt
+requests, including those whose turns have split (R-ACCKR). These are frozen fields (R-FTVTY). Refuse them under an
+older header, even empty or null. Refuse a record or list past its bounds (R-PS4ZX) or with a repeated ID (R-HADPJ). A
+transcript row remains an ordinary stream event.
 
 Adopting formats 1–9 starts with an empty list and a conversation count of zero. Count prompts already written as read.
 Keep outstanding prompts, deriving the record's ID from the run and any missing prompt IDs from the run and their
@@ -876,7 +899,7 @@ what viewers see; and in the record of unwritten messages, the user's response t
 question in the transcript or `set_aside` is an ordinary event. Check the three fields' presence in raw JSON and refuse
 each under formats 1–7, even when null, false, zero or empty, and refuse that message kind there too (R-HADPJ). Adopting
 formats 1–7 starts with no forms offered and no question waiting: such a connection was never told that it may ask, and
-an adoption never tells it. Under formats 8–10 the waiting questions are held to the stream's bounds and to the rest of
+an adoption never tells it. Under formats 8–11 the waiting questions are held to the stream's bounds and to the rest of
 the state. A question on a connection never offered forms, outside the ready session's open turn or after that turn's
 cancel, with an ID this run did not mint for it, or sharing the agent's request ID with another question or a permission
 request makes the checkpoint unreadable (R-HADPJ).
@@ -901,7 +924,7 @@ the call's whole action again (R-2G0T3).
 
 Format 7 also keeps the ID the app gave a waiting prompt (`crates/farhelm-proto/src/direct_agent/CONTRACT.md`, R-QEZRK),
 optional, as a frozen field of `AcpState.queued`'s entries. Under formats before 7 refuse even a null one on a waiting
-prompt (R-HADPJ), and derive the missing IDs as above. On a waiting prompt under formats 7–10, an ID that isn't a valid
+prompt (R-HADPJ), and derive the missing IDs as above. On a waiting prompt under formats 7–11, an ID that isn't a valid
 stream ID makes the checkpoint unreadable (R-HADPJ). In the transcript and `set_aside` it is an ordinary part of the
 event, so an event with such an ID counts as one that can't be read (R-HADPJ).
 
@@ -910,13 +933,13 @@ Format 6 is still read and adopted. Its only addition to format 5's frozen state
 refuse even an empty or null list on a waiting prompt (R-HADPJ), and restore waiting prompts without recordings. The
 transcript's `UserPrompt` events and those in `set_aside` carry the list as a tolerant part. Drop it there when reading
 formats 1–5, and in any format when it can't be read or doesn't fit its prompt, and keep the prompt. On a waiting prompt
-under formats 6–10, such a list makes the checkpoint unreadable (R-HADPJ).
+under formats 6–11, such a list makes the checkpoint unreadable (R-HADPJ).
 
 Format 5 is still read and adopted. Its only addition to format 4's frozen state is optional `requested_at_ms` on each
 `PermissionWait` in `AcpState.permissions`. Under formats 1–4 refuse even a null field of that name in a wait (R-HADPJ)
 and restore waits with unknown start times. In both the transcript and the copy set aside during a load (`set_aside`),
 clear `TurnFinished.finished_at_ms` to `None` when reading formats 1–4. Earlier writers could date old output at
-reconnect. Formats 5–10 keep the observations in the embedded events (R-FTVTY). Tool starts live only there. An orderly
+reconnect. Formats 5–11 keep the observations in the embedded events (R-FTVTY). Tool starts live only there. An orderly
 stop saves again only for outstanding input or changes to the undelivered list (R-4TAK1), so observations since the last
 checkpoint can disappear on adoption. Never date them again from the replay.
 
@@ -926,7 +949,7 @@ IDs from launch selectors, `AcpState`'s saved pair and pending fallback, and the
 in such a run is indistinguishable from the opening defaults, so only a new switch can save a pair for Restart.
 
 Check field presence in the raw JSON. Refuse format 4's fields in either `plan` or `driver` under a format 1–3 header,
-even when false or null. Refuse `open_tools` from formats 1 and 2 under formats 3–10. Override IDs in either object must
+even when false or null. Refuse `open_tools` from formats 1 and 2 under formats 3–11. Override IDs in either object must
 fit the stream's ID bound. Format 4's optional `accepted_at` on the driver requires a saved pair and cannot exceed the
 checkpoint's output offset. Its absence means zero. Violations make the checkpoint unreadable (R-HADPJ).
 
@@ -989,6 +1012,13 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_nine
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_nine_golden_checkpoints_are_adopted,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_ten_blobs_match_the_golden_fixtures,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_ten_golden_checkpoints_are_adopted,
+test:checkpoint/tests.rs::format_eleven_blobs_match_the_golden_fixtures,
+test:checkpoint/tests.rs::older_headers_refuse_codex_state,
+test:checkpoint/tests.rs::adoption_refuses_an_unsupported_reviewer,
+test:checkpoint/tests.rs::queued_prompt_keeps_its_intent_and_target,
+test:checkpoint/tests.rs::a_codex_checkpoint_requires_the_matching_driver,
+test:runtime/tests.rs::format_eleven_acp_golden_checkpoints_are_adopted,
+test:runtime/tests/codex.rs::format_eleven_codex_adopts_an_unfinished_opening,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::questions_require_format_eight,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_hostile_waiting_question_is_refused,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::waiting_questions_survive_a_checkpoint,
@@ -1073,14 +1103,18 @@ each again and keeps it, whichever build wrote it.
 Messages not yet written to the agent are bounded too (2 MiB and 4096 messages), whoever makes them: a viewer or another
 agent, and the driver's own replies to the agent's requests. Every step that can make messages (a line of the agent's
 output, an output gap, the last line when its output closes, the protocol's start, settling restored permission requests
-with unusable choices, a viewer's input) is taken only while room for the driver's worst case for one step remains under
-both bounds. For ACP that worst case is a message of the step's own, a cancel, an answer to each of the 8 permission
-requests and a cancellation of each of the 8 questions it may hold, and the 16 held prompts one step can let go (a
-permission answer, cancelling such requests, a form's answer or withdrawal, a stop, one that gives up a clear included,
-a turn's end, an output gap, the session opening or a finished conversation clear or one given up releases them), whose
-size the queue's 128 KiB bounds; the conversation ID they carry is held to 128 bytes (R-A6JEC). So no checkpoint records
-more than a later runtime can read (R-HADPJ). An agent that takes a prompt mid-turn gets each prompt at once, outside
-R-D4659's queue, so this bound and R-ACCKR's on unread prompts limit a flood of them.
+with unusable choices, a request timeout, a viewer's input) is taken only while room for the driver's worst case for one
+step remains under both bounds. For ACP that worst case is a message of the step's own, a cancel, an answer to each of
+the 8 permission requests and a cancellation of each of the 8 questions it may hold, and the 16 held prompts one step
+can let go (a permission answer, cancelling such requests, a form's answer or withdrawal, a stop, one that gives up a
+clear included, a turn's end, an output gap, the session opening or a finished conversation clear or one given up
+releases them), whose size the queue's 128 KiB bounds; the conversation ID they carry is held to 128 bytes (R-A6JEC). So
+no checkpoint records more than a later runtime can read (R-HADPJ). An agent that takes a prompt mid-turn gets each
+prompt at once, outside R-D4659's queue, so this bound and R-ACCKR's on unread prompts limit a flood of them.
+
+Reserve two messages and 1 MiB in total for a Codex setup step. The two sent together are `initialized` and the gateway
+read. A single request must fit one host input including JSON escaping and the newline (R-44FSA). Refuse an oversized
+opening before recording it. Keep at most 32 outstanding calls.
 
 The prompt record normally keeps up to 80 open prompts and 64 settled ones. The refusal at 64 sent and unread limits new
 admissions only. It must still be possible to release the whole queue. Formats 1–9 could have as many as 4096 unwritten
@@ -1107,7 +1141,7 @@ is not read either, so a session whose agent ended while something it started st
 status (Running, say) until that input closes or Stop ends the process tree (accepted gap). After a flood that can be
 many warnings, and the transcript's bound may push older history out for them.
 
-enforced_by:
+enforced_by: test:codex/tests.rs::escaping_cannot_overflow_the_host_input_budget,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::saved_choices_wait_for_catch_up_and_room_before_releasing_prompts,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_live_loop_settles_a_saved_request_after_a_deferred_adoption,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::pinned_startup_notices_outlive_the_trim_until_unpinned,
@@ -1143,6 +1177,14 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_ch
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_large_tool_events_are_kept_fitted
 
 ### R-650Q4: Write-ahead delivery
+
+Each Codex prompt write carries the submission ID and a separate supervisor-minted ID for `clientUserMessageId`
+(R-QEZRK). Only the second goes to Codex. It must fit a stream ID and be unique among the outstanding writes. A reply
+timeout never authorizes a second attempt.
+
+On a Codex protocol failure (R-3CZP5, R-GB1W8) settle the prompts against their delivery positions before withdrawing
+all unsent messages except cancellations. Keep the prefix already handed over. The host can still write it. Assign
+positions again to the remaining cancellations and checkpoint before handing them over, including a final interrupt.
 
 Taking a message's bytes for the host and marking it handed over are one step under the runtime lock, which a close also
 takes. A Restart can therefore tell what was never handed over from what may have reached the agent. A local refusal
@@ -1198,6 +1240,8 @@ still reads Exited (R-BDDCN, R-158VX). An adoption that finds the host's stdin c
 whether or not the lost message is still in its record.
 
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restart_sees_each_handoff_atomically,
+test:checkpoint/tests.rs::codex_prompt_writes_require_distinct_client_message_ids,
+test:runtime/tests.rs::withdrawing_unsent_messages_preserves_the_handoff_and_the_interrupt,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_closed_runtime_never_releases_a_waiting_prompt,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_closed_adoption_cannot_release_a_held_prompt,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_refused_handoff_never_becomes_an_uncertain_delivery,
@@ -1473,6 +1517,27 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_resumed_runs
 
 ### R-A6JEC: Launch settings and conversations
 
+**Codex (Farhelm).** Begin with `initialize` on the stable API, opting into explicit gateway handling (R-04E0J). Require
+an absolute Codex home. Send `initialized`, then `account/gatewayOAuth/read`. Require a provider ID and no error. When
+authentication is required the status must be `succeeded`. Otherwise it must be null. A missing, inconsistent or
+unsuccessful answer ends setup before any authenticated request. Never attempt login.
+
+Read `configRequirements/read` and then `config/read` with the launch directory and `includeLayers: true`. The effective
+provider (`openai` for an explicit null) must agree with the gateway. Bind `thread/start` to that provider and
+directory, with `ephemeral: false`. Only its reply can establish a root. Require a usable conversation ID, explicitly
+absent parent and a non-ephemeral thread with no subagent origin. Check the directory and provider on both the thread
+and the effective settings, and verify permissions (R-3CZP5) before accepting the root. A request to continue a
+conversation must never start a fresh thread instead.
+
+When instructions are enabled, append Farhelm's launch block to the effective `config.developer_instructions` from that
+read, separated from any existing text by a blank line. An explicit null means no existing text. Omit
+`developerInstructions` when instructions are off or the value cannot be established. In particular, opening a writable
+thread can enable a disabled project layer (R-ZED3J). Omit the override then unless the directory has an explicit
+untrusted choice. Never copy disabled instructions or replace base instructions or project files. A failed read that
+also leaves the provider or permissions unknown fails setup. See R-ANJE2 for what Codex itself persists.
+
+**ACP.**
+
 The initial prompt is the protocol's first turn, never an argument. Antigravity (Farhelm) gets the Farhelm instructions
 through its system-prompt extension unless agent instructions are off (R-035YF, R-2353K).
 
@@ -1584,7 +1649,10 @@ request or a pending change (R-HCKBW) and a conversation clear, which do not nam
 is the way on within the run, and Replace starts over. Such a run saved while starting fails at its next setup step. A
 run an earlier build saved with an empty or control-character ID is handled the same way.
 
-enforced_by:
+enforced_by: test:codex/tests.rs::only_the_outstanding_gateway_reply_can_unlock_setup,
+test:codex/policy.rs::gateway_requires_a_consistent_answer_without_repeating_errors,
+test:codex/policy.rs::append_only_to_an_established_effective_value,
+test:runtime/tests/codex.rs::codex_refuses_a_failed_gateway_or_an_unguarded_opening,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::failed_continuations_keep_warnings_until_ready,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_resume_keeps_its_warning_without_a_load,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::only_the_initial_setup_carries_warnings_after_failure,
@@ -1639,6 +1707,19 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_initial_prompt_
 
 ### R-GB1W8: Unknown updates and requests
 
+**Codex (Farhelm).** Each line holds one JSON-RPC message. Reject duplicate keys and ambiguous envelopes. Classify
+requests before looking up replies. A server request can use the same ID as a client call, and the number `1` and the
+string `"1"` name different requests. Answer unsupported requests with method not found under the same typed ID (signed
+64-bit integer or string of at most 128 bytes). Only a matching numeric reply can advance a pending call. Ignore late
+and repeated replies. Translate errors from the operation, code and structured provider error type (R-R73TB). Never
+quote raw messages, error data or settings in diagnostics.
+
+Only notifications for the root can change its turn or settings. Ignore other threads. Quietly consume status, name and
+token-usage reports. Warn once about unhandled root updates. A settings update with no usable thread ID, a malformed or
+oversized message or a journal gap can hide a permission change. Fail the exchange (R-3CZP5).
+
+**ACP.**
+
 Ignore `session_info_update` without checking its fields. Take `usage_update` only from a ready conversation's
 `session/update` with its exact `sessionId`, outside load replay. Replace the last reading only for a changed pair of
 unsigned 64-bit token counts with `size > 0` and `used <= size`, including decreases to zero. Both updates stay quiet,
@@ -1663,7 +1744,9 @@ waiting form it names (R-FW5K0). One that names anything else, a permission requ
 
 An unhandled request under the ID of one that still waits gets no refusal. It ends the session's protocol (R-FW5K0).
 
-enforced_by:
+enforced_by: test:codex/tests.rs::ambiguous_gateway_responses_fail_without_echoing_private_data,
+test:codex/tests.rs::provider_failures_depend_on_structured_data,
+test:runtime/tests.rs::an_unanswered_handshake_expires_after_replay_at_its_original_deadline,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::updates_map_onto_the_stream_and_unknown_ones_show_once,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::context_replaces_the_pair_only_for_valid_changes_in_this_conversation,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::context_waits_for_live_usage_after_load_and_configuration,
@@ -1779,6 +1862,29 @@ test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_broken_frame_is_r
 
 ### R-3CZP5: The YOLO latch and Guarded
 
+**Codex (Farhelm).** Keep `experimentalApi` false. Guarded requests `on-request` approvals, `auto_review` and
+`workspace-write`. Refuse human review. Never substitute one reviewer for another. Rule out managed permission profiles
+in the requirements and named defaults in the effective and project configurations before opening. A legacy sandbox
+projection cannot establish a named profile's permissions.
+
+Require the requested approval policy and reviewer, the same provider and working directory and a complete
+`workspaceWrite` policy. Require network access off, no writable root beyond the working directory in `writableRoots`,
+and both temporary-directory exclusion flags present as booleans. Either exclusion can narrow the default temporary
+access. Reject unknown sandbox fields, external sandboxes and unverifiable policies. An explicit YOLO launch instead
+requests and requires `never` and unrestricted access, with no reviewer selection.
+
+Check the opening reply's `sandbox` before releasing any prompt. Repeat the checks on every root
+`thread/settings/updated`, using `threadSettings.sandboxPolicy`. Guarded also requires an explicitly null
+`activePermissionProfile` there. On an unrestricted report during a Guarded session latch YOLO for the run, including
+across adoption. On any loss of confirmation fail the protocol run visibly. Withhold further prompts and grants
+(R-650Q4) and send `turn/interrupt` for the active root turn, if any. Report that interruption cannot ensure containment
+and that Stop or Replace ends the process. Offer Restart here only for a confirmed root. A successful interrupt does not
+restore the session. Before the opening reply names the root, retain failed settings checks by thread across adoption.
+Reject an unidentified update or an overflow of this bounded record. Only the root's failures count once identified. An
+unrestricted opening reply itself also latches YOLO.
+
+**ACP.**
+
 For Antigravity (Farhelm), read permission modes only from the `configOptions` entry with ID `mode`, regardless of its
 optional category. Use `session/set_config_option` for both mode and configuration inputs that change it. Ignore
 deprecated `modes` and `current_mode_update` silently. Finish any `SetMode` step or request an earlier supervisor saved
@@ -1846,7 +1952,13 @@ while Guarded setup was unconfirmed. A setup step already queued for the agent m
 changes nothing. The latch is the run's: a clear neither sets nor clears it, and a report that repeats the mode already
 recorded is no switch and latches nothing.
 
-enforced_by:
+enforced_by: test:codex/policy.rs::guarded_checks_profiles_before_opening_the_thread,
+test:codex/policy.rs::guarded_checks_the_entire_sandbox_at_open_and_on_updates,
+test:codex/policy.rs::effective_settings_must_still_match_the_launch,
+test:codex/tests.rs::settings_before_the_opening_reply_are_checked_against_the_eventual_root,
+test:codex/tests.rs::unrestricted_opening_latches_even_when_refused,
+test:codex/tests.rs::widening_interrupts_only_the_running_root_and_latches_the_warning,
+test:runtime/tests.rs::widening_permissions_loses_the_session_and_interrupts_the_active_turn,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::giving_up_on_a_switch_that_does_not_ask_counts_it_as_made,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::a_guarded_clear_being_set_up_cannot_be_given_up,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_clear_that_cannot_be_guarded_fails_the_run,
@@ -2011,10 +2123,10 @@ still serve. A Restart detaches the viewers before it closes the runtime they wa
 its snapshot named (R-6A50T). An attach to a session whose agent host has ended, or that no runtime here drives, is
 refused as not found, with the way out, like an attach to a missing terminal; one whose host is disconnected,
 reconnecting, still being caught up with or unusable is refused as unavailable, with the link's reason. So is one while
-the runtime withholds events until a checkpoint holds a cleared conversation (R-BWGME) or a removal from the queue
-(R-650Q4): the snapshot would already show what a reconnect could still undo, and the attach succeeds once the host
-accepts that checkpoint, one round trip later. The agent exiting ends no attachment. Takeover, pause and stall work as
-for a terminal's attachment (R-CQ5K5).
+the runtime withholds events until a checkpoint holds a cleared conversation (R-BWGME), a change of root confirmation or
+a removal from the queue (R-650Q4). The snapshot would already show what a reconnect could still undo. For an
+unconfirmed Codex root, publication also waits for capture withdrawal (R-K32D7). The agent exiting ends no attachment.
+Takeover, pause and stall work as for a terminal's attachment (R-CQ5K5).
 
 When lost output makes the open turn uncertain (R-2G0T3), send `TurnUncertain` live and set `ActiveTurn.uncertain` on
 attach (R-6A50T). Mark the warning as `OutputLost` so a snapshot preserves where continuity broke, even for a dropped
@@ -2046,28 +2158,29 @@ The snapshot carries where the agent's protocol session stands (R-MG4R6's phase)
 its startup configuration steps finish (a model or effort the agent refuses or does not offer is a warning, not a
 failure, so it does not hold the phase back), ready from then on, failed when the run fails, and lost when a session
 that opened loses its protocol stream while the agent still runs (R-8SQ2T's Error) or its agent breaks the protocol by
-using one request ID for two waiting requests (R-FW5K0). A run whose stdout has already closed before it became ready
-never moves to ready (staying starting until exit or the grace period fails it, still derived from checkpoint state so a
-re-adopting runtime serves the same phase; an already-ready run keeps its five-second grace, R-8SQ2T). Accepted gap:
-while the run is starting, an unterminated last line on stdout goes unread, so an agent whose very last output is a
-reply without a newline (an error answering the opening, say) fails its start as one that ended before its session
-opened, or, if it keeps running, with the closed-output error (R-8SQ2T), each quoting stderr's excerpt rather than its
-own reply, and a Restart that fails so does not name its conversation (R-A6JEC). A conversation clear in progress stays
-ready, since the agent is not starting again. A clear that fails the run (R-3CZP5) reads failed: it fails only once the
-agent named the new conversation, whose transcript is the only one its viewers then hold, and that conversation never
-took a prompt. The agent's exit is an event of its own and changes the phase only of a run whose session never opened,
-which then failed. Nothing on stdout comes after it: stdout after the exit, which only a descendant that kept the pipe
-or the end of what the agent wrote as it exited can be (agent host R-W8GJX), is passed over, neither shown, nor
-answered, nor counted as the agent's activity, so later stdout never pushes the exit out of a snapshot. A gap after the
-exit, or after the protocol stream closed or was given up on (R-FW5K0) and the run read Error for it, shows no
-output-gap notice, an exception to R-VVYHG: a gap that covers output from before the exit comes before the exit in the
-journal, so it is still shown. Stderr after the exit still feeds a failed run's excerpt (R-8SQ2T). Each change reaches
-the viewers attached at the time as a live phase change, ahead of the events of the step that made it, except the move
-to ready, which comes after them: that step can send a prompt (the launch's initial prompt, or one held while the agent
-started), and a viewer gets the prompt and its turn's start before it reads ready, while every later step's events come
-after the change. A step that detaches the viewers (see above) leaves the change to the snapshot they attach again with.
-It never enters the transcript, so no checkpoint, Restart or later snapshot holds one; the phase is derived from what a
-checkpoint already holds, so a runtime that re-adopts the host serves the same phase.
+using one request ID for two waiting requests (R-FW5K0). A Codex protocol failure after opening also means lost
+(R-3CZP5, R-GB1W8). A run whose stdout has already closed before it became ready never moves to ready (staying starting
+until exit or the grace period fails it, still derived from checkpoint state so a re-adopting runtime serves the same
+phase; an already-ready run keeps its five-second grace, R-8SQ2T). Accepted gap: while the run is starting, an
+unterminated last line on stdout goes unread, so an agent whose very last output is a reply without a newline (an error
+answering the opening, say) fails its start as one that ended before its session opened, or, if it keeps running, with
+the closed-output error (R-8SQ2T), each quoting stderr's excerpt rather than its own reply, and a Restart that fails so
+does not name its conversation (R-A6JEC). A conversation clear in progress stays ready, since the agent is not starting
+again. A clear that fails the run (R-3CZP5) reads failed: it fails only once the agent named the new conversation, whose
+transcript is the only one its viewers then hold, and that conversation never took a prompt. The agent's exit is an
+event of its own and changes the phase only of a run whose session never opened, which then failed. Nothing on stdout
+comes after it: stdout after the exit, which only a descendant that kept the pipe or the end of what the agent wrote as
+it exited can be (agent host R-W8GJX), is passed over, neither shown, nor answered, nor counted as the agent's activity,
+so later stdout never pushes the exit out of a snapshot. A gap after the exit, or after the protocol stream closed or
+was given up on (R-FW5K0) and the run read Error for it, shows no output-gap notice, an exception to R-VVYHG: a gap that
+covers output from before the exit comes before the exit in the journal, so it is still shown. Stderr after the exit
+still feeds a failed run's excerpt (R-8SQ2T). Each change reaches the viewers attached at the time as a live phase
+change, ahead of the events of the step that made it, except the move to ready, which comes after them: that step can
+send a prompt (the launch's initial prompt, or one held while the agent started), and a viewer gets the prompt and its
+turn's start before it reads ready, while every later step's events come after the change. A step that detaches the
+viewers (see above) leaves the change to the snapshot they attach again with. It never enters the transcript, so no
+checkpoint, Restart or later snapshot holds one; the phase is derived from what a checkpoint already holds, so a runtime
+that re-adopts the host serves the same phase.
 
 The snapshot (R-6A50T) must fit the stream's bound (R-7KWMV) with room for recent transcript. While the phase is
 starting or failed, the snapshot reserves a bounded prefix within that bound for the current run's checkout-preparation

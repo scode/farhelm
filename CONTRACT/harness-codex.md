@@ -112,6 +112,11 @@ Only the terminal agent uses the profile, home probe, screen recognition and hoo
   without a token. Never send it the endpoint token.
 - R-04E0J: On each Codex (Farhelm) app-server connection, opt into explicit gateway authentication and complete the
   gateway check before authenticated requests. Farhelm never signs the user in.
+- R-072SE: Codex (Farhelm) defaults to Guarded with automatic review and workspace write. Human review is unavailable.
+  Only an authorized YOLO launch requests unrestricted access. Verify the folder, provider and full effective policy
+  before sending input and on root settings updates. On uncertainty or mismatch fail visibly and withhold prompts and
+  grants. During a run also request interruption of any active turn and warn about containment. Latch YOLO on a switch
+  to unrestricted access (R-X3YRS).
 
 ## Rules
 
@@ -136,7 +141,39 @@ Set `capabilities.explicitGatewayOauth` to true on `initialize`. Require a succe
 any authenticated request, including `model/list`. Never call a login method. Use only the documented app-server
 interface (R-K9N6P).
 
-enforced_by: review
+The reply must identify the provider and establish either that the gateway succeeded or that this provider does not
+require it. A missing or ambiguous answer, or one received after the request timed out, cannot authorize work.
+Reattaching to the same running app server continues the exchange already in progress.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/codex/tests.rs::only_the_outstanding_gateway_reply_can_unlock_setup,
+test:crates/farhelm-supervisor/src/direct_agent/codex/tests.rs::ambiguous_gateway_responses_fail_without_echoing_private_data,
+test:crates/farhelm-supervisor/src/direct_agent/codex/policy.rs::gateway_requires_a_consistent_answer_without_repeating_errors,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests/codex.rs::codex_refuses_a_failed_gateway_or_an_unguarded_opening,
+review
+
+### R-072SE: Codex (Farhelm) permissions
+
+Use the stable API with `experimentalApi` off. Guarded means `on-request` with `auto_review` and `workspace-write`.
+Codex can review a request itself. Never switch reviewers silently. Human review requires complete information about the
+requested permissions and available decisions, which Farhelm cannot establish. YOLO requests `never` and
+`danger-full-access`.
+
+Check the root conversation on start, resume and `/clear`, and again on `thread/settings/updated` (R-3CZP5). Require the
+session directory, the provider that passed R-04E0J and the requested approval and sandbox settings. Guarded allows the
+workspace and Codex's standard temporary directories, with no additional writable roots or network access. A named
+profile, external sandbox or incomplete projection that leaves the actual permissions unknown cannot establish Guarded.
+
+If the check fails during a run, tell the user that interrupting the turn cannot ensure containment and point to Stop or
+Replace. Offer Restart only for a confirmed conversation. A failed protocol session can leave the process and work it
+started running.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/codex/policy.rs::guarded_checks_the_entire_sandbox_at_open_and_on_updates,
+test:crates/farhelm-supervisor/src/direct_agent/codex/policy.rs::effective_settings_must_still_match_the_launch,
+test:crates/farhelm-supervisor/src/direct_agent/codex/tests.rs::widening_interrupts_only_the_running_root_and_latches_the_warning,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::widening_permissions_loses_the_session_and_interrupts_the_active_turn,
+review
 
 ### R-RA9ED: No shared background server
 

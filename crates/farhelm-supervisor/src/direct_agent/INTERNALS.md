@@ -9,8 +9,8 @@ reclaim do with agent hosts.
 
 **Layers**
 
-- R-CR9TC: The runtime has three layers: the protocol-neutral runtime, a protocol driver behind a narrow trait, and a
-  per-harness adapter; which driver and adapter a session gets is answered only by `agent_kind::direct_driver`.
+- R-CR9TC: Only `agent_kind::direct_driver` selects the protocol driver and any adapter. The runtime owns I/O and wakes
+  the driver for outstanding requests after journal replay.
 
 **Adoption and checkpoints**
 
@@ -18,14 +18,14 @@ reclaim do with agent hosts.
   the checkpoint offset with the checkpoint record first (failed-run tag identification and deferred-output re-reads in
   detail).
 - R-QNCX4: Checkpoint on state change after 2 s or a quarter journal of output, immediately after user input, an
-  addition to the undelivered list or a named cleared conversation, and in state order; encode/decode on the blocking
-  pool.
+  addition to the undelivered list, a named cleared conversation or a change in root confirmation, and in state order;
+  encode/decode on the blocking pool.
 
 **Viewers**
 
 - R-05KGH: Take a viewer's snapshot, prompt record, undelivered list and receiver in one lock, only while connected and
-  while no cleared conversation or queue removal awaits its checkpoint; replace the channel on re-adoption, transcript
-  replay, checkpointed fresh conversation or a host refused for good or gone.
+  while no conversation switch, root confirmation change or queue removal awaits publication. Replace the channel on
+  re-adoption, transcript replay, checkpointed fresh conversation or a host refused for good or gone.
 
 **The checkpoint body**
 
@@ -37,24 +37,24 @@ reclaim do with agent hosts.
 - R-1PMHJ: Only the state-directory owner contacts or adopts an `agent_host` run (using the confirmed socket, or a
   launch record under R-HQJ57 when the launch is unconfirmed or a later one is recorded) without repeating input;
   permanent refusal cannot establish liveness for Stop, Restart, or ended-agent Delete (detail).
-- R-BQ832: Restart (and Restart with) refuses unsafe runs. An unnamed Restart refuses a mismatch with the conversation
-  whose transcript it would carry, even for a clear no accepted checkpoint holds. It also refuses a mismatch with the
-  last conversation seen before the host went, even across attempts that have yet to open one, except for a clear lost
-  with that host. A clear finishing later keeps that matching pair (R-BPTZ2). Restart settles all other recorded agent
-  hosts (and current launch when no runtime), re-checks consent and state as the old runtime closes, sweeps pinned
-  trees, starts a fresh host carrying the prompt record and undelivered list, transcript (after an unconfirmed launch no
-  runtime caught up with, the newest settled host's), conversation and (on plain Restart) any persisted model/effort
-  overrides, and ends the old host while keeping shell tabs (Restart with clears the overrides, refusal and unwind
-  matrix in detail).
+- R-BQ832: Restart (and Restart with) refuses unsafe runs. An unnamed Restart refuses an unconfirmed Codex root or a
+  mismatch with the conversation whose transcript it would carry, even for a clear no accepted checkpoint holds. It also
+  refuses a mismatch with the last conversation seen before the host went, even across attempts that have yet to open
+  one, except for a clear lost with that host. A clear finishing later keeps that matching pair (R-BPTZ2). Restart
+  settles all other recorded agent hosts (and current launch when no runtime), re-checks consent and state as the old
+  runtime closes, sweeps pinned trees, starts a fresh host carrying the prompt record and undelivered list, transcript
+  (after an unconfirmed launch no runtime caught up with, the newest settled host's), conversation and (on plain
+  Restart) any persisted model/effort overrides, and ends the old host while keeping shell tabs (Restart with clears the
+  overrides, refusal and unwind matrix in detail).
 - R-BYFGV: Stop sweeps the pinned child tree and keeps the host for the final transcript; Delete preflights all recorded
   runs without displacing the active runtime, sweeps every verified child tree, and ends the runtime and verified hosts
   over kept connections, else by verified signal (an unanswering recorded host only on unconditional Delete; detail).
 - R-K32D7: Ticker and Restart commit protocol-reported conversations and settled mid-session model/effort overrides
-  under the capture claim. Writes check the generation and never come from a restored core still catching up (detail) or
-  an uncheckpointed clear. Each reported conversation is tried once per runtime, except after a store failure. Settings
-  writes also check the accepting reply's position, even for the same choices (detail). Restart refuses on a failed
-  settings write. Hook reports are refused. Uncontinuable runs capture no new conversation and withdraw Restart of that
-  launch (detail).
+  under the capture claim. Withdraw the old capture durably before showing a fresh Codex root. Writes check the
+  generation and never come from a restored core still catching up (detail) or an uncheckpointed clear. Each reported
+  conversation is tried once per runtime, except after a store failure. Settings writes also check the accepting reply's
+  position, even for the same choices (detail). Restart refuses on a failed settings write. Hook reports are refused.
+  Uncontinuable runs capture no new conversation and withdraw Restart of that launch (detail).
 
 **Supervisor stop and start**
 
@@ -68,12 +68,20 @@ reclaim do with agent hosts.
 
 ### R-CR9TC: Three layers
 
-The runtime knows the host, the checkpoint, the transcript and the viewers, and no protocol. The driver
-(`DirectAgentDriver`, implemented by the ACP driver) turns protocol messages into stream events and the user's actions
-into protocol messages, and knows no vendor. The adapter (Antigravity's) holds what one vendor needs beyond the
-protocol. Shared code never compares harnesses (the agent_kind module docs' map, R-48XTJ).
+The runtime knows the host, the checkpoint, the transcript and the viewers, and no protocol. A `DirectAgentDriver` turns
+protocol messages into stream events and the user's actions into protocol messages without doing I/O. For ACP,
+Antigravity's adapter holds what the vendor needs beyond the protocol. Codex has its own app-server protocol and keeps
+those decisions in its driver. Shared code never compares harnesses (the agent_kind module docs' map, R-48XTJ).
 
-enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::exactly_the_direct_agent_kinds_have_a_driver, review
+The driver gives the runtime its earliest outstanding deadline in Unix milliseconds. Wake even on a silent stream. Check
+again under the runtime lock before handing over input, including on a busy stream. Wait for journal replay and room for
+a whole step first. A reply or exit may already be in the journal. Leave broken startup input to R-650Q4's grace period.
+Codex allows 30 minutes for initialization, which can wait on checkout preparation, and 60 seconds for each subsequent
+setup request. An expired request fails the exchange and asks for an immediate checkpoint. Adoption never renews a
+deadline.
+
+enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::exactly_the_direct_agent_kinds_have_a_driver,
+test:runtime/tests.rs::an_unanswered_handshake_expires_after_replay_at_its_original_deadline, review
 
 ### R-KMFRF: Adoption
 
@@ -123,6 +131,9 @@ new conversation waits the same way before it is published (`CONTRACT.md`, R-BWG
 checkpoints at once too. Adding an undelivered prompt also asks for a checkpoint at once. Until the host accepts it, the
 viewer cannot count on finding the entry again after a supervisor restart (R-ACCKR).
 
+A change in root confirmation asks for a checkpoint at once. Publishing an unconfirmed root also waits for the previous
+capture to be withdrawn (R-K32D7).
+
 enforced_by: review
 
 ### R-05KGH: Consistent viewers
@@ -160,6 +171,9 @@ a checkpoint holds it (`CONTRACT.md`, R-650Q4): nothing is published and an atta
 snapshot would already show the queue without the removed prompts. Then the held events go out on the same channel, the
 queue update carrying the change (`CONTRACT.md`, R-ZE9PQ), unless the clear also replaced the transcript. Otherwise
 viewers keep their receivers until that answer and on a refusal.
+
+Hold events and refuse attachment during a change of root confirmation too (R-K32D7). A change in confirmation alone
+keeps existing viewers on the same channel.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::interrupted_catchup_keeps_a_lost_clear_without_publishing_it,
@@ -245,8 +259,10 @@ decision (R-BPTZ2). After a host reboot the same stored pair works without a run
 with always uses the submitted launch and clears the pair when it opens the generation, even for an identical launch.
 Only a definitive failure restores it (R-C0AHZ).
 
-The conversation is the one a named Restart with gives (R-RG0ME), else the captured one, or the runtime's own when the
-capture has not been committed yet; with none of these, Restart is refused (R-S249S). Refusals come before anything
+An unconfirmed Codex root refuses an unnamed Restart even if the caller still has the previous capture. The root ID in a
+checkpoint is enough to address the live thread but cannot supply a missing capture. Otherwise the conversation is the
+one a named Restart with gives (R-RG0ME), else the captured one, or the runtime's own resumable conversation when its
+capture has not been committed yet. With none of these, Restart is refused (R-S249S). Refusals come before anything
 stops: a switch between a directly integrated agent and a terminal agent, and a runtime that cannot tell whether its
 agent runs. One still connecting or reconnecting, which includes catching up with the host's output after its checkpoint
 (R-K32D7), is refused with "try again shortly", as Stop refuses it. A runtime whose host is gone has no transcript of
@@ -536,6 +552,21 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_r
 
 ### R-K32D7: Protocol capture and activity
 
+Codex can name a root before it has saved anything resumable. A fresh root starts unconfirmed. Keep its ID in the
+driver's checkpoint and out of the conversation report, including the last observation used after a host goes away.
+Before publishing the new root, require both a host checkpoint holding the switch and a synchronous withdrawal of any
+old capture in `supervisor.db` and its in-memory mirror. No Restart target is stored for an unconfirmed root. Neither an
+earlier launch's ID nor a stale ticker report can stand in for it.
+
+Stop reporting the old ID before taking the capture claim. A writer already holding it can finish first. A later one
+must read the report again. Bind withdrawal to the session row's launch generation, even when the adopted host is older.
+Hold no runtime lock across the claim or database wait. A failed withdrawal leaves the switch unpublished. Adoption of
+an unconfirmed checkpoint repeats the withdrawal before connecting viewers, since the supervisor can die after the host
+accepts the checkpoint and before the database write. A confirmation also waits for a checkpoint before the driver can
+report a resumable conversation. Require acceptance of the first user turn or independent verification that Codex saved
+the thread. Acceptance does not guarantee a flush to disk. A later Restart can fail visibly but must never fall back to
+a new conversation or to the old capture (R-3XDE5).
+
 The commit is generation-fenced and goes through the same capture claim and in-memory mirror an accepted hook report
 does (R-H4XZZ). Restart also commits at decision time, so a Restart right after the agent opened its conversation does
 not wait for the next tick; a commit of the same value already under way (the tick's) is waited for under the claim, so
@@ -562,11 +593,11 @@ reads the run as in a conversation not yet recorded (R-BQ832). Each reported val
 refused one warns once; one that failed on the store is tried again. A hook report for such a session is refused: the
 agent has no hook, and a report would be a second, unchecked source of identity.
 
-When the runtime's agent advertised no way to continue a conversation, it reports none, so no conversation is committed
-and a capture an earlier run made is kept as it is: the commit never erases one. Restart is withdrawn for such a run
-without touching the capture (`CONTRACT.md`, R-A6JEC): every offer read from a live session entry, the listing's
-included, derives Restart as unavailable from the runtime's flag, and the Restart decision refuses, on the same flag,
-every Restart of the same launch, plain or with, named or not. A Restart with another launch resumes the conversation it
+When an ACP agent advertised no way to continue a conversation, it reports none, so no conversation is committed and a
+capture an earlier run made is kept as it is: the commit never erases one. Restart is withdrawn for such a run without
+touching the capture (`CONTRACT.md`, R-A6JEC): every offer read from a live session entry, the listing's included,
+derives Restart as unavailable from the runtime's flag, and the Restart decision refuses, on the same flag, every
+Restart of the same launch, plain or with, named or not. A Restart with another launch resumes the conversation it
 names, or the kept capture subject to the mismatch check in R-BQ832.
 
 Independently of conversation capture, the ticker and Restart re-read the settled model and effort under the capture
@@ -594,6 +625,9 @@ that matches both. Retry on store errors. A later acceptance of the same choices
 seen a switch the runtime missed.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unconfirmed_root_withdraws_only_its_own_generations_capture,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_withdrawal_serializes_with_conversation_reports,
+test:runtime/tests/codex.rs::format_eleven_codex_adopts_an_unfinished_opening,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_gone_host_leaves_both_conversations_for_restart_with,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_gone_host_names_an_unsaved_conversation_only_when_recordable,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_lost_conversation_appears_only_once_the_host_is_gone,
