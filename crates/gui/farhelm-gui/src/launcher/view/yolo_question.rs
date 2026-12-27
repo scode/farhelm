@@ -809,7 +809,9 @@ fn question(ask: &YoloAsk, guarded: Option<GuardedAction>, owner: Owner) -> Ques
         .fallible_alternative(
             starting(answer(
                 "Start, and don't ask again on this host",
-                "Start this session and stop asking before YOLO launches on this host",
+                "Start this session and skip future YOLO confirmations on this host. \
+                 To require confirmation again, turn off “Start YOLO sessions without asking” \
+                 under Permissions in this host's settings.",
                 Tier::DangerOutline,
             )),
             move |ask: YoloAsk, attempt: Attempt, window, cx| {

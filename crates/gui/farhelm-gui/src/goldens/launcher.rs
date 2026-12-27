@@ -495,7 +495,9 @@ fn wait_for_deleted_shortcut_refusal(
     if !window.driver_nodes().iter().any(|node| {
         node.element_id.as_deref() == Some("launcher-refusal")
             && node.label.as_deref()
-                == Some("Not launched. The selected custom agent is no longer registered")
+                == Some(
+                    "Not launched. This custom agent was deleted. Choose another agent to launch.",
+                )
             && !node.visible_bounds.is_empty()
     }) {
         state.after.set(Some(wait_for_deleted_shortcut_refusal));
@@ -1979,7 +1981,9 @@ fn expect_custom_registration_deleted(
         "a deleted registration must block launch"
     );
     let expected = match tab {
-        Tab::Agent => "Not launched. The selected custom agent is no longer registered",
+        Tab::Agent => {
+            "Not launched. This custom agent was deleted. Choose another agent to launch."
+        }
         Tab::Command => {
             "Not launched. This custom agent was deleted. Choose Custom to keep running this command."
         }
@@ -2256,7 +2260,7 @@ fn experimental_row(nodes: &[gpui::DriverNode], narrow: bool) -> Option<&gpui::D
         node.element_id
             .as_deref()
             .is_some_and(|id| id.starts_with("launcher-search-option-"))
-            && node.label.as_deref() == Some("Harness: Antigravity (Farhelm) · Experimental")
+            && node.label.as_deref() == Some("Agent: Antigravity (Farhelm) · Experimental")
     })
 }
 

@@ -243,7 +243,7 @@ fn reopening_the_open_row_keeps_any_edit_also_after_a_save(cx: &mut TestAppConte
 }
 
 /// "+ New template" opens an empty draft on the Agent switch (the old editor's new draft), headed "New template",
-/// with no row pressed and focus in its empty name field.
+/// with no row pressed and focus in its empty name field. Even a launchable draft has no bolt until it's saved.
 #[gpui::test]
 fn new_template_opens_an_empty_draft(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), None);
@@ -253,6 +253,16 @@ fn new_template_opens_an_empty_draft(cx: &mut TestAppContext) {
     assert_eq!(pressed(cx, "template-open-codex-deep"), Some(false));
     assert!(name_focused(cx));
     assert!(field_rows(cx).is_empty(), "it sets nothing yet");
+    click(cx, "templates-add");
+    click(cx, "templates-add-agent");
+    assert!(farhelm_proto::launcher::quick_launch_eligible(
+        &draft(cx).fields
+    ));
+    assert!(
+        painted(cx).contains("Save this template, then click ⚡"),
+        "{}",
+        painted(cx)
+    );
 }
 
 /// R-867CZ: "Existing kindless templates keep applying as stored; opening one infers its switch in the draft only,
@@ -2619,7 +2629,7 @@ fn the_editor_groups_older_models_for_the_selected_agent(cx: &mut TestAppContext
 /// not marked and how to mark it; an agent template with no agent type says it can't be used yet and what each launch
 /// kind needs; once ⚡ is on that one, it says the shortcut opens the session launcher, also after the draft is given
 /// an agent type that is not saved yet; and once an agent has given the stored one an agent type, it says that the
-/// shortcut starts a session.
+/// shortcut starts a session. Removing the mark before the repair is saved must explain why the bolt is disabled.
 #[gpui::test]
 fn the_quick_launch_line_says_whether_the_template_holds_the_mark(cx: &mut TestAppContext) {
     let mut list = templates();
@@ -2669,6 +2679,18 @@ fn the_quick_launch_line_says_whether_the_template_holds_the_mark(cx: &mut TestA
         "the premise: the draft could launch"
     );
     assert!(painted(cx).contains(incomplete), "{}", painted(cx));
+    push_preferences(&mut helm, None, &[], cx);
+    let shown = painted(cx);
+    assert!(
+        shown.contains("Save this template, then click ⚡") && !shown.contains(unmarked),
+        "{shown}"
+    );
+    // The bolt acts on the saved copy. A screen reader must get the
+    // same prerequisite when only the unsaved draft can launch.
+    let guidance = label(cx, "templates-quick-state").expect("quick launch guidance");
+    assert!(guidance.contains("Save this template, then click ⚡"));
+    assert!(shown.contains(guidance.as_str()));
+    push_preferences(&mut helm, Some("no-agent"), &[], cx);
     let mut completed = list.clone();
     completed.last_mut().unwrap().fields.agent = Some(LaunchHarness::Codex);
     push(&mut helm, &completed, Availability::Available, cx);

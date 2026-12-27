@@ -359,10 +359,9 @@ fn idle(key: &'static str) -> Fixture {
 // ---- The row and its actions ---------------------------------------------------------------------------------------
 
 /// R-81NFE: the top row holds, on the right, Stop, Restart, Replace, Clone and Delete, with the
-/// terminal area's tabs on the left. Restart is named for its offer, as the old button's `aria-label` was, because
-/// "Restart" alone does not say whether the conversation survives. Specified: the five buttons are drawn left to right
-/// in that order, after the empty tabs region; they paint "Stop", "Restart", "Replace", "Clone" and "Delete" and are
-/// named "Stop", "Resume conversation", "Replace", "Clone" and "Delete". The carets between them are
+/// terminal area's tabs on the left. Voice control users need to find Restart by its visible name. Its help says
+/// whether the conversation survives. The five buttons appear in that order after the empty tabs region, each
+/// named for its visible label. The carets between them are
 /// `clone_and_the_split_carets_sit_in_the_old_order_with_the_old_words`'s.
 #[gpui::test]
 fn the_row_draws_stop_restart_replace_clone_and_delete_in_the_old_order(cx: &mut TestAppContext) {
@@ -392,8 +391,7 @@ fn the_row_draws_stop_restart_replace_clone_and_delete_in_the_old_order(cx: &mut
         .collect();
     assert_eq!(
         names,
-        ["Stop", "Resume conversation", "Replace", "Clone", "Delete"]
-            .map(|name| Some(name.to_owned()))
+        ["Stop", "Restart", "Replace", "Clone", "Delete"].map(|name| Some(name.to_owned()))
     );
     let painted = painted(&nodes);
     for label in ["Stop", "Restart", "Replace", "Clone", "Delete"] {

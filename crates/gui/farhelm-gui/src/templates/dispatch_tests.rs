@@ -773,7 +773,7 @@ fn a_deleted_custom_agent_shortcut_leaves_the_host_suspended(cx: &mut TestAppCon
     );
     assert_eq!(
         refusal(cx).as_deref(),
-        Some("Not launched. The selected custom agent is no longer registered")
+        Some("Not launched. This custom agent was deleted. Choose another agent to launch.")
     );
 }
 
@@ -1520,9 +1520,9 @@ fn a_template_press_first_settles_a_typed_model(cx: &mut TestAppContext) {
 }
 
 /// A template picked by shortcut can set the model while the user sits in the emptied field, which has to show it: the
-/// field said "Harness default" only as its placeholder, and Launch would otherwise use a model the user cannot see.
+/// field said "Agent default" only as its placeholder, and Launch would otherwise use a model the user cannot see.
 /// Specified, with New open on Codex and the field's list closed by Escape: the chord with `model-only` shows `gpt-x`,
-/// and a click that empties the field for typing leaves `gpt-x` painted there, not "Harness default".
+/// and a click that empties the field for typing leaves `gpt-x` painted there, not "Agent default".
 #[gpui::test]
 fn a_templates_model_shows_in_the_emptied_field(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("model-only"));

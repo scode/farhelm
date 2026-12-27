@@ -429,7 +429,7 @@ impl LaunchDraft {
             if let Some(reason) = self
                 .agent
                 .custom_registration
-                .refusal("The selected custom agent is no longer registered")
+                .refusal(super::custom_registration::DELETED_AGENT_HELP)
             {
                 return Some(reason.to_owned());
             }

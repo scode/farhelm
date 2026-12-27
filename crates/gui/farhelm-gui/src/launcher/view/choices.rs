@@ -173,7 +173,7 @@ impl Launcher {
         let agent = collections.get::<CustomAgent>(id).cloned();
         let Some(agent) = agent else {
             self.notice = CustomRegistration::read(collections, id)
-                .refusal("That custom agent is no longer registered")
+                .refusal("That custom agent was deleted. Choose another agent.")
                 .map(str::to_owned);
             cx.notify();
             return;
@@ -409,7 +409,7 @@ impl Launcher {
         };
         let chips = RadioGroup::new(
             "launcher-harness",
-            "Harness",
+            "Agent",
             HoverHelp::tooltip("The agent or shell this session will run"),
             Role::GenericContainer,
         )
@@ -465,7 +465,7 @@ impl Launcher {
                 .chain(missing.into_iter().filter_map(|id| {
                     let help = custom_registration_help(
                         &self.draft.agent.custom_registration,
-                        "This custom agent was deleted. Choose another agent to launch.",
+                        crate::launcher::custom_registration::DELETED_AGENT_HELP,
                     )?;
                     Some(option(id, id, help).disabled(true))
                 }));

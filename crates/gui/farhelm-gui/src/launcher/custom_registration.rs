@@ -9,6 +9,10 @@ use super::draft::{LaunchDraft, Tab};
 use crate::host_text::{HostSentence, HostText, Line};
 use crate::settings::Link;
 
+/// The Agent tab lets you switch agents. Restart with keeps the ID fixed and needs different advice.
+pub(super) const DELETED_AGENT_HELP: &str =
+    "This custom agent was deleted. Choose another agent to launch.";
+
 /// An absent registration cannot supply a launch yet. A retained entry still supplies its real capabilities while
 /// a refresh fails. Reporting and resumption are independent capabilities of an entry that can be used.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

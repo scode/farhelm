@@ -3101,7 +3101,8 @@ impl Launcher {
                 "launcher-command-agent",
                 "Agent type",
                 HoverHelp::tooltip(
-                    "The agent this command runs, if any, so Farhelm can track and resume it",
+                    "If the command runs an agent, choose it here so Farhelm can track it. \
+                     To use Restart, check Resume and enter a resume command.",
                 ),
                 Role::ComboBox,
             )
@@ -3190,7 +3191,8 @@ impl Launcher {
                                 "launcher-resume",
                                 "Resume",
                                 HoverHelp::tooltip(
-                                    "Resume: give the command a way to pick its conversation back up after a restart",
+                                    "Enter a resume command so you can restart this session. \
+                                     Farhelm also needs to know which conversation to resume.",
                                 ),
                                 Role::CheckBox,
                             )
@@ -3202,8 +3204,8 @@ impl Launcher {
                                 });
                             })
                             .on_enter(move |window, cx| {
-                                let _ =
-                                    on_resume_enter.update(cx, |launcher, cx| launcher.press(window, cx));
+                                let _ = on_resume_enter
+                                    .update(cx, |launcher, cx| launcher.press(window, cx));
                             }),
                         )
                         .into_any_element(),

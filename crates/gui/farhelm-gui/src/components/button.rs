@@ -559,9 +559,7 @@ impl Button {
         self
     }
 
-    /// The accessible name, when the visible label alone would leave something out: the session header's Restart shows
-    /// "Restart" but is named for its offer ("Resume conversation") while there is one, as the old button's
-    /// `aria-label` was. Without it the label is the name.
+    /// Override the visible label when the accessible name needs more context. By default the two match.
     pub fn accessible_name(mut self, name: impl Into<SharedString>) -> Self {
         self.accessible_name = Some(name.into());
         self

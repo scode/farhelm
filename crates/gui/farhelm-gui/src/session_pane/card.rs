@@ -630,8 +630,6 @@ pub(crate) fn draw(
             )
             .help_below()
             .tier(Tier::Primary)
-            // The visible word matches the text's "Restart or Replace"; the name keeps the conversation's promise.
-            .accessible_name(restart::offer_label(row))
             .busy(restart.is_focusable_wait())
             .disabled(!restart.is_available() && !restart.is_focusable_wait())
             .on_click(move |_, window, cx| restart_from_card(captured.as_ref(), window, cx))

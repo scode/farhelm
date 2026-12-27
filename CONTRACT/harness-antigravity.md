@@ -85,7 +85,7 @@ test:crates/farhelm-helm/src/launches.rs::antigravity_catalog_and_compiler_prese
 
 ### R-GSEYX: Effort with no model chosen
 
-When the launcher's Model is left on Harness default and an effort is chosen, Farhelm still passes `agy` the
+When the launcher's Model is left on Agent default and an effort is chosen, Farhelm still passes `agy` the
 `--effort <level>` option with no `--model`, so Antigravity applies the effort to whichever model it has saved.
 Antigravity can print a warning at startup that the effort is not supported for the current model even when it then
 applies the effort once its models have loaded, and it refuses the effort when the saved model is one of its

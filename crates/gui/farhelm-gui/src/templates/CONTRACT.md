@@ -47,7 +47,7 @@ to this module. The eligibility fold `stacked_quick_launch_eligible` is the prot
   focus goes to the launcher's search unless the user moved on (R-8E0C9).
 - R-ZXYFC: One row search (`rows.rs`) serves the quick switcher's templates section, the launcher's `tl:` search and the
   Cmd+J list.
-- R-N5DJ6: The launcher draws `tl:` template rows in a Templates group between Harnesses and Models; the quick switcher
+- R-N5DJ6: The launcher draws `tl:` template rows in a Templates group between Agents and Models; the quick switcher
   draws the other two, the Cmd+J list being its templates-only mode, not a dialog of its own.
 - R-T3Z7X: A caller of the row search strips the `tl:` label itself: the trimmed query up to its first colon, `tl` in
   any case.
@@ -130,9 +130,9 @@ enforced_by: test:rows_tests.rs::rows_match_a_lowercased_substring_in_order_with
 ### R-N5DJ6: Who draws the template rows
 
 The launcher's search draws its rows (`launcher::search` filters them by `rows::matches`, only under `tl:`, in a
-Templates group between Harnesses and Models, each "Template: " and the name), and the sidebar's quick switcher draws
-the other two, the Cmd+J list being the switcher in a templates-only mode
-(`session_list::quick_switcher::Mode::Templates`) rather than a dialog of its own.
+Templates group between Agents and Models, each "Template: " and the name), and the sidebar's quick switcher draws the
+other two, the Cmd+J list being the switcher in a templates-only mode (`session_list::quick_switcher::Mode::Templates`)
+rather than a dialog of its own.
 
 enforced_by: review
 

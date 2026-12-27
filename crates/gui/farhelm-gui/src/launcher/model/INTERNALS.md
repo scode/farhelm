@@ -30,7 +30,7 @@ list opens when the field takes focus, and in a focused field with a closed list
 choice or Escape, text typed there replaces the shown choice instead of joining it. Opening the list by focus, a click,
 Up or Down empties the field, unless it holds text not yet applied (R-BFTM7). A shown model id can still be edited in
 place by first moving the caret with the keyboard. An id that holds invisible characters cannot, since its spelled-out
-form must never be saved (R-3K9DF). The words "Harness default" never become part of a typed id.
+form must never be saved (R-3K9DF). The words "Agent default" never become part of a typed id.
 
 Why: this keeps known ownership visible while preserving the custom-model contract without a separate disclosure.
 

@@ -325,7 +325,7 @@ fn clicking_back_to_refused_text_opens_its_list(cx: &mut TestAppContext) {
     assert!(reason(cx).is_some());
     keys(cx, "escape");
     assert_eq!(model_text(cx), "");
-    assert_eq!(field_words(cx), ["Harness default"]);
+    assert_eq!(field_words(cx), ["Agent default"]);
     assert_eq!(reason(cx), None);
     assert!(has_node(cx, "launcher"), "the launcher is still open");
 }
@@ -456,7 +456,7 @@ fn a_model_discarded_with_escape_is_not_launched(cx: &mut TestAppContext) {
 }
 
 /// After Escape or Enter the field shows the chosen model to a user who may well type again, and that text must not
-/// become part of the new one: a model named "Harness defaultopus" doesn't exist. Specified, in New under Codex:
+/// become part of the new one: a model named "Agent defaultopus" doesn't exist. Specified, in New under Codex:
 /// `first` typed, Escape, then `second` typed, directly, after a click into the field, or after Home, launches `second`;
 /// the same with Enter in place of Escape, except that Home there is how the user edits the id in place.
 #[gpui::test]
@@ -471,7 +471,7 @@ fn typing_again_replaces_the_model_shown(cx: &mut TestAppContext) {
             let shown = if ended_by == "enter" {
                 "first"
             } else {
-                "Harness default"
+                "Agent default"
             };
             assert!(focused(cx, Field::Model), "the premise: still in the field");
             assert_eq!(field_words(cx), [shown], "the field shows the choice");
@@ -548,7 +548,7 @@ fn another_agent_drops_a_vanished_rows_filter(cx: &mut TestAppContext) {
     assert_eq!(model_text(cx), "mini", "the same agent settles nothing");
     assert_eq!(reason(cx).as_deref(), Some(ROW_GONE));
     test_support::click(cx, "launcher-harness-Codex");
-    assert_eq!(model_text(cx), "Harness default");
+    assert_eq!(model_text(cx), "Agent default");
     assert_eq!(reason(cx), None);
     assert_eq!(draft(cx).agent.model, None);
 }
@@ -619,7 +619,7 @@ fn undo_takes_the_message_of_text_typed_since_away(cx: &mut TestAppContext) {
     test_support::click(cx, "launcher-escalation-undo");
     assert_eq!(draft(cx).agent.harness, None, "the premise: undone");
     assert_eq!(reason(cx), None);
-    assert_eq!(model_text(cx), "Harness default");
+    assert_eq!(model_text(cx), "Agent default");
 }
 
 /// The message under the field goes when the model is settled by any other control, also when the draft ends up as it
@@ -659,7 +659,7 @@ fn settling_the_model_elsewhere_takes_the_message_away(cx: &mut TestAppContext) 
         assert_eq!(reason(cx), None, "{settled_by}");
         assert_eq!(
             model_text(cx),
-            model.unwrap_or("Harness default"),
+            model.unwrap_or("Agent default"),
             "{settled_by}"
         );
     }
@@ -1020,7 +1020,7 @@ fn kept_text_does_not_block_a_launch_without_a_model_field(cx: &mut TestAppConte
         assert_eq!(launch_help(cx).as_deref(), Some("Start the session"));
         if chip.contains("Grok") {
             test_support::click(cx, "launcher-harness-Codex");
-            assert_eq!(model_text(cx), "Harness default");
+            assert_eq!(model_text(cx), "Agent default");
             assert_eq!(reason(cx), None);
             continue;
         }
