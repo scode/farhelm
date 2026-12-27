@@ -1124,8 +1124,8 @@ async fn a_final_answer_ends_a_preparation_after_one_read() {
 }
 
 /// Spec: deleting a recipe while its preparation's status reads keep failing
-/// cancels the preparation and cleans up, long before the wait's 30-minute
-/// deadline.
+/// cancels it long before the 30-minute deadline. The same outage prevents
+/// Delete from checking the built snapshot, so cleanup finishes on retry.
 ///
 /// Why: the preparation has its own cancellation, apart from the build's, and
 /// Delete waits for both.
@@ -1139,12 +1139,426 @@ async fn cancelling_a_preparation_does_not_wait_for_its_failing_reads() {
     f.api.called("get_snapshot", earlier + 3).await;
     assert!(!waiter.is_finished());
     let cancelled = tokio::time::Instant::now();
-    let _guard = f
-        .builds
-        .clean_for_delete(RECIPE)
-        .await
-        .expect("the cleanup succeeds");
+    assert!(matches!(
+        f.builds.clean_for_delete(RECIPE).await,
+        Err(CleanupRefusal::Tensorlake(reason)) if reason.contains("connection reset")
+    ));
     assert!(cancelled.elapsed() < Duration::from_secs(60));
     assert!(waiter.await.unwrap().is_err());
+    assert!(f.state().await.snapshot.is_some());
+    f.api.poll_failures.lock().unwrap().clear();
+    let _guard = f.builds.clean_for_delete(RECIPE).await.unwrap();
     assert!(!f.state().await.needs_cleanup(), "{:?}", f.state().await);
+}
+
+/// A real pair gives the recovery tests the installation facts, lineage and
+/// key fingerprints a later launch and a later cleanup each depend on.
+async fn deletion_fixture() -> (Fixture, StoredRecipe, RecipeState) {
+    let (f, _, frozen) = preparation_fixture().await;
+    let prepared = ensure(&f, &frozen).await.unwrap().unwrap();
+    let state = f.state().await;
+    let built = &state.snapshot.as_ref().unwrap().id;
+    assert_eq!(&prepared.source_snapshot, built);
+    assert_eq!(state.prepared.as_ref(), Some(&prepared));
+    assert_eq!(f.snapshot_ids(), [built.clone(), prepared.id.clone()]);
+    assert!(state.retired_snapshots.is_empty());
+    for id in [built, &prepared.id] {
+        assert_eq!(
+            state.tensorlake_keys.get(id),
+            Some(&crate::tensorlake::reach::fingerprint_of("test-key"))
+        );
+    }
+    (f, frozen, state)
+}
+
+/// The checks may run in either order. Both must precede the first DELETE,
+/// and that DELETE must target the prepared layer so a refusal can leave
+/// the pair usable.
+fn assert_checked_pair(ops: &[String], built: &str, prepared: &str) {
+    assert!(
+        ops.len() >= 3,
+        "expected two lookups and a DELETE, got {ops:?}"
+    );
+    let mut checks = ops[..2].to_vec();
+    checks.sort();
+    let mut expected = [
+        format!("get_snapshot {built}"),
+        format!("get_snapshot {prepared}"),
+    ];
+    expected.sort();
+    assert_eq!(checks, expected, "{ops:?}");
+    assert_eq!(ops[2], format!("delete_snapshot {prepared}"));
+}
+
+/// A failed Delete must stop at the first refusal. The earlier successful
+/// deletes stand, but every survivor keeps its full record and is reusable
+/// without billing another build or installation.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_refused_snapshot_delete_keeps_every_survivor_usable() {
+    for second in [false, true] {
+        let (f, frozen, mut expected) = deletion_fixture().await;
+        let built = expected.snapshot.as_ref().unwrap().id.clone();
+        let prepared = expected.prepared.as_ref().unwrap().id.clone();
+        let target = if second { &built } else { &prepared };
+        let before = f.api.ops().len();
+        f.api.fail_once(
+            &format!("delete_snapshot {target}"),
+            TensorlakeError::Refused {
+                status: 422,
+                message: "snapshot in use".into(),
+            },
+        );
+        let refusal = f.builds.clean_for_delete(RECIPE).await.err().unwrap();
+        assert!(
+            matches!(&refusal, CleanupRefusal::Tensorlake(reason) if reason.contains("snapshot in use")),
+            "{refusal:?}"
+        );
+        let ops = &f.api.ops()[before..];
+        assert_checked_pair(ops, &built, &prepared);
+        assert_eq!(f.api.count("delete_snapshot"), if second { 2 } else { 1 });
+        if second {
+            assert_eq!(ops[3], format!("delete_snapshot {built}"));
+            expected.prepared = None;
+            expected.tensorlake_keys.remove(&prepared);
+            assert_eq!(f.snapshot_ids(), std::slice::from_ref(&built));
+        } else {
+            assert_eq!(f.snapshot_ids(), [built.clone(), prepared]);
+        }
+        assert_eq!(f.state().await, expected);
+        assert_reuse(&f, &frozen, expected).await;
+    }
+}
+
+/// Rebuild can change the source while leaving its old preparation in the
+/// catalog. Even a definite refusal cannot make that layer usable again.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_refused_preparation_with_an_old_source_stays_retired() {
+    let (f, _, mut expected) = deletion_fixture().await;
+    f.set_state(|state| {
+        state.prepared.as_mut().unwrap().source_snapshot = "previous".into();
+    })
+    .await;
+    let id = expected.prepared.take().unwrap().id;
+    f.api.fail_once(
+        &format!("delete_snapshot {id}"),
+        TensorlakeError::Refused {
+            status: 422,
+            message: "snapshot in use".into(),
+        },
+    );
+    assert!(matches!(
+        f.builds.clean_for_delete(RECIPE).await,
+        Err(CleanupRefusal::Tensorlake(_))
+    ));
+    expected.retired_snapshots.push(id);
+    assert_eq!(f.state().await, expected);
+    finish_deletion(&f).await;
+}
+
+/// A transport error says nothing about whether the checkpoint still
+/// exists. Only the follow-up lookup distinguishes the two outcomes. A
+/// later failed Rebuild must leave the surviving layers out of its sweep.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_lost_delete_reply_is_checked_before_a_failed_rebuild() {
+    for committed in [false, true] {
+        let (f, frozen, mut expected) = deletion_fixture().await;
+        let built = expected.snapshot.as_ref().unwrap().id.clone();
+        let prepared = expected.prepared.as_ref().unwrap().id.clone();
+        let before = f.api.ops().len();
+        *f.api.lost_delete.lock().unwrap() = Some(LostDelete {
+            committed,
+            outage: false,
+        });
+        let refusal = f.builds.clean_for_delete(RECIPE).await.err().unwrap();
+        assert!(
+            matches!(refusal, CleanupRefusal::Tensorlake(_)),
+            "{refusal:?}"
+        );
+        let ops = &f.api.ops()[before..];
+        assert_checked_pair(ops, &built, &prepared);
+        assert_eq!(&ops[3..], [format!("get_snapshot {prepared}")]);
+        if committed {
+            expected.prepared = None;
+            expected.tensorlake_keys.remove(&prepared);
+        }
+        assert_eq!(f.state().await, expected);
+        let survivors = f.snapshot_ids();
+        assert!(survivors.contains(&built));
+        assert_eq!(survivors.contains(&prepared), !committed);
+
+        // Make the failed builder leave a real checkpoint. The sweep must
+        // run and delete that one, even though the older layers are spared.
+        *f.shell.plant_on.lock().unwrap() = Some("packages".into());
+        f.shell.answer(
+            "packages",
+            Err(ShellFailure::Exited {
+                code: 1,
+                stderr: "package unavailable".into(),
+            }),
+        );
+        f.build().await;
+        let mut after = f.state().await;
+        assert_eq!(after.last_failure.take().unwrap().step, BuildStep::Packages);
+        assert_eq!(after, expected);
+        let planted = f.shell.planted.lock().unwrap()[0].clone();
+        assert!(f.api.ops().contains(&format!("delete_snapshot {planted}")));
+        assert_eq!(f.snapshot_ids(), survivors);
+        assert_reuse(&f, &frozen, expected).await;
+    }
+}
+
+/// A normal quit after an outage must leave the full last known record.
+/// Cleanup after a failed Rebuild cannot delete a surviving build, and a
+/// fresh Delete must check for absence before sending another DELETE.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn an_inconclusive_delete_stays_protected_until_rechecked() {
+    for committed in [false, true] {
+        let (mut f, _, frozen) = preparation_fixture().await;
+        let expected = f.state().await;
+        let built = &expected.snapshot.as_ref().unwrap().id;
+        let before = f.api.ops().len();
+        *f.api.lost_delete.lock().unwrap() = Some(LostDelete {
+            committed,
+            outage: true,
+        });
+        let refusal = f.builds.clean_for_delete(RECIPE).await.err().unwrap();
+        assert!(
+            matches!(&refusal, CleanupRefusal::Tensorlake(reason) if reason.contains("lookup unavailable")),
+            "{refusal:?}"
+        );
+        let lookup = format!("get_snapshot {built}");
+        assert_eq!(
+            &f.api.ops()[before..],
+            [
+                lookup.clone(),
+                format!("delete_snapshot {built}"),
+                lookup.clone()
+            ]
+        );
+        assert_eq!(f.state().await, expected);
+
+        // Only the store and remote account survive the helm restart.
+        f.builds = Arc::new(RecipeBuilds::new(
+            f.store.clone(),
+            f.api.clone(),
+            f.shell.clone(),
+            f.builds.snapshots.ssh_keys.clone(),
+            BuildTimings::default(),
+            FakePreparer::new(),
+            farhelm_proto::BUILD_VERSION.into(),
+        ));
+        assert!(matches!(
+            f.builds.clean_for_delete(RECIPE).await,
+            Err(CleanupRefusal::Tensorlake(_))
+        ));
+        assert_eq!(f.api.count("delete_snapshot"), 1);
+        assert_eq!(f.state().await, expected);
+        assert!(f.api.fail.lock().unwrap().remove(&lookup).is_some());
+        if !committed {
+            f.shell.answer(
+                "packages",
+                Err(ShellFailure::Exited {
+                    code: 1,
+                    stderr: "package unavailable".into(),
+                }),
+            );
+            f.build().await;
+            assert_eq!(
+                f.state().await.last_failure.unwrap().step,
+                BuildStep::Packages
+            );
+            assert_eq!(f.snapshot_ids(), std::slice::from_ref(built));
+            assert_reuse(&f, &frozen, expected).await;
+        }
+        let before = f.api.ops().len();
+        finish_deletion(&f).await;
+        assert_eq!(f.api.ops()[before], lookup);
+        assert_eq!(
+            f.api.count("delete_snapshot"),
+            if committed { 1 } else { 2 }
+        );
+    }
+}
+
+/// A consented, inaccessible preparation still belongs to the recipe if
+/// Delete fails after removing the built source. It can only await cleanup.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_lost_source_delete_retires_the_unreachable_preparation() {
+    let (f, _, state) = deletion_fixture().await;
+    let id = state.prepared.unwrap().id;
+    f.api.fail_once(
+        &format!("get_snapshot {id}"),
+        TensorlakeError::Auth {
+            status: 403,
+            message: String::new(),
+        },
+    );
+    *f.api.lost_delete.lock().unwrap() = Some(LostDelete {
+        committed: true,
+        outage: false,
+    });
+    let guard = f
+        .builds
+        .begin_delete(RECIPE, f.builds.import_generation(), &f.events)
+        .unwrap()
+        .with_forget_consent(vec![RecordedEntry::Snapshot {
+            recipe: RECIPE.into(),
+            id: id.clone(),
+        }]);
+    assert!(matches!(
+        f.builds.clean_tensorlake(RECIPE, &guard).await,
+        Err(CleanupRefusal::Tensorlake(_))
+    ));
+    let after = f.state().await;
+    assert!(after.snapshot.is_none() && after.prepared.is_none());
+    assert_eq!(after.retired_snapshots, [id]);
+    drop(guard);
+    finish_deletion(&f).await;
+}
+
+/// A different project's 404 and a rejected key both require consent even
+/// after an uncertain DELETE. Rebuild in the new project can go ahead, and
+/// later recovery must not replace its new snapshot with the old one.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn an_unsettled_snapshot_under_a_replaced_key_still_gets_a_question() {
+    for rebuild in [false, true] {
+        let (f, _, _) = preparation_fixture().await;
+        let id = f.state().await.snapshot.unwrap().id;
+        *f.api.lost_delete.lock().unwrap() = Some(LostDelete {
+            committed: false,
+            outage: true,
+        });
+        assert!(matches!(
+            f.builds.clean_for_delete(RECIPE).await,
+            Err(CleanupRefusal::Tensorlake(_))
+        ));
+        let lookup = format!("get_snapshot {id}");
+        crate::tensorlake::accounts::save_key(&f.store, Some("replacement")).await;
+        let entries = vec![RecordedEntry::Snapshot {
+            recipe: RECIPE.into(),
+            id: id.clone(),
+        }];
+        for error in [
+            TensorlakeError::Auth {
+                status: 403,
+                message: String::new(),
+            },
+            TensorlakeError::NotFound {
+                message: String::new(),
+            },
+        ] {
+            f.api.fail.lock().unwrap().insert(lookup.clone(), error);
+            assert!(
+                matches!(f.builds.clean_for_delete(RECIPE).await,Err(CleanupRefusal::Unconfirmed{entries:offered,..}) if offered==entries)
+            );
+        }
+        if rebuild {
+            f.api.fail.lock().unwrap().insert(
+                format!("delete_snapshot {id}"),
+                TensorlakeError::NotFound {
+                    message: String::new(),
+                },
+            );
+            f.build().await;
+            let after = f.state().await;
+            let new = after.snapshot.unwrap();
+            assert_ne!(new.id, id);
+            assert_eq!(after.retired_snapshots, [id]);
+            f.api.fail.lock().unwrap().remove(&lookup);
+            f.api.fail.lock().unwrap().clear();
+            f.builds
+                .delete_retired(RECIPE, &ApiKey::new("test-key".into()))
+                .await
+                .unwrap();
+            assert_eq!(f.state().await.snapshot, Some(new));
+        } else {
+            let guard = f
+                .builds
+                .begin_delete(RECIPE, f.builds.import_generation(), &f.events)
+                .unwrap()
+                .with_forget_consent(entries);
+            f.builds.clean_tensorlake(RECIPE, &guard).await.unwrap();
+            assert!(!f.state().await.needs_cleanup());
+        }
+        assert_eq!(f.api.count("delete_snapshot"), if rebuild { 3 } else { 1 });
+    }
+}
+
+/// Hold admission through the store's final ownership check, as the route
+/// does. Cleanup alone could leave an undeletable row behind.
+async fn finish_deletion(f: &Fixture) {
+    let _guard = f.builds.clean_for_delete(RECIPE).await.unwrap();
+    assert!(f.snapshot_ids().is_empty());
+    assert!(!f.state().await.needs_cleanup());
+    f.store
+        .delete_tensorlake_recipe(RECIPE.into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        f.store
+            .tensorlake_recipe_row(RECIPE)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// Losing the write after Tensorlake accepted DELETE must never turn a
+/// removed checkpoint back into a launch target. Once writes work again,
+/// retry can settle the remaining ownership and remove the recipe.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_failed_write_after_delete_cannot_revive_a_snapshot() {
+    let (f, _, state) = deletion_fixture().await;
+    let built = state.snapshot.unwrap().id;
+    let prepared = state.prepared.unwrap().id;
+    // Refuse just the removal of the checkpoint's key evidence. Retirement
+    // has to keep it, so the provider call can still go through.
+    f.store
+        .conn()
+        .call("refuse recording snapshot removal", |conn| {
+            conn.execute_batch(
+                "CREATE TRIGGER refuse_removal BEFORE UPDATE OF state_json ON tensorlake_recipes
+                 WHEN (SELECT count(*) FROM json_each(NEW.state_json, '$.tensorlake_keys'))
+                    < (SELECT count(*) FROM json_each(OLD.state_json, '$.tensorlake_keys'))
+                 BEGIN SELECT RAISE(ABORT, 'snapshot write failed'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let refusal = f.builds.clean_for_delete(RECIPE).await.err().unwrap();
+    assert!(
+        matches!(&refusal, CleanupRefusal::Storage(error) if format!("{error:#}").contains("snapshot write failed")),
+        "{refusal:?}"
+    );
+    assert_eq!(f.snapshot_ids(), [built]);
+    let pending = f.state().await;
+    assert!(pending.prepared.is_none());
+    assert!(pending.retired_snapshots.contains(&prepared));
+    assert_eq!(pending.tensorlake_keys, state.tensorlake_keys);
+    f.store
+        .conn()
+        .call("allow recording snapshot removal", |conn| {
+            Ok(conn.execute_batch("DROP TRIGGER refuse_removal")?)
+        })
+        .await
+        .unwrap();
+    finish_deletion(&f).await;
+}
+
+/// Exercise the same selection as Add host. Reading back the right IDs alone
+/// would miss a launch that still creates a billed builder or preparer.
+async fn assert_reuse(f: &Fixture, frozen: &StoredRecipe, expected: RecipeState) {
+    let creates = f.api.count("create_sandbox");
+    let reused = f
+        .builds
+        .ensure_snapshot(RECIPE, frozen, Arc::clone(&f.events), |_| async {})
+        .await
+        .unwrap();
+    assert_eq!(reused, expected.snapshot.unwrap().id);
+    if let Some(saved) = expected.prepared {
+        assert_eq!(ensure(f, frozen).await.unwrap().unwrap(), saved);
+    }
+    assert_eq!(f.api.count("create_sandbox"), creates);
 }

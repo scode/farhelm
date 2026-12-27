@@ -239,15 +239,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   From plans `hosts-reconnect-with-reasons`, `host-settings-keep-edits`. Plan:
   `plans/queue/permanent-refusals-and-missing-hosts.md`.
 
-- **Keep a Tensorlake recipe's usable snapshots when deletion stops.** Deletion currently sets the working snapshots
-  aside before finding out whether the old machines can be cleaned up (R-G6YCY, R-3C4T1).
-  - Resolve old build and preparation machines and obsolete leftovers first. Check current snapshots without deleting
-    them so one **Delete recipe anyway?** question covers everything in doubt and Cancel keeps usable snapshots intact.
-  - On ordinary errors restore every undeleted current snapshot to the recipe. Restore a prepared snapshot only if its
-    base still exists. Recheck Tensorlake when a lost reply leaves deletion uncertain.
-
-  From plan `replaced-key-keeps-sandboxes`. Plan: `plans/queue/recipe-delete-keeps-snapshots.md`.
-
 - **Report how slow Remove and Forget requests end in Hosts.** Tie progress and completion to the same attempt so an old
   answer cannot clear a newer one. Reuse the late failure reporting for sandbox and container deletion where it fits
   (R-3575J).

@@ -65,6 +65,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   to keep the app at installation. The maintainer adopted recommendation 4 in
   `product-council/decisions/2026-12-26-app-updates-keep-choices-review.md`.
 
+- 2026-12-26 (R-G6YCY, R-0JKHE) The maintainer adopted Q2 and Q3 in
+  `product-council/decisions/2026-12-26-replaced-key-keeps-sandboxes-review.md`. Delete could remove a paid snapshot
+  before asking whether to forget an old build machine. Cancel keeps usable snapshots, so Delete must check them without
+  deleting them before it asks. An ordinary failure keeps surviving snapshots in use. The next build must leave those
+  alone when it retries cleanup.
+
 - 2026-12-26 (R-697Z8): The maintainer chose to warn that the Mac uninstall process list can include programs keeping
   sessions alive. Quitting a listed program can end a session without freeing the lock. Source: triage outcome
   `uninstall-lsof-lists-harmless-sessions.md`.

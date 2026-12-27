@@ -547,6 +547,7 @@ impl RecipeBuilds {
             name: name.to_owned(),
             forget_missing_captures: false,
             forget_unconfirmed: Vec::new(),
+            blocked: false,
         })
     }
 
@@ -1077,6 +1078,7 @@ pub(crate) struct DeleteGuard {
     name: String,
     forget_missing_captures: bool,
     forget_unconfirmed: Vec<farhelm_proto::tensorlake::RecordedEntry>,
+    blocked: bool,
 }
 
 impl DeleteGuard {
@@ -1099,10 +1101,19 @@ impl DeleteGuard {
         self
     }
 
-    /// Take back the choice to forget. The recipe is about to stay for another
-    /// reason, and what it records must then stay with it.
-    pub(crate) fn withdraw_forget_consent(&mut self) {
-        self.forget_unconfirmed.clear();
+    /// Preserve the answer across a second question. An ordinary failure
+    /// ends the attempt, so include every unresolved provider in its report
+    /// even if the user had already agreed to forget those records.
+    pub(crate) fn block_removal(&mut self, awaiting_answer: bool) {
+        self.blocked = true;
+        if !awaiting_answer {
+            self.forget_unconfirmed.clear();
+        }
+    }
+
+    /// Only the final provider may act on consent, once every other one is done.
+    pub(crate) fn may_finish(&self) -> bool {
+        !self.blocked
     }
 
     /// The entries the user agreed to forget, empty without a question.

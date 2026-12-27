@@ -125,8 +125,9 @@ pub(super) enum CleanupRefusal {
     Missing,
     NoApiKey,
     Tensorlake(String),
-    /// Only what no saved key can confirm is left, and the user has not agreed
-    /// to forget all of it. `reason` is a sentence without its period.
+    /// The user has not agreed to forget all the doubtful entries. Reachable
+    /// current snapshots stay in use and out of this list. `reason` is a
+    /// sentence without its period.
     Unconfirmed {
         reason: String,
         entries: Vec<RecordedEntry>,
@@ -1258,6 +1259,9 @@ impl RecipeBuilds {
                     }
                 }
             };
+            // A successful lookup replaces a create marker with an ID. If
+            // termination then fails, the question must name that new ID.
+            let mut record = entry.record();
             let outcome = match found {
                 Ok(id) => {
                     if matches!(entry, SetAside::Create { .. }) {
@@ -1275,7 +1279,10 @@ impl RecipeBuilds {
                             .map_err(unreadable)?;
                     }
                     match id {
-                        Some(id) => self.sweep_owned_sandbox(recipe, key, &id, sweep_by).await,
+                        Some(id) => {
+                            record = MachineRecord::Id { id: id.clone() };
+                            self.sweep_owned_sandbox(recipe, key, &id, sweep_by).await
+                        }
                         None => Ok(()),
                     }
                 }
@@ -1288,7 +1295,7 @@ impl RecipeBuilds {
                         recipe: recipe.into(),
                         role,
                         name,
-                        record: entry.record(),
+                        record,
                     },
                     why,
                 }),
@@ -1641,10 +1648,10 @@ impl RecipeBuilds {
 
     /// Delete the billed resources recorded for recipe `name`, for the
     /// recipe's deletion: cancel both job roles and wait outside source exclusion,
-    /// reconcile their recorded owners and outstanding creates, then delete both
-    /// current snapshots and retired snapshots. Each record
-    /// is cleared as its deletion succeeds; on failure the rest stays, so a
-    /// retry finishes the job.
+    /// reconcile their recorded owners and outstanding creates, delete retired
+    /// snapshots, then check the current ones and delete them once nothing needs
+    /// consent. Each record is cleared as its deletion succeeds; on failure the
+    /// rest stays, so a retry finishes the job.
     /// A missing ID and pending marker, including a legacy or power-loss
     /// gap, leave any same-name sandbox for explicit cleanup.
     ///
@@ -1711,7 +1718,7 @@ impl RecipeBuilds {
                 .await
                 .map_err(CleanupRefusal::Storage)?,
         );
-        let (doubts, retired) = match &key {
+        let mut doubts = match &key {
             Some(key) => self.sweep_for_delete(name, key, &tag).await?,
             None => {
                 let entries = state.tensorlake_entries(name, &tag);
@@ -1722,85 +1729,198 @@ impl RecipeBuilds {
                 {
                     return Err(CleanupRefusal::NoApiKey);
                 }
-                let doubts = entries
+                entries
                     .into_iter()
                     .map(|(entry, _)| Doubt {
                         entry,
                         why: Unconfirmed::NoKey,
                     })
-                    .collect();
-                (doubts, Retired::default())
+                    .collect()
             }
         };
-        // Judged in the write that drops the records, against what is recorded
-        // then. Consent covers only what the question named (R-MSEN9).
-        let consent = deletion.may_forget().to_vec();
-        let (recipe, of_tag) = (name.to_string(), tag.clone());
-        let left = self
+
+        // Sweep helpers take source exclusion themselves. Hold it continuously
+        // from the current checks through the last ownership write.
+        let _source = self.snapshot_mutex(name).lock_owned().await;
+        let current = self
             .store
-            .update_tensorlake_recipe_state(name, move |_, state| {
-                retired.put_back(state);
-                let left: Vec<RecordedEntry> = state
-                    .tensorlake_entries(&recipe, &of_tag)
-                    .into_iter()
-                    .map(|(entry, _)| entry)
-                    .collect();
-                let covered = left.iter().all(|entry| consent.contains(entry));
-                if covered {
-                    state.drop_tensorlake_records();
-                }
-                (covered, left)
-            })
+            .tensorlake_recipe_state(name)
             .await
             .map_err(CleanupRefusal::Storage)?
             .ok_or(CleanupRefusal::Missing)?;
-        match left {
-            (true, forgotten) => {
-                for entry in forgotten {
-                    tracing::warn!(
-                        recipe = name,
-                        ?entry,
-                        "forgot a Tensorlake resource no saved key could confirm, as the user chose"
-                    );
+        let mut reachable = Vec::new();
+        if let Some(key) = &key {
+            for id in [
+                current.snapshot.as_ref().map(|s| &s.id),
+                current.prepared.as_ref().map(|s| &s.id),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let answer = self.snapshots.api.get_snapshot(key, id).await;
+                match settle(current.tensorlake_keys.get(id), key, answer) {
+                    Ok(Settled::Reached(_)) => {
+                        reachable.push(id.clone());
+                        let (id, fingerprint) = (id.clone(), key.fingerprint());
+                        self.change_cleanup(name, move |state| {
+                            state.tensorlake_keys.insert(id, fingerprint);
+                        })
+                        .await?;
+                    }
+                    Ok(Settled::Gone) => {
+                        let id = id.clone();
+                        self.change_cleanup(name, move |state| Retired::remove(state, &id))
+                            .await?;
+                    }
+                    Err(Unsettled::Unconfirmed(why)) => doubts.push(Doubt {
+                        entry: RecordedEntry::Snapshot {
+                            recipe: name.into(),
+                            id: id.clone(),
+                        },
+                        why,
+                    }),
+                    Err(Unsettled::Failed(error)) => {
+                        return Err(CleanupRefusal::Tensorlake(error.to_string()));
+                    }
                 }
-                Ok(())
             }
-            (false, entries) => {
-                let what = recipe_things(&entries);
-                Err(CleanupRefusal::Unconfirmed {
-                    reason: doubts
-                        .first()
-                        .map_or(Unconfirmed::NotSeen, |doubt| doubt.why.clone())
-                        .reason(&what),
-                    entries,
-                })
+        }
+
+        // Use catalog order, even when the machine sweep found the doubts
+        // in a different order. Reachable snapshots are never a consent item.
+        let offered: Vec<_> = current
+            .tensorlake_entries(name, &tag)
+            .into_iter()
+            .map(|(entry, _)| entry)
+            .filter(|entry| doubts.iter().any(|d| &d.entry == entry))
+            .collect();
+        if offered
+            .iter()
+            .any(|entry| !deletion.may_forget().contains(entry))
+        {
+            return Err(CleanupRefusal::Unconfirmed {
+                reason: doubts[0].why.reason(&recipe_things(&offered)),
+                entries: offered,
+            });
+        }
+        if !deletion.may_finish() {
+            return Ok(());
+        }
+        if let Some(key) = &key {
+            // Preparation depends on the built layer. A refusal on the first
+            // DELETE must leave the source usable without any reconstruction.
+            for id in reachable.into_iter().rev() {
+                self.delete_current(name, key, id).await?;
             }
+        }
+        let recipe = name.to_owned();
+        let forgotten = self
+            .change_cleanup(name, move |state| {
+                let left: Vec<_> = state
+                    .tensorlake_entries(&recipe, &tag)
+                    .into_iter()
+                    .map(|(entry, _)| entry)
+                    .collect();
+                if !left.iter().all(|entry| offered.contains(entry)) {
+                    return None;
+                }
+                state.drop_tensorlake_records();
+                Some(left)
+            })
+            .await?
+            .ok_or_else(|| {
+                CleanupRefusal::Tensorlake(
+                    "This recipe's sandboxes or snapshots changed during deletion. Try again."
+                        .into(),
+                )
+            })?;
+        for entry in forgotten {
+            tracing::warn!(
+                recipe = name,
+                ?entry,
+                "forgot a Tensorlake resource no saved key could confirm, as the user chose"
+            );
+        }
+        Ok(())
+    }
+
+    /// A missing row cannot count as a successful recording of a remote change.
+    async fn change_cleanup<T: Send + 'static>(
+        &self,
+        name: &str,
+        change: impl FnOnce(&mut RecipeState) -> T + Send + 'static,
+    ) -> Result<T, CleanupRefusal> {
+        self.store
+            .update_tensorlake_recipe_state(name, move |_, state| change(state))
+            .await
+            .map_err(CleanupRefusal::Storage)?
+            .ok_or(CleanupRefusal::Missing)
+    }
+
+    /// Only the ID about to be sent moves to retirement. A later refusal or
+    /// failed write therefore cannot strand the other layer in cleanup.
+    async fn delete_current(
+        &self,
+        name: &str,
+        key: &ApiKey,
+        id: String,
+    ) -> Result<(), CleanupRefusal> {
+        let target = id.clone();
+        let saved = self
+            .change_cleanup(name, move |state| Retired::take(state, &target))
+            .await?;
+        // Both the DELETE and the follow-up use the key that just reached
+        // this snapshot. Either can therefore confirm its absence.
+        let (gone, failure) = match self.snapshots.api.delete_snapshot(key, &id).await {
+            Ok(()) | Err(TensorlakeError::NotFound { .. }) => (true, None),
+            Err(error @ (TensorlakeError::Auth { .. } | TensorlakeError::Refused { .. })) => {
+                (false, Some(error.to_string()))
+            }
+            Err(error) => {
+                let answer = self.snapshots.api.get_snapshot(key, &id).await;
+                match settle(Some(&key.fingerprint()), key, answer) {
+                    Ok(Settled::Gone) => (true, Some(error.to_string())),
+                    Ok(Settled::Reached(_)) => (false, Some(error.to_string())),
+                    Err(why) => {
+                        let why = why.to_string();
+                        let gap = farhelm_proto::text::sentence_gap(&why);
+                        (
+                            false,
+                            Some(format!(
+                                "Farhelm couldn't confirm whether the snapshot was deleted. {why}{gap}Starting a sandbox from this recipe may fail."
+                            )),
+                        )
+                    }
+                }
+            }
+        };
+        // On uncertainty keep the last known source, including after a
+        // normal restart. It must not become a cleanup target just because
+        // the network went down. Only Tensorlake can confirm it on use, and
+        // another Delete always checks it before acting on a prior answer.
+        self.change_cleanup(name, move |state| {
+            if gone {
+                Retired::remove(state, &id);
+            } else {
+                saved.put_back(state);
+            }
+        })
+        .await?;
+        match failure {
+            None => Ok(()),
+            Some(reason) => Err(CleanupRefusal::Tensorlake(reason)),
         }
     }
 
-    /// Delete everything the recipe records with `key`, going on past what the
-    /// key cannot confirm, so that one question can cover all of it. An
-    /// ordinary failure ends the sweep and is what the user sees: trying again
-    /// may still delete everything. Also returns the snapshots that were
-    /// current until now, which the caller puts back if the recipe stays.
+    /// Finish obsolete work first. Both machine sweeps still see the current
+    /// snapshots and spare them even if the user later declines the question.
     async fn sweep_for_delete(
         &self,
         name: &str,
         key: &ApiKey,
         tag: &str,
-    ) -> Result<(Vec<Doubt>, Retired), CleanupRefusal> {
+    ) -> Result<Vec<Doubt>, CleanupRefusal> {
         let tensorlake = |error: TensorlakeError| CleanupRefusal::Tensorlake(error.to_string());
-        // The recipe's own snapshot goes to the retired list first, so the
-        // sweeps below may delete it too (nothing records it any more) and
-        // `delete_retired` removes whatever is left.
-        let publication = self.snapshot_mutex(name).lock_owned().await;
-        let retired = self
-            .store
-            .update_tensorlake_recipe_state(name, |_, state| Retired::take(state))
-            .await
-            .map_err(CleanupRefusal::Storage)?
-            .ok_or(CleanupRefusal::Missing)?;
-        drop(publication);
         let unsettled = |failure| match failure {
             ReconcileFailure::Storage(_, error) => CleanupRefusal::Storage(error),
             other => CleanupRefusal::Tensorlake(super::shell::shown(&other.to_string())),
@@ -1824,54 +1944,59 @@ impl RecipeBuilds {
                 .map_err(tensorlake)?,
         );
         doubts.extend(self.delete_retired(name, key).await.map_err(tensorlake)?);
-        Ok((doubts, retired))
+        Ok(doubts)
     }
 }
 
-/// A recipe's current snapshots while its deletion tries to delete them.
-///
-/// The deletion may end in the question whether to forget what no key can
-/// confirm. If the user cancels, the recipe has to be as usable as before:
-/// left on the retired list, a good snapshot would be deleted by the next
-/// build under a working key, and rebuilt at the user's cost.
-#[derive(Default)]
+/// Original metadata for just the layer being deleted. An orphan has only
+/// a retirement record.
 struct Retired {
     snapshot: Option<BuiltSnapshot>,
     prepared: Option<PreparedSnapshot>,
 }
 
 impl Retired {
-    /// Move the current snapshots to the retired list.
-    fn take(state: &mut RecipeState) -> Self {
-        let taken = Self {
-            snapshot: state.snapshot.take(),
-            prepared: state.prepared.take(),
-        };
-        let ids = [
-            taken.snapshot.as_ref().map(|snapshot| snapshot.id.clone()),
-            taken.prepared.as_ref().map(|snapshot| snapshot.id.clone()),
-        ];
-        state.retired_snapshots.extend(ids.into_iter().flatten());
-        taken
+    /// Keep ownership durable without exposing a possibly deleted layer.
+    fn take(state: &mut RecipeState, id: &str) -> Self {
+        let snapshot = state.snapshot.take_if(|s| s.id == id);
+        let prepared = state.prepared.take_if(|s| s.id == id);
+        if snapshot.is_some() || prepared.is_some() {
+            state.retired_snapshots.push(id.into());
+        }
+        Self { snapshot, prepared }
     }
 
-    /// Make those current again that were not deleted. The installed snapshot
-    /// is of use only with the built one it came from, so it stays retired if
-    /// that one is gone.
-    fn put_back(self, state: &mut RecipeState) {
-        let mut unretire = |id: &str| {
-            let at = state.retired_snapshots.iter().position(|old| old == id);
-            at.map(|at| state.retired_snapshots.remove(at)).is_some()
-        };
-        if let Some(snapshot) = self.snapshot
-            && unretire(&snapshot.id)
+    /// A confirmed absence settles the ID. Keep an orphan for cleanup even
+    /// when the key cannot tell us whether the orphan still exists.
+    fn remove(state: &mut RecipeState, id: &str) {
+        state.retired_snapshots.retain(|old| old != id);
+        state.prepared.take_if(|s| s.id == id);
+        state.snapshot.take_if(|s| s.id == id);
+        if state.snapshot.is_none()
+            && let Some(orphan) = state.prepared.take()
         {
-            if let Some(prepared) = self.prepared
-                && unretire(&prepared.id)
-            {
-                state.prepared = Some(prepared);
-            }
+            state.retired_snapshots.push(orphan.id);
+        }
+    }
+
+    /// A rebuild can leave a preparation of a different built snapshot.
+    /// Only the actual matching source makes it usable again.
+    fn put_back(self, state: &mut RecipeState) {
+        if let Some(snapshot) = self.snapshot
+            && state.snapshot.is_none()
+        {
+            state.retired_snapshots.retain(|id| id != &snapshot.id);
             state.snapshot = Some(snapshot);
+        }
+        if let Some(prepared) = self.prepared
+            && state.prepared.is_none()
+            && state
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.id == prepared.source_snapshot)
+        {
+            state.retired_snapshots.retain(|id| id != &prepared.id);
+            state.prepared = Some(prepared);
         }
     }
 }

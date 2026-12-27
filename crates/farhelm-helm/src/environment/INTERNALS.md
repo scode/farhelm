@@ -91,7 +91,7 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
 - R-EGJ9Q: Recipe cleanup waits for active work and cancels only between commands, keeping recorded ownership of partial
   resources.
 - R-KHSX4: Recipe deletion attempts every installed provider. Failures keep their records. A cleanup refusal names the
-  providers whose resources remain.
+  providers with unresolved resources (detail).
 - R-CXHEN: The final store transaction rechecks recipe use and aggregate cleanup state before deleting the catalog row.
 
 **Environment history**
@@ -488,10 +488,13 @@ review
 
 ### R-KHSX4: Every provider is attempted
 
-Podman's cleanup runs before Tensorlake's. If it does not finish, Tensorlake's runs without the user's choice to forget
-entries, because the recipe stays and its records must stay with it.
+Podman's cleanup runs before Tensorlake's. If it does not finish, Tensorlake still checks which entries need consent,
+but forgets nothing and deletes no current snapshot. Keep the user's answer while another confirmation is pending. On an
+ordinary failure, report every provider with unresolved resources, even those the user agreed to forget. Reachable
+current snapshots kept only because Podman did not finish are still in use and do not count as unresolved.
 
-enforced_by: test:podman/failure_tests.rs::recipe_delete_names_each_failed_provider
+enforced_by: test:podman/failure_tests.rs::recipe_delete_names_each_failed_provider,
+test:podman/failure_tests.rs::recipe_delete_keeps_current_snapshots_until_both_questions_are_answered
 
 ### R-CXHEN: The final recheck
 

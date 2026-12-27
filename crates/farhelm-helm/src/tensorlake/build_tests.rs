@@ -31,6 +31,7 @@ use farhelm_proto::tensorlake::SaveSettings;
 /// `"<op> <argument>"`, and failures injected per logged call, either for
 /// every call (`fail`) or for the next one only (`fail_once`).
 ///
+/// A snapshot DELETE can lose its answer (see [`LostDelete`]).
 /// A create can also be made to commit and then lose its answer: `create_reply`
 /// replaces the next create's reply with an error after the sandbox exists,
 /// and `hold_create` keeps a committed create from answering until released
@@ -52,6 +53,7 @@ struct MemoryApi {
     /// A sandbox ID whose slow termination never ends, whatever the count.
     stuck_termination: StdMutex<Option<String>>,
     create_reply: StdMutex<Option<TensorlakeError>>,
+    lost_delete: StdMutex<Option<LostDelete>>,
     hold_create: watch::Sender<bool>,
     create_committed: watch::Sender<bool>,
     /// A held deletion has reached the provider. Saves can now race the
@@ -63,6 +65,14 @@ struct MemoryApi {
     /// Inspect durable replacement at the actual deletion boundary, not just
     /// after both publication and retirement have already completed.
     verify_retirement: StdMutex<Option<Retirement>>,
+}
+
+/// The next snapshot DELETE loses its reply. The caller sees the same error
+/// whether or not Tensorlake acted. An outage starts only then so the initial
+/// lookups can establish that the key reaches both snapshots.
+struct LostDelete {
+    committed: bool,
+    outage: bool,
 }
 
 /// What deleting one particular snapshot must find in the store.
@@ -86,6 +96,7 @@ impl Default for MemoryApi {
             slow_termination: StdMutex::default(),
             stuck_termination: StdMutex::default(),
             create_reply: StdMutex::default(),
+            lost_delete: StdMutex::default(),
             hold_create: watch::channel(false).0,
             create_committed: watch::channel(false).0,
             hold_delete: watch::channel(false).0,
@@ -320,6 +331,18 @@ impl TensorlakeApi for MemoryApi {
             .wait_for(|held| !*held)
             .await
             .unwrap();
+        if let Some(lost) = self.lost_delete.lock().unwrap().take() {
+            if lost.committed {
+                self.model().delete_snapshot(id)?;
+            }
+            if lost.outage {
+                self.fail.lock().unwrap().insert(
+                    format!("get_snapshot {id}"),
+                    TensorlakeError::Transport("lookup unavailable".into()),
+                );
+            }
+            return Err(TensorlakeError::Transport("lost DELETE reply".into()));
+        }
         self.model().delete_snapshot(id)
     }
 }
