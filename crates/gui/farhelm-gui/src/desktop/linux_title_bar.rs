@@ -193,7 +193,7 @@ impl gpui::Global for Commands {}
 
 /// Perform `command` on `window`, or record it while [`Commands`] is installed. Closing the main window quits the app
 /// through `desktop::quit_when_closed`, the ordinary way; closing the notices window closes only it.
-fn perform(command: Command, window: &mut Window, cx: &mut App) {
+pub(super) fn perform(command: Command, window: &mut Window, cx: &mut App) {
     if cx.has_global::<Commands>() {
         cx.default_global::<Commands>().0.push(command);
         return;

@@ -1507,6 +1507,136 @@ fn the_notices_are_wrapped_at_the_column_and_keep_every_character() {
     assert_eq!(wrap("a\tb\n\tc"), ["a       b", "        c"]);
 }
 
+/// Cmd+W can close a shell tab in the main window. With that tab selected, closing Notices must leave the
+/// tab selected, ask no question and send no deletion. Bringing the main window forward reverses the routing:
+/// the tab shortcut asks for confirmation and Escape cancels it while Notices stays open.
+#[gpui::test]
+fn the_notices_close_keys_stay_in_the_active_window(cx: &mut TestAppContext) {
+    use crate::session_list::{menu_tests::snapshot, tests::session};
+    use test_support::{any_open, click, frame, keys, press, settle};
+
+    let mut main = test_support::open_main(cx, snapshot(&[(session("a"), 1)], false));
+    let quits = Rc::new(Cell::new(0));
+    let counted = quits.clone();
+    main.cx.update(|window, cx| {
+        super::keep_licenses(many_notices, cx);
+        when_closed(
+            window.window_handle(),
+            move |_| counted.set(counted.get() + 1),
+            cx,
+        );
+    });
+    let tab = "session-terminal-tab-tab-0";
+    let selected = |cx: &mut gpui::VisualTestContext| {
+        frame(cx).iter().any(|node| {
+            node.element_id.as_deref() == Some(tab) && node.toggled == Some(gpui::Toggled::True)
+        })
+    };
+    click(main.cx, tab);
+    settle(main.cx);
+    assert!(selected(main.cx) && !any_open(main.cx));
+    let open = |main: &mut gpui::VisualTestContext| {
+        main.dispatch_action(OpenSourceNotices);
+        settle(main);
+        let handle = main
+            .update(|_, cx| super::licenses::window(cx))
+            .expect("Notices opened");
+        let mut notices = gpui::VisualTestContext::from_window(handle, &main.cx);
+        notices.update(|window, _| window.activate_window());
+        settle(&mut notices);
+        assert_eq!(main.update(|_, cx| cx.active_window()), Some(handle));
+        assert!(test_support::focus_in(&mut notices, "open-source-notices"));
+        notices
+    };
+    let mac = cfg!(target_os = "macos");
+    let chords: &[&str] = if mac {
+        &["escape", "cmd-w"]
+    } else {
+        &["escape"]
+    };
+    for &chord in chords {
+        let mut notices = open(main.cx);
+        keys(&mut notices, "shift-escape cmd-shift-w");
+        if !mac {
+            keys(&mut notices, "cmd-w ctrl-shift-backspace");
+        }
+        press(&mut notices, chord, true);
+        assert_eq!(main.cx.update(|_, cx| cx.windows().len()), 2);
+        // A successful press destroys the dispatch window. Settle and check through the surviving window.
+        notices.simulate_keystrokes(chord);
+        settle(main.cx);
+        assert_eq!(main.cx.update(|_, cx| cx.windows().len()), 1);
+        main.cx.update(|window, _| window.activate_window());
+        settle(main.cx);
+        press(main.cx, chord, true);
+        assert!(selected(main.cx) && !any_open(main.cx));
+        assert_eq!(quits.get(), 0);
+        assert!(
+            main.helm
+                .commands()
+                .iter()
+                .all(|cmd| cmd.method != farhelm_helm_client::Method::Delete)
+        );
+    }
+    let mut notices = open(main.cx);
+    main.cx.update(|window, _| window.activate_window());
+    settle(main.cx);
+    assert!(main.cx.update(|window, _| window.is_window_active()));
+    press(&mut notices, "escape", false);
+    assert_eq!(main.cx.update(|_, cx| cx.windows().len()), 2);
+    keys(main.cx, if mac { "cmd-w" } else { "ctrl-shift-w" });
+    assert!(test_support::drawn(main.cx, "prompt-confirm"));
+    keys(main.cx, "escape");
+    assert!(selected(main.cx) && !any_open(main.cx));
+    assert_eq!(main.cx.update(|_, cx| cx.windows().len()), 2);
+}
+
+/// A handler on the scrolling text alone would miss Escape after Tab reaches the Linux title bar. Closing
+/// there must also keep the rest of the press out of the program that regains the keyboard.
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn escape_from_the_notices_title_bar_does_not_repeat_into_the_terminal(cx: &mut TestAppContext) {
+    use crate::session_list::{menu_tests::snapshot, tests::session};
+    use test_support::{keys, press, settle, terminal_focused};
+
+    let mut main = test_support::open_main(cx, snapshot(&[(session("a"), 0)], false));
+    main.terminal_live();
+    main.cx
+        .update(|_, cx| super::keep_licenses(many_notices, cx));
+    main.cx.dispatch_action(OpenSourceNotices);
+    settle(main.cx);
+    let handle = main
+        .cx
+        .update(|_, cx| super::licenses::window(cx))
+        .expect("Notices opened");
+    let mut notices = gpui::VisualTestContext::from_window(handle, &main.cx.cx);
+    notices.update(|window, _| window.activate_window());
+    notices.cx.simulate_window_decorations_change(
+        handle,
+        gpui::Decorations::Client {
+            tiling: Default::default(),
+        },
+    );
+    settle(&mut notices);
+    assert_eq!(main.cx.update(|_, cx| cx.active_window()), Some(handle));
+    keys(&mut notices, "tab");
+    assert!(test_support::focused_id(&mut notices).is_some_and(|id| id.starts_with("title-bar-")));
+    notices.simulate_keystrokes("escape");
+    settle(main.cx);
+    assert_eq!(main.cx.update(|_, cx| cx.windows().len()), 1);
+    main.cx.update(|window, _| window.activate_window());
+    settle(main.cx);
+    assert!(terminal_focused(main.cx));
+    press(main.cx, "escape", true);
+    assert_eq!(main.program_input(), 0);
+    press(main.cx, "escape", false);
+    assert_eq!(
+        main.program_input(),
+        1,
+        "a fresh Escape reaches the program"
+    );
+}
+
 /// Stand-in notices for the window tests: far more lines than a window shows, each numbered, so a test can tell which
 /// part of the text is drawn.
 fn many_notices() -> String {

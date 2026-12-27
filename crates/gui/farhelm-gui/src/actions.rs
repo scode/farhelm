@@ -380,8 +380,8 @@ actions!(
         SearchSettings,
         /// Delete the open session through its header Delete action, with that action's confirmation and busy rules
         /// (R-X3S14: Cmd+W on a Mac, Ctrl+Shift+Backspace on Linux). On a Mac, while a shell tab is shown (and no card
-        /// covers the terminals), it closes that tab instead, as [`CloseTerminalTab`] does on Linux. Runs once per press
-        /// (`ONCE_PER_PRESS`).
+        /// covers the terminals), it closes that tab instead, as [`CloseTerminalTab`] does on Linux. The Mac's
+        /// Open-Source Notices window takes Cmd+W for its own Close (R-NHE74). Runs once per press (`ONCE_PER_PRESS`).
         DeleteSession,
         /// Open a new shell tab in the open session, as its New terminal button does (R-C1C20: Cmd+T on
         /// a Mac, Ctrl+Shift+T on Linux, also from a focused terminal). Runs once per press (`ONCE_PER_PRESS`): a
