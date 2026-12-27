@@ -40,14 +40,14 @@ and whatever the harness's own defaults encourage.
 Every fork goes one of two ways instead. A decision only the maintainer can make (the goal file's unattended fallback,
 or a landing conflict that needs a design choice) is a block: write the question per
 `plans/.agents/maintainer-writing.md`, "Writing for the maintainer", and run `queue block`, which puts it where the
-landing monitor and the review flow find it. The landing monitor then answers it on the maintainer's behalf unless the
-question is huge (and notifies the maintainer about one it leaves for them), even when the maintainer is present in its
-conversation, and records each judgment call as an entry in TODO.md's "Plan decisions to revisit" bucket for the
-maintainer to revisit (`plans/.agents/landing.md`, "Answering blocks"). Everything else is the agent's to decide: take
-the option that best fits the plan, its Decisions and the specs, log it as a DECISION, and carry on. Things the
-maintainer should know, optional extras, and genuine follow-ups are not questions either. They go into the report's
-"things you should know" and "open questions and possible follow-ups" sections (or the monitor's landing notes), written
-as statements the maintainer can act on during review. An optional idea is never a reason to stop, ask, or block.
+landing monitor and the review flow find it. The monitor takes unresolved product decisions to the product council. It
+acts on confident and tentative outcomes, leaves deadlocks blocked and notifies the maintainer. Separate required
+authorizations still apply. The plan and its landed report preserve the question and the choice
+(`plans/.agents/landing.md`, "Answering blocks"). Everything else is the agent's to decide: take the option that best
+fits the plan, its Decisions and the specs, log it as a DECISION, and carry on. Things the maintainer should know,
+optional extras, and genuine follow-ups are not questions either. They go into the report's "things you should know" and
+"open questions and possible follow-ups" sections (or the monitor's landing notes), written as statements the maintainer
+can act on during review. An optional idea is never a reason to stop, ask, or block.
 
 The one question these flows ask in conversation is whether to carry on without notifications when the ntfy topic file
 is missing (`plans/AGENTS.md`, "Notifications"), at the start of a flow, before any claim, while the maintainer who
@@ -369,8 +369,9 @@ Before reading the monitor log, read these in full:
   rule)
 - the `jjstack` skill
 
-Phase files: before a round's first slow build or test, when the settings give this slot boats or the SSH test worker:
-`.agents/boat.md` or `.agents/test-worker.md`.
+Phase files: before putting a block to the council, read `product-council/AGENTS.md`, `product-council/PRINCIPLES.md`
+and `product-council/.agents/convening.md`. Before a round's first slow build or test, when the settings give this slot
+boats or the SSH test worker: `.agents/boat.md` or `.agents/test-worker.md`.
 
 Re-read this list at every round boundary; every other instruction file read during the previous round counts as unread
 from then on.
