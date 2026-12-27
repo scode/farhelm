@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`slash-menu-keeps-the-pick`](reports/slash-menu-keeps-the-pick.report.md) landed 2026-12-26 in #6812, #6821: Rebuild the slash menu of the Farhelm interface so that Enter runs the command that was picked.
 - [`session-activity-and-status-follow-ups`](reports/session-activity-and-status-follow-ups.report.md) landed 2026-12-26 in #6865, #6871, #6879, #6890: Post-resize activity input clear, Restart age/read/chime preservation, away-death and turn-start timestamps, and agent-host wording.
 - [`close-and-delete-frozen-shell-tabs`](reports/close-and-delete-frozen-shell-tabs.report.md) landed 2026-12-26 in #6851, #6867: Let confirmed ended-session Delete and tab Close end verified frozen shell tabs directly.
 - [`guarded-advice`](reports/guarded-advice.report.md) landed 2026-12-26 in #6880: Suggest safer options after a YOLO refusal.
