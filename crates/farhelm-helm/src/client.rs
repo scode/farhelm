@@ -306,6 +306,7 @@ pub struct SupervisorError {
     origin: ErrorOrigin,
     kind: ErrorKind,
     message: String,
+    lasting_refusal: bool,
 }
 
 impl SupervisorError {
@@ -319,6 +320,7 @@ impl SupervisorError {
             origin: ErrorOrigin::Helm,
             kind,
             message,
+            lasting_refusal: false,
         }
     }
 
@@ -326,11 +328,12 @@ impl SupervisorError {
     ///
     /// This constructor stays inside the client module, where replies are decoded;
     /// HTTP handlers and agent verbs can create only helm-decided refusals.
-    fn from_reply(kind: ErrorKind, message: String) -> Self {
+    fn from_reply(kind: ErrorKind, message: String, lasting_refusal: bool) -> Self {
         Self {
             origin: ErrorOrigin::SupervisorReply,
             kind,
             message,
+            lasting_refusal,
         }
     }
 
@@ -348,6 +351,12 @@ impl SupervisorError {
     pub fn message(&self) -> &str {
         &self.message
     }
+
+    /// The supervisor explicitly said this attach needs intervention.
+    /// False includes older peers that can't say either way.
+    pub(crate) fn lasting_refusal(&self) -> bool {
+        self.lasting_refusal
+    }
 }
 
 /// Build a peer refusal for pure boundary tests without exposing a production origin setter.
@@ -357,7 +366,7 @@ impl SupervisorError {
 /// siblings cannot access either this fixture or that private constructor.
 #[cfg(test)]
 pub(crate) fn supervisor_reply_error_for_test(kind: ErrorKind, message: String) -> SupervisorError {
-    SupervisorError::from_reply(kind, message)
+    SupervisorError::from_reply(kind, message, false)
 }
 
 /// Who decided a [`SupervisorError`]'s `kind`.
@@ -3168,9 +3177,16 @@ impl SupervisorClient {
                 message,
                 kind,
                 create_unaccepted,
+                lasting_refusal,
                 ..
             } => {
-                let error = anyhow::Error::new(SupervisorError::from_reply(kind, message));
+                // Only the answer to Attach can qualify the reason displayed
+                // for that attempt. Other operations can also be Unavailable.
+                let lasting_refusal = lasting_refusal
+                    && kind == ErrorKind::Unavailable
+                    && matches!(msg, ControlMsg::Attach { .. });
+                let error =
+                    anyhow::Error::new(SupervisorError::from_reply(kind, message, lasting_refusal));
                 // Only a create can use this proof. A peer cannot attach it
                 // to Delete's failure and make a successful replacement look
                 // unaccepted to the client.
@@ -5533,6 +5549,7 @@ mod tests {
             writer
                 .write_control(&ControlMsg::Error {
                     create_unaccepted: false,
+                    lasting_refusal: false,
                     req_id: 0,
                     message: SENTINEL.to_string(),
                     kind: ErrorKind::Internal,
@@ -7150,6 +7167,7 @@ mod tests {
                 "replaced" => ControlMsg::CredentialFileReplaced { req_id },
                 "unauthorized" => ControlMsg::Error {
                     create_unaccepted: false,
+                    lasting_refusal: false,
                     req_id,
                     kind: ErrorKind::Unauthorized,
                     message: "credential files are accepted only on a helm's host connection"
@@ -7157,6 +7175,7 @@ mod tests {
                 },
                 "refused" => ControlMsg::Error {
                     create_unaccepted: false,
+                    lasting_refusal: false,
                     req_id,
                     kind: ErrorKind::InvalidRequest,
                     message: "the GitHub token content is invalid".into(),
@@ -8755,6 +8774,7 @@ mod tests {
                     },
                     Answer::Refused => ControlMsg::Error {
                         create_unaccepted: false,
+                        lasting_refusal: false,
                         req_id,
                         message: SENTINEL.to_string(),
                         kind: ErrorKind::InvalidRequest,
@@ -8900,6 +8920,7 @@ mod tests {
             writer
                 .write_control(&ControlMsg::Error {
                     create_unaccepted: false,
+                    lasting_refusal: false,
                     req_id,
                     message: SENTINEL.to_string(),
                     kind: ErrorKind::NotFound,

@@ -578,6 +578,7 @@ mod spare_tests {
             kind: farhelm_proto::ErrorKind::Internal,
             message: "worker stopped".into(),
             create_unaccepted: false,
+            lasting_refusal: false,
         })
         .await;
         timeout(Duration::from_secs(5), async {

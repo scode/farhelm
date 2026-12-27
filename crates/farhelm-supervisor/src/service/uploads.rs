@@ -570,6 +570,7 @@ async fn upload_transfer(
             let overtaken = reply(
                 priority,
                 &ControlMsg::Error {
+                    lasting_refusal: false,
                     create_unaccepted: false,
                     req_id: *req_id,
                     message: e.message,
@@ -955,6 +956,7 @@ async fn answer_queued_commits(
         let cancelled = reply(
             priority,
             &ControlMsg::Error {
+                lasting_refusal: false,
                 create_unaccepted: false,
                 req_id,
                 message: message.to_string(),
@@ -1276,6 +1278,7 @@ async fn commit_upload(
                 priority,
                 &ControlMsg::Error {
                     req_id,
+                    lasting_refusal: false,
                     create_unaccepted: false,
                     message: if signal.session_gone {
                         format!(
@@ -1333,6 +1336,7 @@ async fn commit_upload(
         let overtaken = reply(
             priority,
             &ControlMsg::Error {
+                lasting_refusal: false,
                 create_unaccepted: false,
                 req_id,
                 message: refusal.message,
@@ -1374,6 +1378,7 @@ async fn commit_upload(
             reply(
                 priority,
                 &ControlMsg::Error {
+                    lasting_refusal: false,
                     create_unaccepted: false,
                     req_id,
                     message: if signal.session_gone {
@@ -1446,6 +1451,7 @@ async fn commit_upload(
             let overtaken = overtaken.or(reply(
                 priority,
                 &ControlMsg::Error {
+                    lasting_refusal: false,
                     create_unaccepted: false,
                     req_id,
                     message,
@@ -1471,6 +1477,7 @@ async fn commit_upload(
         return reply(
             priority,
             &ControlMsg::Error {
+                lasting_refusal: false,
                 create_unaccepted: false,
                 req_id,
                 message: format!(

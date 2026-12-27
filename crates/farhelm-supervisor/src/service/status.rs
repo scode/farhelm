@@ -1918,6 +1918,7 @@ mod tests {
             background_work_unknown: false,
         };
         let refused = || Link::Unavailable {
+            retry_refusal: None,
             reason: "the host cannot be used".into(),
             stopped: Some(Stopped::Unusable),
             run_id: None,
@@ -2105,6 +2106,7 @@ mod tests {
         };
         let refusals = [
             Link::Unavailable {
+                retry_refusal: None,
                 reason: "the host cannot be used".into(),
                 stopped: Some(Stopped::Unusable),
                 run_id: None,
@@ -2225,6 +2227,7 @@ mod tests {
             })
         };
         let retrying = Link::Unavailable {
+            retry_refusal: None,
             reason: "the connection was lost".into(),
             stopped: None,
             run_id: None,

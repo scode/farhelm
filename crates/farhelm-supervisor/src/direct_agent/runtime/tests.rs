@@ -1805,7 +1805,7 @@ fn a_refusal_after_close_leaves_the_run_frozen() {
             offset: 0,
             blob: vec![],
         });
-        assert!(matches!(feed.ended, Some(Ended::Lost(_))));
+        assert!(matches!(feed.ended, Some(Ended::Lost(..))));
         if closed {
             handle.close();
         }
@@ -1817,7 +1817,7 @@ fn a_refusal_after_close_leaves_the_run_frozen() {
         if closed {
             assert!(matches!(result, Err(Ended::Closed)));
         } else {
-            assert!(matches!(result, Err(Ended::Lost(_))));
+            assert!(matches!(result, Err(Ended::Lost(..))));
         }
         with_core(&handle, |core| {
             assert_eq!(core.intents.len(), usize::from(closed));
@@ -4299,6 +4299,7 @@ fn a_core_reads_unknown_unless_its_host_is_connected() {
         .session_status()
     };
     let unavailable = |stopped: Option<Stopped>| Link::Unavailable {
+        retry_refusal: None,
         reason: "the host cannot be reached".to_string(),
         stopped,
         run_id: None,
@@ -4385,6 +4386,7 @@ fn a_dropped_core_still_says_its_agent_continues_no_conversation() {
 /// answers: the other way, beside [`Link::Gone`], a run is retired.
 fn refused_for_good() -> Link {
     Link::Unavailable {
+        retry_refusal: None,
         reason: "its checkpoint was refused".to_string(),
         stopped: Some(Stopped::Unusable),
         run_id: None,
@@ -4721,9 +4723,9 @@ fn a_publish_that_read_an_older_core_never_lands_after_a_newer_one() {
 /// (R-05KGH, R-ZE9PQ).
 ///
 /// Specified: with an idle core installed, an attach succeeds while
-/// connected, and is refused with the link's reason while connecting or
-/// unavailable, saying to attach again only while the runtime still tries
-/// its host.
+/// connected. With identical diagnostics, a lost connection stays
+/// unclassified, an inconclusive folder check names the failed check,
+/// and a newer saved conversation gets a lasting refusal.
 #[test]
 fn an_attach_is_served_only_while_connected() {
     let with_link = |link: Link| {
@@ -4740,29 +4742,81 @@ fn an_attach_is_served_only_while_connected() {
         with_link(link)
             .attach()
             .expect_err("refused while not connected")
-            .0
     };
-    assert!(refused(Link::Connecting).contains("Try reconnecting shortly."));
+    assert!(!refused(Link::Connecting).lasting_refusal);
     let lost = refused(Link::Unavailable {
+        retry_refusal: None,
         reason: "connection reset".to_string(),
         stopped: None,
         run_id: None,
     });
     assert!(
-        lost.contains("connection reset") && lost.contains("Try reconnecting shortly."),
-        "{lost}"
+        !lost.lasting_refusal && lost.message.contains("right now"),
+        "{lost:?}"
+    );
+    let check = refused(Link::Unavailable {
+        retry_refusal: Some(NotServing::folder(&crate::hosts::HostsDirError::Io {
+            what: "chat",
+            path: "private".into(),
+            source: std::io::ErrorKind::Interrupted.into(),
+        })),
+        reason: "connection reset".to_string(),
+        stopped: None,
+        run_id: None,
+    });
+    assert!(
+        !check.lasting_refusal && check.message.contains("check the folder"),
+        "{check:?}"
     );
     let stopped = refused(Link::Unavailable {
-        reason: "a newer Farhelm wrote its checkpoint".to_string(),
+        retry_refusal: None,
+        reason: "connection reset".to_string(),
         stopped: Some(Stopped::NewerCheckpoint),
         run_id: None,
     });
     assert!(
-        stopped.contains("a newer Farhelm wrote its checkpoint")
-            && !stopped.contains("again")
-            && !stopped.contains("reconnecting"),
-        "{stopped}"
+        stopped.lasting_refusal
+            && stopped.message.contains("newer version")
+            && stopped.message.contains("update Farhelm on this host")
+            && !stopped.message.contains("connection reset"),
+        "{stopped:?}"
     );
+}
+
+/// A chat can still answer after its agent exits. Retry messages should
+/// explain the failed connection or history read without claiming that
+/// the agent is alive or quoting private diagnostics.
+#[test]
+fn retrying_attach_explains_the_cause_without_private_details() {
+    for (failure, expected) in [
+        (
+            Ended::connect_failed(&ConnectError::Busy { peer: None }),
+            "busy",
+        ),
+        (Ended::request_failed(&ClientError::Timeout), "in time"),
+        (
+            Ended::connect_failed(&ConnectError::Unavailable {
+                reason: Unavailable::NotAccepting,
+                peer: None,
+            }),
+            "accepting connections",
+        ),
+        (
+            Ended::replay_failed(Path::new("private"), ClientError::Closed),
+            "conversation history",
+        ),
+        (
+            Ended::request_failed(&ClientError::Malformed("private".into())),
+            "reply",
+        ),
+    ] {
+        let Ended::Lost(_, message) = failure else {
+            panic!("a temporary failure must retry");
+        };
+        assert!(message.contains(expected), "{message}");
+        assert!(!message.contains("private"));
+        assert!(!message.contains("process") && !message.contains("running"));
+    }
 }
 
 // ---- A fresh conversation (`/clear`) ---------------------------------------------
@@ -6244,6 +6298,7 @@ fn a_close_after_the_run_was_dropped_still_compares_the_run_it_showed() {
         retire(
             &handle.shared,
             Link::Unavailable {
+                retry_refusal: None,
                 reason: "its checkpoint was refused".to_string(),
                 stopped: Some(Stopped::NewerCheckpoint),
                 run_id: found,
@@ -6369,7 +6424,7 @@ fn a_retraction_reaches_viewers_once_a_checkpoint_holds_it() {
 ///
 /// Specified: a connected handle whose core retracted its held prompt with
 /// no checkpoint accepted since refuses an attach with a reason naming the
-/// queue change and saying to attach again shortly; once a checkpoint
+/// pending change without marking it lasting. Once a checkpoint
 /// taken after it is accepted, the attach is served a snapshot with no
 /// held prompt.
 #[test]
@@ -6388,10 +6443,9 @@ fn an_attach_waits_for_a_retraction_to_be_saved() {
 
     let refusal = handle.attach().expect_err("not yet saved");
     assert!(
-        refusal.0.contains("prompt queue change is not saved yet")
-            && refusal.0.contains("attach again shortly"),
+        refusal.message.contains("queued prompts") && !refusal.lasting_refusal,
         "{}",
-        refusal.0
+        refusal.message
     );
 
     with_core(&handle, |core| core.recorded_through(core.input_mark()));
@@ -7963,8 +8017,8 @@ fn a_named_clear_keeps_its_name_through_setup() {
 /// the attach is retried (R-ZE9PQ).
 ///
 /// Specified: a handle whose core has a clear answered naming `s2`, with
-/// no checkpoint accepted since, refuses an attach with a reason saying to
-/// attach again shortly; once a checkpoint taken after the answer is
+/// no checkpoint accepted since, refuses an attach while the conversation
+/// is being saved. Once a checkpoint taken after the answer is
 /// accepted, the attach is served a snapshot of the new conversation's
 /// empty transcript.
 #[test]
@@ -7983,10 +8037,9 @@ fn an_attach_waits_for_the_cleared_conversation_to_be_saved() {
 
     let refusal = handle.attach().expect_err("not yet saved");
     assert!(
-        refusal.0.contains("new conversation is not saved yet")
-            && refusal.0.contains("attach again shortly"),
+        refusal.message.contains("saving the new conversation") && !refusal.lasting_refusal,
         "{}",
-        refusal.0
+        refusal.message
     );
 
     with_core(&handle, |core| core.recorded_through(core.input_mark()));
@@ -8191,17 +8244,17 @@ fn a_cleared_conversation_lost_with_its_host_lets_restart_go_on() {
     assert!(carried.transcript.is_empty());
     let refusal = gone.attach().expect_err("the host is gone");
     assert!(
-        refusal.0.contains("agent process is gone") && !refusal.0.contains("shortly"),
+        refusal.gone && !refusal.lasting_refusal,
         "{}",
-        refusal.0
+        refusal.message
     );
 
     let stopped = retired(refused_for_good());
     let refusal = stopped.attach().expect_err("stopped for good");
     assert!(
-        refusal.0.contains("its checkpoint was refused") && !refusal.0.contains("shortly"),
+        refusal.lasting_refusal && !refusal.gone && refusal.message.contains("can't restore"),
         "{}",
-        refusal.0
+        refusal.message
     );
 }
 
@@ -12405,6 +12458,7 @@ fn a_refused_reconnect_must_identify_the_same_run_as_the_retained_error() {
         old.run_id = identity;
         let status = DirectStatus {
             link: Link::Unavailable {
+                retry_refusal: None,
                 stopped: Some(Stopped::Unusable),
                 reason: "corrupt checkpoint".into(),
                 run_id: Some(id),
@@ -12763,7 +12817,7 @@ async fn a_saved_switch_cannot_be_ahead_of_its_checkpoint() {
     let handle = DirectAgentHandle::start(host.config.clone());
     until(&handle, "the offset refusal", |status| {
         matches!(&status.link,
-            Link::Unavailable { stopped: Some(Stopped::Unusable), reason, .. }
+            Link::Unavailable { stopped: Some(Stopped::DamagedCheckpoint), reason, .. }
             if reason.contains("newer than the checkpoint"))
     })
     .await;
@@ -13013,7 +13067,11 @@ async fn a_host_that_becomes_unusable_ends_its_viewers() {
     .await;
     assert!(ended.is_ok(), "the viewer was not ended");
     let refusal = handle.attach().expect_err("a new attach is refused");
-    assert!(refusal.0.contains("format 12"), "{}", refusal.0);
+    assert!(
+        refusal.lasting_refusal && refusal.message.contains("update Farhelm on this host"),
+        "{}",
+        refusal.message
+    );
     let status = handle.status();
     assert_eq!(session(&status), SessionStatus::Unknown);
     assert!(
@@ -13077,7 +13135,7 @@ async fn a_host_that_goes_away_ends_its_viewers_and_drops_the_run() {
     .await;
     assert!(closed.is_ok(), "the viewer was not ended");
     let refusal = handle.attach().expect_err("a new attach is refused");
-    assert!(refusal.0.contains("gone"), "{}", refusal.0);
+    assert!(refusal.message.contains("gone"), "{}", refusal.message);
     assert!(
         matches!(session(&handle.status()), SessionStatus::Exited { .. }),
         "a gone host reads Exited"
@@ -13253,8 +13311,8 @@ async fn the_yolo_latch_survives_a_lost_connection_and_a_supervisor_restart_clea
     drop(host.dir);
 }
 
-/// Why: the runtime's own reason is what the attach and tab refusals show
-/// and what its log says while it holds back from a host. An I/O error
+/// Why: the runtime keeps a diagnostic and, for confirmed problems,
+/// a separate explanation for the viewer. An I/O error
 /// while checking the socket directory shows nothing about the directory's
 /// shape, so calling it refused would send the user after the wrong
 /// problem.
@@ -13268,11 +13326,13 @@ async fn the_yolo_latch_survives_a_lost_connection_and_a_supervisor_restart_clea
 fn a_socket_directory_reason_tells_an_unreadable_directory_from_a_refused_one() {
     use crate::hosts::HostsDirError;
     let path = || std::path::PathBuf::from("state/agents");
-    let unreadable = socket_dir_reason(&HostsDirError::Io {
+    let io = HostsDirError::Io {
         what: "agent process",
         path: path(),
         source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
-    });
+    };
+    assert_eq!(io.unsafe_folder(), None);
+    let unreadable = socket_dir_reason(&io);
     assert!(
         unreadable.starts_with("its socket directory cannot be checked: ")
             && unreadable.contains("permission denied")
@@ -13301,6 +13361,11 @@ fn a_socket_directory_reason_tells_an_unreadable_directory_from_a_refused_one() 
             dir: "agents",
         },
     ] {
+        let remedy = refused.unsafe_folder().expect("the folder needs repair");
+        assert!(
+            remedy.contains("state") && !remedy.contains("socket"),
+            "{remedy}"
+        );
         let finding = refused.to_string();
         let reason = socket_dir_reason(&refused);
         assert_eq!(
@@ -13651,7 +13716,8 @@ impl StandInAgentHost {
 /// session's tag and a checkpoint, and says its child (pid 1, which is
 /// never pinned) runs, the runtime's link becomes unavailable and still
 /// retrying, with a reason naming the process it could not check (pid 1).
-/// It restores no core and holds no pinned child.
+/// It restores no core and holds no pinned child. Attach must explain
+/// the failed check without exposing the process ID or suggesting repair.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_host_whose_running_child_cannot_be_pinned_is_not_adopted() {
     let dir = farhelm_teststate::tempdir().expect("state directory");
@@ -13679,6 +13745,10 @@ async fn a_host_whose_running_child_cannot_be_pinned_is_not_adopted() {
     .await;
     let status = handle.status();
     assert!(status.core.is_none(), "nothing was restored: {status:?}");
+    let refusal = unserved_link(&status);
+    assert!(!refusal.lasting_refusal && !refusal.gone);
+    assert!(refusal.message.contains("still running"), "{refusal:?}");
+    assert!(!refusal.message.contains("process 1"));
     assert_eq!(handle.pinned_child_root(), Ok(None));
     handle.close();
     stand_in.task.abort();
@@ -14375,7 +14445,7 @@ async fn a_host_that_hangs_or_hangs_up_is_not_read_now() {
         read_host_run(connection, &info, kind, WAIT).await,
         Err(HostRunUnread::Unusable {
             reason: NO_CHECKPOINT.to_string(),
-            stopped: Stopped::Unusable,
+            stopped: Stopped::MissingCheckpoint,
         })
     );
     stand_in.task.abort();

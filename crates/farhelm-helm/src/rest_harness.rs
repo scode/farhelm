@@ -588,6 +588,7 @@ impl PeerBehavior {
                 kind: farhelm_proto::ErrorKind::Internal,
                 message: "the fixture refuses its session list".into(),
                 create_unaccepted: false,
+                lasting_refusal: false,
             };
         }
         ControlMsg::SessionList {

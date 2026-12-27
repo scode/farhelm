@@ -921,29 +921,28 @@ fn stopped_direct_refusal(
     reason: &str,
     action: RefusedAction,
 ) -> String {
-    // The cause, and whether updating Farhelm lets a supervisor adopt the
-    // host; whether Delete ends it comes from the cause's own predicate, so
-    // the wording cannot drift from what Delete does.
-    let (cause, update_helps) = match stopped {
-        Stopped::NewerCheckpoint => (
-            "this session's agent process holds state written by a newer Farhelm".to_string(),
-            true,
-        ),
+    let cause = match stopped {
+        Stopped::NewerCheckpoint => {
+            "this session's agent process holds state written by a newer Farhelm".to_string()
+        }
         // A reply to this session's request doesn't establish ownership.
         // A newer tag is unreadable and a foreign one may name another session.
-        Stopped::NewerTag => (
+        Stopped::NewerTag => {
             "the agent process that answered for this session was started by a newer Farhelm"
-                .to_string(),
-            true,
-        ),
-        Stopped::Foreign => (
-            format!("the agent process that answered for this session cannot be used ({reason})"),
-            false,
-        ),
-        Stopped::Unusable => (
-            format!("this session's agent process cannot be used ({reason})"),
-            false,
-        ),
+                .to_string()
+        }
+        Stopped::Foreign | Stopped::UnknownTag | Stopped::DamagedTag => {
+            format!("the agent process that answered for this session cannot be used ({reason})")
+        }
+        Stopped::Tab
+        | Stopped::LaterLaunch
+        | Stopped::SaveFailed
+        | Stopped::MissingCheckpoint
+        | Stopped::Unusable
+        | Stopped::UnknownCheckpoint
+        | Stopped::DamagedCheckpoint => {
+            format!("this session's agent process cannot be used ({reason})")
+        }
     };
     let verb = match action {
         RefusedAction::Stop => "stopped",
@@ -951,21 +950,16 @@ fn stopped_direct_refusal(
         RefusedAction::Delete => "deleted",
     };
     let advice = if action == RefusedAction::Delete && stopped.delete_ends_host() {
-        let update = if update_helps {
+        let update = if stopped.newer_version() {
             ". Update Farhelm on this host to use this session"
         } else {
             ""
         };
         format!("the agent may still be running and nothing was {verb}{update}")
     } else {
-        let way_out = match (update_helps, stopped.delete_ends_host()) {
-            (true, true) => "update Farhelm on this host to use it, or delete the session",
-            (true, false) => "update Farhelm on this host to use it",
-            (false, true) => "delete the session to end it",
-            (false, false) => {
-                "Farhelm leaves that process running and can't stop, restart, or delete this session"
-            }
-        };
+        let way_out = stopped.advice().unwrap_or(
+            "Farhelm leaves that process running and can't stop, restart, or delete this session",
+        );
         format!("nothing was {verb}; {way_out}")
     };
     let caveat = if stopped.delete_ends_host()
@@ -5656,6 +5650,7 @@ mod listed_status_tests {
         };
         let refused = DirectStatus {
             link: Link::Unavailable {
+                retry_refusal: None,
                 reason: "the host cannot be used".into(),
                 stopped: Some(Stopped::Unusable),
                 run_id: None,
@@ -5706,6 +5701,7 @@ mod listed_status_tests {
         };
         let connecting = without_core(Link::Connecting);
         let refused = without_core(Link::Unavailable {
+            retry_refusal: None,
             reason: "the host cannot be used".into(),
             stopped: Some(Stopped::Unusable),
             run_id: None,
@@ -5758,6 +5754,7 @@ mod listed_status_tests {
         };
         let lost = DirectStatus {
             link: Link::Unavailable {
+                retry_refusal: None,
                 reason: "the host cannot be reached".into(),
                 stopped: None,
                 run_id: None,

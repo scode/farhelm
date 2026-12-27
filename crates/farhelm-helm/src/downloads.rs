@@ -1984,6 +1984,7 @@ mod tests {
                 kind: farhelm_proto::ErrorKind::Unauthorized,
                 message: "host refused".into(),
                 create_unaccepted: false,
+                lasting_refusal: false,
             })
             .await;
         });

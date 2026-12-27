@@ -627,6 +627,7 @@ pub async fn report_hello_skew<W: AsyncWrite + Unpin>(
     let _ = writer
         .write_control(&ControlMsg::Error {
             create_unaccepted: false,
+            lasting_refusal: false,
             req_id: 0,
             message: skew.to_string(),
             // This side's own refusal to proceed, not a complaint about
@@ -699,6 +700,7 @@ mod tests {
             let refusal = parse_control(&r.read_frame().await.unwrap().unwrap()).unwrap();
             let ControlMsg::Error {
                 create_unaccepted: false,
+                lasting_refusal: false,
                 req_id: 0,
                 kind: ErrorKind::Internal,
                 message: refusal_text,

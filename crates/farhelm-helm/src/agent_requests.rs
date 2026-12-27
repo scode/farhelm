@@ -8785,6 +8785,7 @@ mod tests {
             writer
                 .write_control(&ControlMsg::Error {
                     create_unaccepted: false,
+                    lasting_refusal: false,
                     req_id,
                     message: SENTINEL.to_string(),
                     kind: ErrorKind::InvalidRequest,
@@ -9168,6 +9169,7 @@ mod tests {
                         kind,
                         message: message.into(),
                         create_unaccepted: false,
+                        lasting_refusal: false,
                     })
                     .await;
             });
@@ -9865,6 +9867,7 @@ mod tests {
                         match refusal.clone() {
                             Some(message) => ControlMsg::Error {
                                 create_unaccepted: false,
+                                lasting_refusal: false,
                                 req_id,
                                 message,
                                 kind: ErrorKind::InvalidRequest,
@@ -14690,6 +14693,7 @@ mod tests {
                             ControlMsg::Error {
                                 req_id,
                                 create_unaccepted: false,
+                                lasting_refusal: false,
                                 kind: if title == "invalid" {
                                     ErrorKind::InvalidRequest
                                 } else {
@@ -19792,6 +19796,7 @@ mod tests {
                 kind: ErrorKind::Conflict,
                 message: "the target session has a Farhelm command in flight".into(),
                 create_unaccepted: false,
+                lasting_refusal: false,
             })
             .await;
         let (kind, message) = refused(deletion.await.unwrap());
@@ -23142,6 +23147,7 @@ mod tests {
                             kind: ErrorKind::NotFound,
                             message: format!("no such session: {session_id}"),
                             create_unaccepted: false,
+                            lasting_refusal: false,
                         },
                     };
                     match &release {

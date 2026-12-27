@@ -825,7 +825,7 @@ pub(super) async fn attribute_host_rows(
         warn!(error = %error,
                 "could not look for the sessions' terminal hosts; leaving every host session \
                  unknown and its host as it is");
-        format!("the terminal host directory could not be scanned: {error}")
+        crate::hosts::registry::ScanFailure::from(error)
     });
     if let Ok(registry) = &scanned {
         let mut gone = gone.lock().unwrap_or_else(|e| e.into_inner());
@@ -1100,7 +1100,7 @@ enum Scan<'a> {
     /// The hosts it found; adopting one takes it out.
     Done(&'a mut HostRegistry),
     /// Why it could not run.
-    Failed(&'a str),
+    Failed(&'a crate::hosts::registry::ScanFailure),
 }
 
 /// Without the launch directory an exit may belong to a stale backup.
@@ -1237,7 +1237,7 @@ async fn later_launch(
             Scan::Failed(why) => unavailable(
                 hosts_dir,
                 &named,
-                Unavailability::NotScanned((*why).to_string()),
+                Unavailability::NotScanned((*why).clone()),
             ),
         };
         match at_socket {
@@ -1249,9 +1249,9 @@ async fn later_launch(
         if record.starter.is_running() != Ok(false) {
             return LaterLaunch::Unreadable(HostTerminal::unavailable(
                 &hosts_dir.join(record.socket.to_string()),
-                Unavailability::NotScanned(
+                Unavailability::NotScanned(crate::hosts::registry::ScanFailure::Other(
                     "the process that starts its host has not ended yet".into(),
-                ),
+                )),
                 None,
             ));
         }
@@ -1753,7 +1753,9 @@ fn by_named_socket(
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => RowHost::Absent,
             Ok(_) | Err(_) => RowHost::Unavailable(HostTerminal::unavailable(
                 &socket,
-                Unavailability::NotScanned("the scan did not reach its socket".into()),
+                Unavailability::NotScanned(crate::hosts::registry::ScanFailure::Other(
+                    "the scan did not reach its socket".into(),
+                )),
                 None,
             )),
         },
@@ -2128,7 +2130,7 @@ impl Supervisor {
             Err(error) => {
                 return RowHost::Unavailable(HostTerminal::unavailable(
                     socket,
-                    Unavailability::NotScanned(error.to_string()),
+                    Unavailability::NotScanned(error.into()),
                     None,
                 ));
             }

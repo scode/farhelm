@@ -66,7 +66,8 @@ side of the UI channel is the helm's.
   (exceptions in detail).
 - R-GRV1B: The stream reports every wait and attempt to the terminal or chat reconnect card, with the attempt number,
   six-retry count, retry or probe phase and next delay. It distinguishes a live disconnect, an initial refusal and a
-  failed retry and passes on any supplied reason. Each ended attempt replaces or clears that reason. Only a terminal
+  failed retry and passes on any supplied reason. Keep a refusal reason and any explicit lasting indication through the
+  wait and attempt. Each result replaces or clears both. An unmarked refusal clears the indication. Only a terminal
   stream reports an `input_failed` detach to its caller, once on the first reconnect event even if the card never
   appears.
 - R-MSPRF: A 5xx answer to a terminal or direct-agent attach's upgrade is retried on the ladder; any other refusal stops
@@ -230,11 +231,13 @@ test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::an_attach_th
 Under R-X2Z4P the user can see the phase of recovery and retry immediately. Even if the card never appears, the first
 reconnect event after a terminal `input_failed` detach reports that failure once. A chat stream never reports a terminal
 input failure. Both streams tell the caller what ended (a live stream, the initial attach or a retry) and keep the
-supplied reason through the wait and the following attempt. The next result replaces it or clears it, including when the
-new reason is blank.
+supplied reason through the wait and the following attempt, including probes. Keep any explicit indication that waiting
+cannot help (R-W8BNX) with the refusal reason. The next result replaces both. An unmarked refusal clears any earlier
+indication. Success or a result without a nonblank reason clears both.
 
 enforced_by:
 test:crates/farhelm-helm-client/src/terminal/tests.rs::a_refused_attach_gives_its_reason_until_the_next_attempt_ends,
+test:crates/farhelm-helm-client/src/terminal/tests.rs::lasting_refusals_keep_probing_until_repair,
 test:crates/farhelm-helm-client/src/terminal/tests.rs::an_input_failure_survives_a_fast_reattach_without_replaying_input,
 test:crates/farhelm-helm-client/src/terminal/tests.rs::each_detach_code_stops_or_reattaches_as_the_policy_says,
 test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::each_detach_code_stops_or_reattaches_a_direct_agent_stream_as_the_policy_says,

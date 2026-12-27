@@ -1688,6 +1688,7 @@ mod tests {
                     kind: ErrorKind::Conflict,
                     message: "fixture refusal".into(),
                     create_unaccepted: false,
+                    lasting_refusal: false,
                 }
             };
             writer.write_control(&reply).await.unwrap();

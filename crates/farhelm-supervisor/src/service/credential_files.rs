@@ -171,6 +171,7 @@ pub(crate) async fn sync(
         Ok(Applied::Behind { tried }) => ControlMsg::CredentialFileBehind { req_id, tried },
         Ok(Applied::Replaced) => ControlMsg::CredentialFileReplaced { req_id },
         Err(refusal) => ControlMsg::Error {
+            lasting_refusal: false,
             create_unaccepted: false,
             req_id,
             kind: refusal.kind,
@@ -560,6 +561,7 @@ mod tests {
             )
             .await,
             ControlMsg::Error {
+                lasting_refusal: false,
                 create_unaccepted: false,
                 req_id: 1,
                 kind: ErrorKind::InvalidRequest,
@@ -998,6 +1000,7 @@ mod tests {
                 req_id,
                 kind: ErrorKind::Internal,
                 message,
+                lasting_refusal: false,
                 create_unaccepted: false,
             } = reply
             else {
@@ -1632,6 +1635,7 @@ mod tests {
             assert_eq!(
                 reply_to(&mut plain.reader, &mut filed, req_id).await,
                 ControlMsg::Error {
+                    lasting_refusal: false,
                     create_unaccepted: false,
                     req_id,
                     kind: ErrorKind::Unauthorized,

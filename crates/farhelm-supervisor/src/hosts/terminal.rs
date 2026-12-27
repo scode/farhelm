@@ -537,8 +537,8 @@ pub enum Liveness {
 }
 
 impl Liveness {
-    /// Whether another adoption may recover this terminal without changing
-    /// anything outside the supervisor. This applies to startup
+    /// Whether to try another adoption, including after a folder repair
+    /// outside the supervisor (R-HVSQB). This applies to startup
     /// placeholders and runtimes that ended after running alike; it does
     /// not permit an ended runtime itself to reconnect.
     pub fn may_readopt(&self) -> bool {
@@ -641,7 +641,7 @@ pub enum Unavailability {
     /// say), so it never asked the host at the socket the session names.
     /// Can pass: the socket is known, and a later look may reach it.
     #[error("the terminal host was not looked at: {0}")]
-    NotScanned(String),
+    NotScanned(super::registry::ScanFailure),
 }
 
 impl Unavailability {
@@ -675,25 +675,36 @@ impl Unavailability {
             Self::Connect(Unavailable::Timeout) => "the connection timed out",
             Self::Connect(Unavailable::Closed) => "the connection closed before a reply arrived",
             Self::Connect(Unavailable::NotAccepting | Unavailable::Io(_)) => {
-                "Farhelm couldn't connect"
+                "the connection failed"
             }
             Self::Busy => "the terminal is busy",
             Self::Request(_) => "the terminal didn't answer a request",
-            Self::Snapshot(_) => "Farhelm couldn't restore the saved screen",
-            Self::ChildUnpinned { .. } => "Farhelm couldn't verify the shell process",
+            Self::Snapshot(SnapshotError::UnknownVersion(_)) => {
+                "the saved screen uses an unsupported format"
+            }
+            Self::Snapshot(_) => "the saved screen appears damaged",
+            Self::ChildUnpinned { .. } => "the running program couldn't be verified",
             Self::Unstable => "the connection kept dropping",
-            Self::Replaced => "another process took over the connection",
-            Self::ShutdownUnconfirmed => "Farhelm couldn't confirm that the terminal ended",
-            Self::EmulatorLost => "Farhelm lost the screen while saving it",
-            Self::Unidentified(_) => "Farhelm couldn't identify the terminal",
-            Self::UnreadableTag(_) => "Farhelm couldn't read the terminal's identification",
+            Self::Replaced => "a different terminal answered",
+            Self::ShutdownUnconfirmed => "the terminal didn't close in time",
+            Self::EmulatorLost => "the screen was lost while saving it",
+            Self::Unidentified(_) => "the terminal couldn't be identified",
+            Self::UnreadableTag(super::UnreadableTag::UnknownVersion(_)) => {
+                "the terminal's identification uses an unsupported format"
+            }
+            Self::UnreadableTag(super::UnreadableTag::Malformed(_)) => {
+                "the terminal's identification is damaged"
+            }
+            Self::UnreadableTag(super::UnreadableTag::NotFarhelm) => {
+                "the reply didn't identify a Farhelm terminal"
+            }
             Self::UnreadableTabRecord(_) => "the saved record is damaged or unreadable",
-            Self::NotScanned(_) => "Farhelm couldn't check for terminals",
+            Self::NotScanned(_) => "the check for terminals failed",
         }
     }
 
-    /// Whether this can pass on its own, so that adopting the host again is
-    /// worth trying (a supervisor retries an agent's or tab's host for such a reason,
+    /// Whether to try adopting the host again, even when the user has
+    /// to repair a folder first (a supervisor retries an agent's or tab's host for such a reason,
     /// at startup or after its runtime ran; `service::core::host_handover`,
     /// "Adopting again"):
     /// a host that did not answer in time, closed or stopped taking

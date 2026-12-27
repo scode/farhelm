@@ -4642,7 +4642,8 @@ async fn readoption_recovers_a_midlife_timeout_on_the_liveness_wake() {
 }
 
 /// An unsupported host stays final even though ordinary connection losses
-/// now recover. A retry pass must neither connect nor replace its handle.
+/// now recover. Attach may give qualified Delete advice for a previously
+/// identified terminal. Neither attach nor a retry pass may contact it.
 #[farhelm_testtrace::test]
 async fn readoption_leaves_a_nonpassing_midlife_reason_alone() {
     let state = StateDir::new();
@@ -4664,6 +4665,20 @@ async fn readoption_leaves_a_nonpassing_midlife_reason_alone() {
     })
     .await;
     let connections = test_host.connections();
+    // A failed reconnect can keep the original program's identity.
+    // Delete still has to verify it and cover all the session's tabs.
+    let mut viewer = GridPeer::connect(&sup).await;
+    let reply = viewer.attach(1, 1, "viewer").await;
+    let ControlMsg::Error {
+        kind: ErrorKind::Unavailable,
+        lasting_refusal: true,
+        message,
+        ..
+    } = reply
+    else {
+        panic!("expected a lasting refusal, got {reply:?}");
+    };
+    assert!(message.contains("delete"), "{message}");
     let mut schedule = super::super::host_handover::ReadoptSchedule::default();
     assert_eq!(sup.readopt_pass(&mut schedule).await, None);
     assert_eq!(s1_terminal(&sup).await, Some(old));
@@ -6122,6 +6137,150 @@ async fn reattaching_after_readoption_counts_the_first_commands_output() {
     end_discoverable(host);
 }
 
+/// With manual retry (R-2VD3M), the reason alone must tell the user
+/// whether waiting can help (R-YP71A).
+#[farhelm_testtrace::test]
+async fn a_shell_tab_refusal_explains_when_to_retry() {
+    use crate::hosts::Unavailability;
+    let state = StateDir::new();
+    let (sup, shell) = readoption_tab_fixture(&state).await;
+    let old = readoption_tab(&sup).await;
+    old.host.abort();
+    wait_until_ended(&old.host).await;
+    let mut viewer = GridPeer::connect(&sup).await;
+    for (req_id, reason, lasting, advice) in [
+        (1, Unavailability::Busy, false, "Reconnect"),
+        (2, Unavailability::Replaced, true, "Waiting won't fix this"),
+    ] {
+        let entry = sup.sessions.lock().await["s1"].clone();
+        entry.session.host_tabs.lock().unwrap()[0].host =
+            HostTerminal::unavailable(shell.socket(), reason, None);
+        viewer
+            .send(&ControlMsg::Attach {
+                req_id,
+                session_id: "s1".into(),
+                channel: 1,
+                cols: 80,
+                rows: 24,
+                terminal: TerminalSelector::Tab { id: "t1".into() },
+                lease: "viewer".into(),
+                if_unowned: false,
+                stream: farhelm_proto::StreamKind::Grid,
+            })
+            .await;
+        let reply = viewer.attach_reply(req_id, 1).await;
+        assert!(
+            matches!(&reply, ControlMsg::Error {
+            kind:ErrorKind::Unavailable, lasting_refusal,message,..
+        } if *lasting_refusal==lasting && message.contains(advice) && !message.contains("delete")),
+            "{reply:?}"
+        );
+    }
+    end_discoverable(shell);
+}
+
+/// A private folder becoming accessible to others needs repair even
+/// though both retry schedules keep running. Exercise the real scans
+/// behind both attachments, then retry against the same programs and
+/// require both viewers to catch up after repair.
+#[farhelm_testtrace::test]
+async fn an_unsafe_folder_marks_main_and_tab_refusals_until_repair() {
+    use std::os::unix::fs::PermissionsExt;
+    let state = StateDir::new();
+    let (sup, shell) = readoption_tab_fixture(&state).await;
+    let old = readoption_tab(&sup).await;
+    old.host.abort();
+    wait_until_ended(&old.host).await;
+    let (agent, _) = discoverable_host(&state, "s1", TestHostSpec::default());
+    let placeholder = |host: &TestHost| {
+        HostTerminal::unavailable(host.socket(), crate::hosts::Unavailability::Busy, None)
+    };
+    let main = placeholder(&agent);
+    let tab = placeholder(&shell);
+    let entry = entry_with(Some(main.clone()), LastOutcome::Running);
+    entry
+        .session
+        .host_tabs
+        .lock()
+        .unwrap()
+        .push(super::super::host_tabs::HostTab {
+            host: tab.clone(),
+            ..old
+        });
+    sup.sessions
+        .lock()
+        .await
+        .insert("s1".into(), Arc::new(entry));
+    let folder = crate::hosts::hosts_dir(state.path());
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!sup.readopt_one("s1", 0, &main).await);
+    assert!(!sup.readopt_tab_one("s1", "t1", &tab).await);
+    let main = s1_terminal(&sup).await.unwrap();
+    let tab = readoption_tab(&sup).await.host;
+    assert!(main.liveness().may_readopt() && tab.liveness().may_readopt());
+
+    let mut viewer = GridPeer::connect(&sup).await;
+    let request = |req_id, channel, terminal| ControlMsg::Attach {
+        req_id,
+        session_id: "s1".into(),
+        channel,
+        cols: 80,
+        rows: 24,
+        terminal,
+        lease: "viewer".into(),
+        if_unowned: false,
+        stream: farhelm_proto::StreamKind::Grid,
+    };
+    let surfaces = || {
+        [
+            (1, TerminalSelector::default(), "this terminal"),
+            (
+                2,
+                TerminalSelector::Tab { id: "t1".into() },
+                "this shell tab",
+            ),
+        ]
+    };
+    for (channel, terminal, name) in surfaces() {
+        let id = u64::from(channel);
+        viewer.send(&request(id, channel, terminal)).await;
+        let reply = viewer.attach_reply(id, channel).await;
+        let ControlMsg::Error {
+            kind: ErrorKind::Unavailable,
+            lasting_refusal: true,
+            message,
+            ..
+        } = reply
+        else {
+            panic!("{name} should need a folder repair: {reply:?}");
+        };
+        for detail in [name, folder.to_str().unwrap(), "0755", "0700"] {
+            assert!(message.contains(detail), "{message}");
+        }
+        for wrong in ["socket", "supervisor", "delete", "update"] {
+            assert!(!message.contains(wrong), "{message}");
+        }
+    }
+
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(sup.readopt_one("s1", 0, &main).await);
+    assert!(sup.readopt_tab_one("s1", "t1", &tab).await);
+    for (channel, terminal, name) in surfaces() {
+        let id = u64::from(channel) + 2;
+        viewer.send(&request(id, channel, terminal)).await;
+        let reply = viewer.attach_reply(id, channel).await;
+        assert!(
+            matches!(reply, ControlMsg::Attached { .. }),
+            "{name}: {reply:?}"
+        );
+        viewer
+            .until(name, |peer| peer.replayed.contains(&channel))
+            .await;
+    }
+    end_discoverable(agent);
+    end_discoverable(shell);
+}
+
 /// An attach to a startup placeholder is refused as unavailable before
 /// anything is taken over, so the session's current viewer keeps its
 /// attachment, and the same attach works once a runtime replaces the
@@ -6135,8 +6294,9 @@ async fn reattaching_after_readoption_counts_the_first_commands_output() {
 /// host agent and catches up; with the entry's terminal then a placeholder
 /// for that host (unavailable as busy, a reason that may pass), viewer
 /// `b`'s attach is refused with `Unavailable` and a message saying the
-/// supervisor keeps trying to adopt the host, while `a` is not detached
-/// and still shows the host's next output; with the entry's terminal a
+/// supervisor keeps trying. Lasting refusals give advice only for a
+/// verified identity or a known newer version. Neither refusal detaches
+/// `a`, which still shows the host's next output. With the entry's terminal a
 /// runtime again, as re-adoption leaves it, `b`'s attach is answered
 /// `Attached` and catches up, taking over from `a`.
 #[farhelm_testtrace::test]
@@ -6165,11 +6325,83 @@ async fn a_grid_attach_to_a_placeholder_is_refused_until_a_runtime_replaces_it()
     );
     let mut viewer = GridPeer::connect(&sup).await;
     let refused = viewer.attach(1, 1, "b").await;
-    let ControlMsg::Error { kind, message, .. } = refused else {
+    let ControlMsg::Error {
+        kind,
+        message,
+        lasting_refusal: false,
+        ..
+    } = refused
+    else {
         panic!("an attach to a placeholder is refused, got {refused:?}");
     };
     assert_eq!(kind, ErrorKind::Unavailable);
     assert!(message.contains("keeps trying"), "{message}");
+    use crate::hosts::{Unavailability, UnreadableTag};
+    use farhelm_terminal_emulator::SnapshotError;
+    // Startup can verify a tag but fail to restore the screen. Its
+    // placeholder has no prior runtime to supply a process pin.
+    for (id, reason, update, delete) in [
+        (
+            3,
+            Unavailability::Snapshot(SnapshotError::UnknownVersion(
+                farhelm_terminal_emulator::FORMAT_VERSION + 1,
+            )),
+            true,
+            true,
+        ),
+        (
+            4,
+            Unavailability::Snapshot(SnapshotError::Malformed("private".into())),
+            false,
+            true,
+        ),
+        (
+            5,
+            Unavailability::UnreadableTag(UnreadableTag::UnknownVersion(0)),
+            false,
+            false,
+        ),
+        (
+            6,
+            Unavailability::UnreadableTag(UnreadableTag::UnknownVersion(
+                crate::hosts::tag::TAG_VERSION + 1,
+            )),
+            true,
+            false,
+        ),
+        (
+            7,
+            Unavailability::Unidentified("private".into()),
+            false,
+            false,
+        ),
+    ] {
+        let placeholder = HostTerminal::unavailable(test_host.socket(), reason, None);
+        sup.sessions.lock().await.insert(
+            "s1".into(),
+            Arc::new(entry_with(Some(placeholder), LastOutcome::Running)),
+        );
+        let reply = viewer.attach(id, 1, "b").await;
+        let ControlMsg::Error {
+            kind: ErrorKind::Unavailable,
+            message,
+            lasting_refusal: true,
+            ..
+        } = reply
+        else {
+            panic!("expected a lasting refusal, got {reply:?}");
+        };
+        assert_eq!(
+            message.contains("Update Farhelm on this host"),
+            update,
+            "{message}"
+        );
+        assert_eq!(message.contains("delete"), delete, "{message}");
+        assert_eq!(message.contains("tabs"), delete, "{message}");
+        for wrong in ["private", "supervisor", "restart", "keeps trying"] {
+            assert!(!message.contains(wrong), "{message}");
+        }
+    }
     test_host.output(b"still attached\r\n");
     incumbent
         .until("the incumbent's next output", |peer| {
@@ -9705,7 +9937,7 @@ async fn a_superseded_host_ends_even_when_launch_records_cannot_be_listed() {
 }
 
 /// An inaccessible index cannot prove which backup outcome is current.
-/// Keep the terminal placeholder until repair, then consult the durable
+/// Keep the terminal placeholder and a provisional refusal until repair, then consult the durable
 /// row again, including an Error with no terminal.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test]
@@ -9727,6 +9959,19 @@ async fn unlisted_launch_records_defer_the_stored_outcome() {
         );
         assert_eq!(sup.store.session("s1").await.unwrap().unwrap(), before);
         assert!(!sup.recover_launch_directory().await);
+        let mut viewer = GridPeer::connect(&sup).await;
+        let reply = viewer.attach(1, 1, "viewer").await;
+        assert!(
+            matches!(
+                reply,
+                ControlMsg::Error {
+                    kind: ErrorKind::Unavailable,
+                    lasting_refusal: false,
+                    ..
+                }
+            ),
+            "the launch is still unresolved: {reply:?}"
+        );
         repair();
         assert!(sup.recover_launch_directory().await);
         let entry = sup.sessions.lock().await["s1"].clone();

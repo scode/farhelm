@@ -680,6 +680,7 @@ mod tests {
                         kind: ErrorKind::Conflict,
                         message: "port in use".into(),
                         create_unaccepted: false,
+                        lasting_refusal: false,
                     })
                     .await
                     .unwrap();

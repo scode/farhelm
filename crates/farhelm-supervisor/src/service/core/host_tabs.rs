@@ -1777,7 +1777,7 @@ impl Supervisor {
             ..old.clone()
         };
         let replacement = match HostRegistry::scan(&self.state_dir, &scan).await {
-            Err(error) => placeholder(Unavailability::NotScanned(error.to_string()), None),
+            Err(error) => placeholder(Unavailability::NotScanned(error.into()), None),
             Ok(mut registry) => {
                 if registry.gone().iter().any(|host| host.name == name) {
                     self.gone_hosts
@@ -1808,7 +1808,9 @@ impl Supervisor {
                     None => match tokio::fs::symlink_metadata(socket).await {
                         Err(error) if error.kind() == std::io::ErrorKind::NotFound => gone(),
                         Ok(_) | Err(_) => placeholder(
-                            Unavailability::NotScanned("the scan did not reach its socket".into()),
+                            Unavailability::NotScanned(crate::hosts::registry::ScanFailure::Other(
+                                "the scan did not reach its socket".into(),
+                            )),
                             None,
                         ),
                     },
@@ -2034,7 +2036,7 @@ pub(super) async fn adopt_tab_hosts(
         Err(error) => {
             warn!(error = %error,
                 "could not look for the sessions' terminal tab hosts; leaving those tabs unknown");
-            let why = format!("the terminal host directory could not be scanned: {error}");
+            let why = crate::hosts::registry::ScanFailure::from(error);
             for record in pending {
                 let tab = HostTab::placeholder(
                     &record.tab_id,
@@ -2406,7 +2408,9 @@ mod tests {
             Unavailability::Busy,
             Unavailability::Connect(Unavailable::Closed),
             Unavailability::ChildUnpinned { pid: 2 },
-            Unavailability::NotScanned("no scan".into()),
+            Unavailability::NotScanned(crate::hosts::registry::ScanFailure::Other(
+                "no scan".into(),
+            )),
         ] {
             for peer in [true, false] {
                 assert_eq!(

@@ -5762,6 +5762,11 @@ pub enum ControlMsg {
         /// key. Only the create reply path can establish this proof.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         create_unaccepted: bool,
+        /// On an Unavailable reply to Attach, waiting alone won't cure the
+        /// problem described by `message`. This affects the explanation only.
+        /// A peer can omit the field even if the problem needs intervention.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        lasting_refusal: bool,
         /// 0 when the error is not tied to a specific request.
         req_id: u64,
         message: String,
@@ -6524,6 +6529,7 @@ mod tests {
     fn error_kind_json_shape_is_pinned() {
         let msg = ControlMsg::Error {
             create_unaccepted: false,
+            lasting_refusal: false,
             req_id: 7,
             message: "no such session: abc".to_string(),
             kind: ErrorKind::NotFound,
@@ -6552,6 +6558,7 @@ mod tests {
         );
         let unauthorized = ControlMsg::Error {
             create_unaccepted: false,
+            lasting_refusal: false,
             req_id: 8,
             message: "session credential rejected".to_string(),
             kind: ErrorKind::Unauthorized,
@@ -6569,6 +6576,43 @@ mod tests {
         );
     }
 
+    /// A mixed-build pair must agree on the refusal even when only one end
+    /// understands the hint. Use an unfamiliar spelling to exercise the
+    /// actual decoder's handling of an additional field on this variant.
+    #[farhelm_testtrace::test]
+    fn lasting_refusal_is_additive() {
+        let refusal = |lasting_refusal| ControlMsg::Error {
+            req_id: 7,
+            kind: ErrorKind::Unavailable,
+            message: "cannot read terminal".into(),
+            create_unaccepted: false,
+            lasting_refusal,
+        };
+        let mut wire = serde_json::json!({
+            "type": "error", "req_id": 7, "kind": "unavailable", "message": "cannot read terminal",
+        });
+        assert_eq!(serde_json::to_value(refusal(false)).unwrap(), wire);
+        assert_eq!(
+            serde_json::from_value::<ControlMsg>(wire.clone()).unwrap(),
+            refusal(false)
+        );
+        wire["lasting_refusal"] = serde_json::json!(true);
+        assert_eq!(serde_json::to_value(refusal(true)).unwrap(), wire);
+        assert_eq!(
+            serde_json::from_value::<ControlMsg>(wire.clone()).unwrap(),
+            refusal(true)
+        );
+        wire["future_hint"] = wire
+            .as_object_mut()
+            .unwrap()
+            .remove("lasting_refusal")
+            .unwrap();
+        assert_eq!(
+            serde_json::from_value::<ControlMsg>(wire).unwrap(),
+            refusal(false)
+        );
+    }
+
     /// The refusal proof is opt-in metadata, preserving the original error.
     /// An absent field is inconclusive, never permission to mint another key.
     #[farhelm_testtrace::test]
@@ -6582,6 +6626,7 @@ mod tests {
             without,
             ControlMsg::Error {
                 create_unaccepted: false,
+                lasting_refusal: false,
                 ..
             }
         ));
@@ -6592,6 +6637,7 @@ mod tests {
             proof,
             ControlMsg::Error {
                 create_unaccepted: true,
+                lasting_refusal: false,
                 ..
             }
         ));
@@ -8729,6 +8775,7 @@ mod tests {
                 // closes (the writer is dropped at scope exit).
                 w.write_control(&ControlMsg::Error {
                     create_unaccepted: false,
+                    lasting_refusal: false,
                     req_id: 0,
                     message: "protocol version mismatch".to_string(),
                     kind: ErrorKind::Internal,
@@ -9133,6 +9180,7 @@ mod tests {
                 kind: ErrorKind::DeleteNeedsUnconditional,
                 message: "cannot verify the agent has ended".into(),
                 create_unaccepted: false,
+                lasting_refusal: false,
             },
             ControlMsg::DeleteSession {
                 bulk_replace: false,
@@ -9147,6 +9195,7 @@ mod tests {
                 kind: ErrorKind::DeleteNeedsForce,
                 message: "unreadable record".into(),
                 create_unaccepted: false,
+                lasting_refusal: false,
             },
             ControlMsg::DeleteSession {
                 bulk_replace: false,
@@ -12000,6 +12049,7 @@ mod tests {
             ControlMsg::Error {
                 req_id: 13,
                 create_unaccepted: false,
+                lasting_refusal: false,
                 message: "boom".to_string(),
                 kind: ErrorKind::Internal,
             }

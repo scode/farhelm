@@ -239,7 +239,7 @@ fn input_warning_survives_fast_success_and_view_eviction(cx: &mut TestAppContext
     assert_eq!(fleet.input(2), []);
 }
 
-/// A plain disconnect has no input-loss evidence. A typed report survives retries, but
+/// A plain disconnect has no input-loss evidence. A typed report survives even a lasting refusal, but
 /// dismissing it takes effect immediately and the retry ladder can't bring it back.
 #[gpui::test]
 fn input_warning_is_independent_of_the_retry_reason(cx: &mut TestAppContext) {
@@ -260,6 +260,15 @@ fn input_warning_is_independent_of_the_retry_reason(cx: &mut TestAppContext) {
         peer.detach(Some(DetachCode::Other), "not ready");
     }
     settle(fleet.cx);
+    assert_eq!(fleet.warning(), Some(warning.clone()));
+    {
+        let mut opened = fleet.opened.borrow_mut();
+        let peer = &mut opened[0].0;
+        peer.attach();
+        peer.refuse_lasting_attach("Update Farhelm on this host.");
+    }
+    settle(fleet.cx);
+    assert!(fleet.drawn(CARD));
     assert_eq!(fleet.warning(), Some(warning.clone()));
     click(fleet.cx, DISMISS_INPUT);
     assert_eq!(fleet.warning(), None);

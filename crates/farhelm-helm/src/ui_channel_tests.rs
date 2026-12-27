@@ -1549,6 +1549,7 @@ async fn late_rename_keeps_the_last_submitted_save_in_either_reply_order() {
                         kind: ErrorKind::Conflict,
                         message: format!("{reason} {}", "x".repeat(4096)),
                         create_unaccepted: false,
+                        lasting_refusal: false,
                     })
                     .await;
                     let detail = rename_notice(&h, &reason).await;

@@ -390,6 +390,7 @@ async fn a_reattach_sees_input_accepted_while_waiting_to_take_over() {
         super::host_terminals::control_reply(&sup, request()).await,
         ControlMsg::Error {
             kind: farhelm_proto::ErrorKind::Unavailable,
+            lasting_refusal: false,
             ..
         }
     ));
@@ -1286,6 +1287,7 @@ fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() 
         dead
     );
     let retrying = Link::Unavailable {
+        retry_refusal: None,
         reason: "unreadable".into(),
         stopped: None,
         run_id: None,
@@ -1296,6 +1298,7 @@ fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() 
 
     let refused = status(
         Link::Unavailable {
+            retry_refusal: None,
             reason: "it belongs to another session".into(),
             stopped: Some(Stopped::Foreign),
             run_id: None,
@@ -1484,6 +1487,7 @@ async fn the_hold_wait_takes_a_witnessed_exit_whatever_became_of_the_runtime() {
     let short = Duration::from_millis(300);
     for link in [
         Link::Unavailable {
+            retry_refusal: None,
             reason: "the agent process cannot be used".into(),
             stopped: Some(Stopped::Unusable),
             run_id: None,
@@ -3027,7 +3031,7 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
         (
             "s1",
             2,
-            Stopped::Unusable,
+            Stopped::LaterLaunch,
             "on its own in the Farhelm app",
             "can't identify",
         ),
@@ -3153,7 +3157,7 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
             let ControlMsg::Error { kind, message, .. } = &delete else {
                 panic!("an unidentified run refuses guarded Delete: {delete:?}");
             };
-            let can_end = cause == Stopped::Unusable;
+            let can_end = cause == Stopped::LaterLaunch;
             assert_eq!(
                 *kind,
                 if can_end {
@@ -3292,6 +3296,7 @@ async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
 
     let unusable = DirectStatus {
         link: Link::Unavailable {
+            retry_refusal: None,
             reason: "it holds no checkpoint".into(),
             stopped: Some(Stopped::Unusable),
             run_id: None,
@@ -3349,9 +3354,9 @@ async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
 /// Restart do) is refused naming the directory; Stop, Restart (consent or
 /// not) and a Delete guarded on the agent having ended are refused with a
 /// `Conflict` that names the unsafe socket folder and the check's finding,
-/// not "try again shortly", and the session stays. Once the real directory
-/// is back at its name, the same runtime adopts the host, which therefore
-/// still runs.
+/// not "try again shortly", and the session stays. Attach reports a lasting
+/// refusal despite the automatic checks. Once the real directory is back
+/// at its name, the same runtime adopts the host and serves the viewer.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_reload_leaves_a_direct_agent_unavailable_while_its_socket_directory_is_refused() {
@@ -3404,6 +3409,25 @@ async fn a_reload_leaves_a_direct_agent_unavailable_while_its_socket_directory_i
         runtime.status().core.is_none(),
         "the host was never adopted: {:?}",
         runtime.status()
+    );
+    let mut viewer = DirectPeer::connect(&stored.sup).await;
+    let reply = viewer.attach_session(1, &stored.id, 2).await;
+    let ControlMsg::Error {
+        kind: ErrorKind::Unavailable,
+        lasting_refusal: true,
+        message,
+        ..
+    } = reply
+    else {
+        panic!("expected a lasting refusal, got {reply:?}");
+    };
+    assert!(
+        message.contains(&agents.display().to_string())
+            && message.contains("symbolic link")
+            && !message.contains("socket")
+            && !message.contains("delete")
+            && !message.contains("update"),
+        "{message}"
     );
     {
         let sessions = stored.sup.sessions.lock().await;
@@ -3517,6 +3541,16 @@ async fn a_reload_leaves_a_direct_agent_unavailable_while_its_socket_directory_i
         runtime,
         "the same runtime recovered"
     );
+    assert!(matches!(
+        viewer.attach_session(2, &stored.id, 2).await,
+        ControlMsg::Attached { .. }
+    ));
+    viewer
+        .until("the recovered conversation", |peer| {
+            peer.replayed.contains_key(&2)
+        })
+        .await;
+    drop(viewer);
 
     runtime.close();
     stored
@@ -3836,6 +3870,7 @@ fn restart_refuses_a_runtime_that_cannot_tell_yet() {
     for link in [
         Link::Connecting,
         Link::Unavailable {
+            retry_refusal: None,
             reason: "the connection was lost".into(),
             stopped: None,
             run_id: None,
@@ -3882,6 +3917,7 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
     let refusal = |reason: &str, stopped: Stopped| {
         unreadable_direct_stop_refusal(
             &status(Link::Unavailable {
+                retry_refusal: None,
                 reason: reason.into(),
                 stopped: Some(stopped),
                 run_id: None,
@@ -3917,7 +3953,7 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
     assert!(!foreign.contains("delete the session"), "{foreign}");
     let unusable = refusal(
         "it belongs to a later launch of this session",
-        Stopped::Unusable,
+        Stopped::LaterLaunch,
     );
     assert!(
         unusable.contains("it belongs to a later launch of this session")
@@ -3933,6 +3969,7 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
     for link in [
         Link::Connecting,
         Link::Unavailable {
+            retry_refusal: None,
             reason: "the connection was lost".into(),
             stopped: None,
             run_id: None,
@@ -3954,7 +3991,7 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
 /// version 0 is not a newer Farhelm's, and a later launch of this session is
 /// not another session's.
 ///
-/// Specified: for every cause that stops a runtime, Stop's and Restart's
+/// Specified: for every cause that stops a runtime, attach, Stop and Restart
 /// refusals contain "delete the session" exactly when
 /// `agent_host_tag_refusal` accepts the host's tag for this session, and
 /// `Stopped::delete_ends_host` agrees. The causes: another session's tag, a
@@ -3962,11 +3999,11 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
 /// version's tag, this session's tab and a later launch, each classified by
 /// the runtime's own `tag_refusal`; a newer checkpoint format and corrupt
 /// checkpoints, classified by its `checkpoint_refusal`; and the fixed
-/// causes (no checkpoint, a failed restore, the checkpoint bug), which the
-/// runtime classifies as `Unusable` after the tag is adopted, so the test
-/// gives them that cause itself. This session's own tag, and an earlier
-/// launch's, are adopted rather than refused. The app quotes tag errors
-/// verbatim. Calling the process "the host" even inside the reason would
+/// causes (no checkpoint, a failed restore, the checkpoint bug). Attach
+/// distinguishes a missing conversation from finding a tab or later run
+/// even when all three allow Delete. This session's own tag, and an earlier
+/// launch's, are adopted rather than refused. Lifecycle errors quote tag
+/// errors verbatim. Calling the process "the host" inside the reason would
 /// send the user looking for a problem with the machine.
 #[farhelm_testtrace::test]
 fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
@@ -4040,6 +4077,8 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
     }
     // The checkpoint decides these; the host carries this session's tag.
     for unreadable in [
+        Unreadable::Format(12),
+        Unreadable::Format(0),
         Unreadable::Format(9),
         Unreadable::Short(3),
         Unreadable::Magic,
@@ -4053,20 +4092,20 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
             ours.clone(),
         ));
     }
-    // The runtime's fixed causes, each with this session's tag. They arise
-    // only after the tag was adopted, where the runtime reports them as
-    // `Unusable`; that cause is given here, not derived.
-    for reason in [
-        "it holds no checkpoint",
-        "restoring its checkpoint failed: a panic",
-        "Farhelm could not checkpoint the agent (a bug: too large)",
-    ] {
-        causes.push((
-            reason.to_string(),
-            reason.to_string(),
+    // The runtime has verified the tag in all three cases. The viewer's
+    // explanation differs, but Delete has the same ownership evidence.
+    for (reason, cause) in [
+        ("it holds no checkpoint", Stopped::MissingCheckpoint),
+        (
+            "restoring its checkpoint failed: a panic",
             Stopped::Unusable,
-            ours.clone(),
-        ));
+        ),
+        (
+            "Farhelm could not checkpoint the agent (a bug: too large)",
+            Stopped::SaveFailed,
+        ),
+    ] {
+        causes.push((reason.to_string(), reason.to_string(), cause, ours.clone()));
     }
 
     for (what, reason, stopped, bytes) in causes {
@@ -4078,6 +4117,7 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
         );
         let status = DirectStatus {
             link: Link::Unavailable {
+                retry_refusal: None,
                 reason,
                 stopped: Some(stopped),
                 run_id: None,
@@ -4089,7 +4129,43 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
         let restart = direct_restart_may_stop(Some((&status, &socket)))
             .expect_err("a stopped runtime refuses a restart")
             .message;
-        for refusal in [stop, restart] {
+        // Unlike the lifecycle verbs, attach mustn't quote the diagnostic
+        // or suggest deleting an entire sandbox to end one chat.
+        let attach = DirectAgentHandle::reporting(status)
+            .attach()
+            .expect_err("refused");
+        assert!(attach.lasting_refusal && !attach.gone, "{what}: {attach:?}");
+        let explanation = match what.as_str() {
+            "this session's tab" => Some("tab"),
+            "a later launch of this session" => Some("later run"),
+            "it holds no checkpoint" => Some("no saved conversation"),
+            _ => None,
+        };
+        if let Some(expected) = explanation {
+            assert!(attach.message.contains(expected), "{what}: {attach:?}");
+        }
+        assert_eq!(
+            attach.message.contains("update Farhelm on this host"),
+            matches!(stopped, Stopped::NewerTag | Stopped::NewerCheckpoint),
+            "{what}: {attach:?}"
+        );
+        assert_eq!(
+            attach.message.contains("on its own in the Farhelm app"),
+            delete_ends,
+            "{what}: {attach:?}"
+        );
+        // With no run ID, check the environment caveat in the advice (R-1P2ZG).
+        assert_eq!(
+            attach
+                .message
+                .contains("sandbox or container created for this session"),
+            delete_ends,
+            "{what}: {attach:?}"
+        );
+        for jargon in ["process", "checkpoint", "socket", "from Hosts"] {
+            assert!(!attach.message.contains(jargon), "{what}: {attach:?}");
+        }
+        for refusal in [stop, restart, attach.message] {
             assert_eq!(
                 refusal.contains("delete the session"),
                 delete_ends,
@@ -6476,6 +6552,7 @@ fn a_restart_refused_over_another_runs_host_explains_how_to_delete() {
         // that core's final status.
         let runtime = DirectAgentHandle::reporting(DirectStatus {
             link: Link::Unavailable {
+                retry_refusal: None,
                 reason: "a newer checkpoint".to_string(),
                 stopped: Some(Stopped::NewerCheckpoint),
                 run_id: found,
@@ -10904,7 +10981,8 @@ async fn an_unconditional_delete_refuses_a_host_its_runtime_found_foreign_before
     use crate::direct_agent::runtime::{Link, Stopped};
     use farhelm_proto::DeleteGuard;
 
-    for (owner, generation, cause) in [("s2", 1, Stopped::Foreign), ("s1", 2, Stopped::Unusable)] {
+    for (owner, generation, cause) in [("s2", 1, Stopped::Foreign), ("s1", 2, Stopped::LaterLaunch)]
+    {
         let state = StateDir::new();
         let sup = open_failed_start(&state).await;
         let socket = agent_host_in(
@@ -11109,7 +11187,7 @@ async fn check_delete_after_a_permanent_refusal(follow_up: bool) {
     let newer = b"FHDA\x00\x0cfrom the future".to_vec();
     for (generation, checkpoint, cause, reason) in [
         (1, newer, Stopped::NewerCheckpoint, "newer Farhelm"),
-        (2, launch(None), Stopped::Unusable, "later launch"),
+        (2, launch(None), Stopped::LaterLaunch, "later launch"),
     ] {
         let state = StateDir::new();
         let sup = open_failed_start(&state).await;
@@ -12656,6 +12734,7 @@ async fn a_failed_opening_hints_when_the_previous_conversation_becomes_visible()
         .unwrap();
     let mut status = DirectStatus {
         link: Link::Unavailable {
+            retry_refusal: None,
             reason: "lost connection".into(),
             stopped: None,
             run_id: None,
@@ -12751,11 +12830,13 @@ async fn a_lost_conversation_appears_only_once_the_host_is_gone() {
     for link in [
         Link::Connecting,
         Link::Unavailable {
+            retry_refusal: None,
             reason: "lost connection".into(),
             stopped: None,
             run_id: None,
         },
         Link::Unavailable {
+            retry_refusal: None,
             reason: "unknown checkpoint".into(),
             stopped: Some(Stopped::NewerCheckpoint),
             run_id: None,

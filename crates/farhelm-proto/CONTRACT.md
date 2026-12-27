@@ -198,6 +198,9 @@ supervisor use the protocol; they live here because both ends must agree on them
   when delivery is uncertain. The helm forwards both code and reason in its detached notice. A non-displacing attach
   refused because another client holds the terminal returns `ErrorKind::TakenOver` rather than a message-matched
   `Conflict`.
+- R-JARWN: On an initial terminal or chat `Unavailable` attach refusal the supervisor marks `lasting_refusal` when
+  waiting alone cannot help. It describes the same refusal as the reason. Missing or false establishes nothing. Keep the
+  error kind and all permissions. Omit false and default to false on receipt.
 - R-7WTY8: `ResolvedGithubCheckout` carries the frozen `keep_spare`; the hello refuses older protocols, and omitting
   false keeps old fingerprint bytes.
 
@@ -767,6 +770,20 @@ enforced_by: test:crates/farhelm-proto/src/lib.rs::detach_code_spellings_are_pin
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::rejected_grid_input_detaches_without_echoing_or_accepting_more_input,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::unconfirmed_grid_input_detaches_without_another_key,
 test:crates/farhelm-proto/src/lib.rs::error_kind_json_shape_is_pinned, review
+
+### R-JARWN: A lasting attach refusal
+
+Only an initial `Unavailable` reply to a terminal (including a shell tab) or chat attach can carry
+`lasting_refusal: true` on `ControlMsg::Error`. The supervisor derives the bit and reason from the same observation. A
+confirmed unsafe directory needs repair even if Farhelm keeps checking it. An inconclusive read does not establish that
+waiting cannot help. Omit false and default to false on receipt. This changes neither the error kind nor what the user
+may do.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::lasting_refusal_is_additive,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unsafe_folder_marks_main_and_tab_refusals_until_repair,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload_leaves_a_direct_agent_unavailable_while_its_socket_directory_is_refused,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_grid_attach_to_a_placeholder_is_refused_until_a_runtime_replaces_it,
+review
 
 ### R-7WTY8: The frozen spare choice
 

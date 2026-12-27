@@ -80,8 +80,9 @@ screen and history are paced to a viewer, and what happens to the input a viewer
   the terminal's size.
 - R-E4A3Z: A resize request gets no reply; a rejected size is logged as a rejected size.
 - R-07JHA: The terminal's starting size at create is clamped to at least one column and one row.
-- R-YP71A: An attach to a host that cannot be read is refused as `Unavailable` before any takeover, with a message
-  saying whether re-adoption can make it attachable or only a supervisor restart.
+- R-YP71A: Refuse an attach to an unreadable terminal before takeover as `Unavailable`. Explain in user terms whether
+  waiting can help. Mark lasting refusals explicitly, describe what can help for that cause and never advise a
+  supervisor restart.
 - R-M37BD: An attach waits up to three seconds for journal replay, then up to a second for the viewer's size unless the
   terminal keeps an ended program's full-screen dimensions (R-7BF1B). It sends `hello`, `state`, the visible screen, the
   history once oldest first in messages of about 32 KiB, and `ReplayComplete`. After a longer replay the viewer's input
@@ -146,9 +147,9 @@ enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::create_with_deg
 
 ### R-YP71A: Attaching to an unreadable host
 
-An attach to a host that cannot be read is refused as `Unavailable` before anything is taken over, with a message that
-says what can help: a handle whose reason may pass becomes attachable once re-adoption replaces it with a runtime (the
-viewer attaches again then), while a reason that will not pass stays refused until the supervisor restarts.
+Mark lasting refusals per R-JARWN. A viewer can attach once re-adoption replaces the placeholder with a runtime.
+Automatic re-adoption skips nonpassing causes (R-HVSQB) until the supervisor restarts. Restarting may leave the same
+problem, so never recommend it as a remedy.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_grid_attach_to_a_placeholder_is_refused_until_a_runtime_replaces_it

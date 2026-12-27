@@ -43,13 +43,15 @@ filters in the session-list part, and the terminal's own behavior in the termina
 - R-58N4A: When the host returns, the open session's retained terminals retry promptly and automatically, and a session
   kept in the background retries within 30 seconds or when the user returns to it; a rebooted session still shows its
   interrupted card.
-- R-48MNQ: A dropped terminal or chat stream shows the same `Session unavailable — reconnecting` card with the supplied
-  disconnect or refusal reason and a neutral Reconnect now button, without a red detach banner (exceptions in detail).
-  Only a failed retry gets “Last attempt failed”. The button works during scheduled waits. After a brief delay during an
-  attempt it shows why it's unavailable, keeps focus and ignores presses. A reported terminal input failure leaves a
-  separate, non-red warning on its session until dismissed, the session is removed or the UI session ends. Name the
-  terminal when needed and ask the user to check before sending again. Dismiss only reports shown. Never resend
-  uncertain input automatically.
+- R-48MNQ: A dropped terminal or chat stream shows the same `Session unavailable — reconnecting` card without a red
+  detach banner (exceptions in detail). Show the latest disconnect or refusal reason if supplied. A host's explicit
+  lasting refusal shows `Session unavailable` with the cause and applicable advice, no spinner or promise of recovery.
+  Where retries apply, keep the phase, automatic recovery after repair and neutral Reconnect now button. Shell tabs keep
+  their manual exception (R-2VD3M). Only a failed retry gets “Last attempt failed”. The button works during scheduled
+  waits. After a brief delay during an attempt it shows why it's unavailable, keeps focus and ignores presses. A
+  reported terminal input failure leaves a separate, non-red warning on its session until dismissed, the session is
+  removed or the UI session ends. Name the terminal when needed and ask the user to check before sending again. Dismiss
+  only reports shown. Never resend uncertain input automatically.
 
 **The empty pane**
 
@@ -275,7 +277,14 @@ test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_host_back_w
 A dropped terminal or chat stream between the window and the helm uses the same card with
 `Session unavailable — reconnecting` and a neutral `Reconnect now` button. Recoverable drops show no red detach banner.
 While disconnected, show the reason the host or helm supplied for a disconnect or refusal. Only a failed retry gets
-“Last attempt failed”. The next attempt's result replaces or removes the reason.
+“Last attempt failed”. The next attempt's result replaces or clears the reason and any lasting indication together.
+
+When the host explicitly reports that waiting cannot help (R-JARWN), show `Session unavailable` without a spinner. Lead
+with the cause and give only applicable advice, including when to update Farhelm on that host or delete the session. An
+unsafe folder needs intervention even while Farhelm keeps checking it. Describe actual retries without promising
+success, including when an older host supplies only a reason. Where automatic retries apply, keep the retry or probe
+phase visible, `Reconnect now` and automatic recovery after repair. A shell tab refused as unavailable under R-2VD3M
+still waits for manual Reconnect.
 
 A reported terminal input failure leaves a separate, non-red warning on the session even if the card never appeared. Say
 what failed or might be missing and ask the user to check before sending again. Name the affected terminal when there
@@ -300,6 +309,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_reconnect_card_distin
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::detached_and_refused_offer_reconnect,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_reconnect_card_gives_the_last_refusals_reason,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_reconnect_card_gives_the_last_refusals_reason,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::lasting_refusal_keeps_retries_without_a_spinner,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::lasting_refusal_keeps_retries_without_a_spinner,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::reconnect_now_tracks_attempts_and_waits,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::reconnect_now_tracks_attempts_and_waits,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_page_keys_scroll_a_cut_card_from_reconnect_now,

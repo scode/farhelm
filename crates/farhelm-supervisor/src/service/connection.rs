@@ -220,6 +220,7 @@ where
                     "the session credential is invalid or its session no longer exists";
                 writer
                     .write_control(&ControlMsg::Error {
+                        lasting_refusal: false,
                         create_unaccepted: false,
                         req_id: 0,
                         message: MESSAGE.to_string(),
@@ -231,6 +232,7 @@ where
             Err(error) => {
                 writer
                     .write_control(&ControlMsg::Error {
+                        lasting_refusal: false,
                         create_unaccepted: false,
                         req_id: 0,
                         message: "the supervisor could not validate the session credential"
@@ -625,6 +627,7 @@ where
                                 let reply = match channels.tunnels.claim(ports, Arc::clone(&sup.tcp_tunnel_budget), tx.clone()) {
                                     Ok(()) => ControlMsg::TcpTunnelPortsClaimed { req_id },
                                     Err(error) => ControlMsg::Error {
+                                        lasting_refusal: false,
                                         create_unaccepted: false, req_id,
                                         kind: error_kind(&error), message: format!("{error:#}"),
                                     },
@@ -634,6 +637,7 @@ where
                             ControlMsg::BeginAcceptedTcpRelay { req_id, accepted, channel } => {
                                 if !channels.can_begin_relay(channel) {
                                     send_reply(&tx, &ControlMsg::Error {
+                                        lasting_refusal: false,
                                         create_unaccepted: false, req_id,
                                         kind: farhelm_proto::ErrorKind::InvalidRequest,
                                         message: "TCP relay channel is invalid or was already used".into(),
@@ -645,6 +649,7 @@ where
                                 } else {
                                     channels.reserve_relay(channel);
                                     send_reply(&tx, &ControlMsg::Error {
+                                        lasting_refusal: false,
                                         create_unaccepted: false, req_id,
                                         kind: farhelm_proto::ErrorKind::NotFound,
                                         message: "pending TCP tunnel connection not found".into(),
@@ -658,6 +663,7 @@ where
                             ControlMsg::BeginTcpRelay { req_id, session_id, channel, address, port } => {
                                 if !channels.can_begin_relay(channel) {
                                     send_reply(&tx, &ControlMsg::Error {
+                                        lasting_refusal: false,
                                         create_unaccepted: false, req_id,
                                         kind: farhelm_proto::ErrorKind::InvalidRequest,
                                         message: "TCP relay channel is invalid or was already used".into(),
@@ -678,6 +684,7 @@ where
                             | ControlMsg::BeginDownload { req_id, channel, .. }
                                 if channels.relay_reserved(channel) => {
                                 send_reply(&tx, &ControlMsg::Error {
+                                    lasting_refusal: false,
                                     create_unaccepted: false, req_id,
                                     kind: farhelm_proto::ErrorKind::InvalidRequest,
                                     message: "channel was reserved for a TCP relay".into(),
@@ -709,6 +716,7 @@ where
                             ControlMsg::BeginDownload { req_id, session_id, path, channel } => {
                                 if !channels.can_begin_stream(channel) {
                                     send_reply(&tx, &ControlMsg::Error {
+                                        lasting_refusal: false,
                                         create_unaccepted: false, req_id, kind: farhelm_proto::ErrorKind::InvalidRequest,
                                         message: "download channel is invalid or in use".into() }).await;
                                 } else {
@@ -723,6 +731,7 @@ where
                             ControlMsg::Attach { req_id, channel, .. } | ControlMsg::BeginUpload { req_id, channel, .. }
                                 if channels.download_reserved(channel) => {
                                 send_reply(&tx, &ControlMsg::Error {
+                                    lasting_refusal: false,
                                     create_unaccepted: false, req_id, kind: farhelm_proto::ErrorKind::InvalidRequest,
                                     message: "channel was reserved for a download".into() }).await;
                             }
@@ -1084,6 +1093,7 @@ pub(crate) fn reply_frame(msg: &ControlMsg) -> Frame {
             "control reply exceeds max frame size; substituting an error reply"
         );
         Frame::control(&ControlMsg::Error {
+            lasting_refusal: false,
             create_unaccepted: false,
             req_id,
             message: format!(
@@ -1199,6 +1209,7 @@ pub(crate) async fn admit_or_refuse(
             send_reply(
                 tx,
                 &ControlMsg::Error {
+                    lasting_refusal: false,
                     create_unaccepted: false,
                     req_id,
                     kind: ErrorKind::Unavailable,
@@ -2866,6 +2877,7 @@ mod tests {
                 req_id: 3,
                 kind: ErrorKind::Unavailable,
                 message: farhelm_proto::HOST_BUSY_REFUSAL.to_string(),
+                lasting_refusal: false,
                 create_unaccepted: false,
             }
         );

@@ -91,9 +91,8 @@ pub(crate) use farhelm_proto::CREATE_FIELD_CAP;
 
 /// Reply to `req_id` with a refusal of `kind`.
 ///
-/// Every handler refusal goes through here (or [`reply_failure`] /
-/// [`error_frame`]), so the error reply's shape is written once instead of as
-/// a struct literal at each early exit.
+/// Ordinary refusals have no bearing on recovery. Only [`unavailable_attach`]
+/// can report a lasting problem to a viewer.
 async fn reply_error(
     tx: &mpsc::Sender<Frame>,
     req_id: u64,
@@ -103,6 +102,7 @@ async fn reply_error(
     send_reply(
         tx,
         &ControlMsg::Error {
+            lasting_refusal: false,
             create_unaccepted: false,
             req_id,
             kind,
@@ -123,6 +123,7 @@ async fn reply_failure(tx: &mpsc::Sender<Frame>, req_id: u64, error: &anyhow::Er
 /// admission permit it reserved rather than awaiting `tx`.
 fn error_frame(req_id: u64, kind: ErrorKind, message: impl Into<String>) -> Frame {
     reply_frame(&ControlMsg::Error {
+        lasting_refusal: false,
         create_unaccepted: false,
         req_id,
         kind,
@@ -477,6 +478,7 @@ async fn handle_create_session(
                         req_id,
                         kind: error_kind(&e),
                         message: format!("{e:#}"),
+                        lasting_refusal: false,
                         create_unaccepted,
                     },
                 )
@@ -640,6 +642,7 @@ fn list_reply(
         // `Internal` carrying the original error. The ticker reads launch
         // artifacts independently of listing (see `list_all`).
         Err(e) => ControlMsg::Error {
+            lasting_refusal: false,
             create_unaccepted: false,
             req_id,
             message: format!("{e:#}"),
@@ -694,12 +697,14 @@ where
             managed_checkout: list.managed_checkout,
         },
         Ok(Err(error)) => ControlMsg::Error {
+            lasting_refusal: false,
             create_unaccepted: false,
             req_id,
             message: format!("{error:#}"),
             kind: ErrorKind::InvalidRequest,
         },
         Err(_) => ControlMsg::Error {
+            lasting_refusal: false,
             create_unaccepted: false,
             req_id,
             message: format!("directory browse did not finish within {timeout:?}"),
@@ -1826,38 +1831,88 @@ async fn handle_delete_session_or_seal(
 /// lifecycle claim.
 pub(crate) const HOST_EXIT_RECORD_WAIT: Duration = Duration::from_secs(2);
 
-/// Why an attach to `host` is refused, if it is: the host cannot be read
-/// ([`crate::hosts::Liveness::Unavailable`]). Refused before the takeover,
-/// the attach costs the session's current client nothing. The refusal is
-/// `Unavailable`, and its message says what can help, which differs by
-/// case:
-///
-/// - A reason that may pass is retried by re-adoption
-///   (`super::core::host_handover`), whether startup could not adopt the
-///   host or a runtime became unavailable later. Once replaced, the viewer
-///   can attach again; an attachment never follows a handle's replacement
-///   on its own.
-/// - A reason that will not pass stays refused until the supervisor
-///   restarts, whose reload adopts the host afresh. A runtime that ran
-///   still holds the program's last screen, but is refused rather than
-///   shown and then failed; a placeholder would show no program screen.
-fn host_attach_refusal(host: &crate::hosts::HostTerminal) -> Option<String> {
-    let liveness = host.status().liveness;
-    match &liveness {
-        crate::hosts::Liveness::Unavailable { reason, .. } if liveness.may_readopt() => {
-            Some(format!(
-                "this terminal's host could not be adopted yet ({reason}); the supervisor keeps \
-                 trying, and an attach can work once it has"
-            ))
-        }
-        crate::hosts::Liveness::Unavailable { reason, .. } => Some(format!(
-            "this terminal's host cannot be read ({reason}), and will not be until the supervisor \
-             restarts"
-        )),
-        crate::hosts::Liveness::Running { .. }
-        | crate::hosts::Liveness::Exited { .. }
-        | crate::hosts::Liveness::Gone => None,
+/// Keep the recovery hint on the initial refusal. Established streams
+/// report their own detach and input loss separately (R-48MNQ).
+fn unavailable_attach(req_id: u64, message: String, lasting_refusal: bool) -> ControlMsg {
+    ControlMsg::Error {
+        req_id,
+        kind: ErrorKind::Unavailable,
+        message,
+        lasting_refusal,
+        create_unaccepted: false,
     }
+}
+
+/// Decide from one observation before takeover (R-YP71A). A refused
+/// folder needs repair even though the supervisor keeps checking it.
+/// Delete does its own fresh checks (R-NNGTQ). A peer seen at a socket
+/// alone doesn't identify the session, and attach never probes the
+/// program or enumerates the other tabs to predict Delete's result.
+fn host_attach_refusal(
+    req_id: u64,
+    host: &crate::hosts::HostTerminal,
+    terminal: &TerminalId,
+    entry: &SessionEntry,
+) -> Option<ControlMsg> {
+    use crate::hosts::{Liveness, Unavailability, registry::ScanFailure};
+    let Liveness::Unavailable { reason, .. } = host.status().liveness else {
+        return None;
+    };
+    let main = *terminal == TerminalId::Agent;
+    let subject = if main {
+        "this terminal"
+    } else {
+        "this shell tab"
+    };
+    let refused = |message, lasting| Some(unavailable_attach(req_id, message, lasting));
+    if let Unavailability::NotScanned(ScanFailure::UnsafeFolder(problem)) = reason {
+        return refused(format!("Farhelm can't open {subject}. {problem}"), true);
+    }
+    if main && entry.run.recovery == super::core::LaunchRecovery::FolderUnreadable {
+        return refused(
+            "Farhelm is still checking which terminal belongs to this session.".into(),
+            false,
+        );
+    }
+    let mut why = format!(
+        "Farhelm can't open {subject} because {}.",
+        reason.tab_problem()
+    );
+    if reason.may_pass() {
+        if main {
+            why.push_str(" Farhelm keeps trying to connect.");
+        } else {
+            why.push_str(" Try Reconnect in a moment.");
+        }
+        return refused(why, false);
+    }
+    if reason.is_from_newer_version() {
+        why.push_str(" Update Farhelm on this host to use it.");
+    } else if !main {
+        why.push_str(" Waiting won't fix this.");
+    }
+    if main {
+        // A runtime can know the session from a valid tag on platforms
+        // without peer credentials. Delete needs a fresh match in that
+        // case. A replacement at the same address invalidates that lead.
+        // At startup, restoring the screen follows a successful tag match.
+        // A failure leaves a placeholder without the tag or process pin,
+        // but Delete can still verify the tag again at the saved address.
+        let identified = matches!(reason, Unavailability::Snapshot(_))
+            || (!matches!(reason, Unavailability::Replaced)
+                && host
+                    .tag()
+                    .is_some_and(|tag| tag.session_id == entry.info.id));
+        if host.adopted_process().is_some() || identified {
+            why.push_str(
+                " You can delete the session if Farhelm can verify the terminal and all open tabs. \
+                 This ends the tabs too.",
+            );
+        } else {
+            why.push_str(" Farhelm can't confirm this terminal belongs to the session.");
+        }
+    }
+    refused(why, true)
 }
 
 /// What an attach streams. Only the grid can be prepared outside
@@ -2034,8 +2089,8 @@ async fn handle_attach(
         // read is refused (`host_attach_refusal`), for now, before the attach
         // takes anything over or opens anything, so the session's current client
         // keeps its attachments.
-        if let Some(refusal) = host_attach_refusal(&terminal) {
-            reply_error(tx, req_id, ErrorKind::Unavailable, refusal).await;
+        if let Some(refusal) = host_attach_refusal(req_id, &terminal, &terminal_id, &entry) {
+            send_reply(tx, &refusal).await;
             return;
         }
         Some(terminal)
@@ -2192,11 +2247,15 @@ async fn handle_attach(
             },
             Err(refusal) => {
                 drop(attachments);
-                if handle.status().host_missing() {
+                if refusal.gone {
                     let error = missing_agent_host(&entry);
                     permit.send(error_frame(req_id, error.kind, error.message));
                 } else {
-                    permit.send(error_frame(req_id, ErrorKind::Unavailable, refusal.0));
+                    permit.send(reply_frame(&unavailable_attach(
+                        req_id,
+                        refusal.message,
+                        refusal.lasting_refusal,
+                    )));
                 }
                 return;
             }
@@ -6284,6 +6343,7 @@ mod tests {
                 req_id: 41,
                 kind,
                 message,
+                lasting_refusal: false,
                 create_unaccepted: false,
             } = reply
             else {
@@ -6632,6 +6692,7 @@ mod tests {
                     req_id: 92,
                     kind,
                     message: expected.into(),
+                    lasting_refusal: false,
                     create_unaccepted: false,
                 }
             );
@@ -7551,6 +7612,7 @@ mod tests {
         let (tx, mut rx) = mpsc::channel(1);
         let fence = sup.agent_request_locks.claim("asker").await;
         tx.send(reply_frame(&ControlMsg::Error {
+            lasting_refusal: false,
             create_unaccepted: false,
             req_id: 0,
             message: "occupy the only writer slot".to_string(),
@@ -12058,6 +12120,7 @@ mod tests {
                     // the handler's own refusal for that is the proof (R-4FXJF).
                     if name == "SyncCredentialFile" {
                         assert_eq!(host.reply(2).await, ControlMsg::Error {
+                            lasting_refusal: false,
                             create_unaccepted: false,
                             req_id: 2,
                             kind: ErrorKind::Unauthorized,
@@ -12215,6 +12278,7 @@ mod tests {
                 req_id,
                 kind: ErrorKind::Unavailable,
                 message: farhelm_proto::HOST_BUSY_REFUSAL.to_string(),
+                lasting_refusal: false,
                 create_unaccepted: false,
             },
             "a management request on a saturated host must be refused as busy"
@@ -12659,6 +12723,7 @@ mod tests {
                     matches!(
                         refused,
                         ControlMsg::Error {
+                            lasting_refusal: false,
                             create_unaccepted: false,
                             ..
                         }
@@ -12959,6 +13024,7 @@ mod tests {
                     matches!(
                         refused,
                         ControlMsg::Error {
+                            lasting_refusal: false,
                             create_unaccepted: false,
                             ..
                         }

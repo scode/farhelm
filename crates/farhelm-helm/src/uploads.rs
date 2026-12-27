@@ -975,6 +975,7 @@ mod tests {
                 };
                 peer.send(&ControlMsg::Error {
                     create_unaccepted: false,
+                    lasting_refusal: false,
                     req_id,
                     message: sentinel.to_string(),
                     kind: ErrorKind::InvalidRequest,
@@ -1362,6 +1363,7 @@ mod tests {
                             kind: ErrorKind::NotFound,
                             message: reason.into(),
                             create_unaccepted: false,
+                            lasting_refusal: false,
                         })
                         .await;
                     } else {
@@ -1951,6 +1953,7 @@ mod tests {
             };
             peer.send(&ControlMsg::Error {
                 create_unaccepted: false,
+                lasting_refusal: false,
                 req_id,
                 message: SENTINEL.to_string(),
                 kind: ErrorKind::NotFound,
@@ -2045,6 +2048,7 @@ mod tests {
                 let mut peer = FakeSupervisor::accept(peer_side).await;
                 let refusal = |req_id| ControlMsg::Error {
                     create_unaccepted: false,
+                    lasting_refusal: false,
                     req_id,
                     message: REASON.to_string(),
                     kind: ErrorKind::Internal,
@@ -2174,6 +2178,7 @@ mod tests {
             );
             peer.send(&ControlMsg::Error {
                 create_unaccepted: false,
+                lasting_refusal: false,
                 req_id,
                 message: "stop here; the filename assertion above is this test's point".to_string(),
                 kind: ErrorKind::Internal,

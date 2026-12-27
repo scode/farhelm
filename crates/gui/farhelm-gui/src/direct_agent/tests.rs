@@ -6498,6 +6498,22 @@ fn an_end_marker_before_the_snapshot_restarts_the_stream(cx: &mut TestAppContext
     h.restart_after(1, RUNGS[0]);
 }
 
+/// Chat shares the card but owns both its spinner and its activity dots.
+/// Neither should move on a lasting refusal. A successful probe still opens the chat.
+#[gpui::test]
+fn lasting_refusal_keeps_retries_without_a_spinner(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    reconnect_tests::check_lasting_refusal(
+        h.cx,
+        h.opened.fake.borrow_mut().as_mut().unwrap(),
+        FakeDirectAgent::attach,
+        |cx| h.view.read(cx).holds_spinner(),
+    );
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    assert!(h.read(|view, _| view.is_live()));
+    assert!(h.cx.debug_bounds(RECONNECT_NOW_ID).is_none());
+}
+
 /// The chat owns its own stream and deadline. Check that it keeps the same button focused and
 /// unpressable as the terminal during a long attempt and skips the busy look for a quick one.
 #[gpui::test]

@@ -4,7 +4,7 @@
 //! ## The stream
 //!
 //! The view owns one stream from the helm client, the same state machine an attached terminal owns over the other
-//! codec, and handles its states as the terminal does: the reconnect card while the stream comes back by itself, the
+//! codec, and handles its states as the terminal does: the reconnect card while the stream retries, the
 //! red band where it waits for the user, the hold while the session's own Restart or Delete explains an outage, and
 //! the six-rung restart after a protocol fault, all drawn by the shared [`chrome`]. Unlike a terminal it opens at once,
 //! since a transcript has no size to fit first.
@@ -426,7 +426,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use farhelm_helm_client::terminal::{
     Attachment, AttachmentLease, DirectAgentAttach, DirectAgentEvent, DirectAgentEvents,
-    DirectAgentHandle, ReconnectOrigin, ReconnectStatus, StreamEvent, StreamState,
+    DirectAgentHandle, ReconnectStatus, StreamEvent, StreamState,
 };
 use farhelm_input_mapping::Platform;
 use farhelm_proto::approvals::PendingApproval;
@@ -2265,7 +2265,7 @@ pub struct DirectAgentView {
     /// Forgets the fault count once a restart has stayed live for [`chrome::FAULTS_FORGOTTEN_AFTER`].
     forget_faults: Option<ticker::Deadline>,
     stream: StreamState,
-    /// The stream's report while it comes back by itself (the reconnect card's phase and reason lines).
+    /// The stream's report during automatic recovery (the reconnect card's phase and reason lines).
     recovery: Option<chrome::Recovery>,
     /// The owner's hold covered the card as this recovery began (the terminal's rule: a Restart's own reattach).
     recovery_held: bool,
@@ -2452,7 +2452,7 @@ pub struct DirectAgentView {
     /// draw, as `focus_in` is, because the constructor has no window.
     activation: Option<Subscription>,
     inert: bool,
-    /// The reconnect card's animation, held while the card is drawn in an active window.
+    /// Held while the card draws a spinner in an active window. A lasting refusal has none.
     spinner: Option<Spinner>,
     /// The one redraw that can change Reconnect now while the stream is quiet (R-CSP8M).
     reconnect_busy: Option<ticker::Deadline>,
@@ -2926,8 +2926,7 @@ impl DirectAgentView {
         chrome::status_line(&self.stream, self.fault.as_ref(), self.attachment.is_some())
     }
 
-    /// Whether the stream dropped and is coming back by itself, which the reconnect card says: from `Reconnecting`
-    /// until the attachment it comes back on is live.
+    /// Whether the stream is retrying or catching up after a drop or refusal.
     pub fn reconnecting(&self) -> bool {
         self.recovery.is_some() && self.fault.is_none() && !self.retired
     }
@@ -3921,13 +3920,18 @@ impl DirectAgentView {
                 status,
                 reason,
                 origin,
+                lasting_refusal,
                 ..
             } => {
                 let reattach_dropped =
                     self.recovery.is_some() && matches!(self.stream, StreamState::Attached(_));
                 self.recovering(
                     *status,
-                    reason.as_deref().map(|why| (*origin, why)),
+                    chrome::RecoveryReason::from_report(
+                        *origin,
+                        reason.as_deref(),
+                        *lasting_refusal,
+                    ),
                     reattach_dropped,
                     cx,
                 );
@@ -3949,11 +3953,11 @@ impl DirectAgentView {
         self.stream = state;
     }
 
-    /// The surface is coming back by itself, and `status` is where that stands (the terminal's `recovering`).
+    /// Record where automatic recovery stands, including any refusal still in effect.
     fn recovering(
         &mut self,
         status: ReconnectStatus,
-        reason: Option<(ReconnectOrigin, &str)>,
+        reason: Option<chrome::RecoveryReason>,
         failed: bool,
         cx: &mut Context<Self>,
     ) {
@@ -10992,7 +10996,8 @@ impl Render for DirectAgentView {
         // only while it is live. Hold each handle for exactly as long as what it moves is drawn, because each of its
         // steps redraws the whole pane, the transcript included.
         let active = ticker::is_active(window, cx);
-        let spins = card && active;
+        let card = self.recovery.as_ref().filter(|_| card);
+        let spins = card.is_some_and(|recovery| !recovery.lasting_refusal()) && active;
         if spins != self.spinner.is_some() {
             self.spinner = spins.then(|| Spinner::start(window, cx));
         }
@@ -11000,7 +11005,6 @@ impl Render for DirectAgentView {
         if moves != self.dots.is_some() {
             self.dots = moves.then(|| ticker::pulse(window, cx));
         }
-        let card = self.recovery.as_ref().filter(|_| card);
         self.reconnect_busy = chrome::busy_deadline(card, cx);
         let card = card.map(|recovery| {
             let step = self.spinner.as_ref().map_or(0, |spinner| spinner.step(cx));
