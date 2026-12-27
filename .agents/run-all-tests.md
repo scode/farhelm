@@ -364,10 +364,13 @@ passes, land it without waiting for unrelated work.
 
 ## 4. Release gate and CI in GitHub
 
-The Linux release gate includes the full farhelm integration selection as well as the other workspace targets. Its setup
-prepares rootless Podman, starts the runner's systemd user manager, exports its bus environment and verifies a transient
-user scope before caching the exact Ubuntu digest. Loopback SSH, the distribution's tmux, musl build tools and the GPUI
-app's build packages are also ready before the workspace selection, and the desktop app's tests run after it. The GPUI
+The x86_64 Linux job runs the release gate on `boat-large`. The ARM64 Linux build runs on Ubicloud. Check the runner
+labels in the rehearsal jobs when changing providers.
+
+The gate includes the full farhelm integration selection as well as the other workspace targets. Its setup prepares
+rootless Podman, starts the runner's systemd user manager, exports its bus environment and verifies a transient user
+scope before caching the exact Ubuntu digest. Loopback SSH, the distribution's tmux, musl build tools and the GPUI app's
+build packages are also ready before the workspace selection, and the desktop app's tests run after it. The GPUI
 end-to-end smoke follows the desktop tests on x86_64 Linux. It builds the app with the automation bridge and runs under
 headless Mutter with software rendering, recording evidence alongside the other release tests. The focused nextest setup
 builds the same-source installer payload before cargo-dist has produced a release artifact. The real recipe's network

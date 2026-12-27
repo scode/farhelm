@@ -1192,7 +1192,9 @@ systemd or SSH substrate ran.
   website job runs this test after the website build.
 - `python3 releasing/generate-workflow.py --check` — renders cargo-dist's workflow from `dist-workspace.toml` and
   `.github/dist-build-setup.yml`, applies the artifact handoff checks that block incomplete releases and compares it to
-  `release.yml`. Both CI and the release plan run this check with cargo-dist 0.32.0.
+  `release.yml`. Both CI and the release plan run this check with cargo-dist 0.32.0. For runner changes, also check
+  `dist plan --output-format=json | jq '.ci.github.artifacts_matrix.include'`. The workflow reads the runner from the
+  plan at run time, so changing a label can leave the YAML unchanged.
   `python3 releasing/generate-workflow.py --self-test` exercises partial and complete artifact sets, including selection
   of the manifest already on disk in the publishing job. `shellcheck releasing/check-artifact-handoff.sh` checks the
   workflow's staging script.
