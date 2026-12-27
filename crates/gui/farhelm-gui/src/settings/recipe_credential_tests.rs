@@ -382,8 +382,8 @@ fn both_agent_hints_explain_when_endpoint_edits_take_effect(cx: &mut TestAppCont
     for scope in ["Claude Code sessions and terminals", "Codex sessions"] {
         assert!(
             text.contains(&format!(
-                "Applies to new {scope}. After you change or remove the endpoint, reconnect each existing \
-                 sandbox or container using Retry from its menu in Hosts. Then start or restart a session"
+                "Applies to new {scope}. If you change or remove the endpoint, the change takes effect \
+                 when an existing sandbox or container next connects. Then start or restart a session"
             )),
             "missing reconnect advice for {scope}: {text}"
         );

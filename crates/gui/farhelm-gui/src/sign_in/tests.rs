@@ -218,6 +218,7 @@ fn add_run_focuses_the_sessions_question_while_setup_waits_for_it(cx: &mut TestA
 
 /// A startup question opens on its answer field before any key or click. Enter sends the exact question id, then
 /// an accepted reply hands focus to another host that was waiting when the user sent it.
+/// A touch notice needs an instruction alongside SSH's prompt because there's no field or Send button.
 #[gpui::test]
 fn startup_opens_the_question_and_send_can_focus_the_next_one(cx: &mut TestAppContext) {
     let first = startup_question(FIRST, 2, "Verification code: ", false);
@@ -261,6 +262,14 @@ fn startup_opens_the_question_and_send_can_focus_the_next_one(cx: &mut TestAppCo
     assert!(
         label(app.cx, "ssh-sign-in-send").is_none(),
         "a touch notice has no Send"
+    );
+    assert_eq!(
+        label(app.cx, "ssh-sign-in-explanation").as_deref(),
+        Some("Touch your security key to continue.")
+    );
+    assert_eq!(
+        label(app.cx, "ssh-sign-in-question-0").as_deref(),
+        Some("Confirm user presence for key")
     );
     publish(&mut app.helm, &[], &[SECOND], app.cx);
     assert!(!any_open(app.cx), "the helper's exit removes the notice");

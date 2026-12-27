@@ -93,8 +93,8 @@ impl Agent {
                 url: "Claude Code base URL",
                 token: "Claude Code endpoint token",
                 token_id: "recipe-claude-token",
-                help: "Applies to new Claude Code sessions and terminals. After you change or remove the endpoint, \
-                       reconnect each existing sandbox or container using Retry from its menu in Hosts. \
+                help: "Applies to new Claude Code sessions and terminals. If you change or remove the endpoint, \
+                       the change takes effect when an existing sandbox or container next connects. \
                        Then start or restart a session, or open a new terminal.",
             },
             Agent::Codex => AgentWords {
@@ -106,8 +106,8 @@ impl Agent {
                 url: "Codex base URL",
                 token: "Codex endpoint token",
                 token_id: "recipe-codex-token",
-                help: "Applies to new Codex sessions. After you change or remove the endpoint, reconnect each \
-                       existing sandbox or container using Retry from its menu in Hosts. Then start or restart a session.",
+                help: "Applies to new Codex sessions. If you change or remove the endpoint, the change takes effect \
+                       when an existing sandbox or container next connects. Then start or restart a session.",
             },
         }
     }
@@ -434,8 +434,10 @@ impl Editor {
                 .gap(px(LABEL_GAP))
                 .child(self.picker(Pick::Github, &self.choices.github, cx))
                 .child(choices::help(
-                    "Sessions get this token as GH_TOKEN, and git uses it for github.com over HTTPS, including fresh \
-                     checkouts of private repositories. Add or replace tokens in Settings → Credentials.",
+                    "Sessions get this token as GH_TOKEN, and Git uses it for github.com over HTTPS, including fresh \
+                     checkouts of private repositories. Add or replace tokens in Settings → Credentials. A change to \
+                     this selection takes effect when an existing sandbox or container next connects. Then restart \
+                     agent sessions and open new terminal tabs.",
                     cx,
                 ))
             ),
@@ -446,7 +448,8 @@ impl Editor {
                 .flex_col()
                 .gap(px(LABEL_GAP))
                 .child(choices::help(
-                    "Choose how each agent signs in. An API endpoint URL can point to a tunnel port, such as \
+                    "With a Claude or ChatGPT subscription, choose None and sign in to the agent inside each new \
+                     sandbox or container. An API endpoint URL can point to a tunnel port, such as \
                      http://127.0.0.1:8080.",
                     cx,
                 ))

@@ -146,8 +146,13 @@ fn in_use(credential: &Credential) -> bool {
 /// the hosts' own text (an alias or a destination), so they reach the screen only escaped (R-BHA03).
 fn usage(id: impl Into<ElementId>, credential: Option<&Credential>) -> HostSentence {
     let sentence = HostSentence::new(id);
-    let Some(credential) = credential.filter(|credential| in_use(credential)) else {
-        return sentence.text("No recipes or SSH hosts use this credential.");
+    let Some(credential) = credential else {
+        return sentence
+            .text("After saving, choose this credential in a recipe or an SSH host's settings.");
+    };
+    if !in_use(credential) {
+        return sentence
+            .text("Not assigned. Choose this credential in a recipe or an SSH host's settings.");
     };
     let mut sentence = if credential.used_by.is_empty() {
         sentence
@@ -258,8 +263,10 @@ pub(super) fn search_lists() -> impl Iterator<Item = (&'static str, &'static str
 }
 
 /// The section's opening words: who uses these entries (R-WTKZZ added SSH hosts beside recipes), and why by name.
+/// Delivery alone doesn't update the environment of an agent that's already running (R-GGTZ5).
 pub(super) const INTRO: &str = "Recipes and SSH hosts refer to these by name, so you can replace \
-                               a token here without editing any recipe or host.";
+                               a token here without editing any recipe or host. Once a host receives the new token, \
+                               restart agent sessions and open new terminal tabs to use it.";
 pub(super) const STORAGE_LABEL: &str = "Not encrypted on disk";
 pub(super) const STORAGE_ID: &str = "credentials-storage-warning";
 pub(super) const STORAGE_HELP: &str = "Farhelm stores these credentials (including the Tensorlake API key) in plain \

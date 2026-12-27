@@ -341,9 +341,14 @@ impl Render for SignInForm {
             .on_click(move |_, _, cx| cx.open_url(&link))
         });
         // The box holds what the host sent: SSH's prompt, or the whole address of a browser check. With an address, the
-        // prompt is Farhelm's own explanation and stands outside the box.
+        // prompt is Farhelm's own explanation and stands outside the box. A browser check is also a notice,
+        // so only a notice without a link calls for a physical touch.
         let (explanation, sent) = match &self.question.link {
             Some(link) => (Some(self.question.prompt.clone()), link),
+            None if self.question.notice => (
+                Some("Touch your security key to continue.".into()),
+                &self.question.prompt,
+            ),
             None => (None, &self.question.prompt),
         };
         div()

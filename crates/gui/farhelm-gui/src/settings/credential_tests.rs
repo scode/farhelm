@@ -829,8 +829,8 @@ fn credentials_reads_its_catalog_whenever_shown_and_lists_each_entry_in_its_kind
     );
     assert!(
         text.contains(
-            "API endpoint tokens Add endpoint token work-endpoint No recipes or SSH hosts use this credential. Replaced \
-             2026-11-14, 14:35"
+            "API endpoint tokens Add endpoint token work-endpoint Not assigned. Choose this credential in a recipe or \
+             an SSH host's settings. Replaced 2026-11-14, 14:35"
         ),
         "{text}"
     );
@@ -1126,12 +1126,16 @@ fn a_refused_save_keeps_the_draft_with_the_helms_words(cx: &mut TestAppContext) 
 /// The old editor checked the name's grammar and the secret's shape before sending, and R-FPK9Y bounds a token to 4096
 /// visible ASCII characters. Sending a draft the helm must refuse would waste a request and, for a secret, put it on
 /// the wire for nothing. Specified: a name with capitals sends nothing and says the grammar's rule; a valid name with a
-/// token holding a space sends nothing and says what a token may hold; an edit clears the line.
+/// token holding a space sends nothing and explains the whitespace rule. A new entry points to assignment after saving.
 #[gpui::test]
 fn the_editor_checks_the_name_and_the_secret_before_sending(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
     show_credentials(&mut helm, cx, json!([]));
     press(cx, "credentials-add-endpoint");
+    assert_eq!(
+        label_of(cx, "credential-usage").as_deref(),
+        Some("After saving, choose this credential in a recipe or an SSH host's settings.")
+    );
     fill(cx, "credential-name", "Bad_Name");
     fill(cx, "credential-secret", "fictional token");
     reach(cx, "credential-save");
@@ -1159,7 +1163,7 @@ fn the_editor_checks_the_name_and_the_secret_before_sending(cx: &mut TestAppCont
     assert_eq!(sent(&mut helm), [], "a malformed token is not sent");
     assert_eq!(
         label_of(cx, "credential-error").as_deref(),
-        Some("a token can contain at most 4096 visible ASCII characters")
+        Some("a token can't contain spaces, tabs or line breaks. Paste only the token.")
     );
 }
 
@@ -1609,7 +1613,9 @@ fn an_open_editor_follows_a_fresh_read_and_keeps_its_secret(cx: &mut TestAppCont
     super::tests::wheel(cx, 1000.);
     let text = painted(cx);
     assert!(
-        text.contains("No recipes or SSH hosts use this credential."),
+        text.contains(
+            "Not assigned. Choose this credential in a recipe or an SSH host's settings."
+        ),
         "{text}"
     );
     assert_eq!(secret(cx).1, "fictional-typed-secret", "the secret is kept");
