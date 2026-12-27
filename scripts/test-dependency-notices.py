@@ -341,27 +341,15 @@ class DependencyNoticesTests(unittest.TestCase):
     def test_targets_and_binaries_match_what_a_release_builds(self):
         """A new release target or shipped binary must not leave its dependencies out while `--check` stays green.
 
-        Reads the real repository (read-only): `about.toml`'s targets equal `dist-workspace.toml`'s, and `BINARIES` are
-        exactly the workspace packages dist ships (those with a binary and not `dist = false`) plus dist's generic
-        packages (`dist:` members).
+        Compare both axes with the packager. The Rust asset tests separately pin its archive names.
         """
         about = tomllib.loads((REAL_REPO / notices.CONFIG).read_text(encoding="utf-8"))
-        dist = tomllib.loads((REAL_REPO / "dist-workspace.toml").read_text(encoding="utf-8"))
-        self.assertEqual(sorted(about["targets"]), sorted(dist["dist"]["targets"]))
-        shipped = set()
-        for member in dist["workspace"]["members"]:
-            kind, _, where = member.partition(":")
-            if kind == "dist":
-                generic = tomllib.loads((REAL_REPO / where / "dist.toml").read_text(encoding="utf-8"))
-                shipped.add(generic["package"]["name"])
-        metadata = json.loads(subprocess.run(
-            ["cargo", "metadata", "--no-deps", "--offline", "--format-version", "1"],
-            cwd=REAL_REPO, check=True, capture_output=True, text=True,
-        ).stdout)
-        for package in metadata["packages"]:
-            has_binary = any("bin" in target["kind"] for target in package["targets"])
-            if has_binary and (package.get("metadata") or {}).get("dist", {}).get("dist", True) is not False:
-                shipped.add(package["name"])
+        import runpy
+        inventory = runpy.run_path(str(REAL_REPO / "releasing/payloads.py"))["ARCHIVES"]
+        self.assertEqual(sorted(about["targets"]), sorted({target for _, target in inventory.values()}))
+        shipped = {package for package, _ in inventory.values()}
+        for path in ("releasing/payloads.py", "crates/farhelm-helm/src/provisioning/assets.rs"):
+            self.assertTrue(notices.is_notice_input(path))
         names = {
             tomllib.loads((REAL_REPO / manifest).read_text(encoding="utf-8"))["package"]["name"]
             for manifest in notices.BINARIES

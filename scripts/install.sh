@@ -732,7 +732,7 @@ PLIST_EOF
     esac
     # Only the installer is macOS-only. The helm provisions Linux hosts
     # itself, and the desktop app runs on Linux with its own helm, but no
-    # Linux build of the app ships yet (packaging/farhelm-desktop/dist.toml),
+    # Linux build of the app ships yet (releasing/payloads.py),
     # so there is nothing here to install. Refusing must happen before
     # downloads or filesystem writes.
     os=$(uname -s)

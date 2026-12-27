@@ -6,12 +6,6 @@ license.workspace = true
 repository.workspace = true
 description = "Local-machine plumbing the helm and the supervisor share: state directories, private files, SQLite, credential files"
 
-# A library linked into the helm and the supervisor, never an artifact of its
-# own; see `farhelm-helm/Cargo.toml` for why every non-shipping member says so
-# explicitly.
-[package.metadata.dist]
-dist = false
-
 # A crate of its own because the helm needs this code and may not link the
 # supervisor outside tests (R-8F135, `crates/INTERNALS.md`). It depends on no
 # other Farhelm crate, so neither side reaches the other through it.

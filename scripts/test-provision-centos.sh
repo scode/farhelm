@@ -492,7 +492,7 @@ fi
 
 echo "== provisioning $ssh_alias from this workspace's helm"
 # What Cargo builds to run the one test. The release gate has already built the
-# whole workspace's tests (.github/dist-build-setup.yml, "Run the test suite"),
+# whole workspace's tests (.github/workflows/release-candidate.yml, "Run the test suite"),
 # so there the same selection reuses that build, while `-p farhelm` would
 # resolve other features and compile much of it again. A run by hand
 # usually starts without that build, and would compile the desktop GUI and

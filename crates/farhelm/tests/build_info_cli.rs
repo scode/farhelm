@@ -19,7 +19,7 @@ use std::process::{Command, Stdio};
 /// `version=<this crate's version>\nrelease-build=no\n`. The premise, an
 /// unmarked test build, is asserted first: the release gate builds its tests
 /// before the mark is exported (the last step of
-/// `.github/dist-build-setup.yml`), and a build made with the mark set is not
+/// `.github/workflows/release-candidate.yml`), and a build made with the mark set is not
 /// what this test is about.
 #[farhelm_testtrace::test]
 fn build_info_reports_an_unmarked_test_build() {

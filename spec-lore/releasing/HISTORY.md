@@ -16,3 +16,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - undated (R-N1QHZ): the old text said that the old product spec's phrase "predicated on whatever cross-compiled
   binaries are available" becomes exactly the release's target list; that phrase was no longer in the product spec at
   the frozen revision, so the rule now names the remote provisioning rule R-1GV0H instead; source: I0807.2
+
+## Parallel candidate workflow
+
+The old GitHub inventory included dist-manifest.json, four unsigned checksum sidecars and optionally sha256.sum
+(R-46SJX, R-BG01Y). Those files had no installed reader. Removing them leaves the separately signed site inventory
+unchanged. The publication gate (R-WEVMD) replaces the generated workflow's embedded test steps.

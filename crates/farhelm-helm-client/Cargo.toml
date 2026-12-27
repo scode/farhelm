@@ -6,11 +6,6 @@ license.workspace = true
 repository.workspace = true
 description = "The GPUI desktop app's connection to its helm: the UI channel, terminal streams and file transfers"
 
-# A library; see `farhelm-helm/Cargo.toml` for why every non-shipping member
-# says so explicitly instead of relying on having no binary target.
-[package.metadata.dist]
-dist = false
-
 [features]
 # The in-process fakes of the UI channel, the terminal streams and the file transfers (`src/fake.rs`) that GUI tests
 # drive in place of a helm. A shipped build never needs them, so only test builds turn this on: farhelm-gui's

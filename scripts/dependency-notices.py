@@ -333,9 +333,10 @@ def is_notice_input(path):
     """Whether a changed path can change the notices file: the lockfile, any manifest, or the notices' own inputs."""
     name = path.rsplit("/", 1)[-1]
     return (
-        name in ("Cargo.lock", "Cargo.toml", "dist-workspace.toml", "deny.toml")
+        name in ("Cargo.lock", "Cargo.toml", "deny.toml")
         or path.startswith("crates/farhelm/notices/")
         or path == "scripts/dependency-notices.py"
+        or path in ("releasing/payloads.py", "crates/farhelm-helm/src/provisioning/assets.rs")
     )
 
 

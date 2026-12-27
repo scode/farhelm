@@ -6,11 +6,6 @@ license.workspace = true
 repository.workspace = true
 description = "The GPUI desktop GUI: views and the app-wide foundations they build on"
 
-# A library; see `farhelm-helm/Cargo.toml` for why every non-shipping member
-# says so explicitly instead of relying on having no binary target.
-[package.metadata.dist]
-dist = false
-
 [features]
 # The test-automation bridge (`gpui-agent`), which lets an agent drive the running app through an unauthenticated
 # socket. Never in a shipped build or a devbuild: any process running as the same user could click Allow on its own
