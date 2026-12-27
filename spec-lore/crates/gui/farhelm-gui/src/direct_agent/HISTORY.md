@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-A70GF, R-F20D9) The maintainer chose in-memory recovery after a host reboot. The host can lose even a
+  saved queue, so the last observed messages have to outlive both the outbox entries and the chat view.
+
 - 2026-12-26 (R-51AQN, R-P8XKC) On 2026-12-24 the maintainer chose the rebuild in `slash-menu-keeps-the-pick`. Changing
   the rows under a key or click could run a different command or send an unfinished prompt. Keeping the rows for one
   opening replaces asking the user to choose again when a default moves. An action still needs the row shown, with the

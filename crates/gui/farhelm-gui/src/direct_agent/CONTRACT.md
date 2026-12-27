@@ -44,19 +44,20 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   names or counts returned prompts outside the editor (a closed run's note until the user returns). An answer to a form
   (R-YC4WY) counts until its outcome is known. When protection ends only a recent hidden surface stays attached.
 - R-A70GF: Beyond R-PXT0D, nothing is resent. The app keeps a copy of each prompt until the supervisor says it is saved,
-  refused or taken back. A take-back waits for its own answer. For a saved prompt listed as undelivered or uncertain,
-  use the host's text under Up, keeping local text if the host omitted it and only while listed. During a `/clear`, hold
-  prompts for the new conversation. Send only when live and able to send to that conversation, otherwise give them back
-  as detailed below. On reattach, settle by ID from the whole prompt record and undelivered list (table in detail). A
-  prompt that never arrived goes back into an empty editor of an open surface, otherwise to history. One that may have
-  arrived goes to history as possibly delivered. One note names the first and counts the others. Give missing files
-  their own unclamped reminder directly below it, even under an open form. While closed, count them in the note instead.
-  Hide the Up hint while a form replaces the editor and restore it when the editor returns. A put-back note retires when
-  the editor empties (no text or chips), when the closed status line replaces the editor, on `/clear`, or when an edit
-  or paste ends a walk without chips (keep the count of the others). Refused setting changes and ones leaving chips keep
-  it. Setting changes leave every other note intact. Give any count of others before the quote. While closed offer
-  neither Up nor re-attaching. No note says a prompt with only files is in history or Up recalls it. Unsaved copies go
-  with the UI session (replay and editing gaps in detail).
+  refused or taken back. Keep the last observed queue separately for reboot recovery (R-F20D9). A take-back waits for
+  its own answer. For a saved prompt listed as undelivered or uncertain, use the host's text under Up, keeping local
+  text if the host omitted it and only while listed. During a `/clear`, hold prompts for the new conversation. Send only
+  when live and able to send to that conversation, otherwise give them back as detailed below. On reattach, settle by ID
+  from the whole prompt record and undelivered list (table in detail). A prompt that never arrived goes back into an
+  empty editor of an open surface, otherwise to history. One that may have arrived goes to history as possibly
+  delivered. One note names the first and counts the others. Give missing files their own unclamped reminder directly
+  below it, even under an open form. While closed, count them in the note instead. Hide the Up hint while a form
+  replaces the editor and restore it when the editor returns. A put-back note retires when the editor empties (no text
+  or chips), when the closed status line replaces the editor, on `/clear`, or when an edit or paste ends a walk without
+  chips (keep the count of the others). Refused setting changes and ones leaving chips keep it. Setting changes leave
+  every other note intact. Give any count of others before the quote. While closed offer neither Up nor re-attaching. No
+  note says a prompt with only files is in history or Up recalls it. Unsaved copies go with the UI session (replay and
+  editing gaps in detail).
 - R-48NJ4: An undecodable binary frame, a repeated ID in the undelivered list or a catch-up shape breach (one snapshot,
   then the complete prompt record and list before any live event or replay marker) is a protocol fault the surface
   restarts on the terminal's fault ladder, ending on a red "Agent stream error" band. If no snapshot arrives within 60 s
@@ -95,17 +96,18 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   duration when known) unless a prompt comes right after it. Answered asks leave one line, queued/`sending…` rows show
   host-queued and in-flight prompts, a refusal of the user's own input stays below a reply or thought still arriving and
   never splits it, startup notices hide on ready/lost, and closed surfaces replace the editor with a calm status line.
-  While connected, the activity line above the editor shows what became of the user's stop while the turn it was for
-  still runs, else a ready agent's waiting request, else its waiting form, else a running turn's current operation, else
-  `Sending` for a prompt on its way to an idle agent, else a setting change or `/clear` unanswered for a second, on one
-  line, with the open turn's time beside its status and a selected tool call's time after five seconds (detail). For an
-  idle, ready agent with none of these it is not drawn, and the lit elbow and an accessible `Ready` say so. The prompt
-  strip fits its pane by moving labels above values, then cutting values after a picked command's name (detail). Fit
-  context only in spare rule space, dropping its gauge first, then the whole reading (R-3VV6W). Shrink permission
-  details before scrolling options to keep the draft visible. For R-3WY57's reply ages and live and frozen turn, tool
-  and approval times, use one shared clock at a time and expose values on demand (detail). A waiting form (R-YC4WY)
-  comes right after a waiting request, on the activity line and above the draft. Each undelivered prompt's warning
-  quotes its start where available, says whether it might have reached the agent and counts files to add again.
+  After a reboot show the last known waiting messages with Copy and mark uncertain delivery. While connected, the
+  activity line above the editor shows what became of the user's stop while the turn it was for still runs, else a ready
+  agent's waiting request, else its waiting form, else a running turn's current operation, else `Sending` for a prompt
+  on its way to an idle agent, else a setting change or `/clear` unanswered for a second, on one line, with the open
+  turn's time beside its status and a selected tool call's time after five seconds (detail). For an idle, ready agent
+  with none of these it is not drawn, and the lit elbow and an accessible `Ready` say so. The prompt strip fits its pane
+  by moving labels above values, then cutting values after a picked command's name (detail). Fit context only in spare
+  rule space, dropping its gauge first, then the whole reading (R-3VV6W). Shrink permission details before scrolling
+  options to keep the draft visible. For R-3WY57's reply ages and live and frozen turn, tool and approval times, use one
+  shared clock at a time and expose values on demand (detail). A waiting form (R-YC4WY) comes right after a waiting
+  request, on the activity line and above the draft. Each undelivered prompt's warning quotes its start where available,
+  says whether it might have reached the agent and counts files to add again.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9/R-47Y29: on macOS, remote loopback links, tunnelable or not, require the remote-host
@@ -181,7 +183,8 @@ test:tests.rs::a_save_that_ends_in_a_parked_chat_reports_in_a_notice, review
 Beyond R-PXT0D, a prompt goes out once, stamped for the live attachment. Several can be on their way at once. The outbox
 keeps each by ID (R-QEZRK), with its text, attachments, chip names and recordings. An echo, queue listing or entry in
 the undelivered list changes how it is drawn (R-F20D9). None proves that the host saved it. A saved notice for that ID
-lets the app drop its copy unless it asked for the prompt back or needs to supply missing text (below). A refusal naming
+lets the app drop its outbox copy unless it asked for the prompt back or needs to supply missing text (below). Keep the
+last observed waiting messages separately in desktop memory for recovery after a host reboot (R-F20D9). A refusal naming
 it gives it back at once. No answer to a later prompt settles an earlier one. A full refusal backlog ends the attachment
 (R-1RGP7).
 
@@ -256,7 +259,8 @@ Accepted gap: outside a history walk, replacing the entire put-back prompt's tex
 paste (such as Select All followed by typing or pasting) never empties the editor, so the put-back note stays until the
 editor empties, a prompt or command clears the note, or the closed status line replaces the editor.
 
-enforced_by: test:tests.rs::a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent,
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_follows_reconnect_and_an_empty_update,
+test:tests.rs::a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent,
 test:outbox.rs::a_snapshot_accounts_for_each_id_even_after_close,
 test:outbox.rs::saved_list_needs_text_to_replace_the_local_copy,
 test:outbox.rs::the_window_starts_at_the_individual_send, test:outbox.rs::saving_the_send_cannot_swallow_a_take_back,
@@ -624,7 +628,11 @@ they scroll separately (R-7Q1B1).
 Once the user answers a permission request, the ask bar goes and the transcript keeps one line recording the answer. A
 prompt the host holds shows as queued, apart from the prompts already sent, until it goes or is taken back, and one on
 its way shows `sending…` while the outbox holds it for a clear or still awaits its echo, queue listing, refusal or
-settlement on reattach (R-A70GF). The prompt strip counts the queued ones.
+settlement on reattach (R-A70GF). The prompt strip counts the queued ones. If a host reboot leaves their fate unknown,
+the recovery card shows how many messages the app last saw waiting for that session and run, marks delivery unknown and
+lets the user copy their text. Count files to add again and tell the user to copy before Restart or Replace. A complete
+queue replaces the previous one even when empty, including on a new run. Leave out messages already returned by ID.
+Never resend automatically.
 
 The warning for an undelivered prompt quotes its start where available, says whether the agent may have got it and
 counts any files to add again. If several prompts come back together the conversation also shows their total and the
@@ -776,7 +784,8 @@ the answers joined with `·` for several, or `Question declined`, `Question dism
 `Question withdrawn, no answer sent` with the question. Opened, it lists every field with all of its options, what was
 sent and what was skipped, and for a form nobody answered only its message.
 
-enforced_by: test:tests.rs::a_shortened_edit_keeps_its_cue_before_its_counts,
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_survives_leaving_the_session,
+test:tests.rs::a_shortened_edit_keeps_its_cue_before_its_counts,
 test:tests.rs::a_shortened_drawer_marks_each_cut_file_and_the_preview,
 test:tests.rs::a_partial_call_counts_only_the_output_it_kept,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_turn_that_does_not_stop_says_so_and_names_the_way_out,

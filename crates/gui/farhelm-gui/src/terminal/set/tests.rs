@@ -11564,3 +11564,169 @@ fn an_upload_the_recovery_card_cuts_off_is_reported_once(cx: &mut TestAppContext
     );
     assert_eq!(window.cx.update(|_, cx| notices::posted(cx)), posted);
 }
+
+/// The supervisor can save a queue and then lose it in a reboot. Even a discarded chat must leave its
+/// last observed messages on the right session's card. Copy returns all the original text, never a new send.
+#[gpui::test]
+fn reboot_queue_survives_leaving_the_session(cx: &mut TestAppContext) {
+    let (mut window, agents) = open_direct(cx, &[]);
+    attach_direct(&mut window, &agents, 0);
+    let text = format!("first\n{}\u{202e}", "more ".repeat(50));
+    agent_says(
+        &mut window,
+        &agents,
+        0,
+        vec![queue_updated(&[&text, "second"], 1, None)],
+    );
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    push_direct_a(&mut window, |row| {
+        row["status"] = json!({"state": "interrupted"})
+    });
+    assert!(!drawn(window.cx, "waiting-unknown"));
+    click(window.cx, "session-row-a");
+    settle(window.cx);
+    assert_eq!(agents.borrow().len(), 1);
+    assert!(drawn(window.cx, CARD));
+    assert_eq!(
+        test_support::label(window.cx, "waiting-unknown").as_deref(),
+        Some("Farhelm last saw 2 messages waiting and can't tell whether they were delivered.")
+    );
+    assert!(
+        test_support::label(window.cx, "waiting-copy-first").is_some(),
+        "a screen reader hears that Restart and Replace lose the text"
+    );
+    click(window.cx, "copy-waiting-1");
+    assert_eq!(
+        window.cx.read_from_clipboard().and_then(|item| item.text()),
+        Some(text)
+    );
+    click(window.cx, "copy-waiting-2");
+    assert_eq!(
+        window
+            .cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("second")
+    );
+    assert!(sent_prompts(&agents, 0).is_empty());
+    window
+        .cx
+        .update(|_, cx| crate::session_pane::card::restart_finished("a", None, cx));
+    settle(window.cx);
+    attach_direct_holding(
+        &mut window,
+        &agents,
+        1,
+        farhelm_proto::direct_agent::DirectAgentPhase::Ready,
+        [2; 16],
+        Vec::new(),
+    );
+    assert!(sent_prompts(&agents, 1).is_empty());
+    window.cx.update(|_, cx| {
+        let waiting = crate::drafts::last_queue("a", cx).unwrap();
+        assert!(waiting.borrow().messages.is_empty());
+    });
+}
+
+/// Only the returned ID leaves the queue. A second copy of the same words and a files-only
+/// message still count. A UI reset must retire both, even while the card is visible.
+#[gpui::test]
+fn reboot_queue_excludes_returns_by_id(cx: &mut TestAppContext) {
+    use farhelm_proto::direct_agent::{After, DirectAgentOutput, Undelivered};
+    let (mut window, agents) = open_direct(cx, &[]);
+    attach_direct(&mut window, &agents, 0);
+    let mut prompts = queue(&["same", "same", ""], 1);
+    prompts[2].attachments.push("image.png".into());
+    agent_says(
+        &mut window,
+        &agents,
+        0,
+        vec![
+            DirectAgentOutput::QueueUpdated {
+                prompts,
+                retracted: None,
+            },
+            DirectAgentOutput::Prompts {
+                ledger: "test-ledger".into(),
+                accepted: 3,
+                record: Vec::new(),
+                undelivered: vec![Undelivered {
+                    prompt_id: "1".into(),
+                    text: Some("same".into()),
+                    attachments: Vec::new(),
+                    missing_files: 0,
+                    uncertain: false,
+                    after: After::First,
+                }],
+                last: true,
+            },
+        ],
+    );
+    push_direct_a(&mut window, |row| {
+        row["status"] = json!({"state": "interrupted"})
+    });
+    window.cx.update(|_, cx| {
+        let waiting = crate::drafts::last_queue("a", cx).unwrap();
+        let queue = waiting.borrow();
+        assert_eq!(queue.messages.len(), 2);
+        assert_eq!(queue.messages[0].prompt_id, "2");
+        assert_eq!(queue.messages[1].attachments.len(), 1);
+    });
+    // Named by message, not by place: the first message left is still "2".
+    assert!(drawn(window.cx, "copy-waiting-2"));
+    assert!(!drawn(window.cx, "copy-waiting-1"));
+    assert!(
+        !drawn(window.cx, "copy-waiting-3"),
+        "files alone have no text to copy"
+    );
+    window.helm.break_channel();
+    settle(window.cx);
+    window
+        .cx
+        .update(|_, cx| assert!(crate::drafts::last_queue("a", cx).is_none()));
+}
+
+/// A reconnect alone is no evidence of loss. Its full queue replaces the old one and a later
+/// empty listing must retire even the last saved message before a subsequent reboot.
+#[gpui::test]
+fn reboot_queue_follows_reconnect_and_an_empty_update(cx: &mut TestAppContext) {
+    use farhelm_proto::direct_agent::DirectAgentPhase;
+    let (mut window, agents) = open_direct(cx, &[]);
+    attach_direct_holding(
+        &mut window,
+        &agents,
+        0,
+        DirectAgentPhase::Ready,
+        FIRST_RUN,
+        queue(&["first"], 1),
+    );
+    agents.borrow_mut()[0].0.drop_link();
+    settle(window.cx);
+    assert!(!drawn(window.cx, "waiting-unknown"));
+    attach_direct_holding(
+        &mut window,
+        &agents,
+        0,
+        DirectAgentPhase::Ready,
+        FIRST_RUN,
+        queue(&["second"], 2),
+    );
+    window.cx.update(|_, cx| {
+        let waiting = crate::drafts::last_queue("a", cx).unwrap();
+        assert_eq!(waiting.borrow().messages, queue(&["second"], 2));
+    });
+    assert!(sent_prompts(&agents, 0).is_empty());
+    agent_says(
+        &mut window,
+        &agents,
+        0,
+        vec![queue_updated(&[], 1, Some(2))],
+    );
+    push_direct_a(&mut window, |row| {
+        row["status"] = json!({"state": "interrupted"})
+    });
+    assert!(drawn(window.cx, CARD));
+    assert!(!drawn(window.cx, "waiting-unknown"));
+}
