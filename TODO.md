@@ -62,10 +62,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   Reconcile R-MBG7X and R-4ZHP5 with R-V4P1S and R-8E0C9. Cover refused-close-save-pulls-user-back.md. From plan
   `settings-pages-keep-edits`. Plan: `plans/queue/stay-put-on-close-save.md`.
 
-- **Check explicit file and rule pairs for stale paths.** Check unambiguous pairs in current rules and source comments,
-  including local paths and explicit ID lists. Repair verified mismatches such as R-XB4S7. Leave loose prose and
-  independent lists alone. From plan `rules-reach-their-code`. Plan: `plans/queue/check-paired-rule-citations.md`.
-
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to

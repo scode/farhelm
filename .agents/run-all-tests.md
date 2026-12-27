@@ -118,8 +118,9 @@ second clippy run on floating stable is needed.
 - `python3 scripts/check-agents-md.py` and `python3 scripts/check-agents-md.py --self-test` (includes both Claude
   instruction-file names in the repository inventory, mixed-case specification pointers and the distinction between
   exact instruction citations and shorthand in plans and historical records)
-- `python3 -B scripts/spec-for check` (the module spec tree's structural checks on the real tree) and
-  `python3 -B scripts/test-spec-for.py` (routing, including rules found by test path, and structural checks)
+- `python3 -B scripts/spec-for check` (the module spec tree's structural checks, including explicit file and rule pairs
+  in current rules and source comments) and `python3 -B scripts/test-spec-for.py` (routing, including rules found by
+  test path, and structural checks)
 - `cd website && bun install --frozen-lockfile && bun run build`, and `cd website/feedback-tests && node --test`
 - `node --test website/scripts/release-notes.test.mjs` after installing website dependencies
 - `python3 releasing/generate-workflow.py --check` with pinned cargo-dist 0.32.0 (the generated release workflow and its
