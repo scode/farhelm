@@ -906,9 +906,10 @@ impl Shared {
 pub(crate) struct Engine {
     deps: Deps,
     shared: Arc<Shared>,
-    /// When the last check that counts for the daily schedule started, in
-    /// wall-clock time. A check that ended busy does not count, whoever asked
-    /// for it. In memory only: the check right after startup covers a restart.
+    /// Wall-clock start of the last check that counts toward the daily
+    /// schedule. Kept in memory only. `None` makes a check due at startup
+    /// and after a busy automatic check. Keeping the old timestamp would
+    /// delay the retry if the clock moved back into that 24-hour interval.
     last_check: Option<SystemTime>,
 }
 
@@ -1042,13 +1043,13 @@ impl Engine {
             !status.user_waiting
         };
         let outcome = self.check_and_install();
-        // A busy check is not a failure, and not the day's check either: the
-        // schedule goes on as if it had not run. An automatic check ran
-        // because it was due, so it is due again at the next tick; a user's
-        // check neither ends those retries nor starts any.
-        if !matches!(outcome, CheckResult::Busy(_)) {
-            self.last_check = Some(started);
-        }
+        // A user can join an automatic check and see its busy reason.
+        // The original trigger still decides the retry schedule (R-HYJF9).
+        self.last_check = match outcome {
+            CheckResult::Busy(_) if automatic => None,
+            CheckResult::Busy(_) => self.last_check,
+            _ => Some(started),
+        };
         let installed = (self.deps.read_installed)();
         let mut status = self.shared.lock_status();
         let qualifies = match &outcome {
@@ -3040,9 +3041,9 @@ mod tests {
     ///
     /// Why: all three are ordinary overlaps with another install or uninstall
     /// that end on their own; a failure notice would cry wolf, and waiting a
-    /// day would leave the app behind for no reason. So each case wakes again
-    /// without moving the clock: an outcome that is only quiet would leave the
-    /// next try to the next day's check.
+    /// day would leave the app behind for no reason. The installer cases
+    /// roll the clock back into the previous day's interval, where keeping
+    /// the previous check's timestamp would suppress the retry.
     #[farhelm_testtrace::test]
     fn a_busy_or_changed_installation_is_retried_quietly() {
         let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.1.0"), true);
@@ -3061,7 +3062,11 @@ mod tests {
         );
 
         for (case, busy) in [("changed installation", false), ("busy installer", true)] {
-            let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.1.0"), true);
+            let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.0.0"), true);
+            rig.engine.wake_once();
+            assert_eq!(rig.probes.load(Ordering::SeqCst), 1);
+            rig.advance(CHECK_INTERVAL);
+            *rig.latest.lock().unwrap() = Some("1.1.0".into());
             let runs = Arc::clone(&rig.installs);
             let working = std::mem::replace(
                 &mut rig.engine.deps.install,
@@ -3085,11 +3090,17 @@ mod tests {
                 Activity::Idle,
                 "{case}: nothing shown"
             );
+            *rig.now.lock().unwrap() -= Duration::from_secs(3600);
+            rig.advance(TICK);
+            rig.engine.wake_once();
+            assert_eq!(rig.installs.lock().unwrap().len(), 2, "{case}: still busy");
+            assert_eq!(rig.published().activity, Activity::Idle, "{case}");
             rig.engine.deps.install = working;
+            rig.advance(TICK);
             rig.engine.wake_once();
             assert_eq!(
                 *rig.installs.lock().unwrap(),
-                ["1.1.0", "1.1.0"],
+                ["1.1.0", "1.1.0", "1.1.0"],
                 "{case}: retried at the next tick, without a day's wait"
             );
             assert_eq!(
@@ -3112,14 +3123,90 @@ mod tests {
         );
     }
 
-    /// Spec: a check the user asks for that ends busy leaves the automatic
-    /// schedule as it was. When the day's check has already run, the busy one
-    /// starts no retries. When it is due and also ended busy, its quick
-    /// retries go on: once the lock is free, the next wake checks without the
-    /// clock moving. Both hold on the app's first day and on later ones.
-    ///
-    /// Why: the user's check used to count as the day's check, so asking
-    /// while another install ran cost the app a day of automatic updates.
+    /// A busy daily check stays due across either kind of clock correction.
+    /// Rolling back past the previous check makes the normal schedule due
+    /// too, but only until the clock catches up. Count locked reads because
+    /// a busy lock stops the check before it can probe.
+    #[farhelm_testtrace::test]
+    fn busy_retries_survive_clock_corrections_until_a_check_completes() {
+        for rollback in [Duration::from_secs(3600), CHECK_INTERVAL + 2 * TICK] {
+            let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.0.0"), true);
+            rig.engine.wake_once();
+            assert_eq!(rig.probes.load(Ordering::SeqCst), 1);
+            let attempts = Arc::new(AtomicUsize::new(0));
+            let reads = Arc::clone(&attempts);
+            let unlocked = std::mem::replace(
+                &mut rig.engine.deps.snapshot,
+                Box::new(move || {
+                    reads.fetch_add(1, Ordering::SeqCst);
+                    Err(InstallLockError::Busy)
+                }),
+            );
+            rig.advance(CHECK_INTERVAL);
+            rig.engine.wake_once();
+            assert_eq!(attempts.load(Ordering::SeqCst), 1);
+            assert_eq!(rig.published().activity, Activity::Idle);
+            *rig.now.lock().unwrap() -= rollback;
+            for expected in 2..=3 {
+                rig.advance(TICK);
+                rig.engine.wake_once();
+                assert_eq!(attempts.load(Ordering::SeqCst), expected, "{rollback:?}");
+                assert_eq!(rig.published().activity, Activity::Idle);
+            }
+            assert_eq!(rig.probes.load(Ordering::SeqCst), 1);
+
+            rig.engine.deps.snapshot = unlocked;
+            rig.advance(TICK);
+            rig.engine.wake_once();
+            assert_eq!(rig.probes.load(Ordering::SeqCst), 2, "lock free");
+            rig.advance(CHECK_INTERVAL - TICK);
+            rig.engine.wake_once();
+            assert_eq!(rig.probes.load(Ordering::SeqCst), 2, "back to daily checks");
+            rig.advance(TICK);
+            rig.engine.wake_once();
+            assert_eq!(rig.probes.load(Ordering::SeqCst), 3, "one day since retry");
+        }
+    }
+
+    /// A user joining an automatic check sees why it ended busy.
+    /// The retry still belongs to the worker, so turning automatic checks
+    /// off suppresses it and turning them back on lets it run.
+    #[farhelm_testtrace::test]
+    fn joining_a_busy_automatic_check_keeps_its_retry_automatic() {
+        let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.0.0"), true);
+        rig.engine.wake_once();
+        assert_eq!(rig.probes.load(Ordering::SeqCst), 1);
+        rig.advance(CHECK_INTERVAL);
+        let shared = Arc::clone(&rig.shared);
+        let unlocked = std::mem::replace(
+            &mut rig.engine.deps.snapshot,
+            Box::new(move || {
+                shared.check_now();
+                Err(InstallLockError::Busy)
+            }),
+        );
+        rig.engine.wake_once();
+        assert!(matches!(
+            rig.published().activity,
+            Activity::Failed(reason) if reason.contains("another Farhelm install or uninstall")
+        ));
+        rig.engine.deps.snapshot = unlocked;
+        *rig.now.lock().unwrap() -= Duration::from_secs(3600);
+        *rig.automatic.lock().unwrap() = false;
+        rig.advance(TICK);
+        rig.engine.wake_once();
+        assert_eq!(rig.probes.load(Ordering::SeqCst), 1);
+        *rig.automatic.lock().unwrap() = true;
+        rig.advance(TICK);
+        rig.engine.wake_once();
+        assert_eq!(rig.probes.load(Ordering::SeqCst), 2);
+        assert_eq!(rig.published().activity, Activity::Idle);
+    }
+
+    /// A busy check the user started leaves the automatic schedule alone.
+    /// Between daily checks it neither starts retries nor shifts the deadline.
+    /// If a retry is pending, the next wake still checks. Counting the user's
+    /// attempt as the day's check used to cost the app a day of updates.
     #[farhelm_testtrace::test]
     fn a_busy_user_check_keeps_the_automatic_schedule() {
         let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.0.0"), true);
@@ -3147,6 +3234,7 @@ mod tests {
             rig.engine.wake_once();
             assert_eq!(rig.probes.load(Ordering::SeqCst), day, "day {day}: retried");
 
+            rig.advance(TICK);
             *busy.lock().unwrap() = true;
             rig.shared.check_now();
             rig.engine.wake_once();
@@ -3158,7 +3246,7 @@ mod tests {
                 day,
                 "day {day}: the day's check has run"
             );
-            rig.advance(CHECK_INTERVAL);
+            rig.advance(CHECK_INTERVAL - TICK);
         }
     }
 
@@ -3257,7 +3345,8 @@ mod tests {
         }
     }
 
-    /// Unsupported source mechanics keep actionable advice after either trigger.
+    /// A floor refusal keeps actionable advice after either trigger and
+    /// follows the daily schedule. Waiting a minute cannot fix the floor.
     /// A later download failure cannot erase it, and an external installation
     /// clears it promptly without waiting for the next daily check. Verification
     /// retains its own non-destructive remedy rather than inheriting uninstall.
@@ -3279,12 +3368,19 @@ mod tests {
             assert!(!shown.tooltip.contains("can no longer verify"));
             assert!(shown.tooltip.ends_with(REINSTALL_COMMAND));
 
+            // Even after a manual refusal with automatic updates off,
+            // turning them on must not trigger a minute retry.
+            *rig.automatic.lock().unwrap() = true;
+            rig.advance(TICK);
+            rig.engine.wake_once();
+            assert_eq!(rig.probes.load(Ordering::SeqCst), 1, "no busy retry");
             rig.engine.deps.install = Box::new(|_, _, _| bail!("download failed"));
-            rig.advance(CHECK_INTERVAL);
+            rig.advance(CHECK_INTERVAL - TICK);
             if manual {
                 rig.engine.shared.check_now();
             }
             rig.engine.wake_once();
+            assert_eq!(rig.probes.load(Ordering::SeqCst), 2, "next day's attempt");
             assert_eq!(
                 rig.published().reinstall,
                 Some(ReinstallReason::UpgradeFloor)
@@ -3496,6 +3592,9 @@ mod tests {
         let mut rig = make_rig("1.0.0", Some("1.0.0"), None, true);
         rig.engine.wake_once();
         assert_eq!(rig.published().activity, Activity::Idle, "an offline probe");
+        rig.advance(TICK);
+        rig.engine.wake_once();
+        assert_eq!(rig.probes.load(Ordering::SeqCst), 1, "no busy retry");
 
         let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.1.0"), false);
         rig.engine.wake_once();
@@ -3516,7 +3615,10 @@ mod tests {
             "a successful probe ends the offline streak"
         );
         assert!(!rig.published().update_ready());
-        rig.advance(CHECK_INTERVAL);
+        rig.advance(TICK);
+        rig.engine.wake_once();
+        assert_eq!(rig.probes.load(Ordering::SeqCst), 1, "no busy retry");
+        rig.advance(CHECK_INTERVAL - TICK);
         rig.engine.wake_once();
         assert_eq!(
             rig.installs.lock().unwrap().len(),
