@@ -5,7 +5,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`stop-first-then-clear`](reports/stop-first-then-clear.report.md) landed 2026-12-26 in #6721, #6722, #6723: Let Escape always stop an agent in the Farhelm interface, and make `/clear` refuse on a busy one instead of discarding messages.
 - [`keep-typed-messages`](reports/keep-typed-messages.report.md) landed 2026-12-26 in #6763, #6766, #6769, #6770, #6771, #6773: Give every message in the Farhelm interface one recorded fate on its host, and bring back under Up each one the agent never got.
 - [`slash-menu-keeps-the-pick`](reports/slash-menu-keeps-the-pick.report.md) landed 2026-12-26 in #6812, #6821: Rebuild the slash menu of the Farhelm interface so that Enter runs the command that was picked.
-- [`recipe-reconnect`](reports/recipe-reconnect.report.md) landed 2026-12-26 in #6872: Correct the advice after editing a recipe.
 - [`close-chat-speech`](reports/close-chat-speech.report.md) landed 2026-12-26 in #6869: Close the screen reader announcement report.
 - [`close-dialog-scroll`](reports/close-dialog-scroll.report.md) landed 2026-12-26 in #6870: Close the dialog scrolling report.
 - [`close-request-length`](reports/close-request-length.report.md) landed 2026-12-26 in #6873: Close the long permission request report.
