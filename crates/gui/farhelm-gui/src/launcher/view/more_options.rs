@@ -18,7 +18,7 @@ use crate::components::{Button, HoverHelp, Role, Tier};
 use crate::host_text::{HostSentence, HostText};
 use crate::launcher::custom_registration::CustomRegistration;
 use crate::launcher::draft::harness_label;
-use crate::launcher::request::{capitalized, conversation_name};
+use crate::launcher::request::capitalized;
 use crate::theme::{self, metrics};
 
 const WRAPPER_LABEL: &str = "Wrapper prefix";
@@ -382,5 +382,5 @@ fn required_conversation_help(harness: LaunchHarness) -> &'static str {
 
 /// The selector's label uses the harness's own vocabulary, including when it is folded.
 fn conversation_label(harness: LaunchHarness) -> String {
-    capitalized(conversation_name(harness))
+    capitalized(harness.conversation_field_name())
 }

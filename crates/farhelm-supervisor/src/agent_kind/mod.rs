@@ -109,9 +109,10 @@
 //!   (checked against `LaunchHarness::BUILT_INS`) and Guarded's help before
 //!   an agent is chosen are in `crates/gui/farhelm-gui/src/launcher/words.rs`.
 //!   The permission and effort names and help every surface shares are in
-//!   `crates/gui/farhelm-gui/src/permission/words.rs`,
-//!   and what it calls the conversation selector, in the label and in
-//!   sentences, is `conversation_name` in `launcher/request.rs`. The desktop and helm check one-time
+//!   `crates/gui/farhelm-gui/src/permission/words.rs`.
+//!   `LaunchHarness::conversation_field_name` in `farhelm-proto/src/launch.rs`
+//!   names the conversation selector in labels, sentences and refusals.
+//!   The desktop, helm and supervisor check one-time
 //!   selectors with `farhelm_proto::conversation::validate_launch_conversation`.
 //!   The built-in agent pages in Settings come from `LaunchHarness::BUILT_INS`. Their workspace trust controls use
 //!   `TrustAgent` in `crates/gui/farhelm-gui/src/settings/agent_trust.rs`

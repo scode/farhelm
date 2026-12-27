@@ -174,6 +174,15 @@ rule here names the shared type or function every side uses, so no side keeps it
   with…'s offer to register a deleted agent again; stored launches, templates, and registrations validate shape only so
   older IDs keep working (R-8TTK1 exception in detail).
 
+**Conversation selectors**
+
+- R-DG88S: One exhaustive `LaunchHarness` method names each harness's conversation field: "session ID" for Goose and
+  OpenCode, "session file" for Pi and OMP, "conversation ID" for every other harness. The launcher shows that name
+  (R-QD59H), and `validate_launch_conversation`'s errors use it, adding "path" for a session file.
+  `validate_named_conversation` keeps "conversation ID" for the public custom-agent contract, and
+  `validate_selector_for_any_agent` keeps "conversation ID or session file path" for a check that cannot tell the agent
+  (R-MT5QX).
+
 ## Rules
 
 ### R-89FMC: One launch type
@@ -593,3 +602,17 @@ test:crates/farhelm-proto/src/session_launch.rs::a_stored_custom_launch_keeps_an
 test:crates/farhelm-supervisor/src/store.rs::a_custom_agent_row_whose_id_became_a_built_in_word_still_loads,
 test:crates/farhelm-helm/src/custom_agents.rs::a_registration_whose_id_became_a_built_in_word_stays_editable,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_registration_whose_id_became_a_built_in_word_saves_edits_but_is_not_registered_again
+
+### R-DG88S: One name for the field and its refusals
+
+The launcher has no match of its own (R-48XTJ), so a refusal and the field it is about cannot drift apart. The name goes
+with the limit: a session file has a path's, every other selector has the conversation ID's. The public contract's
+wording and limit (R-3QHX9, R-B7AM8) do not follow the per-harness names.
+
+enforced_by: test:crates/farhelm-proto/src/conversation.rs::a_refused_selector_names_the_agents_field,
+test:crates/farhelm-proto/src/conversation.rs::named_conversation_ids_keep_the_custom_agent_contract,
+test:crates/farhelm-helm/src/launches.rs::named_start_holds_ids_and_session_files_to_their_own_limits,
+test:crates/farhelm-supervisor/src/service/handlers.rs::validate_agent_verb_bounds_a_named_conversation,
+test:crates/gui/farhelm-gui/src/launcher/request_tests.rs::restart_with_asks_for_what_the_agent_calls_its_conversation,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_hidden_character_in_a_conversation_is_visible_and_removable,
+review

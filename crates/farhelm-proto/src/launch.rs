@@ -813,6 +813,28 @@ impl LaunchHarness {
         }
     }
 
+    /// The selector's name in a sentence. Capitalize it for the launcher label and
+    /// add "path" in refusals for files. Ask [`Self::offers_named_conversation`]
+    /// separately since even a shell has an answer here.
+    pub const fn conversation_field_name(self) -> &'static str {
+        match self {
+            LaunchHarness::Pi | LaunchHarness::Omp => "session file",
+            LaunchHarness::Goose | LaunchHarness::OpenCode => "session ID",
+            LaunchHarness::Claude
+            | LaunchHarness::Codex
+            | LaunchHarness::CodexDirect
+            | LaunchHarness::Muse
+            | LaunchHarness::Antigravity
+            | LaunchHarness::AntigravityAcp
+            | LaunchHarness::Custom
+            | LaunchHarness::Grok
+            | LaunchHarness::GrokBuild
+            | LaunchHarness::Cursor
+            | LaunchHarness::Bash
+            | LaunchHarness::Zsh => "conversation ID",
+        }
+    }
+
     /// Whether the named selector is a file interpreted in the session's folder.
     ///
     /// File selectors keep the strict argument grammar and accept relative

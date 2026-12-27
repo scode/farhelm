@@ -1869,15 +1869,17 @@ mod tests {
     /// Specified (R-Q5V18, R-5JQT6): a named start puts a Pi or OMP session file's path of up to 4096 bytes whole into the
     /// command, and refuses a longer one. An ID of another agent is refused over 128 bytes.
     ///
-    /// Why: the supervisor's relay does not know the agent and lets 4096 bytes through for all of them, so the helm is
-    /// where an agent's too long ID is refused.
+    /// A template can supply the agent after the relay check (R-MT5QX), so exercise the helm's
+    /// own length and field-name refusals.
     #[test]
     fn named_start_holds_ids_and_session_files_to_their_own_limits() {
-        for (harness, limit) in [
-            (LaunchHarness::Pi, 4096),
-            (LaunchHarness::Omp, 4096),
-            (LaunchHarness::Claude, 128),
-            (LaunchHarness::AntigravityAcp, 128),
+        for (harness, field, limit) in [
+            (LaunchHarness::Pi, "session file path", 4096),
+            (LaunchHarness::Omp, "session file path", 4096),
+            (LaunchHarness::Goose, "session ID", 128),
+            (LaunchHarness::OpenCode, "session ID", 128),
+            (LaunchHarness::Claude, "conversation ID", 128),
+            (LaunchHarness::AntigravityAcp, "conversation ID", 128),
         ] {
             let launch = super::compile(selection(harness)).unwrap();
             let longest = "p".repeat(limit);
@@ -1891,6 +1893,7 @@ mod tests {
                 );
             }
             let reason = super::named_start(&launch, longest + "p").unwrap_err();
+            assert!(reason.starts_with(field), "{harness:?}: {reason}");
             assert!(
                 reason.contains(&format!("the limit is {limit}")),
                 "{harness:?}: {reason}"

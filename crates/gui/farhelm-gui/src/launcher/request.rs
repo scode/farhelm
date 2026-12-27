@@ -671,12 +671,12 @@ impl LaunchDraft {
             .then_some(self.conversation.as_str())
     }
 
-    /// What a sentence calls the conversation field for the chosen agent ([`conversation_name`]). With no agent chosen
+    /// What a sentence calls the conversation field for the chosen agent. With no agent chosen
     /// there is no field to match, and the word most agents use stands in.
     pub(super) fn conversation_name(&self) -> &'static str {
         self.agent
             .harness
-            .map_or("conversation ID", conversation_name)
+            .map_or("conversation ID", LaunchHarness::conversation_field_name)
     }
 
     /// A name needs a resume command to launch. A required selector in Restart with stays editable while its
@@ -1064,28 +1064,6 @@ fn selection_is_compatible(selection: &LaunchSelection, catalog: &[LaunchCatalog
         .permissions
         .is_none_or(|permission| selection.harness.offers_permission(permission));
     effort_fits && permission_fits
-}
-
-/// What an agent type calls the conversation a launch resumes (R-QD59H), as written inside a sentence.
-///
-/// The field's label is the same words with a capital, so a sentence that asks for the value or says that it will be
-/// cleared can't name another field than the one on screen.
-#[warn(clippy::wildcard_enum_match_arm)]
-pub(super) const fn conversation_name(harness: LaunchHarness) -> &'static str {
-    match harness {
-        LaunchHarness::Pi | LaunchHarness::Omp => "session file",
-        LaunchHarness::Goose | LaunchHarness::OpenCode => "session ID",
-        LaunchHarness::Claude
-        | LaunchHarness::Codex
-        | LaunchHarness::CodexDirect
-        | LaunchHarness::Muse
-        | LaunchHarness::Antigravity
-        | LaunchHarness::AntigravityAcp
-        | LaunchHarness::Custom
-        | LaunchHarness::Grok
-        | LaunchHarness::GrokBuild => "conversation ID",
-        LaunchHarness::Cursor | LaunchHarness::Bash | LaunchHarness::Zsh => "conversation ID",
-    }
 }
 
 /// A shared rule's error as the launcher shows it: the same words with a capital first letter.

@@ -63,8 +63,9 @@ The spec also calls an agent type a harness, after the vendor program behind it.
   its protocol's session resume or load. Only Codex (Farhelm) checks that the conversation exists before opening it
   (R-93YG7).
 - R-Q5V18: Selector values with a leading dash, reserved locator tokens, placeholders, spaces, quotes, backslashes,
-  control or non-ASCII characters, or over 128 bytes (4096 for a session file), are refused. The refusal names the rule
-  that was broken: the length with its limit, a character that is not allowed (naming ASCII), or the other rule.
+  control or non-ASCII characters, or over 128 bytes (4096 for a session file), are refused. The refusal names the
+  harness's identifier field (when the harness is known) and the rule that was broken: the length with its limit, a
+  character that is not allowed (naming ASCII), or the other rule.
 - R-2H1PS: A session-file selector may be absolute or relative to the session directory; a leading `~` is refused.
 - R-ANCKG: A launch to a new managed checkout and any command launch refuse a conversation selector.
 - R-CY72P: For OpenCode the selector says Farhelm will not capture the named conversation and a later Restart will be
@@ -365,7 +366,16 @@ review
 
 These are the conversation-id checks, except that a session file (R-2H1PS) has a path-sized length limit.
 
+When the harness is known, the refusal calls the value a session ID for Goose and OpenCode, a session file path for Pi
+and OMP, and a conversation ID for the rest, alike in Restart with, new sessions and the command line. A check that
+cannot tell the harness, such as the relay's when an agent's create names no `--agent`, says "conversation ID or session
+file path", and what a custom agent reports for its session is always a conversation ID.
+
 enforced_by: test:crates/farhelm-proto/src/conversation.rs::session_files_have_a_path_sized_limit_and_ids_keep_theirs,
+test:crates/farhelm-proto/src/conversation.rs::a_refused_selector_names_the_agents_field,
+test:crates/farhelm-supervisor/src/service/handlers.rs::validate_agent_verb_bounds_a_named_conversation,
+test:crates/gui/farhelm-gui/src/launcher/request_tests.rs::restart_with_asks_for_what_the_agent_calls_its_conversation,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_hidden_character_in_a_conversation_is_visible_and_removable,
 test:crates/farhelm-proto/src/conversation.rs::a_refused_selector_is_told_which_rule_it_broke,
 test:crates/farhelm-helm/src/launches.rs::named_start_holds_ids_and_session_files_to_their_own_limits,
 test:crates/farhelm-helm/src/launches.rs::named_start_refuses_flag_and_placeholder_inputs,

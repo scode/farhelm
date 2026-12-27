@@ -2139,18 +2139,22 @@ fn a_checkout_reveals_the_folded_conversation_it_refuses(cx: &mut TestAppContext
 }
 
 /// The ASCII refusal is hard to act on if the offending character is invisible. Each launcher must show it in the
-/// editable selector, session files included, and accept the remaining text once the user deletes the spelling.
+/// editable selector, name the field in the error and accept the remaining text once the user deletes the spelling.
+/// New covers OpenCode's session ID because OpenCode has no Restart.
 #[gpui::test]
 fn a_hidden_character_in_a_conversation_is_visible_and_removable(cx: &mut TestAppContext) {
     use super::draft_tests::{agent_launch, selection, session};
 
     let mut new = LaunchDraft::new(Some(1), "~".into(), None);
     new.choose_harness(LaunchHarness::Codex, None, None);
+    let mut opencode = LaunchDraft::new(Some(1), "~".into(), None);
+    opencode.choose_harness(LaunchHarness::OpenCode, None, None);
     let mut source = session(codex(None, None, None));
     source.restart_offer = RestartOffer::default();
     let file = session(agent_launch(selection(LaunchHarness::Pi), true));
     for (start, noun) in [
         (new, "Conversation ID"),
+        (opencode, "Session ID"),
         (LaunchDraft::clone_of(&file, Some(1)), "Session file path"),
         (
             LaunchDraft::replace_with("a", &source, Some(1)),

@@ -88,48 +88,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   launch numbers rather than switching to random identifiers so upgrade-compatible recovery ordering stays intact. From
   plan `restored-backup-keeps-newer-work`. Plan: `plans/queue/post-restore-recovery-follow-ups.md`.
 
-- **Isolate Grok's version check on Restart from login-shell background output.** Capture Grok's version-check output on
-  its own channel after login-shell startup finishes so background programs started by the login shell cannot mix stray
-  text into it and cause repeated false Grok 2.x refusals on Restart. Keep the strict version parser, size bound,
-  exit-status check, and existing timeouts rather than loose regex matching or caching the shell environment. From plan
-  `restart-finds-the-conversation`. Plan: `plans/queue/restart-and-teardown-follow-ups.md`.
-
-- **Refuse an ordinary Restart while Farhelm is still retrying a failed read of a newer conversation.** When you press
-  ordinary Restart (without picking a specific conversation under Restart with…), refuse before stopping the agent if
-  Farhelm is still retrying a failed read of a newer conversation report for that session, instead of quietly stopping
-  the new conversation and resuming an older saved one. Scope the refusal to failed-read retries within their bounded
-  retry window so an un-timed waiting report cannot block Restart indefinitely. From plan
-  `restart-finds-the-conversation`. Plan: `plans/queue/restart-and-teardown-follow-ups.md`.
-
-- **Run existing process-tracking and cleanup unit tests in automated macOS CI checks.** Add `farhelm-supervisor`'s
-  existing `procs::` and `service::sweep::` unit tests to the automated macOS checks in `.github/dist-build-setup.yml`
-  and `.github/workflows/ci.yml` (`uninstall-macos`), updating `.agents/validation.md` and `.agents/run-all-tests.md` in
-  the same change, so future changes to Mac process tracking are tested automatically without building privileged
-  multi-user CI infrastructure. From plan `agents-start-behind-wrappers`. Plan:
-  `plans/queue/restart-and-teardown-follow-ups.md`.
-
-- **Check Linux `sudo` Delete order and close the terminal first only when another user's process blocks the scope.**
-  Verify on a Linux systemd host whether a `sudo`-wrapped agent keeps a session's systemd scope alive until its terminal
-  closes. If it does, have Delete close the session's terminal first only when another user's process (`OutOfReach`) is
-  confirmed as the reason the session group stayed alive (never when the user manager cannot answer or process
-  inspection failed), then re-verify that both the surviving process and the session group are gone before deciding
-  whether Delete succeeded or failed — naming the surviving process and how to end it if it still remains. If Linux
-  already stops such sessions cleanly, change nothing. From plan `agents-start-behind-wrappers`. Plan:
-  `plans/queue/restart-and-teardown-follow-ups.md`.
-
-- **Preserve unconfirmed Podman container-stop warnings whenever Delete fails.** Whenever Delete fails after stopping a
-  session's processes — whether because of a surviving `sudo` program, a terminal that would not close, or another
-  teardown failure — preserve and report any unconfirmed Podman container-stop warning alongside the failure, including
-  the container details and instructions for checking it (matching Stop, Restart, and tab close), since a later Delete
-  retry cannot rediscover the container once the first attempt ended `conmon`. From plan `agents-start-behind-wrappers`.
-  Plan: `plans/queue/restart-and-teardown-follow-ups.md`.
-
-- **Use each agent's own identifier field name in validation errors.** Draw each agent's identifier field name —
-  "session ID" for both Goose and OpenCode, "session file path" for Pi and OMP, and "conversation ID" for the remaining
-  agents — from one shared source so validation errors match the field labels across **Restart with…**, new sessions,
-  and the command line. From plan `agents-start-behind-wrappers`. Plan:
-  `plans/queue/restart-and-teardown-follow-ups.md`.
-
 - **Distinguish permanent session refusals and missing hosts from temporary disconnects.** Carry the cause to the app
   explicitly so the reconnect card can give the right remedy (R-48MNQ, R-08DR0).
   - For terminal and chat refusals that waiting won't cure, drop the spinner and automatic reconnect promise. Explain

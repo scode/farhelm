@@ -893,17 +893,18 @@ fn restart_with_refuses_a_missing_conversation_and_a_changed_launch() {
 
 /// The refusal for a missing conversation asks for what the field above it is called: a session file for Pi and OMP, a
 /// session ID for Goose, a conversation ID for Claude, and the last also while no agent is chosen (R-QD59H).
+/// A malformed value names the same field and spells out that the session file needs a path.
 ///
 /// Why: a user of OMP who is told to enter a conversation ID looks for a field that isn't there, and for an ID that
 /// OMP doesn't have.
 #[test]
 fn restart_with_asks_for_what_the_agent_calls_its_conversation() {
     let hosts = hosts();
-    for (harness, name) in [
-        (LaunchHarness::Pi, "session file"),
-        (LaunchHarness::Omp, "session file"),
-        (LaunchHarness::Goose, "session ID"),
-        (LaunchHarness::Claude, "conversation ID"),
+    for (harness, name, refused) in [
+        (LaunchHarness::Pi, "session file", "Session file path"),
+        (LaunchHarness::Omp, "session file", "Session file path"),
+        (LaunchHarness::Goose, "session ID", "Session ID"),
+        (LaunchHarness::Claude, "conversation ID", "Conversation ID"),
     ] {
         let mut selection = codex();
         selection.harness = harness;
@@ -918,6 +919,12 @@ fn restart_with_asks_for_what_the_agent_calls_its_conversation() {
         assert_eq!(
             draft.refusal(target(&hosts, None), Some(&launch)),
             Some(format!("Enter a {name} to restart")),
+            "{harness:?}"
+        );
+        draft.edit_conversation("-x".into());
+        assert_eq!(
+            draft.refusal(target(&hosts, None), Some(&launch)),
+            Some(format!("{refused} must not start with a dash")),
             "{harness:?}"
         );
         draft.agent.harness = None;
