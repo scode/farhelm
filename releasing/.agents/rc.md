@@ -29,26 +29,22 @@ and the defaults below to choose the source and version.
 
 - The base is current `origin/main` by default. "Cut an RC with this stack" selects the stack tip. Ask about the base
   only if the maintainer specifies a source that cannot be resolved unambiguously.
-- The VERSION: is this the next attempt at the SAME candidate — a previous `X.Y.Z-rc.N` exists for the target version
-  and this continues it, so it is `X.Y.Z-rc.N+1` — or the FIRST rc of a new target version? If the latter, which
-  component bumps is the maintainer's semantic call, not something to infer from the diff: patch (`X.Y.Z+1-rc.1`), minor
-  (`X.Y+1.0-rc.1`), or major. The default described next makes that call "minor" unless the request names another
-  version.
+- Use an explicit version as given. If its tag is taken, ask for another version. Never reuse a tag.
 
-An explicit request for an RC release without a version has a default, decided by the most recently published release.
+When the request omits the version, use the most recently published release to pick the target `X.Y.Z`.
 Check published releases including prereleases, ordered by publication time; GitHub's `releases/latest` endpoint
 excludes prereleases and cannot answer this question.
 
-- If the most recent release is `X.Y.Z-rc.N`, the request continues that candidate: `X.Y.Z-rc.N+1`. Do not fall back to
-  an older RC.
-- Otherwise (the most recent release is stable, a dev release, or anything other than an RC), the request starts a new
-  minor candidate. Take the most recent stable `vA.B.C` and cut `A.B+1.0-rc.1`. The maintainer asked for this default on
-  2026-09-29 so that starting a new candidate does not stop to ask for a version in the common case.
+- If the most recent release is `X.Y.Z-rc.N`, continue `X.Y.Z`.
+- Otherwise take the next minor after the most recent stable `vA.B.C`, i.e. `A.B+1.0`. If there is no published stable
+  to bump from, ask for the version.
 
-Announce the exact version without asking about the version itself. Stop and ask about it instead when there is no
-published stable release to bump from, or when the default's tag already exists (a dev release published after an RC can
-make the "otherwise" branch land on a version that was already cut). An explicit version always wins, so a patch or
-major candidate is requested by naming it. Report the chosen base and check that the tag is available before proceeding.
+For that target, check local and origin tags. Use one more than the highest numeric RC number already tagged or
+published for `X.Y.Z`, starting at `rc.1` if there are none. A build may still be running, have failed, or have been
+left unfinished when fixes landed. Its number is spent either way. If `v0.48.0-rc.14` is the latest published release
+and `v0.48.0-rc.15` is already tagged, proceed with `v0.48.0-rc.16` without asking or waiting for the earlier build.
+
+Check that the tag is available and announce the exact version and base.
 
 In that same request-settling reply, ask about in-app announcements per `releasing/AGENTS.md`, "In-app announcements".
 The first candidate asks which to include; later candidates show main's selected list for `X.Y.Z` and its prereleases
