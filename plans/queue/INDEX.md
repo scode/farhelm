@@ -6,4 +6,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `codex-model-confirm-and-notices.md` — Show the selected Codex model immediately, confirm switches for Restart, and handle startup notices (after `remove-prompt-strip-exp.md`)
 - [in-flight a73374] `remember-initial-window-size.md` — Remember maximizing immediately on first launch.
 - [in-flight 929aa1] `handle-closed-license-output.md` — Exit normally when a reader closes farhelm-desktop --licenses output.
-- [pending] `qualify-uninstall-link-removal.md` — Protect unrelated Terminal commands in Mac removal advice.
+- [in-flight f90b13] `qualify-uninstall-link-removal.md` — Protect unrelated Terminal commands in Mac removal advice.
