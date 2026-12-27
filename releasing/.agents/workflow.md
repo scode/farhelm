@@ -29,8 +29,24 @@ keep their runner choices.
 Assembly checks all four archives and runs the x86 CLI. Mac and ARM runners check their own CLI. The verdict requires
 all test and producer jobs, archive hashes and the candidate inventory. Only the publisher has write access. After
 upload the public validator downloads the exact GitHub assets, checks them again and prints the four hashes plus the
-tagged installer hash. Compare any notes warning against approved text before handoff. GitHub carries only the four
-archives. No signing keys belong in CI. The maintainer separately signs and publishes on get.farhelm.io.
+tagged installer hash. Compare any notes warning against approved text before handoff. The GitHub Release carries only
+the four archives. No signing keys belong in CI. The maintainer separately signs and publishes on get.farhelm.io.
+
+## Signing handoff
+
+Require the tag push's successful `Release` run, including `validate / validate` and `ready`, for the exact tag and
+commit. A release can be visible while public verification is still running. Hand over the tag, full commit SHA, run URL
+and the unsigned checksum artifact linked by `ready`. On older workflows without this artifact, use the tagged
+workflow's checks and digest log.
+
+The Actions artifact `validated-checksums-<run_id>-<attempt>` contains only `SHA256SUMS`. Use the successful validator's
+attempt. Retrying just `ready` can reuse an earlier upload. Match the artifact ID to the run and commit. Never select by
+newest name. If the artifact is missing or expired, rerun validation and its dependents with intact inputs before
+handoff. A failed upload or a missing ID blocks handoff.
+
+The separate signing environment should verify the run and tag binding, fetch `scripts/install.sh` by commit SHA, and
+independently hash that file as `install.sh` and the four public downloads. Compare all five sorted lines byte for byte
+with the unsigned file. Stop on any discrepancy. The artifact supplies comparison evidence only.
 
 ## Recovery
 

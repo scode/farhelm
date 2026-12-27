@@ -109,7 +109,13 @@ class PublicationTests(unittest.TestCase):
             release.verify(self.tag, self.data, names, Path(root) / "good")
             self.assertEqual(wait.call_count, 2)
             self.assertEqual(check.call_count, 4)
-            self.assertEqual(log.call_count, 5)
+            # Pin the bytes an independent signer will compare, including the
+            # installer basename, separators, order and trailing newline.
+            installer = hashlib.sha256(Path("scripts/install.sh").read_bytes()).hexdigest()
+            expected = "".join(f"{self.data['hashes'][name]}  {name}\n" for name in names)
+            expected += f"{installer}  install.sh\n"
+            self.assertEqual((Path(root) / "good/SHA256SUMS").read_bytes(), expected.encode())
+            log.assert_called_once_with(expected, end="")
             check.reset_mock()
             log.reset_mock()
             self.data["hashes"][names[0]] = "0" * 64
@@ -117,6 +123,25 @@ class PublicationTests(unittest.TestCase):
                 release.verify(self.tag, self.data, names, Path(root) / "corrupt")
             check.assert_not_called()
             log.assert_not_called()
+            self.assertFalse((Path(root) / "corrupt/SHA256SUMS").exists())
+
+    def test_validation_handoff(self):
+        """Only a successful upload of the single comparison file can complete the signing handoff."""
+        validator = Path(".github/workflows/sign-sums.yml").read_text()
+        upload = validator.split("run: python3 releasing/github_release.py verify\n")[1]
+        self.assertIn("uses: actions/upload-artifact@", upload)
+        self.assertIn("name: validated-checksums-${{ github.run_id }}-${{ github.run_attempt }}\n", upload)
+        self.assertIn("path: published/SHA256SUMS\n", upload)
+        self.assertIn("if-no-files-found: error", upload)
+        self.assertNotIn("continue-on-error", validator)
+        self.assertNotIn("contents: write", validator)
+        self.assertIn("checksums: ${{ steps.upload.outputs.artifact-id }}", validator)
+        self.assertIn("value: ${{ jobs.validate.outputs.checksums }}", validator)
+        ready = Path(".github/workflows/release.yml").read_text().split("  ready:\n")[1]
+        self.assertIn("needs.validate.result == 'success'", ready)
+        self.assertIn("needs.validate.outputs.complete == 'yes'", ready)
+        self.assertIn("CHECKSUMS: ${{ needs.validate.outputs.checksums }}", ready)
+        self.assertIn('[[ "$CHECKSUMS" =~ ^[1-9][0-9]*$ ]] || exit 1', ready)
 
     def test_writer_boundary(self):
         """A writer must directly require a positive verdict, even if a workflow call was skipped."""

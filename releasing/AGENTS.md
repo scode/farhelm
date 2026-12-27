@@ -69,9 +69,8 @@ The signed `SHA256SUMS` lists exactly five files, sorted by name: the four archi
 `farhelm-aarch64-apple-darwin.tar.gz`, `farhelm-aarch64-unknown-linux-musl.tar.gz`,
 `farhelm-desktop-aarch64-apple-darwin.tar.gz` and `farhelm-x86_64-unknown-linux-musl.tar.gz`, then the release's
 `install.sh`. Earlier releases also listed two bare tmux builds, `tmux-aarch64-unknown-linux-musl` and
-`tmux-x86_64-unknown-linux-musl`; no release built from this source publishes them, and the `sign-sums` job refuses a
-release that carries either, so signing tooling that still expects them must stop expecting them. That job's last step
-prints the five digests in the signed file's form, to compare against.
+`tmux-x86_64-unknown-linux-musl`. The public validator rejects either today. It logs the five digests and uploads the
+same unsigned bytes to Actions. Before any signing handoff follow `releasing/.agents/workflow.md`, "Signing handoff".
 
 The installed app also reads `https://get.farhelm.io/advisories` and `advisories.minisig` on each update check. This is
 a separate, mutable publication; changing `/latest` or a release's signed checksums is not a substitute. The

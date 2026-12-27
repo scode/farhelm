@@ -85,9 +85,14 @@ def verify(tag, data, members, directory=Path("published")):
             subprocess.run(api(f"releases/assets/{int(item['id'])}") + ["-H", "Accept: application/octet-stream"],
                            stdout=stream, check=True, timeout=180)
     validate(directory, data["hashes"])
-    for name in sorted(ARCHIVES):
-        print(f"{digest(directory / name)}  {name}")
-    print(f"{digest(Path('scripts/install.sh'))}  install.sh")
+    # validate checked the exact public bytes against these hashes. The fifth
+    # input comes from the event checkout, independent of subsequent tag moves.
+    # Keep the log and unsigned comparison file identical down to the final LF.
+    hashes = {**data["hashes"], "install.sh": digest(Path("scripts/install.sh"))}
+    sums = "".join(f"{hashes[name]}  {name}\n" for name in sorted(hashes))
+    with (directory / "SHA256SUMS").open("xb") as stream:
+        stream.write(sums.encode("ascii"))
+    print(sums, end="")
 
 
 def main(mode):

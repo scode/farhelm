@@ -86,9 +86,9 @@ With the base, version and announcements settled, the process is:
   release's validation, so local slow-battery reruns are not a prerequisite for tagging.
 - Watch the workflow run to completion rather than fire-and-forgetting it, then verify the GitHub release: every asset
   the release contract names present, no signed site files and the release marked prerelease.
-- Hand the maintainer the exact tag and digest log. Ask them to sign and publish in their separate environment at the
-  version path, leaving `/latest` alone. The signed inventory includes the four archives and tagged installer. After
-  publication they can quit the desktop app, run the following pinned install and relaunch.
+- Follow `releasing/.agents/workflow.md`, "Signing handoff". Ask them to sign and publish in their separate environment
+  at the version path, leaving `/latest` alone. The signed inventory includes the four archives and tagged installer.
+  After publication they can quit the desktop app, run the following pinned install and relaunch.
 
   ```
   curl -fsSL https://get.farhelm.io/vX.Y.Z-rc.N/install.sh | FARHELM_VERSION=vX.Y.Z-rc.N sh

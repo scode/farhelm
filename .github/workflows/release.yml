@@ -59,4 +59,10 @@ jobs:
             ${{ needs.candidate.result == 'success' && needs.candidate.outputs.approved == 'yes' &&
                 needs.publish.result == 'success' && needs.publish.outputs.complete == 'yes' &&
                 needs.validate.result == 'success' && needs.validate.outputs.complete == 'yes' }}
-        run: test "$READY" = true
+          CHECKSUMS: ${{ needs.validate.outputs.checksums }}
+        shell: bash
+        run: |
+          test "$READY" = true && [[ "$CHECKSUMS" =~ ^[1-9][0-9]*$ ]] || exit 1
+          printf 'Verified %s at %s · [Unsigned SHA256SUMS (artifact %s)](%s/%s/actions/runs/%s/artifacts/%s)\n' \
+            "$GITHUB_REF_NAME" "$GITHUB_SHA" "$CHECKSUMS" "$GITHUB_SERVER_URL" \
+            "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$CHECKSUMS" >> "$GITHUB_STEP_SUMMARY"
