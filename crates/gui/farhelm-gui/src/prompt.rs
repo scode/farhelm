@@ -1914,9 +1914,13 @@ pub fn ask_anchored<T: Clone + 'static>(
 /// any answer does. On the page, with no dialog open (a plain Replace's YOLO question), the same holds against the
 /// page: Escape cancels and returns focus to what held it when the question opened, and a press on the question's empty
 /// space is a press on the page's empty space, which sends focus home.
-pub fn ask_inline<T: Clone + 'static>(
+///
+/// Pass `None` when the user has already moved on and the original
+/// action no longer has a focus mark. A later step in that action
+/// must not acquire a fresh mark just to present its question.
+pub fn ask_inline<'a, T: Clone + 'static>(
     question: Question<T>,
-    mark: &Mark,
+    mark: impl Into<Option<&'a Mark>>,
     on_confirm: impl FnOnce(T, &mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
@@ -1925,7 +1929,7 @@ pub fn ask_inline<T: Clone + 'static>(
     ask_inline_inner(
         question,
         opener,
-        mark,
+        mark.into(),
         Action::Once(Box::new(on_confirm)),
         window,
         cx,
@@ -1953,7 +1957,7 @@ pub fn ask_inline_returning_to<T: Clone + 'static>(
     ask_inline_inner(
         question,
         opener,
-        mark,
+        Some(mark),
         Action::Once(Box::new(on_confirm)),
         window,
         cx,
@@ -1976,7 +1980,7 @@ pub fn ask_inline_fallible<T: Clone + 'static>(
     ask_inline_inner(
         question,
         opener,
-        mark,
+        Some(mark),
         Action::Fallible(Rc::new(on_confirm)),
         window,
         cx,
@@ -1989,7 +1993,7 @@ pub fn ask_inline_fallible<T: Clone + 'static>(
 fn ask_inline_inner<T: Clone + 'static>(
     question: Question<T>,
     opener: Option<FocusHandle>,
-    mark: &Mark,
+    mark: Option<&Mark>,
     on_confirm: Action<T>,
     window: &mut Window,
     cx: &mut App,
@@ -1998,7 +2002,9 @@ fn ask_inline_inner<T: Clone + 'static>(
     prompt.update(cx, |prompt, _| {
         prompt.opener = opener.as_ref().map(FocusHandle::downgrade)
     });
-    move_for_question(&start, mark, window, cx);
+    if let Some(mark) = mark {
+        move_for_question(&start, mark, window, cx);
+    }
     Inline { prompt }
 }
 

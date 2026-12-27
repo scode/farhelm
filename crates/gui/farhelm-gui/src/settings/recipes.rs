@@ -620,7 +620,7 @@ impl Recipes {
         &mut self,
         editor: EntityId,
         departure: Departure,
-        mark: &Mark,
+        mark: Option<&Mark>,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
@@ -632,15 +632,13 @@ impl Recipes {
         }
     }
 
-    /// The editor `editor` (by its entity id) is done: Back or Cancel with nothing unsaved, Discard, or a done save or
-    /// delete. If `editor` is still the open editor it closes, with focus on New recipe unless the user moved on since
-    /// `mark`, the press that closed it or started the work. Nothing is read: a done save's or delete's change reached
-    /// the store, pushed, before its answer. `window` is the window when the press itself closes the editor; a reply has
-    /// none at hand, and then the window the section is drawn in is updated for the move.
+    /// Close only the editor that finished. Focus returns to New recipe unless the user withdrew the
+    /// close (`None`) or moved on since the press. No read is needed here (R-6XCCZ).
+    /// Only a direct press supplies `window`. For a reply, use the section's window.
     fn close_editor(
         &mut self,
         editor: EntityId,
-        mark: &Mark,
+        mark: Option<&Mark>,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
@@ -648,7 +646,9 @@ impl Recipes {
             return;
         }
         self.discard_editor(cx);
-        focus::focus_after_editor_close(&self.new_recipe, mark, window, self.window, cx);
+        if let Some(mark) = mark {
+            focus::focus_after_editor_close(&self.new_recipe, mark, window, self.window, cx);
+        }
     }
 
     /// Drop the editor and its Delete question without focusing the list. Discard can leave Settings open on

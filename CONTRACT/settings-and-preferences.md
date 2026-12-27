@@ -100,12 +100,14 @@ error rule and its full list of best-effort exceptions are in the global part.
   Test, Clear (a host's **Clear cache** aside) or Delete, or a configuration export or import inspection. A refusal
   keeps it open, and any input meanwhile cancels the close (exceptions in detail).
 - R-NS0X3: Closing Settings with unsaved changes asks once (again only if Discard had to wait for work, in detail),
-  naming the affected forms, with **Keep editing**, **Discard** and **Save** (page shown, an unseen failed page Save or
-  export that is shown first, Discard staying open for an unseen failed export, and the exception for a recipe being
-  deleted, in detail).
+  naming the affected forms, with **Keep editing**, **Discard** and **Save** (page shown, an unseen refused Save or
+  failed export that is shown first, Discard staying open for an unseen failed export, and the exception for a recipe
+  being deleted, in detail).
 - R-MBG7X: A saving close sends saves one at a time; the first failure, a credential replacement that missed hosts while
   closing, two different unsaved Tensorlake keys, a Tensorlake key whose save has to ask first (R-QAZZH), or a failed
-  export nobody has seen keep Settings open (details).
+  export nobody has seen keep Settings open. Whenever a saving close stops, show the affected page directly if the user
+  waited. After the user moved on, preserve page, search, focus and text and show what failed even during search
+  (precedence and other stops in detail).
 - R-7HPJ6: Settings close answers and page Saves apply only to the drafts present when they started; one with nothing
   left to save when its turn comes is skipped, and new or changed drafts stay in Settings for a fresh action.
 - R-56SP9: If a dialog or menu opened from Settings, an unanswered Tensorlake key question, an inline Delete
@@ -504,9 +506,10 @@ review
 ### R-NS0X3: The unsaved-changes question
 
 After any outstanding work (R-NR1D5), closing with unsaved changes asks once. Two failures come before the question. One
-is a page's Save refused after the user moved on, when its form kept no unsaved edit and the page has not been on screen
-since. The other is a failed export nobody has seen (R-5YFKT). A close shows that page with its error instead of asking
-or closing, one failure per close. Once they have been seen, the next close goes on as usual.
+is a Save, from a page or the close question, refused after the user moved on, when its form kept no unsaved edit and
+the page has not been on screen since. The other is a failed export nobody has seen (R-5YFKT). A close shows that page
+with its error instead of asking or closing, one failure per close. Once they have been seen, the next close goes on as
+usual.
 
 The question names the affected forms, each custom agent draft by its own name. When the affected forms are on one page,
 that page is shown behind the question. Otherwise the shown page stays. If **Discard** is pressed while an export
@@ -520,9 +523,11 @@ has closed, they are gone. Accepted, because the user has just agreed to delete 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::the_close_question_names_each_custom_agent_draft_and_stays_put,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_close_shows_an_unseen_refusal_before_it_closes_or_asks,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_closing_save_leaves_search_hiding_its_page,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::two_drafts_on_credentials_show_that_page_behind_the_close_question,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::discard_waits_for_an_export_started_under_the_close_question,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::close_shows_a_refused_save_and_a_failed_export_in_turn,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::close_reveals_a_hidden_closing_save_refusal_before_the_export_failure,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::discard_drops_only_listed_drafts_before_showing_an_export_failure,
 test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::discard_drops_a_listed_recipe_and_its_delete_question,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::discard_restores_a_saved_agent_and_keeps_its_delete_question,
@@ -531,18 +536,34 @@ test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::a_close_while_th
 
 ### R-MBG7X: A close that saves
 
-A close that saves sends the saves one at a time. The first failure keeps Settings open and shows the affected page with
-its error. A credential replacement that missed hosts while Settings was closing keeps it open on the Credentials
-overview, where those hosts are listed. Two different unsaved Tensorlake keys leave Settings open on Credentials with a
-message to save the desired key first. A Tensorlake key whose save has to ask first keeps Settings open on its page with
-that question. A failed export nobody has seen (R-5YFKT) keeps it open once the saves are done, and they stand. Settings
-then shows that failure, unless something else named here or in R-56SP9 keeps it open first, or the user moved on since
-the close was last asked for (R-V4P1S). The page, search and focus then stay as that leaves them, and a later close
-shows it. The close does not resume by itself. If the Tensorlake key question is already open when the user chooses
-**Save** on closing, Settings stays open on it. **Discard** drops the typed key and the question with it.
+A close that saves sends the saves one at a time. The first failure stops the saves and keeps Settings open. Show the
+failed form with its error. A credential replacement that missed hosts keeps Settings open on the Credentials overview
+listing those hosts. Two different unsaved Tensorlake keys leave Settings open on Credentials with a message to save the
+desired key first. A Tensorlake key whose save has to ask first keeps Settings open on its page with that question. A
+failed export nobody has seen (R-5YFKT) keeps Settings open once the saves are done, and they stand. Show that failure
+unless something else keeps Settings open first (including R-56SP9), in which case a later close shows it.
+
+All these page changes apply only if the user waited. For every reason a saving close stops, including a changed draft
+or a form busy with Test or Clear, judge moving on from the question's Save or the latest Close or Escape asking again
+(R-8E0C9). If the user moved on, leave their page, search, focus and text alone (R-V4P1S). Keep the result on its own
+page and identify the problem and page in Settings even during search. A failed export still unseen waits for a later
+close.
+
+The close does not resume by itself. If the Tensorlake key question is already open when the user chooses **Save** on
+closing, Settings stays open on it. **Discard** drops the typed key and the question with it.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::close_save_stops_at_the_first_failure_and_shows_that_page,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_closing_save_leaves_typing_in_checkouts,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_closing_save_leaves_search_hiding_its_page,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_click_without_a_focus_change_still_counts_during_a_closing_save,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_second_close_renews_the_request_to_see_a_refusal,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::close_save_leaves_unlisted_forms_and_later_versions_unsaved,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_closing_save_leaves_a_test_running_in_notifications,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::a_key_clear_blocks_the_closing_save_without_interrupting_search,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_successful_closing_save_can_close_after_a_click,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::missed_hosts_do_not_interrupt_search,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::a_later_key_question_leaves_focus_in_search,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_closing_save_shows_the_export_failure_after_saving,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_closing_save_leaves_an_export_failure_for_later_after_moving_on,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::missed_hosts_take_precedence_over_an_unseen_export_failure,
@@ -712,6 +733,7 @@ test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_file_chosen_under_
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_save_refused_under_the_import_question_does_not_hide_the_result,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_save_refused_while_the_file_is_checked_does_not_hide_the_answer,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::choosing_a_file_takes_back_a_close_whose_save_is_out,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_file_choice_keeps_a_later_refused_save_on_its_own_page,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::choosing_a_file_takes_back_a_close_that_is_still_waiting,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_file_chosen_under_an_approval_cards_dialog_imports_nothing,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_file_chosen_while_a_leftover_delete_question_waits_imports_nothing,

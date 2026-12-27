@@ -348,6 +348,12 @@ impl Credentials {
         self.delivery_generation
     }
 
+    /// A report can disappear before the closing Save reaches its last form. Cancelling a
+    /// later edit clears the list without undoing the earlier delivery attempt.
+    pub(super) fn has_delivery_failures(&self) -> bool {
+        !self.undelivered.is_empty()
+    }
+
     /// The open editor counts for closing even while the overview is showing a key error.
     pub(super) fn editor(&self) -> Option<Entity<Editor>> {
         self.editor.clone()
@@ -455,14 +461,13 @@ impl Credentials {
         cx.notify();
     }
 
-    /// The open editor is done: a press of Back or Cancel, or the done answer of a save or a Delete it sent. It closes,
-    /// with focus on its list's (`group`'s) Add button unless the user moved on since `mark`, the press that closed it
-    /// or that started the save, or a save that a close sent or waits on missed hosts, when focus stays clear of the
-    /// page instead (see the body). `closing` is that close's latest press
-    /// ([`super::editing::SaveReceipt::close_press`]). `undelivered` replaces the overview's delivery-failure lines and
-    /// the catalog is read again, so a deleted or created entry shows as it is now; Back and Cancel pass none, clearing
-    /// the lines, as the old app's did. `window` is the window when the press itself closes the editor; a reply has
-    /// none at hand, and then the window the section is drawn in is updated for the move.
+    /// Back, Cancel and successful writes close the editor even if the user moved on. A withdrawn close
+    /// leaves focus alone too. Otherwise return to the group's Add button, except when a closing save
+    /// missed hosts and focus needs to stay clear of the page (see below).
+    ///
+    /// `undelivered` replaces the overview's delivery failures. Back and Cancel clear them. Read the catalog
+    /// again so a deleted or created entry shows as it is now. Only a direct press supplies `window`.
+    /// For a reply, use the section's window.
     ///
     /// The editor that calls this is always the open one: Back and Cancel are unavailable while its save or Delete is
     /// out, and Add is unavailable while an editor is open, so no other editor can open before the reply.
@@ -470,7 +475,7 @@ impl Credentials {
         &mut self,
         group: Group,
         undelivered: Vec<DeliveryFailure>,
-        closing: Option<Mark>,
+        closing: Option<super::editing::ClosePress>,
         mark: &Mark,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
@@ -492,14 +497,17 @@ impl Credentials {
         // asks recovery for the footer's Close, which sits outside the scrolling page. An ordinary Save keeps the move
         // to Add: nothing scrolls the overview to its top then, so skipping it would only lose the keyboard's place.
         //
-        // The preference is stated from the close's latest press (the Close or Escape that asked, the question's Save,
-        // or a Close or Escape pressed again meanwhile), not from `mark`, the save's own press: a close that waits on
-        // the save was asked after that press, so `mark` would always count as moved on. Any other input since drops
-        // the preference (R-RW94D, R-8E0C9), and recovery then picks the closest control as usual. The Add move stays
-        // skipped then too, though it would be refused anyway: the close's press came after `mark`.
-        if let Some(press) = closing
-            && missed_hosts
-        {
+        // Use the latest close press for both moves. A close can come after the editor's own Save, or well
+        // before this save if another form went first. Input since the close rules out both the preference
+        // and the move to Add. Recovery then picks the closest control as usual (R-RW94D, R-8E0C9).
+        let Some(press) = closing
+            .unwrap_or(super::editing::ClosePress::Active(*mark))
+            .mark()
+        else {
+            cx.notify();
+            return;
+        };
+        if closing.is_some() && missed_hosts {
             let close = self.settings_close.clone();
             let prefer = |window: &mut Window, cx: &mut App| {
                 focus::recover_in_layer_to(&close, &press, window, cx)
@@ -511,7 +519,7 @@ impl Credentials {
                 }
             }
         } else {
-            focus::focus_after_editor_close(&self.add[group.0], mark, window, self.window, cx);
+            focus::focus_after_editor_close(&self.add[group.0], &press, window, self.window, cx);
         }
         cx.notify();
     }

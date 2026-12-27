@@ -316,6 +316,41 @@ fn the_questions_save_finishes_the_leave_once_the_save_is_done(cx: &mut TestAppC
     assert!(drawn(cx, "recipe-save"));
 }
 
+/// New recipe becomes focusable when the saved editor goes away. The user clicked Search during the
+/// preceding write, so even before the last draft fails, New recipe must leave the keyboard there.
+#[gpui::test]
+fn a_later_recipe_save_leaves_focus_in_search(cx: &mut TestAppContext) {
+    let (mut helm, cx) = show(cx, vec![entry("rust-dev", idle(), Value::Null)]);
+    super::tests::click_section(cx, Section::Terminal);
+    fill(cx, super::file_types::ID, "md, pdf");
+    super::tests::click_section(cx, Section::AddCustomAgent);
+    fill(cx, "custom-agent-name", "Fixture Agent");
+    fill(cx, "custom-agent-command", "fixture-agent");
+    super::tests::click_section(cx, Section::Recipes);
+    open_editor_with(&mut helm, cx, "recipe-edit-rust-dev", json!([]));
+    fill(cx, "recipe-disk", "30");
+    super::tests::focus_search_before_next_save(&mut helm, cx);
+    let save = one_command(&mut helm);
+    assert_eq!(
+        (save.method, save.path.as_str()),
+        (Method::Put, "/api/tensorlake/recipes/rust-dev")
+    );
+    let mut saved = entry("rust-dev", idle(), Value::Null);
+    saved["size"]["disk_gb"] = json!(30);
+    super::recipe_tests::push(&mut helm, vec![saved.clone()]);
+    helm.reply(save.id, 200, Some(saved));
+    settle(cx);
+    let (add, _) = crate::test_support::one_command(&mut helm, Method::Post, "/api/custom-agents");
+    assert!(drawn(cx, "recipe-new"));
+    assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+    helm.reply(add, 409, Some(json!("registration changed")));
+    settle(cx);
+    assert!(drawn(cx, "recipe-new"));
+    assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+    assert!(super::tests::close_outcome(cx).contains("Add custom agent"));
+    assert_eq!(sent(&mut helm), []);
+}
+
 /// Closing Settings from another section must not ask about a draft the user cannot see: Settings shows Recipes again
 /// behind the question, so the user knows which draft it is about. Specified: with a change typed and Hosts shown,
 /// Escape shows Recipes again with the question up and focus on Save, and Settings stays open.

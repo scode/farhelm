@@ -457,6 +457,12 @@ impl TensorlakeKey {
             .map(|(outcome, ..)| outcome)
     }
 
+    /// Whether a failed closing Save still has a reason on this form. The other form can replace
+    /// the stored key and retire the error even while this one is hidden. A busy refusal has its own line.
+    pub(super) fn save_refused(&self, cx: &App) -> bool {
+        self.outcome(cx).is_some_and(Result::is_err) || self.refused.line(ID, |_, _| ()).is_some()
+    }
+
     /// Keep `outcome` as the last one, shown while the field still holds `typed`. A done Save or Clear first
     /// has the account count its change ([`TensorlakeAccount::key_saved`]), or its own count would retire it at once.
     fn record(&mut self, outcome: Result<SharedString, HostText>, typed: String, cx: &App) {
@@ -696,8 +702,9 @@ impl TensorlakeKey {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Close or Escape pressed while the check was out is a newer press of the same save, not moving on.
-        let mark = self.save_receipt.close_press().unwrap_or(*mark);
+        // The check can start several saves after the close question. Let the prompt judge initial focus
+        // from that answer or the latest Close or Escape, including input before this check went out.
+        let mark = self.save_receipt.editor_press(*mark);
         let question = Question::new(
             tensorlake_unconfirmed::save_key("tensorlake-key-question", entries),
             Answer::new(
@@ -717,7 +724,7 @@ impl TensorlakeKey {
         let form = cx.weak_entity();
         let question = prompt::ask_inline(
             question,
-            &mark,
+            mark.as_ref(),
             move |_, window, cx| {
                 let _ = form.update(cx, |form, cx| form.save_checked(&key, window, cx));
             },

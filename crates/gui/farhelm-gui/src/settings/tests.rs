@@ -5826,24 +5826,139 @@ fn discarding_an_ntfy_clear_unlocks_the_token_field(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "ntfy-saved"));
 }
 
-/// Closing must name hidden forms and keep later drafts when a save fails. The first refusal selects that form's
-/// page. Checkouts remains unsaved and never sends a write over the refusal.
+/// With a file types edit and the next draft's page showing, click Search while the first write is out.
+/// Leave the query empty so the next form's focus target is actually drawn when its answer comes back.
+/// Taking a fresh mark at dispatch would then let the form steal focus from Search.
+pub(super) fn focus_search_before_next_save(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    ask_to_close_over_a_draft(cx);
+    click(cx, "prompt-confirm");
+    let (first, body) = one_save(helm);
+    assert_eq!(body, json!({"open_extensions": "md, pdf"}));
+    click(cx, "settings-search-field");
+    assert!(test_support::focus_in(cx, "settings-search-field"));
+    assert!(!drawn(cx, "settings-search-heading"));
+    push(
+        helm,
+        &Preferences {
+            open_extensions: Some("md, pdf".into()),
+            ..Preferences::default()
+        },
+        cx,
+    );
+    helm.reply(first, 200, None);
+    settle(cx);
+    assert!(test_support::focus_in(cx, "settings-search-field"));
+}
+
+/// Saving Add clears even its restart prefill. The user came back to Add during the save, so neither the
+/// successful registration nor the next registration's refusal can change the page behind the search.
 #[gpui::test]
-fn close_save_stops_at_the_first_failure_and_shows_that_page(cx: &mut TestAppContext) {
-    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
-    cx.simulate_resize(size(px(720.), px(560.)));
-    show_checkouts(&mut helm, cx, Value::Null, Value::Null, true);
+fn saving_add_does_not_switch_pages_behind_search(cx: &mut TestAppContext) {
+    let (mut helm, cx) = add_from_restart(cx, "original-id");
+    fill(cx, "custom-agent-name", "Other Name");
+    fill(cx, "custom-agent-command", "my-agent");
+    let nav = "settings-section-custom-example-code";
+    click_nav(cx, nav);
+    fill(cx, "custom-agent-command", EDITED_COMMAND);
+    ask_to_close_over_a_draft(cx);
+    click(cx, "prompt-confirm");
+    let (create, body) = one_command(&mut helm, Method::Post, "/api/custom-agents");
+    assert_eq!(body["id"], "original-id");
+    click_section(cx, Section::AddCustomAgent);
+    assert_eq!(add_draft(cx).id, "original-id");
+    search_for(cx, "terminal");
+    assert!(test_support::focus_in(cx, "settings-search-field"));
+    helm.push(CollectionChanges {
+        collection: Collection::CustomAgents,
+        meta: meta(&["example-code", "original-id"]),
+        upsert: vec![KeyedEntry {
+            key: "original-id".into(),
+            value: body.clone(),
+        }],
+        remove: vec![],
+    });
+    helm.reply(create, 201, Some(body));
+    settle(cx);
+    let (update, body) = one_command(&mut helm, Method::Put, "/api/custom-agents/example-code");
+    assert_eq!(body["command"], EDITED_COMMAND);
+    assert!(test_support::focus_in(cx, "settings-search-field"));
+    assert!(drawn(cx, "settings-search-heading"));
+    let cleared = add_draft(cx);
+    assert!(cleared.id.is_empty() && cleared.display_name.is_empty() && cleared.command.is_empty());
+
+    helm.reply(update, 409, Some(json!("registration changed")));
+    settle(cx);
+    assert!(test_support::focus_in(cx, "settings-search-field"));
+    assert!(drawn(cx, "settings-search-heading"));
+    assert!(close_outcome(cx).contains("Example Code"));
+    keys(cx, "escape");
+    assert_eq!(heading(cx).as_deref(), Some("Add custom agent"));
+    assert_clean_add(cx);
+    click_nav(cx, nav);
+    assert_eq!(
+        label(cx, "custom-agent-error").as_deref(),
+        Some("registration changed")
+    );
+    assert_eq!(sent(&mut helm), []);
+}
+
+// ---- Waiting for a closing Save or moving on while it runs ----------------------------------------------------------
+
+/// A marked row can disappear from the search results. The explanation has to reach both the screen
+/// and a screen reader independently of that row. A custom agent's name has direction isolates only
+/// in the painted text.
+pub(super) fn close_outcome(cx: &mut VisualTestContext) -> String {
+    let words = label_of(cx, "settings-close-outcome").expect("accessible closing explanation");
+    let shown = crate::host_text::tests::painted_words(&painted(cx));
+    assert!(
+        !words.is_empty() && shown.contains(&words),
+        "missing from paint: {words:?} in {shown:?}"
+    );
+    words
+}
+
+/// An agent's name can push the end of a refusal past the notices viewport. During search
+/// there are no editor buttons there, so the report itself must be reachable by keyboard.
+/// Wrapping determines whether the result overflows, so use real text metrics (R-VE9DD).
+#[test]
+fn a_long_closing_save_result_can_be_read_with_the_keyboard() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut catalog = example_code_catalog();
+        catalog.entries[0].value["display_name"] = json!("Example Code ".repeat(52) + "last");
+        let (mut helm, cx, _) = open_rail_with(cx, &Preferences::default(), vec![catalog]);
+        cx.simulate_resize(size(px(720.), px(560.)));
+        open_settings(cx);
+        click_nav(cx, "settings-section-custom-example-code");
+        fill(cx, "custom-agent-command", EDITED_COMMAND);
+        ask_to_close_over_a_draft(cx);
+        click(cx, "prompt-confirm");
+        let (save, _) = one_command(&mut helm, Method::Put, "/api/custom-agents/example-code");
+        search_for(cx, "checkout folder");
+        helm.reply(save, 409, Some(json!("registration changed")));
+        settle(cx);
+        assert!(test_support::focus_in(cx, "settings-search-field"));
+        let region = bounds(cx, "settings-notices");
+        assert!(bounds(cx, "settings-close-outcome").bottom() > region.bottom());
+        reach(cx, "settings-notices-stop");
+        assert_eq!(
+            label(cx, "settings-notices-stop").as_deref(),
+            Some("Settings save result")
+        );
+        keys(cx, "end");
+        assert_eq!(
+            bounds(cx, "settings-close-outcome").bottom(),
+            region.bottom()
+        );
+        assert_eq!(sent(&mut helm), []);
+    });
+}
+
+/// Leave the first of two approved writes unanswered while Sessions is showing. The only difference between
+/// waiting for a refusal and moving on can then be a click that changes neither page nor focus.
+fn start_closing_alerts(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
+    show_checkouts_with_ntfy_read(helm, cx);
     fill(cx, Field::PostClone.selector(), "make setup");
     click_section(cx, Section::Notifications);
-    let reads = sent_reads(&mut helm);
-    assert_eq!(reads.len(), 1);
-    assert_eq!(reads[0].1, "/api/ntfy-alerts");
-    helm.reply(
-        reads[0].0,
-        200,
-        Some(ntfy("https://ntfy.sh", "stored", "default", false)),
-    );
-    settle(cx);
     fill(cx, "ntfy-topic", "edited");
     click_section(cx, Section::Sessions);
     assert_eq!(heading(cx).as_deref(), Some("Sessions"));
@@ -5854,9 +5969,28 @@ fn close_save_stops_at_the_first_failure_and_shows_that_page(cx: &mut TestAppCon
     );
     assert!(painted(cx).contains("Unsaved: Blocked agents and ntfy alerts, Checkout settings"));
     click(cx, "prompt-confirm");
-    let (alerts, _) = one_put(&mut helm, "/api/ntfy-alerts");
+    let (alerts, body) = one_put(helm, "/api/ntfy-alerts");
+    assert_eq!(body["topic"], "edited");
+    assert_eq!(heading(cx).as_deref(), Some("Sessions"));
+    alerts
+}
+
+/// A refusal ends the sequence wherever the user went. In particular the helm must never see
+/// the approved checkout command after refusing the earlier ntfy write.
+fn refuse_closing_alerts(helm: &mut FakeHelm, cx: &mut VisualTestContext, alerts: u64) {
     helm.reply(alerts, 400, Some(json!("fixture: cannot save alerts")));
     settle(cx);
+    assert_eq!(sent(helm), [], "the other page sent no write");
+}
+
+/// When the user waits, show the first refusal directly, even below the fold. The other
+/// approved draft remains available for a later Save.
+#[gpui::test]
+fn close_save_stops_at_the_first_failure_and_shows_that_page(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    cx.simulate_resize(size(px(720.), px(560.)));
+    let alerts = start_closing_alerts(&mut helm, cx);
+    refuse_closing_alerts(&mut helm, cx, alerts);
     assert_eq!(heading(cx).as_deref(), Some("Notifications"));
     assert_eq!(
         label_of(cx, "ntfy-error").as_deref(),
@@ -5866,9 +6000,176 @@ fn close_save_stops_at_the_first_failure_and_shows_that_page(cx: &mut TestAppCon
         shows_whole(cx, "ntfy-error", DIALOG_BODY),
         "the refusal is visible without scrolling"
     );
-    assert_eq!(sent(&mut helm), [], "the other page sent no write");
     click_section(cx, Section::Checkouts);
     assert_eq!(text(cx, Field::PostClone), "make setup");
+}
+
+/// Retaining the text alone would still lose the user's place. Typing after the refusal must
+/// insert at the same caret in the new field, and Notifications must keep the original reason.
+#[gpui::test]
+fn a_refused_closing_save_leaves_typing_in_checkouts(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    let alerts = start_closing_alerts(&mut helm, cx);
+    click_section(cx, Section::Checkouts);
+    type_into(cx, Field::Folder, "~/ab");
+    keys(cx, "left");
+    assert_eq!(text(cx, Field::Folder), "~/ab");
+    let field = test_support::focused_handle(cx);
+    refuse_closing_alerts(&mut helm, cx, alerts);
+    assert_eq!(heading(cx).as_deref(), Some("Checkouts"));
+    assert_eq!(close_outcome(cx), "Save failed. See Notifications.");
+    assert!(focused(cx, &field));
+    cx.simulate_input("x");
+    settle(cx);
+    assert_eq!(text(cx, Field::Folder), "~/axb");
+    assert_eq!(text(cx, Field::PostClone), "make setup");
+    click_section(cx, Section::Notifications);
+    assert_eq!(
+        label_of(cx, "ntfy-error").as_deref(),
+        Some("fixture: cannot save alerts")
+    );
+    click(cx, NOTIFICATIONS_DISCARD);
+    assert!(!drawn(cx, "settings-close-outcome"));
+}
+
+/// A focus comparison alone misses this click. Sessions should stay put even if the heading
+/// is the only thing the user clicked after Save.
+#[gpui::test]
+fn a_click_without_a_focus_change_still_counts_during_a_closing_save(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    let alerts = start_closing_alerts(&mut helm, cx);
+    let before = test_support::focused_handle(cx);
+    click(cx, "settings-heading");
+    assert!(focused(cx, &before), "the click kept focus");
+    refuse_closing_alerts(&mut helm, cx, alerts);
+    assert_eq!(heading(cx).as_deref(), Some("Sessions"));
+    assert!(focused(cx, &before));
+    assert_eq!(close_outcome(cx), "Save failed. See Notifications.");
+}
+
+/// A refusal on the page already showing can be below the fold. A redraw, even after the
+/// automatic read restores the command, must leave the explanation visible without scrolling.
+#[gpui::test]
+fn a_closing_save_reports_a_refusal_below_the_current_field(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    cx.simulate_resize(size(px(720.), px(560.)));
+    show_checkouts(&mut helm, cx, Value::Null, Value::Null, true);
+    fill(cx, Field::PostClone.selector(), "make setup");
+    click_section(cx, Section::Sessions);
+    ask_to_close_over_a_draft(cx);
+    click(cx, "prompt-confirm");
+    let (save, _) = one_put(&mut helm, Field::PostClone.path());
+    assert_eq!(heading(cx).as_deref(), Some("Checkouts"));
+    click(cx, Field::Folder.selector());
+    assert!(test_support::focus_in(cx, Field::Folder.selector()));
+    helm.reply(save, 400, Some(json!(CHECKOUT_REFUSED)));
+    settle(cx);
+    assert_eq!(close_outcome(cx), "Save failed. See Checkouts.");
+    let (read, _) = one_command(&mut helm, Method::Get, Field::PostClone.path());
+    helm.reply(read, 200, Some(json!({"command": null})));
+    settle(cx);
+    assert!(test_support::focus_in(cx, Field::Folder.selector()));
+    assert!(!shows_whole(cx, "checkout-post-clone-error", DIALOG_BODY));
+    assert_eq!(close_outcome(cx), "Save failed. See Checkouts.");
+    assert_eq!(sent(&mut helm), []);
+}
+
+/// Discard can leave Settings open for a failed export. The refusal of a draft the user
+/// just discarded must no longer point them to a page where there is nothing to fix.
+#[gpui::test]
+fn discard_retires_a_closing_save_failure_before_showing_an_export(cx: &mut TestAppContext) {
+    use super::transfer_tests::{assert_export_shown, fail_under_question, hold_save_panel};
+    let (mut fake, served) = farhelm_helm_client::fake::transfers::FakeTransfers::new();
+    let (mut helm, cx, _) = open_rail_serving(cx, &Preferences::default(), vec![], Some(served));
+    let alerts = start_closing_alerts(&mut helm, cx);
+    click(cx, "settings-heading");
+    refuse_closing_alerts(&mut helm, cx, alerts);
+    assert_eq!(close_outcome(cx), "Save failed. See Notifications.");
+    hold_save_panel(cx);
+    ask_to_close_over_a_draft(cx);
+    fail_under_question(&mut fake, cx);
+    assert!(drawn(cx, "settings-close-outcome"));
+    click(cx, "prompt-alternative-0");
+    assert_export_shown(cx);
+    assert!(!drawn(cx, "settings-close-outcome"));
+    assert_eq!(sent(&mut helm), []);
+}
+
+/// The latest explicit close counts even though the save is already out. Waiting from that
+/// press should reveal the error just as waiting from the original Save would.
+#[gpui::test]
+fn a_second_close_renews_the_request_to_see_a_refusal(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    let alerts = start_closing_alerts(&mut helm, cx);
+    click_section(cx, Section::Checkouts);
+    click(cx, "settings-close");
+    assert!(!drawn(cx, "prompt"));
+    assert_eq!(heading(cx).as_deref(), Some("Checkouts"));
+    refuse_closing_alerts(&mut helm, cx, alerts);
+    assert_eq!(heading(cx).as_deref(), Some("Notifications"));
+    assert!(shows_whole(cx, "ntfy-error", DIALOG_BODY));
+}
+
+/// The draft's dot is no help when the search omits Notifications. Keep the matching result and
+/// keyboard, explain the refusal in place, and let Escape return to the page the user left.
+#[gpui::test]
+fn a_closing_ntfy_refusal_is_visible_during_search(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    let alerts = start_closing_alerts(&mut helm, cx);
+    search_for(cx, "idle auto-suspend");
+    let result = "settings-result-hosts-settings-idle-auto-suspend";
+    let notifications = section_button(Section::Notifications);
+    assert!(drawn(cx, result) && !drawn(cx, notifications));
+    assert!(test_support::focus_in(cx, "settings-search-field"));
+    refuse_closing_alerts(&mut helm, cx, alerts);
+    assert_eq!(close_outcome(cx), "Save failed. See Notifications.");
+    assert!(drawn(cx, result) && !drawn(cx, notifications));
+    assert!(test_support::focus_in(cx, "settings-search-field"));
+    cx.simulate_input("x");
+    settle(cx);
+    assert!(!drawn(cx, result), "the query now ends in suspendx");
+    keys(cx, "backspace");
+    assert!(drawn(cx, result));
+    keys(cx, "escape");
+    assert_eq!(heading(cx).as_deref(), Some("Sessions"));
+}
+
+/// Checkouts drops a refused command. The next Close must show the reason before it can close
+/// the now clean dialog, even if search hid both the page and its row when the reply arrived.
+#[gpui::test]
+fn a_refused_closing_save_leaves_search_hiding_its_page(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    open_settings(cx);
+    let save = start_a_closing_checkout_save(&mut helm, cx);
+    search_for(cx, "idle auto-suspend");
+    assert_eq!(checkouts_row(cx), None);
+    helm.reply(save, 400, Some(json!(CHECKOUT_REFUSED)));
+    settle(cx);
+    let (read, _) = one_command(&mut helm, Method::Get, Field::PostClone.path());
+    helm.reply(read, 200, Some(json!({"command": null})));
+    settle(cx);
+    assert_eq!(close_outcome(cx), "Save failed. See Checkouts.");
+    assert_eq!(checkouts_row(cx), None);
+    assert!(test_support::focus_in(cx, "settings-search-field"));
+    click(cx, "settings-footer-close");
+    assert!(!drawn(cx, "prompt"));
+    assert_refusal_seen(cx, Field::PostClone);
+    assert!(!drawn(cx, "settings-close-outcome"));
+    click(cx, "settings-footer-close");
+    assert!(!any_open(cx));
+    assert_eq!(sent(&mut helm), []);
+}
+
+/// A click changes where to report a problem. It does not cancel a successful closing Save.
+#[gpui::test]
+fn a_successful_closing_save_can_close_after_a_click(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    open_settings(cx);
+    let save = start_a_closing_checkout_save(&mut helm, cx);
+    click_section(cx, Section::Sessions);
+    assert_eq!(heading(cx).as_deref(), Some("Sessions"));
+    finish_a_closing_checkout_save(&mut helm, cx, save);
+    assert!(!any_open(cx));
 }
 
 /// R-FCTN5: the page a refused close Save keeps open is scrolled to the field that refused it, not shown from its top.
@@ -5912,7 +6213,8 @@ fn a_refused_checkout_command_is_scrolled_into_view_when_it_stops_a_close(cx: &m
 /// person did not approve. Specified: a Checkouts page Save sends the folder; the command edited again meanwhile is not
 /// sent when the folder is answered. Then Escape lists File types and Checkout settings, and Save sends only the file
 /// types; a new Notifications server and the command edited again while that save is out stay unsaved, nothing else is
-/// sent, Settings stays open, and the footer Save of Checkouts sends the newest command.
+/// sent, Settings stays open on the search that hid both drafts, and the footer Save of Checkouts sends the newest
+/// command. Without the search a jump to the changed command would look like staying put.
 #[gpui::test]
 fn close_save_leaves_unlisted_forms_and_later_versions_unsaved(cx: &mut TestAppContext) {
     let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
@@ -5961,11 +6263,17 @@ fn close_save_leaves_unlisted_forms_and_later_versions_unsaved(cx: &mut TestAppC
     click(cx, section_button(Section::Checkouts));
     fill(cx, Field::PostClone.selector(), "make even later");
     assert_eq!(sent(&mut helm), []);
+    search_for(cx, "idle auto-suspend");
+    assert!(test_support::focus_in(cx, "settings-search-field"));
 
     helm.reply(save, 200, None);
     settle(cx);
     assert_eq!(sent(&mut helm), [], "the changed command was not sent");
     assert!(any_open(cx), "the drafts left unsaved keep Settings open");
+    assert!(drawn(cx, "settings-search-heading"));
+    assert!(test_support::focus_in(cx, "settings-search-field"));
+    assert!(close_outcome(cx).contains("Checkouts"));
+    keys(cx, "escape");
     click(cx, section_button(Section::Notifications));
     assert!(drawn(cx, "ntfy-token-origin-hint"));
     click(cx, section_button(Section::Checkouts));
@@ -5975,6 +6283,58 @@ fn close_save_leaves_unlisted_forms_and_later_versions_unsaved(cx: &mut TestAppC
         one_put(&mut helm, Field::PostClone.path()).1,
         json!({ "command": "make even later" })
     );
+}
+
+/// Starting Send test while File types saves makes the next draft unavailable when its turn comes.
+/// Keep the new page and the unsaved topic. Finishing the test must not restart the sequence.
+#[gpui::test]
+fn a_closing_save_leaves_a_test_running_in_notifications(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    show_ntfy(
+        &mut helm,
+        cx,
+        ntfy("https://ntfy.sh", "saved", "default", false),
+    );
+    fill(cx, "ntfy-topic", "edited");
+    click_section(cx, Section::Terminal);
+    fill(cx, super::file_types::ID, "md, pdf");
+    ask_to_close_over_a_draft(cx);
+    assert!(painted(cx).contains("Unsaved: File types, Blocked agents and ntfy alerts"));
+    click(cx, "prompt-confirm");
+    let (save, body) = one_save(&mut helm);
+    assert_eq!(body, json!({ "open_extensions": "md, pdf" }));
+    click_section(cx, Section::Notifications);
+    reach(cx, "ntfy-send-test");
+    keys(cx, "space");
+    let (test, _) = one_command(&mut helm, Method::Post, "/api/ntfy-alerts/test");
+    click_section(cx, Section::Sessions);
+    let before = test_support::focused_handle(cx);
+    push(
+        &mut helm,
+        &Preferences {
+            open_extensions: Some("md, pdf".into()),
+            ..Preferences::default()
+        },
+        cx,
+    );
+    helm.reply(save, 200, None);
+    settle(cx);
+    assert_eq!(sent(&mut helm), []);
+    assert_eq!(heading(cx).as_deref(), Some("Sessions"));
+    assert!(focused(cx, &before));
+    assert_eq!(
+        close_outcome(cx),
+        "Another action is running in Notifications. Try saving again when it finishes."
+    );
+    helm.reply(test, 204, None);
+    settle(cx);
+    assert_eq!(sent(&mut helm), []);
+    assert_eq!(heading(cx).as_deref(), Some("Sessions"));
+    assert!(!drawn(cx, "settings-close-outcome"));
+    click_section(cx, Section::Notifications);
+    assert!(drawn(cx, "ntfy-tested"));
+    let (_, body) = save_ntfy(&mut helm, cx);
+    assert_eq!(body["topic"], "edited");
 }
 
 /// R-7HPJ6: a listed draft the user discards before its turn is not sent and stops nothing. The checkout field refuses
@@ -6079,6 +6439,7 @@ fn type_a_topic(cx: &mut VisualTestContext) {
 /// Type `query` in Settings' search.
 fn search_for(cx: &mut VisualTestContext, query: &str) {
     click(cx, "settings-search-field");
+    assert!(test_support::focus_in(cx, "settings-search-field"));
     crate::test_support::select_all_text(cx);
     cx.simulate_input(query);
     settle(cx);

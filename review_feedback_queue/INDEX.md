@@ -895,10 +895,6 @@ consequences.
   and checkout forms (`settings/ntfy.rs:867`, `tensorlake_key.rs:457`, `checkout_field.rs:432`) leaves "Not saved:
   another change was already saving. Try again." on the page (no rule covers it).
 
-- [`refused-close-save-pulls-user-back.md`](refused-close-save-pulls-user-back.md) — `edit_finished`
-  (`settings/editing.rs:909`) switches to the refused page and clears the search even if the user moved on after
-  choosing Save in the close question (R-MBG7X and R-4ZHP5 against R-V4P1S and R-8E0C9; needs a decision).
-
 - [`tensorlake-page-claims-live-updates.md`](tensorlake-page-claims-live-updates.md) — `has_live_choices`
   (`settings/frame.rs:156`) makes the Tensorlake heading promise live changes from the command line or an agent; the
   page reads its values once, and no such command was found (R-A39SS covers preferences only).

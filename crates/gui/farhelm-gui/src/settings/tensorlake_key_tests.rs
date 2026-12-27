@@ -325,6 +325,56 @@ fn a_closing_save_stops_at_the_key_question(cx: &mut TestAppContext) {
     assert!(!any_open(cx), "Discard closed Settings");
 }
 
+/// The inline question normally focuses Cancel. A click into Search before the check even starts
+/// must keep focus there, with the question still available and no key sent for storage.
+#[gpui::test]
+fn a_later_key_question_leaves_focus_in_search(cx: &mut TestAppContext) {
+    let (mut helm, cx) = typed(cx, "fictional-other-key");
+    click_section(cx, Section::Terminal);
+    fill(cx, super::file_types::ID, "md, pdf");
+    click_section(cx, Section::Tensorlake);
+    super::tests::focus_search_before_next_save(&mut helm, cx);
+    let (check, key) = one_key_check(&mut helm);
+    assert_eq!(key, "fictional-other-key");
+    ask(&mut helm, cx, check);
+    crate::test_support::show_next_frame(cx);
+    assert_eq!(label_of(cx, "prompt").as_deref(), Some(QUESTION));
+    assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+    cx.simulate_input("terminal");
+    settle(cx);
+    assert!(drawn(cx, "settings-search-heading"));
+    assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+    assert_eq!(sent(&mut helm), []);
+}
+
+/// A search can hide both the key question and its section. Explain where to find it without
+/// copying the key, and keep the original question available when the user clears the search.
+#[gpui::test]
+fn a_key_question_behind_search_waits_for_an_answer(cx: &mut TestAppContext) {
+    let (mut helm, cx) = typed(cx, "fictional-other-key");
+    super::tests::ask_to_close_over_a_draft(cx);
+    click(cx, "prompt-confirm");
+    let (check, _) = one_key_check(&mut helm);
+    click(cx, "settings-search-field");
+    assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+    cx.simulate_input("checkout folder");
+    settle(cx);
+    assert!(!drawn(cx, section_button(Section::Tensorlake)));
+    ask(&mut helm, cx, check);
+    assert!(crate::test_support::focus_in(cx, "settings-search-field"));
+    assert!(drawn(cx, "settings-search-heading"));
+    let outcome = super::tests::close_outcome(cx);
+    assert!(
+        outcome.contains("Tensorlake") && outcome.contains("key"),
+        "{outcome}"
+    );
+    assert!(!outcome.contains("fictional-other-key"));
+    keys(cx, "escape");
+    assert_eq!(label_of(cx, "prompt").as_deref(), Some(QUESTION));
+    assert!(!drawn(cx, "settings-close-outcome"));
+    assert_eq!(sent(&mut helm), []);
+}
+
 /// An import resets every Settings page. One that went ahead over the key question would dismiss it unanswered and drop
 /// the typed key (R-818J3).
 /// Specified: with the question open, Import configuration… opens no panel and says why on its line. A file chosen from

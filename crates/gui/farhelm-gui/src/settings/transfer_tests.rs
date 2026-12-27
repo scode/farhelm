@@ -181,6 +181,7 @@ fn search(cx: &mut VisualTestContext, query: &str) {
             Platform::Linux => "ctrl-f",
         },
     );
+    assert!(crate::test_support::focus_in(cx, "settings-search-field"));
     cx.simulate_input(query);
     settle(cx);
 }
@@ -1362,6 +1363,66 @@ fn choosing_a_file_takes_back_a_close_whose_save_is_out(cx: &mut TestAppContext)
     assert_eq!(heading(cx).as_deref(), Some("Export & import"));
     let line = label_of(cx, IMPORT_OUTCOME_ID).expect("the refusal's line");
     assert!(line.ends_with("not a Farhelm configuration"), "{line}");
+}
+
+/// Choosing a file withdraws the close while leaving its approved writes in place. The second write starts *after*
+/// the choice. Even without another click, its refusal must leave the inspection result in view until the next Close.
+#[gpui::test]
+fn a_file_choice_keeps_a_later_refused_save_on_its_own_page(cx: &mut TestAppContext) {
+    use farhelm_helm_client::Method;
+    use serde_json::json;
+
+    let (mut fake, served) = FakeTransfers::new();
+    let (mut helm, cx, _) =
+        open_rail_serving(cx, &Preferences::default(), Vec::new(), Some(served));
+    open_settings(cx);
+    click_section(cx, Section::Transfer);
+    hold_the_open_panel(cx);
+    super::tests::type_a_checkout_draft(&mut helm, cx);
+    super::tests::fill(cx, "checkout-folder", "~/work");
+    super::tests::ask_to_close_over_a_draft(cx);
+    click(cx, "prompt-confirm");
+    let (folder, body) =
+        crate::test_support::one_command(&mut helm, Method::Put, "/api/checkout-root");
+    assert_eq!(body, json!({"root": "~/work"}));
+
+    cx.simulate_path_prompt_response(|_| Some(vec![bundle_file()]));
+    settle(cx);
+    one_inspection(&mut fake).answer(Err(TransferError::Refused {
+        status: 400,
+        message: "not a Farhelm configuration".to_owned(),
+    }));
+    settle(cx);
+    assert_eq!(heading(cx).as_deref(), Some("Export & import"));
+    let focus = focused_id(cx);
+    helm.reply(folder, 204, None);
+    settle(cx);
+    let requests = sent(&mut helm);
+    let [read, command] = requests.as_slice() else {
+        panic!("expected the folder read-back and the approved command write: {requests:?}");
+    };
+    assert_eq!(
+        (read.method, read.path.as_str()),
+        (Method::Get, "/api/checkout-root")
+    );
+    assert_eq!(
+        (command.method, command.path.as_str()),
+        (Method::Put, "/api/checkout-post-clone")
+    );
+    assert_eq!(command.body, Some(json!({"command": "make setup"})));
+    helm.reply(read.id, 200, Some(json!({"root": "~/work"})));
+    refuse_closing_command(&mut helm, cx, command.id);
+    assert_eq!(focused_id(cx), focus);
+    assert_eq!(heading(cx).as_deref(), Some("Export & import"));
+    let line = label_of(cx, IMPORT_OUTCOME_ID).expect("the refusal's line");
+    assert!(line.ends_with("not a Farhelm configuration"), "{line}");
+    assert_eq!(checkouts_row(cx).as_deref(), Some(CHECKOUTS_FAILED));
+    click(cx, "settings-close");
+    assert_eq!(heading(cx).as_deref(), Some("Checkouts"));
+    assert_eq!(
+        label_of(cx, "checkout-post-clone-error").as_deref(),
+        Some("command refused")
+    );
 }
 
 /// R-818J3: Close pressed while a save is out waits for it and asks about drafts later. If a file is chosen after that
@@ -3053,21 +3114,88 @@ fn a_closing_save_shows_the_export_failure_after_saving(cx: &mut TestAppContext)
     }
 }
 
-/// The person might already be typing elsewhere by the time the save finishes. A later Close reveals the error,
-/// without the completion itself pulling the user out of their section or search.
+/// A later Close reveals the export error without the completion pulling the user out of their section or search.
+/// Settings must explain the failure even when the search leaves the marked row out altogether.
 #[gpui::test]
 fn a_closing_save_leaves_an_export_failure_for_later_after_moving_on(cx: &mut TestAppContext) {
-    for searching in [true, false] {
+    for query in [Some("idle auto-suspend"), Some("migrate"), None] {
         let (mut helm, cx, save) = saving_after_failure(cx);
-        move_on(cx, searching);
+        if let Some(query) = query {
+            search(cx, query);
+        } else {
+            click_section(cx, Section::Sessions);
+        }
+        assert_away(cx, query.is_some());
+        let hidden = query == Some("idle auto-suspend");
+        assert_eq!(
+            drawn(cx, super::tests::section_button(Section::Transfer)),
+            !hidden
+        );
         let focus = focused_id(cx);
         super::tests::finish_a_closing_checkout_save(&mut helm, cx, save);
         assert_eq!(focused_id(cx), focus);
-        assert_away(cx, searching);
-        assert_marked(cx);
+        assert_away(cx, query.is_some());
+        let explanation = super::tests::close_outcome(cx);
+        assert!(
+            explanation.contains("Export & import") && explanation.contains("failed"),
+            "{explanation}"
+        );
+        if hidden {
+            assert!(drawn(
+                cx,
+                "settings-result-hosts-settings-idle-auto-suspend"
+            ));
+        } else {
+            assert_marked(cx);
+        }
+        if query == Some("migrate") {
+            cx.simulate_input(" replaces");
+            settle(cx);
+            assert!(drawn(cx, &format!("settings-result-transfer-{IMPORT_ID}")));
+            assert!(!drawn(cx, &format!("settings-result-transfer-{EXPORT_ID}")));
+        }
         click(cx, "settings-close");
         close_after_failure(cx);
     }
+}
+
+/// A refused command leaves no dirty draft once the field reloads. Only the unseen refusal can then prevent
+/// Close from skipping the error.
+fn refuse_closing_command(helm: &mut FakeHelm, cx: &mut VisualTestContext, save: u64) {
+    helm.reply(save, 400, Some(serde_json::json!("command refused")));
+    settle(cx);
+    let reads = super::tests::sent_reads(helm);
+    assert_eq!(reads.len(), 1, "{reads:?}");
+    assert_eq!(reads[0].1, "/api/checkout-post-clone");
+    helm.reply(reads[0].0, 200, Some(serde_json::json!({"command": null})));
+    settle(cx);
+}
+
+/// Neither failure leaves a draft. Close from a search hiding both must show the command refusal first, then
+/// the export failure on the next press. Painting the explanation in search counts as seeing neither one.
+#[gpui::test]
+fn close_reveals_a_hidden_closing_save_refusal_before_the_export_failure(cx: &mut TestAppContext) {
+    let (mut helm, cx, save) = saving_after_failure(cx);
+    search(cx, "idle auto-suspend");
+    assert_eq!(checkouts_row(cx), None);
+    assert!(!drawn(cx, super::tests::section_button(Section::Transfer)));
+    refuse_closing_command(&mut helm, cx, save);
+    assert_away(cx, true);
+    let explanation = super::tests::close_outcome(cx);
+    assert!(
+        explanation.contains("Checkouts") && explanation.contains("failed"),
+        "{explanation}"
+    );
+    click(cx, "settings-close");
+    assert_eq!(heading(cx).as_deref(), Some("Checkouts"));
+    assert_eq!(
+        label_of(cx, "checkout-post-clone-error").as_deref(),
+        Some("command refused")
+    );
+    assert!(shows_whole(cx, "checkout-post-clone-error", DIALOG_BODY));
+    assert_marked(cx);
+    click(cx, "settings-close");
+    close_after_failure(cx);
 }
 
 /// A refused folder save drops the draft, so neither that failure nor the export failure has a remaining edit to

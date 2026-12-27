@@ -1705,6 +1705,15 @@ fn measure_line(measurement: LineMeasurement, export_failed: bool) -> impl IntoE
 }
 
 impl SettingsDialog {
+    /// A new export supersedes the old failure just as seeing its line
+    /// settles it. Neither event acknowledges an unrelated form refusal.
+    fn clear_export_failure(&mut self) {
+        self.unseen_export_failure = false;
+        if matches!(self.close_outcome, Some(editing::CloseOutcome::Export)) {
+            self.close_outcome = None;
+        }
+    }
+
     /// A new export replaces the line and clears its mark. An import leaves both alone. Scroll to Import
     /// even under its own question, so the refusal is in view on Cancel (R-818J3). Export can finish under
     /// an unrelated question, where the page should stay put.
@@ -1716,7 +1725,7 @@ impl SettingsDialog {
     ) {
         match event {
             LineEvent::ExportStarted => {
-                self.unseen_export_failure = false;
+                self.clear_export_failure();
                 cx.notify();
             }
             LineEvent::ExportChanged { failed } => {
@@ -1754,7 +1763,7 @@ impl SettingsDialog {
             {
                 let _ = dialog.update(cx, |dialog, cx| {
                     if dialog.can_see_export_failure(window, cx) {
-                        dialog.unseen_export_failure = false;
+                        dialog.clear_export_failure();
                         cx.notify();
                     }
                 });

@@ -101,8 +101,9 @@ agent-integration part; the notice bell is in the notifications-notices part.
   alerts would have now (quiet-hours details in detail).
 - R-QW9BV: A line beside Send test says when the form has unsaved changes, the saved master switch is off, or both saved
   alert switches are off.
-- R-75NAZ: An ntfy save refused while Settings is closing keeps Settings open on the form with the reason; a reopened
-  Settings rereads the ntfy settings from the helm.
+- R-75NAZ: An ntfy refusal keeps its reason on the form. A close still waiting for that save shows the form (R-NR1D5).
+  If the closing Save sent or joined it, keep Settings open and show the form if the user waited, otherwise report the
+  failure in place even during search (R-MBG7X). A reopened Settings rereads the ntfy settings from the helm.
 
 ## Rules
 
@@ -484,4 +485,5 @@ The first visit to Notifications in a reopened Settings dialog reads the saved n
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_save_keeps_the_form_with_the_helms_words_until_closed,
-review
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_closing_save_leaves_typing_in_checkouts,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_closing_ntfy_refusal_is_visible_during_search, review

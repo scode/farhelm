@@ -3327,6 +3327,11 @@ retired: R-M5WZD
   custom agent, leaving resumption unchecked. The permanent help beside the switch explains which sessions need it,
   since Command tab sessions have their own resume command. Source is the `launcher-focus-and-custom-id` plan.
 
+- 2026-12-27 (R-MBG7X, R-75NAZ, R-NS0X3): a refusal during a closing Save used to take the user back to the failed form
+  even if they had started typing elsewhere. The same rule now applies to every reason the close stops. Show the page if
+  the user waited. Otherwise explain the problem in place, since search can hide even the marked row. A refusal that
+  left no draft can still stop the next close. Source is plan `stay-put-on-close-save`.
+
 ## Desktop app chrome
 
 - 2026-11-13 (R-NHE74): the maintainer decided that the desktop app's open-source notices live in an Open-Source Notices
