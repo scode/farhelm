@@ -90,3 +90,66 @@ All seven PRs passed independent Opus high reviews. The whole stack received a s
 the changes. We verified the final summary and comment corrections locally. The Gemini 4 Neon high wording review raised
 30 points. We addressed all 30, keeping the underlying error details and tailoring trust warnings to the particular
 launch. We checked those edits locally against the same rules. No product council decision was needed.
+
+### Landing
+
+The landing kept the newer Restart and reconnect behavior on main alongside the Codex goal check. If a recovered process
+might have changed the goal, Restart checks again after stopping it. On a host without an installation identity, the
+helm now takes the launch and connection from the same live session list. Host permissions explain that allowing
+commands never waives goal approval.
+
+A recording stays in the draft if you clear the text, remove an attachment or run a setting command during upload.
+Continue checks the model again before opening the microphone. Codex can split a configuration or history reply across
+reads. Recovery now gets the unfinished line from the host journal so the checkpoint doesn't contain a raw copy. If the
+journal has lost the prefix, normal missing-output handling applies.
+
+The maintainer accepted that Codex can persist folder trust before the first message even when the switch is off. The
+executor left one question for follow-up because only one version was tested with the alternative. Check whether
+omitting the explicit folder on thread creation preserves the intended working folder and saved trust across every
+supported launch path. At landing we also noted a possible improvement. Consider making the Codex endpoint and goal
+rules easier to find from the individual host setup and client files. The combined review covered both rules. We left
+the question of which files should point to them for a separate review because those files pass the requests along and
+do not decide the policy.
+
+We kept protocol 127 with the other unreleased changes. The launcher wording plan shared the agent picker, so we updated
+the focus tests and reviewed the combined screenshots. The sandbox advice was independent of how Codex runs. The
+seven-part review found the issues above. We also corrected the descriptions of when a prompt appears, which questions
+count as waiting and when Stop clears activity.
+
+Independent readers checked the three plans together and reviewed each rebased plan in full. Two further reviews covered
+the corrections. We checked the final disk wording and the test’s empty-editor assertion against the review findings.
+The wording review covered the new help and refusals. We kept the separate approval warning on both permissions and the
+distinction between a preparation limit and a host's actual disk.
+
+The SSH test worker used Linux on arm64 and the screenshot workers used Linux on x86-64. Checks ran through
+`python3 scripts/record-test-run.py`. The first `cargo nextest run --locked` selection covered Codex, restart, launch,
+permissions, templates, environments and related integration tests. Of 7,442 tests, eight failed
+(`b32b3840-5980-473a-8d21-7241248f1bd6`). The login-shell check returned early because zsh was absent. A second worker
+reproduced the seven template failures (`33d5ec83-1634-4318-b191-82665c367c10`). We focused the intended agent directly,
+scrolled Save into view and limited the hook timing test to agents that use terminal hooks.
+
+The narrower run cleared four failures and reproduced the four Save cases (`fae6bef0-bd95-49d6-bd91-f1be2c3fa38f`). A
+further build stopped on a borrow error before tests (`f8126927-85d3-4ac1-b14f-fd3aa9deebf4`). After moving the
+recording guard past the last use of the connection, all six focused checks passed
+(`6ecb4b87-bc1f-4232-944b-2fb7121262d5`).
+
+We reviewed the light and dark captures from `python3 scripts/check-gui-goldens.py --update` for Codex
+(`ae6fcd32-aed9-4a86-8b45-714d6189d061`) and the combined launcher (`0ef1abe2-8fb0-42be-b5e5-74f1f06bd65f`). They cover
+the overlapping settings and launcher scenes. Later changes to recording eligibility and command help don't change these
+scenes.
+
+Formatting, instruction, changelog, TODO and test-delay checks passed. `python3 -B scripts/spec-for check` reported no
+errors and 376 warnings. We skipped unrelated workspace suites, release checks and live vendor sessions. The changed
+paths had focused coverage and real agent runs require a separate request. CI runs only on demand.
+
+A separate `cargo nextest run --locked --lib` selection covering the helm, supervisor and protocol passed 1,461 of 1,462
+cases (`6aa96498-9c82-48d8-9e68-b714cc470df9`). We preserved “above the” in the disk message so the test still
+recognizes the refusal. After the client disconnected we found the completed x86-64 GUI and supervisor run in the saved
+output. All 5,688 selected tests passed at `39a0db71` (`cargo nextest run --locked --lib`,
+`dd1b1b1c-a06c-48b5-b4d5-1851a246e921`). The final arm64 run below covers the later edits.
+
+The final arm64 run passed all 6,005 selected GUI, supervisor and helm tests, including the disk limit and empty draft
+regressions (`cargo nextest run --locked --lib`, four slots, `6454c3eb-17a2-4061-ba0e-dbb52163eae6`). We retrieved the
+result by invocation after the local client disconnected. The two screenshot runs used the same picker and settings
+layout as the merged code. We reused those captures from `d28a483f` and `6debccf0` and verified the combined reference
+list after folding them into their respective PRs.
