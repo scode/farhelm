@@ -10,7 +10,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `confirm-stop-work.md` — Ask before stopping busy agents or live shells. (after `confirm-interrupted.md`)
 - [pending] `permanent-refusals-and-missing-hosts.md` — Explain lasting terminal and chat refusals and point to Delete when a sandbox or container is gone. (after `terminal-lost-input-warnings.md`)
 - [complete] `agent-command-guidance.md` — Clarify agent command help, restart guidance and checkout errors.
-- [landing b05022] `container-sandbox-guidance.md` — Explain container and sandbox setup, deletion and Resume.
 - [complete] `chat-and-file-guidance.md` — Clarify chat status, credential settings and file errors.
 - [complete] `host-install-guidance.md` — Clarify host controls, installation and uninstall messages.
 - [complete] `launcher-labels.md` — Match launcher, template and accessibility labels to the controls.
