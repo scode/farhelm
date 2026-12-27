@@ -2848,6 +2848,9 @@ pub(super) struct RowStat {
 }
 
 impl RowStat {
+    /// The drawer explains this label only when the agent reported completion without an exit status.
+    pub(super) const EXIT_UNKNOWN: &'static str = "exit unknown";
+
     /// The full label goes to the clipboard and screen reader even if the view draws a shorter one.
     pub(super) fn text(&self) -> String {
         let omitted = (self.omitted_parts > 0).then(|| parts_not_shown(self.omitted_parts));
@@ -2918,7 +2921,7 @@ fn tool_stat(call: &ToolCall) -> RowStat {
     let status = match call.outcome {
         None => "running",
         // Completion says the command ended, not how. Without these words the quiet row would read as success.
-        Some(ToolOutcome::Completed) if call.kind == ToolKind::Execute => "exit unknown",
+        Some(ToolOutcome::Completed) if call.kind == ToolKind::Execute => RowStat::EXIT_UNKNOWN,
         Some(ToolOutcome::Completed) => "",
         Some(ToolOutcome::Failed) => "failed",
         Some(ToolOutcome::Cancelled) => "cancelled",

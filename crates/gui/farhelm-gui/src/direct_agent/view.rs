@@ -989,12 +989,11 @@ impl ActivityParts {
 /// A prompt the editor refuses, because the stream's codec would refuse it.
 pub(crate) const TOO_LONG_TEXT: &str = "This prompt is too long to send. Shorten it and try again.";
 
-/// A prompt or a command refused because the surface cannot reach the agent right now (reconnecting). Neither waits
-/// here to go later: the supervisor holds the session's only queue (R-ATSYP), and a setting or a new conversation
-/// asked for minutes ago may no longer be what the user wants. The draft and its chips stay, so sending again once the
-/// agent is back is one key.
+/// A disconnected view keeps the draft and its chips but queues no prompts or commands (R-ATSYP).
+/// Both send paths use the same refusal so going live clears it. Some streams wait for a click on
+/// Reconnect, while a closed stream offers no button.
 pub(crate) const NOT_CONNECTED_TEXT: &str =
-    "Not connected to the agent, so this wasn't sent. Try again once it reconnects.";
+    "Not connected, so nothing was sent. Choose Reconnect if shown and retry.";
 
 /// A prompt refused because the supervisor already holds [`DIRECT_AGENT_MAX_QUEUED_PROMPTS`] for the agent, so it
 /// would refuse this one too ([`DirectAgentView::queue_would_refuse`]). A new draft stays in the editor.
@@ -1354,6 +1353,10 @@ pub(crate) const HELD_SUFFIX: &str = "  queued";
 
 /// A drawer head's hover help (R-4J7VJ: every clickable control says what it does).
 pub(crate) const DRAWER_HELP: &str = "Show or hide details";
+
+/// Completion alone doesn't tell us whether a command succeeded (R-F20D9).
+pub(crate) const EXIT_UNKNOWN_HELP: &str =
+    "Show or hide details. The agent didn't report whether the command succeeded.";
 
 /// The hover help of the row a stretch of work folds into.
 pub(crate) const WORK_HELP: &str = "Show or hide thoughts and tool calls";
@@ -7983,6 +7986,14 @@ impl DirectAgentView {
                             "Show or hide individual tool calls".into()
                         }
                         super::transcript::FoldKey::WorkGroup(_) => WORK_HELP.into(),
+                        super::transcript::FoldKey::Tool(_)
+                            if row
+                                .stat
+                                .as_ref()
+                                .is_some_and(|stat| stat.status == RowStat::EXIT_UNKNOWN) =>
+                        {
+                            EXIT_UNKNOWN_HELP.into()
+                        }
                         _ => DRAWER_HELP.into(),
                     };
                     let id = control_id(DRAWER_ID, &drawer);
