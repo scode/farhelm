@@ -22,8 +22,8 @@
 //!   app's bar did the same.
 //! - **Ask once, or not at all.** The question opens when any target the batch would act on would ask on its own row,
 //!   by the same policy ([`super::stop::asks`], [`super::delete::asks_row`]): a Stop with terminal tabs or a Delete of
-//!   anything alive, unless Skip session confirmations is on ([`super::menu::skips_questions`]), and always the Deletes
-//!   that switch never skips (R-CR7XB; "Environment sessions" below has more on theirs).
+//!   anything alive or interrupted, unless confirmations are skipped ([`super::menu::skips_questions`]), and always
+//!   the Deletes that switch never skips (R-CR7XB; "Environment sessions" below has more on theirs).
 //!   [`warnings`] keeps the risks of Stop and Delete visible above the rows in sidebar order. Restart/Replace
 //!   has a policy of its own ("Ask once before any replacement" below).
 //!   A row left out of the batch never makes the rest ask. Otherwise the batch starts at the press (R-BTHWQ).
@@ -352,6 +352,8 @@ pub(super) struct Target {
     status: Status,
     /// What the action does to this session, stated in full since the title precedes it.
     consequence: BulkStatement,
+    /// Keep the loss per session even when a shared environment warning is shortened on later rows.
+    deletes_interrupted: bool,
     /// Whether a Delete row adds the managed checkout's line.
     managed: bool,
     /// The precondition the request carries, frozen from the same row.
@@ -509,6 +511,7 @@ impl Target {
             ),
         };
         Target {
+            deletes_interrupted: action == Lifecycle::Delete && delete::interrupted(row),
             // An environment's checkouts go with it or are discarded, so its rows have no managed-checkout line.
             managed: action == Lifecycle::Delete
                 && environment.is_none()
@@ -566,6 +569,7 @@ impl Target {
             status: Status::of(row, pending),
             consequence,
             managed: false,
+            deletes_interrupted: false,
             guard,
             environment: None,
         }
@@ -1291,7 +1295,7 @@ impl DrawnAction {
                             row,
                             target.environment.is_some(),
                             skips_questions,
-                            delete::Asks::WhenAlive,
+                            delete::Asks::AliveOrInterrupted,
                         ),
                     };
                     DrawnTarget {
@@ -2068,11 +2072,18 @@ fn words(action: Action, targets: &[Target]) -> Words {
 /// deletions it never names.
 fn consequences(targets: &[Target]) -> impl Iterator<Item = BulkStatement> {
     let mut warned = HashSet::new();
-    targets.iter().map(move |target| match &target.environment {
-        Some(asked) if target.whole() && !warned.insert(target.host) => {
-            BulkStatement::new(asked.ui.also_deleted_whole())
+    targets.iter().map(move |target| {
+        let statement = match &target.environment {
+            Some(asked) if target.whole() && !warned.insert(target.host) => {
+                BulkStatement::new(asked.ui.also_deleted_whole())
+            }
+            _ => target.consequence.clone(),
+        };
+        if target.deletes_interrupted {
+            BulkStatement::new(format!("{} {}", statement.text(), delete::RESUME_LOSS))
+        } else {
+            statement
         }
-        _ => target.consequence.clone(),
     })
 }
 
@@ -2114,6 +2125,16 @@ fn warnings(targets: &[Target]) -> Vec<String> {
         };
         running += usize::from(may_run);
         tabs += usize::from(has_tabs);
+    }
+    let interrupted = targets
+        .iter()
+        .filter(|target| target.deletes_interrupted)
+        .count();
+    if interrupted > 0 {
+        lines.push(format!(
+            "Deleting removes any way to resume {interrupted} interrupted {} in Farhelm.",
+            session_noun(interrupted)
+        ));
     }
     if running > 0 {
         lines.push(format!(

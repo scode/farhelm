@@ -4670,3 +4670,19 @@ fn activation_click_cannot_stop_a_session(cx: &mut TestAppContext) {
     test_support::click(cx, "session-header-stop");
     assert_eq!(answered(&mut fake), [stop("a", true, true)]);
 }
+
+/// The header already asked about ended sessions. On interruption it must also explain
+/// why Delete matters even though the agent stopped.
+#[gpui::test]
+fn header_delete_warns_about_losing_resume(cx: &mut TestAppContext) {
+    let row = session("a").status(json!({"state":"interrupted"}));
+    let (mut fake, cx) = open_main(cx, snapshot_of(vec![entry(&row, 0)], false));
+    pending(&mut fake);
+    test_support::click(cx, "session-header-delete");
+    assert!(
+        texts(cx)
+            .iter()
+            .any(|text| text.contains("resume this interrupted session in Farhelm"))
+    );
+    assert!(pending(&mut fake).is_empty());
+}

@@ -33,10 +33,6 @@ consequences.
   session or several, that was opened while a sandbox was reconnecting still says Farhelm can't reach it once it is
   back. Confirming destroys the whole sandbox, though the marked session alone could now be deleted.
 
-- [`interrupted-sessions-deleted-without-question.md`](interrupted-sessions-deleted-without-question.md) — After a host
-  reboot, Delete in a session's row menu, or on any number of marked interrupted sessions, removes them on one click
-  with no question and no undo, although Restart could have resumed them. The open session's Delete asks.
-
 - [`stop-ends-working-agent-without-question.md`](stop-ends-working-agent-without-question.md) — With no terminal tabs
   open, one click on Stop ends a working agent and everything it started, such as a build, without asking. Restart of
   the same agent, which resumes the conversation, asks first.

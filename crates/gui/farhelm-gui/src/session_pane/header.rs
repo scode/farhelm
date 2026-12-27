@@ -849,7 +849,7 @@ impl SessionPane {
             }
             Action::Delete => {
                 // R-PWN9D: the header's Delete "asks first in the same anchored way, even for a session that has
-                // ended", unlike the row's, which deletes a session with nothing alive unasked.
+                // ended", where a tabless row can proceed directly after ordinary completion.
                 if let Some(ask) = delete::begin(target, delete_asks, cx) {
                     let again = self.ask_delete_again(window, cx);
                     self.ask(asking, ask, delete::confirming(Some(again)), window, cx);

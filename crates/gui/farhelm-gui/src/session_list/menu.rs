@@ -1285,7 +1285,7 @@ impl RowMenu {
         // the header can ask for confirmation when the menu would delete at once.
         let delete_shortcut = open
             && availability.get(SessionAction::Delete).is_available()
-            && delete::asks(&target, delete::Asks::WhenAlive)
+            && delete::asks(&target, delete::Asks::AliveOrInterrupted)
                 == delete::asks(&target, delete::Asks::UnlessSkipped);
         let stop_offer = availability.stop;
         let captured = self.action_frame.capture_with(

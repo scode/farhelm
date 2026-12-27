@@ -1925,6 +1925,10 @@ retired: R-CVE73
   Replace ask on permanently lost status even with confirmations skipped, and name sandboxes/containers in bulk Delete”
   and the maintainer's approval of plan `bulk-action-prompts-and-marks` and its rule texts.
 
+- 2026-12-26 (R-PAD9D, R-BTHWQ, R-5JTFV): The maintainer chose to ask once before deleting interrupted sessions, even
+  without a Resume offer. The user can lose the way back into a conversation in Farhelm even though capture only reads
+  the agent's records. Source: `interrupted-sessions-deleted-without-question.md` in #6855.
+
 ## Keyboard focus rulebook
 
 - 2026-12-26 (R-S0XCJ, R-K0SBY, R-D1FSJ) The maintainer chose to keep an expired SSH question open until dismissal. The

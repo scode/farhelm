@@ -6,9 +6,9 @@
 //! in `list/row.rs` and the stylesheet's `.delete-progress` and `.delete-spinner` rules at the reference commit. Here's
 //! the TLDR of the rules:
 //!
-//! - **Ask only when something is alive.** A session whose agent has ended and that lists no terminal tab is deleted at
-//!   once, with [`DeleteGuard::NothingAlive`], so the supervisor refuses if the row was stale and something runs after
-//!   all. Anything alive asks, unless the helm-wide **Skip session confirmations** preference is on, and then the click
+//! - **Ask about live work and interruptions.** After ordinary completion without tabs, the menu deletes at once.
+//!   An interruption still asks with the same [`DeleteGuard::NothingAlive`], so a stale row cannot kill a new run.
+//!   The helm-wide **Skip session confirmations** preference can skip either kind of question. Then the click
 //!   goes ahead with the guard of what the row showed. Open terminal tabs and a status Farhelm has lost for good ask
 //!   even then ([`always_asks`], R-CR7XB).
 //! - **The answer authorizes only what the question said.** The guard is chosen from the same row the question was
@@ -130,6 +130,16 @@ fn deleted_program(row: &SessionRow) -> String {
     }
 }
 
+/// An interruption can leave a way back into the conversation even when no process remains.
+/// The interruption alone matters here. A missing Resume offer must not make deletion silent.
+pub(super) fn interrupted(row: &SessionRow) -> bool {
+    row.info.status == farhelm_proto::SessionStatus::Interrupted
+}
+
+/// This holds even when Resume is unavailable today. The agent's own files are a separate matter.
+pub(super) const RESUME_LOSS: &str =
+    "You can't resume this interrupted session in Farhelm once it's deleted.";
+
 /// Only a single Delete can introduce the quoted title with "Delete anyway".
 fn consequence(row: &SessionRow) -> String {
     let agent = if matches!(row.info.status, farhelm_proto::SessionStatus::Exited { .. }) {
@@ -186,7 +196,7 @@ pub(crate) struct Frozen {
 /// An environment session's question is its lane's instead: the lane's consequence, the environment's name and the
 /// quoted title on one line, no checkout line, and the lane's answer ([`environment_delete`]). The whole lane starts on
 /// Cancel because it can destroy other sessions and their work. That also gives the delayed re-ask its harmless first
-/// answer.
+/// answer. An interruption adds a line before the quoted title, keeping the whole-environment warning first.
 ///
 /// The environment's name must stay off the consequence's line. The prompt draws a line of the app's own words whole
 /// and lets a line that names a host value shrink and scroll (R-66F7N), so with the name beside it a long title
@@ -205,16 +215,28 @@ pub(crate) fn question(row: &SessionRow, frozen: Frozen) -> Question<Frozen> {
         ),
     };
     let question = Question::new("Delete session", answer, frozen);
+    // A lane warning must come first. The ordinary program line introduces the title, so it comes last.
+    let warn = |question: Question<Frozen>, warning: &'static str| {
+        if interrupted(row) {
+            question.line(warning)
+        } else {
+            question
+        }
+    };
     let question = match &environment {
         Some(asked) => {
-            let question = question.line(asked.lane_consequence());
+            // The sandbox warning can take nine lines. Leave room for at least one line of the name.
+            let question = warn(
+                question.line(asked.lane_consequence()),
+                "Once deleted, you can't resume in Farhelm.",
+            );
             if asked.lane == environment_delete::Lane::Whole {
                 question.starts_on_cancel()
             } else {
                 question
             }
         }
-        None => question.line(consequence(row)),
+        None => warn(question, RESUME_LOSS).line(consequence(row)),
     };
     let named = HostSentence::new(SharedString::from(format!("session-delete-title-{key}")));
     let named = match &environment {
@@ -243,7 +265,7 @@ pub(crate) const MANAGED_CHECKOUT: &str = "The managed checkout stays while anot
 // ---- Starting a Delete -----------------------------------------------------------------------------------------------
 
 impl SessionList {
-    /// Delete `target`'s row at `mark`: delete it at once when nothing shows alive or confirmations are skipped (with
+    /// Delete `target`'s row at `mark`: delete it after ordinary completion or when confirmations are skipped (with
     /// the exceptions of R-CR7XB, [`asks_row`]), and otherwise ask, beside the row's menu button while the row is in
     /// the list's view and centered when it is not (scrolled away).
     /// Called after checking that the live session accepts a new action. The screenshot goldens ask without a click.
@@ -254,7 +276,7 @@ impl SessionList {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(ask) = begin(target, Asks::WhenAlive, cx) {
+        if let Some(ask) = begin(target, Asks::AliveOrInterrupted, cx) {
             let again = self.ask_again_at_row(window, cx);
             self.ask_about_row(&target.key, ask, mark, confirming(Some(again)), window, cx);
         }
@@ -294,9 +316,8 @@ impl SessionList {
 /// How readily a Delete asks where it was pressed, beyond the Deletes that ask from everywhere ([`asks_row`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Asks {
-    /// Only when the row shows something alive, and not while the preference skips questions: a session's menu and the
-    /// marked bar.
-    WhenAlive,
+    /// The row menu and marked bar ask about live work and interruptions unless skipped.
+    AliveOrInterrupted,
     /// Unless the preference skips questions: the header's Delete and its shortcut (R-PWN9D).
     UnlessSkipped,
     /// Whatever the preference says: the Mac's Cmd+W right after a shown terminal tab went, which was most likely meant
@@ -332,7 +353,9 @@ pub(super) fn asks_row(
     is_environment
         || always_asks(row)
         || match pressed {
-            Asks::WhenAlive => !skips_questions && !shows_nothing_alive(row),
+            Asks::AliveOrInterrupted => {
+                !skips_questions && (interrupted(row) || !shows_nothing_alive(row))
+            }
             Asks::UnlessSkipped => !skips_questions,
             Asks::Always => true,
         }

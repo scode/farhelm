@@ -665,7 +665,8 @@ test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_bare_
 
 ### R-5JTFV: Capture is read-only on vendor records
 
-Farhelm never writes to them.
+Farhelm never writes to them. Losing the chance to resume a deleted session in Farhelm (R-PAD9D) does not mean capture
+removed the agent's record.
 
 enforced_by: review
 

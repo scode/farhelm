@@ -149,7 +149,7 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   drawing and `Actionable::allows_action` for the live check before confirmation or direct dispatch. No private
   availability flags or boolean parameters to select availability checks. Resume host uses the standalone helper, Rename
   and the status dot share `menu::refused`, and open questions keep visible refusals (surface differences and bulk
-  actions in detail).
+  actions in detail). Row and header Delete both ask on interruption unless skipped.
 - R-M9ES0: Withhold plain Stop on unresolved hosts, with an explanation. Single-session and bulk Stop recheck the host
   at dispatch.
 - R-0AM7N: For plain Stop, Restart, Rename, ordinary Delete, Replace, New terminal and closing a tab, only a 504 with
@@ -163,7 +163,7 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   Errors pin the snapshot's failed run across Stop/Delete/Replace (even with confirmations skipped), and a run or
   ended-state change requires a fresh action or bulk answer (accepted same-text bulk re-arming gap in detail). When a
   direct Error counts as ended, Delete and Replace say the agent failed without claiming it ended, may still run or
-  never started.
+  never started. An interruption can require a Delete question even with the nothing-alive guard (R-PAD9D).
 - R-M29V6: Plain Replace asks the shared YOLO question; its guarded answer sends the Replace-with request, marked as
   copied from the source (R-2ET33), with the original host incarnation, the Delete guard and a Guarded permission
   selection.
@@ -475,8 +475,9 @@ Keep the surface differences the product specifies (R-KJ5VF).
   Replace with for Replace on legacy, Cursor and old Grok sessions (R-ZW3YM, R-2DFP2).
 - A toolbar button can use `Button::busy` to keep an explanation keyboard-reachable where a menu uses
   `MenuItem::disabled`. An unavailable Restart alone never closes off its caret menu (R-46TP5, R-CTR2H).
-- Header Delete asks even for an ended session where the row can proceed directly, subject to the skip preference
-  (R-PWN9D, R-CR7XB). The Delete shortcut invokes header Delete (R-X3S14).
+- Header Delete asks even for an ordinarily completed session where the row can proceed directly. For an interrupted
+  session both ask, with or without Resume, subject to the skip preference (R-PWN9D, R-CR7XB). The Delete shortcut
+  invokes header Delete (R-X3S14).
 
 The unavailable card's **Resume host** targets a standalone host (R-HBM0E). Use the standalone helper in
 `session_list::availability` for both drawing and dispatch. Rename and the status dot check retirement and
@@ -567,10 +568,10 @@ agent ended (`agent_ended`). Until then, Stop, session Delete and Replace (inclu
 from that same snapshot. Refuse before teardown and require a fresh action if the run has changed or cannot be
 identified, even when the new run shows the same Error. Once the row shows the agent ended, they take the ended-agent
 guards and carry no run. Delete and Replace word it as an agent that failed (without claiming it may still run, has
-ended, or never started). A tabless row's Delete from the row menu needs no question, as for any ended session (the
-header Delete still asks, R-PWN9D, and an environment's Delete always asks). A change of run, or of whether the agent is
-shown ended, in an open bulk Stop, Delete, or Stop and suspend question requires a fresh answer even when all the words
-stay the same.
+ended, or never started). As on ordinary completion, the tabless row can then skip the ordinary Delete question (header
+Delete still asks, R-PWN9D, and an environment's Delete always asks). An interrupted session needs confirmation even
+without Resume, subject to the skip preference (R-PAD9D). A change of run, or of whether the agent is shown ended, in an
+open bulk Stop, Delete, or Stop and suspend question requires a fresh answer even when all the words stay the same.
 
 Accepted gap: that fresh answer needs only one frame of the reworded question on screen (R-45WFZ). When a newer run
 failed with the same error text, the user sees no change, and Confirm then carries the newer run (R-G7ACS).

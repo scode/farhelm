@@ -77,6 +77,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   `trash-row-delete-asks-nothing.md` (R-HVZFM). The settle pause still guards the initial press. The question now holds
   the checkout ID and host incarnation through confirmation so a refresh cannot change the target.
 
+- 2026-12-26 (R-08Z5Q, R-5939G): The maintainer chose the same question for an interrupted session from the row and
+  header. No process need remain for Delete to cost the user a chance to resume. Source:
+  `interrupted-sessions-deleted-without-question.md` in #6855.
+
 ## Rule moves
 
 - 2026-12-12 (R-RXT95, R-75PZX): R-RXT95 bound both the session list and the session pane; its pane half, which store

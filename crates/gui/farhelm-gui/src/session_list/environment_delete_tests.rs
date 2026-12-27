@@ -515,6 +515,13 @@ fn the_header_and_the_shortcut_always_ask_an_environment_delete(cx: &mut TestApp
 /// Whether the warning fits depends on where it wraps, so this runs on the real text system (R-VE9DD).
 #[test]
 fn a_huge_title_leaves_an_environment_deletes_warning_and_answers_whole() {
+    check_environment_question(false);
+    check_environment_question(true);
+}
+
+/// The interruption warning competes with the title for the last line of the smallest prompt.
+/// Check both layouts so adding a warning cannot hide which session the answer applies to.
+fn check_environment_question(interrupted: bool) {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let title = "x".repeat(20_000);
         for (provider, state, warning, names, starts_on) in [
@@ -548,7 +555,13 @@ fn a_huge_title_leaves_an_environment_deletes_warning_and_answers_whole() {
             ),
         ] {
             let host = environment_host(provider, state);
-            let (mut fake, cx) = open(cx, &[(session("a").title(&title), 0)], false, &host);
+            let row = session("a").title(&title);
+            let row = if interrupted {
+                row.status(json!({"state":"interrupted"}))
+            } else {
+                row
+            };
+            let (mut fake, cx) = open(cx, &[(row, 0)], false, &host);
             cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
             test_support::settle(cx);
             deletes(&mut fake);
@@ -591,9 +604,14 @@ fn a_huge_title_leaves_an_environment_deletes_warning_and_answers_whole() {
                 "the warning is painted whole"
             );
 
+            if interrupted {
+                assert!(lines[1].text.contains("resume"));
+                assert_eq!(lines[1].visible_bounds, lines[1].bounds);
+            }
             // The line of host values: its painted box, and the part of it in view.
             let named = |cx: &mut VisualTestContext| {
-                let line = texts_within(&frame(cx), "prompt").swap_remove(1);
+                let line =
+                    texts_within(&frame(cx), "prompt").swap_remove(1 + usize::from(interrupted));
                 let words = painted_words(&line.text);
                 assert!(words.starts_with(names), "{:?}", words.get(..60));
                 assert!(words.ends_with("xx\""));
