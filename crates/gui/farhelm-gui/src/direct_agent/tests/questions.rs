@@ -516,6 +516,7 @@ fn a_form_that_would_interrupt_stays_a_strip_until_it_is_opened(cx: &mut TestApp
             Doing::Permission => {
                 assert!(status.contains("2 waiting"), "{status}");
                 assert!(h.control(ANSWER_ID).is_none(), "the permission comes first");
+                tab_to_answers(&mut h);
                 keyboard(&mut h, "n", false);
                 assert_eq!(h.sent(), [answered("r1", "o-no")]);
                 h.send(resolved("r1", "o-no"));
@@ -1208,11 +1209,9 @@ fn a_permission_request_takes_the_place_of_an_open_form(cx: &mut TestAppContext)
     assert!(!h.dock_drawn());
     assert!(test_support::drawn(h.cx, ASK_BAR_ID));
     assert!(h.status().contains("2 waiting"), "{}", h.status());
-    assert!(
-        h.editor_focused(),
-        "focus is where the permission's keys work"
-    );
+    assert!(h.editor_focused(), "the request leaves focus in chat");
     advance(h.cx, ASK_GUARD);
+    tab_to_answers(&mut h);
     keyboard(&mut h, "2", false);
     assert_eq!(h.sent(), [answered("r1", "o-always")]);
     h.send(resolved("r1", "o-always"));

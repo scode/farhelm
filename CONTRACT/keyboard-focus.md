@@ -973,7 +973,7 @@ test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_i
 
 A question is destructive if it offers a danger-tier answer. The default Tab order includes text fields, pop-ups and all
 enabled answers to a destructive question, including Cancel. Keyboard-only users reach other buttons with the system's
-Keyboard navigation setting or Option-Tab.
+Keyboard navigation setting or Option-Tab. For Tab from chat to permission answers, see R-N40W8.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::tab_skips_buttons_unless_every_control_is_reached_and_option_tab_reaches_them,

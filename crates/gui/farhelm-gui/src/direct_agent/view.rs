@@ -153,9 +153,9 @@
 //!
 //! While a permission request waits, the view's own key listener (never a keymap binding, R-AMSNJ) answers it: `y`
 //! allows once, `a` allows always, `n` rejects, a digit picks that option, and Up, Down and Enter pick and answer.
-//! Those plain keys act only while the editor is empty and no input method is composing, so a prompt being typed is
-//! never read as an answer. Empty means no text and no completed attachment: a chip alone is a prompt, and Enter sends
-//! it (`DirectAgentView::has_draft`, R-N40W8). With a draft, Alt with a digit answers instead, and the bar's hints
+//! Letters and digits answer only on the option buttons. Tab from chat reaches them even on Mac, and Escape
+//! returns to the draft. Up, Down and Enter still pick and answer in an empty editor (no text or completed
+//! attachment, R-N40W8). Alt with a digit answers even with a draft. The bar's hints
 //! say which keys apply. Every key and every click on an answer waits out a short guard after the request is shown
 //! ([`ASK_GUARD`]), so a key or click already on its way as it arrived lands on nothing rather than approving something
 //! unread. Past the guard only a fresh press answers: a held key's auto-repeat, Alt with a digit included, goes on to
@@ -184,8 +184,8 @@
 //! something unread. Losing any of these disarms the record ([`RenderedAsk::disarm`]), and the next uncovered frame to
 //! be shown starts over. The pick stays, since the question is still the same one.
 //!
-//! The guard starts again when the editor empties too (R-N40W8). A draft turns the plain keys into typing, so the moment
-//! it goes they mean answers again, and the second of two quick Enters meant for a message would approve what the
+//! The guard starts again when the editor empties too (R-N40W8). Enter can then answer again, so without the pause
+//! the second of two quick Enters meant for a message would approve what the
 //! message was about. The record remembers whether it was last drawn with a draft ([`RenderedAsk::drafted`]), which
 //! covers a sent message, a slash command, Ctrl+C, deleted text and a removed attachment without any of them knowing
 //! about the request. A click can arrive before that draw, so the check every answer passes looks for a vanished draft
@@ -1939,6 +1939,8 @@ struct RenderedAsk {
     details: ScrollHandle,
     /// A new presentation starts at the first row even if a reconnect preserves a pick further down.
     options: ScrollHandle,
+    /// Only these buttons take plain answer keys. A replacement request must never inherit that focus.
+    buttons: Vec<FocusHandle>,
     /// Each option has its own presentation gate. Scrolling a different option into view must not disable
     /// one that remained visible, and a redraw for a key can precede presentation (R-TS3VJ).
     visible: Rc<RefCell<Vec<ActionFrame<bool>>>>,
@@ -1956,6 +1958,14 @@ struct RenderedAsk {
 }
 
 impl RenderedAsk {
+    /// Follow actual keyboard focus, including a click or a reverse Tab into the bar. The editor's
+    /// highlighted choice is independent of focus and cannot enable single-key answers.
+    fn focused_button(&self, window: &Window) -> Option<usize> {
+        self.buttons
+            .iter()
+            .position(|button| button.is_focused(window))
+    }
+
     /// The user can no longer see the bar or act on it, or is only now getting it back. Forget everything that says
     /// they have seen it: the guard's start, each option's presentation and a press under way. Dropping the guard cell
     /// cancels any pending callback for that drawing. The next uncovered draw starts over
@@ -4742,7 +4752,7 @@ impl DirectAgentView {
     }
 
     /// Whether the editor holds a draft as the answer keys see it: any text, even a space, or a completed attachment.
-    /// The one predicate for Enter, the plain answer keys, the arrows' pick and the bar's key hints, so none of them
+    /// The one predicate for Enter, the arrows' pick and the bar's key hints, so none of them
     /// reads an editor holding only chips as empty (R-N40W8, R-P8XKC). An attachment alone is a prompt, and Enter
     /// pressed to send it must never approve the waiting request instead. Uploads still under way are not chips yet and
     /// do not count (R-1S9PD).
@@ -4829,8 +4839,56 @@ impl DirectAgentView {
         }
     }
 
+    /// Tab from chat visits each answer even when the platform normally skips buttons. They are drawn
+    /// before the editor, so resume the window's walk from the editor after the last one. Otherwise
+    /// Tab would cycle from the last answer to the editor and back into the same request forever.
+    fn tab_to_answer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(ask) = &self.rendered_ask else {
+            return false;
+        };
+        let next = match ask.focused_button(window) {
+            Some(index) => index + 1,
+            None if self.editor_has_focus(window, cx)
+                && self.ask_uncovered(window, cx)
+                && self
+                    .composer_state()
+                    .is_some_and(|state| !state.is_composing(window, cx)) =>
+            {
+                0
+            }
+            None => return false,
+        };
+        if let Some(button) = ask.buttons.get(next) {
+            focus::focus_control(button, &focus::Mark::take(cx), window, cx);
+            cx.notify();
+            return true;
+        }
+        if next != 0 {
+            self.forward_focus(window, cx);
+        }
+        false
+    }
+
+    /// Leaving the answers is navigation. Consume repeats too, so holding Escape cannot also
+    /// take back a queued message or stop the agent.
+    fn leave_answers(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self
+            .rendered_ask
+            .as_ref()
+            .and_then(|ask| ask.focused_button(window))
+            .is_none()
+        {
+            return false;
+        }
+        if !focus::key_held(cx) {
+            self.forward_focus(window, cx);
+            cx.notify();
+        }
+        true
+    }
+
     /// Which drawn option `keystroke` answers with, if it answers at all: Alt with a digit at any time, the plain
-    /// letters and digits only with no draft (neither text nor chips), and nothing while an input method composes or
+    /// letters and digits only on an answer button, and nothing while an input method composes or
     /// before the guard. It reads the keystroke alone, so it cannot tell a repeat from a press: the caller
     /// ([`Self::key_down`]) asks only for fresh presses.
     fn ask_key(
@@ -4842,7 +4900,8 @@ impl DirectAgentView {
         if !self.ask_ready(window, cx) {
             return None;
         }
-        let options = &self.rendered_ask.as_ref()?.request.options;
+        let ask = self.rendered_ask.as_ref()?;
+        let options = &ask.request.options;
         let composer = self.composer.as_ref()?;
         if composer.state.is_composing(window, cx) {
             return None;
@@ -4860,7 +4919,7 @@ impl DirectAgentView {
         {
             return digit;
         }
-        if modifiers.modified() || self.has_draft(cx) {
+        if modifiers.modified() || ask.focused_button(window).is_none() {
             return None;
         }
         let first_of = |kinds: &[PermissionOptionKind]| {
@@ -4884,10 +4943,9 @@ impl DirectAgentView {
     /// binds none of these keys, so each reaches here; everything else goes on to the editor untouched.
     ///
     /// Only a fresh press answers the ask (R-N40W8, R-K1HWE). A held key's auto-repeat is left alone, not consumed, so
-    /// it types into the editor as any held key does there; that draft then keeps the plain keys from answering until
-    /// the user clears it. A plain key with no native key identity, which is how a Wayland input method's committed
-    /// character arrives, never answers either and types as well; Alt with a digit still answers. The paging keys and
-    /// the copy chord still act on repeats, as scrolling and copying are harmless to repeat.
+    /// it types into the editor as any held key does there. A plain key with no native key identity, which is how
+    /// a Wayland input method's committed character arrives, never answers either. Alt with a digit still answers.
+    /// The paging keys and the copy chord still act on repeats, as scrolling and copying are harmless to repeat.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
@@ -4915,10 +4973,8 @@ impl DirectAgentView {
         if !self.dock_open() && self.editor_has_focus(window, cx) {
             self.editor_used(cx);
         }
-        // A repeat never answers. The guard and the empty-editor rule cannot stand in for this: when something else
-        // empties the editor (a click on a slash-menu choice clears it and leaves focus there), the guard starts again,
-        // but a key held since before then would answer as soon as it is over. Only the platform's held flag tells its
-        // repeats from a new press.
+        // A key held while focus moves onto an answer can outlast the guard. Only a fresh press
+        // there can choose the option, even if the editor is empty.
         if event.is_held {
             return;
         }
@@ -7181,19 +7237,27 @@ fn alt_digit(digit: impl std::fmt::Display) -> String {
 /// The ask bar's line of the keys that answer `options` now (see "Answering by key"): only the letters whose kind of
 /// option the request offers, and the digits it has options for (`1` or `1–N`, at most 9), so no hint names a key
 /// the request has no answer for. It knows nothing of whether they answer yet: the bar keeps the line's room but
-/// hides it while the request takes no answer (`DirectAgentView::ask_bar`). With a draft (text or a completed
-/// attachment, `DirectAgentView::has_draft`), only Alt with a digit answers.
-fn ask_hint(options: &[PermissionOption], draft: bool) -> String {
+/// hides it while the request takes no answer (`DirectAgentView::ask_bar`). The editor and
+/// the answers have different shortcuts, and the open slash menu already uses Tab.
+fn ask_hint(options: &[PermissionOption], focused: bool, draft: bool, menu: bool) -> String {
     let count = options.len().min(9);
     let digits = match count {
         0 => None,
         1 => Some("1".to_owned()),
         n => Some(format!("1–{n}")),
     };
-    if draft {
-        return digits.map_or_else(String::new, |digits| {
-            format!("{} answers while you type", alt_digit(digits))
-        });
+    if !focused {
+        let Some(digits) = digits else {
+            return String::new();
+        };
+        if menu {
+            return format!("{} to answer", alt_digit(digits));
+        }
+        let mut keys = vec!["Tab to answers".to_owned(), alt_digit(digits)];
+        if !draft {
+            keys.push("↑↓ then Enter".to_owned());
+        }
+        return keys.join(" · ");
     }
     let offers =
         |kinds: &[PermissionOptionKind]| options.iter().any(|option| kinds.contains(&option.kind));
@@ -7211,7 +7275,13 @@ fn ask_hint(options: &[PermissionOption], draft: bool) -> String {
         parts.push("n reject".to_owned());
     }
     if let Some(digits) = digits {
-        parts.push(format!("{digits}, or ↑↓ then Enter"));
+        parts.push(digits);
+        // With the slash menu open a recording and a file reminder can leave just
+        // one line at maximum zoom. Keep all the offered shortcuts on that line.
+        if menu {
+            return parts.join(", ");
+        }
+        parts.push("Esc back".to_owned());
     }
     parts.join(" · ")
 }
@@ -9019,6 +9089,11 @@ impl DirectAgentView {
             self.rendered_ask = Some(RenderedAsk {
                 connection: self.connection,
                 request: ask.clone(),
+                buttons: ask
+                    .options
+                    .iter()
+                    .map(|_| cx.focus_handle().tab_stop(true))
+                    .collect(),
                 drawing: self.next_ask_drawing,
                 details: ScrollHandle::new(),
                 options: ScrollHandle::new(),
@@ -9032,8 +9107,7 @@ impl DirectAgentView {
             });
             self.next_ask_drawing += 1;
         }
-        // Text or a chip in the editor turns the plain keys into typing, so the hints and the keys beside the
-        // options name Alt with a digit and no option stands out as Enter's pick.
+        // Emptying the draft enables Enter, independently of focus on an answer button.
         let draft = self.has_draft(cx);
         if let Some(rendered) = &mut self.rendered_ask
             && std::mem::replace(&mut rendered.drafted, draft)
@@ -9140,13 +9214,14 @@ impl DirectAgentView {
                 )
             }
         };
+        let focused = rendered.focused_button(window).is_some();
         let mut occurrences = HashMap::new();
         let options = ask.options.iter().enumerate().map(|(index, option)| {
-            // The key that answers with this option now: its digit with no draft, Alt with it past one. Only the digits
+            // The plain digit only answers while a button holds focus. Only the digits
             // 1 to 9 answer (`ask_key`), so an option past the ninth gets no hint rather than a `10` no key types, as
             // the bar's line of keys stops at 9 too (`ask_hint`, R-N40W8, R-K1HWE).
             let key = (index < 9).then(|| {
-                if draft {
+                if !focused {
                     alt_digit(index + 1)
                 } else {
                     (index + 1).to_string()
@@ -9160,11 +9235,14 @@ impl DirectAgentView {
             let sentence = HostSentence::new(format!("direct-agent-ask-label-{identity}"))
                 .host(&HostText::from_host(option.label.as_str()));
             let label = sentence.accessible_name();
+            // Keep the shortcut column the same width across focus changes. A label wrapping
+            // on mouse-down could otherwise move the button before the click completes.
+            let key_width = key
+                .as_ref()
+                .map(|_| compact_width(window, alt_digit(index + 1).into()));
             let width = compact_width(window, label.clone())
                 + px(18.)
-                + key.as_ref().map_or(px(0.), |key| {
-                    compact_width(window, key.clone().into()) + px(6.)
-                });
+                + key_width.map_or(px(0.), |width| width + px(6.));
             // A busy button is announced as unavailable but not why, so its name has to carry the reason
             // (`Button::busy`). It is a sentence of its own because the drawn label and the width measured from it must
             // not change.
@@ -9176,7 +9254,7 @@ impl DirectAgentView {
                     .accessible_name()
             });
             let view = cx.weak_entity();
-            let primary = index == pick && !draft;
+            let primary = index == pick && !draft && !focused;
             let button = Button::new(
                 format!("{ASK_OPTION_ID}-{identity}"),
                 label,
@@ -9187,6 +9265,7 @@ impl DirectAgentView {
                 }),
                 Role::Button,
             )
+            .focus(&rendered.buttons[index])
             .when_some(blocked_name, Button::accessible_name)
             // The key hint is drawn beside the label and is no part of the button's name.
             .on_dark(true)
@@ -9196,8 +9275,9 @@ impl DirectAgentView {
                     .flex_row()
                     .min_w_0()
                     .gap(px(6.))
-                    .children(key.map(|key| {
+                    .children(key.zip(key_width).map(|(key, width)| {
                         div()
+                            .w(width)
                             .flex_none()
                             // Fainter than the name it stands beside, but not on a busy button: its name is the
                             // fainter of the two there, and a key that does nothing would stand out.
@@ -9254,7 +9334,12 @@ impl DirectAgentView {
             .when(self.clear_refusal.is_none(), |list| list.pl(self.gutter()))
             .children(options);
         let scroll = &rendered.options;
-        let hint = ask_hint(&ask.options, draft);
+        let hint = ask_hint(
+            &ask.options,
+            focused,
+            draft,
+            self.slash_shown_open(window, cx).is_some(),
+        );
         Some(
             div()
                 .id(ASK_BAR_ID)
@@ -9295,7 +9380,26 @@ impl DirectAgentView {
                         .relative()
                         // Hidden rather than left out, so nothing under it moves when the keys come or go. The hint can
                         // take two lines in a narrow pane, and that room stays too.
-                        .child(div().when(busy, |keys| keys.invisible()).child(hint))
+                        // The editor and button hints can wrap differently. Share a grid cell so
+                        // taking focus on mouse-down never shifts the button out from under a click.
+                        .grid()
+                        .grid_cols(1)
+                        .child(div().row_start(1).col_start(1).min_w_0().invisible().child(
+                            ask_hint(
+                                &ask.options,
+                                !focused,
+                                draft,
+                                self.slash_shown_open(window, cx).is_some(),
+                            ),
+                        ))
+                        .child(
+                            div()
+                                .row_start(1)
+                                .col_start(1)
+                                .min_w_0()
+                                .when(busy, |keys| keys.invisible())
+                                .child(hint),
+                        )
                         .when(card_waits, |keys| {
                             keys.child(
                                 // Laid over the hidden keys, so its own size never counts.
@@ -11033,13 +11137,19 @@ impl Render for DirectAgentView {
                     // Shift+Tab is another action and goes on untouched, so the transcript stays reachable backwards
                     // (R-7Q1B1).
                     .capture_action(cx.listener(|view, _: &actions::FocusNext, window, cx| {
-                        if view.complete_slash(window, cx) || view.dock_tab(window, cx) {
+                        if view.complete_slash(window, cx)
+                            || view.dock_tab(window, cx)
+                            || view.tab_to_answer(window, cx)
+                        {
                             cx.stop_propagation();
                         }
                     }))
                     // Escape in a form, or on the buttons beside its line, comes before the window's own uses of it.
                     .capture_action(cx.listener(|view, _: &actions::Dismiss, window, cx| {
-                        if view.dock_escape(window, cx) || view.controls_escape(window, cx) {
+                        if view.leave_answers(window, cx)
+                            || view.dock_escape(window, cx)
+                            || view.controls_escape(window, cx)
+                        {
                             cx.stop_propagation();
                         }
                     }))

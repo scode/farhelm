@@ -884,7 +884,7 @@ fn a_refusal_may_answer_a_permission(cx: &mut TestAppContext) {
         h.present();
         assert!(test_support::drawn(h.cx, ASK_BAR_ID));
         advance(h.cx, ASK_GUARD);
-        keyboard(&mut h, "y", false);
+        keyboard(&mut h, "alt-1", false);
         assert_eq!(h.sent(), [answered("r1", "o-once")]);
         h.send(Event::Notice {
             kind: NoticeKind::InputRefused,

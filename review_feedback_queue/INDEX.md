@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`first-letter-answers-permission-request.md`](first-letter-answers-permission-request.md) — While an agent's
-  permission request waits, a message begun in the empty prompt editor answers it: a first `a` allows always, `y` allows
-  once and `n` rejects, without confirmation or undo.
-
 - [`second-enter-approves-permission-request.md`](second-enter-approves-permission-request.md) — A user who objects to
   an agent's permission request in words sees it still waiting and presses Enter again, which picks the highlighted
   first answer, normally Allow, for the very action they objected to.

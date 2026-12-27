@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-7Q1B1, R-K1HWE, R-DBDAA) The maintainer chose to separate typing from answering by focus. Tab from chat
+  reaches the answers even on a Mac that normally skips buttons. Escape there gives the draft focus again. See R-N40W8
+  in the root history.
+
 - 2026-12-26 (R-A70GF, R-F20D9) The maintainer chose in-memory recovery after a host reboot. The host can lose even a
   saved queue, so the last observed messages have to outlive both the outbox entries and the chat view.
 

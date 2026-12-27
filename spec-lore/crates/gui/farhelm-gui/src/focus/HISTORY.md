@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-26 (R-AMSNJ) The maintainer chose to let the user start typing in an empty chat without risking a permission
+  grant. Plain letter and digit shortcuts belong to the answers once focused. See R-N40W8 in the root history.
+
 - 2026-12-26 (R-MC09V) The decision on `mac-tab-keeps-delete-chosen.md` made destructive questions an exception to the
   Mac default of skipping buttons. See R-HHRNV in the root history.
 
