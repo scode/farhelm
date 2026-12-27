@@ -84,11 +84,13 @@ def verify(tag, data, members, directory=Path("published")):
         with (directory / item["name"]).open("xb") as stream:
             subprocess.run(api(f"releases/assets/{int(item['id'])}") + ["-H", "Accept: application/octet-stream"],
                            stdout=stream, check=True, timeout=180)
+    # Capture the event checkout's installer before running a downloaded CLI.
+    installer = digest(Path("scripts/install.sh"))
     validate(directory, data["hashes"])
     # validate checked the exact public bytes against these hashes. The fifth
     # input comes from the event checkout, independent of subsequent tag moves.
     # Keep the log and unsigned comparison file identical down to the final LF.
-    hashes = {**data["hashes"], "install.sh": digest(Path("scripts/install.sh"))}
+    hashes = {**data["hashes"], "install.sh": installer}
     sums = "".join(f"{hashes[name]}  {name}\n" for name in sorted(hashes))
     with (directory / "SHA256SUMS").open("xb") as stream:
         stream.write(sums.encode("ascii"))

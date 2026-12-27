@@ -63,6 +63,7 @@ jobs:
         shell: bash
         run: |
           test "$READY" = true && [[ "$CHECKSUMS" =~ ^[1-9][0-9]*$ ]] || exit 1
-          printf 'Verified %s at %s · [Unsigned SHA256SUMS (artifact %s)](%s/%s/actions/runs/%s/artifacts/%s)\n' \
-            "$GITHUB_REF_NAME" "$GITHUB_SHA" "$CHECKSUMS" "$GITHUB_SERVER_URL" \
-            "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$CHECKSUMS" >> "$GITHUB_STEP_SUMMARY"
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          printf 'Verified %s at %s · [Attempt %s](%s/attempts/%s) · [Unsigned SHA256SUMS (artifact %s)](%s/artifacts/%s)\n' \
+            "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" "$run" "$GITHUB_RUN_ATTEMPT" \
+            "$CHECKSUMS" "$run" "$CHECKSUMS" | tee -a "$GITHUB_STEP_SUMMARY"

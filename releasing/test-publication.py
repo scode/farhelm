@@ -5,6 +5,7 @@ import hashlib
 import json
 import subprocess
 import tempfile
+import textwrap
 import payloads
 import unittest
 from unittest.mock import patch
@@ -141,7 +142,29 @@ class PublicationTests(unittest.TestCase):
         self.assertIn("needs.validate.result == 'success'", ready)
         self.assertIn("needs.validate.outputs.complete == 'yes'", ready)
         self.assertIn("CHECKSUMS: ${{ needs.validate.outputs.checksums }}", ready)
-        self.assertIn('[[ "$CHECKSUMS" =~ ^[1-9][0-9]*$ ]] || exit 1', ready)
+
+    def test_ready_script(self):
+        """A retry must link the exact validator output in both the CLI log and the web summary."""
+        ready = Path(".github/workflows/release.yml").read_text().split("  ready:\n")[1]
+        script = textwrap.dedent(ready.split("        run: |\n")[1])
+        run = "https://example.org/project/repo/actions/runs/41"
+        expected = (f"Verified v1.2.3 at abc · [Attempt 3]({run}/attempts/3) · "
+                    f"[Unsigned SHA256SUMS (artifact 72)]({run}/artifacts/72)\n")
+        for approved, artifact, success in (("false", "72", False), ("true", "", False), ("true", "0", False),
+                                            ("true", "7x", False), ("true", "72", True)):
+            with self.subTest(approved=approved, artifact=artifact), tempfile.TemporaryDirectory() as root:
+                summary = Path(root) / "summary"
+                env = dict(READY=approved, CHECKSUMS=artifact, GITHUB_STEP_SUMMARY=str(summary),
+                           GITHUB_SERVER_URL="https://example.org", GITHUB_REPOSITORY="project/repo",
+                           GITHUB_RUN_ID="41", GITHUB_RUN_ATTEMPT="3", GITHUB_REF_NAME=self.tag, GITHUB_SHA="abc")
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], env=env,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                self.assertEqual(result.stdout, expected if success else "")
+                if success:
+                    self.assertEqual(summary.read_text(), expected)
+                else:
+                    self.assertFalse(summary.exists())
 
     def test_writer_boundary(self):
         """A writer must directly require a positive verdict, even if a workflow call was skipped."""

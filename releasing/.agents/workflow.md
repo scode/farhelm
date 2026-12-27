@@ -34,19 +34,20 @@ the four archives. No signing keys belong in CI. The maintainer separately signs
 
 ## Signing handoff
 
-Require the tag push's successful `Release` run, including `validate / validate` and `ready`, for the exact tag and
-commit. A release can be visible while public verification is still running. Hand over the tag, full commit SHA, run URL
-and the unsigned checksum artifact linked by `ready`. On older workflows without this artifact, use the tagged
-workflow's checks and digest log.
+Check the workflow in the tagged commit. Older workflows without the checksum upload use their own checks and digest
+log. For tags with the upload, require the latest attempt of the tag push's `Release` run to succeed for the exact tag
+and commit, including successful public validation and `ready`. A release can be visible while verification is still
+running. Hand over the tag, full commit SHA, attempt URL and artifact link from that attempt's `ready` log or summary.
 
-The Actions artifact `validated-checksums-<run_id>-<attempt>` contains only `SHA256SUMS`. Use the successful validator's
-attempt. Retrying just `ready` can reuse an earlier upload. Match the artifact ID to the run and commit. Never select by
-newest name. If the artifact is missing or expired, rerun validation and its dependents with intact inputs before
-handoff. A failed upload or a missing ID blocks handoff.
+The Actions artifact `validated-checksums-<run_id>-<attempt>` uses the validator's attempt number. A retry of `ready`
+alone can reference an earlier upload. Match the linked ID to the run and commit. Never select by newest name. Discard
+earlier evidence after release recreation, even if the run ID and commit are unchanged.
 
-The separate signing environment should verify the run and tag binding, fetch `scripts/install.sh` by commit SHA, and
-independently hash that file as `install.sh` and the four public downloads. Compare all five sorted lines byte for byte
-with the unsigned file. Stop on any discrepancy. The artifact supplies comparison evidence only.
+Download the ZIP with authenticated Actions read access. It must contain only `SHA256SUMS`. The separate signing
+environment should verify the tag and run binding, fetch `scripts/install.sh` by commit SHA and hash it as `install.sh`
+alongside the four public downloads. Sort by basename in byte order. Each line has 64 lowercase hex digits, two spaces,
+the basename and LF, including the last line. Compare all five lines byte for byte. Stop on any discrepancy. Only the
+independently generated file is eligible for signing.
 
 ## Recovery
 
@@ -60,5 +61,9 @@ or anything already published on the site requires a new version. For transient 
   tag). Once absent, retry the failed publisher with intact inputs.
 - Release intact: retry a transient validator failure alone with its dependents. Resolve unexpected prose edits against
   approved text. Never delete a release to repair prose.
+- Missing checksum upload or ID: stop the handoff. With an intact candidate, rerun validation and its dependents. If the
+  candidate also expired, validation cannot recover it. Fix forward with a new version unless the maintainer chooses
+  recreation of the unsigned release while the run is still retryable. Never rerun the publisher against an existing
+  release.
 - Release needs recreation: only the maintainer may delete the release. Rerun all jobs. Retrying a failed validator
   alone cannot recreate it. Reapply approved stable notes after the recreated release passes.

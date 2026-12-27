@@ -65,6 +65,7 @@ drives a release is `releasing/AGENTS.md`.
   R-VR36A).
 - R-46SJX: The GitHub Release carries exactly four archives. The installer and signed checksums belong on the site.
 - R-WEVMD: Only a new tag with a successful candidate verdict may upload release assets. Rehearsals never publish.
+  Signing handoff requires public verification and the unsigned checksum artifact in Actions.
 - R-Q0D7T: Before `SHA256SUMS` is signed, release validation runs the published Linux x86_64 `farhelm` and requires its
   `--version` to be exactly `farhelm <version>` and its `farhelm internal build-info` output (R-AT403) to be, byte for
   byte, the tag's version as a release build.
