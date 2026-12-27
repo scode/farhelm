@@ -60,3 +60,49 @@ have regression coverage. The full spec review found gaps in the summaries and d
 comments. I corrected those and the independent follow-up review passed. I addressed all seven Gemini 4 Neon High
 wording findings, including how the warning lists terminals and how chat describes an oversized message. I verified
 these copy and test updates locally.
+
+### Landing
+
+The independent cross-plan review found no conflict with the new Tab shortcut, first-message recovery,
+interrupted-session confirmation or launch and restart notices. Chat and terminals share reconnect handling. The warning
+applies to terminals, including shell tabs in chats. The shortcut still requires Tab before typing can choose an answer.
+
+The full three-part spec review found cases where a warning could disappear. I changed shutdown to account for queued
+input, a handoff in progress and writes still unconfirmed at the one-second deadline. In those cases the supervisor
+reports uncertainty. A lost connection can still prevent the report itself from reaching the app. I also kept the client
+reading during a stalled write and limited the visible list to the two most recent reports so Dismiss stays reachable.
+Dismissing them reveals older reports. The wording review found no issues.
+
+A separate review of those fixes found that the terminal could reconnect without warning about lost input if more than
+256 output messages were waiting when a write failed. I removed the message cutoff and fixed three calls the client lint
+forbids. The new test holds the caller queue full until the write fails and checks the output order and warning on
+reconnect.
+
+On the combined tree at `aefe2c75`, the aarch64 test worker passed all 6,460 selected tests in
+`bda3966a-18d3-420f-886d-3db6c3c42e1e` with no runtime skips. The recorder ran
+`cargo nextest run --locked -p farhelm-gui -p farhelm-helm -p farhelm-helm-client -p farhelm-proto -p farhelm-supervisor --lib -E 'test(/direct_agent|focus::|session_list|session_pane|launcher|terminal|paste|grid_stream|notices|restart|launch|protocol_version|tensorlake_add|input_warning/)'`.
+That covers the shared chat, terminal and launcher paths. I skipped live agents and the full workspace because the
+fixtures exercise focus and failure orderings directly.
+
+`cargo fmt --all -- --check`, `git diff --check`, `dprint check` on changed Markdown outside the historical archive, a
+separate comparison of its new entry with dprint output, `python3 scripts/check-agents-md.py`,
+`python3 releasing/check-changelog.py format`, `python -B scripts/check-test-sleeps.py` and
+`python3 -B scripts/spec-for check` passed. The archive has unrelated historical formatting differences. The spec
+checker reported 384 warnings on the first two plans and 382 on the combined tree.
+
+The x86_64 boat passed the full desktop comparison (`python3 scripts/check-gui-goldens.py --jobs 16`, recorder
+`d77fbaad-4fa6-4cc1-abb1-a6546bdfe7e3`) at the same combined revision. I reused the results for unchanged paths and
+scenes. Later changes corrected a comment and a test reference in chat and handled terminal write failures and multiple
+concurrent warnings, which the screenshots don't exercise.
+
+After the shutdown and display fixes, the aarch64 test worker passed 816 cases at `63008d5a` (recorder
+`dea30670-d139-4270-b976-db3b5b41ae52`). With the backlog fix and new test, all 817 passed at `c660e189`
+(`b0a3cab9-db56-4394-b123-9acbe02e0f06`). Both used
+`cargo nextest run --locked -p farhelm-gui -p farhelm-helm-client -p farhelm-supervisor --lib -E 'test(/^terminal::|grid_stream::|input_warning|settling_input|input_failure|stream_reconnects/)'`
+with no runtime skips.
+
+A fresh independent review verified the final client fixes. The backlog test delivered all 513 messages in order before
+the warning.
+
+The x86_64 boat passed `cargo clippy --locked -p farhelm-helm-client --all-targets -- -D warnings` on the final combined
+tree.

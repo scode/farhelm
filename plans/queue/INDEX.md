@@ -12,7 +12,6 @@ Priority: direct-agent-codex expedited f9e85cb0b703d79c
 - [pending] `quit-drafts.md` — Ask before quitting with unfinished messages. (after `ended-drafts.md`, `failed-first-message.md`, `preserve-answer.md`)
 - [pending] `confirm-stop-work.md` — Ask before stopping busy agents or live shells. (after `confirm-interrupted.md`)
 - [in-flight c40942] `sandbox-reconnect.md` — Recheck deletion after a sandbox reconnects. (after `confirm-interrupted.md`)
-- [landing 136596] `terminal-lost-input-warnings.md` — Keep input-loss warnings after reconnect and refuse terminal pastes over 8 MiB before sending. (after `chat-reconnect-and-reload-warnings.md`)
 - [pending] `permanent-refusals-and-missing-hosts.md` — Explain lasting terminal and chat refusals and point to Delete when a sandbox or container is gone. (after `terminal-lost-input-warnings.md`)
 - [complete] `uncertain-launch-and-restart-notices.md` — Warn when Restart may have succeeded or an unconfirmed environment launch also fails cleanup. (after `late-action-bell-notifications.md`)
 - [complete] `chat-cancel-file-checks.md` — Cancel pending file checks when leaving chat without interrupting downloads or copies.

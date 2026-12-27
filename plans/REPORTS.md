@@ -132,3 +132,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`failed-first-message`](reports/failed-first-message.report.md) landed 2026-12-27 in #6968: Recover the first message after a failed start.
 - [`confirm-interrupted`](reports/confirm-interrupted.report.md) landed 2026-12-27 in #6969: Ask before deleting interrupted sessions.
 - [`tab-to-answer`](reports/tab-to-answer.report.md) landed 2026-12-27 in #6974: Use Tab to move from chat to answers.
+- [`terminal-lost-input-warnings`](reports/terminal-lost-input-warnings.report.md) landed 2026-12-27 in #6965, #6972: Keep input-loss warnings after reconnect and refuse terminal pastes over 8 MiB before sending.
