@@ -7893,18 +7893,11 @@ impl DirectAgentView {
 
     // ---- Focus and the pushed state --------------------------------------------------------------------------------
 
-    /// The Sessions shortcut needs to recognize home after focus has moved off the surface handle.
-    /// The editor and form sit outside the subtree that tracks it. The caller checks that this
-    /// surface is the drawn home before asking.
-    pub(crate) fn forwarded_home_focused(&self, window: &Window, cx: &App) -> bool {
-        self.forwarded_home(cx)
-            .is_some_and(|target| target.is_focused(window))
-    }
-
-    /// Share the destination in both directions. An automatically opened form leaves home in
-    /// the editor until the user takes it up. Only a closed agent makes the transcript stop home.
-    fn forwarded_home(&self, cx: &App) -> Option<FocusHandle> {
-        if self.inert {
+    /// Hand home focus on through the coordinator so a dialog holding the keyboard keeps it.
+    /// An automatically opened form leaves home in the editor until the user takes it up.
+    /// Only a closed agent makes the transcript stop home.
+    fn forward_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = if self.inert {
             None
         } else if self.dock_engaged() {
             self.dock_focus_target(cx)
@@ -7912,12 +7905,8 @@ impl DirectAgentView {
             Some(self.transcript_stop.clone())
         } else {
             self.composer_focus(cx)
-        }
-    }
-
-    /// Hand focus on through the coordinator so a dialog holding the keyboard keeps it.
-    fn forward_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(target) = self.forwarded_home(cx) {
+        };
+        if let Some(target) = target {
             focus::focus_control(&target, &focus::Mark::take(cx), window, cx);
         }
     }
@@ -10158,7 +10147,14 @@ impl DirectAgentView {
     ///
     /// While a form waits its buttons end the line ([`DirectAgentView::dock_controls`]), on a row of their own where a
     /// narrow pane has no room beside the words. They stay outside the label, whose name would swallow them.
-    fn activity_line(&self, activity: ActivityLine, cx: &mut Context<Self>) -> AnyElement {
+    /// They're also outside the form, so they need their own place for focus to return safely even with
+    /// the form minimized.
+    fn activity_line(
+        &self,
+        activity: ActivityLine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let label = |name: SharedString| {
             div()
                 .id(ACTIVITY_LINE_ID)
@@ -10263,7 +10259,7 @@ impl DirectAgentView {
                 .border_t_1()
                 .border_color(tone_color(Tone::Dim).opacity(0.3))
         };
-        let line = match self.dock_controls(cx) {
+        let line = match self.dock_controls(window, cx) {
             Some(controls) => framed(div().id("direct-agent-activity-row"))
                 .flex()
                 .flex_wrap()
@@ -11380,6 +11376,9 @@ impl DirectAgentView {
                 HoverHelp::tooltip("Remove attachment from the next prompt"),
                 Role::Button,
             )
+            // Removing a chip edits the kept draft, even on the closed line.
+            // Only the live history walk shows a recalled copy instead.
+            .discards(self.history.is_none() || self.closed().is_some())
             // Leave the × visible even at the pane's 320 px floor, with room for the gutter and button padding.
             .on_dark(true)
             .content(
@@ -12805,6 +12804,12 @@ impl Render for DirectAgentView {
         } else {
             let events = self.table_events(cx);
             let scroller = focus::track(scroller, &self.focus, OnPress::Focus);
+            // Enter at home would send the prompt, or answer a form that opened by itself.
+            // A question the user took up supplies its own neutral frame instead, even
+            // with a draft behind it.
+            if !self.dock_engaged() && (self.has_draft(cx) || self.dock_open()) {
+                focus::card_home(&self.focus, &self.transcript_stop, window, cx);
+            }
             // The tables' controls are inside it: Page Up and the like go on scrolling from them, and Tab brings the
             // one it reaches into view.
             let scroller = scroll_from_controls(scroller, &self.scroll);
@@ -13025,7 +13030,7 @@ impl Render for DirectAgentView {
             .flex_col()
             .min_h_0()
             .children(pins)
-            .child(self.activity_line(activity, cx))
+            .child(self.activity_line(activity, window, cx))
             .children(voice.map(|status| {
                 crate::voice::overlay::indicator(
                     status,

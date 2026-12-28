@@ -124,30 +124,20 @@ impl Form {
         form
     }
 
-    /// Quit can lose even an invalid half-typed number. Compare the raw answers with
+    /// Quit and Stop turn can lose even an invalid half-typed number. Compare the raw answers with
     /// what the agent supplied, ignoring navigation, validation and untouched suggestions.
     pub(crate) fn has_input(&self) -> bool {
         (0..self.len()).any(|index| self.has_input_at(index))
     }
 
-    /// A selection counts for Quit. Only writing needs protection when returning from a card.
-    fn has_input_at(&self, index: usize) -> bool {
+    /// A selection counts even when there is no writing to lose.
+    pub(super) fn has_input_at(&self, index: usize) -> bool {
         let entered = &self.entries[index].entered;
         let nonempty = match entered {
             Entered::Rows(rows) => !rows.is_empty(),
             Entered::Typed(text) => !text.is_empty(),
         };
         nonempty && *entered != Entry::declared(self.field(index)).entered
-    }
-
-    /// Skip can erase a partial answer before the field has a valid value.
-    pub(super) fn has_writing_at(&self, index: usize) -> bool {
-        !self.typed(index).is_empty() && self.has_input_at(index)
-    }
-
-    /// Declining or cancelling gives up answers on every step, including from the review.
-    pub(super) fn has_writing(&self) -> bool {
-        (0..self.len()).any(|index| self.has_writing_at(index))
     }
 
     pub(crate) fn request(&self) -> &QuestionRequest {

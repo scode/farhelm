@@ -146,8 +146,8 @@ pub const CONTEXT: &str = "Farhelm";
 /// the header and bottom bar. It has no bindings of its own.
 pub(crate) const SESSION_PANE_CONTEXT: &str = "SessionPane";
 
-/// The Sessions sidebar with its host rail, app header and divider. The focus shortcut can return home from any of
-/// their controls.
+/// The Sessions sidebar with its host rail, app header and divider. The focus shortcut can return
+/// to the displayed session from any of their controls.
 pub(crate) const SESSIONS_CONTEXT: &str = "Sessions";
 
 /// The platform this build runs on, in the terms the terminal's input mapping uses.
@@ -417,7 +417,7 @@ actions!(
         RenameSession,
         /// Reach Copy ID even over an open dialog. Enter there answers nothing (R-54J4H).
         FocusApprovalCard,
-        /// Move between the displayed session home and Sessions without choosing a session.
+        /// Move between the displayed session pane and Sessions without choosing a session.
         ToggleSessionListFocus,
         /// The gear, and on Mac also the application menu and Command+comma. Only the main window handles it.
         OpenSettings,
@@ -785,14 +785,18 @@ fn stray_repeat(
     agent_takes_it || !WALKING_KEYS.contains(&keystroke.key.as_str())
 }
 
+/// Use the same boundary for the Sessions shortcut and for attention. An approval card can
+/// cover the pane without belonging to it.
+pub(crate) fn in_session_pane(path: &[KeyContext]) -> bool {
+    path.iter()
+        .any(|context| context.contains(SESSION_PANE_CONTEXT))
+}
+
 /// The pane's capture listener misses keys taken by the guard, dictation or bindings, and never sees a lone modifier.
 /// Reuse dictation's route to the pane for these presses. The key context at the press decides whether it counts
 /// there (R-0Y33Y), even when the recording started elsewhere.
 fn intercepted_interaction(path: &[KeyContext], window: &mut Window, cx: &mut App) {
-    if path
-        .iter()
-        .any(|context| context.contains(SESSION_PANE_CONTEXT))
-    {
+    if in_session_pane(path) {
         controller::interacted(window, cx);
     }
 }

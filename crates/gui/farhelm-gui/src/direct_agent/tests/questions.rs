@@ -16,9 +16,9 @@ use super::super::question::tests::{
 };
 use super::super::transcript::Transcript;
 use super::super::view::question_dock::{
-    DOCK_ACT_ID, DOCK_BLOCKED_ID, DOCK_BODY_ID, DOCK_BOTH_ID, DOCK_GO_ID, DOCK_ID, DOCK_INPUT_ID,
-    DOCK_KEYS_ID, DOCK_PROBLEM_ID, DOCK_ROW_ID, DOCK_TABS_ID, IDLE_AFTER, QUESTION_FIRST_TEXT,
-    STOP_TURN_ID,
+    DOCK_ACT_ID, DOCK_BLOCKED_ID, DOCK_BODY_ID, DOCK_BOTH_ID, DOCK_CONTROLS_ID, DOCK_GO_ID,
+    DOCK_ID, DOCK_INPUT_ID, DOCK_KEYS_ID, DOCK_PROBLEM_ID, DOCK_ROW_ID, DOCK_TABS_ID, IDLE_AFTER,
+    QUESTION_FIRST_TEXT, STOP_TURN_ID,
 };
 use super::work::drawn;
 use super::*;
@@ -1196,9 +1196,10 @@ fn a_cover_restarts_the_forms_guard(cx: &mut TestAppContext) {
 
 impl Harness<'_> {
     /// Exercise Escape and withdrawal from the same button. Remove the cover even on the Escape
-    /// path and verify the guard expired, or it could mask the next Enter sending an answer.
-    fn return_from_card(&mut self, id: &str) {
+    /// path and verify an open form's guard expired, or it could mask Enter sending an answer.
+    fn return_from_card(&mut self, id: &str, target: &str) {
         use crate::test_support::focused_id;
+        let open = self.dock_drawn();
         for escape in [true, false] {
             self.tab_to(id);
             self.approvals(&["card"], &[]);
@@ -1212,20 +1213,97 @@ impl Harness<'_> {
             );
             if escape {
                 keys(self.cx, "escape");
-                assert_eq!(focused_id(self.cx).as_deref(), Some(DOCK_ID));
-                assert!(self.has_element(DOCK_BLOCKED_ID));
+                assert_eq!(focused_id(self.cx).as_deref(), Some(target));
+                assert_eq!(self.has_element(DOCK_BLOCKED_ID), open);
             }
             self.approvals(&[], &["card"]);
             self.present();
             advance(self.cx, ASK_GUARD);
-            assert!(self.control(&Self::act("decline")).unwrap().flags.click);
-            assert_eq!(focused_id(self.cx).as_deref(), Some(DOCK_ID));
+            if open {
+                assert!(self.control(&Self::act("decline")).unwrap().flags.click);
+            }
+            assert_eq!(focused_id(self.cx).as_deref(), Some(target));
             keyboard(self, "enter", false);
-            assert_eq!(focused_id(self.cx).as_deref(), Some(DOCK_ID));
+            assert_eq!(focused_id(self.cx).as_deref(), Some(target));
             assert!(self.sent().is_empty());
             assert!(self.helm.commands().is_empty());
         }
     }
+}
+
+/// Stop turn sits outside the question and can withdraw a minimized answer. Returning
+/// home isn't safe either when Enter there submits a selection. Return to the controls
+/// group in both cases, leaving a deliberate Tab back to Stop and Enter effective.
+#[gpui::test]
+fn approval_return_skips_stop_turn_with_unsent_answers(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::waiting;
+
+    let mut h = harness_with(cx, vec![waiting(&[])]);
+    h.cx.update(crate::approvals::region::install);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    advance(h.cx, IDLE_AFTER);
+    h.ask_open(coffee("drink"));
+    keyboard(&mut h, "2", false);
+    assert_eq!(h.chosen(), ["Cappuccino"]);
+    h.return_from_card(STOP_TURN_ID, DOCK_CONTROLS_ID);
+    assert_eq!(h.chosen(), ["Cappuccino"]);
+
+    h.click_control(MINIMIZE_ID);
+    h.present();
+    assert!(!h.dock_drawn());
+    h.return_from_card(STOP_TURN_ID, DOCK_CONTROLS_ID);
+    h.tab_to(STOP_TURN_ID);
+    crate::layers_tests::cancel_card_warning(h.cx);
+    h.present();
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(DOCK_CONTROLS_ID)
+    );
+    keyboard(&mut h, "enter", false);
+    assert!(!h.dock_drawn());
+    assert!(h.sent().is_empty());
+    h.click_control(ANSWER_ID);
+    h.present();
+    assert_eq!(h.chosen(), ["Cappuccino"]);
+    h.tab_to(STOP_TURN_ID);
+    h.present();
+    keyboard(&mut h, "enter", false);
+    assert_eq!(h.sent(), [stop(1)]);
+}
+
+/// A new blocking form can leave the dock empty of edits while Stop would still
+/// withdraw the write-in behind it. The mark lasts until that question goes away.
+#[gpui::test]
+fn stop_turn_counts_a_displaced_write_in(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    let optional = access_question(false);
+    h.ask(optional.clone());
+    h.click_control(ANSWER_ID);
+    h.tab_to_text_box();
+    h.type_in("work only");
+    assert_eq!(
+        h.read(|view, cx| view.question_input_state().unwrap().text(cx).to_string()),
+        "work only"
+    );
+    h.ask(coffee("urgent"));
+    if !h.dock_drawn() {
+        h.click_control(ANSWER_ID);
+    }
+    assert!(
+        h.control(&Harness::act("decline")).is_some(),
+        "the blocking question displaced the submit-only form"
+    );
+    assert!(h.chosen().is_empty());
+    let marked = |h: &mut Harness<'_>| {
+        h.tab_to(STOP_TURN_ID);
+        let stop = test_support::focused_handle(h.cx);
+        h.cx.update(|window, cx| focus::is_destructive(&stop, window, cx))
+    };
+    assert!(marked(&mut h));
+    h.send(settled(&optional, QuestionOutcome::Withdrawn));
+    h.present();
+    assert!(!marked(&mut h));
 }
 
 /// Returning to Skip loses even a half-typed number. Clear selection on a write-in has the same
@@ -1260,7 +1338,7 @@ fn a_card_skips_controls_that_clear_an_optional_answer(cx: &mut TestAppContext) 
         };
         assert_eq!(field(&mut h), draft);
         let id = format!("{DOCK_GO_ID}-{action}");
-        h.return_from_card(&id);
+        h.return_from_card(&id, DOCK_ID);
         assert_eq!(field(&mut h), draft);
         h.tab_to(&id);
         keyboard(&mut h, "enter", false);
@@ -1276,7 +1354,38 @@ fn a_card_skips_controls_that_clear_an_optional_answer(cx: &mut TestAppContext) 
     }
 }
 
-/// Only the user's writing needs protection. The agent's suggestion leaves Skip and both exits
+/// Decline and Cancel lose the whole form. Skip and Clear lose just one answer.
+/// All four need a neutral return even when no text box has been touched.
+#[gpui::test]
+fn a_card_preserves_a_choice_without_writing(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::waiting;
+
+    for batch in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = harness_with(&mut app, vec![waiting(&[])]);
+        h.cx.update(crate::approvals::region::install);
+        h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        h.choose();
+        advance(h.cx, IDLE_AFTER);
+        let mut form = coffee("drink");
+        form.fields[1].required = batch;
+        h.ask_open(form);
+        keyboard(&mut h, "2", false);
+        assert_eq!(h.chosen(), ["Cappuccino"]);
+        let action = if batch { "skip" } else { "clear-0" };
+        for id in [
+            Harness::act("decline"),
+            Harness::act("cancel"),
+            format!("{DOCK_GO_ID}-{action}"),
+        ] {
+            h.return_from_card(&id, DOCK_ID);
+            assert_eq!(h.chosen(), ["Cappuccino"]);
+        }
+        app.quit();
+    }
+}
+
+/// The agent's suggestion leaves Skip and both exits
 /// safe. Typing in the required field puts that answer at risk even from the review, where the
 /// field is gone and the normal home is Submit.
 #[gpui::test]
@@ -1317,7 +1426,7 @@ fn a_card_skips_decline_and_cancel_after_typing(cx: &mut TestAppContext) {
         "keep this"
     );
     for id in [&cancel, &decline] {
-        h.return_from_card(id);
+        h.return_from_card(id, DOCK_ID);
         assert_eq!(
             h.read(|view, cx| view.question_input_state().unwrap().text(cx).to_string()),
             "keep this"
@@ -1328,7 +1437,7 @@ fn a_card_skips_decline_and_cancel_after_typing(cx: &mut TestAppContext) {
     h.present();
     assert!(h.status().starts_with("◆ Review answers"));
     for id in [&decline, &cancel] {
-        h.return_from_card(id);
+        h.return_from_card(id, DOCK_ID);
         assert!(h.painted().1.iter().any(|label| label == "keep this"));
     }
     h.tab_to(&cancel);
@@ -2632,8 +2741,8 @@ fn check_cancelled_answer(
 /// must be there before the answer goes, and both values must go.
 ///
 /// Spec: the small example shows both fields at once. Text alone says nothing, both say so, and clearing the choice
-/// takes the words away. Clear is safe for focus return because the text stays. Enter in the
-/// text box submits, and the key hint says so.
+/// takes the words away. Clear keeps the separate text but loses the choice, so focus must
+/// skip it on return from a card. Enter in the text box submits, and the key hint says so.
 #[gpui::test]
 fn both_answers_are_announced_before_both_go(cx: &mut TestAppContext) {
     let mut h = Harness::waiting(cx);
@@ -2655,10 +2764,7 @@ fn both_answers_are_announced_before_both_go(cx: &mut TestAppContext) {
     let clear = format!("{DOCK_GO_ID}-clear");
     h.tab_to(&clear);
     let button = test_support::focused_handle(h.cx);
-    assert!(
-        !h.cx
-            .update(|window, cx| focus::is_destructive(&button, window, cx))
-    );
+    assert!(h.cx.update(|window, cx| focus::is_destructive(&button, window, cx)));
     h.click_control(&clear);
     assert!(!h.has_element(DOCK_BOTH_ID));
     assert_eq!(h.chosen(), Vec::<String>::new());

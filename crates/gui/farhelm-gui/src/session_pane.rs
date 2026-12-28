@@ -183,7 +183,8 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, DispatchPhase, Div, Entity, FocusHandle, Global,
     HitboxBehavior, InteractiveElement as _, IntoElement, KeyDownEvent, MouseDownEvent,
     ParentElement, Render, Role, ScrollEvent, ScrollHandle, Stateful,
-    StatefulInteractiveElement as _, Styled, Subscription, Window, canvas, div, px,
+    StatefulInteractiveElement as _, Styled, Subscription, WeakFocusHandle, Window, canvas, div,
+    px,
 };
 
 use crate::components::{Spinner, status_card, status_heading};
@@ -347,6 +348,9 @@ struct Mounted {
     set: Option<Entity<TerminalSet>>,
     /// Keeps home on the set's shown terminal as the user chooses tabs and tabs come and go.
     _home: Option<Subscription>,
+    /// Where the shortcut left for Sessions. Keep this on the mount so switching away and
+    /// back drops it even if the same chat and its fields stayed attached.
+    sessions_origin: Option<WeakFocusHandle>,
     copies: details::Copies,
     /// The focus handle of whichever card shows, the interrupted card, the retired card or the unavailable one, a tab
     /// stop: home while one shows. One handle for all three, since a session never shows two, and a card that turns
@@ -523,6 +527,7 @@ impl Mounted {
             key,
             set,
             _home: None,
+            sessions_origin: None,
             copies: details::Copies::new(cx),
             card_focus,
             scroll: ScrollHandle::new(),
@@ -1077,21 +1082,39 @@ impl SessionPane {
         Some((mounted.key.clone(), mounted.set.clone()?))
     }
 
-    /// The direct agent forwards home focus to controls outside the transcript scroller it tracks.
-    /// Match the drawn handle first. A mounted conversation can also sit behind a card or a shell tab.
-    pub(crate) fn forwarded_home_focused(
-        &self,
+    /// Remember the focused handle for one trip to Sessions. Only the current question can
+    /// recognize it as an answer field on return.
+    pub(crate) fn remember_sessions_origin(&mut self, window: &Window, cx: &App) {
+        if let Some(mounted) = self.mounted.current(cx) {
+            mounted.sessions_origin = window.focused(cx).map(|handle| handle.downgrade());
+        }
+    }
+
+    /// A question the user took up overrides the normal home landing, which can be Submit on review.
+    /// A missing or stale field still calls for the neutral question frame. With no such question,
+    /// return `None` so the caller goes home as usual.
+    /// Only ask the view that owns the drawn home. A mounted chat can sit behind a card or shell tab.
+    pub(crate) fn question_focus_after_sessions(
+        &mut self,
         home: &FocusHandle,
-        window: &Window,
         cx: &App,
-    ) -> bool {
-        let Some(set) = self.mounted_set(cx) else {
-            return false;
-        };
-        set.read(cx).main().direct_agent().is_some_and(|view| {
-            let view = view.read(cx);
-            view.focus_handle() == home && view.forwarded_home_focused(window, cx)
-        })
+    ) -> Option<FocusHandle> {
+        let mounted = self.mounted.current(cx).as_mut()?;
+        let previous = mounted
+            .sessions_origin
+            .take()
+            .and_then(|handle| handle.upgrade());
+        let view = mounted
+            .set
+            .as_ref()?
+            .read(cx)
+            .main()
+            .direct_agent()?
+            .read(cx);
+        if view.focus_handle() != home {
+            return None;
+        }
+        view.sessions_return_target(previous.as_ref(), cx)
     }
 
     /// The mounted set for tab shortcuts, including when a card has made it inert.

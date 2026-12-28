@@ -154,6 +154,24 @@ impl Row {
 }
 
 impl DrawnEnvAction {
+    /// Skips and Stop warnings require a question even on an otherwise quiet host.
+    fn rows_ask(&self) -> bool {
+        self.rows
+            .iter()
+            .any(|row| row.eligibility.is_err() || row.stop_asks)
+    }
+
+    /// Only Stop and suspend can withdraw answers. The later activity check may
+    /// still require confirmation, but focus return can't count on it.
+    pub(super) fn discards_answers(&self, cx: &App) -> bool {
+        self.verb == Verb::StopAndSuspend
+            && !self.rows_ask()
+            && self
+                .rows
+                .iter()
+                .any(|row| crate::drafts::has_unsent_answers(&row.key, cx))
+    }
+
     /// The displayed order determines both the order of the groups and the Stop order within a group.
     pub(super) fn capture(
         verb: Verb,
@@ -628,10 +646,7 @@ impl SessionList {
             action.explain(None, cx);
             return;
         }
-        let asks = action
-            .rows
-            .iter()
-            .any(|row| row.eligibility.is_err() || row.stop_asks)
+        let asks = action.rows_ask()
             || action
                 .groups()
                 .iter()

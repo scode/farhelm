@@ -70,12 +70,14 @@ the test in R-8E0C9.
   takes answer keys only when uncovered (not while an approval card waits, R-N40W8; R-QHC43, R-6VHWT). A form open in
   the editor's place takes the keys R-YC4WY names. A nonblocking form takes no keys until opened. A choice that could
   grant access needs a separate Submit.
-- R-59R82: A fresh Command+B on Mac or Ctrl+Shift+B on Linux from the displayed session home shows Sessions, reveals the
-  open session's row and focuses its open button. If the row is absent, focus All hosts in the rail without activating
-  it. From the Sessions sidebar, including that rail, the same shortcut returns focus to the displayed session home. Do
-  nothing without a displayed session home, during composition or while a layer or approval card owns the keyboard.
-  Respect capture and dictation cancellation. Neither direction opens a session, changes filters or group expansion, or
-  clears marks.
+- R-59R82: A fresh Command+B on Mac or Ctrl+Shift+B on Linux from anywhere in the displayed session pane, including the
+  header, transcript and question controls, shows Sessions, reveals the open session's row and focuses its open button.
+  If the row is absent, focus All hosts in the rail without activating it. From the Sessions sidebar, including that
+  rail, the same shortcut returns focus to the displayed session home, except on an open question the user has taken up.
+  There restore the same answer field or neutral question frame if still current, otherwise use the current question’s
+  neutral frame. Never land on Submit or reopen a minimized or withdrawn question. Do nothing without a displayed
+  session home, during composition or while a layer or approval card owns the keyboard. Respect capture and dictation
+  cancellation. Neither direction opens a session, changes filters or group expansion, or clears marks.
 - R-2A0B1: An SSH question from a host's first connection attempt at startup may open its popover on the answer field,
   only before the first key or click after opening Farhelm.
 - R-AMC9A: SSH questions from later connection attempts wait in the sidebar, except a sign-in the user just started and
@@ -148,7 +150,8 @@ the test in R-8E0C9.
   dialog without one main action does nothing.
 - R-DK175: Closing something the user opened returns focus to where it was before it opened, on every platform, also
   when the button that opened it never held focus (exceptions in detail: R-JV4T2, R-M8STH, R-W310D and approval-card
-  dialogs or warnings closing over confirmations or menus, R-EN4P4).
+  dialogs or warnings closing over confirmations or menus, and approval-card warnings returning to a control that would
+  discard edits, withdraw unsent answers or delete a kept recording, R-EN4P4).
 - R-KR9GC: Inside a dialog or menu focus stays inside; when the focused control goes, focus moves to the closest
   remaining control there (or one named by the action or update that removed it, R-RW94D), never out, except that a
   session's, group's or marked-session sidebar menu, or a host's menu, closes instead (R-2805S).
@@ -515,6 +518,10 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::session_list_keys_respect
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::session_list_keys_leave_hosts_and_keep_a_hidden_selection,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::session_list_keys_keep_marks_and_return_to_the_terminal,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::session_list_keys_return_to_the_prompt,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::session_list_keys_from_header_and_transcript,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::session_list_keys_return_from_submit_to_the_question_frame,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::session_list_keys_return_to_the_current_answer,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::session_list_keys_do_not_reopen_a_question,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::session_list_keys_return_from_the_sidebar_divider,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::session_list_keys_reveal_a_measured_row_past_unmeasured_ones,
 review
@@ -830,10 +837,14 @@ outside the editor before the question opened (R-W310D; when focus was inside th
 When a dialog or warning opened from an approval card closes over a confirmation or menu, follow R-EN4P4 whether it
 opened by mouse or keyboard and whether it closed by dismissal, expiry or completion of a background save. Return to the
 prior control only if it is still available and safe. Otherwise prefer Cancel in a confirmation or a safe item in a
-menu. Never return to a destructive control.
+menu. Never return to a destructive control. Also follow R-EN4P4 when a warning opened from an approval card would
+return to a control that discards unsaved work, withdraws unsent answers or deletes a kept recording, even outside a
+confirmation or menu.
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::escape_closes_the_dialog_and_focus_returns_to_its_opener,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_warning_returns_safely_while_its_opener_survives,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::card_warning_skips_settings_cancel,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::card_warning_skips_recording_discard,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_dialog_skips_delete_in_a_menu,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_dialog_naming_a_control_no_longer_drawn_does_not_return_focus_to_it,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::under_the_macos_click_rule_cancel_returns_focus_where_it_was_before_the_press,

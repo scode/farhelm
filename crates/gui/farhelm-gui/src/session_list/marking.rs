@@ -557,6 +557,7 @@ impl EnvControl {
         surface: Surface,
         list: WeakEntity<SessionList>,
         window: &Window,
+        cx: &App,
     ) -> Option<AnyElement> {
         let action = projection.env_action(self.verb)?;
         let (bar_id, menu_id, icon, label, help) = match self.verb {
@@ -611,6 +612,9 @@ impl EnvControl {
         Some(match surface {
             Surface::Bar | Surface::HeldBar => Button::new(bar_id, label, hover, Role::Button)
                 .tier(Tier::Neutral)
+                .discards(
+                    !disabled && matches!(surface, Surface::Bar) && action.discards_answers(cx),
+                )
                 .toolbar()
                 .busy(checking)
                 .disabled(disabled && !checking)
@@ -1091,10 +1095,12 @@ impl SessionList {
         .into_iter()
         .filter(|(action, ..)| offers_stop || *action != bulk::Lifecycle::Stop)
         .map(|(action, id, help, tier, focus, frame, unavailable)| {
+            let mut discards = false;
             let drawn = active.then(|| {
                 let drawn =
                     bulk::DrawnAction::capture(action, shown, store.entity_id(), collections, cx);
                 *unavailable = drawn.unavailable().map(Into::into);
+                discards = drawn.discards_work(cx);
                 frame.capture(drawn, unavailable.is_some(), window)
             });
             let disabled = unavailable.is_some();
@@ -1104,6 +1110,7 @@ impl SessionList {
                 .map_or_else(|| lifecycle_help(action, help), HoverHelp::tooltip);
             Button::new(id, action.label(), help, Role::Button)
                 .tier(tier)
+                .discards(discards)
                 .toolbar()
                 .disabled(disabled)
                 .focus(focus)
@@ -1123,11 +1130,13 @@ impl SessionList {
         // While no marked session could start from here, it is drawn unavailable and says why, as Stop and Delete do
         // while every environment they would act on is being deleted.
         let start = projection.start.then(|| {
+            let mut discards = false;
             let drawn = active.then(|| {
                 let drawn = bulk::DrawnStart::capture(shown, store.entity_id(), collections, cx);
                 let wait = menu::launch_wait(cx);
                 self.marking.start_busy = wait.is_some();
                 self.marking.start_unavailable = wait.or_else(|| drawn.unavailable());
+                discards = self.marking.start_unavailable.is_none() && drawn.discards_work(cx);
                 self.marking.start_frame.capture(
                     drawn,
                     self.marking.start_unavailable.is_some(),
@@ -1143,6 +1152,7 @@ impl SessionList {
                 Role::Button,
             )
             .tier(Tier::Neutral)
+            .discards(discards)
             .toolbar()
             .busy(self.marking.start_busy)
             .disabled(!self.marking.start_busy && unavailable.is_some())
@@ -1161,7 +1171,7 @@ impl SessionList {
             } else {
                 Surface::HeldBar
             };
-            if let Some(button) = control.draw(projection, surface, cx.weak_entity(), window) {
+            if let Some(button) = control.draw(projection, surface, cx.weak_entity(), window, cx) {
                 environment.push(button);
             }
         }
@@ -1591,6 +1601,7 @@ impl MarkedMenu {
                 bulk::DrawnStart::capture(&shown, store_id, store.read(cx).collections(), cx);
             let wait = menu::launch_wait(cx);
             let unavailable = wait.or_else(|| start.unavailable());
+            let discards = unavailable.is_none() && start.discards_work(cx);
             let start = items
                 .start_frame
                 .capture(start, unavailable.is_some(), window);
@@ -1604,6 +1615,7 @@ impl MarkedMenu {
                 Role::MenuItem,
             )
             .description(words)
+            .discards(discards)
             .disabled(unavailable.is_some())
             .focus(&items.start)
             .on_click(move |_, window, cx| {
@@ -1682,7 +1694,7 @@ impl MarkedMenu {
         if let Some(projection) = &list.read(cx).marking.projection {
             for control in &mut items.environment {
                 if let Some(item) =
-                    control.draw(projection, Surface::Menu, self.list.clone(), window)
+                    control.draw(projection, Surface::Menu, self.list.clone(), window, cx)
                 {
                     drawn.push((control.focus.clone(), item));
                 }

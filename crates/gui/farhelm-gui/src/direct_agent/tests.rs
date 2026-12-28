@@ -7818,8 +7818,9 @@ fn keyboard(h: &mut Harness<'_>, key: &'static str, held: bool) -> bool {
     result.propagate
 }
 
-/// The key-down [`keyboard`] sends, for a test that has to dispatch it in the same update as something else.
-fn keyboard_event(key: &'static str, held: bool) -> gpui::PlatformInput {
+/// A key-down with native identity, so the form treats it as a physical key even in
+/// tests that dispatch outside [`keyboard`]'s direct-agent harness.
+pub(crate) fn keyboard_event(key: &'static str, held: bool) -> gpui::PlatformInput {
     let keystroke = match gpui::Keystroke::parse(key) {
         Ok(keystroke) => keystroke.with_simulated_ime(),
         Err(error) => panic!("{key} is not a keystroke: {error}"),

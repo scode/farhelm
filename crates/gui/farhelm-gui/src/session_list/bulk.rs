@@ -886,6 +886,16 @@ struct StartTarget {
     environment_refusal: Option<&'static str>,
 }
 
+impl StartTarget {
+    /// An earlier Restart/Replace already owns this row. Leave it out before deciding whether to ask.
+    fn in_flight(&self, cx: &App) -> bool {
+        matches!(
+            outcome::in_flight(&self.key, cx),
+            Some(Work::Restart | Work::Replace)
+        )
+    }
+}
+
 /// The marked bar's Restart/Replace's element id.
 pub(super) const START_ID: &str = "session-marked-start";
 
@@ -1000,6 +1010,18 @@ pub(super) struct DrawnStart {
 }
 
 impl DrawnStart {
+    /// A row already restarting or replacing doesn't participate in the batch question.
+    /// As at dispatch, even one other replacement that asks protects the whole batch.
+    pub(super) fn discards_work(&self, cx: &App) -> bool {
+        discards_work(
+            self.targets
+                .iter()
+                .filter(|row| row.environment_refusal.is_none() && !row.in_flight(cx))
+                .filter_map(|row| Some((row.target.as_ref().ok()?, row.asks))),
+            cx,
+        )
+    }
+
     /// Capture what each of `shown` gets from the rows and confirmations preference in `collections`, from `store`.
     pub(super) fn capture(
         shown: &[String],
@@ -1027,7 +1049,7 @@ impl DrawnStart {
                         }),
                         asks: start.is_ok_and(|start| {
                             matches!(start.how, How::Replace(_))
-                                && (!skipped || delete::always_asks(row) || start.loses_draft)
+                                && super::replace::asks(row, skipped, start.loses_draft)
                         }),
                         environment_refusal: Environment::of(row, collections)
                             .and_then(start_refusal),
@@ -1283,7 +1305,44 @@ impl Target {
     }
 }
 
+/// A single question protects every target, even if the session with the unfinished
+/// form doesn't itself require confirmation. Use the eligible rows from this frame.
+/// The answers affect where focus returns, never what the press authorizes.
+fn discards_work<'a>(targets: impl Iterator<Item = (&'a Target, bool)>, cx: &App) -> bool {
+    let mut unsent = false;
+    for (target, asks) in targets {
+        if asks {
+            return false;
+        }
+        // Only commands that remove the session strand its prompt as well.
+        unsent |= match target.guard {
+            Guard::Delete(_)
+            | Guard::Start(Start {
+                how: How::Replace(_),
+                ..
+            }) => crate::drafts::unfinished_session(&target.key, cx),
+            Guard::Stop(_)
+            | Guard::Start(Start {
+                how: How::Restart { .. },
+                ..
+            }) => crate::drafts::has_unsent_answers(&target.key, cx),
+        };
+    }
+    unsent
+}
+
 impl DrawnAction {
+    /// Only included rows can lose a draft or require a question before Stop or Delete.
+    pub(super) fn discards_work(&self, cx: &App) -> bool {
+        discards_work(
+            self.targets
+                .iter()
+                .filter(|row| row.exclusion.is_none())
+                .map(|row| (&row.target, row.asks)),
+            cx,
+        )
+    }
+
     /// Capture the guards, the environment lanes and whether each row asks from the store that supplied this frame.
     pub(super) fn capture(
         action: Lifecycle,
@@ -1887,10 +1946,7 @@ impl SessionList {
         let mut asks = false;
         for row in marked {
             let key = &row.key;
-            if matches!(
-                outcome::in_flight(key, cx),
-                Some(Work::Restart | Work::Replace)
-            ) {
+            if row.in_flight(cx) {
                 continue;
             }
             // The live registry can still rule a row out, but it can't add one to the batch the user saw.

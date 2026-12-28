@@ -157,6 +157,42 @@ fn credential_work(cx: &mut VisualTestContext, name: &str) -> Option<Work> {
     })
 }
 
+/// A click on a card can leave focus on Cancel underneath the warning. Enter on
+/// return must neither save nor lose the replacement. Deliberate Cancel still works.
+#[gpui::test]
+fn card_warning_skips_settings_cancel(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    show_credentials(
+        &mut helm,
+        cx,
+        json!([entry("free", "endpoint_token", 1, &[])]),
+    );
+    press(cx, "credential-edit-free");
+    fill(cx, "credential-secret", "replacement");
+    reach(cx, "credential-cancel");
+    let draft = secret(cx);
+    assert_eq!(draft.1, "replacement");
+    crate::layers_tests::cancel_card_warning(cx);
+    assert!(editor_start_focused(cx));
+    keys(cx, "enter");
+    assert_eq!(secret(cx), draft);
+    assert!(sent(&mut helm).is_empty());
+
+    // Delete first asks a separate question. Its danger styling doesn't mean
+    // that Enter would lose the draft, so ordinary focus return still applies.
+    reach(cx, "credential-delete");
+    crate::layers_tests::cancel_card_warning(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("credential-delete"));
+    keys(cx, "enter");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    keys(cx, "enter");
+    assert_eq!(secret(cx), draft);
+
+    reach(cx, "credential-cancel");
+    keys(cx, "enter");
+    assert!(!drawn(cx, "credential-editor"));
+}
+
 /// A credential reply can arrive while a separately admitted tunnel question is open over Settings. Keep the same
 /// unanswered question and its focus, and let a fresh Close finish after the person dismisses it.
 #[gpui::test]

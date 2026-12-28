@@ -230,6 +230,30 @@ fn a_check_keeps_focus_on_the_pressed_button(cx: &mut TestAppContext) {
     }
 }
 
+/// A quiet host can let Stop and suspend go ahead without asking. Returning
+/// from a card warning must keep a fresh Enter from even starting that check.
+#[gpui::test]
+fn card_warning_skips_marked_stop_and_suspend(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(session("a"), 0)],
+        &fleet()[..2],
+        true,
+        &["session-row-a"],
+    );
+    super::bulk_tests::keep_answer(cx, "a");
+    let action = capture(&list, Verb::StopAndSuspend, cx);
+    assert!(cx.update(|_, cx| action.discards_answers(cx)));
+    let id = "session-marked-stop-and-suspend";
+    test_support::focus_without_pressing(cx, id);
+    crate::layers_tests::cancel_card_warning(cx);
+    assert!(test_support::terminal_focused(cx));
+    keys(cx, "enter");
+    assert!(commands(&mut fake).is_empty());
+    test_support::click(cx, id);
+    wave(&mut fake, Method::Get, [READ]);
+}
+
 // Submission, sibling holds and per-row outcomes.
 
 /// The host activity check can exempt a selected running agent, but Stop still needs its

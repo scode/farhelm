@@ -445,6 +445,25 @@ pub fn center(cx: &mut VisualTestContext, selector: &'static str) -> Point<Pixel
 
 // ---- Shared fixtures of the focus, layer and prompt tests -----------------------------------------------------------
 
+/// Release outside the button to focus it without running the action under test.
+pub(crate) fn focus_without_pressing(cx: &mut VisualTestContext, button: &str) {
+    show_next_frame(cx);
+    let at = frame(cx)
+        .iter()
+        .find(|node| node.element_id.as_deref() == Some(button))
+        .expect("action to focus")
+        .bounds
+        .center();
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_up(
+        gpui::point(px(1.), px(1.)),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    settle(cx);
+    assert!(focus_in(cx, button), "{button}");
+}
+
 /// A tab-stop focus handle the test owns, to give a control and then ask whether it is focused.
 pub(crate) fn handle(cx: &mut VisualTestContext) -> FocusHandle {
     cx.update(|_, cx| cx.focus_handle().tab_stop(true))

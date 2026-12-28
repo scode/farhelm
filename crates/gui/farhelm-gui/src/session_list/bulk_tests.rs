@@ -271,6 +271,90 @@ fn mark(cx: &mut VisualTestContext, rows: &[&'static str]) {
     }
 }
 
+/// Reproduce a minimized form without needing to open a second conversation.
+pub(super) fn keep_answer(cx: &mut VisualTestContext, key: &str) {
+    use crate::drafts::{self, QuestionDraft};
+    cx.update(|_, cx| {
+        drafts::keep_question(
+            key,
+            QuestionDraft {
+                form: crate::direct_agent::question::partial_answer(),
+                open: false,
+                said: None,
+            },
+            cx,
+        );
+        assert!(drafts::has_unsent_answers(key, cx));
+    });
+    test_support::settle(cx);
+}
+
+/// Even with confirmations on, deleting a stopped session can lose its retained
+/// prompt at once. Keep focus off Delete when the warning closes over the bar.
+#[gpui::test]
+fn card_warning_skips_marked_delete_with_a_prompt(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(idle("a"), 0), (ended("b"), 0)], false));
+    requests(&mut fake);
+    cx.update(|_, cx| {
+        let mut draft = crate::drafts::PromptDraft::default();
+        draft.draft.text = "unsent".into();
+        crate::drafts::keep_prompt("b", draft, cx);
+        assert!(crate::drafts::unfinished_session("b", cx));
+    });
+    mark(cx, &["session-row-b"]);
+    test_support::focus_without_pressing(cx, DELETE_ID);
+    crate::layers_tests::cancel_card_warning(cx);
+    assert!(test_support::terminal_focused(cx));
+    test_support::keys(cx, "enter");
+    assert!(lifecycle(fake.commands()).0.is_empty());
+}
+
+/// A minimized answer belongs to the marked session even when another session
+/// is open. A card warning must not leave Enter on an immediate Stop or Delete.
+/// Once a second mark forces a question, returning to Delete is safe again.
+#[gpui::test]
+fn card_warning_skips_unconfirmed_marked_actions(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(
+            &[
+                (idle("a"), 0),
+                (
+                    session("b")
+                        .agent_kind("antigravity-acp")
+                        .status(json!({"state":"waiting"})),
+                    0,
+                ),
+                (idle("c"), 1),
+            ],
+            true,
+        ),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-b"]);
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    keep_answer(cx, "b");
+
+    let warn = |cx: &mut VisualTestContext, id: &str| {
+        test_support::focus_without_pressing(cx, id);
+        crate::layers_tests::cancel_card_warning(cx);
+    };
+    for id in [STOP_ID, DELETE_ID] {
+        warn(cx, id);
+        assert!(test_support::terminal_focused(cx), "{id}");
+        test_support::keys(cx, "enter");
+        assert!(lifecycle(fake.commands()).0.is_empty());
+        assert!(!drawn(cx, "prompt"));
+    }
+
+    mark(cx, &["session-row-c"]);
+    warn(cx, DELETE_ID);
+    assert_eq!(focused_id(cx).as_deref(), Some(DELETE_ID));
+    test_support::keys(cx, "enter");
+    assert_eq!(question_rows(cx), ["b", "c"]);
+    assert!(lifecycle(fake.commands()).0.is_empty());
+}
+
 // ---- Batches ---------------------------------------------------------------------------------------------------------
 
 /// Why this matters: R-YRP81: each bulk Stop or Delete batch sends one request at a time per host, hosts

@@ -267,9 +267,9 @@ impl MainView {
         }
     }
 
-    /// Move focus within the open session, leaving selection, visits and marks alone. A card can be home,
-    /// and a direct agent forwards focus from its home to a sibling control. A header or approval button is
-    /// outside both destinations and keeps focus.
+    /// Move between the displayed session pane and Sessions, leaving selection, visits and marks alone.
+    /// The pane includes its header and every question control. Approval cards and window banners
+    /// belong to neither side and keep the keyboard.
     fn toggle_session_list_focus(&self, window: &mut Window, cx: &mut App) {
         if self.keyboard_held_elsewhere(window, cx) {
             return;
@@ -285,12 +285,9 @@ impl MainView {
             return;
         };
         let mark = Mark::take(cx);
-        if home.is_focused(window)
-            || self
-                .session_pane
-                .read(cx)
-                .forwarded_home_focused(&home, window, cx)
-        {
+        if crate::actions::in_session_pane(&window.context_stack()) {
+            self.session_pane
+                .update(cx, |pane, cx| pane.remember_sessions_origin(window, cx));
             reveal_sidebar(window, cx);
             self.session_list.update(cx, |list, cx| {
                 list.focus_open_session(&key, &mark, window, cx);
@@ -301,7 +298,10 @@ impl MainView {
             .sessions_sidebar_focused(window, cx)
         {
             reveal_main_pane(window, cx);
-            crate::focus::focus_control(&home, &mark, window, cx);
+            let target = self
+                .session_pane
+                .update(cx, |pane, cx| pane.question_focus_after_sessions(&home, cx));
+            crate::focus::focus_control(&target.unwrap_or(home), &mark, window, cx);
         }
     }
 

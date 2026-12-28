@@ -347,6 +347,20 @@ pub(crate) fn unavailable(row: &SessionRow) -> Option<&'static str> {
     }
 }
 
+/// The header needs the same decision for focus return. A draft can force a question
+/// even when the preference and the row alone would let Replace go ahead.
+pub(crate) fn asks(row: &SessionRow, skipped: bool, loss: bool) -> bool {
+    !skipped || delete::always_asks(row) || loss
+}
+
+/// The header and recovery card can both replace a session in one press.
+/// Even a file alone needs safe focus return, though it doesn't force a
+/// confirmation when the user deliberately chooses Replace.
+pub(crate) fn discards_work(key: &str, row: &SessionRow, skipped: bool, cx: &App) -> bool {
+    !asks(row, skipped, crate::drafts::replacement_loss(key, cx))
+        && crate::drafts::unfinished_session(key, cx)
+}
+
 /// Start a Replace of `row`, filed under `key`, on `surface` in `window`, with Skip session confirmations as `skipped`:
 /// the one statement of Replace's ask-or-send rule, for the row's menu, the open session's header and the recovery card
 /// alike (R-KJ5VF). Losing local text can veto Skip independently of the row's tab and status checks (R-CR7XB).
@@ -366,7 +380,7 @@ pub(crate) fn begin<'a>(
     }
     let guard = delete::guard(row);
     let loss = crate::drafts::replacement_loss(key, cx);
-    if skipped && !delete::always_asks(row) && !loss {
+    if !asks(row, skipped, loss) {
         send(key, guard, surface, window, cx);
         return None;
     }

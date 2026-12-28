@@ -57,7 +57,8 @@
 //!   what held it when the layer opened (R-DK175), unless its opener named home or a fixed control instead
 //!   ([`Dialog::returns_to`], [`Popover::returns_to`]); the button that opened a dialog or menu, named too, gets focus
 //!   back only when it is what held focus then (never after a macOS click). A card's dialog closing over a
-//!   confirmation or menu follows the safe order in R-EN4P4. A press reaches a
+//!   confirmation or menu follows the safe order in R-EN4P4. So does a card's warning that would return
+//!   to a control that discards work. A press reaches a
 //!   dialog's empty-space rule only after the controls under it have handled it, and one that gave focus to a control
 //!   (a click into a text field) is not a press on empty space (the focus coordinator's [`focus::OnPress::Focus`]).
 //! - **A popover's card takes the pointer from what it covers.** It has no veil, so the page around it stays live, but
@@ -1954,6 +1955,9 @@ fn close_taking(
             _ if bottom.from_card && stack.read(cx).requires_safe_return(window, cx) => {
                 focus::ReturnTo::Safe
             }
+            // Only the tunnel warning is raised. The focus coordinator checks the actual
+            // landing, including when the old control goes away on the next frame.
+            _ if bottom.from_card && bottom.above_region => focus::ReturnTo::CardWarning,
             focus::ReturnTo::HomeOnEscape if why == CloseCause::Dismissed => focus::ReturnTo::Home,
             focus::ReturnTo::HomeOnEscape => focus::ReturnTo::Opener,
             other => other.clone(),
@@ -2849,8 +2853,9 @@ pub fn above_approval_region(id: LayerId, window: &mut Window, cx: &mut App) {
 }
 
 /// Say that the open layer `id` was opened from an approval card, so that it belongs to no layer and no other layer's
-/// close takes it ([`close`], rule 2 of the parent rules). Closing over a question or menu then follows R-EN4P4
-/// even if the card never held focus. Every opener that a card's control calls makes this call
+/// close takes it ([`close`], rule 2 of the parent rules). Closing over a question or menu, or closing a warning
+/// over a control that discards work, then follows R-EN4P4 even if the card never held focus.
+/// Every opener that a card's control calls makes this call
 /// in the same update as a successful open, before anything can close the layer under it: Tunnel and open's warning
 /// and the agent's Add host, together with every layer that add opens later in Add host's place (the setup
 /// confirmation, and Add host reopened after a refused setup), which `setup::confirm` and `add::open_with` mark from

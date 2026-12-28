@@ -439,7 +439,7 @@ pub(crate) fn feedback_note(info: &SessionInfo, ended: bool) -> &'static str {
 // ---- What a Restart asks and sends -----------------------------------------------------------------------------------
 
 /// Whether the header needs consent to stop work. A goal question can follow either way.
-fn asks(row: &SessionRow, skipped: bool) -> bool {
+pub(crate) fn asks(row: &SessionRow, skipped: bool) -> bool {
     row.info.reports_work() && !skipped
 }
 
