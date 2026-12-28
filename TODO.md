@@ -65,11 +65,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Require the YOLO answer to cover the retained resume command.** After Resume was off and a start-only template
-  replaced the answer, restoring Resume must restore the earlier warning or require a fresh answer covering both. Keep
-  command text and honor a manual answer already covering both (R-TFMRJ). From plan `template-validation-and-stacking`.
-  Plan: `plans/queue/recheck-retained-resume-consent.md`.
-
 - **Recall each message with its own attachments.** Keep uploads and voice recordings for returned and sent prompts,
   including file-only entries. Up must restore the right files, preserve draft attachments separately and name any
   unavailable file. Resolve returned-prompt-loses-its-files.md and up-swaps-prompt-attachments.md together. From plan
