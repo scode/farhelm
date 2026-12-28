@@ -244,9 +244,9 @@ Skip the council for a clean plan, one with no called-for decisions and no FYIs.
 when there is nothing to decide. If that leaves no questions at all, `council.json` is `{}`.
 
 Otherwise tell the maintainer that the page waits for the council. A brief covers one plan, or a few small ones, up to
-eight questions. Run at most three briefs at a time. Point members at the plan, its report and its commits on main
-(their copy has no remote). The reports contain the executor's and the monitor's recommendations, so say in the brief
-that those are one agent's view, and leave your own out.
+eight questions. Run at most six briefs at a time by default. Point members at the plan, its report and its commits on
+main (their copy has no remote). The reports contain the executor's and the monitor's recommendations, so say in the
+brief that those are one agent's view, and leave your own out.
 
 Write one record per plan you asked about and one per effort, with `draft` and all of its questions, in your clone.
 "Asked by" is `landed-plan review of <slug>`. Then write `council.json` for `landing.py review-page`
