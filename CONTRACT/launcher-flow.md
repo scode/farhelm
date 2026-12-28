@@ -68,6 +68,10 @@ launcher-composer part, launch templates and quick launch in the templates-quick
   query result only fills.
 - R-BMT37: Folder search uses the bounded history, never a recursive walk; browsing asks the supervisor for one bounded
   directory level.
+- R-4KYS3: When a bounded scan skips child folders because their names aren't valid UTF-8, the supervisor reports the
+  count encountered and a few bounded display-only examples with the listing. Browse shows them beside that level with
+  advice to rename those folders. Other usable folders remain available within the listing limits. Older hosts may omit
+  this diagnostic.
 - R-CHJ9S: The Recent group appears in launcher results only when it has matches for the current filter.
 - R-ZW3TV: The folder field's dropdown lists up to eight recent folders and Home/Local home under Reset; typing filters
   by substring (details in detail).
@@ -378,7 +382,7 @@ test:crates/gui/farhelm-gui/src/launcher/browse_tests.rs::browse_lists_one_level
 test:crates/gui/farhelm-gui/src/launcher/browse_tests.rs::browse_this_path_from_search_sets_the_folder_and_browses_it,
 test:crates/gui/farhelm-gui/src/launcher/browse_tests.rs::a_refused_child_keeps_the_last_level_usable,
 test:crates/gui/farhelm-gui/src/launcher/browse_tests.rs::a_pending_read_holds_the_form_until_cancel,
-test:crates/farhelm-supervisor/src/service/core.rs::sorted_scanned_candidates_apply_item_and_byte_limits
+test:crates/farhelm-supervisor/src/service/core/tests/browse.rs::sorted_scanned_candidates_apply_item_and_byte_limits
 
 ### R-5QZ93: Recent history per installation
 
@@ -409,6 +413,23 @@ asks the selected supervisor for one bounded directory level.
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/browse_tests.rs::browse_lists_one_level_and_taking_a_folder_chooses_it, review
 
+### R-4KYS3: Folders omitted from Browse
+
+When a bounded scan skips child folders because their names aren't valid UTF-8, the supervisor reports the count
+encountered and a few bounded display-only examples with the listing. Browse shows them beside that level with advice to
+rename those folders. Other usable folders remain available within the listing limits. Older hosts may omit this
+diagnostic.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/browse.rs::directory_browse_counts_only_scanned_invalid_folders,
+test:crates/farhelm-supervisor/src/service/core/tests/browse.rs::directory_browse_budgets_escaped_examples_with_children,
+test:crates/farhelm-supervisor/src/service/handlers.rs::directory_browse_reports_only_invalid_folder_names,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_browse_body_and_its_reply_decode_on_the_other_side,
+test:crates/farhelm-proto/src/lib.rs::directory_listing_warning_is_optional_within_one_protocol_version,
+test:crates/farhelm-helm/src/sessions_tests.rs::browse_directory_routes_to_the_named_host_and_preserves_its_reply,
+test:crates/gui/farhelm-gui/src/launcher/browse_tests.rs::skipped_folders_belong_to_the_last_readable_level,
+test:crates/gui/farhelm-gui/src/launcher/browse_tests.rs::skipped_folder_examples_are_bounded_and_never_choices
+
 ### R-CHJ9S: The Recent group shows only with matches
 
 enforced_by: review
@@ -431,8 +452,7 @@ test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::a_folder_heading_
 
 Hover does not highlight an entry.
 
-enforced_by:
-test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::a_replaced_folder_loses_its_hover_help,
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::a_replaced_folder_loses_its_hover_help,
 test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::enter_takes_a_highlighted_row_and_otherwise_launches,
 test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::local_home_moves_and_marks_the_host_chosen, review
 

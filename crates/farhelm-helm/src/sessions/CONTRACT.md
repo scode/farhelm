@@ -147,8 +147,8 @@ The merged list and the viewer marks are the session list module's.
 **Browse**
 
 - R-EF62Q: Browsing is one authenticated, incarnation-guarded request the helm routes to the chosen supervisor, which
-  returns only a sorted, bounded listing of immediate child directories; neither the helm nor the client reads the
-  target filesystem.
+  returns only a sorted, bounded listing of immediate child directories with any skipped-name warning (R-4KYS3). Neither
+  the helm nor the client reads the target filesystem.
 - R-A280D: `POST /api/browse-directory` with `membership_only` returns only the canonical cwd from the supervisor
   membership check, skipping listing and folder-history refinement.
 - R-9K7JW: Both browse modes check the supplied connection incarnation before dispatch and pass the supervisor's refusal
@@ -581,8 +581,8 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_settings_copied_f
 
 R-BMT37 is the product promise. The request is `BrowseDirectory`, guarded by the connection incarnation it was prepared
 against, and the reply `DirectoryListing`. The supervisor expands `~` from its own recorded home, canonicalizes the
-requested directory, and returns the immediate child directories, sorted and bounded, with the parent and whether the
-listing was cut.
+requested directory, and returns the immediate child directories, sorted and bounded, with the parent, whether the
+listing was cut and any skipped-name warning (R-4KYS3).
 
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::browse_directory_routes_to_the_named_host_and_preserves_its_reply,

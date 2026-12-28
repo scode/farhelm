@@ -119,8 +119,8 @@ use anyhow::Context;
 // helm, so both count a create the same way (R-D11RG; R-DC0AK, R-34SJ0).
 use farhelm_proto::session_launch::{create_launch_field_bytes, has_legacy_yolo_stamp};
 use farhelm_proto::{
-    AgentKind, ControlMsg, DetachCode, ErrorKind, Frame, LaunchKind, NamedConversationCapture,
-    RestartOffer, SessionInfo, SessionLaunch, SessionStatus, TabInfo,
+    AgentKind, ControlMsg, DetachCode, ErrorKind, Frame, InvalidFolderNames, LaunchKind,
+    NamedConversationCapture, RestartOffer, SessionInfo, SessionLaunch, SessionStatus, TabInfo,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -157,12 +157,55 @@ fn terminal_owns_thread(kind: AgentKind, value: &str, thread_id: &str) -> bool {
 /// Clients receive complete child paths because those are the only
 /// values that can later be submitted unchanged to create. Entries whose
 /// names cannot cross the UTF-8/control-character path boundary are omitted.
+/// Only undecodable names get examples, which must never become path inputs.
 pub(crate) struct DirectoryBrowse {
     pub(crate) cwd: String,
     pub(crate) parent: Option<String>,
     pub(crate) children: Vec<String>,
     pub(crate) truncated: bool,
     pub(crate) managed_checkout: bool,
+    pub(crate) invalid_utf8: Option<InvalidFolderNames>,
+}
+
+/// Keep readable parts of a skipped basename and spell out each bad byte.
+/// Double literal backslashes so a real `\xFF` in the name stays distinct
+/// from the byte 0xff. Even a long initial run of text leaves room for
+/// the first bad byte and a possible second cut after it.
+fn invalid_folder_example(name: &std::ffi::OsStr) -> String {
+    use std::fmt::Write as _;
+    use std::os::unix::ffi::OsStrExt as _;
+
+    const LIMIT: usize = InvalidFolderNames::MAX_EXAMPLE_BYTES - '…'.len_utf8();
+    let mut example = String::new();
+    for chunk in name.as_bytes().utf8_chunks() {
+        let first = example.is_empty();
+        let limit = if first {
+            LIMIT - '…'.len_utf8() - 4
+        } else {
+            LIMIT
+        };
+        for ch in chunk.valid().chars() {
+            if example.len() + ch.len_utf8() + usize::from(ch == '\\') > limit {
+                example.push('…');
+                if !first {
+                    return example;
+                }
+                break;
+            }
+            if ch == '\\' {
+                example.push('\\');
+            }
+            example.push(ch);
+        }
+        for byte in chunk.invalid() {
+            if example.len() + 4 > LIMIT {
+                example.push('…');
+                return example;
+            }
+            write!(example, "\\x{byte:02X}").expect("writing to a String");
+        }
+    }
+    example
 }
 
 /// The number of usable immediate child directories one browse reply may
@@ -176,7 +219,7 @@ const DIRECTORY_BROWSE_CAP: usize = 200;
 /// this scan is exhausted, the sorted answer is deterministic only for the
 /// scanned candidates; a different filesystem enumeration may have exposed a
 /// different subset, and `truncated` must say so.
-const DIRECTORY_BROWSE_SCAN_CAP: usize = 1_024;
+const DIRECTORY_BROWSE_SCAN_CAP: usize = InvalidFolderNames::MAX_COUNT as usize;
 /// A single path must fit comfortably within both the protocol's bounded
 /// string handling and the composer's one-line controls.
 const DIRECTORY_BROWSE_FIELD_BYTES: usize = 4_096;
@@ -6688,6 +6731,8 @@ impl Supervisor {
         let entries =
             std::fs::read_dir(&canonical).with_context(|| format!("reading directory {cwd}"))?;
         let mut candidates = Vec::new();
+        let mut skipped = 0_u32;
+        let mut examples = Vec::new();
         let mut truncated = false;
         let mut scanned = 0_usize;
         for entry in entries {
@@ -6701,25 +6746,46 @@ impl Supervisor {
                 continue;
             }
             let path = entry.path();
-            let Some(path) = path
-                .to_str()
-                .filter(|path| !path.chars().any(char::is_control))
-            else {
+            let Some(path) = path.to_str() else {
+                // The canonical parent already passed the UTF-8 check. Only
+                // this entry's own name can have failed it.
+                skipped += 1;
+                // Keep the same small sample for the same scan set. The
+                // encoded lengths affect how many usable children fit.
+                examples.push(entry.file_name());
+                examples.sort_unstable();
+                examples.truncate(InvalidFolderNames::MAX_EXAMPLES);
                 continue;
             };
+            if path.chars().any(char::is_control) {
+                continue;
+            }
             if path.len() > DIRECTORY_BROWSE_FIELD_BYTES {
                 truncated = true;
                 continue;
             }
             candidates.push(path.to_string());
         }
-        let (children, truncated) =
-            Self::select_directory_browse_children(candidates, &cwd, parent.as_deref(), truncated);
+        let invalid_utf8 = (skipped > 0).then(|| InvalidFolderNames {
+            count: skipped,
+            examples: examples
+                .iter()
+                .map(|name| invalid_folder_example(name))
+                .collect(),
+        });
+        let (children, truncated) = Self::select_directory_browse_children(
+            candidates,
+            &cwd,
+            parent.as_deref(),
+            truncated,
+            invalid_utf8.as_ref(),
+        )?;
         Ok(DirectoryBrowse {
             cwd,
             parent,
             children,
             truncated,
+            invalid_utf8,
             // The filesystem-only helper knows no registry. The production
             // worker fills this after canonicalization, before replying.
             managed_checkout: false,
@@ -6743,6 +6809,7 @@ impl Supervisor {
             children: Vec::new(),
             truncated: false,
             managed_checkout: false,
+            invalid_utf8: None,
         })
     }
 
@@ -6785,27 +6852,35 @@ impl Supervisor {
     /// directory larger than [`DIRECTORY_BROWSE_SCAN_CAP`]. The caller may
     /// have received different candidates from two legal filesystem
     /// enumerations before the scan cap stopped it. Given the same
-    /// representable candidates, however, sorting before both response caps
-    /// makes the returned prefix independent of their enumeration order.
+    /// candidates and diagnostic, sorting before both response caps makes
+    /// the returned prefix independent of their enumeration order.
     fn select_directory_browse_children(
         mut candidates: Vec<String>,
         cwd: &str,
         parent: Option<&str>,
         mut truncated: bool,
-    ) -> (Vec<String>, bool) {
+        invalid_utf8: Option<&InvalidFolderNames>,
+    ) -> anyhow::Result<(Vec<String>, bool)> {
         let hidden = |path: &str| {
             path.rsplit_once('/')
                 .is_some_and(|(_, name)| name.starts_with('.'))
         };
         candidates.sort_unstable_by(|a, b| hidden(a).cmp(&hidden(b)).then_with(|| a.cmp(b)));
         let mut children = Vec::new();
+        // An all-skipped directory still sends the examples. The path and
+        // sample caps leave room even when every field needs JSON escaping.
+        anyhow::ensure!(
+            Self::directory_listing_wire_bytes(cwd, parent, &children, invalid_utf8)
+                <= DIRECTORY_BROWSE_RESPONSE_BYTES,
+            "this folder's listing is too large to send"
+        );
         for child in candidates {
             if children.len() == DIRECTORY_BROWSE_CAP {
                 truncated = true;
                 break;
             }
             children.push(child);
-            if Self::directory_listing_wire_bytes(cwd, parent, &children)
+            if Self::directory_listing_wire_bytes(cwd, parent, &children, invalid_utf8)
                 > DIRECTORY_BROWSE_RESPONSE_BYTES
             {
                 children.pop();
@@ -6813,17 +6888,22 @@ impl Supervisor {
                 break;
             }
         }
-        (children, truncated)
+        Ok((children, truncated))
     }
 
     /// Count the exact framing shape a directory-listing reply will use.
     ///
     /// Browse work runs before its handler knows the request id, so this uses
-    /// the longest legal decimal id and `false`, whose spelling is one byte
-    /// longer than the truncated form. The result is therefore a conservative
+    /// the longest legal decimal id and both flags set to false, one byte
+    /// longer apiece than true. The result is therefore a conservative
     /// bound for every real reply while still measuring serde's JSON escaping
     /// and the protocol envelope at the boundary clients actually receive.
-    fn directory_listing_wire_bytes(cwd: &str, parent: Option<&str>, children: &[String]) -> usize {
+    fn directory_listing_wire_bytes(
+        cwd: &str,
+        parent: Option<&str>,
+        children: &[String],
+        invalid_utf8: Option<&InvalidFolderNames>,
+    ) -> usize {
         let frame = Frame::control(&ControlMsg::DirectoryListing {
             req_id: u64::MAX,
             cwd: cwd.to_string(),
@@ -6831,6 +6911,7 @@ impl Supervisor {
             children: children.to_vec(),
             truncated: false,
             managed_checkout: false,
+            invalid_utf8: invalid_utf8.cloned(),
         });
         // `Frame::encoded_len` excludes only the four-byte length prefix;
         // include it because this is a budget on bytes sent, not on JSON.
@@ -19724,6 +19805,7 @@ pub(crate) mod tests {
         );
     }
 
+    mod browse;
     mod claude_pin;
     mod claude_restart;
     mod direct_agents;
@@ -22672,6 +22754,7 @@ pub(crate) mod tests {
                 .to_string_lossy()
         );
         assert_eq!(listing.children.len(), DIRECTORY_BROWSE_CAP);
+        assert!(listing.invalid_utf8.is_none());
         assert!(
             listing.truncated,
             "the 201st child must make the bound visible"
@@ -22786,6 +22869,7 @@ pub(crate) mod tests {
         let listing = result.unwrap();
         assert_eq!(listing.cwd, canonical);
         assert!(listing.parent.is_none() && listing.children.is_empty() && !listing.truncated);
+        assert!(listing.invalid_utf8.is_none());
     }
 
     /// Why this matters: people keep project folders behind symlinks (a
@@ -22885,105 +22969,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// Wire budgeting must count the representation sent to the helm, not the
-    /// raw UTF-8 in a path. Quotes and backslashes are legal directory-name
-    /// bytes but each needs a JSON escape, so this fixture would fit the old
-    /// raw-string arithmetic while overflowing a 64-KiB encoded reply.
-    #[farhelm_testtrace::test]
-    async fn directory_browse_bounds_escaped_directory_listing_reply() {
-        let directory = tempfile::tempdir().expect("directory to browse");
-        let escaped_name = r#"\\\""#.repeat(60);
-        let mut child_names = Vec::new();
-        for index in 0..DIRECTORY_BROWSE_CAP {
-            let child_name = format!("{escaped_name}-{index:03}");
-            let child = directory.path().join(&child_name);
-            std::fs::create_dir(&child).expect("quote-heavy child directory");
-            child_names.push(child_name);
-        }
-        let cwd = directory.path().to_str().expect("UTF-8 path");
-        let first = Supervisor::browse_directory_blocking(cwd).expect("bounded browse");
-        let canonical_cwd = Path::new(&first.cwd);
-        let raw_string_total = first.cwd.len()
-            + first.parent.as_ref().map_or(0, String::len)
-            + child_names
-                .iter()
-                .map(|child_name| {
-                    canonical_cwd
-                        .join(child_name)
-                        .to_str()
-                        .expect("canonical fixture paths are UTF-8")
-                        .len()
-                        + 4
-                })
-                .sum::<usize>();
-
-        assert!(
-            raw_string_total < DIRECTORY_BROWSE_RESPONSE_BYTES,
-            "the old raw-text accounting would have accepted this fixture"
-        );
-        assert!(
-            first.children.len() < DIRECTORY_BROWSE_CAP,
-            "encoded escaping, not the entry cap, must truncate this reply"
-        );
-        assert!(first.truncated, "the omitted escaped names must be visible");
-        let frame = Frame::control(&ControlMsg::DirectoryListing {
-            req_id: u64::MAX,
-            cwd: first.cwd.clone(),
-            parent: first.parent.clone(),
-            children: first.children.clone(),
-            truncated: first.truncated,
-            managed_checkout: first.managed_checkout,
-        });
-        let mut wire = Vec::new();
-        frame
-            .encode(&mut wire)
-            .expect("the bounded directory listing must encode");
-        assert!(
-            wire.len() <= DIRECTORY_BROWSE_RESPONSE_BYTES,
-            "the complete reply, including the frame prefix, must stay inside the browse budget"
-        );
-    }
-
-    /// Dot names alone could fill either reply budget under byte ordering.
-    /// Both cuts must keep the visible children first, even under a hidden
-    /// parent. Reverse the same scanned set because `read_dir` can return
-    /// either order and the picker cannot recover an omitted folder.
-    #[farhelm_testtrace::test]
-    fn sorted_scanned_candidates_apply_item_and_byte_limits() {
-        let cwd = "/.fixture";
-        let escaped = r#"\\\""#.repeat(60);
-        for component in ["item", escaped.as_str()] {
-            let mut expected = vec![format!("{cwd}/Z"), format!("{cwd}/a.b")];
-            expected
-                .extend((0..DIRECTORY_BROWSE_CAP).map(|i| format!("{cwd}/.{component}-{i:03}")));
-
-            let select =
-                |paths| Supervisor::select_directory_browse_children(paths, cwd, None, false);
-            let (children, truncated) = select(expected.clone());
-            let (reversed, reversed_truncated) = select(expected.iter().rev().cloned().collect());
-            assert!(truncated && reversed_truncated);
-            assert_eq!(children, reversed);
-            assert_eq!(children, expected[..children.len()]);
-            if component == "item" {
-                assert_eq!(children.len(), DIRECTORY_BROWSE_CAP);
-            } else {
-                assert!(children.len() < DIRECTORY_BROWSE_CAP);
-                assert!(
-                    Supervisor::directory_listing_wire_bytes(cwd, None, &children)
-                        <= DIRECTORY_BROWSE_RESPONSE_BYTES
-                );
-                assert!(
-                    Supervisor::directory_listing_wire_bytes(
-                        cwd,
-                        None,
-                        &expected[..=children.len()]
-                    ) > DIRECTORY_BROWSE_RESPONSE_BYTES,
-                    "the next hidden name must exceed the encoded reply budget"
-                );
-            }
-        }
-    }
-
     /// A reply deadline must not free capacity that its blocking filesystem
     /// worker still consumes. Otherwise each timeout would let the next
     /// request start another stuck `stat` or directory read, eventually
@@ -23054,6 +23039,7 @@ pub(crate) mod tests {
                             .expect("test still observes worker completion");
                         Ok(DirectoryBrowse {
                             cwd: format!("/held-{worker}"),
+                            invalid_utf8: None,
                             parent: None,
                             children: Vec::new(),
                             truncated: false,
@@ -23086,6 +23072,7 @@ pub(crate) mod tests {
                         contender_started.fetch_add(1, Ordering::SeqCst);
                         Ok(DirectoryBrowse {
                             cwd: format!("/contender-{contender}"),
+                            invalid_utf8: None,
                             parent: None,
                             children: Vec::new(),
                             truncated: false,
@@ -23102,6 +23089,7 @@ pub(crate) mod tests {
         // orderly worker cleanup on the error path.
         contenders.push(Box::pin(std::future::ready(Ok(Ok(DirectoryBrowse {
             cwd: "/controlled-ready".to_string(),
+            invalid_utf8: None,
             parent: None,
             children: Vec::new(),
             truncated: false,
@@ -23167,6 +23155,7 @@ pub(crate) mod tests {
                         .expect("test must release reused capacity");
                     Ok(DirectoryBrowse {
                         cwd: format!("/reused-{worker}"),
+                        invalid_utf8: None,
                         parent: None,
                         children: Vec::new(),
                         truncated: false,

@@ -10027,6 +10027,7 @@ mod tests {
                             parent: Some("/".into()),
                             children: vec![],
                             truncated: false,
+                            invalid_utf8: None,
                             managed_checkout,
                         }
                     }
@@ -13643,6 +13644,7 @@ mod tests {
                         parent: None,
                         children: vec![],
                         truncated: false,
+                        invalid_utf8: None,
                         managed_checkout: false,
                     })
                     .await
@@ -22064,6 +22066,7 @@ mod tests {
                             parent: Some("/".into()),
                             children: vec![],
                             truncated: false,
+                            invalid_utf8: None,
                             managed_checkout: false,
                         })
                         .await

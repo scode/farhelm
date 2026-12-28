@@ -71,6 +71,7 @@ use axum::extract::{Path as AxPath, Query, State};
 use axum::http::HeaderValue;
 use axum::response::IntoResponse;
 use farhelm_proto::notices::{LateAction, LateOutcome, LateProblem};
+use farhelm_proto::session_requests::BrowseDirectoryReply;
 use farhelm_proto::ui_channel::HelmMarker;
 use farhelm_proto::{
     ErrorKind, LaunchRequest, ResumeGoalConsent, ResumeGoalInspection, SessionLaunch,
@@ -179,15 +180,6 @@ pub(crate) struct BrowseDirectoryReq {
     expected_incarnation: Option<u64>,
     #[serde(default)]
     membership_only: bool,
-}
-
-/// The bounded host-side result returned to the composer.
-#[derive(serde::Serialize)]
-pub(crate) struct BrowseDirectoryBody {
-    cwd: String,
-    parent: Option<String>,
-    children: Vec<String>,
-    truncated: bool,
 }
 
 /// A client request to preview a fresh GitHub checkout: the repo text and
@@ -362,8 +354,9 @@ pub(crate) async fn preview_named_github_checkout(
 /// to list an immediate directory level, or only check the destination.
 ///
 /// A check uses the supervisor's existing membership observation, which
-/// expands and validates the path without enumerating children. It must not
-/// refine history: an automatic advisory read is not a deliberate Browse.
+/// expands and validates the path without enumerating children. Only
+/// explicit Browse can return skipped names or refine folder history.
+/// An automatic check doesn't mean the user chose this folder.
 pub(crate) async fn browse_directory(
     State(state): State<Arc<AppState>>,
     axum::Json(req): axum::Json<BrowseDirectoryReq>,
@@ -377,22 +370,23 @@ pub(crate) async fn browse_directory(
     }
     if req.membership_only {
         return match within_host_read_bound(client.canonical_launch_directory(&req.cwd)).await {
-            Ok(cwd) => axum::Json(BrowseDirectoryBody {
+            Ok(cwd) => axum::Json(BrowseDirectoryReply {
                 cwd,
                 parent: None,
                 children: Vec::new(),
                 truncated: false,
+                invalid_utf8: None,
             })
             .into_response(),
             Err(error) => http_error(error),
         };
     }
     match within_host_read_bound(client.browse_directory(&req.cwd)).await {
-        Ok((cwd, parent, children, truncated, _managed_checkout)) => {
+        Ok(listing) => {
             if let Some(identity) = claim.identity.as_deref()
                 && let Err(error) = state
                     .store
-                    .refine_folder_history(claim.host, identity, &req.cwd, &cwd)
+                    .refine_folder_history(claim.host, identity, &req.cwd, &listing.cwd)
                     .await
             {
                 // Browsing is still a correct supervisor answer when local
@@ -400,13 +394,7 @@ pub(crate) async fn browse_directory(
                 // The identity-scoped next create/browse will repair it.
                 tracing::warn!(host = claim.host, %error, "could not refine browsed folder history");
             }
-            axum::Json(BrowseDirectoryBody {
-                cwd,
-                parent,
-                children,
-                truncated,
-            })
-            .into_response()
+            axum::Json(listing).into_response()
         }
         Err(error) => http_error(error),
     }

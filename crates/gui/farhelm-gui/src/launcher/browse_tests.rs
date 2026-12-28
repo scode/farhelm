@@ -78,6 +78,13 @@ fn tmp_listing() -> Value {
     })
 }
 
+/// A real scan can both miss entries at the limit and skip names among those it did check.
+fn partial_listing_with_skips() -> Value {
+    let mut reply = tmp_listing();
+    reply["invalid_utf8"] = json!({"count": 4, "examples": ["old�", "src\u{202e}�"]});
+    reply
+}
+
 /// Check each press separately. A request for the draft path instead of the selected row would keep reopening
 /// the first level, and a request without the connection guard could reach a different host.
 pub(super) fn asked(helm: &mut FakeHelm, cx: &mut VisualTestContext, path: &str) -> u64 {
@@ -309,6 +316,119 @@ fn the_hosts_refusal_is_shown_in_place_of_the_listing(cx: &mut TestAppContext) {
     test_support::click(cx, "launcher-browse-cancel");
     assert_eq!(focused_id(cx).as_deref(), Some("launcher-browse"));
     assert!(!has_node(cx, "launcher-browse-error"));
+}
+
+/// A valid sibling is still a choice when Browse skips folders. A failed navigation must preserve the
+/// warning beside that level, while the next successful read must replace both the warning and the refusal.
+#[gpui::test]
+fn skipped_folders_belong_to_the_last_readable_level(cx: &mut TestAppContext) {
+    let (mut helm, cx) = new_in_tmp(cx);
+    test_support::click(cx, "launcher-browse");
+    let first = asked(&mut helm, cx, "/tmp");
+    helm.reply(first, 200, Some(partial_listing_with_skips()));
+    settle(cx);
+    let warning = "Skipped 4 folders because their names aren't valid UTF-8. \
+                   Rename them on this host to use them in Farhelm. Examples: “old�”, “src<U+202E>�”.";
+    assert_eq!(
+        name_of(cx, "launcher-browse-invalid-utf8").as_deref(),
+        Some(warning)
+    );
+    assert_eq!(
+        name_of(cx, "launcher-browse-truncated").as_deref(),
+        Some(
+            "Only part of this folder was checked or shown. You can type a full UTF-8 path in Folder."
+        )
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-browse"));
+    tab_to_chip(cx, "launcher-browse-child-/tmp/a");
+    keys(cx, "enter");
+    let child = asked(&mut helm, cx, "/tmp/a");
+    helm.reply(child, 409, Some(json!("denied")));
+    settle(cx);
+    assert!(name_of(cx, "launcher-browse-error").is_some_and(|error| error.contains("/tmp/a")));
+    assert_eq!(
+        name_of(cx, "launcher-browse-invalid-utf8").as_deref(),
+        Some(warning)
+    );
+    tab_to_chip(cx, "launcher-browse-child-/tmp/b\u{202e}");
+    keys(cx, "enter");
+    let other = asked(&mut helm, cx, "/tmp/b\u{202e}");
+    helm.reply(
+        other,
+        200,
+        Some(json!({
+            "cwd": "/work", "parent": "/", "children": [], "truncated": false,
+            "invalid_utf8": {"count": 1, "examples": ["data�"]}
+        })),
+    );
+    settle(cx);
+    assert!(!has_node(cx, "launcher-browse-error"));
+    assert!(!has_node(cx, "launcher-browse-truncated"));
+    assert!(!has_node(cx, "launcher-browse-empty"));
+    assert_eq!(
+        name_of(cx, "launcher-browse-invalid-utf8").as_deref(),
+        Some(
+            "Skipped 1 folder because its name isn't valid UTF-8. \
+              Rename it on this host to use it in Farhelm. Example: “data�”."
+        )
+    );
+    assert_eq!(draft(cx).folder.value(), "/tmp");
+    tab_to_chip(cx, "launcher-browse-use");
+    keys(cx, "enter");
+    assert_eq!(draft(cx).folder.value(), "/work");
+    assert!(!has_node(cx, "launcher-browse-invalid-utf8"));
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-browse"));
+    assert!(browse_request(&mut helm, cx).is_none());
+}
+
+/// A host can exceed every advertised limit. Bound the displayed sample at a character boundary even
+/// if a multibyte character straddles the byte limit. Parent still works when all children were skipped.
+#[gpui::test]
+fn skipped_folder_examples_are_bounded_and_never_choices(cx: &mut TestAppContext) {
+    let (mut helm, cx) = new_in_tmp(cx);
+    test_support::click(cx, "launcher-browse");
+    let first = asked(&mut helm, cx, "/tmp");
+    let prefix = "x".repeat(95);
+    helm.reply(
+        first,
+        200,
+        Some(json!({
+            "cwd": "/tmp", "parent": "/", "children": [], "truncated": true,
+            "invalid_utf8": {
+                "count": u32::MAX,
+                "examples": ["one�", "/tmp/two�", format!("{prefix}�tail"), "extra"]
+            }
+        })),
+    );
+    settle(cx);
+    let warning = name_of(cx, "launcher-browse-invalid-utf8").expect("skipped folders");
+    assert!(warning.contains("1024 folders"), "{warning}");
+    assert!(warning.contains("Rename them on this host to use them in Farhelm."));
+    assert!(
+        warning.contains(&format!("“one�”, “/tmp/two�”, “{prefix}”")),
+        "{warning}"
+    );
+    assert!(!warning.contains("extra"));
+    assert!(has_node(cx, "launcher-browse-truncated"));
+    assert!(!has_node(cx, "launcher-browse-empty"));
+    assert!(!test_support::frame(cx).iter().any(|node| {
+        node.element_id
+            .as_deref()
+            .is_some_and(|id| id.starts_with("launcher-browse-child-"))
+    }));
+    tab_to_chip(cx, "launcher-browse-parent");
+    keys(cx, "enter");
+    let parent = asked(&mut helm, cx, "/");
+    helm.reply(
+        parent,
+        200,
+        Some(json!({
+            "cwd": "/", "parent": null, "children": [], "truncated": false
+        })),
+    );
+    settle(cx);
+    assert!(has_node(cx, "launcher-browse-empty"));
+    assert!(!has_node(cx, "launcher-browse-invalid-utf8"));
 }
 
 /// A refused child must identify the attempted path, since the listing that stays on screen names a different
@@ -564,6 +684,7 @@ fn reconnect(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
 
 /// A listing describes one connection. A reconnect invalidates a completed level and
 /// releases a pending read's hold immediately, even while the old reply is outstanding.
+/// Neither case may leave a warning about names on a different connection.
 #[gpui::test]
 fn a_reconnect_forgets_the_listing(cx: &mut TestAppContext) {
     for pending in [false, true] {
@@ -573,16 +694,19 @@ fn a_reconnect_forgets_the_listing(cx: &mut TestAppContext) {
         if pending {
             assert!(has_node(cx, "launcher-browse-pending"));
         } else {
-            helm.reply(request, 200, Some(tmp_listing()));
+            helm.reply(request, 200, Some(partial_listing_with_skips()));
             settle(cx);
             assert!(has_node(cx, "launcher-browse-use"));
+            assert!(has_node(cx, "launcher-browse-invalid-utf8"));
         }
         reconnect(&mut helm, cx);
         assert!(!has_node(cx, "launcher-browse-list"));
+        assert!(!has_node(cx, "launcher-browse-invalid-utf8"));
         if pending {
-            helm.reply(request, 200, Some(tmp_listing()));
+            helm.reply(request, 200, Some(partial_listing_with_skips()));
             settle(cx);
             assert!(!has_node(cx, "launcher-browse-list"));
+            assert!(!has_node(cx, "launcher-browse-invalid-utf8"));
             type_in_folder(cx);
             assert_eq!(draft(cx).folder.value(), "/edited");
         }

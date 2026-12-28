@@ -4380,6 +4380,26 @@ pub struct ResumeGoalConsent {
     pub expected_launch: Option<SessionLaunch>,
 }
 
+/// Immediate child directories that Browse skipped because their names
+/// aren't UTF-8. The count covers only the entries the supervisor examined.
+/// Examples are untrusted, potentially lossy display text. Never use them
+/// as paths, even if they happen to match a usable sibling's name.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct InvalidFolderNames {
+    pub count: u32,
+    pub examples: Vec<String>,
+}
+
+impl InvalidFolderNames {
+    /// A single scan can only skip as many folders as it examines.
+    pub const MAX_COUNT: u32 = 1_024;
+    /// Leave room for selectable folders in the bounded listing. The GUI
+    /// reapplies both limits because a remote host can ignore them.
+    pub const MAX_EXAMPLES: usize = 3;
+    /// Per example, before JSON escaping.
+    pub const MAX_EXAMPLE_BYTES: usize = 96;
+}
+
 /// Control-channel messages. `req_id` correlates a response to its request
 /// so one connection can carry concurrent requests; unsolicited events —
 /// `Detached`, as of version 6 `UploadAck` and `UploadAborted`, and as of
@@ -4842,14 +4862,12 @@ pub enum ControlMsg {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         membership_only: bool,
     },
-    /// A bounded directory-browser reply. `cwd` is the usable expanded path,
-    /// `parent` is absent only at the filesystem root, and `children` names
-    /// immediate directories only. `truncated` says that additional entries
-    /// existed beyond the fixed scan bound. `managed_checkout` is the
-    /// supervisor registry's membership snapshot for this canonical cwd;
-    /// A membership-only answer omits parent and children. Launch composition
-    /// uses ownership rather than inferring it from
-    /// configured roots or the session list's incomplete display projection.
+    /// Browse returns the canonical `cwd`, its parent (except at the root)
+    /// and immediate child directories. `truncated` reports a scan, child
+    /// count or encoded size limit, independently of skipped names. A
+    /// membership check returns the canonical cwd with no parent, children
+    /// or diagnostic. Both modes require the supervisor's registry snapshot
+    /// (`managed_checkout`) for this cwd.
     DirectoryListing {
         req_id: u64,
         cwd: String,
@@ -4857,6 +4875,9 @@ pub enum ControlMsg {
         children: Vec<String>,
         truncated: bool,
         managed_checkout: bool,
+        /// Older builds of this protocol omit the warning even on a skip.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        invalid_utf8: Option<InvalidFolderNames>,
     },
     /// Only full-authority connections may discard this host's cached copies.
     ClearCheckoutCaches {
@@ -6322,6 +6343,62 @@ mod tests {
         assert_eq!(f2.channel, 7);
         assert_eq!(f2.body, b"hello \x1b[1mworld\x1b[0m");
         assert_eq!(used1 + used2, wire.len());
+    }
+
+    /// Hosts can stay on earlier builds of the same protocol. An earlier
+    /// helm ignores the warning and a newer helm accepts its absence
+    /// without losing any path, truncation or registry information.
+    #[farhelm_testtrace::test]
+    fn directory_listing_warning_is_optional_within_one_protocol_version() {
+        #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        enum EarlierReply {
+            DirectoryListing {
+                req_id: u64,
+                cwd: String,
+                parent: Option<String>,
+                children: Vec<String>,
+                truncated: bool,
+                managed_checkout: bool,
+            },
+        }
+        let earlier = EarlierReply::DirectoryListing {
+            req_id: 17,
+            cwd: "/src".into(),
+            parent: Some("/".into()),
+            children: vec!["tools".into()],
+            truncated: true,
+            managed_checkout: true,
+        };
+        for invalid_utf8 in [
+            None,
+            Some(InvalidFolderNames {
+                count: 2,
+                examples: vec!["bad�".into(), "src�".into()],
+            }),
+        ] {
+            let listing = ControlMsg::DirectoryListing {
+                req_id: 17,
+                cwd: "/src".into(),
+                parent: Some("/".into()),
+                children: vec!["tools".into()],
+                truncated: true,
+                managed_checkout: true,
+                invalid_utf8: invalid_utf8.clone(),
+            };
+            let mut wire = Vec::new();
+            Frame::control(&listing).encode(&mut wire).unwrap();
+            let (frame, _) = Frame::decode(&wire).unwrap().unwrap();
+            assert_eq!(
+                serde_json::from_slice::<EarlierReply>(&frame.body).unwrap(),
+                earlier
+            );
+            if invalid_utf8.is_none() {
+                // The real decoder below now sees exactly the earlier bytes.
+                assert_eq!(frame.body, serde_json::to_vec(&earlier).unwrap());
+            }
+            assert_eq!(crate::io::parse_control(&frame).unwrap(), listing);
+        }
     }
 
     /// Golden bytes for the simplest data frame. This is the test that

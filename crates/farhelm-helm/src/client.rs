@@ -17,6 +17,7 @@ use farhelm_proto::io::{
     FrameReader, FrameWriter, ProgressWrite, handshake, handshake_as_helm, parse_control,
     write_frame_before_stall,
 };
+use farhelm_proto::session_requests::BrowseDirectoryReply;
 use farhelm_proto::{
     ControlMsg, CredentialFileSlot, ErrorKind, Frame, FrameKind, HelmHello, HelmOwnerRefusal,
     SecretText, SessionInfo, StreamKind, TabInfo, TerminalSelector, UPLOAD_CHUNK_BYTES,
@@ -3498,14 +3499,10 @@ impl SupervisorClient {
 
     /// Ask the connected supervisor to browse one directory on its own host.
     ///
-    /// The returned paths are supervisor-validated values; this client does
-    /// not expand `~` or inspect the local filesystem. The final boolean is
-    /// registry ownership of the canonical directory at browse time, used
-    /// only as a launch-composition snapshot rather than an admission lease.
-    pub async fn browse_directory(
-        &self,
-        cwd: &str,
-    ) -> anyhow::Result<(String, Option<String>, Vec<String>, bool, bool)> {
+    /// The host resolves the paths. Forward any skipped-name examples as
+    /// untrusted display text. The registry observation stays off the GUI
+    /// wire since the picker has no say in checkout ownership.
+    pub async fn browse_directory(&self, cwd: &str) -> anyhow::Result<BrowseDirectoryReply> {
         let req_id = self.req_id();
         match self
             .request(
@@ -3523,9 +3520,15 @@ impl SupervisorClient {
                 parent,
                 children,
                 truncated,
-                managed_checkout,
+                invalid_utf8,
                 ..
-            } => Ok((cwd, parent, children, truncated, managed_checkout)),
+            } => Ok(BrowseDirectoryReply {
+                cwd,
+                parent,
+                children,
+                truncated,
+                invalid_utf8,
+            }),
             other => Err(wrong_reply("BrowseDirectory", &other)),
         }
     }

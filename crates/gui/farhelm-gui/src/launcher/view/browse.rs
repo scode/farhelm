@@ -9,6 +9,7 @@
 use std::rc::Rc;
 
 use farhelm_helm_client::{ApiPath, Method};
+use farhelm_proto::InvalidFolderNames;
 use farhelm_proto::session_requests::{BrowseDirectoryBody, BrowseDirectoryReply};
 use gpui::{
     AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement,
@@ -66,6 +67,44 @@ struct Listing {
     parent: Option<HostText>,
     children: Vec<HostText>,
     truncated: bool,
+    /// A failed navigation keeps this warning with the last readable level. The samples can never be picks.
+    invalid_utf8: Option<HostSentence>,
+}
+
+/// Build the warning at decode time so only the listing's actual paths reach the navigation controls.
+/// The host supplies both the count and the examples. Bound them here even if it ignored the scan limits.
+fn skipped_folders(skipped: InvalidFolderNames) -> Option<HostSentence> {
+    let count = skipped.count.min(InvalidFolderNames::MAX_COUNT);
+    if count == 0 {
+        return None;
+    }
+    // A name full of controls grows considerably when escaped. Put the remedy before the samples.
+    let mut words = HostSentence::new("launcher-browse-invalid-utf8").text(if count == 1 {
+        "Skipped 1 folder because its name isn't valid UTF-8. \
+         Rename it on this host to use it in Farhelm."
+            .to_owned()
+    } else {
+        format!(
+            "Skipped {count} folders because their names aren't valid UTF-8. \
+             Rename them on this host to use them in Farhelm."
+        )
+    });
+    let limit = InvalidFolderNames::MAX_EXAMPLES.min(count as usize);
+    let examples = skipped.examples.into_iter().take(limit);
+    let intro = match examples.len() {
+        0 => return Some(words),
+        1 => " Example: “",
+        _ => " Examples: “",
+    };
+    for (index, example) in examples.enumerate() {
+        let end = example.floor_char_boundary(InvalidFolderNames::MAX_EXAMPLE_BYTES);
+        let name = HostText::from_host(&example[..end]);
+        words = words
+            .text(if index == 0 { intro } else { ", “" })
+            .mono(&name)
+            .text("”");
+    }
+    Some(words.text("."))
 }
 
 impl From<BrowseDirectoryReply> for Listing {
@@ -88,6 +127,7 @@ impl From<BrowseDirectoryReply> for Listing {
             parent: reply.parent.map(HostText::from_host),
             children,
             truncated: reply.truncated,
+            invalid_utf8: reply.invalid_utf8.and_then(skipped_folders),
         }
     }
 }
@@ -455,11 +495,26 @@ impl Launcher {
         if let Some(parent) = &listing.parent {
             rows = rows.child(self.browse_choice(Choice::Parent, parent, &shown, blocked, cx));
         }
-        if listing.truncated || listing.children.is_empty() {
+        if let Some(warning) = &listing.invalid_utf8 {
+            rows = rows.child(
+                div()
+                    .min_w_0()
+                    .flex_none()
+                    .text_size(metrics::TEXT_SM)
+                    .text_color(theme::color(palette.warn_bright))
+                    .child(warning.clone()),
+            );
+        }
+        // A scan limit and an unsupported name can both explain omissions. Typing the latter won't help.
+        if listing.truncated || (listing.children.is_empty() && listing.invalid_utf8.is_none()) {
             let (id, words) = if listing.truncated {
                 (
                     "launcher-browse-truncated",
-                    "Only part of this folder was checked or shown. You can type the full path in Folder.",
+                    if listing.invalid_utf8.is_some() {
+                        "Only part of this folder was checked or shown. You can type a full UTF-8 path in Folder."
+                    } else {
+                        "Only part of this folder was checked or shown. You can type the full path in Folder."
+                    },
                 )
             } else {
                 ("launcher-browse-empty", "No folders to show")
