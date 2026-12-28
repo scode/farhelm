@@ -88,7 +88,8 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 - R-1K60C: The Stop heading names the session's main program and all terminal tabs that Stop closes. Approval covers
   even a new run while waiting and requires the same target connection. Show live status and open tab count, flag stale
   or unavailable information and briefly pause answers on changes. If the card shows zero when answered, refuse Stop if
-  any tab is open at the check.
+  any tab is open at the check. Explain beside each Always allow offer on a Stop card that the zero-tab check covers
+  only this request. A saved permission survives a refused Stop and a later Stop can close tabs without asking.
 - R-C5WEG: Stop and Delete cards name the shell for Bash or Zsh, the agent for agent sessions, and otherwise "the main
   program".
 
@@ -146,7 +147,8 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 **The manual and conversational help**
 
 - R-TFNEP: `farhelm agent instructions` (also `farhelm agent help`) prints the agent-facing manual: the verbs, the `*`
-  marker, authorization, the no-helm remedy, waits and refusals.
+  marker, authorization, the no-helm remedy, waits and refusals. After a refusal on the zero-tab check, tell the agent
+  to ask the user to check the session's tabs before retrying. The agent's listing doesn't show them.
 - R-41NWD: `farhelm agent instructions` reaches nothing (no supervisor, helm or credential), so it works when no helm is
   connected.
 - R-B77ZX: The verb list the manual prints is derived from the CLI itself.
@@ -494,12 +496,14 @@ Approval covers the session, including a new main program started while the card
 (R-C5WEG) and closes all its terminal tabs. Show the current status and open terminal tab count, identify stale or
 unavailable information, update both while the card waits and briefly pause answers when either changes. If the card
 showed zero tabs, refuse Stop if any tab has opened and is still open when Stop is checked. The target connection must
-still match (R-YART0).
+still match (R-YART0). Explain beside each Always allow offer on a Stop card that the zero-tab check covers only this
+request. A saved permission survives a refused Stop and a later Stop can close tabs without asking.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::agent_stop_bypass_reports_tab_cleanup_without_a_guard,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_stop_dispatch_uses_the_winning_answers_tab_guard,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::stop_approval_follows_its_unselected_target_outside_the_query,
 test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::stop_exposes_the_target_status_and_tabs,
+test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::each_stop_grant_explains_what_a_retry_can_close,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::stop_requires_the_rearmed_card_to_be_shown,
 test:crates/gui/farhelm-gui/src/approvals/answers_tests.rs::only_affirmative_answers_to_a_displayed_zero_guard_stop,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::stop_and_delete_cards_describe_the_target_program
@@ -672,7 +676,8 @@ enforced_by: test:crates/farhelm/tests/agent_cli.rs::templates_json_and_table_li
 It is the agent-facing account of all of the agent CLI. It says that a session's own credential is what authorizes the
 question, what to do about "no helm is connected to this host", that acting verbs may wait up to nine minutes for the
 user (so run them with a long enough timeout, and give creates an idempotency key so a retry returns the same session),
-and what each refusal means.
+and what each refusal means. After a refusal on the zero-tab check, tell the agent to ask the user to check the
+session's tabs before retrying. The agent's listing doesn't show them.
 
 enforced_by: test:crates/farhelm/src/agent_instructions.rs::every_agent_verb_appears_in_the_instructions,
 test:crates/farhelm/src/agent_instructions.rs::the_instructions_explain_the_approval_prompts, review

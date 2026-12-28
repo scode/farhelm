@@ -37,7 +37,9 @@ bulk bar and marks in the session-list part.
 - R-SBZ3E: A consent refusal deletes, replaces or stops nothing of the session's live agent or tabs (Replace's new
   session may already exist, and Restart may end stray earlier launches before its final check or reconnect a working
   agent it found), opens no prompt by itself (except the override warning after a single session's Delete, detail), and
-  the next attempt asks afresh from the current state (or skips again while Skip session confirmations is on).
+  the next desktop attempt applies the ordinary confirmation rules to the current state, including the limits on Skip
+  session confirmations (R-CR7XB). A saved Always allow survives an agent Stop refusal. A later Stop covered by that
+  permission can close tabs without asking (R-1K60C).
 - R-7KJS4: Where the session list showed open tabs, Stop, Delete or Replace also closes a tab opened too recently for
   the list to show it or between the prompt and the click (accepted). The prompt need not name the exact tabs. This
   includes Stop with the prompt skipped. The opening tab takes focus immediately and discards early typing. A failure
@@ -259,7 +261,10 @@ A Replace that is refused before it creates anything leaves only the old session
 removes the old session has already created the new one, and reports both sessions. Restart settles stray earlier
 launches before its final consent check (`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-BB0YW),
 so a late refusal leaves only what that settle did to earlier launches and leaves the current agent and tabs untouched.
-The next attempt asks again from the current state, skipping its question again if the setting remains on.
+The next desktop attempt applies the ordinary confirmation rules to the current state, including the limits on Skip
+session confirmations (R-CR7XB). For an agent Stop, the zero-tab check applies to that request alone. Either Always
+allow permission, once saved, survives a refusal. A new Stop covered by it can close tabs without asking (R-050NV,
+R-M77NW, R-1K60C).
 
 When a single session's Delete, other than an environment session's (R-KZ5JW), is refused because Farhelm cannot verify
 what still runs or cannot read a launch record, the app asks once whether to delete it anyway (R-4QCZA), from the row or

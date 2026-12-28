@@ -160,7 +160,7 @@ pub fn card(card: &Card, state: &CardState, on_answer: OnAnswer, cx: &App) -> An
     parts.extend(notes.map(IntoElement::into_any_element));
     // Follow the actual offers so a direct Allow never appears to change a setting. Bare notes don't reach
     // assistive technology. Keep these consequences in the reading order before the answers (R-R6TZG).
-    for (part, words) in card.answers.iter().filter_map(Answer::grant_note) {
+    for (part, words) in card.grant_notes() {
         parts.push(
             div()
                 .id(ElementId::Name(id(part)))

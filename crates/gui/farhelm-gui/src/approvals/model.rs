@@ -73,8 +73,10 @@ pub struct Card {
     pub boxes: Vec<Fact>,
     /// A link's remote loopback warning or local-network permission explanation, above the other notes.
     pub lead_note: Option<LeadNote>,
-    /// The notes drawn after it, in order. Only the last answer's refusal comes after them.
+    /// The fixed notes before the individual grant explanations and any refusal.
     pub notes: Vec<&'static str>,
+    /// The consequence specific to this action, shared by all the lasting permissions on offer.
+    grant_warning: &'static str,
     /// The answer buttons in the order the answer bar draws them; Deny (or Dismiss) is always last, drawn apart.
     pub answers: Vec<Answer>,
 }
@@ -192,8 +194,26 @@ impl Card {
             boxes,
             lead_note,
             notes: notes(action),
+            grant_warning: match action {
+                // The count can change while the user decides. Explain the condition even
+                // when the dialog doesn't show zero (R-1K60C).
+                ApprovalAction::Stop { .. } => {
+                    " If this dialog shows zero tabs when you answer, Farhelm checks for open tabs only for this request. \
+                     Once saved, this permission stays on even if Farhelm refuses this Stop. \
+                     Later Stop requests it covers can close tabs without asking. \
+                     Requests already waiting still need an answer."
+                }
+                _ => "",
+            },
             answers: answers(approval, remote_port.map(|_| tunnel)),
         }
+    }
+
+    /// Follow the actual offers. A Stop on another host can have only the broader grant.
+    pub fn grant_notes(&self) -> impl Iterator<Item = (&'static str, String)> {
+        self.answers
+            .iter()
+            .filter_map(|answer| answer.grant_note(self.grant_warning))
     }
 }
 
@@ -964,7 +984,7 @@ fn stop_facts(kind: Option<ApprovalLaunchKind>, stop: Option<&StopFacts>, facts:
     if tabs == Some(0) {
         facts.push(Fact::Words(
             "tab check",
-            "Farhelm won't stop anything unless it can verify that no terminal tabs are open.",
+            "For this request, Farhelm won't stop anything in this session unless it can verify that no terminal tabs are open.",
         ));
     }
 }
@@ -1574,14 +1594,19 @@ fn answers(approval: &PendingApproval, loopback: Option<TunnelOffer>) -> Vec<Ans
 
 impl Answer {
     /// Keep the explanation tied to the actual offer. A one-time answer never changes a host setting.
-    pub fn grant_note(&self) -> Option<(&'static str, String)> {
+    fn grant_note(&self, warning: &str) -> Option<(&'static str, String)> {
         match (&self.answer, &self.help) {
-            (ApprovalAnswer::AlwaysAllowOwnHost, _) => Some(("local-grant",
-                "“Always allow on … only” — Agents can manage sessions on the requesting host. This doesn't cover other hosts \
-                 or launch templates. Some actions still need approval. To undo this, turn off “Manage sessions on this host without asking” \
-                 under Permissions in that host's settings.".to_owned())),
+            (ApprovalAnswer::AlwaysAllowOwnHost, _) => Some((
+                "local-grant",
+                format!(
+                    "“Always allow on … only” — Agents can manage sessions on the requesting host. \
+                     This doesn't cover other hosts or launch templates. Some actions still need approval. \
+                     To undo this, turn off “Manage sessions on this host without asking” \
+                     under Permissions in that host's settings.{warning}"
+                ),
+            )),
             (ApprovalAnswer::AlwaysAllow, AnswerHelp::Words(help)) => {
-                Some(("grant", format!("“Always allow from …” — {help}")))
+                Some(("grant", format!("“Always allow from …” — {help}{warning}")))
             }
             _ => None,
         }

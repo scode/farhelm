@@ -652,19 +652,17 @@ impl Permission {
                 "Let agents in this host's sessions manage sessions on this same host without asking first"
             }
             Permission::Commands => {
-                "Let agents in this host's sessions start, stop, change and delete sessions and templates without \
-                 asking first"
+                "Let agents on this host manage sessions on any host and change launch templates \
+                 without asking (some actions still need approval)"
             }
             Permission::Links => LINKS_HELP,
             Permission::LocalLinks => LOCAL_LINKS_HELP,
         }
     }
 
-    /// The help under the switch, explaining the behavior the shown values give (`shown` reads any switch's): the old
-    /// dialog's `yolo_help`, `own_sessions_help` and `commands_help`. The two agent-command grants overlap, so each
-    /// one's help also says what the other one shown covers. While the broader one is on, this host's own switch decides
-    /// nothing, so its help says only that and when its setting counts: "must ask" or "other hosts still need your
-    /// approval" would be false then, whichever way the switch stands.
+    /// Explain what the switches together allow, including while a save is pending. Turning off the narrower
+    /// switch can't restore a question the broader permission waives. Both switches need to explain that overlap
+    /// because each paragraph also serves as its switch's accessible description.
     fn help(self, shown: impl Fn(Permission) -> bool) -> String {
         let on = shown(self);
         let mut help = match self {
@@ -678,50 +676,59 @@ impl Permission {
                     "YOLO skips an agent's safety prompts (custom flags are treated the same way). {tail}"
                 )
             }
-            Permission::OwnSessions if shown(Permission::Commands) => {
-                "\"Run farhelm commands without asking\" is on, so agents on this host can already manage sessions on \
-                 any host without asking. Your setting here takes effect if you turn that off. Host changes always \
-                 require your approval."
-                    .to_owned()
-            }
             Permission::OwnSessions => {
-                let choice = if on {
-                    "Agents on this host can manage sessions on this same host without asking. Other hosts, launch \
-                     templates, and host changes still need your approval."
+                let choice = if shown(Permission::Commands) {
+                    "“Run farhelm commands without asking” already lets agents on this host manage sessions on \
+                     any host and change launch templates. This setting takes effect if you turn that switch off."
+                } else if on {
+                    "Agents on this host can manage sessions here without asking."
                 } else {
-                    "Agents on this host must ask before managing sessions on this same host. Other hosts, launch \
-                     templates, and host changes also need your approval."
+                    "Agents on this host need your approval to manage sessions here."
                 };
-                choice.to_owned()
+                let mut scope = format!(
+                    "{choice} This switch covers creating, starting, cloning, renaming, stopping, restarting and \
+                     deleting sessions. Both sessions must be on this host for cloning."
+                );
+                if !shown(Permission::Commands) {
+                    scope.push_str(
+                        " “Run farhelm commands without asking” would cover these actions too. Actions on other \
+                         hosts and changes to launch templates still need your approval.",
+                    );
+                }
+                scope
             }
             Permission::Commands if on => {
-                "Agents on this host can manage sessions on any host and edit or delete launch templates without \
-                 asking. Host changes always require your approval."
+                "Agents on this host can manage sessions on any host and \
+                 create, edit or delete launch templates without asking."
                     .to_owned()
             }
             Permission::Commands if shown(Permission::OwnSessions) => {
-                "Agents on this host can manage sessions on this same host under \"Manage sessions on this host \
-                 without asking\". Other hosts and launch templates still ask. Host changes always require your \
-                 approval."
+                "“Manage sessions on this host without asking” lets agents here manage sessions on this host. \
+                 They need your approval to manage sessions on other hosts or change launch templates."
                     .to_owned()
             }
             Permission::Commands => {
-                "Agents on this host must ask before managing sessions or launch templates. Host changes always \
-                 require your approval."
+                "Agents on this host need your approval to manage sessions on any host or change launch templates."
                     .to_owned()
             }
             Permission::Links => LINKS_HELP.to_owned(),
             Permission::LocalLinks => LOCAL_LINKS_HELP.to_owned(),
         };
-        // Either switch can authorize the command. Neither can authorize
-        // autonomous work when the conversation resumes.
-        if matches!(self, Permission::Commands | Permission::OwnSessions)
-            && (shown(Permission::Commands) || shown(Permission::OwnSessions))
-        {
-            help.push_str(" Farhelm still asks before resuming a Codex (Farhelm) conversation if a goal is active or Farhelm can't tell whether it is.");
+        if matches!(self, Permission::Commands | Permission::OwnSessions) {
+            help.push_str(
+                " Host changes and new sandboxes or containers always need your approval. So does resuming Codex (Farhelm) \
+                 if a goal is active or Farhelm can't tell whether it is. On hosts that ask before YOLO launches, \
+                 Farhelm refuses agents' YOLO and command launches and asks before using an agent-supplied wrapper prefix. \
+                 Agents can't delete their own session. Only agents inside a session's own sandbox or container can create or delete sessions there. \
+                 Agents in a session's own sandbox or container can only manage sessions there and can't clone sessions or change templates.",
+            );
         }
-        if matches!(self, Permission::OwnSessions) && !shown(Permission::Commands) {
-            help.push_str(" (Already covered when \"Run farhelm commands without asking\" is on.)");
+        if matches!(self, Permission::Commands) {
+            help.push_str(
+                " Saving a template with a wrapper prefix \
+                 always needs your approval. \
+                 Opening links has separate permissions.",
+            );
         }
         help
     }

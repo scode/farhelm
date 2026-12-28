@@ -9433,7 +9433,8 @@ async fn closing_a_placeholder_requires_a_pinned_child() {
 
 /// Stop can beat the reap to a hidden tab. A click that showed no
 /// tabs must leave both the agent and the live shell alone even in
-/// that window (R-JGQCF).
+/// that window (R-JGQCF). Report the risk even when the tab is missing
+/// from the list. The caller may be an agent with no window to reload.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn closing_a_gone_placeholder_needs_tab_consent_before_stop() {
@@ -9468,7 +9469,9 @@ async fn closing_a_gone_placeholder_needs_tab_consent_before_stop() {
     .await;
     assert!(
         matches!(&reply, ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
-        if message.contains("no tabs")),
+        if message == "This request didn't allow closing tabs. This session has terminal tabs open \
+            or Farhelm can't confirm they've closed. Nothing in this session was stopped. \
+            Check its tabs before trying again."),
         "{reply:?}"
     );
     assert!(runs(peer.child_pid()) && !peer.shutdown_seen());
@@ -10260,7 +10263,10 @@ async fn launch_directory_recovery_moves_only_the_unknown_terminal() {
         )
     };
     assert!(
-        matches!(guarded().await,ControlMsg::Error{kind:ErrorKind::Conflict,message,..} if message.contains("folder of past launches"))
+        matches!(guarded().await, ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
+            if message.contains("folder of past launches")
+                && message.contains("Nothing in this session was stopped.")
+                && message.contains("Once the folder can be read, check its tabs before trying again"))
     );
     assert!(runs(other.child_pid()));
     let mut schedule = super::super::host_handover::ReadoptSchedule::default();

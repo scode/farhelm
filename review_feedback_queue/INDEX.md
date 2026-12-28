@@ -2729,9 +2729,8 @@ consequences.
   the sandbox or container is working or its activity could not be checked, but the question says neither. The user
   cannot tell which session would be frozen mid-task.
 
-- [`stop-refusal-advises-reloading-window.md`](stop-refusal-advises-reloading-window.md) — When a session has a terminal
-  tab the window had not shown yet, Stop is refused with "Stop was requested from a display with no tabs… reload this
-  window and try again". The app has no reload; pressing Stop again is what works.
+- [`stop-refusal-advises-reloading-window.md`](stop-refusal-advises-reloading-window.md) — When an agent starts again,
+  Stop refers to “a display with an ended agent” instead of explaining what changed since the user chose Stop.
 
 - [`ended-session-delete-asks-delete-anyway.md`](ended-session-delete-asks-delete-anyway.md) — The question for deleting
   a session whose agent has ended warns about background jobs, but does not say that the session can no longer be

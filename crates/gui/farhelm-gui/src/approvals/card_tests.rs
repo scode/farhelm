@@ -279,7 +279,7 @@ fn stop_exposes_the_target_status_and_tabs(cx: &mut TestAppContext) {
         "Status: Exited (code unknown) — last known",
         "Open terminal tabs: 0 — last known",
         "What Stop does: Stops the session's main program, even if it starts again while you decide.",
-        "Tab check: Farhelm won't stop anything unless it can verify that no terminal tabs are open.",
+        "Tab check: For this request, Farhelm won't stop anything in this session unless it can verify that no terminal tabs are open.",
     ] {
         assert_fact_label(&nodes, label);
     }
@@ -287,6 +287,60 @@ fn stop_exposes_the_target_status_and_tabs(cx: &mut TestAppContext) {
         painted_as_words(&nodes, "approval-req-1-fact-exit note"),
         [escaped(note)]
     );
+}
+
+/// Saving permission can change what happens on a retry even if nothing stopped. Each offer
+/// must say so on screen and to a screen reader, including when only the broader offer appears.
+/// A nonzero or unavailable count must never promise the protection of a displayed zero.
+#[gpui::test]
+fn each_stop_grant_explains_what_a_retry_can_close(cx: &mut TestAppContext) {
+    for own_host in [false, true] {
+        for tabs in [Some(0), Some(2), None] {
+            let mut approval = launch("box");
+            approval.own_host_session_action = own_host;
+            approval.action = ApprovalAction::Stop {
+                target: ApprovalSession {
+                    id: reference("target"),
+                    title: None,
+                    host_name: Some(if own_host { "box" } else { "other" }.into()),
+                    launch_kind: None,
+                },
+                facts: Some(StopFacts {
+                    status: None,
+                    open_tabs: tabs,
+                    stale: false,
+                }),
+            };
+            let nodes = drawn_nodes(cx, approval);
+            let allow = nodes
+                .iter()
+                .position(|node| node.label.as_deref() == Some("Allow"))
+                .unwrap();
+            let before = &nodes[..allow];
+            for (part, offered) in [("local-grant", own_host), ("grant", true)] {
+                let id = format!("approval-req-1-{part}");
+                if !offered {
+                    assert!(
+                        nodes
+                            .iter()
+                            .all(|node| node.element_id.as_deref() != Some(id.as_str()))
+                    );
+                    continue;
+                }
+                let words = node(before, &id).label.as_deref().unwrap();
+                assert_fact_label(before, words);
+                assert_eq!(painted_as_words(&nodes, &id), [words]);
+                for consequence in [
+                    "If this dialog shows zero tabs when you answer, Farhelm checks for open tabs only for this request.",
+                    "Once saved, this permission stays on even if Farhelm refuses this Stop.",
+                    "Later Stop requests it covers can close tabs without asking.",
+                    "Requests already waiting still need an answer.",
+                ] {
+                    assert!(words.contains(consequence), "{part}, {tabs:?}: {words}");
+                }
+            }
+        }
+    }
 }
 
 /// R-FAE6X: the card shows the "Agent request" badge, the action as its heading, the waiting count, the compact From
@@ -376,6 +430,7 @@ fn the_card_paints_its_badge_heading_count_from_line_facts_and_answers(cx: &mut 
     ] {
         let id = format!("approval-req-1-{part}");
         let label = node(&nodes[..allow], &id).label.as_deref().unwrap();
+        assert!(!label.contains("Stop"), "{label}");
         assert!(
             label.contains(scope) && label.contains(setting) && label.contains("Permissions"),
             "{label}"
