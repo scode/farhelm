@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import platform
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -38,11 +39,32 @@ def build() -> tuple[Path, Path]:
 
 def record(label: str, command: list[str], env: dict[str, str] | None = None) -> int:
     """Retain one recorder directory even when a preflight fails before the first test."""
-    return subprocess.run([
+    argv = [
         sys.executable, "-B", "scripts/record-test-run.py", "--kind", "development",
         "--selection", label, "--concurrency", "one process at a time", "--timeout", "600",
         "--", *command,
-    ], cwd=ROOT, env=env).returncode
+    ]
+    recorder = None
+    interrupted = None
+
+    def forward(signum, _frame):
+        """The recorder owns a separate test group. Let it reap that group and finalize evidence."""
+        nonlocal interrupted
+        interrupted = interrupted or signum
+        if recorder is not None:
+            recorder.send_signal(signum)
+
+    previous = {sig: signal.signal(sig, forward) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        with subprocess.Popen(argv, cwd=ROOT, env=env, start_new_session=True) as recorder:
+            # Cancellation can race the return from Popen.
+            if interrupted is not None:
+                recorder.send_signal(interrupted)
+            status = recorder.wait()
+        return 128 + interrupted if interrupted is not None else status
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 def scripted(client: Path, home: Path, ssh: bool) -> int:

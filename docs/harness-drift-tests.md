@@ -225,6 +225,25 @@ On the second launch Codex must omit the Authorization header. Claude Code needs
 so the test expects `Authorization: Bearer farhelm-tokenless`. Neither request may carry the first token or an
 `x-api-key` header.
 
+For the separate [Claude host experiment](../scripts/claude-host-proof/README.md), run one of these commands from the
+checkout root. Both skip installed-agent probes and upgrades. They need no vendor login and spend no model turns.
+
+```sh
+python3 -B scripts/run-harness-drift.py --claude-host-proof
+python3 -B scripts/run-harness-drift.py --claude-host-proof --scripted-only
+```
+
+Both need Rust to build Farhelm and the test client. The first downloads the pinned SDK, CLI and runtime during setup,
+and runs both peers with only loopback available on Linux x86_64 with rootless Podman. The second runs just the scripted
+peer on the machine where you invoke it, with Deno 2.x and no Podman or Claude. Both check whether a replacement client
+can deny a pending Write once. The SDK uses dummy credentials and a local endpoint. A pass says nothing about
+subscription access, billing or where a subscription launch would send a prompt.
+
+Exit 77 means a checked prerequisite was missing. Other failures before the recorder prints an evidence path leave the
+proof unverified. For later failures, keep the printed path and check the recorded outcome. The proof stays out of
+`--list`, `--category all` and the default run. Combining it with any selection, list or upgrade flag (including
+`--no-upgrade`) is a usage error.
+
 The `conversation_rotation` category changes the conversation inside a running agent, with the agent's own commands, and
 checks that Farhelm follows: there is no new launch for Farhelm to notice, so only the agent's report tells it. Each
 case seeds a code word, runs the command, seeds a new word in the new conversation, and requires an accepted report that

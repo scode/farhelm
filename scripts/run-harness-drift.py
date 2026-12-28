@@ -342,8 +342,26 @@ def summarize(results: dict[CaseKey, Result], explicit: bool, upgrades: dict[str
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Build and list once, upgrade the selected harnesses, then keep going after each individual verdict."""
-    parser = argparse.ArgumentParser(description=__doc__)
+    """Dispatch the isolated proof first. Otherwise build and list once, upgrade the selected
+    harnesses and keep going after each individual verdict.
+    """
+    if argv is None:
+        argv = sys.argv[1:]
+    # The ordinary runner keeps vendor logins and probes installed CLIs even with --no-upgrade.
+    # Parse the proof separately so no drift option can opt it into that setup (or vice versa).
+    proof_help = "Run the isolated Claude host experiment with --claude-host-proof [--scripted-only]."
+    if "--claude-host-proof" in argv or "--scripted-only" in argv:
+        proof = argparse.ArgumentParser(description=proof_help, allow_abbrev=False)
+        proof.add_argument("--claude-host-proof", action="store_true", required=True)
+        proof.add_argument("--scripted-only", action="store_true", help="use only the scripted peer, without Claude")
+        options = proof.parse_args(argv)
+        # The fixture owns recording and teardown. Keep its signal handling and exit status, including 77.
+        command = [sys.executable, "-I", "-B", str(ROOT / "scripts/claude-host-proof/run.py")]
+        if options.scripted_only:
+            command.append("--scripted-only")
+        os.execv(sys.executable, command)
+
+    parser = argparse.ArgumentParser(description=__doc__, epilog=proof_help)
     parser.add_argument("--harness", action="append", default=[], metavar="NAME")
     parser.add_argument(
         "--category", action="append", default=[], metavar="NAME",
