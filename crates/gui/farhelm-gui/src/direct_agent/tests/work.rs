@@ -26,7 +26,9 @@ use farhelm_proto::direct_agent::{
 };
 
 use super::super::transcript::{Answer, Item, MAX_ITEM_BYTES, RowText, ToolCall, Transcript};
-use super::super::view::{DRAWER_ID, NEW_LINES_ID, WORK_HELP, control_id};
+use super::super::view::{
+    DRAWER_ID, NEW_LINES_ID, SELECTION_ID, TRANSCRIPT_ID, WORK_HELP, control_id,
+};
 use super::*;
 
 /// The question both answers belong to.
@@ -884,6 +886,216 @@ fn a_heading_names_its_state_counts_and_failures(cx: &mut TestAppContext) {
     assert_eq!(named(&mut h), label(DONE, "expanded"));
 }
 
+/// GPUI snaps each edge to the display grid. Keep the advance fractional until the comparison.
+fn check_column(actual: gpui::Pixels, expected: gpui::Pixels, what: &str) {
+    assert!(
+        (actual - expected).abs() <= px(1.),
+        "{what} at {actual:?}, expected {expected:?}"
+    );
+}
+
+/// A group can be the first thing in a turn, or interrupt two updates the user wants to scan together.
+/// Every closed disclosure belongs at cell four and its label at six, even when the group changes what it says.
+/// Reply bullets stay at zero and each line of prose starts at two, even after a reattach loses the turn start.
+#[test]
+fn work_leaves_the_reply_bullets_in_one_column() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let cell = h.read(|view, cx| {
+            CellMetrics::measure(view.text_size(), cx)
+                .unwrap()
+                .char_width()
+        });
+        let check = |h: &mut Harness<'_>, labels: &[&str], replies: usize| {
+            let frame = test_support::frame(h.cx);
+            let left = node_bounds(&frame, TRANSCRIPT_ID).left() + px(8.);
+            let texts = crate::session_list::tests::texts_within(&frame, TRANSCRIPT_ID);
+            for (glyph, count, column) in [("●", replies, 0.), ("▸", labels.len(), 4.)] {
+                let marks: Vec<_> = texts.iter().filter(|line| line.text == glyph).collect();
+                assert_eq!(marks.len(), count, "{glyph}: {texts:?}");
+                for mark in marks {
+                    check_column(mark.bounds.left(), left + cell * column, glyph);
+                }
+            }
+            for label in labels {
+                let title = texts
+                    .iter()
+                    .find(|line| line.text == *label)
+                    .unwrap_or_else(|| panic!("missing {label} in {texts:?}"));
+                check_column(title.bounds.left(), left + cell * 6., label);
+            }
+            if replies == 2 {
+                for line in ["First update", "Still looking", "Second update"] {
+                    check_column(h.row_bounds(line).left(), left + cell * 2., line);
+                }
+            }
+        };
+        // Start with just the turn boundary, so there is no earlier prompt or reply to indent relative to.
+        let mut trace = Trace::asked(ORIGIN, QUESTION);
+        trace.events.retain(|(at, _)| *at >= START);
+        trace.think(4_000, "Looking.");
+        trace.reads(5_000..6_000, &["queue.md"]);
+        trace.reply(7_000, "First update\nStill looking");
+        trace.think(8_000, "Comparing.");
+        trace.reply(9_000, "Second update");
+        let trace = trace.finish(END, StopReason::EndTurn);
+        h.attach(trace.snapshot(4_000));
+        check(&mut h, &["Thinking"], 0);
+        for event in &trace.until(6_000)[trace.until(4_000).len()..] {
+            h.send(event.clone());
+        }
+        check(&mut h, &["1 read"], 0);
+        for event in &trace.until(END)[trace.until(6_000).len()..] {
+            h.send(event.clone());
+        }
+        check(&mut h, &["1 read", "Thinking details"], 2);
+        assert!(!h.work_row("Thinking details · Turn 48s").1);
+        let Event::Snapshot(mut cut) = trace.snapshot(END) else {
+            unreachable!()
+        };
+        assert!(matches!(
+            cut.transcript.remove(0),
+            Event::TurnStarted { .. }
+        ));
+        cut.earlier_omitted = true;
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        h.attach(Event::Snapshot(cut));
+        check(&mut h, &["1 read · partial", "Thinking details"], 2);
+    });
+}
+
+/// A width change can go unnoticed for a frame if the view uses the last measured table width. Look at the
+/// first layout itself. Both drawers keep their local gutters, the guide crosses even the gap above the second
+/// drawer, and a wrapped body uses all the remaining space without running past the right padding.
+#[test]
+fn an_open_group_reflows_as_one_on_resize_and_zoom() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let output = "The report contains a warning about the previous run and its results.";
+        let mut failed = call_failed("check");
+        let Event::ToolCallFinished {
+            exit_code, body, ..
+        } = &mut failed
+        else {
+            unreachable!()
+        };
+        *exit_code = Some(7);
+        *body = Some(vec![ToolBody::Text {
+            text: output.into(),
+        }]);
+        h.attach(as_snapshot(vec![
+            running_command("check", "check", 1),
+            failed,
+            running_command("retry", "retry", 1),
+        ]));
+        h.choose();
+        let summary = "2 commands · 1 failed";
+        h.click_work(summary);
+        assert!(h.rows()[1].drawer.as_ref().unwrap().open);
+        h.click_drawer(1);
+        assert!(!h.rows()[1].drawer.as_ref().unwrap().open);
+        h.click_drawer(1);
+        assert!(h.rows()[1].drawer.as_ref().unwrap().open);
+        h.cx.simulate_resize(gpui::size(px(1000.), px(1100.)));
+        h.resize(1000.);
+        for (step, points) in [(0, 14), (14, crate::terminal::TextSize::MAX)] {
+            h.cx.update(|_, cx| text_size::step(step, cx));
+            settle(h.cx);
+            assert_eq!(h.read(|view, _| view.text_size()).points(), points);
+            let metrics = h.read(|view, cx| CellMetrics::measure(view.text_size(), cx).unwrap());
+            let cell = metrics.char_width();
+            for width in [900., 333., 320., 900.] {
+                // A second draw could hide stale geometry. Enable recording before changing the width.
+                let (frame, boxes, scale) = h.cx.update(|window, cx| {
+                    window.set_driver_enabled(true);
+                    h.pane.update(cx, |pane, cx| {
+                        pane.width = px(width);
+                        cx.notify();
+                    });
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                    (
+                        window.driver_nodes().to_vec(),
+                        test_support::painted_boxes(window),
+                        window.scale_factor(),
+                    )
+                });
+                settle(h.cx);
+                let pane = node_bounds(&frame, VIEW_ID);
+                assert_eq!(pane.size.width, px(width));
+                let transcript = node_bounds(&frame, TRANSCRIPT_ID);
+                let inset = px(width - 320.).min(cell * 4.);
+                let origin = transcript.left() + px(8.) + inset;
+                let rows: Vec<_> = frame
+                    .iter()
+                    .filter(|node| {
+                        node.element_id
+                            .as_ref()
+                            .is_some_and(|id| id.starts_with(SELECTION_ID))
+                    })
+                    .map(|node| node.bounds)
+                    .collect();
+                let [heading, command, result, retry] = rows[..] else {
+                    panic!("{rows:?}")
+                };
+                assert_eq!(heading.size.width, transcript.size.width);
+                assert!(heading.size.height < metrics.line_height() * 2.);
+                let label = |name: &str| {
+                    frame
+                        .iter()
+                        .find(|node| node.label.as_deref() == Some(name))
+                        .unwrap_or_else(|| panic!("missing {name} at {width}"))
+                        .bounds
+                };
+                assert_eq!(label(&format!("{summary}, expanded")), heading);
+                let body = label(output);
+                check_column(body.left(), origin + cell * 5., output);
+                check_column(body.right(), transcript.right() - px(8.), "output edge");
+                if width == 320. {
+                    assert!(
+                        body.size.height > metrics.line_height() * 1.5,
+                        "expected wrapped output"
+                    );
+                }
+                let texts = crate::session_list::tests::texts_within(&frame, TRANSCRIPT_ID);
+                for (glyph, x) in [("▾", origin), ("▾×", origin + cell), ("▸◔", origin + cell)]
+                {
+                    let mark = texts
+                        .iter()
+                        .find(|line| line.text == glyph)
+                        .unwrap_or_else(|| panic!("missing {glyph}: {texts:?}"));
+                    check_column(mark.bounds.left(), x, glyph);
+                }
+                assert!(
+                    texts.iter().any(|line| line.text.contains("failed")
+                        && heading.contains(&line.bounds.center()))
+                );
+                let stat = label("1 line · failed · exit 7");
+                assert!(command.contains(&stat.center()));
+                assert!(stat.right() <= transcript.right());
+                let mut top = heading.bottom();
+                for row in [command, result, retry] {
+                    assert_eq!(row.top(), top);
+                    let at = origin + (cell / 2.).floor();
+                    assert!(
+                        boxes.iter().any(|b| {
+                            b.fill.is_some()
+                                && b.bounds.size.width == px(1.).scale(scale)
+                                && b.bounds.top() == row.top().scale(scale)
+                                && b.bounds.bottom() == row.bottom().scale(scale)
+                                && (b.bounds.left().as_f32() - at.scale(scale).as_f32()).abs()
+                                    <= scale
+                        }),
+                        "no guide at {at:?} through {row:?}"
+                    );
+                    top = row.bottom();
+                }
+            }
+        }
+    });
+}
+
 /// Why: the failures are what a user must not miss, and a narrow pane at the largest text has room for little else
 /// (R-F20D9). The real text system measures them (R-VE9DD).
 ///
@@ -893,46 +1105,46 @@ fn a_heading_names_its_state_counts_and_failures(cx: &mut TestAppContext) {
 /// that. Only then is it cut, and at last gone. A copy has the whole heading there, and not a line of what it holds.
 #[test]
 fn a_narrow_heading_keeps_its_failures_and_copies_everything() {
-    crate::launcher::view_tests::with_real_text_system(|cx| {
-        let trace = Trace::answer(ORIGIN, false);
-        let mut unfinished = trace.until(44_000);
-        unfinished.push(running_command("late", "make", 1));
-        unfinished.extend(trace.until(END).pop());
-        for (event, words, states) in [
-            (
-                trace.snapshot(23_000),
-                RETRY,
-                &[
-                    ("13 reads · 2 commands", "1 failed", ""),
-                    ("15 calls", "1 failed", ""),
-                    ("…", "1 failed", ""),
-                ][..],
-            ),
-            (
-                trace.snapshot(END),
-                DONE,
-                &[
-                    ("Worked for 48s", "1 failed command", ""),
-                    ("…", "1 failed command", ""),
-                    ("Worked for 48s", "1 failed", ""),
-                    ("…", "1 failed", ""),
-                ],
-            ),
-            (
-                as_snapshot(unfinished),
-                "Worked for 48s · 1 failed command · 1 unfinished",
-                &[
-                    ("Worked for 48s", "1 failed command", "1 unfinished"),
-                    ("…", "1 failed command", "1 unfinished"),
-                    ("Worked for 48s", "1 failed", "1 unfinished"),
-                    ("…", "1 failed", "1 unfinished"),
-                    ("…", "1 failed", "…"),
-                    ("…", "1 failed", ""),
-                ],
-            ),
-        ] {
-            let mut app = cx.new_app();
-            let mut h = harness(&mut app);
+    let trace = Trace::answer(ORIGIN, false);
+    let mut unfinished = trace.until(44_000);
+    unfinished.push(running_command("late", "make", 1));
+    unfinished.extend(trace.until(END).pop());
+    for (event, words, states) in [
+        (
+            trace.snapshot(23_000),
+            RETRY,
+            &[
+                ("13 reads · 2 commands", "1 failed", ""),
+                ("15 calls", "1 failed", ""),
+                ("…", "1 failed", ""),
+            ][..],
+        ),
+        (
+            trace.snapshot(END),
+            DONE,
+            &[
+                ("Worked for 48s", "1 failed command", ""),
+                ("…", "1 failed command", ""),
+                ("Worked for 48s", "1 failed", ""),
+                ("…", "1 failed", ""),
+            ],
+        ),
+        (
+            as_snapshot(unfinished),
+            "Worked for 48s · 1 failed command · 1 unfinished",
+            &[
+                ("Worked for 48s", "1 failed command", "1 unfinished"),
+                ("…", "1 failed command", "1 unfinished"),
+                ("Worked for 48s", "1 failed", "1 unfinished"),
+                ("…", "1 failed", "1 unfinished"),
+                ("…", "1 failed", "…"),
+                ("…", "1 failed", ""),
+            ],
+        ),
+    ] {
+        // new_app() would replace the real text system with GPUI's fixed advances.
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
             h.attach(event);
             h.minimum_pane();
             h.cx.simulate_resize(gpui::size(px(1600.), px(560.)));
@@ -940,7 +1152,8 @@ fn a_narrow_heading_keeps_its_failures_and_copies_everything() {
             settle(h.cx);
             let size = h.read(|view, _| view.text_size());
             assert_eq!(size.points(), crate::terminal::TextSize::MAX);
-            let height = h.read(|_, cx| CellMetrics::measure(size, cx).unwrap().line_height());
+            let metrics = h.read(|_, cx| CellMetrics::measure(size, cx).unwrap());
+            let height = metrics.line_height();
             let mut seen = Vec::new();
             for width in (32..=140).rev() {
                 h.pane.update(h.cx, |pane, cx| {
@@ -976,6 +1189,12 @@ fn a_narrow_heading_keeps_its_failures_and_copies_everything() {
                         text != "▸" && !text.starts_with('·') && !text.contains("failed")
                     })
                     .unwrap_or_else(|| panic!("{width}: {texts:?}"));
+                let mark = texts.iter().find(|text| text.text == "▸").unwrap();
+                let cell = metrics.char_width();
+                let inset = px(width as f32 * 10. - 320.).min(cell * 4.);
+                let start = bounds.left() + px(8.) + inset;
+                check_column(mark.bounds.left(), start, words);
+                check_column(name.bounds.left(), start + cell * 2., words);
                 let or_cut = |text: &str| {
                     let text = if text.ends_with('…') { "…" } else { text };
                     text.to_owned()
@@ -1020,9 +1239,105 @@ fn a_narrow_heading_keeps_its_failures_and_copies_everything() {
             let from = h.row_bounds(&heading).center();
             super::drag_rows(&mut h, from, from + gpui::point(px(40.), px(0.)));
             assert_eq!(h.clipboard_text().as_deref(), Some(words));
-            app.quit();
-        }
+        });
+    }
+}
+
+/// The whole URL fits, but the line count beside it doesn't. A click on the URL must open the drawer
+/// so the reader can see the rest of the row before following the link. The same cut must leave
+/// the full count in a drag from the heading's blank margin to the URL (R-Z6HX9).
+#[test]
+fn a_click_on_a_visible_url_beside_a_cut_stat_opens_the_drawer() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let url = "https://x.io";
+        h.attach(snapshot(
+            vec![running_command("cmd", url, 1000)],
+            None,
+            vec![],
+        ));
+        h.minimum_pane();
+        // Give the work part of its inset while leaving the drawer as little room as at the floor.
+        h.pane.update(h.cx, |pane, cx| {
+            pane.width = px(340.);
+            cx.notify();
+        });
+        h.present();
+        h.click_work("1 command");
+        let frame = test_support::frame(h.cx);
+        let texts: Vec<_> = frame.iter().flat_map(|node| &node.texts).collect();
+        let title = texts.iter().find(|text| text.text.contains(url)).unwrap();
+        assert!(!title.text.contains('…'));
+        assert!(title.visible_bounds.size.width + px(0.5) >= title.bounds.size.width);
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.text.starts_with('…') && text.text.ends_with("running")),
+            "{texts:?}"
+        );
+        // Even with the short "run " prefix the middle of the painted title is inside the URL.
+        let at = title.bounds.center();
+        let heading = h.row_bounds("1 command, expanded");
+        let view = test_support::bounds(h.cx, super::super::view::TRANSCRIPT_ID);
+        let from = gpui::point(view.left() + px(2.), heading.center().y);
+        h.rest_on(from);
+        super::drag_rows(&mut h, from, at);
+        assert_eq!(
+            h.clipboard_text().as_deref(),
+            Some("1 command\nrun https://x.io  1000 lines · running")
+        );
+        assert!(!h.rows()[1].drawer.as_ref().unwrap().open);
+        h.rest_on(at);
+        assert!(!h.points_at(1));
+        h.click_at(at);
+        assert_eq!(h.cx.opened_url(), None);
+        assert!(h.rows()[1].drawer.as_ref().unwrap().open);
+        let on = h.link_point(1, 0);
+        h.rest_on(on);
+        assert!(h.points_at(1));
+        h.click_at(on);
+        assert_eq!(h.cx.opened_url().as_deref(), Some("https://x.io/"));
     });
+}
+
+/// The blank margin beside the work still belongs to its row. A reader can open both levels
+/// there, keep reading the same output as a reply arrives and the stream reconnects, then
+/// close the work from the far side of the row (R-W4Y0S, R-Q76YA).
+#[gpui::test]
+fn the_whole_row_opens_work_and_reattach_keeps_the_reader_in_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let command = running_command("cmd", "make", 5);
+    h.attach(snapshot(vec![command.clone()], None, vec![]));
+    h.choose();
+    let view = test_support::bounds(h.cx, super::super::view::TRANSCRIPT_ID);
+    let left = view.left() + px(2.);
+    let heading = h.row_bounds("1 command, collapsed");
+    h.click_at(gpui::point(left, heading.center().y));
+    assert_eq!(h.work_row("1 command"), (0, true));
+    let title = h.row_bounds("run make");
+    h.click_at(gpui::point(left, title.center().y));
+    assert!(h.rows()[1].drawer.as_ref().unwrap().open);
+    let reply = long_reply(100);
+    h.send(reply.clone());
+    assert!(!h.at_bottom());
+    let output = h.row_bounds("out 1");
+    assert!(view.contains(&output.center()));
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    assert!(
+        !h.read(|view, _| view.is_live()),
+        "the first stream must have ended"
+    );
+    h.attach(snapshot(vec![command, reply], None, vec![]));
+    assert!(
+        h.read(|view, _| view.is_live()),
+        "the snapshot must have arrived"
+    );
+    assert_eq!(h.row_bounds("out 1"), output);
+    assert!(!h.read(|view, _| view.following()));
+    let heading = h.row_bounds("1 command, expanded");
+    h.click_at(gpui::point(view.right() - px(2.), heading.center().y));
+    assert_eq!(h.work_row("1 command"), (0, false));
 }
 
 /// Why: closing a group takes rows away, so what was above can move under a pointer that never did, and the second
@@ -1115,9 +1430,9 @@ fn showing_every_line_holds_back_the_link_that_takes_its_place(cx: &mut TestAppC
     h.click_drawer(1);
     // The work's heading, the call's, and twelve lines come before the control.
     let control = 14;
-    let left = test_support::bounds(h.cx, super::super::view::TRANSCRIPT_ID).left();
     let row = h.row_bounds("… 8 more lines");
-    let at = gpui::point(left + px(80.), row.center().y);
+    // The twelfth address starts in the same column as the thirteenth at any work inset.
+    let at = gpui::point(h.link_point(control - 1, 0).x, row.center().y);
     h.rest_on(at);
     h.click_at(at);
     assert!(
