@@ -110,3 +110,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`retain-refused-checkout-edits`](reports/retain-refused-checkout-edits.report.md) landed 2026-12-28 in #7067: Keep refused checkout edits available for correction and show conflicting saved values before overwrite.
 - [`retire-host-launch-refusals`](reports/retire-host-launch-refusals.report.md) landed 2026-12-28 in #7071: Clear seen host refusals when launching ends and keep unseen ones with retry advice.
 - [`distinguish-cancelled-host-signin`](reports/distinguish-cancelled-host-signin.report.md) landed 2026-12-28 in #7070: End cancelled Uninstall, Update and Re-run sign-ins quietly only after confirmed disconnection before confirmation or start.
+- [`keep-refused-stop-questions`](reports/keep-refused-stop-questions.report.md) landed 2026-12-28 in #7066: Keep centered Stop and Suspend questions open when the action cannot start and explain deletion even on filtered rows.
