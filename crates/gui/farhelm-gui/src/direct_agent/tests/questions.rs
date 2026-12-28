@@ -1194,6 +1194,155 @@ fn a_cover_restarts_the_forms_guard(cx: &mut TestAppContext) {
     }
 }
 
+impl Harness<'_> {
+    /// Exercise Escape and withdrawal from the same button. Remove the cover even on the Escape
+    /// path and verify the guard expired, or it could mask the next Enter sending an answer.
+    fn return_from_card(&mut self, id: &str) {
+        use crate::test_support::focused_id;
+        for escape in [true, false] {
+            self.tab_to(id);
+            self.approvals(&["card"], &[]);
+            self.present();
+            // The submission buttons' IDs change with the guard, but focus must stay put.
+            assert!(self.control(id).unwrap().flags.focused);
+            keys(self.cx, crate::actions::FOCUS_APPROVAL_CHORD);
+            assert_eq!(
+                focused_id(self.cx).as_deref(),
+                Some("approval-card-from-copy")
+            );
+            if escape {
+                keys(self.cx, "escape");
+                assert_eq!(focused_id(self.cx).as_deref(), Some(DOCK_ID));
+                assert!(self.has_element(DOCK_BLOCKED_ID));
+            }
+            self.approvals(&[], &["card"]);
+            self.present();
+            advance(self.cx, ASK_GUARD);
+            assert!(self.control(&Self::act("decline")).unwrap().flags.click);
+            assert_eq!(focused_id(self.cx).as_deref(), Some(DOCK_ID));
+            keyboard(self, "enter", false);
+            assert_eq!(focused_id(self.cx).as_deref(), Some(DOCK_ID));
+            assert!(self.sent().is_empty());
+            assert!(self.helm.commands().is_empty());
+        }
+    }
+}
+
+/// Returning to Skip loses even a half-typed number. Clear selection on a write-in has the same
+/// problem, and returning home instead can submit that answer once the approval is gone.
+/// Both Escape and withdrawal should leave Enter harmless and the original action a Tab walk away.
+#[gpui::test]
+fn a_card_skips_controls_that_clear_an_optional_answer(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::waiting;
+
+    let steps = request(
+        "steps",
+        vec![optional(whole("count", "How many?")), text("why", "Why?")],
+    );
+    let mut drink = optional(choice("drink", "Which drink?", &["Tea", "Coffee"]));
+    let QuestionFieldKind::Choice { other, .. } = &mut drink.kind else {
+        unreachable!();
+    };
+    *other = true;
+    let single = request("drink", vec![drink]);
+    for (form, action, draft) in [(steps, "skip", "-"), (single, "clear-0", "juice")] {
+        let mut app = cx.new_app();
+        let mut h = harness_with(&mut app, vec![waiting(&[])]);
+        h.cx.update(crate::approvals::region::install);
+        h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        h.choose();
+        advance(h.cx, IDLE_AFTER);
+        h.ask_open(form);
+        h.tab_to_text_box();
+        h.type_in(draft);
+        let field = |h: &mut Harness<'_>| {
+            h.read(|view, cx| view.question_input_state().unwrap().text(cx).to_string())
+        };
+        assert_eq!(field(&mut h), draft);
+        let id = format!("{DOCK_GO_ID}-{action}");
+        h.return_from_card(&id);
+        assert_eq!(field(&mut h), draft);
+        h.tab_to(&id);
+        keyboard(&mut h, "enter", false);
+        if action == "skip" {
+            h.tab_to(&format!("{DOCK_GO_ID}-back"));
+            keyboard(&mut h, "enter", false);
+        } else {
+            assert!(h.control(&id).is_none());
+        }
+        assert_eq!(field(&mut h), "");
+        assert!(h.sent().is_empty());
+        app.quit();
+    }
+}
+
+/// Only the user's writing needs protection. The agent's suggestion leaves Skip and both exits
+/// safe. Typing in the required field puts that answer at risk even from the review, where the
+/// field is gone and the normal home is Submit.
+#[gpui::test]
+fn a_card_skips_decline_and_cancel_after_typing(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::waiting;
+
+    let mut h = harness_with(cx, vec![waiting(&[])]);
+    h.cx.update(crate::approvals::region::install);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    advance(h.cx, IDLE_AFTER);
+    let mut form = suggested("commands", "build");
+    form.fields[0].required = false;
+    form.fields.push(text("why", "Why?"));
+    h.ask_open(form);
+    h.tab_to_text_box();
+    assert_eq!(
+        h.read(|view, cx| view.question_input_state().unwrap().text(cx).to_string()),
+        "build"
+    );
+    let cancel = Harness::act("cancel");
+    let decline = Harness::act("decline");
+    let skip = format!("{DOCK_GO_ID}-skip");
+    for id in [&cancel, &decline, &skip] {
+        h.tab_to(id);
+        let button = test_support::focused_handle(h.cx);
+        assert!(
+            !h.cx
+                .update(|window, cx| focus::is_destructive(&button, window, cx)),
+            "{id}"
+        );
+    }
+    keyboard(&mut h, "enter", false);
+    h.tab_to_text_box();
+    h.type_in("keep this");
+    assert_eq!(
+        h.read(|view, cx| view.question_input_state().unwrap().text(cx).to_string()),
+        "keep this"
+    );
+    for id in [&cancel, &decline] {
+        h.return_from_card(id);
+        assert_eq!(
+            h.read(|view, cx| view.question_input_state().unwrap().text(cx).to_string()),
+            "keep this"
+        );
+    }
+    h.tab_to_text_box();
+    keys(h.cx, "enter");
+    h.present();
+    assert!(h.status().starts_with("◆ Review answers"));
+    for id in [&decline, &cancel] {
+        h.return_from_card(id);
+        assert!(h.painted().1.iter().any(|label| label == "keep this"));
+    }
+    h.tab_to(&cancel);
+    keyboard(&mut h, "enter", false);
+    assert_eq!(
+        h.responses().0,
+        [Response(
+            "commands".into(),
+            QuestionAction::Cancel,
+            Vec::new()
+        )]
+    );
+}
+
 /// A command can wait for permission while the user picks a drink. The activity line counts both
 /// waits and Tab lets a number answer the permission without changing the selected drink.
 #[gpui::test]
@@ -2483,7 +2632,8 @@ fn check_cancelled_answer(
 /// must be there before the answer goes, and both values must go.
 ///
 /// Spec: the small example shows both fields at once. Text alone says nothing, both say so, and clearing the choice
-/// takes the words away. Enter in the text box submits, and the key hint says so.
+/// takes the words away. Clear is safe for focus return because the text stays. Enter in the
+/// text box submits, and the key hint says so.
 #[gpui::test]
 fn both_answers_are_announced_before_both_go(cx: &mut TestAppContext) {
     let mut h = Harness::waiting(cx);
@@ -2502,7 +2652,14 @@ fn both_answers_are_announced_before_both_go(cx: &mut TestAppContext) {
     let (texts, _) = h.painted();
     let keys_now = "Esc Leave field · Enter Submit";
     assert!(texts.iter().any(|text| text == keys_now), "{texts:?}");
-    h.click_control(&format!("{DOCK_GO_ID}-clear"));
+    let clear = format!("{DOCK_GO_ID}-clear");
+    h.tab_to(&clear);
+    let button = test_support::focused_handle(h.cx);
+    assert!(
+        !h.cx
+            .update(|window, cx| focus::is_destructive(&button, window, cx))
+    );
+    h.click_control(&clear);
     assert!(!h.has_element(DOCK_BOTH_ID));
     assert_eq!(h.chosen(), Vec::<String>::new());
     h.click_control(&format!("{DOCK_ROW_ID}-0-1"));

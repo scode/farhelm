@@ -671,6 +671,9 @@ pub struct WindowFocus {
     /// closest remaining control" is measured against when the focused one disappears, and how Tab knows a button.
     /// Entries for controls no longer drawn stay until pruned; only controls drawn in the current frame are ever chosen.
     controls: Vec<Recorded>,
+    /// An editor can remain alive behind a different section. Keep the registration only
+    /// while the editor draws it, independently of the target field's lifetime.
+    card_fallbacks: Vec<WeakEntity<CardFallback>>,
     /// When to next drop the entries of released controls, so the list stays near the number drawn.
     prune_at: usize,
     /// The focused control and where it was when last drawn, so the closest one to it can take over if it disappears.
@@ -777,6 +780,8 @@ struct Enclosing {
 enum ControlKind {
     /// A text field or pop-up: always in Tab's order.
     Field,
+    /// Drawn for recovery and scrolling, never part of the Tab walk or nearest-control search.
+    ReturnStop,
     /// Returning from a card must avoid Delete. Tabbing away from it must reach Cancel.
     /// The first decision is per button, the second applies to the whole set of answers.
     Button { destructive: bool, always_tab: bool },
@@ -832,6 +837,7 @@ pub fn attach<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Attachmen
         retained_focus: Cell::new(None),
         root: root.downgrade(),
         controls: Vec::new(),
+        card_fallbacks: Vec::new(),
         prune_at: 64,
         last_focused: None,
         returned: None,
@@ -1536,6 +1542,8 @@ pub enum OnPress {
     /// tab stop of this kind (a reply table's, an approval card's text, a terminal's upload strip) counts as a text
     /// field for [`TabReach`], as one of the [`OnPress::Focus`] kind does.
     Keep,
+    /// Leave pointer focus alone like Keep, but retain bounds for revealing this non-Tab destination.
+    KeepReturnStop,
 }
 
 /// Make `element` the element that `handle` focuses, with the coordinator, not GPUI, deciding what a press does
@@ -1555,6 +1563,7 @@ pub fn track<E: InteractiveElement + ParentElement>(
             always_tab: false,
         },
         OnPress::Focus | OnPress::Keep => ControlKind::Field,
+        OnPress::KeepReturnStop => ControlKind::ReturnStop,
     };
     track_as(element, handle, on_press, kind)
 }
@@ -1615,7 +1624,7 @@ fn track_as<E: InteractiveElement + ParentElement>(
             OnPress::Control if event.button == MouseButton::Left => {
                 pressed(&pressed_handle, window, cx)
             }
-            OnPress::Control | OnPress::KeepControl | OnPress::Keep => {}
+            OnPress::Control | OnPress::KeepControl | OnPress::Keep | OnPress::KeepReturnStop => {}
             OnPress::Focus => {
                 let before = at_press.take();
                 if !press_was_taken(&pressed_handle, before.as_ref(), event, window, cx)
@@ -2389,6 +2398,12 @@ fn control_kind(handle: &FocusHandle, window: &Window, cx: &App) -> Option<Contr
         .map(|entry| entry.kind)
 }
 
+/// Inspect the same mark used by approval recovery, including on a button outside the Tab order.
+#[cfg(test)]
+pub(crate) fn is_destructive(handle: &FocusHandle, window: &Window, cx: &App) -> bool {
+    control_kind(handle, window, cx).is_some_and(ControlKind::destructive)
+}
+
 /// A control was pressed with the pointer: focus it where a click focuses controls (Linux), leave focus alone where it
 /// does not (macOS). [`track`] calls this for [`OnPress::Control`] elements.
 fn pressed(handle: &FocusHandle, window: &mut Window, cx: &mut App) {
@@ -2780,6 +2795,72 @@ pub(crate) fn leave_approval_card(window: &mut Window, cx: &mut App) {
     reveal_focused(window, cx);
 }
 
+/// The editor knows which field leaves Enter harmless. The coordinator knows which layer
+/// owns focus. Neither the opening control nor the closest button necessarily fits both.
+struct CardFallback {
+    target: WeakFocusHandle,
+    named_only: bool,
+}
+
+/// Register one neutral destination while drawing an editor that can discard writing.
+/// Element state retires the registration even if the next page reuses the same field.
+/// A cached draw retains it just as it retains the control's focus handle.
+pub(crate) fn card_fallback(handle: &FocusHandle, window: &mut Window, cx: &mut App) {
+    register_card_target(handle, false, window, cx);
+}
+
+/// A named replacement can precede an editor's fallback only when the editor knows
+/// that Enter on it is harmless. This does not make it a default for any other return.
+pub(crate) fn card_replacement(handle: &FocusHandle, window: &mut Window, cx: &mut App) {
+    register_card_target(handle, true, window, cx);
+}
+
+/// Associate the guarantee with this presentation, including when a view is cached.
+fn register_card_target(handle: &FocusHandle, named_only: bool, window: &mut Window, cx: &mut App) {
+    let Some(state) = state(window, cx) else {
+        return;
+    };
+    window.use_keyed_state(handle, cx, |_, cx| {
+        let registration = cx.weak_entity();
+        state.update(cx, |state, _| {
+            state.card_fallbacks.retain(|old| old.upgrade().is_some());
+            state.card_fallbacks.push(registration);
+        });
+        CardFallback {
+            target: handle.downgrade(),
+            named_only,
+        }
+    });
+}
+
+/// A page can show unrelated editors at once. Only a group containing the skipped
+/// control may intercept a return home. A modal editor instead owns its whole layer.
+/// If several still qualify, the last registered wins, since an editor opened inside another
+/// normally registers after it.
+fn editor_return(
+    named: Option<&FocusHandle>,
+    eligible: impl Fn(&FocusHandle) -> bool,
+    window: &Window,
+    cx: &App,
+) -> Option<FocusHandle> {
+    state(window, cx)?
+        .read(cx)
+        .card_fallbacks
+        .iter()
+        .filter_map(|entry| {
+            let entry = entry.upgrade()?;
+            let registration = entry.read(cx);
+            let handle = registration.target.upgrade()?;
+            (!registration.named_only || named == Some(&handle)).then_some(handle)
+        })
+        .filter(|handle| {
+            eligible(handle)
+                && !control_kind(handle, window, cx).is_some_and(ControlKind::destructive)
+        })
+        // On a tie this takes the last one.
+        .max_by_key(|handle| Some(handle) == named)
+}
+
 /// Return from an approval card (R-EN4P4). Proximity alone could pick Delete even though the user left the
 /// question on Cancel. Never remember the container as a control either. Enter on it can confirm (R-JM7S7).
 /// R-BTVHC keeps the container fallback unreachable for a question, even while an answer is in flight.
@@ -2803,9 +2884,15 @@ fn card_return_target(
         });
         if let Some(control) = previous
             && is_drawn(&control, window, cx)
-            && !control_kind(&control, window, cx).is_some_and(ControlKind::destructive)
         {
-            return Some(control);
+            if !control_kind(&control, window, cx).is_some_and(ControlKind::destructive) {
+                return Some(control);
+            }
+            if let Some(group) =
+                editor_return(None, |group| group.contains(&control, window), window, cx)
+            {
+                return Some(group);
+            }
         }
         return resting_place(window, cx);
     };
@@ -2813,14 +2900,26 @@ fn card_return_target(
     // the one-frame preference if focus went back to the card just before it disappeared (R-RW94D).
     let instead = instead.or_else(|| preferred_target(&container, window, cx));
     let [previous, default] = layers::approval_return_controls(window, cx);
-    let target = [prior, previous, instead, default]
-        .into_iter()
-        .flatten()
-        .find(|control| {
-            control != &container
-                && container.contains(control, window)
-                && !control_kind(control, window, cx).is_some_and(ControlKind::destructive)
+    let safe = |control: &FocusHandle| {
+        control != &container
+            && container.contains(control, window)
+            && !control_kind(control, window, cx).is_some_and(ControlKind::destructive)
+    };
+    // If the editor supplies a neutral target, a replacement or neighbor such as Save
+    // cannot stand in for it. Still honor a safe control the user actually left.
+    let target = prior
+        .filter(safe)
+        .or_else(|| previous.filter(safe))
+        .or_else(|| {
+            editor_return(
+                instead.as_ref(),
+                |handle| handle != &container && container.contains(handle, window),
+                window,
+                cx,
+            )
         })
+        .or_else(|| instead.filter(safe))
+        .or_else(|| default.filter(safe))
         .or_else(|| closest_control(&container, |kind| !kind.destructive(), window, cx))
         .unwrap_or(container);
     Some(target)

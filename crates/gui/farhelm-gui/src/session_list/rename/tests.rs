@@ -216,6 +216,77 @@ fn the_header_close_closes_the_editor_like_escape(cx: &mut TestAppContext) {
     assert!(terminal_focused(cx), "focus went to the terminal");
 }
 
+/// Even without a details body, leaving an approval card must offer somewhere to press
+/// Enter without losing or saving the name. Cancel is safe until the first edit. After
+/// that both exits must be skipped, but still available to a user who tabs to them.
+#[gpui::test]
+fn a_card_leaves_an_edited_name_neither_saved_nor_discarded(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_main(cx, fleet("old"));
+    let reach = Rc::new(Cell::new(TabReach::EveryControl));
+    test_support::follow(cx, &reach);
+    keys(cx, RENAME);
+    assert!(field_focused(cx));
+    let at = test_support::bounds(cx, "rename-save").origin;
+    let card = crate::layers_tests::install_card(cx, Rc::new(move |_| Some(at)));
+    keys(cx, "tab");
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("rename-cancel")
+    );
+    card.take_focus(cx);
+    keys(cx, "escape");
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("rename-cancel")
+    );
+
+    keys(cx, "shift-tab");
+    assert!(field_focused(cx));
+    keys(cx, "x");
+    let typed = field(cx);
+    assert_ne!(typed, "old");
+    assert!(!test_support::drawn(cx, "rename-body"));
+    for (key, exit) in [("tab", "rename-cancel"), ("shift-tab", "rename-close")] {
+        reach.set(TabReach::EveryControl);
+        keys(cx, key);
+        assert_eq!(test_support::focused_id(cx).as_deref(), Some(exit));
+        card.take_focus(cx);
+        if exit == "rename-cancel" {
+            keys(cx, "escape");
+        } else {
+            card.disappear(cx);
+        }
+        assert_eq!(
+            test_support::focused_id(cx).as_deref(),
+            Some("rename-field")
+        );
+        assert!(test_support::drawn(cx, "rename-field-ring"));
+        assert!(!field_focused(cx));
+        keys(cx, "enter");
+        assert_eq!(field(cx), typed);
+        assert_eq!(renames(&mut helm), []);
+        assert_eq!(card.answers.get(), 0);
+
+        // Restricted Tab still has exactly one stop. It can leave the return
+        // target but must never take the user back to it.
+        reach.set(TabReach::TextFieldsAndPopups);
+        for key in ["tab", "shift-tab"] {
+            keys(cx, key);
+            assert!(field_focused(cx));
+        }
+    }
+    reach.set(TabReach::EveryControl);
+    keys(cx, "tab");
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("rename-cancel")
+    );
+    keys(cx, "enter");
+    assert!(!any_open(cx));
+    assert!(terminal_focused(cx));
+    assert_eq!(renames(&mut helm), []);
+}
+
 /// The old `modal-trap.spec.ts` case "Rename wraps Close through Save while a real approval remains usable", its Rename
 /// half (the approval half is the layer manager's `an_approval_card_stays_usable_over_a_dialog`): Tab walks the dialog
 /// in the editor's established order even though Close is drawn to the right of the field. Close coming first in that

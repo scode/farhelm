@@ -629,13 +629,15 @@ impl Sandboxes {
 }
 
 impl Render for Sandboxes {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.drawn(cx) {
             // Hidden rather than empty: an empty child would still take a gap in the section's column.
             return div().id(ID).hidden();
         }
         let weak = cx.weak_entity();
         let refresh = self.key_saved().then(|| {
+            // Refresh is a safe replacement even while the user is editing the key.
+            crate::focus::card_replacement(&self.refresh_focus.refresh, window, cx);
             Button::new(
                 format!("{ID}-refresh"),
                 "Refresh",

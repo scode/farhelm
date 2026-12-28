@@ -306,6 +306,9 @@ pub(crate) struct FeedbackDialog {
     message: TextInputState,
     /// How to reach the user: one line, starting as the remembered contact.
     contact: TextInputState,
+    /// Compare edits with what the field actually showed on opening. It strips line breaks and tabs, and
+    /// the remembered contact in the store can change while the dialog stays open.
+    initial_contact: SharedString,
     /// Re-use for future feedback: checked when the dialog opens, shown only while the contact is not blank.
     reuse: bool,
     /// The version the sidebar shows, fitted: what is displayed and sent.
@@ -345,6 +348,7 @@ impl FeedbackDialog {
         ];
         FeedbackDialog {
             message,
+            initial_contact: contact.text(cx),
             contact,
             reuse: true,
             version: fit_machine_field(farhelm_proto::BUILD_VERSION, FEEDBACK_VERSION_MAX_CHARS),
@@ -661,11 +665,20 @@ fn attached(version: &str, os: &str, palette: &Palette) -> impl IntoElement {
 }
 
 impl Render for FeedbackDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         let weak = cx.weak_entity();
         let sending = sending(cx);
         let sent = self.phase == Phase::Sent;
+        // Both exits lose the text even after a refusal. Once the receipt replaces the fields there's
+        // nothing left to lose. Enter in the contact line leaves both fields alone, whereas Enter in
+        // the message inserts a newline and Enter on the dialog can send.
+        let discards = !sent
+            && !sending
+            && (!self.message.text(cx).is_empty() || self.contact.text(cx) != self.initial_contact);
+        if discards {
+            focus::card_fallback(&self.contact.focus_handle(cx), window, cx);
+        }
         let body = div().flex().flex_col().gap(px(BODY_GAP));
         let body = if sent {
             body.child(
@@ -769,6 +782,7 @@ impl Render for FeedbackDialog {
             Role::Button,
         )
         .tier(Tier::Neutral)
+        .discards(discards)
         .disabled(sending)
         .focus(&self.cancel)
         .on_click(dismiss(weak.clone()));
@@ -813,7 +827,8 @@ impl Render for FeedbackDialog {
                 HoverHelp::tooltip(close_help),
                 sending,
                 dismiss(weak),
-            );
+            )
+            .close_discards(discards);
         // Only editing has a note, and not while a send is out: whether it arrived is what the user is waiting to learn.
         // A failed send may still have arrived (R-37910), so nothing here says that it did not.
         if unsent {

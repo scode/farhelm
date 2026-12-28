@@ -156,7 +156,7 @@ pub(super) struct Dock {
     return_to_text: bool,
     /// Focus can reach a new field before it has bounds. Its first draw gets one chance to reveal it.
     input_unseen: bool,
-    /// On the whole dock, to tell whether focus is anywhere in it. No tab stop.
+    /// Tracks focus anywhere in the dock. Also a neutral return from a card, outside the Tab order.
     frame: FocusHandle,
     /// The buttons at the end of the activity line. Never focused itself: it says whether one of them has the keyboard,
     /// where Escape does what it does in the editor ([`DirectAgentView::controls_escape`]).
@@ -227,6 +227,18 @@ impl Dock {
             refused: false,
             said,
         }
+    }
+
+    /// Whether Skip or Clear selection would erase writing. A step has at most one text box. On a
+    /// single screen Clear affects it only for a write-in, never for text beside a separate choice.
+    /// Even an unfinished number counts, so check the raw text before validation.
+    fn clears_writing(&self) -> bool {
+        self.input.as_ref().is_some_and(|input| {
+            let field = input.field;
+            !self.form.field(field).required
+                && (!self.form.single_screen() || self.form.write_in(field))
+                && self.form.has_writing_at(field)
+        })
     }
 
     /// The form went out of view or its buttons changed meaning: what the user saw of it before no longer counts.
@@ -1343,6 +1355,9 @@ impl DirectAgentView {
             cx,
         );
         let height = self.pane_height - self.strip_fit.height(self.pad_strip());
+        // Cancel question and Decline answer without the user's text. They keep their handles
+        // while a card blocks submission and become live again when the guard expires.
+        let abandons_writing = !dock.form.request().submit_only && dock.form.has_writing();
         let frame = div()
             .id(DOCK_ID)
             .debug_selector(|| DOCK_ID.into())
@@ -1351,8 +1366,6 @@ impl DirectAgentView {
                     .as_ref()
                     .and_then(|area| area.track()),
             )
-            .role(Role::Group)
-            .aria_label("Agent question")
             .flex()
             .flex_col()
             .min_h_0()
@@ -1369,11 +1382,29 @@ impl DirectAgentView {
             )
             .children(self.dock_steps(cx))
             .child(region)
-            .child(self.dock_footer(window, cx)?);
+            .child(self.dock_footer(abandons_writing, window, cx)?);
         // Include the steps and buttons. An ordinary review opens with focus on Submit.
         let frame = scroll_from_controls(frame, &dock.scroll);
-        // Only its descendants take focus. The handle says whether any of them has it.
-        let frame = focus::track(frame, &dock.frame, focus::OnPress::Keep);
+        // Home forwards to the body or field, where Enter can advance or submit. The frame itself
+        // has no Enter action, even after the answer guard expires. Keep its ring until focus leaves.
+        let frame = if abandons_writing || dock.clears_writing() || dock.frame.is_focused(window) {
+            crate::components::return_stop(
+                frame,
+                DOCK_ID,
+                &dock.frame,
+                Role::Group,
+                "Agent question".into(),
+                Ring {
+                    ink: Some(theme::DARK.accent),
+                    ..Ring::default()
+                },
+                window,
+                cx,
+            )
+        } else {
+            let frame = frame.role(Role::Group).aria_label("Agent question");
+            focus::track(frame, &dock.frame, focus::OnPress::Keep)
+        };
         Some(
             div()
                 .id(ElementId::NamedInteger(
@@ -1555,6 +1586,7 @@ impl DirectAgentView {
                                     HoverHelp::tooltip("Leave this without an answer"),
                                     Role::Button,
                                 )
+                                .discards(dock.clears_writing())
                                 .on_dark(true)
                                 .compact()
                                 .tier(Tier::Neutral)
@@ -1865,7 +1897,12 @@ impl DirectAgentView {
     /// Under the scrolling part, so it is never out of reach: what is wrong or on its way, the keys, and the buttons.
     /// What is wrong with a field is said here too. Beside the field it could be out of view, and a refused Enter would
     /// look like a dead key. The field itself is marked.
-    fn dock_footer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn dock_footer(
+        &self,
+        abandons_writing: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let dock = self.dock.as_ref()?;
         let live = self.is_live();
         let busy = dock.sending || !live;
@@ -1941,8 +1978,9 @@ impl DirectAgentView {
         };
         let mut buttons: Vec<AnyElement> = Vec::new();
         if !dock.form.request().submit_only {
-            buttons.push(self.act_button_with(Act::Cancel, ready, card_waits, cx));
-            buttons.push(self.act_button_with(Act::Decline, ready, card_waits, cx));
+            for act in [Act::Cancel, Act::Decline] {
+                buttons.push(self.act_button_with(act, ready, card_waits, abandons_writing, cx));
+            }
         }
         if batch && (review || dock.form.step() > 0) {
             buttons.push(
@@ -1953,6 +1991,7 @@ impl DirectAgentView {
             if !dock.form.field(dock.form.step()).required {
                 buttons.push(
                     go(Go::Skip, "skip", "Skip", "Leave this one without an answer")
+                        .discards(dock.clears_writing())
                         .into_any_element(),
                 );
             }
@@ -1981,7 +2020,7 @@ impl DirectAgentView {
                     .into_any_element(),
             );
         } else {
-            buttons.push(self.act_button_with(Act::Submit, ready, card_waits, cx));
+            buttons.push(self.act_button_with(Act::Submit, ready, card_waits, false, cx));
         }
         Some(
             div()
@@ -2083,6 +2122,7 @@ impl DirectAgentView {
         act: Act,
         ready: bool,
         card_waits: bool,
+        discards: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(dock) = &self.dock else {
@@ -2122,6 +2162,7 @@ impl DirectAgentView {
         } else {
             Tier::Neutral
         })
+        .discards(discards)
         .busy(!ready)
         .when_some(
             card_waits.then(|| format!("{label}: {ASK_BLOCKED_TEXT}")),

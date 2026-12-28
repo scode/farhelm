@@ -479,6 +479,63 @@ fn a_question_starts_on_the_answer_the_rules_pick(cx: &mut TestAppContext) {
     }
 }
 
+/// Cancel can close the only copy of a draft. Keep it as the starting answer and reachable with Tab,
+/// but on return from a card ring the question instead. Enter there must neither close nor confirm it.
+#[gpui::test]
+fn a_card_skips_a_cancel_that_discards_writing(cx: &mut TestAppContext) {
+    let (cx, row) = open_row(cx);
+    cx.simulate_resize(size(px(720.), px(560.)));
+    let card = crate::layers_tests::install_card(cx, Rc::new(|_| Some(point(px(520.), px(10.)))));
+    crate::test_support::follow(
+        cx,
+        &Rc::new(Cell::new(focus::TabReach::TextFieldsAndPopups)),
+    );
+    for (kind, presentation) in row.presentations() {
+        let (ordinary, _) = ask_and_record_as(cx, presentation.clone(), question("alpha"));
+        let expected = bounds(cx, "prompt");
+        keys(cx, "escape");
+        assert!(!is_open(cx, ordinary.layer));
+
+        let cancel = Answer::new("Cancel", HoverHelp::tooltip("Discard edits"), Tier::Neutral);
+        let (asked, _) = ask_and_record_as(
+            cx,
+            presentation,
+            question("alpha")
+                .cancel_answer(cancel.discard())
+                .starts_on_cancel(),
+        );
+        show_next_frame(cx);
+        assert_eq!(bounds(cx, "prompt"), expected, "{kind} layout");
+        for leave_by_escape in [true, false] {
+            assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"), "{kind}");
+            card.take_focus(cx);
+            if leave_by_escape {
+                keys(cx, "escape");
+            } else {
+                card.disappear(cx);
+            }
+            assert_eq!(focused_id(cx).as_deref(), Some("prompt-return"), "{kind}");
+            keys(cx, "enter");
+            assert!(is_open(cx, asked.layer), "{kind} stayed unanswered");
+            assert_eq!(bounds(cx, "prompt-return-ring"), expected, "{kind} ring");
+            keys(cx, "tab");
+            assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"), "{kind}");
+            keys(cx, "shift-tab");
+            assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"), "{kind}");
+            keys(cx, "tab");
+        }
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        keys(cx, "enter");
+        assert!(
+            !is_open(cx, asked.layer),
+            "deliberate Cancel still closes {kind}"
+        );
+        assert_eq!(card.answers.get(), 0);
+        card.shown.set(true);
+        redraw(cx);
+    }
+}
+
 /// With Mac Keyboard navigation off, Tab then Enter must cancel a Delete that started
 /// on Delete. Check the actual answer as well as the ring, in both kinds of focus trap.
 #[gpui::test]

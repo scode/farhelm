@@ -328,6 +328,62 @@ fn chat_on_discord_opens_the_invite_and_keeps_the_draft(cx: &mut TestAppContext)
     assert_eq!(message(cx), "keep");
 }
 
+/// Both exits immediately drop the fields. Letting a card give focus back to either one would let the
+/// next Enter lose the writing. The untouched prefill is safe, but changing even just the contact counts.
+/// Enter after either return leaves the fields alone and sends nothing. Cancel still works deliberately.
+#[gpui::test]
+fn a_card_skips_both_exits_while_feedback_has_edits(cx: &mut TestAppContext) {
+    let (mut helm, cx, _toggle) = open_bar(cx, Some("me"));
+    open_dialog(cx);
+    assert!(message_focused(cx));
+    assert_eq!(contact(cx), "me");
+    let card = crate::layers_tests::install_card(
+        cx,
+        std::rc::Rc::new(|_| Some(gpui::point(px(950.), px(10.)))),
+    );
+
+    keys(cx, "shift-tab");
+    assert_eq!(stop(cx).as_deref(), Some("feedback-close"));
+    card.take_focus(cx);
+    keys(cx, "escape");
+    assert_eq!(stop(cx).as_deref(), Some("feedback-close"));
+
+    type_contact(cx, "n e w");
+    assert_eq!(contact(cx), "new");
+    keys(cx, "shift-tab shift-tab");
+    assert_eq!(stop(cx).as_deref(), Some("feedback-close"));
+    card.take_focus(cx);
+    keys(cx, "escape");
+    assert_eq!(stop(cx).as_deref(), Some("contact"));
+    keys(cx, "enter");
+    assert_eq!(contact(cx), "new");
+    assert_eq!(message(cx), "");
+    assert_eq!(helm.commands(), []);
+
+    type_contact(cx, "m e");
+    keys(cx, "shift-tab");
+    assert!(message_focused(cx));
+    keys(cx, "k e e p");
+    assert_eq!(message(cx), "keep");
+    assert_eq!(contact(cx), "me");
+    keys(cx, "tab tab tab");
+    assert_eq!(stop(cx).as_deref(), Some("feedback-cancel"));
+    card.take_focus(cx);
+    card.disappear(cx);
+    assert_eq!(stop(cx).as_deref(), Some("contact"));
+    keys(cx, "enter");
+    assert_eq!(contact(cx), "me");
+    assert_eq!(message(cx), "keep");
+    assert_eq!(helm.commands(), []);
+    assert_eq!(card.answers.get(), 0);
+
+    keys(cx, "tab tab");
+    assert_eq!(stop(cx).as_deref(), Some("feedback-cancel"));
+    keys(cx, "enter");
+    assert!(!any_open(cx));
+    assert_eq!(helm.commands(), []);
+}
+
 // ---- Sending -------------------------------------------------------------------------------------------------------
 
 /// R-F22Q7: "The displayed fields are the whole feedback submission"; the helm sends it (R-YSHDZ, "the window never
@@ -335,6 +391,7 @@ fn chat_on_discord_opens_the_invite_and_keeps_the_draft(cx: &mut TestAppContext)
 /// Re-use checked "remembers exactly the contact sent", in a separate write after it (R-8B8DK). Specified: a two-line
 /// message and a typed contact go out as one `POST /api/feedback` whose body is exactly those and the displayed values;
 /// Re-use appeared once the contact was not blank; the helm's 204 shows the thanks, moves focus to the footer's Close
+/// (now safe to return to from a card because the fields are gone)
 /// and writes the contact as sent with `PUT /api/preferences`; after the thanks' time the dialog closes with focus back
 /// where it was before the click on the `?` button, which the click left unfocused (R-DK175).
 #[gpui::test]
@@ -356,6 +413,11 @@ fn send_sends_exactly_what_is_shown_then_thanks_and_closes(cx: &mut TestAppConte
     assert_eq!(label(cx, "feedback-thanks").as_deref(), Some(THANKS));
     assert_eq!(focused_id(cx).as_deref(), Some("feedback-cancel"));
     assert_eq!(label(cx, "feedback-cancel").as_deref(), Some("Close"));
+    let close = dialog(cx).read_with(cx, |dialog, _| dialog.cancel.clone());
+    assert!(
+        !cx.update(|window, cx| focus::is_destructive(&close, window, cx)),
+        "closing the receipt loses no writing"
+    );
     let (_, remembered) = one_command(&mut helm, Method::Put, "/api/preferences");
     assert_eq!(remembered, json!({ "feedback_contact": " me " }));
 
@@ -406,7 +468,8 @@ fn a_successful_send_clears_or_rewrites_the_remembered_contact(cx: &mut TestAppC
 /// R-MQZ1J: "On any failure ... it says sending failed, in plain words, and keeps the typed text so the user can retry
 /// or copy it. Nothing is queued or retried later", and R-5X29S: "A failed send changes nothing" about the remembered
 /// contact. Specified: the helm's refusal shows its sentence followed by the note that the text is still there, the
-/// message and the contact keep what was typed, and no preference is written; a refusal in words not written for people
+/// message and the contact keep what was typed, so Cancel remains unsafe to return to from a card.
+/// No preference is written. A refusal in words not written for people
 /// (a 413's "length limit exceeded") shows the plain sentence naming its status; after neither failure does the footer
 /// say that nothing was or is sent, since the dialog can't tell which failures came before the message left, and a
 /// retry may duplicate it (R-37910); while a retry is out the last failure's line doesn't show; a retry sends the same
@@ -427,6 +490,11 @@ fn a_failed_send_says_so_and_keeps_the_text_for_a_retry(cx: &mut TestAppContext)
     );
     assert_eq!(message(cx), "keep");
     assert_eq!(contact(cx), "remembered");
+    let cancel = dialog(cx).read_with(cx, |dialog, _| dialog.cancel.clone());
+    assert!(
+        cx.update(|window, cx| focus::is_destructive(&cancel, window, cx)),
+        "Cancel still drops the text after a refusal"
+    );
     assert_eq!(
         helm.commands(),
         [],

@@ -1618,6 +1618,11 @@ impl IconButton {
         IconButton(self.0.tier(tier))
     }
 
+    /// Removing a row can discard typed text even when its icon has ordinary styling.
+    pub(crate) fn discards(self, discards: bool) -> Self {
+        IconButton(self.0.discards(discards))
+    }
+
     /// See [`Button::disabled`].
     pub fn disabled(self, disabled: bool) -> Self {
         IconButton(self.0.disabled(disabled))
