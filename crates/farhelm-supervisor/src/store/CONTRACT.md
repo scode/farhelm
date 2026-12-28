@@ -1,8 +1,8 @@
 +++
-summary = "supervisor.db: schema ladder and downgrade fence, durability policy, host identity, create/checkout reservations and their frozen fingerprint encodings, over the SQLite plumbing in farhelm-common."
+summary = "supervisor.db: schema ladder and downgrade fence, durability policy, host identity, conversation report pins, create/checkout reservations and their frozen fingerprint encodings, over the SQLite plumbing in farhelm-common."
 depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/checkouts/trash"]
 implements = ["durability-and-upgrades","session-creation","sessions-lifecycle","agent-cli-core","environments-sandbox-sessions","sessions-restart","notifications-notices","session-status-row","sessions-delete","agent-cli-launch","checkouts","harness-custom","harness-grok","hosts-connection","agent-integration","direct-agents"]
-implements_rules = ["R-9BG71","R-SJSYW","R-H7VBZ"]
+implements_rules = ["R-9BG71","R-SJSYW","R-H7VBZ","R-9V221","R-SHFRY","R-DJSKB","R-KG3RV","R-BT2N4","R-37YHE","R-YQAYC"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/store.rs"
@@ -22,21 +22,21 @@ reason = "frozen schema-23 golden for migration tests (store.rs tests); crate te
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "about 51 consumer rules on durability, the schema ladder and the create reservations' frozen encodings, retention and refusal proof; splitting the store needs a module redesign"
+reason = "consumer rules on durability, the schema ladder, conversation pins and the create reservations' frozen encodings, retention and refusal proof; splitting the store needs a module redesign"
 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "51 rule summaries come to 8.9 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "the store rule summaries exceed the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Supervisor store: contract
 
 What the supervisor's lifecycle code and startup, and through the supervisor the helm, may rely on from the supervisor's
-database: where its state lives and how durable a commit is, the one-way schema ladder, and the create reservations that
-make a keyed create idempotent across lost replies, crashes and upgrades. The product promises behind these are in the
-durability-and-upgrades and session-creation parts; the rules for changing the store itself are in this module's
-`INTERNALS.md`.
+database: where its state lives and how durable a commit is, the one-way schema ladder, how a conversation and its
+report pin are written together, and the create reservations that make a keyed create idempotent across lost replies,
+crashes and upgrades. The product promises behind these are in the durability-and-upgrades, session-creation and harness
+parts. The rules for changing the store itself are in this module's `INTERNALS.md`.
 
 ## Summary
 
@@ -87,6 +87,17 @@ durability-and-upgrades and session-creation parts; the rules for changing the s
 - R-N0C8H: Schema 44 records in `sessions.failed_before_host` that a launch failed and left no host. It is set only when
   a refused create is retained, cleared when a relaunch opens a generation or the row moves to a later launch (R-PJ6RK,
   R-HQJ57, R-BQ832, R-WQRM7), and restored only by a definitive abort. Existing rows get 0, which proves nothing.
+
+**Conversation pins**
+
+- R-9KS5Z: The shared `ReportPin` lives in the nullable JSON column `codex_report_pin`, apart from the locator; its
+  historical name and shape serve every pinned kind.
+- R-DAA2M: Schema 31 adds the pin column with NULL for existing rows and no backfill.
+- R-ARM0G: Under the capture claim, admission reads the pin and `SessionStore::admit_pinned_conversation` writes pin,
+  conversation and caller-supplied ownership version (1 for Codex and Grok, 0 for the other pinned kinds including
+  Claude transcript locators) in one CAS fencing generation, complete prior binding, exact prior pin and prior version.
+- R-7YANS: Relaunch clears the Muse pin and an aborted relaunch does not restore it; no Muse-specific store column or
+  pin migration exists.
 
 **Create fingerprints and what a reservation keeps**
 
@@ -363,6 +374,38 @@ enforced_by: test:crates/farhelm-supervisor/src/store.rs::schema_44_does_not_gue
 test:crates/farhelm-supervisor/src/store.rs::undo_with_a_later_host_clears_both_finality_marks,
 test:crates/farhelm-supervisor/src/store.rs::a_retained_refusals_no_host_mark_follows_its_launch,
 test:crates/farhelm-supervisor/src/store.rs::a_row_moves_to_a_later_launch_only_from_the_one_that_was_read
+
+### R-9KS5Z: Where the pin is stored
+
+The column on the session row holds the launch authority separately from the conversation locator. The historical SQL
+name and JSON shape are kept for the shared `ReportPin` used by Claude, Codex, Muse, Grok, Antigravity and custom
+agents.
+
+Why: a session has only one agent kind, so no migration or vendor tag is needed.
+
+enforced_by: test:crates/farhelm-supervisor/src/store.rs::report_pin_cas_reload_and_relaunch_share_the_launch_contract,
+review
+
+### R-DAA2M: The pin column's migration
+
+enforced_by: test:crates/farhelm-supervisor/src/store.rs::codex_pin_migration_preserves_old_capture_without_backfill
+
+### R-ARM0G: One compare-and-swap for pin and conversation
+
+Admission reads the pin under the capture claim and writes it in the same CAS as the conversation, fencing the complete
+prior binding and the exact previous pin. The writer takes the replacement ownership version explicitly: Codex and Grok
+pass 1, plain-ID positional integrations pass 0. The previous version remains an independent CAS precondition. No
+in-memory pin mirror is needed.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/store.rs::report_pin_replacement_version_is_independent_of_the_prior_cas_version,
+test:crates/farhelm-supervisor/src/store.rs::report_pin_cas_reload_and_relaunch_share_the_launch_contract
+
+### R-7YANS: Relaunch clears the Muse pin
+
+Beyond R-9V221.
+
+enforced_by: review
 
 ### R-MD34X: The ordinary create fingerprint
 

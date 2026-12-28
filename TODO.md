@@ -67,10 +67,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   open. Resolve open-dialog-freezes-window-bar.md. From plan `rules-hosts-and-app`. Plan:
   `plans/queue/keep-modal-window-controls.md`.
 
-- **Expose conversation pin rules to the supervisor store.** Move R-9KS5Z, R-DAA2M, R-ARM0G and R-7YANS intact into the
-  store contract. Keep the migration, atomic update and aborted Restart guarantees visible to both owners. From plan
-  `rules-reach-their-code`. Plan: `plans/queue/route-conversation-pins.md`.
-
 - **Expose search rules to the launcher view.** Move R-RJ347, R-SSYB3, R-N11WK and R-GCKJP intact into the search
   contract. Verify view routing and close launcher-rules-not-shown-for-view.md with the move. From plan
   `rules-reach-their-code`. Plan: `plans/queue/route-launcher-search.md`.

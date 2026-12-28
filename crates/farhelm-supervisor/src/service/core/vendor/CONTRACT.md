@@ -14,8 +14,8 @@ reason = "the per-harness report-admission rule summaries exceed the 3.0 KB summ
 
 Per-harness conversation report admission lives under `crates/farhelm-supervisor/src/service/core/vendor/`. Its
 lifecycle-verb contracts live in the parent `crates/farhelm-supervisor/src/service/core/CONTRACT.md`; the per-harness
-admission invariants live in this module's `INTERNALS.md`, the shared ones in the parent's and in
-`crates/farhelm-supervisor/src/service/capture`.
+admission invariants live in this module's `INTERNALS.md`, the shared ones in the parent's, in
+`crates/farhelm-supervisor/src/service/capture` and, for report pins, in `../../../store/CONTRACT.md`.
 
 ## Summary
 
