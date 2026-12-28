@@ -2,7 +2,6 @@
 
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
-- [landing 1dd9bd] `retire-host-launch-refusals.md` — Clear seen host refusals when launching ends and keep unseen ones with retry advice.
 - [landing 4b8dec] `distinguish-cancelled-host-signin.md` — End cancelled Uninstall, Update and Re-run sign-ins quietly only after confirmed disconnection before confirmation or start.
 - [complete] `refresh-before-launcher-wake.md` — Require a fresh press when a host falls asleep before New or Clone can launch.
 - [landing 3f1acf] `keep-refused-stop-questions.md` — Keep centered Stop and Suspend questions open when the action cannot start and explain deletion even on filtered rows.
