@@ -4,7 +4,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 
 - [`settings-consent`](reports/settings-consent.report.md) landed 2026-12-26 in #6888: Keep explanations separate from consent.
 - [`replace-history`](reports/replace-history.report.md) landed 2026-12-26 in #6894: Explain conversation loss in Replace with.
-- [`sandbox-origin`](reports/sandbox-origin.report.md) landed 2026-12-26 in #6911: Show where a sandbox came from before deletion.
 - [`linux-survivors`](reports/linux-survivors.report.md) landed 2026-12-26 in #6910: Keep sessions running after a command runs out of memory.
 - [`checkout-lifetime`](reports/checkout-lifetime.report.md) landed 2026-12-26 in #6908: Specify how long managed resources last.
 - [`close-restart-screen`](reports/close-restart-screen.report.md) landed 2026-12-26 in #6909: Close only the restart screen report.
