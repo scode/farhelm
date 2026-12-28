@@ -354,7 +354,7 @@ impl Launcher {
 
     /// Enter in the box (see the module docs). `held` is an auto-repeat, which does nothing.
     pub(super) fn search_enter(&mut self, held: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if held {
+        if held || self.hook_save_holds_form(cx) {
             return;
         }
         // Literally empty, as the old check was: a box holding only spaces is a query, and never launches.
@@ -419,6 +419,9 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.hook_save_holds_form(cx) {
+            return;
+        }
         let mut results = self.search_results(cx);
         if let Some(index) = picked.position(&results, self.chosen_host(cx)) {
             self.take_search_row(results.rows.swap_remove(index), window, cx);
@@ -1219,6 +1222,7 @@ fn draw_search_rows(
     let text = launcher.search.text(cx);
     let (_, query) = scoped(&text);
     let results = launcher.search_results(cx);
+    let setup_held = launcher.hook_save_holds_form(cx);
     // For a Guarded row's help. An agent type no longer offered counts as none in search (R-6HS4Y), and the row must not
     // explain a guarded mode nobody can start.
     let harness = launcher
@@ -1360,7 +1364,7 @@ fn draw_search_rows(
                     .when(inline, OptionRow::compact)
                     .when(!inline, OptionRow::in_popover)
                     .selected(selected)
-                    .disabled(disabled)
+                    .disabled(disabled || setup_held)
                     .child(content)
                     .on_click(move |_, window, cx| {
                         let _ = weak.update(cx, |launcher, cx| {

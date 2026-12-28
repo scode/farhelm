@@ -2,7 +2,7 @@
 summary = "The prompt: the one way to ask a question; answers act on the frozen value the question showed; centered, anchored and inline presentations; fallible answers."
 depends = ["crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/store"]
 implements = ["destructive-consent","keyboard-focus","desktop-chrome-and-ui","helm-connection"]
-implements_rules = ["R-07RYQ","R-2PHC8","R-2743Q","R-M0DN7","R-HGHZ2","R-1QBY8","R-V6G9Y","R-W3WBW","R-G2CDR"]
+implements_rules = ["R-07RYQ","R-2PHC8","R-2743Q","R-M0DN7","R-HGHZ2","R-1QBY8","R-V6G9Y","R-W3WBW","R-G2CDR","R-5BEXS"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/prompt_tests.rs"

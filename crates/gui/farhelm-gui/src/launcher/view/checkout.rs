@@ -214,6 +214,13 @@ pub(super) struct CheckoutState {
 }
 
 impl CheckoutState {
+    /// The default folder editor is a child view with its own text input and save.
+    pub(super) fn hold_setup_field(&self, held: bool, cx: &mut App) {
+        if let Some((field, _)) = &self.setup {
+            field.update(cx, |field, cx| field.hold_for_launcher(held, cx));
+        }
+    }
+
     /// Setup stays mounted across placement changes. Cancelling New loses even a hidden edit.
     pub(super) fn has_unsaved_setup(&self, cx: &App) -> bool {
         self.setup.as_ref().is_some_and(|(field, _)| {
@@ -417,9 +424,12 @@ impl Launcher {
         // The name field follows a name the draft changed on its own: a numbered default moving on, or the copied title
         // ignored or shown again as the destination changes. Typing changes the draft to the field's text, so this
         // never fights the user.
-        super::Input::Name
-            .present(&self.draft, &self.opened)
-            .sync(&self.name, window, cx);
+        super::Input::Name.present(&self.draft, &self.opened).sync(
+            &self.name,
+            self.setup_inputs_held,
+            window,
+            cx,
+        );
     }
 
     /// Ask for the preview as soon as what it answers for changes (one at a time; the module docs). Part of following
@@ -907,6 +917,9 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.hook_save_holds_form(cx) {
+            return;
+        }
         self.draft.choose_repository(repo);
         self.checkout.list.close(window, cx);
         if self.search_holds_repository_query(cx) {
@@ -935,7 +948,10 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.browse_pending() || kind == self.draft.destination_kind() {
+        if self.hook_save_holds_form(cx)
+            || self.browse_pending()
+            || kind == self.draft.destination_kind()
+        {
             return;
         }
         self.draft.choose_destination(kind);
@@ -986,13 +1002,14 @@ impl Launcher {
         })
     }
 
-    /// A permanently held destination has no switch. A folder read only disables it
-    /// until the reply or cancellation, keeping the Destination card in place.
+    /// Browse disables the switch. Restart setup must keep its options focusable
+    /// because the question can return focus to one before the next frame.
     pub(super) fn destination_switch(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.draft.holds(Field::Destination) {
             return None;
         }
         let weak = cx.weak_entity();
+        let setup_held = self.hook_save_holds_form(cx);
         let group = destination_choice(
             "launcher-destination",
             self.draft.destination_kind(),
@@ -1001,6 +1018,9 @@ impl Launcher {
                 "Choose an existing folder or create a new managed checkout of a repository",
             ),
             move |kind, window, cx| {
+                if setup_held {
+                    return;
+                }
                 let _ = weak.update(cx, |launcher, cx| {
                     launcher.choose_destination(kind, window, cx)
                 });
@@ -1179,6 +1199,10 @@ impl Launcher {
                 },
             );
             self.checkout.setup = Some((field, updated));
+            // History can reveal this editor after a Restart setup save has already started.
+            if self.setup_inputs_held {
+                self.checkout.hold_setup_field(true, cx);
+            }
         }
         let (field, _) = self.checkout.setup.as_ref()?;
         // The same name as an id and as a debug selector, as `row` does: the in-process tests find the field by the
@@ -1386,6 +1410,7 @@ fn draw_repository_rows(
     let palette = theme::palette(cx);
     let list = list.aria_label("Repositories");
     let rows = launcher.repository_rows(cx);
+    let setup_held = launcher.hook_save_holds_form(cx);
     if rows.is_empty() {
         let query = launcher.checkout.repository.text(cx);
         let message = repository_empty_message(&query, launcher.repository_read());
@@ -1430,6 +1455,7 @@ fn draw_repository_rows(
                 Role::ListBoxOption,
             )
             .in_popover()
+            .disabled(setup_held)
             .selected(active == Some(index))
             .child(
                 div()

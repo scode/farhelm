@@ -427,6 +427,176 @@ fn a_family_word_is_applied_when_the_model_list_arrives(cx: &mut TestAppContext)
     }
 }
 
+/// Fail the catalog read before picking Antigravity so the ordered channel can answer the setup read.
+fn setup_with_default_model(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
+    answer_catalog(&mut helm, cx, None);
+    assert!(has_node(cx, "launcher-catalog-error"));
+    test_support::click(cx, "launcher-harness-Antigravity");
+    settle(cx);
+    let [read] = &helm.commands()[..] else {
+        panic!("expected only the setup read");
+    };
+    assert_eq!(read.path, "/api/agent-hook-setup/antigravity");
+    helm.reply(read.id, 200, Some(json!({"enabled": false})));
+    settle(cx);
+    assert!(has_node(cx, "hook-setup-consent"));
+    (helm, cx)
+}
+
+/// Leaving Model keeps a family word that needs the catalog, alongside the open setup question.
+fn setup_with_unresolved_model(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    let (helm, cx) = setup_with_default_model(cx);
+    type_model(cx, "neon");
+    keys(cx, "tab");
+    assert!(!focused(cx, Field::Model));
+    assert!(!has_node(cx, "launcher-model-list"));
+    assert_eq!(model_text(cx), "neon");
+    assert_eq!(draft(cx).agent.model, None);
+    assert!(reason(cx).is_some_and(|line| line.contains("the model list didn't load")));
+    (helm, cx)
+}
+
+/// Leave the setting write unanswered. The test must reach the hold even when Model has no usable choice.
+fn start_setup_save(helm: &mut FakeHelm, cx: &mut VisualTestContext, answer: &'static str) -> u64 {
+    test_support::click(cx, answer);
+    settle(cx);
+    let [write] = &helm.commands()[..] else {
+        panic!("expected only the setup write for {answer}");
+    };
+    assert_eq!(write.method, farhelm_helm_client::Method::Put);
+    if answer == "prompt-confirm" {
+        assert_eq!(write.path, "/api/agent-hook-setup/antigravity");
+        assert_eq!(write.body, Some(json!({"enabled": true})));
+    } else {
+        assert_eq!(write.path, "/api/preferences");
+        assert_eq!(
+            write.body,
+            Some(json!({"antigravity_hook_hint_dismissed": true}))
+        );
+    }
+    write.id
+}
+
+/// Focus can stay in Model as the save finishes. Even after moving the caret, typing must never
+/// send the display label as part of the custom model ID.
+#[gpui::test]
+fn focusing_model_during_a_setup_save_keeps_the_label_out_of_the_id(cx: &mut TestAppContext) {
+    let (mut helm, cx) = setup_with_default_model(cx);
+    assert_eq!(model_text(cx), "Agent default");
+    let write = start_setup_save(&mut helm, cx, "prompt-alternative-0");
+    click_in_body(cx, "launcher-model");
+    assert!(focused(cx, Field::Model));
+    helm.reply(write, 204, None);
+    test_support::show_next_frame(cx);
+    assert!(focused(cx, Field::Model));
+    keys(cx, "home");
+    cx.simulate_input("custom-id");
+    settle(cx);
+    assert_eq!(model_text(cx), "custom-id");
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(launched_model(&mut helm, cx).as_deref(), Some("custom-id"));
+}
+
+/// Escape normally discards the model filter. While Restart setup holds the draft, focusing Model
+/// must leave the list closed and preserve both the unresolved word and why it blocks Launch.
+#[gpui::test]
+fn escape_keeps_the_unapplied_model_during_a_setup_save(cx: &mut TestAppContext) {
+    let (mut helm, cx) = setup_with_unresolved_model(cx);
+    let error = reason(cx).unwrap();
+    start_setup_save(&mut helm, cx, "prompt-alternative-0");
+    click_in_body(cx, "launcher-model");
+    assert!(focused(cx, Field::Model));
+    assert!(!has_node(cx, "launcher-model-list"));
+    assert_eq!(model_text(cx), "neon");
+    keys(cx, "escape");
+    assert!(!has_node(cx, "launcher-model-list"));
+    assert!(has_node(cx, "hook-setup-consent"));
+    assert_eq!(model_text(cx), "neon");
+    assert_eq!(reason(cx), Some(error));
+    assert_eq!(draft(cx).agent.model, None);
+    assert!(helm.commands().is_empty());
+}
+
+/// A list that arrives after the user left Model normally applies the family word immediately. During a setup
+/// save the word must wait. Once released it applies without another edit, but the draft wasn't ready when the
+/// user answered, so even Set up and launch still needs a fresh press.
+#[gpui::test]
+fn the_model_list_arriving_during_a_setup_save_applies_the_word_after_release(
+    cx: &mut TestAppContext,
+) {
+    for answer in ["prompt-alternative-0", "prompt-confirm"] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = setup_with_unresolved_model(&mut app);
+        click_in_body(cx, "launcher-catalog-retry");
+        settle(cx);
+        let [retry] = &helm.commands()[..] else {
+            panic!("expected only the catalog retry");
+        };
+        assert_eq!(retry.path, "/api/launch-catalog");
+        assert_eq!(reason(cx).as_deref(), Some("Models are still loading."));
+        assert_eq!(
+            launch_help(cx).as_deref(),
+            Some("Wait for the model list to load before launching")
+        );
+        // Waiting for hover help also starts the folder check. Its reply must
+        // follow the catalog and precede the preference write on the same lane.
+        let [check] = &helm.commands()[..] else {
+            panic!("expected only the initial folder check");
+        };
+        assert_eq!(check.path, "/api/browse-directory");
+        assert_eq!(check.body.as_ref().unwrap()["membership_only"], json!(true));
+        let write = start_setup_save(&mut helm, cx, answer);
+        assert!(
+            !focused(cx, Field::Model),
+            "focus alone would defer the edit"
+        );
+        helm.reply(
+            retry.id,
+            200,
+            Some(json!([{
+                "id": "gemini-4-neon", "family": "neon", "harness": "antigravity", "efforts": []
+            }])),
+        );
+        helm.reply(
+            check.id,
+            200,
+            Some(
+                json!({"cwd": "/home/user", "parent": "/home", "children": [], "truncated": false}),
+            ),
+        );
+        settle(cx);
+        assert_eq!(
+            name_of(cx, "launcher-model-hint").as_deref(),
+            Some("1 for Antigravity")
+        );
+        assert_eq!(model_text(cx), "neon");
+        assert_eq!(draft(cx).agent.model, None);
+        assert!(has_node(cx, "hook-setup-consent"));
+        assert!(helm.commands().is_empty());
+
+        helm.reply(write, 204, None);
+        test_support::show_next_frame(cx);
+        assert!(!has_node(cx, "hook-setup-consent"));
+        assert_eq!(
+            has_node(cx, "launcher-hook-setup-saved"),
+            answer == "prompt-confirm"
+        );
+        assert_eq!(draft(cx).agent.model.as_deref(), Some("gemini-4-neon"));
+        assert_eq!(model_text(cx), "gemini-4-neon");
+        assert_eq!(reason(cx), None);
+        assert!(
+            helm.commands().is_empty(),
+            "the answer authorized no launch"
+        );
+        test_support::click(cx, "launcher-launch");
+        assert_eq!(
+            launched_model(&mut helm, cx).as_deref(),
+            Some("gemini-4-neon")
+        );
+    }
+}
+
 /// Text never changes under the user's caret (R-RBT5F): the list arriving is no reason to act on a word they may still
 /// be typing. Specified: `sonnet` typed under Claude and the field still focused, the answer leaves the text and the
 /// draft alone; leaving the field then applies it.

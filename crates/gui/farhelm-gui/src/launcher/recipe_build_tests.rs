@@ -502,6 +502,48 @@ fn a_build_that_moved_under_the_pointer_takes_no_press_until_shown(cx: &mut Test
     );
 }
 
+/// Opening Settings over a Restart setup save could hide its refusal. Even a press on the previous
+/// frame's Recipes button must do nothing. Once the refusal is visible, the same button opens Recipes.
+#[gpui::test]
+fn restart_setup_save_holds_open_settings(cx: &mut TestAppContext) {
+    use super::view_tests::{answer_read, grok_read, target_in_body};
+    const OPEN: &str = "launcher-open-recipes";
+    let (mut helm, cx) = in_new_sandbox(cx, &usable(), BuildView::Idle);
+    assert!(billed(&mut helm, cx, &usable()).is_empty());
+    click_in_body(cx, "launcher-command-agent");
+    test_support::click(cx, "launcher-command-agent-option-Grok Build 2.x");
+    let read = grok_read(&mut helm, cx);
+    answer_read(&mut helm, cx, read, Some(false));
+
+    let open = target_in_body(cx, OPEN);
+    test_support::show_next_frame(cx);
+    assert_eq!(pressable(cx, OPEN), Some(true));
+    let dismiss = test_support::center(cx, "prompt-alternative-0");
+    cx.update(|window, cx| {
+        test_support::click_before_redraw(dismiss, window, cx);
+        test_support::click_before_redraw(open, window, cx);
+    });
+    settle(cx);
+    let [write] = &helm.commands()[..] else {
+        panic!("expected only the Don't ask again write");
+    };
+    assert_eq!(write.method, Method::Put);
+    assert_eq!(write.body, Some(json!({"grok_hook_hint_dismissed": true})));
+    assert!(!drawn(cx, "settings-heading"));
+    assert_eq!(pressable(cx, OPEN), Some(false));
+    click_in_body(cx, OPEN);
+    assert!(!drawn(cx, "settings-heading"));
+
+    helm.reply(write.id, 503, Some(json!("Preference refused")));
+    settle(cx);
+    assert!(drawn(cx, "hook-setup-save-error"));
+    test_support::show_next_frame(cx);
+    assert_eq!(pressable(cx, OPEN), Some(true));
+    click_in_body(cx, OPEN);
+    answer_with(&mut helm, cx, Some(&usable()), |_| false);
+    assert!(drawn(cx, "recipe-build-plain"), "Settings shows Recipes");
+}
+
 /// The prerequisites live in Settings, so the launcher must say which one is missing, lead there, and notice when it is
 /// fixed, all without losing the draft. A second account read may lift a missing key but must not turn on the skip of
 /// the billing question that the opening read did not have (R-H5QV0). Specified: with no SSH key, Build is unavailable

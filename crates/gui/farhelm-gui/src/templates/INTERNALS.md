@@ -94,9 +94,9 @@ in the root parts `templates` and `templates-quick-launch`.
   own edit drops the waiting batches and says so, and a press that makes such an edit launches nothing. A launch press
   counts only from a frame that showed the last applied batch.
 - R-QWG1W: A taken `tl:` row in the composer search is one batch, keeping the launch kind unless the template sets one.
-- R-B589R: While Save as template is open, shortcuts and template picks change nothing and the prefix arms nothing; the
-  panel does not open while a press waits for the catalog (R-TZDNA); during a launch the launcher sent, a press on the
-  page is taken without effect (details in detail).
+- R-B589R: While Save as template is open or either Restart setup preference is saving (R-5BEXS), shortcuts and template
+  picks change nothing and the prefix arms nothing; the panel does not open while a press waits for the catalog
+  (R-TZDNA); during a launch the launcher sent, a press on the page is taken without effect (details in detail).
 
 **Application**
 
@@ -504,7 +504,6 @@ test:dispatch_tests.rs::a_click_held_while_a_template_appears_launches_nothing,
 test:dispatch_tests.rs::enter_before_the_template_shows_launches_nothing,
 test:dispatch_tests.rs::enter_on_a_recent_setup_before_the_template_shows_does_nothing,
 test:dispatch_tests.rs::a_hook_setup_answer_before_the_template_shows_launches_nothing,
-test:dispatch_tests.rs::a_template_applied_during_a_setup_save_stops_the_launch,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_ignores_a_click_on_codex_after_a_template_selected_bash,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_from_hook_setup_waits_for_the_applied_template,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_ignores_a_click_on_the_settings_before_a_template
@@ -517,6 +516,8 @@ built from the one row search (R-ZXYFC), and it keeps the launch kind unless the
 enforced_by: review
 
 ### R-B589R: Shortcuts are inert while Save as template is open
+
+During either Restart setup save, template picks and shortcuts do nothing and the sequence prefix arms nothing.
 
 Beyond R-Y78T9: While Save as template's panel is open: a shortcut or template row pick changes nothing; the sequence
 prefix arms nothing; and the launcher's text fields keep the prefix chord, as every other field does. The panel does not

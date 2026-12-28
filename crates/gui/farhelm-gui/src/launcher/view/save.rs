@@ -118,6 +118,11 @@ impl Launcher {
             return;
         }
         if self.save_panel.take().is_some() {
+            // A press begun while the panel held both setup writes cannot become consent
+            // on release, even when the draft still has no launchable destination.
+            if let Some(inline) = self.hook_inline(cx) {
+                inline.wait_for_frame(cx);
+            }
             let start = self.start_focus(cx);
             crate::focus::focus_in_layer(&start, &Mark::take(cx), window, cx);
             cx.notify();

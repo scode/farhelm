@@ -2272,6 +2272,59 @@ fn a_matching_inline_reload_cannot_trim_the_saved_folder(cx: &mut TestAppContext
     assert!(sent(&mut helm, cx).is_empty());
 }
 
+/// A refused folder save needs a fresh comparison base before the next edit. Restart setup can hold
+/// that same editor. Whichever finishes first must leave the draft read-only until the other finishes.
+#[gpui::test]
+fn inline_checkout_edits_wait_for_both_the_reload_and_restart_setup(cx: &mut TestAppContext) {
+    for reload_first in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx, save) = submit_inline_setup(&mut app);
+        helm.reply(save, 409, Some(json!("Folder refused")));
+        settle(cx);
+        let [get] = &sent(&mut helm, cx)[..] else {
+            panic!("expected one reload after the refused save");
+        };
+        assert_eq!(get.method, farhelm_helm_client::Method::Get);
+        assert_eq!(get.path, "/api/checkout-root");
+        let field = read(cx, |launcher, _, _| launcher.checkout_default_field())
+            .expect("the refused edit stays in the launcher");
+        assert!(cx.update(|_, cx| field.read(cx).needs_review()));
+
+        // Drive the child view's hold directly so the ordered helm channel doesn't dictate which
+        // finishes first. Reload the same base so there is no changed value to acknowledge.
+        cx.update(|_, cx| field.update(cx, |field, cx| field.hold_for_launcher(true, cx)));
+        let mut finish = |cx: &mut VisualTestContext, reload: bool| {
+            if reload {
+                helm.reply(
+                    get.id,
+                    200,
+                    Some(json!({"root": null, "compare_on_save": true})),
+                );
+            } else {
+                cx.update(|_, cx| field.update(cx, |field, cx| field.hold_for_launcher(false, cx)));
+            }
+            settle(cx);
+        };
+        let try_edit = |cx: &mut VisualTestContext| {
+            click_in_body(cx, "checkout-folder");
+            assert!(cx.update(|window, cx| field.read(cx).focused(window, cx)));
+            test_support::keys(cx, "ctrl-e x");
+            cx.update(|_, cx| field.read(cx).text(cx))
+        };
+
+        finish(cx, reload_first);
+        assert_eq!(
+            cx.update(|_, cx| field.read(cx).needs_review()),
+            !reload_first
+        );
+        assert_eq!(try_edit(cx), "~/checkouts", "reload_first={reload_first}");
+
+        finish(cx, !reload_first);
+        assert!(!cx.update(|_, cx| field.read(cx).needs_review()));
+        assert_eq!(try_edit(cx), "~/checkoutsx", "reload_first={reload_first}");
+    }
+}
+
 /// Submit the inline setup with a repository already chosen and its preview refused for lack of a folder.
 /// This is the state the launcher has to recover from after either a save or a CLI change.
 fn submit_inline_setup(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext, u64) {

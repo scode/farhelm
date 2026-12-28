@@ -830,8 +830,9 @@ pub struct Prompt<T: 'static> {
     answered: bool,
     /// A fallible answer's attempt is in flight: every answer is frozen until it settles.
     in_flight: bool,
-    /// Why the last attempt failed, shown inside the question until the next one starts.
-    reason: Option<Line>,
+    /// Why the last attempt failed and the first wording revision carrying that refusal.
+    /// A later change to the live answer must not make an already shown refusal unseen again.
+    reason: Option<(Line, u32)>,
     /// How many attempts have failed, which makes each failure's reason a new element ([`Prompt::reason`]).
     failures: usize,
     /// What held focus when an inline question opened, where an answer returns it. Layers keep their own.
@@ -991,12 +992,12 @@ impl<T: Clone + 'static> Prompt<T> {
         let attempt_mark = self.attempt_mark.take();
         match reason {
             Some(reason) => {
-                self.reason = Some(reason);
                 self.failures += 1;
                 // Until a frame shows the reason, the user still sees a busy question, and a key they press then may
                 // reach a re-armed answer that kept focus. Counting the reason as new wording keeps every answer but
                 // Cancel waiting for that frame (R-VMEW7).
                 self.wording += 1;
+                self.reason = Some((reason, self.wording));
                 // The old host remove dialog sent focus to its Cancel after a refusal (`focus_remove_refusal` at
                 // reference commit `24bc0580`), "so the refusal can be dismissed with Enter or Escape" rather than
                 // Enter sending the refused action again; the same for either of its answers. Only for a user who has
@@ -1031,7 +1032,7 @@ impl<T: Clone + 'static> Prompt<T> {
     /// So every failure has an element of its own.
     fn reason(&self, cx: &App) -> Option<gpui::Stateful<gpui::Div>> {
         let palette = theme::palette(cx);
-        self.reason.clone().map(|reason| {
+        self.reason.clone().map(|(reason, _)| {
             div()
                 .id(("prompt-refusal", self.failures))
                 .debug_selector(|| "prompt-refusal".into())
@@ -1233,6 +1234,16 @@ impl<T: Clone + 'static> Render for Prompt<T> {
             when_shown(window, move |_, cx| {
                 let _ = prompt.update(cx, |prompt, cx| {
                     if prompt.drawn_wording < drawn {
+                        // An inline owner can keep its form still until this refusal appears.
+                        // Wake it on the first frame that releases the form, even if settling
+                        // the attempt and drawing the error took place in separate updates.
+                        if prompt.shown == Shown::Inline
+                            && prompt.reason.as_ref().is_some_and(|(_, first)| {
+                                prompt.drawn_wording < *first && *first <= drawn
+                            })
+                        {
+                            cx.notify();
+                        }
                         prompt.drawn_wording = drawn;
                         prompt.words_shown = Some(Mark::take(cx));
                     }
@@ -1784,6 +1795,17 @@ impl<T: Clone + 'static> Inline<T> {
     /// not close under the running action.
     pub fn in_flight(&self, cx: &App) -> bool {
         self.prompt.read(cx).in_flight
+    }
+
+    /// A failed attempt has settled, but the user still sees the busy question. The owner
+    /// can keep edits on hold for that interval. Cancel already works and ends the hold.
+    pub(crate) fn refusal_unseen(&self, cx: &App) -> bool {
+        let prompt = self.prompt.read(cx);
+        !prompt.answered
+            && prompt
+                .reason
+                .as_ref()
+                .is_some_and(|(_, first)| prompt.drawn_wording < *first)
     }
 
     /// Whether `handle` is one of this question's own controls: an answer (Cancel, Confirm or an extra one) or its

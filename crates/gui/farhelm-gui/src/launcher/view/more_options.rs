@@ -11,7 +11,7 @@ use gpui::{
 use super::changed::Changed;
 use super::{
     App, Input, Launcher, Mode, SessionRow, choices, help_line, label_with_note, labelled_note,
-    on_launcher, row, shown_text,
+    on_launcher, row,
 };
 use crate::assets::Icon;
 use crate::components::{Button, HoverHelp, Role, Tier};
@@ -186,7 +186,7 @@ impl Launcher {
         );
         fields.extend(self.changed_marker(Changed::Wrapper, palette));
         if Input::Wrapper.present(&self.draft, &self.opened).read_only {
-            fields.push(shown_text::clear_button(
+            fields.push(self.clear_button(
                 "launcher-clear-wrapper",
                 "Clear wrapper prefix",
                 "Clear wrapper prefix: remove this value before editing",
@@ -300,7 +300,7 @@ impl Launcher {
                 .focus(&self.more_options_focus)
                 .accessible_name(name.accessible_name())
                 .discloses(open)
-                .busy(must_open)
+                .busy(must_open || self.hook_save_holds_form(cx))
                 .content(content)
                 .on_click(on_launcher(cx.weak_entity(), Self::toggle_more_options)),
             )

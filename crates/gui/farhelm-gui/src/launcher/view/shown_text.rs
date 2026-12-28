@@ -76,7 +76,13 @@ impl Opened {
 impl FieldText<'_> {
     /// A new load must also retire Redo when the user has undone all edits to the previous value. Otherwise
     /// leave an input already in step alone, including its selection and Undo history (R-RBT5F).
-    pub(super) fn sync(self, field: &TextInputState, window: &mut Window, cx: &mut App) {
+    pub(super) fn sync(
+        self,
+        field: &TextInputState,
+        held: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let edited = self.origin == TextOrigin::Edited;
         let shown = if self.read_only {
             escaped(&self.raw)
@@ -96,7 +102,9 @@ impl FieldText<'_> {
                 window,
                 cx,
             );
-            field.set_read_only(self.read_only, cx);
+            // A history reply can seed the folder during Restart setup. Keep the editor locked,
+            // but use its ordinary spelling so the save changes nothing about the displayed path.
+            field.set_read_only(held || self.read_only, cx);
         }
     }
 }
@@ -143,24 +151,26 @@ impl Input {
     }
 }
 
-/// A Clear button under a read-only value lets the user replace it with ordinary editable text.
-pub(super) fn clear_button(
-    id: &'static str,
-    words: &'static str,
-    help: &'static str,
-    act: fn(&mut Launcher, &mut Window, &mut Context<Launcher>),
-    cx: &mut Context<Launcher>,
-) -> AnyElement {
-    div()
-        .child(
-            Button::new(id, words, HoverHelp::tooltip(help), Role::Button)
-                .tier(Tier::Neutral)
-                .on_click(on_launcher(cx.weak_entity(), act)),
-        )
-        .into_any_element()
-}
-
 impl Launcher {
+    /// A Clear button under a read-only value lets the user replace it with ordinary editable text.
+    pub(super) fn clear_button(
+        &self,
+        id: &'static str,
+        words: &'static str,
+        help: &'static str,
+        act: fn(&mut Launcher, &mut Window, &mut Context<Launcher>),
+        cx: &mut Context<Launcher>,
+    ) -> AnyElement {
+        div()
+            .child(
+                Button::new(id, words, HoverHelp::tooltip(help), Role::Button)
+                    .tier(Tier::Neutral)
+                    .busy(self.hook_save_holds_form(cx))
+                    .on_click(on_launcher(cx.weak_entity(), act)),
+            )
+            .into_any_element()
+    }
+
     /// Clear wrapper prefix: the user's own (empty) choice from now on, editable.
     pub(super) fn clear_wrapper(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.draft.edit_wrapper(String::new());

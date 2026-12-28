@@ -261,30 +261,20 @@ fn a_host_change_waits_for_the_new_hosts_folder(cx: &mut TestAppContext) {
 /// saved setting must leave the newly shown folder for the next press.
 #[gpui::test]
 fn hook_setup_does_not_launch_into_a_folder_that_arrived_during_the_save(cx: &mut TestAppContext) {
-    hook_setup_during_folder_history(cx, None, None);
+    hook_setup_during_folder_history(cx, None);
 }
 
 /// An explicit folder is already usable while history loads. An advisory default arriving during the save cannot
-/// take away the accepted press for that same explicit folder.
+/// take away the accepted press for that same explicit folder. A click and typing during the save must leave
+/// both the draft and the editor on that folder.
 #[gpui::test]
 fn hook_setup_keeps_a_typed_folder_when_history_arrives_during_the_save(cx: &mut TestAppContext) {
-    hook_setup_during_folder_history(cx, Some("/srv/typed-folder"), None);
-}
-
-/// A real input edit retires the answered question while its write is pending. The save still needs a visible
-/// acknowledgment, and only a fresh press may use the edited folder.
-#[gpui::test]
-fn hook_setup_reports_the_save_after_the_user_edits_the_destination(cx: &mut TestAppContext) {
-    hook_setup_during_folder_history(cx, Some("/srv/typed-folder"), Some("/srv/edited-folder"));
+    hook_setup_during_folder_history(cx, Some("/srv/typed-folder"));
 }
 
 /// Answer the host's history after the settings write has gone out, then show the updated folder before releasing
-/// the write. An explicit folder authorizes the first press unless the user edits it before the save reply.
-fn hook_setup_during_folder_history(
-    cx: &mut TestAppContext,
-    typed: Option<&str>,
-    edited: Option<&str>,
-) {
+/// the write. Only an explicit folder was ready to launch when the user pressed the answer.
+fn hook_setup_during_folder_history(cx: &mut TestAppContext, typed: Option<&str>) {
     let (mut helm, cx) = new_without_a_session(cx);
     assert_eq!(cx.update(|_, cx| crate::local_state::selected(cx)), None);
     assert!(matches!(draft(cx).mode, Mode::New));
@@ -362,23 +352,17 @@ fn hook_setup_during_folder_history(
         "the setting write is still out"
     );
 
-    if let Some(folder) = edited {
-        assert!(
-            name_of(cx, "prompt-confirm").is_some(),
-            "the answered question is still shown"
-        );
+    if let Some(folder) = typed {
         click_in_body(cx, "launcher-folder");
         assert!(focused(cx, Field::Folder));
-        test_support::select_all_text(cx);
-        cx.simulate_input(folder);
-        settle(cx);
+        test_support::keys(cx, "x");
         assert_eq!(draft(cx).folder.value(), folder);
-        assert!(
-            name_of(cx, "prompt-confirm").is_none(),
-            "the edit retired the pending continuation"
+        assert_eq!(
+            read(cx, |launcher, _, cx| launcher.folder.text(cx).to_string()),
+            folder
         );
+        assert!(name_of(cx, "prompt-confirm").is_some());
     }
-    let destination = edited.unwrap_or(destination);
 
     helm.reply(write.id, 204, None);
     settle(cx);
@@ -386,7 +370,7 @@ fn hook_setup_during_folder_history(
         name_of(cx, "prompt-confirm").is_none(),
         "the save succeeded"
     );
-    if typed.is_none() || edited.is_some() {
+    if typed.is_none() {
         assert!(any_open(cx), "the draft stays open after the save");
         assert_eq!(
             name_of(cx, "launcher-hook-setup-saved").as_deref(),

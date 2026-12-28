@@ -541,6 +541,245 @@ fn save_grok_setup(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
 /// The line that says the setting was saved, for a launch that did not go out with it.
 const SETUP_SAVED: &str = "Restart setup saved. Press Launch when you're ready.";
 
+/// Both choices save a lasting preference. Even the old frame's controls must leave the question and draft
+/// intact, or an edit could silently discard the confirmed launch or hide a failed save.
+#[gpui::test]
+fn either_hook_setup_save_holds_the_launcher_from_the_press(cx: &mut TestAppContext) {
+    for answer in ["prompt-confirm", "prompt-alternative-0"] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = grok_setup_question(&mut app);
+        let original = shown_draft(cx);
+        click_in_body(cx, "launcher-name");
+        test_support::show_next_frame(cx);
+        assert!(shown_name_focus_and_selection(cx).0);
+        let name = read(cx, |launcher, _, _| launcher.name.clone());
+        assert!(cx.update(|_, cx| name.text(cx).is_empty()));
+        let at = test_support::center(cx, answer);
+        let tab = test_support::center(cx, "launcher-tabs-Command");
+        let close = test_support::center(cx, "launcher-close");
+        cx.update(|window, cx| {
+            test_support::click_before_redraw(at, window, cx);
+            // The last frame's Name handler can still receive an input method commit without a key.
+            // Inspect the editor here, before a redraw could restore the original text from the draft.
+            assert!(window.driver_insert_text("日本語", cx));
+            assert!(name.text(cx).is_empty());
+            test_support::click_before_redraw(tab, window, cx);
+            test_support::click_before_redraw(close, window, cx);
+        });
+        settle(cx);
+        let [write] = &helm.commands()[..] else {
+            panic!("expected only the setting write for {answer}");
+        };
+        assert_eq!(write.method, farhelm_helm_client::Method::Put);
+        assert_eq!(shown_draft(cx), original);
+        assert!(has_node(cx, "hook-setup-consent"));
+
+        test_support::click(cx, "launcher-search-row");
+        assert_eq!(shown_search_focus_and_text(cx), (true, String::new()));
+        keys(cx, "x");
+        assert_eq!(shown_search_focus_and_text(cx), (true, String::new()));
+        keys(cx, "enter escape");
+        for control in [
+            "launcher-tabs-Command",
+            "launcher-reset",
+            "launcher-launch",
+            "launcher-cancel",
+            "launcher-close",
+            "prompt-alternative-1",
+            "prompt-cancel",
+        ] {
+            test_support::click(cx, control);
+            assert_eq!(shown_draft(cx), original, "{control} during {answer}");
+            assert!(
+                has_node(cx, "hook-setup-consent"),
+                "{control} during {answer}"
+            );
+        }
+        assert!(helm.commands().is_empty());
+
+        // Both Escape and Enter on Cancel work as soon as the write settles, even before the next frame.
+        super::replace_with_tests::tab_to_chip(cx, "prompt-cancel");
+        helm.reply(write.id, 503, Some(serde_json::json!("save refused")));
+        settle(cx);
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        cx.simulate_keystrokes(if answer == "prompt-confirm" {
+            "escape"
+        } else {
+            "enter"
+        });
+        settle(cx);
+        assert!(!has_node(cx, "hook-setup-consent"));
+        assert_eq!(shown_draft(cx), original);
+        assert!(helm.commands().is_empty());
+    }
+}
+
+/// A failed write has to be visible before another answer can replace it. Exercise a keyboard retry on the
+/// same focused button. Only enabling setup authorizes a create, even on the second attempt.
+#[gpui::test]
+fn either_hook_setup_save_can_retry_only_after_showing_its_error(cx: &mut TestAppContext) {
+    use serde_json::json;
+    for (answer, path, body) in [
+        (
+            "prompt-confirm",
+            "/api/agent-hook-setup/grok",
+            json!({"enabled": true}),
+        ),
+        (
+            "prompt-alternative-0",
+            "/api/preferences",
+            json!({"grok_hook_hint_dismissed": true}),
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = grok_setup_question(&mut app);
+        let original = shown_draft(cx);
+        super::replace_with_tests::tab_to_chip(cx, answer);
+        keys(cx, "enter");
+        settle(cx);
+        let [write] = &helm.commands()[..] else {
+            panic!("expected one write for {answer}");
+        };
+        assert_eq!(write.method, farhelm_helm_client::Method::Put);
+        assert_eq!(write.path, path);
+        assert_eq!(write.body.as_ref(), Some(&body));
+        assert_eq!(focused_id(cx).as_deref(), Some(answer));
+        keys(cx, "enter escape");
+        assert_eq!(focused_id(cx).as_deref(), Some(answer));
+        assert!(helm.commands().is_empty());
+
+        helm.reply(write.id, 503, Some(json!("fixture refused this setting")));
+        settle(cx);
+        assert_eq!(focused_id(cx).as_deref(), Some(answer));
+        // A draw is not a presentation. Raw input reaches the drawn controls before show_next_frame.
+        cx.simulate_keystrokes("enter");
+        let tab = test_support::center(cx, "launcher-tabs-Command");
+        cx.simulate_click(tab, Modifiers::none());
+        settle(cx);
+        assert_eq!(shown_draft(cx), original);
+        assert!(helm.commands().is_empty());
+        test_support::show_next_frame(cx);
+        assert!(has_node(cx, "hook-setup-consent"));
+        let error = name_of(cx, "hook-setup-save-error").expect("the inline save error");
+        assert!(error.contains("fixture refused this setting"), "{error}");
+        assert_eq!(shown_refusal(cx), None, "no launch was refused");
+        assert!(helm.commands().is_empty(), "no automatic retry");
+
+        super::replace_with_tests::tab_to_chip(cx, answer);
+        keys(cx, "enter");
+        settle(cx);
+        let [retry] = &helm.commands()[..] else {
+            panic!("expected one retry for {answer}");
+        };
+        assert_eq!(retry.method, write.method);
+        assert_eq!(retry.path, path);
+        assert_eq!(retry.body, write.body);
+        if path == "/api/preferences" {
+            let mut prefs = preferences(&[], None);
+            prefs.entries[0].value["grok_hook_hint_dismissed"] = json!(true);
+            helm.push(CollectionChanges {
+                collection: prefs.collection,
+                meta: prefs.meta,
+                upsert: prefs.entries,
+                remove: vec![],
+            });
+            settle(cx);
+            assert!(
+                has_node(cx, "hook-setup-consent"),
+                "the push is not the reply"
+            );
+        }
+        helm.reply(retry.id, 204, None);
+        settle(cx);
+        assert!(!has_node(cx, "hook-setup-consent"));
+        if path == "/api/preferences" {
+            assert!(helm.commands().is_empty(), "dismissal alone never launches");
+            assert_eq!(shown_draft(cx), original);
+            test_support::click(cx, "launcher-tabs-Command");
+            assert_eq!(shown_draft(cx).tab, Tab::Command);
+        } else {
+            let [create] = &helm.commands()[..] else {
+                panic!("expected one launch after enabling setup");
+            };
+            assert_eq!(create.path, "/api/sessions");
+            assert_eq!(create.body.as_ref().unwrap()["cwd"], "/tmp");
+        }
+    }
+}
+
+/// A refusal before the command even starts needs the same presentation hold as a helm error. Otherwise the
+/// very next edit can hide it. Release the preferences key before presenting the refusal to isolate the hold.
+#[gpui::test]
+fn a_hook_setup_save_that_cannot_start_keeps_its_reason(cx: &mut TestAppContext) {
+    let (mut helm, cx) = grok_setup_question(cx);
+    cx.update(|_, cx| {
+        let operations = crate::session::current_operations(cx).unwrap();
+        let command =
+            crate::settings::hook_setup_command(crate::hook_setup::HookAgent::Antigravity, true)
+                .unwrap();
+        operations
+            .update(cx, |operations, cx| {
+                operations.start(
+                    &crate::operations::OpKey::preferences(),
+                    command,
+                    cx,
+                    |_, _| {},
+                )
+            })
+            .unwrap();
+    });
+    settle(cx);
+    let [other] = &helm.commands()[..] else {
+        panic!("another setting must hold the preferences key");
+    };
+    assert_eq!(other.path, "/api/agent-hook-setup/antigravity");
+    test_support::click(cx, "prompt-confirm");
+    assert!(helm.commands().is_empty());
+    helm.reply(other.id, 204, None);
+    settle(cx);
+    let tab = test_support::center(cx, "launcher-tabs-Command");
+    cx.simulate_click(tab, Modifiers::none());
+    test_support::show_next_frame(cx);
+    assert_eq!(shown_draft(cx).tab, Tab::Agent);
+    assert!(has_node(cx, "hook-setup-consent"));
+    assert_eq!(
+        name_of(cx, "prompt-reason"),
+        Some(format!(
+            "Not saved: {}",
+            crate::operations::NotStarted::BUSY_REASON
+        ))
+    );
+    assert_eq!(shown_refusal(cx), None);
+    test_support::click(cx, "launcher-tabs-Command");
+    assert_eq!(shown_draft(cx).tab, Tab::Command);
+    assert!(helm.commands().is_empty());
+}
+
+/// A busy launcher still observes a lost host. Saving successfully cannot launch on a dead connection, nor
+/// may reconnecting later spend the old answer.
+#[gpui::test]
+fn hook_setup_success_does_not_launch_after_a_disconnect(cx: &mut TestAppContext) {
+    let (mut helm, cx) = grok_setup_question(cx);
+    let write = save_grok_setup(&mut helm, cx);
+    let connected = change_host(
+        cx,
+        HostStateView::Unreachable {
+            cause: "transport-failure".into(),
+            last_error: "the connection closed".into(),
+        },
+    );
+    assert!(matches!(connected, HostStateView::Connected { .. }));
+    helm.reply(write, 204, None);
+    settle(cx);
+    assert!(has_node(cx, "launcher-hook-setup-saved"));
+    assert!(!has_node(cx, "hook-setup-consent"));
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    change_host(cx, connected);
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(super::launch_tests::creates(&mut helm, cx).len(), 1);
+}
+
 /// The setup question closes when it is answered, so an answer that could not launch used to look ignored. Specified:
 /// "Launch without" sends nothing and shows the reason Launch itself gives, on the Command tab with an empty command and
 /// on the Agent tab with a wrapper prefix that cannot be read.

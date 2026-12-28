@@ -56,9 +56,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- Keep the launcher modal while it saves either Restart setup preference. Block edits, closing and another launch, pause
-  the Undo timer, and show a failure before releasing the form. Preserve the confirmed launch on success when still
-  valid. No additional Undo warning. From plan `launcher-choices-and-undo`. Plan: `plans/queue/modal-restart-save.md`.
 - Identify filtered sessions at Quit and let users copy local drafts and interrupted or unconfirmed messages with
   delivery status from Session unavailable. From plan `visible-quit-warnings`. Effort:
   `efforts/direct-agent-experience.md`. Plan: `plans/queue/copy-unavailable-drafts.md`.

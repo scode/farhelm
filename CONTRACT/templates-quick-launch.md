@@ -96,9 +96,10 @@ terminal-core part.
 **Sequences**
 
 - R-NJ651: Cmd+X (macOS) or Ctrl+Shift+X (Linux) starts a template sequence, except in a text field outside the launcher
-  or with text selected in a launcher field (refusals in detail). It starts from intrinsic defaults outside the launcher
-  and edits the visible draft inside. A waiting New form alone comes back instead (R-QAPWR). During a launch,
-  preparation or host change the page shows a refusal and takes the keys through Enter or Escape.
+  or with text selected in a launcher field (also inactive during either Restart setup save, other refusals in detail).
+  It starts from intrinsic defaults outside the launcher and edits the visible draft inside. A waiting New form alone
+  comes back instead (R-QAPWR). During a launch, preparation or host change the page shows a refusal and takes the keys
+  through Enter or Escape.
 - R-93XYS: In a sequence, the number and ⚡ chords queue templates, as does a bare number key unless it types into a
   word in progress; printable characters build a word that Space queues (list in detail).
 - R-NRR41: Tab queues the full template name when the advisory catalog is available and the word uniquely identifies one
@@ -243,11 +244,11 @@ test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::the_incomplete_bann
 
 This applies while the session launcher is the only visible dialog. A refusal applies nothing from that press's
 templates and does not discard a later press; model text typed before the press is still applied first (R-BFTM7). A
-missing mark or failed read shows its refusal where `tl:` does, without opening Templates. While saving a template, the
-chord is consumed without changing the draft. On the page it is consumed without changing any draft while a launch the
-launcher sent is pending, a quick launch is prepared out of sight or a host change is in flight (R-QC80N), and a New
-form that waits for the user comes back instead, without the template (R-QAPWR). A waiting form opened from its notice
-meanwhile (R-G2CDR) still takes it.
+missing mark or failed read shows its refusal where `tl:` does, without opening Templates. While saving a template or
+either Restart setup preference (R-5BEXS), consume the chord without changing the draft. On the page it is consumed
+without changing any draft while a launch the launcher sent is pending, a quick launch is prepared out of sight or a
+host change is in flight (R-QC80N), and a New form that waits for the user comes back instead, without the template
+(R-QAPWR). A waiting form opened from its notice meanwhile (R-G2CDR) still takes it.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::presses_apply_to_the_open_launcher_in_order,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_missing_mark_or_failed_read_refuses_in_the_launcher,
@@ -456,9 +457,10 @@ normal Cut or text-direction key. In the launcher's own text fields the prefix s
 selected; with a selection it keeps that normal Cut or text-direction key. A focused terminal counts as the terminal,
 not as a text field, and accepts the prefix; a directly integrated agent's prompt editor is a text field and keeps its
 key. The prefix arms nothing while a dialog other than the launcher holds the keyboard or while Save as template's panel
-is open (R-B589R). On the page while a quick launch is being prepared, a launch the launcher sent is pending or a host
-change is under way, the pill explains the refusal and keeps the keys through Enter or Escape (R-HMNHB). When only a New
-form waits for the user, the prefix brings it back and arms nothing (R-66PF9).
+is open (R-B589R) or either Restart setup preference is saving (R-5BEXS). On the page while a quick launch is being
+prepared, a launch the launcher sent is pending or a host change is under way, the pill explains the refusal and keeps
+the keys through Enter or Escape (R-HMNHB). When only a New form waits for the user, the prefix brings it back and arms
+nothing (R-66PF9).
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::a_text_field_keeps_the_prefix,
 test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_prefix_from_a_terminal_arms_a_sequence_that_takes_every_key,

@@ -467,7 +467,7 @@ impl Launcher {
     }
 
     /// Keep a question with its original tab and agent. A tab change can preserve an unanswered offer, including
-    /// when search changes tabs. An edit retires an answered question's launch continuation during its write.
+    /// when search changes tabs. A settled answer must never become a fresh offer through Undo.
     pub(super) fn retire_hook_answer(&mut self, cx: &App) {
         let mut keep_visible = false;
         if let Some((tab, agent)) = self.unanswered_hook_offer(cx) {
@@ -516,6 +516,27 @@ impl Launcher {
         self.hook_inline(cx)
             .is_some_and(|inline| inline.in_flight(cx))
     }
+
+    /// Edits could take the question away before its error is visible. Only the question's
+    /// own Cancel may do that once the write settles. Other questions keep their own policy.
+    pub(crate) fn hook_save_holds_form(&self, cx: &App) -> bool {
+        self.hook_write_in_flight(cx)
+            || self
+                .hook_inline(cx)
+                .is_some_and(|inline| inline.refusal_unseen(cx))
+    }
+
+    /// A template accepted first must finish without a competing preference write.
+    /// “Launch without” changes no preference and keeps its ordinary launch checks.
+    fn hook_template_hold(&self) -> Option<&'static str> {
+        if self.save_panel.is_some() {
+            Some("Finish or cancel saving the template first.")
+        } else if !self.waiting_batches.is_empty() {
+            Some("Wait for the model list to load first.")
+        } else {
+            None
+        }
+    }
 }
 
 /// Give hook setup the primary slot while keeping initial focus on Cancel. A setting write holds the question
@@ -532,25 +553,44 @@ fn ask(
     let dismissing = launcher.clone();
     // Picking an agent can bring this question up during Browse. Each answer except
     // Cancel would launch or write a setting without going through the footer.
-    let available = |answer: Answer| {
+    let available = |answer: Answer, saves: bool| {
         let owner = launcher.clone();
         answer.disabled_while(move |cx| {
-            owner
-                .upgrade()?
-                .read(cx)
-                .browse_pending()
-                .then_some(super::BROWSE_PENDING)
+            let owner = owner.upgrade()?;
+            let launcher = owner.read(cx);
+            if launcher.browse_pending() {
+                Some(super::BROWSE_PENDING)
+            } else if saves {
+                launcher.hook_template_hold()
+            } else {
+                None
+            }
         })
     };
+    let saves_preference = |answer| available(answer, true);
+    let launch_only = |answer| available(answer, false);
+    let setup = Answer::new(
+        "Set up and launch",
+        HoverHelp::tooltip(
+            "Turn on automatic Restart setup for this agent on all hosts, then launch.",
+        ),
+        Tier::Primary,
+    );
+    let dismiss = Answer::new(
+        "Don't ask again",
+        HoverHelp::tooltip(
+            "Dismiss this prompt and the session hint. You can show them again in Settings.",
+        ),
+        Tier::Neutral,
+    );
+    let without = Answer::new(
+        "Launch without",
+        HoverHelp::tooltip("Launch now and ask again next time"),
+        Tier::Neutral,
+    );
     let question = Question::new(
         format!("Set up Restart for {}?", agent.name()),
-        available(Answer::new(
-            "Set up and launch",
-            HoverHelp::tooltip(
-                "Turn on automatic Restart setup for this agent on all hosts, then launch.",
-            ),
-            Tier::Primary,
-        )),
+        saves_preference(setup),
         HookAnswer {
             agent,
             shown_launch: None,
@@ -558,35 +598,22 @@ fn ask(
     )
     .summary(HostSentence::new("hook-setup-consent").text(agent.consent()))
     .fallible_alternative(
-        available(Answer::new(
-            "Don't ask again",
-            HoverHelp::tooltip(
-                "Dismiss this prompt and the session hint. You can show them again in Settings.",
-            ),
-            Tier::Neutral,
-        )),
+        saves_preference(dismiss),
         move |answer, attempt, window, cx| {
             save(answer, attempt, pick, &dismissing, false, window, cx)
         },
     )
-    .alternative(
-        available(Answer::new(
-            "Launch without",
-            HoverHelp::tooltip("Launch now and ask again next time"),
-            Tier::Neutral,
-        )),
-        move |answer, window, cx| {
-            continue_launch(
-                &launcher,
-                pick,
-                answer.shown_launch,
-                false,
-                Mark::take(cx),
-                window,
-                cx,
-            );
-        },
-    )
+    .alternative(launch_only(without), move |answer, window, cx| {
+        continue_launch(
+            &launcher,
+            pick,
+            answer.shown_launch,
+            false,
+            Mark::take(cx),
+            window,
+            cx,
+        );
+    })
     .starts_on_cancel();
     prompt::ask_inline_fallible(
         question,
@@ -627,7 +654,7 @@ fn continue_launch(
             .as_ref()
             .is_some_and(|state| state.pick == pick);
         if !same_question {
-            // An edit retires the pending launch, but the successful host setting still belongs to this form.
+            // A replaced question cannot authorize a launch, but the setting still saved.
             if setting_saved {
                 launcher.hook_setup_saved = Some(true);
                 cx.notify();
@@ -642,8 +669,10 @@ fn continue_launch(
         }
         launcher.refresh_custom_capabilities(cx);
         if launcher.template_drop_unread() {
-            // The line about the template already says why, and a refusal would take its place. Only a finished save
-            // comes here: Launch without waits for that line with the question still up (`wait_for_dropped_template`).
+            // A saved answer cannot reach this check with an unread notice today. The
+            // question waits for the notice and a save prevents new picks. Keep the
+            // backstop for both launch answers (R-5BEXS) so a launch refusal can never
+            // replace the notice or hide the outcome of a successful save.
             if setting_saved {
                 launcher.hook_setup_saved = Some(false);
             }
@@ -686,6 +715,15 @@ fn save(
     window: &mut Window,
     cx: &mut App,
 ) {
+    // The prompt has accepted the answer and is still borrowed here. Freeze the countdown
+    // and text inputs directly before even a synchronous failure can race the next frame.
+    let _ = launcher.update(cx, |launcher, cx| {
+        launcher.stop_escalation_count(cx);
+        // Escape must not discard a pending model while the question owns the draft.
+        launcher.hide_model_list(window, cx);
+        launcher.hold_setup_inputs(true, cx);
+        cx.notify();
+    });
     let command = if enable {
         crate::settings::hook_setup_command(answer.agent, true)
     } else {
@@ -738,9 +776,9 @@ fn save(
         attempt.failed(
             match error {
                 crate::operations::NotStarted::Busy(_) => {
-                    crate::operations::NotStarted::BUSY_REASON
+                    format!("Not saved: {}", crate::operations::NotStarted::BUSY_REASON)
                 }
-                _ => "Couldn't save the setting.",
+                _ => "Couldn't save the setting.".to_owned(),
             },
             cx,
         );
