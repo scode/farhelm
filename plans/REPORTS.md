@@ -112,3 +112,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`distinguish-cancelled-host-signin`](reports/distinguish-cancelled-host-signin.report.md) landed 2026-12-28 in #7070: End cancelled Uninstall, Update and Re-run sign-ins quietly only after confirmed disconnection before confirmation or start.
 - [`keep-refused-stop-questions`](reports/keep-refused-stop-questions.report.md) landed 2026-12-28 in #7066: Keep centered Stop and Suspend questions open when the action cannot start and explain deletion even on filtered rows.
 - [`isolate-automatic-host-checks`](reports/isolate-automatic-host-checks.report.md) landed 2026-12-28 in #7074: Keep all four interactive host checks available during automatic updates.
+- [`route-capture-admission`](reports/route-capture-admission.report.md) landed 2026-12-28 in #7072: Expose conversation report admission rules to agent checks.
