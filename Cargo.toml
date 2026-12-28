@@ -88,7 +88,7 @@ default-members = [
 # 0.14.0-rc.2 from a bump that rode along with an unrelated fix (#879), while
 # releases moved past it; this fixed value replaces that stale number.
 [workspace.package]
-version = "0.0.0-unreleased"
+version = "0.48.0"
 edition = "2024"
 homepage = "https://github.com/scode/farhelm"
 license = "Apache-2.0"
