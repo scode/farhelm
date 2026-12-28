@@ -2012,6 +2012,7 @@ fn ask_inline_inner<T: Clone + 'static>(
     cx: &mut App,
 ) -> Inline<T> {
     let (prompt, start) = build(question, Shown::Inline, on_confirm, window, cx);
+    layers::register_inline_question(&prompt.read(cx).cancel_focus.clone(), window, cx);
     prompt.update(cx, |prompt, _| {
         prompt.opener = opener.as_ref().map(FocusHandle::downgrade)
     });

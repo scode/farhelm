@@ -2227,6 +2227,34 @@ fn a_card_still_scrolls_and_answers_from_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(body, json!({ "answer": "deny" }), "Space answered");
 }
 
+/// Add host refuses to open over another dialog, but Replace asks inline. A click can therefore
+/// leave Replace focused underneath. Denying the request must send the keyboard home (R-BTVHC).
+#[gpui::test]
+fn denying_add_host_over_replace_returns_home(cx: &mut TestAppContext) {
+    let (mut helm, cx) = interrupted_window(cx);
+    keys(cx, "tab enter");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    push(
+        &mut helm,
+        &[host_add("add", "build", "ops@new.example")],
+        &[],
+    );
+    settle(cx);
+    test_support::advance(cx, ARM_DELAY);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    assert!(!any_open(cx));
+    click(cx, "approval-add-answer-allow");
+    assert!(crate::hosts::add::tests::destination_focused(cx));
+    keys(cx, "escape");
+    let (command, body) = one_command(&mut helm, Method::Post, "/api/approvals/add");
+    assert_eq!(body, json!({"answer": "deny"}));
+    helm.reply(command, 204, None);
+    settle(cx);
+    assert!(!any_open(cx));
+    assert!(test_support::drawn(cx, "prompt-confirm"));
+    assert_eq!(focused_id(cx).as_deref(), Some("session-interrupted-card"));
+}
+
 /// Why this matters: the Add host dialog a card opens names the control in use as where focus returns, and since a click
 /// no longer focuses the card's button, that has to be where the user came from and not a card that may be gone
 /// (R-EN4P4, R-DK175). Specified, where a click focuses controls: with focus in the stand-in terminal, a click on an
@@ -2557,78 +2585,142 @@ fn tunnel_link() -> PendingApproval {
     link
 }
 
-/// Expiry closes a tunnel warning without waiting for the user's answer. An Enter meant for its Cancel must
-/// never land on Delete underneath. From the keyboard, opening the warning then losing the request must restore
-/// a harmless prior control and skip Delete.
+/// Open the card's warning over a real Delete question (R-EN4P4). Only the keyboard path visits the card
+/// before opening the warning. A click leaves focus on the question's control until the warning takes it.
+fn tunnel_over_delete<'a>(
+    app: &'a mut TestAppContext,
+    requests: &[PendingApproval],
+    prior: &str,
+    keyboard: bool,
+) -> (FakeHelm, &'a mut VisualTestContext, layers::LayerId) {
+    const TUNNEL: &str = "approval-a-answer-tunnel-and-open";
+    let (helm, cx, terminal) = open_with(app, requests, |window, cx| {
+        region::install_offering(TunnelOffer::Offered, window, cx)
+    });
+    // Find the button before the question traps Tab, then restore focus so the question has a page opener.
+    let opener = keyboard.then(|| {
+        tab_to(cx, TUNNEL);
+        let opener = test_support::focused_handle(cx);
+        test_support::request_focus(cx, &terminal);
+        assert!(focused(cx, &terminal));
+        opener
+    });
+    let delete = cx
+        .update(|window, cx| {
+            let mark = focus::Mark::take(cx);
+            crate::prompt::ask(
+                test_support::question("alpha").link(
+                    "Details",
+                    "https://example.com/",
+                    crate::components::HoverHelp::tooltip("Read the details"),
+                ),
+                None,
+                &mark,
+                |_, _, _| panic!("deleted"),
+                window,
+                cx,
+            )
+        })
+        .expect("Delete opened");
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    if prior == "prompt-link" {
+        keys(cx, "shift-tab shift-tab");
+    }
+    assert_eq!(focused_id(cx).as_deref(), Some(prior));
+    assert!(answers_presses(cx, TUNNEL));
+    if let Some(opener) = opener {
+        test_support::request_focus(cx, &opener);
+        assert!(focused(cx, &opener));
+        keys(cx, "enter");
+    } else {
+        click(cx, TUNNEL);
+    }
+    assert!(cx.update(|window, cx| layers::top_is_above_approval_region(window, cx)));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert!(test_support::is_open(cx, delete));
+    (helm, cx, delete)
+}
+
+/// The warning and the underlying question both have a Cancel button. Check which question is left
+/// and what the next Enter actually does after the redraw.
+fn check_delete_return(cx: &mut VisualTestContext, delete: layers::LayerId, expected: &str) {
+    test_support::show_next_frame(cx);
+    assert!(!cx.update(|window, cx| layers::above_approval_region_open(window, cx)));
+    assert!(test_support::is_open(cx, delete));
+    assert_eq!(focused_id(cx).as_deref(), Some(expected));
+    if expected == "prompt-cancel" {
+        keys(cx, "enter");
+        assert!(!any_open(cx));
+    }
+}
+
+/// Expiry closes the warning without waiting for an answer. An Enter meant for its Cancel must never
+/// land on Delete underneath. A harmless prior link gets focus back, even with another request waiting.
 #[gpui::test]
 fn an_expiring_tunnel_warning_returns_to_cancel_over_delete(cx: &mut TestAppContext) {
-    const TUNNEL: &str = "approval-a-answer-tunnel-and-open";
-    for (prior, expected, next) in [
-        ("prompt-confirm", "prompt-cancel", false),
-        ("prompt-confirm", "prompt-cancel", true),
-        ("prompt-link", "prompt-link", false),
-        ("prompt-link", "prompt-link", true),
+    for (prior, expected, next, keyboard) in [
+        ("prompt-confirm", "prompt-cancel", false, true),
+        ("prompt-confirm", "prompt-cancel", true, true),
+        ("prompt-link", "prompt-link", false, true),
+        ("prompt-link", "prompt-link", true, true),
+        ("prompt-confirm", "prompt-cancel", false, false),
     ] {
         let mut app = cx.new_app();
         let mut requests = vec![tunnel_link()];
         if next {
             requests.push(stop("b", "box"));
         }
-        let (mut helm, cx, terminal) = open_with(&mut app, &requests, |window, cx| {
-            region::install_offering(TunnelOffer::Offered, window, cx)
-        });
-        // Find the button before the question traps Tab, then restore focus so the question has a page opener.
-        tab_to(cx, TUNNEL);
-        let opener = test_support::focused_handle(cx);
-        test_support::request_focus(cx, &terminal);
-        assert!(focused(cx, &terminal));
-        let delete = cx
-            .update(|window, cx| {
-                let mark = focus::Mark::take(cx);
-                crate::prompt::ask(
-                    test_support::question("alpha").link(
-                        "Details",
-                        "https://example.com/",
-                        crate::components::HoverHelp::tooltip("Read the details"),
-                    ),
-                    None,
-                    &mark,
-                    |_, _, _| panic!("deleted"),
-                    window,
-                    cx,
-                )
-            })
-            .expect("Delete opened");
-        settle(cx);
-        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
-        if prior == "prompt-link" {
-            keys(cx, "shift-tab shift-tab");
-        }
-        assert_eq!(focused_id(cx).as_deref(), Some(prior));
-        test_support::request_focus(cx, &opener);
-        assert!(focused(cx, &opener));
-        keys(cx, "enter");
-        assert!(cx.update(|window, cx| layers::top_is_above_approval_region(window, cx)));
-        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
-        assert!(test_support::is_open(cx, delete));
+        let (mut helm, cx, delete) = tunnel_over_delete(&mut app, &requests, prior, keyboard);
         // A return to a still-drawn opener on the way out of the warning isn't a keyboard
         // answer. Even with another Copy ID drawn, the confirmation must get focus back.
         push(&mut helm, &requests[1..], &["a"]);
         settle(cx);
         assert_eq!(expanded(cx).as_deref(), next.then_some("b"));
         assert_eq!(drawn(cx), next);
-        assert!(!cx.update(|window, cx| layers::above_approval_region_open(window, cx)));
-        assert!(test_support::is_open(cx, delete));
-        assert_eq!(focused_id(cx).as_deref(), Some(expected), "prior: {prior}");
+        check_delete_return(cx, delete, expected);
         assert!(
             helm.commands().is_empty(),
             "expiry grants no consent and sends no answer"
         );
-        if expected == "prompt-cancel" {
-            keys(cx, "enter");
-            assert!(!any_open(cx));
-        }
     }
+}
+
+/// A second Enter after Cancel or while Allow finishes saving can be just as destructive as one at
+/// expiry. Return to a safe control in the question even if the card is still there to take focus.
+#[gpui::test]
+fn a_card_warning_returns_safely_while_its_opener_survives(cx: &mut TestAppContext) {
+    for (prior, expected, keyboard) in [
+        ("prompt-confirm", "prompt-cancel", false),
+        ("prompt-confirm", "prompt-cancel", true),
+        ("prompt-link", "prompt-link", false),
+        ("prompt-link", "prompt-link", true),
+    ] {
+        let mut app = cx.new_app();
+        let (mut helm, cx, delete) =
+            tunnel_over_delete(&mut app, &[tunnel_link()], prior, keyboard);
+        keys(cx, "enter");
+        assert_eq!(expanded(cx).as_deref(), Some("a"));
+        check_delete_return(cx, delete, expected);
+        assert!(helm.commands().is_empty(), "Cancel sent no answer");
+    }
+
+    let (mut helm, cx, delete) = tunnel_over_delete(cx, &[tunnel_link()], "prompt-confirm", false);
+    step_to(cx, "tab", "prompt-confirm");
+    let allow = test_support::focused_handle(cx);
+    keys(cx, "enter");
+    let (save, _) = one_command(&mut helm, Method::Put, "/api/preferences");
+    // The keyboard is still in the warning for an entire frame while consent is being saved.
+    test_support::show_next_frame(cx);
+    assert!(focused(cx, &allow));
+    assert!(cx.update(|window, cx| layers::top_is_above_approval_region(window, cx)));
+    assert!(test_support::is_open(cx, delete));
+    helm.reply(save, 204, None);
+    settle(cx);
+    let (_, answer) = one_command(&mut helm, Method::Post, "/api/approvals/a");
+    assert_eq!(answer, json!({ "answer": "tunnel_and_open" }));
+    assert_eq!(expanded(cx).as_deref(), Some("a"));
+    check_delete_return(cx, delete, "prompt-cancel");
 }
 
 /// "Another tunnel action is already in progress" is about an open tunnel warning and has to go away with it. The line

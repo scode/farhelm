@@ -166,6 +166,8 @@ bell, the host rail's notices and downloads panels, status sounds).
   warning. When Escape leaves the cards, a focused card control goes away without focus moving to another card
   (R-613A0), or a layer opened from a focused card control closes after that card has gone, focus returns to the topmost
   open dialog or menu, or with none open to where the user came from or home, never to a destructive control (detail).
+  When a dialog or warning opened from a card closes over a confirmation or menu, follow the same safe order (including
+  R-BTVHC for inline questions), even if the card remains or never held focus, however opened or closed (R-DK175).
 - R-P1QYF: Escape on an approval card returns focus to where the user came from, or to a safe control or home when that
   is gone or destructive (R-EN4P4), without answering a card or closing a layer behind it. Without a focus-taking layer,
   active dictation still takes Escape first (R-X7RG1).
@@ -719,10 +721,19 @@ focus go to the container.
 With no such layer, focus returns to the page control the user came from, or home when that control is gone or
 destructive.
 
+When a dialog or warning opened from a card closes over a confirmation or menu, follow the same safe order (including
+R-BTVHC for inline questions), even if the card remains or never held focus, however opened or closed (R-DK175).
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_press_on_an_approval_card_answers_it_and_leaves_the_quick_switcher_open,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::focus_on_an_approval_card_outlives_the_dialog_and_goes_home_with_the_card,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::answering_a_card_returns_to_the_questions_prior_control,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_warning_returns_safely_while_its_opener_survives,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_dialog_returns_safely_when_the_prior_control_goes,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_dialog_skips_a_neutral_discard,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_dialog_over_inline_replace_returns_home,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_dialog_over_an_inline_question_uses_the_owners_safe_return,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_dialog_skips_delete_in_a_menu,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_expiring_over_delete_returns_to_cancel,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_expiring_after_the_prior_control_vanishes_returns_to_cancel,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_outlives_the_question_and_returns_to_the_dialog_below,

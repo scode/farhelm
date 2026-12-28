@@ -55,10 +55,11 @@
 //!   text included, even when selectable) keeps focus on the control in use in the dialogs R-K8WN2 lists, and moves focus to the
 //!   dialog itself in the others ([`Dialog::keeps_focus_on_empty_click`]); a click on a menu's empty space keeps focus
 //!   on its item. Tab stays inside the topmost layer, dialog or menu alike (the focus coordinator walks GPUI's tab
-//!   order within [`trap`]), unless it is the popover below that lets Tab through. Closing any layer returns focus to
+//!   order within [`trap`]), unless it is the popover below that lets Tab through. Closing a layer normally returns focus to
 //!   what held it when the layer opened (R-DK175), unless its opener named home or a fixed control instead
 //!   ([`Dialog::returns_to`], [`Popover::returns_to`]); the button that opened a dialog or menu, named too, gets focus
-//!   back only when it is what held focus then (never after a macOS click). A press reaches a
+//!   back only when it is what held focus then (never after a macOS click). A card's dialog closing over a
+//!   confirmation or menu follows the safe order in R-EN4P4. A press reaches a
 //!   dialog's empty-space rule only after the controls under it have handled it, and one that gave focus to a control
 //!   (a click into a text field) is not a press on empty space (the focus coordinator's [`focus::OnPress::Focus`]).
 //! - **A popover's card takes the pointer from what it covers.** It has no veil, so the page around it stays live, but
@@ -231,6 +232,9 @@ impl LayerId {
 pub struct LayerStack {
     window: AnyWindowHandle,
     layers: Vec<Layer>,
+    /// Inline questions have no layer. Their Cancel handles tell us which surface actually draws one,
+    /// even when an owner keeps an undrawn question alive (R-BTVHC).
+    inline_questions: Vec<WeakFocusHandle>,
     cues: cue::Cues,
     next_id: u64,
     /// The latest layer to take focus, even if it has since closed. A delayed startup dialog can tell that
@@ -302,6 +306,11 @@ struct Layer {
     /// Where the keyboard was, independent of which control the user clicked ([`opened_from_approval_card`]).
     /// By the time a warning closes, its card and even the weak opener's target can be gone.
     opener_on_card: bool,
+    /// A mouse press on the card can leave the keyboard on Delete underneath it. The origin survives
+    /// independently of keyboard focus and of the card itself.
+    from_card: bool,
+    /// Exposing a question or menu after a card detour requires a safe return even if the card remains.
+    question_or_menu: bool,
     /// This layer's own control to return to after a visit to the cards (R-EN4P4). A click on empty space can
     /// focus the container, which must never replace this record (R-JM7S7).
     last_focused: Option<WeakFocusHandle>,
@@ -505,6 +514,7 @@ pub fn attach<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Attachmen
     let stack = cx.new(|_| LayerStack {
         window: handle,
         layers: Vec::new(),
+        inline_questions: Vec::new(),
         cues: cue::Cues::default(),
         next_id: 0,
         last_focus_layer: None,
@@ -880,9 +890,11 @@ pub struct Dialog {
 ///
 /// Build one through its presets, [`Popover::menu`] for a popover that takes focus and [`Popover::floating`] for one
 /// that never does, and change a default through a builder ([`Popover::returns_to`], [`Popover::tab_through`],
-/// [`Popover::passes_pointer`], [`Popover::on_dismiss`]). The fields are still public, but a new field gets its default
-/// in the presets rather than in every opener's file, so a struct literal is not the way to open one.
+/// [`Popover::passes_pointer`], [`Popover::on_dismiss`]). Mark a trapping list or form with [`Popover::non_menu`]
+/// so it keeps its ordinary focus return when an approval card's dialog closes over it.
 pub struct Popover {
+    /// Select lists and forms can trap Tab just like menus, but keep the ordinary return under R-DK175.
+    menu: bool,
     /// What the popover draws.
     pub view: AnyView,
     /// The popover's own focus handle, tracked on the element around `view`.
@@ -947,7 +959,7 @@ impl Popover {
     /// a dialog or menu focus stays inside"). A menu a toggle button opens names the toggle with
     /// [`Popover::returns_to`] ([`focus::ReturnTo::Control`], which still returns focus to the toggle only when the
     /// toggle held it as the menu opened); a list that sits in the page's Tab order after its toggle adds
-    /// [`Popover::tab_through`], for which the name is that place.
+    /// [`Popover::tab_through`], for which the name is that place. Add [`Popover::non_menu`] for a list or form.
     pub fn menu(
         view: impl Into<AnyView>,
         container: FocusHandle,
@@ -955,6 +967,7 @@ impl Popover {
         start: FocusHandle,
     ) -> Self {
         Self {
+            menu: true,
             view: view.into(),
             container,
             start: Some(start),
@@ -976,6 +989,7 @@ impl Popover {
     /// them. Its content must hold nothing that takes focus, as [`Popover::start`] says.
     pub fn floating(view: impl Into<AnyView>, container: FocusHandle, anchor: Anchor) -> Self {
         Self {
+            menu: false,
             view: view.into(),
             container,
             start: None,
@@ -986,6 +1000,12 @@ impl Popover {
             guards_auto_close: false,
             on_dismiss: None,
         }
+    }
+
+    /// A form or list shares a menu's focus trap but has no menu commands (R-EN4P4).
+    pub(crate) fn non_menu(mut self) -> Self {
+        self.menu = false;
+        self
     }
 
     /// Opt into R-7W585. Use [`close_auto`] when an update retires this menu and [`close`] for a chosen command.
@@ -1009,7 +1029,7 @@ impl Popover {
     /// (the module docs, "A popover may let Tab through"). Unused for a popover that never takes focus.
     pub fn tab_through(mut self) -> Self {
         self.traps_tab = false;
-        self
+        self.non_menu()
     }
 
     /// Let the pointer through to what the popover covers: the exception to "A popover's card takes the pointer from
@@ -1183,6 +1203,7 @@ fn open_dialog_inner(
         container,
         Some(start),
         true,
+        false,
         subject.into_iter().collect(),
         main_action,
         empty_press(keeps_focus_on_empty_click),
@@ -1274,6 +1295,7 @@ pub fn open_anchored(
         container,
         Some(start),
         true,
+        false,
         std::iter::once(drawn).chain(subject).collect(),
         main_action,
         empty_press(keeps_focus_on_empty_click),
@@ -1301,6 +1323,7 @@ pub fn open_popover(
     cx: &mut App,
 ) -> Option<LayerId> {
     let Popover {
+        menu,
         view,
         container,
         start,
@@ -1326,6 +1349,7 @@ pub fn open_popover(
         container,
         start,
         traps_tab,
+        menu,
         vec![drawn],
         None,
         // A menu's empty space (a separator, padding) keeps focus on its item.
@@ -1460,6 +1484,7 @@ fn open(
     container: FocusHandle,
     start: Option<FocusHandle>,
     traps_tab: bool,
+    menu: bool,
     subjects: Vec<Subject>,
     main_action: Option<MainAction>,
     empty_press: focus::OnPress,
@@ -1506,6 +1531,8 @@ fn open(
             container,
             opener,
             opener_on_card,
+            from_card: false,
+            question_or_menu: menu,
             last_focused: None,
             safe_return: start.as_ref().map(FocusHandle::downgrade),
             instead: None,
@@ -1651,6 +1678,7 @@ fn close_later(window: AnyWindowHandle, id: LayerId, cx: &mut App) {
 /// ([`Dialog::returns_to`], [`Popover::returns_to`]), unless a layer that holds focus is left open above it: then focus
 /// goes into that layer, as when its own focused control goes ([`focus::return_to`]'s recovery), since what `id`'s
 /// opener named sits under that layer now. A popover that never took focus is passed over: closing one moves no focus.
+/// A card's layer closing over a question or menu follows R-EN4P4 instead.
 ///
 /// Which layer a layer was opened from, its parent, is decided as it opens, from where focus is then, by the first of
 /// the focus rules below that applies; an opener's own word that it opened from an approval card (rule 2) then holds
@@ -1887,6 +1915,9 @@ fn close_taking(
             return;
         }
         let returns_to = match &bottom.returns_to {
+            _ if bottom.from_card && stack.read(cx).requires_safe_return(window, cx) => {
+                focus::ReturnTo::Safe
+            }
             focus::ReturnTo::HomeOnEscape if why == CloseCause::Dismissed => focus::ReturnTo::Home,
             focus::ReturnTo::HomeOnEscape => focus::ReturnTo::Opener,
             other => other.clone(),
@@ -2297,12 +2328,26 @@ pub(crate) fn remember_focus(control: &FocusHandle, window: &Window, cx: &mut Ap
     }
 }
 
-/// Override the layer's start for returns from a card (R-EN4P4). The prompt calls this as it opens a question.
+/// Remember an inline question without making it a layer or keeping it alive. Its owner supplies
+/// the fallback, so Cancel here identifies the question but is not itself the destination.
+pub(crate) fn register_inline_question(cancel: &FocusHandle, window: &Window, cx: &mut App) {
+    if let Some(stack) = stack(window, cx) {
+        stack.update(cx, |stack, _| {
+            stack
+                .inline_questions
+                .retain(|handle| handle.upgrade().is_some());
+            stack.inline_questions.push(cancel.downgrade());
+        });
+    }
+}
+
+/// Mark a question and override its start for returns from a card (R-EN4P4), even if it starts on Cancel.
 pub(crate) fn set_safe_return(id: LayerId, target: &FocusHandle, window: &Window, cx: &mut App) {
     if let Some(stack) = stack(window, cx) {
         stack.update(cx, |stack, _| {
             if let Some(layer) = stack.layers.iter_mut().find(|layer| layer.id == id) {
                 layer.safe_return = Some(target.downgrade());
+                layer.question_or_menu = true;
             }
         });
     }
@@ -2767,7 +2812,8 @@ pub fn above_approval_region(id: LayerId, window: &mut Window, cx: &mut App) {
 }
 
 /// Say that the open layer `id` was opened from an approval card, so that it belongs to no layer and no other layer's
-/// close takes it ([`close`], rule 2 of the parent rules). Every opener that a card's control calls makes this call
+/// close takes it ([`close`], rule 2 of the parent rules). Closing over a question or menu then follows R-EN4P4
+/// even if the card never held focus. Every opener that a card's control calls makes this call
 /// in the same update as a successful open, before anything can close the layer under it: Tunnel and open's warning
 /// and the agent's Add host, together with every layer that add opens later in Add host's place (the setup
 /// confirmation, and Add host reopened after a refused setup), which `setup::confirm` and `add::open_with` mark from
@@ -2792,6 +2838,7 @@ pub fn opened_from_approval_card(id: LayerId, window: &mut Window, cx: &mut App)
         );
         if let Some(layer) = layer {
             layer.parent = None;
+            layer.from_card = true;
         }
     });
 }
@@ -2820,6 +2867,26 @@ pub(crate) fn top_is_above_approval_region(window: &Window, cx: &App) -> bool {
 }
 
 impl LayerStack {
+    /// Only the newly exposed surface counts. A question behind an ordinary dialog cannot change
+    /// that dialog's return. With no layer left, an inline page question still needs protection.
+    fn requires_safe_return(&self, window: &Window, cx: &App) -> bool {
+        let top = self.layers.iter().rev().find(|layer| layer.takes_focus);
+        if top.is_some_and(|layer| layer.question_or_menu) {
+            return true;
+        }
+        let owner = top
+            .map(|layer| layer.container.clone())
+            .or_else(|| focus::root_handle(window, cx));
+        self.inline_questions
+            .iter()
+            .filter_map(WeakFocusHandle::upgrade)
+            .any(|cancel| {
+                owner
+                    .as_ref()
+                    .is_some_and(|owner| owner.contains(&cancel, window))
+            })
+    }
+
     /// The index of the lowest layer drawn above the approval region ([`above_approval_region`]), or the number of
     /// layers when none is: the layers below it are drawn under the region, the rest above it.
     fn raised_from(&self) -> usize {

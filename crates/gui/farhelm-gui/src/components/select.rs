@@ -628,7 +628,7 @@ impl Opening {
         };
         let container = cx.focus_handle();
         let opened = layers::open_popover(
-            Popover::menu(list.clone(), container, self.anchor.clone(), start),
+            Popover::menu(list.clone(), container, self.anchor.clone(), start).non_menu(),
             &mark,
             window,
             cx,

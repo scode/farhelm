@@ -987,7 +987,8 @@ pub(crate) fn ask_consent(mark: &Mark, window: &mut Window, cx: &mut App) -> Opt
 /// answer is a success, since the user's Allow was for a warning that is gone (R-PT006). That is checked here, on the
 /// warning's own layer, rather than left to each follow-up's own source check.
 ///
-/// Focus starts on Cancel (R-4PAGG), and returns to where it was when the warning opened. The box is drawn above the
+/// Focus starts on Cancel (R-4PAGG). It returns to the prior control subject to the safe return from
+/// a card over a confirmation or menu (R-EN4P4). The box is drawn above the
 /// approval cards (R-4PRNS), so the card that asked cannot cover it.
 pub(crate) fn ask_consent_about(
     subject: Option<Subject>,

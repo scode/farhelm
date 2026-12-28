@@ -399,7 +399,7 @@ impl SignIn {
             form,
         });
         self.open = layers::open_popover(
-            Popover::menu(view, container, anchor, start),
+            Popover::menu(view, container, anchor, start).non_menu(),
             &mark,
             window,
             cx,

@@ -138,7 +138,8 @@ the test in R-8E0C9.
 - R-JM7S7: Enter on a focused dialog container presses its enabled main action, even a destructive confirmation; a
   dialog without one main action does nothing.
 - R-DK175: Closing something the user opened returns focus to where it was before it opened, on every platform, also
-  when the button that opened it never held focus (exceptions in detail: R-JV4T2, R-M8STH, R-W310D).
+  when the button that opened it never held focus (exceptions in detail: R-JV4T2, R-M8STH, R-W310D and approval-card
+  dialogs or warnings closing over confirmations or menus, R-EN4P4).
 - R-KR9GC: Inside a dialog or menu focus stays inside; when the focused control goes, focus moves to the closest
   remaining control there (or one named by the action or update that removed it, R-RW94D), never out, except that a
   session's, group's or marked-session sidebar menu, or a host's menu, closes instead (R-2805S).
@@ -795,7 +796,14 @@ focus to the terminal even when the header button held focus (R-M8STH, R-RDWSH; 
 Keep editing or Escape on the Templates editor's unsaved-changes question moves focus to the Name field when focus was
 outside the editor before the question opened (R-W310D; when focus was inside the editor, it still follows this rule).
 
+When a dialog or warning opened from an approval card closes over a confirmation or menu, follow R-EN4P4 whether it
+opened by mouse or keyboard and whether it closed by dismissal, expiry or completion of a background save. Return to the
+prior control only if it is still available and safe. Otherwise prefer Cancel in a confirmation or a safe item in a
+menu. Never return to a destructive control.
+
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::escape_closes_the_dialog_and_focus_returns_to_its_opener,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_warning_returns_safely_while_its_opener_survives,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_dialog_skips_delete_in_a_menu,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_dialog_naming_a_control_no_longer_drawn_does_not_return_focus_to_it,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::under_the_macos_click_rule_cancel_returns_focus_where_it_was_before_the_press,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_dialog_returns_focus_to_its_named_button_only_if_the_button_held_focus,
