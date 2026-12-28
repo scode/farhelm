@@ -724,3 +724,114 @@ SHOTS += [
         ],
     ),
 ]
+
+
+def voice_settings(bridge):
+    """Show the shortcut and input choices without starting a recording."""
+    bridge.click("id:app-settings-toggle")
+    bridge.click("id:settings-section-voice")
+    bridge.wait("id:settings-voice-device")
+
+
+def ssh_tunnel(bridge):
+    """Map a port in a draft so the picture shows which end is local without exposing a service."""
+    bridge.click("id:hosts-panel-toggle")
+    bridge.click("id:host-menu-toggle-{host:build-box}")
+    bridge.click("id:host-menu-settings")
+    bridge.click("id:host-settings-section-tunnels")
+    bridge.click("id:host-tunnel-add")
+
+    def discard():
+        """An unsaved tunnel would leave the next shot at a confirmation prompt."""
+        bridge.click("id:host-tunnels-discard")
+
+    try:
+        bridge.fill("id:host-tunnel-1-remote-port", "8080")
+        bridge.fill("id:host-tunnel-1-host", "127.0.0.1")
+        bridge.fill("id:host-tunnel-1-port", "3000")
+    except Exception:
+        discard()
+        raise
+    return discard
+
+
+def new_terminal(bridge):
+    """Give the plus button a shell tab to sit beside. Leave the staged agent in view."""
+    bridge.click(f"id:session-row-{{session:{OPEN_SESSION}}}")
+    bridge.wait("id:session-terminal-add")
+    request = bridge.gui.helm_request
+    path = f"/api/sessions/{bridge.session_key(OPEN_SESSION)}/tabs"
+    tab = request(bridge.run, "POST", path, {})["tab"]["id"]
+
+    def close_tab():
+        """Later shots expect the agent tab alone."""
+        request(bridge.run, "DELETE", f"{path}/{tab}")
+        bridge.wait_gone_text("Terminal 1")
+
+    try:
+        bridge.wait(f"id:session-terminal-tab-{tab}")
+    except Exception:
+        close_tab()
+        raise
+    return close_tab
+
+
+def wrapped_link(bridge):
+    """The terminal review transcript embeds the staged file name in a long URL. The hover action uses
+    the name to locate a cell, and the terminal recognizes the whole URL under it.
+    """
+    bridge.click(f"id:session-row-{{session:{LOOSE_SESSION}}}")
+
+    def restore_session():
+        """Work in a session starts on the original terminal and hovers the file name on its own."""
+        bridge.click(f"id:session-row-{{session:{OPEN_SESSION}}}")
+
+    try:
+        if bridge.gui.terminal_text(bridge.run, bridge.record, ["--wait", "Terminal review ready."]):
+            raise RuntimeError("the terminal review transcript did not appear")
+        bridge.hover("text:Recently active")
+        bridge.action("farhelm_agent::HoverStagedTerminalFile")
+    except Exception:
+        restore_session()
+        raise
+    return restore_session
+
+
+SHOTS += [
+    Shot(
+        "v0-48-2-voice",
+        voice_settings,
+        # The Sessions row starts just above the shortcut label. End at the microphone selector, before
+        # the capture machine's own dictation availability message.
+        ["id:settings-section-sessions", "id:settings-section-voice", "id:settings-voice-device"],
+        park=SETTINGS_PARK,
+        max_height=224,
+        annotations=[
+            Callout("id:settings-voice-device", "You can switch microphones while recording.", side="right", dy=-50),
+        ],
+    ),
+    Shot(
+        "v0-48-2-tunnel",
+        ssh_tunnel,
+        ["id:host-settings"],
+        park="id:host-settings-heading",
+        annotations=[
+            Callout("id:host-tunnel-1", "Port 8080 on build-box connects to port 3000 on your Mac.",
+                    side="bottom", dy=32),
+        ],
+    ),
+    Shot(
+        "v0-48-2-new-terminal",
+        new_terminal,
+        ["id:session-terminal-tab-agent", "id:session-terminal-add"],
+        annotations=[
+            Callout("id:session-terminal-add", "Open another terminal in this session's folder.", side="right"),
+        ],
+    ),
+    Shot(
+        "v0-48-2-wrapped-link",
+        wrapped_link,
+        ["id:session-terminal-tab-agent", "id:terminal-grid"],
+        max_height=260,
+    ),
+]
