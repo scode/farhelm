@@ -67,10 +67,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   open. Resolve open-dialog-freezes-window-bar.md. From plan `rules-hosts-and-app`. Plan:
   `plans/queue/keep-modal-window-controls.md`.
 
-- **Expose conversation report admission rules to agent checks.** Move R-BT97N, R-3ZMF0 and R-E88T9 intact into the
-  capture contract. Verify routing to core and its vendor checks with one definition each. From plan
-  `rules-reach-their-code`. Plan: `plans/queue/route-capture-admission.md`.
-
 - **Expose conversation pin rules to the supervisor store.** Move R-9KS5Z, R-DAA2M, R-ARM0G and R-7YANS intact into the
   store contract. Keep the migration, atomic update and aborted Restart guarantees visible to both owners. From plan
   `rules-reach-their-code`. Plan: `plans/queue/route-conversation-pins.md`.
