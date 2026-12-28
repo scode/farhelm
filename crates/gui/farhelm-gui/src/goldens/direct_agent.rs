@@ -19,6 +19,8 @@
 //! The `Prompt` scenes stand for the Opening, Multiline and Finished frames of the approved prompt reference, linked in
 //! the same brief, with its words and its settings (R-P2FZ3, R-QHC43). They are the only ones whose agent reports
 //! settings and whose editor has focus, so they are what shows the strip's settings and the block caret.
+//! Two more frames use the same draft with Codex, where the strip can show a different model than
+//! the one the agent last reported.
 
 use super::{SceneState, once_ui_session};
 use crate::direct_agent::question::tests::chose;
@@ -35,8 +37,9 @@ use crate::{focus, session, ticker};
 use farhelm_helm_client::fake::{FakeHelm, transfers::FakeTransfers};
 use farhelm_helm_client::terminal::AttachmentLease;
 use farhelm_proto::direct_agent::{
-    DirectAgentOutput as Event, PermissionOutcome, PlanEntry, PlanStatus, PromptRecording,
-    QuestionOutcome, QuestionValue, QueuedPrompt, StopReason, ToolBody, ToolKind, ToolOutcome,
+    DirectAgentOutput as Event, MidTurnBehavior, PermissionOutcome, PlanEntry, PlanStatus,
+    PromptRecording, QuestionOutcome, QuestionValue, QueuedPrompt, SelectionPhase, StopReason,
+    ToolBody, ToolKind, ToolOutcome, UnverifiedSelection,
 };
 use farhelm_proto::voice::DEFAULT_VOICE_PREAMBLE;
 use gpui::{
@@ -122,6 +125,10 @@ pub(super) enum Frame {
     PromptOpening,
     /// A follow-up of two lines being written while the agent works.
     PromptWorking,
+    /// A steer would still go to the running turn. The strip shows the next turn's model.
+    PromptSwitch,
+    /// The same selection after the host failed to verify it.
+    PromptUnconfirmed,
     /// The turn is over and its answer is longer than the pane. The follow-up is still there.
     PromptFinished,
 }
@@ -157,7 +164,10 @@ impl Frame {
     fn draft(self) -> Option<&'static str> {
         match self {
             Self::PromptOpening => Some(""),
-            Self::PromptWorking | Self::PromptFinished => Some(
+            Self::PromptWorking
+            | Self::PromptSwitch
+            | Self::PromptUnconfirmed
+            | Self::PromptFinished => Some(
                 "Rerun the export check with a smaller sample.\nKeep the refunded order in the fixture.",
             ),
             _ => None,
@@ -193,7 +203,13 @@ pub(super) fn setup(state: &SceneState, frame: Frame, cx: &mut App) {
     let connection = session::start(handle, events, None, cx);
     let (transfers, served) = FakeTransfers::new();
     connection.update(cx, |connection, _| connection.serve_transfers(served));
-    helm.connect(vec![direct_sessions(), empty_preferences()]);
+    let sessions = match frame {
+        Frame::PromptSwitch | Frame::PromptUnconfirmed => {
+            direct_sessions_for(farhelm_proto::LaunchHarness::CodexDirect)
+        }
+        _ => direct_sessions(),
+    };
+    helm.connect(vec![sessions, empty_preferences()]);
     let opened = Opened::default();
     let view = Rc::new(RefCell::new(None));
     state.keep.borrow_mut().push(Box::new(Fixture {
@@ -427,7 +443,11 @@ fn conversation(frame: Frame, cx: &App) -> Event {
         | Frame::QuestionOpened
         | Frame::QuestionWithdrawn
         | Frame::QuestionLarge => asked(frame, now),
-        Frame::PromptOpening | Frame::PromptWorking | Frame::PromptFinished => checks(frame, now),
+        Frame::PromptOpening
+        | Frame::PromptWorking
+        | Frame::PromptSwitch
+        | Frame::PromptUnconfirmed
+        | Frame::PromptFinished => checks(frame, now),
         _ => quota(frame, now),
     }
 }
@@ -931,7 +951,26 @@ fn checks(frame: Frame, now: u64) -> Event {
     let Event::Snapshot(mut snapshot) = snapshot(events, turn, vec![]) else {
         unreachable!()
     };
-    snapshot.meta = reported([Some("Gemini Neon"), Some("High"), Some("Default")]);
+    snapshot.meta = match frame {
+        Frame::PromptSwitch | Frame::PromptUnconfirmed => {
+            let mut meta = reported(["GPT-5", "Low", "Guarded"].map(Some));
+            meta.mid_turn_behavior = MidTurnBehavior::Steer;
+            let model = "GPT-5.2".to_owned();
+            let effort = Some("High".to_owned());
+            if frame == Frame::PromptSwitch {
+                meta.selection_phase = Some(SelectionPhase::NextStart);
+                meta.config_options[0].pending = Some(model);
+                meta.config_options[1].pending = effort;
+            } else {
+                for option in &mut meta.config_options {
+                    option.current = "Unknown".into();
+                }
+                meta.unverified = Some(UnverifiedSelection { model, effort });
+            }
+            meta
+        }
+        _ => reported([Some("Gemini Neon"), Some("High"), Some("Default")]),
+    };
     Event::Snapshot(snapshot)
 }
 

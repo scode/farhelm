@@ -10,7 +10,7 @@
 
 use farhelm_proto::direct_agent::{
     ConfigCategory, ConfigChoice, ConfigOption, DIRECT_AGENT_MAX_LIST, DirectAgentOutput,
-    MidTurnBehavior, ModeInfo, NoticeKind, SessionMeta,
+    MidTurnBehavior, ModeInfo, NoticeKind, SelectionPhase, SessionMeta, UnverifiedSelection,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -78,6 +78,20 @@ fn identifier(value: &Value) -> Option<String> {
         .as_str()
         .filter(|id| fits_stream_id(id) && !id.trim().is_empty())
         .map(str::to_owned)
+}
+
+/// Legacy viewers compare IDs to decide whether a choice took effect.
+/// Even the placeholder can be a real ID. With N choices and one attempt,
+/// at least one of these N + 2 short labels cannot match either.
+fn unknown_value(choices: &[ConfigChoice], attempted: Option<&str>) -> String {
+    let mut label = "Unknown".to_owned();
+    for n in 1..=choices.len() + 1 {
+        if attempted != Some(label.as_str()) && choices.iter().all(|choice| choice.id != label) {
+            break;
+        }
+        label = format!("Unknown ({n})");
+    }
+    label
 }
 
 /// Absent fields in a request leave that part of the choice to Codex.
@@ -609,10 +623,14 @@ impl Settings {
         self.publish(false, out);
     }
 
-    /// A failed or ended session cannot retry a switch. Drop its
-    /// correlation without offering a retry or changing Restart.
-    pub(super) fn abandon_switch(&mut self) {
-        self.sent = None;
+    /// The strip outlives the editor. Withdraw both sent and unsent
+    /// picks for attached viewers just as a fresh snapshot would.
+    pub(super) fn abandon_switch(&mut self, out: &mut Effects) {
+        let sent = self.sent.take();
+        let pending = self.pending.take();
+        if sent.is_some() || pending.is_some() {
+            self.publish(false, out);
+        }
     }
 
     /// Retire both settings as a unit, even for an effort-only change.
@@ -680,10 +698,24 @@ impl Settings {
             name: mode.into(),
             description: None,
         });
+        // Choose the pair and its phase together. A later pick can be waiting while the earlier one is on the wire.
         let pending = self
             .pending
             .as_ref()
-            .or_else(|| self.sent.as_ref().map(|sent| &sent.requested));
+            .map(|pick| (pick, SelectionPhase::NextStart))
+            .or_else(|| {
+                self.sent
+                    .as_ref()
+                    .map(|sent| (&sent.requested, SelectionPhase::Checking))
+            });
+        meta.selection_phase = pending.map(|(_, phase)| phase);
+        let pending = pending.map(|(pair, _)| pair);
+        meta.unverified = self.unverified.as_ref().and_then(|pair| {
+            Some(UnverifiedSelection {
+                model: pair.model.clone()?,
+                effort: pair.effort.clone(),
+            })
+        });
         meta.config_options.push(ConfigOption {
             id: "model".into(),
             name: "Model".into(),
@@ -725,6 +757,25 @@ impl Settings {
                     })
                     .collect(),
             });
+        }
+        // A turn-only reroute can still authorize steering media.
+        // It never confirms the settings for a new turn. An unusable
+        // opening or reroute also needs a distinct placeholder, even
+        // when the user hasn't requested any switch.
+        let attempt = meta.unverified.as_ref();
+        for option in &mut meta.config_options {
+            let attempted = match option.category {
+                ConfigCategory::Model if attempt.is_some() || self.current_model().is_none() => {
+                    attempt.map(|p| p.model.as_str())
+                }
+                ConfigCategory::Effort
+                    if self.active.model.is_none() && self.active.effort.is_none() =>
+                {
+                    attempt.and_then(|p| p.effort.as_deref())
+                }
+                _ => continue,
+            };
+            option.current = unknown_value(&option.choices, attempted);
         }
         meta
     }
@@ -1067,6 +1118,119 @@ mod tests {
         );
         assert!(!settings.supports_audio(false));
         assert!(settings.meta(false).config_options[0].choices.is_empty());
+    }
+
+    /// Older viewers know only current and pending. A failed switch to
+    /// a model literally called Unknown must not look acknowledged.
+    #[test]
+    fn a_placeholder_cannot_acknowledge_a_real_choice() {
+        let mut settings = ready();
+        settings.models[1].model = "Unknown".into();
+        let mut out = Effects::default();
+        settings
+            .select("model", "Unknown", false, &mut out)
+            .unwrap();
+        settings.start(&mut json!({}));
+        settings.accepted(&mut out);
+        settings.unverified(true, &mut out);
+        let meta = settings.meta(true);
+        let model = &meta.config_options[0];
+        assert_eq!(meta.unverified.unwrap().model, "Unknown");
+        assert_ne!(model.pending.as_ref().unwrap_or(&model.current), "Unknown");
+        assert_eq!(model.current, "Unknown (1)");
+        assert_eq!(
+            unknown_value(&model.choices, Some("Unknown (1)")),
+            "Unknown (2)"
+        );
+        settings.select("model", "Unknown", true, &mut out).unwrap();
+    }
+
+    /// Missing evidence and a reported model literally named Unknown
+    /// must remain distinct before the first switch and on reroutes.
+    #[test]
+    fn unknown_settings_do_not_match_offered_ids() {
+        let mut settings = catalog();
+        settings.models[1].model = "Unknown".into();
+        settings.models[1].efforts.push("Unknown".into());
+        let mut out = Effects::default();
+        settings.opened(&plan(), &json!({}), 10, &mut out);
+        settings
+            .select("model", "Unknown", false, &mut out)
+            .unwrap();
+        let missing = settings.meta(false);
+        assert!(missing.unverified.is_none());
+        assert_eq!(missing.config_options.len(), 2);
+        for option in missing.config_options {
+            assert_eq!(option.current, "Unknown (1)");
+        }
+        settings.updated(
+            &json!({"model":"Unknown","effort":"Unknown"}),
+            20,
+            true,
+            &mut out,
+        );
+        assert_eq!(settings.meta(true).config_options[0].current, "Unknown");
+        settings.rerouted(&json!({}), &mut out);
+        let rerouted = settings.meta(true);
+        assert_eq!(rerouted.config_options[0].current, "Unknown (1)");
+        assert_eq!(rerouted.config_options[1].current, "Unknown");
+    }
+
+    /// A reattached viewer must see the same phase as a live one. In particular, a failed check must not
+    /// acknowledge a pending selection, and a newer pick must win even while the earlier check is outstanding.
+    #[test]
+    fn selection_phase_follows_the_displayed_pick() {
+        let mut settings = ready();
+        let mut out = Effects::default();
+        settings.select("model", "voice", false, &mut out).unwrap();
+        assert_eq!(
+            settings.meta(false).selection_phase,
+            Some(SelectionPhase::NextStart)
+        );
+        settings.start(&mut json!({}));
+        settings.accepted(&mut out);
+        let checking = settings.meta(true);
+        assert_eq!(checking.selection_phase, Some(SelectionPhase::Checking));
+        assert!(
+            matches!(out.events.last(), Some(DirectAgentOutput::SessionMetaUpdated(meta)) if meta == &checking)
+        );
+        settings.select("effort", "high", true, &mut out).unwrap();
+        let newer = settings.meta(true);
+        assert_eq!(newer.selection_phase, Some(SelectionPhase::NextStart));
+        assert_eq!(newer.config_options[1].pending.as_deref(), Some("high"));
+        settings.unverified(true, &mut out);
+        assert_eq!(
+            settings.meta(true).selection_phase,
+            Some(SelectionPhase::NextStart)
+        );
+        settings.start(&mut json!({}));
+        settings.accepted(&mut out);
+        settings.unverified(true, &mut out);
+        let attempt = settings.meta(true);
+        assert!(
+            matches!(out.events.last(), Some(DirectAgentOutput::SessionMetaUpdated(meta)) if meta == &attempt)
+        );
+        assert_eq!(attempt.selection_phase, None);
+        assert_eq!(
+            attempt.unverified,
+            Some(UnverifiedSelection {
+                model: "voice".into(),
+                effort: Some("high".into())
+            })
+        );
+        assert!(
+            attempt
+                .config_options
+                .iter()
+                .all(|option| option.current == "Unknown" && option.pending.is_none())
+        );
+        settings.updated(
+            &json!({"model":"voice","effort":"high"}),
+            20,
+            true,
+            &mut out,
+        );
+        assert!(settings.meta(true).unverified.is_none());
     }
 
     /// A pending switch changes what the next start accepts. A steer

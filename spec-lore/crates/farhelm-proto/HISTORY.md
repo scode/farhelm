@@ -416,3 +416,7 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 retired: R-8R7K7
 
 retired: R-DPFP7
+
+- 2026-12-27 (R-MG4R6, R-77XBE) A busy turn doesn't tell a viewer whether a choice has been sent. An unverified attempt
+  in the pending field could also fool older viewers into acknowledging a change. Use separate optional display fields
+  so old snapshots and viewers still work. See plan `codex-model-confirm-and-notices`.

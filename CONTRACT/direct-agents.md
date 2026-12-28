@@ -180,8 +180,11 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   shows it neither done nor pending. The note stays until the user acts or the session shows otherwise. Nothing is
   retried (exceptions in R-A70GF). The app can ask for a clear after Escape targeted a message on its way (the host
   still checks). If a reconnect leaves delivery uncertain, say so and keep the text under Up (R-A70GF). The prompt strip
-  shows a pill naming a pick when the menu isn't drawn. Its Model, Effort and Permissions are what the agent reports,
-  never what the launch asked for (detail). Show pending next-turn choices separately in Codex (Farhelm).
+  shows a pill naming a pick when the menu isn't drawn. Show reported settings only, except that Codex (Farhelm) shows
+  the host-accepted Model and Effort together immediately. Leave a known unsent idle pick unqualified. Show other
+  pending and unconfirmed picks with a muted status where it fits (detail). Keep confirmed values available during work,
+  explain when idle picks expire and give retry advice once if verification fails. Refuse `/clear` while checking a
+  switch after a turn (timing in detail).
 - R-3VV6W: While connected, ready and still open, Antigravity (Farhelm) shows the last available context reading for
   this run, conversation and model on the prompt strip, even when idle or waiting for an answer (resets and size limits
   in detail). Use spare space only, dropping the eight segments before the percentage (rounding in detail). Use dim fill
@@ -1138,11 +1141,11 @@ change with every terminal (R-1G35Z). A directly integrated agent's session coun
 text size shortcut (R-WQ1JJ) even with no shell tab.
 
 Secondary text stays on whole points (R-WNZFC). Warnings pinned above the editor, an approval's waiting time and key
-line, the voice controls and the prompt strip's labels keep the size of the app's controls, so large terminal text
-doesn't crowd out the draft (R-F20D9). The strip's queued count has the size of its values, or that of the app's
-controls where a narrow pane needs the room. While a permission request waits in a pane too short for the usual spacing,
-the values under their labels and any queued count beside them are at most that size too, so that the answers and the
-draft fit.
+line, the voice controls and the prompt strip's labels and selection qualifiers keep the size of the app's controls, so
+large terminal text doesn't crowd out the draft (R-F20D9). The strip's queued count has the size of its values, or that
+of the app's controls where a narrow pane needs the room. While a permission request waits in a pane too short for the
+usual spacing, the values under their labels and any queued count beside them are at most that size too, so that the
+answers and the draft fit.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_text_size_shortcut_steps_a_direct_agent_session_with_no_shell_tab,
@@ -1191,15 +1194,22 @@ when the draft is brought back later. If the agent isn't listing the picked agen
 sends nothing. During voice dictation, Esc cancels dictation and leaves the menu open (R-Y35VV).
 
 While the draft is a picked command and the menu isn't drawn, the strip on the editor's top edge starts with a pill
-naming the command and whose it is. The strip shows the settings the agent reports now, in the order **Model**,
-**Effort**, **Permissions**, each under that word. One the agent doesn't report is left out with its separator. What the
+naming the command and whose it is. In order, show **Model**, **Effort** and **Permissions**. Use the settings the agent
+reports except for a Codex (Farhelm) selection as described below. Omit absent settings with their separators. What the
 launch asked for never stands in for it, and the permissions are never inferred from the session's shield. The agent's
 mode counts as **Permissions** only where its modes are about permissions. A harness whose modes mean something else has
 to say what they are through its adapter. The strip only shows. Nothing on it is a button or a Tab stop.
 
-In Codex (Farhelm), show pending choices separately under the editor. Keep the menu's current marks on the reported
-settings. A choice for the next turn counts as accepted for persistence below only once Codex confirms it (R-H7VBZ).
-Queue never runs a built-in command.
+In Codex (Farhelm), show the pick on the strip as soon as the host accepts it. A newer pending pick wins over an
+unverified attempt, which wins over the reported pair. Take Model and Effort together. Never borrow a missing effort
+from the previous model. Where it fits (R-F20D9), beside the pair show a muted `Next turn` for an unsent pick during
+work, `Checking` for a sent switch awaiting confirmation, `Unconfirmed` if verification failed or `Pending` if the host
+gives no phase for a pending pick. Leave confirmed settings and an idle pick with a known phase unqualified. During work
+also give the confirmed values in the menu and the strip's accessible description. Keep the menu's current marks on the
+reported settings. Mark the pick distinctly. Explain in both places that an idle pick applies to the next new turn and
+is discarded on Restart or successful `/clear`. If verification fails, say once that the choice may have applied and
+choosing again retries it. A choice for the next turn counts as accepted for persistence below only once Codex confirms
+it (R-H7VBZ). Queue never runs a built-in command.
 
 On one row each label stands before its value. In a pane 430 px wide or less, or where the settings don't fit on one
 row, each label goes above its value, in the same order. A label is never cut, since `Default` alone doesn't say which
@@ -1225,6 +1235,7 @@ as `/clear`), Farhelm's built-in always lists first and is highlighted by defaul
 prompt that comes back stays a message until its first word is edited (R-51AQN).
 
 enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::taking_back_and_stopping_clears_the_way_for_a_clear,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::the_menu_distinguishes_the_pick_from_the_current_choice,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::commands_are_checked_against_the_new_session,
 test:crates/farhelm-supervisor/src/direct_agent/codex/settings.rs::only_a_confirmed_switch_replaces_the_saved_pair,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::a_change_during_a_turn_can_still_be_pending,

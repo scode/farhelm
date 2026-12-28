@@ -350,6 +350,39 @@ fn ending_a_run_retires_the_check_without_retry_advice() {
     );
 }
 
+/// The prompt strip stays visible after an exit or failure. A live
+/// viewer must see the same withdrawal as a later attachment, whether
+/// the pick was waiting for input or already on the wire.
+#[test]
+fn closing_withdraws_the_pick_for_live_and_returning_viewers() {
+    for sent in [false, true] {
+        for failed in [false, true] {
+            let mut driver = if sent {
+                checking().0
+            } else {
+                let mut driver = ready();
+                pick(&mut driver, "model", "text").unwrap();
+                driver
+            };
+            assert!(driver.view().meta.selection_phase.is_some());
+            let mut out = Effects::default();
+            if failed {
+                driver.fail("lost the connection".into(), &mut out);
+            } else {
+                driver.on_end(SessionEnd::AgentEnded, 200, &mut out);
+            }
+            let snapshot = driver.view().meta;
+            assert!(snapshot.selection_phase.is_none());
+            assert!(snapshot.config_options.iter().all(|o| o.pending.is_none()));
+            let last = out.events.iter().rev().find_map(|event| match event {
+                Event::SessionMetaUpdated(meta) => Some(meta),
+                _ => None,
+            });
+            assert_eq!(last, Some(&snapshot));
+        }
+    }
+}
+
 /// A queued start has a two-second budget only once its predecessor
 /// ends. Neither taking it back nor issuing a retry can reset the clock.
 /// Exercise both orders, with no host output to wake the final release.
@@ -657,6 +690,36 @@ fn a_reroute_outlives_the_read_but_not_the_turn() {
     step(&mut driver, finish());
     assert_eq!(driver.view().meta.config_options[0].current, "text");
     assert!(!driver.view().meta.audio_supported);
+}
+
+/// A reroute can arrive on either side of a failed confirmation. Keep
+/// its evidence for steering without advertising a confirmed model.
+#[test]
+fn a_reroute_cannot_confirm_a_failed_switch() {
+    for first in [true, false] {
+        let (mut driver, id) = checking();
+        let reroute = json!({"method":"model/rerouted","params":{"threadId":"root","turnId":"one","toModel":"voice"}});
+        let failure = json!({"id":id,"error":{"code":-32601,"message":"unsupported"}});
+        let (a, b) = if first {
+            (reroute, failure)
+        } else {
+            (failure, reroute)
+        };
+        step(&mut driver, a);
+        let out = step(&mut driver, b);
+        let meta = driver.view().meta;
+        assert!(meta.audio_supported);
+        assert!(meta.unverified.is_some());
+        assert_eq!(meta.config_options[0].current, "Unknown");
+        assert!(
+            out.events
+                .iter()
+                .any(|e| matches!(e, DirectAgentOutput::SessionMetaUpdated(m) if m == &meta))
+        );
+        step(&mut driver, finish());
+        assert_eq!(driver.view().meta.config_options[0].current, "Unknown");
+        assert!(!driver.view().meta.audio_supported);
+    }
 }
 
 /// A goal can overtake even the acknowledgement of our turn. Neither

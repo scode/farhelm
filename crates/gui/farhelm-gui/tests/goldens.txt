@@ -94,6 +94,10 @@ linux/direct-agent-prompt-opening--dark.png c10c151fd3a4438f80b81dc85487c99ce0c5
 linux/direct-agent-prompt-opening--light.png 415c61a91f17cb593c9b73a46270b3732e09b0cf
 linux/direct-agent-prompt-opening-compact--dark.png d03994ad42fdc2358e46208dba3ae70b1265b810
 linux/direct-agent-prompt-opening-compact--light.png 07086a8fa290cde0f977bc97596892b1a8d0a326
+linux/direct-agent-prompt-switch--dark.png 27ff0c0bef49f1fdef3449a6a4812385bce8463f
+linux/direct-agent-prompt-switch--light.png 07e79795b7d0fff0d66eccb21dade2b5516b4395
+linux/direct-agent-prompt-unconfirmed-compact--dark.png 9d33a1999e9a1c27ee69684216283774f529b09f
+linux/direct-agent-prompt-unconfirmed-compact--light.png b22b47f251d6f7537bba64af99d5e24ef6a1d1a3
 linux/direct-agent-prompt-working--dark.png 9e3dec41410a7083b476028d35728b62298fc2d2
 linux/direct-agent-prompt-working--light.png 824c95dc2472021827ff1fc1940a0e266cef962a
 linux/direct-agent-prompt-working-compact--dark.png fdc3efdb40858b0e32b922dfbfd610b8bd1db026

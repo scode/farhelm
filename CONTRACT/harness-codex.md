@@ -127,8 +127,8 @@ Only the terminal agent uses the profile, home probe, screen recognition and hoo
   grants. During a run also request interruption of any active turn and warn about containment. Latch YOLO on a switch
   to unrestricted access (R-X3YRS).
 - R-H7VBZ: In Codex (Farhelm), Enter steers the running turn. Queue or Ctrl+Enter waits for a new turn. Never redirect a
-  steer to another turn. Show pending model and effort separately and keep only confirmed choices across Restart. Native
-  media requires a completed upload in this session and confirmed model support.
+  steer to another turn. Show the host-accepted model and effort immediately on the strip. Keep only confirmed choices
+  across Restart. Native media requires a completed upload in this session and confirmed model support.
 - R-ADNGT: Codex (Farhelm) can ask for a specific edit or access for one turn. Refuse command approvals and unsupported
   requests. Treat every supported Codex form as possible consent and require review before Submit.
 - R-D2MYX: Show linked Codex subagents without their chat history. A child's permission request needs attention but
@@ -269,7 +269,10 @@ messages in a turn, including those waiting to join it, refuse further steers an
 Offer the models Codex lists for this provider and the efforts available for the selected model. A change with `/model`
 or `/effort` waits for the next message that starts a turn. Neither steering nor taking back a queued message uses it. A
 rejected start or a successful `/clear` discards the unconfirmed selection. A later choice survives an earlier start's
-rejection. A model switch by Codex for one turn affects only that turn.
+rejection. A model switch by Codex for one turn affects only that turn. Show the host-accepted choice directly in the
+prompt strip (R-QHC43). Use muted `Next turn` while another turn runs, `Checking` once sent and `Unconfirmed` if
+verification fails or another turn overtakes the check. A pending choice from an older host shows `Pending`. Otherwise
+an idle pick and confirmed settings need no qualifier.
 
 Only an accepted start and matching conversation settings establish a new pair for plain Restart. If Codex hasn't
 reported the settings by acceptance, check the conversation with a metadata-only `thread/read`. Retry once at turn
@@ -288,6 +291,7 @@ WAV with its whole message, even if the model changed while the message waited. 
 after the intended turn ends for manual submission (R-P8XKC).
 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::queue_is_a_busy_turn_action,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::the_strip_follows_the_hosts_selection,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_saved_steer_can_come_back_beside_a_newer_draft,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_recording_cannot_steer_a_turn_that_has_ended,
 test:crates/farhelm-supervisor/src/direct_agent/codex/input.rs::unsupported_recording_never_sends_the_preamble_alone,

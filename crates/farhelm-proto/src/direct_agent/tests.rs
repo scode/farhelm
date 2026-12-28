@@ -246,6 +246,8 @@ fn meta() -> SessionMeta {
         mid_turn_behavior: MidTurnBehavior::Split,
         audio_supported: false,
         context: ContextUsage::new(42, 100),
+        selection_phase: None,
+        unverified: None,
     }
 }
 
@@ -1275,6 +1277,74 @@ fn the_record_names_an_accepted_steers_turn_and_keeps_refusals() {
         DirectAgentOutput::decode(&event.encode().unwrap()).unwrap(),
         event
     );
+}
+
+/// A retained snapshot can predate either peer. New viewers must still read pending IDs without a phase, and
+/// viewers that only know the options must never see an unverified attempt as a pending or current value.
+#[test]
+fn selection_labels_are_optional_on_snapshots_and_live_updates() {
+    #[derive(Deserialize)]
+    struct EarlierMeta {
+        config_options: Vec<ConfigOption>,
+    }
+    for (mut message, path) in [
+        (snapshot(), "/meta"),
+        (DirectAgentOutput::SessionMetaUpdated(meta()), ""),
+    ] {
+        let metadata = match &mut message {
+            DirectAgentOutput::Snapshot(snapshot) => &mut snapshot.meta,
+            DirectAgentOutput::SessionMetaUpdated(meta) => meta,
+            _ => unreachable!(),
+        };
+        metadata.config_options[0].pending = Some("next".into());
+        let old = message.encode().unwrap();
+        let retained: serde_json::Value = serde_json::from_slice(&old).unwrap();
+        let earlier = retained.pointer(path).unwrap();
+        assert!(earlier.get("selection_phase").is_none() && earlier.get("unverified").is_none());
+        assert_eq!(DirectAgentOutput::decode(&old).unwrap(), message);
+
+        for phase in ["next_start", "checking"] {
+            let mut wire = retained.clone();
+            let fields = wire.pointer_mut(path).unwrap();
+            fields["selection_phase"] = phase.into();
+            fields["unverified"] = serde_json::json!({"model":"attempt","effort":"low"});
+            let old_view: EarlierMeta = serde_json::from_value(fields.clone()).unwrap();
+            assert_eq!(
+                serde_json::to_value(old_view.config_options).unwrap(),
+                earlier["config_options"]
+            );
+            let decoded = DirectAgentOutput::decode(&serde_json::to_vec(&wire).unwrap()).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&decoded.encode().unwrap()).unwrap(),
+                wire
+            );
+        }
+    }
+}
+
+/// Both metadata paths feed host text into the same controls. A missing model, empty ID, control character or
+/// oversized ID is invalid even though the attempted pair is only a display hint.
+#[test]
+fn unverified_ids_have_the_same_bounds_as_choices() {
+    for (message, path) in [
+        (snapshot(), "/meta"),
+        (DirectAgentOutput::SessionMetaUpdated(meta()), ""),
+    ] {
+        let mut wire = serde_json::to_value(message).unwrap();
+        for attempt in [
+            serde_json::json!({}),
+            serde_json::json!({"model":""}),
+            serde_json::json!({"model":"m","effort":""}),
+            serde_json::json!({"model":"m","effort":"a\nb"}),
+            serde_json::json!({"model":"x".repeat(DIRECT_AGENT_MAX_ID_BYTES+1)}),
+            serde_json::json!({"model":"m","effort":"x".repeat(DIRECT_AGENT_MAX_ID_BYTES+1)}),
+        ] {
+            wire.pointer_mut(path).unwrap()["unverified"] = attempt;
+            assert!(DirectAgentOutput::decode(&serde_json::to_vec(&wire).unwrap()).is_err());
+        }
+        wire.pointer_mut(path).unwrap()["unverified"] = serde_json::json!({"model":"m"});
+        DirectAgentOutput::decode(&serde_json::to_vec(&wire).unwrap()).unwrap();
+    }
 }
 
 /// Builds sharing a protocol version may disagree about whether context exists. A viewer that predates

@@ -951,6 +951,42 @@ fn legacy_switch(accepted: bool) -> Core {
     restored_codex_blob(&blob, core.offset())
 }
 
+/// Earlier format 11 supervisors kept picks when the agent exited. The
+/// strip outlives the agent, and neither a live step nor a repeated exit
+/// reaches the driver after the restore. Without a withdrawal there, a
+/// returning viewer would see a model waiting to apply, or being checked,
+/// for as long as the session is listed.
+#[test]
+fn an_ended_legacy_session_withdraws_its_pick() {
+    for was_sent in [false, true] {
+        let mut core = legacy_switch(true);
+        let mut settings = core.checkpoint_body().driver["settings"].clone();
+        let sent = settings["sent"].as_object_mut().unwrap();
+        sent.remove("before");
+        sent.remove("check");
+        if !was_sent {
+            settings["pending"] = sent["requested"].clone();
+            settings["sent"] = Value::Null;
+        }
+        // Today's exit withdraws the pick, so put back what the older
+        // supervisor would have saved with the same exit.
+        core.on_exited(ChildExit::Code(0), 1500);
+        let mut body = core.checkpoint_body();
+        assert!(body.runtime.exit.is_some());
+        body.driver["settings"] = settings;
+        let mut blob = checkpoint::encode(body);
+        blob[4..6].copy_from_slice(&checkpoint::FORMAT_V11.to_be_bytes());
+
+        let mut adopted = restored_codex_blob(&blob, core.offset());
+        adopted.reconcile(&adoption_info(core.offset(), Some(ChildExit::Code(0))));
+        assert!(adopted.begin(2000));
+        let meta = adopted.driver.view().meta;
+        assert!(meta.selection_phase.is_none(), "sent: {was_sent}");
+        assert!(meta.config_options.iter().all(|o| o.pending.is_none()));
+        assert!(!adopted.driver.has_unsettled_restored());
+    }
+}
+
 /// A completed legacy start has no read to wake the runtime. If replay
 /// fills the write-ahead record, the adopter must still settle the switch
 /// once space opens, before admitting viewer input. A second adoption

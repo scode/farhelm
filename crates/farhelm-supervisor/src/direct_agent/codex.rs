@@ -574,7 +574,7 @@ impl CodexDriver {
             self.remember_start(start.id);
         }
         self.pending.clear();
-        self.settings.abandon_switch();
+        self.settings.abandon_switch(out);
         let active = self
             .input
             .containment_turn(self.active_turn.as_deref())
@@ -1208,7 +1208,7 @@ impl DirectAgentDriver for CodexDriver {
     }
 
     fn on_end(&mut self, why: SessionEnd, _now_ms: u64, out: &mut Effects) {
-        self.settings.abandon_switch();
+        self.settings.abandon_switch(out);
         self.early_failures.clear();
         self.failed_start = None;
         if matches!(
@@ -1330,10 +1330,12 @@ impl DirectAgentDriver for CodexDriver {
         }
     }
 
-    fn on_restored(&mut self, format: u16, _unrecorded_loss: bool, out: &mut Effects) {
+    fn on_restored(&mut self, format: u16, _unrecorded_loss: bool, ended: bool, out: &mut Effects) {
         if format == super::checkpoint::FORMAT_V11 {
-            if self.failed.is_some() {
-                self.settings.abandon_switch();
+            // The older on_end left picks in place, and no later step
+            // reaches a session that is already over.
+            if ended || self.failed.is_some() {
+                self.settings.abandon_switch(out);
                 return;
             }
             self.restore_legacy_switch();

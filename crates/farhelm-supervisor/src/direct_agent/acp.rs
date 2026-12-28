@@ -6221,7 +6221,7 @@ impl DirectAgentDriver for AcpDriver {
     /// from saying so again. The uncertain mark needs no format check: a
     /// format 7 state whose open turn is uncertain always has the loss
     /// recorded, since the answer that clears the one ends the other.
-    fn on_restored(&mut self, format: u16, unrecorded_loss: bool, out: &mut Effects) {
+    fn on_restored(&mut self, format: u16, unrecorded_loss: bool, _ended: bool, out: &mut Effects) {
         if self.state.phase == Phase::Ready && !self.conversation_fits() {
             self.drop_queued(&self.unsendable_conversation(), out);
         }

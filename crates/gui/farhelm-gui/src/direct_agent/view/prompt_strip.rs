@@ -2,9 +2,10 @@
 //!
 //! The strip takes the place of both the editor's own rule and the line of settings that used to be under it
 //! (R-QHC43). A picked command comes first while the menu is out of sight. Next come the model, the effort and the
-//! permission mode as the agent reports them. When prompts are queued, their count stands at the far end. A thin rule
-//! fills the gap, so the strip is the editor's edge at any width. The agent's context reading takes only space the
-//! rule can spare once the rest of the strip fits.
+//! permission mode. A host-accepted pick replaces the model and effort together. The reported pair stays
+//! available in the menu and to assistive technology. When prompts are queued, their count stands at the far end.
+//! A thin rule fills the gap, so the strip is the editor's edge at any width. The agent's context reading takes
+//! only space the rule can spare once the rest of the strip fits.
 //!
 //! There is one strip. It is attached to the editor while the editor is in view. Where there is none to attach it to,
 //! under an open form or once the agent takes no more prompts, the same strip stands alone at the bottom of the pane.
@@ -14,7 +15,8 @@
 //! With room, each label stands before its value on one row. In a pane of [`STACK_AT`] or less, or where the row
 //! doesn't fit, each label goes above its value. The labels are never cut: "Default" alone doesn't say which setting
 //! is at its default. First take back the spacing and shrink the count. Then cut the picked command's name, and
-//! finally the values, longest first ([`Strip::fit`]).
+//! finally the values, longest first ([`Strip::fit`]). Where the selection qualifier would crowd out
+//! the labels, it stays in the strip's accessible description alone.
 //!
 //! The choice is made from the pane's width, never from the transcript's, which narrows when its scrollbar comes and
 //! would make the strip's height and the scrollbar chase each other. Rows are made before the pane is laid out, so the
@@ -25,7 +27,7 @@
 //!
 //! The strip's height is part of the editor's and the form's budgets, so [`StripFit`] is the one place that knows it.
 
-use farhelm_proto::direct_agent::ContextUsage;
+use farhelm_proto::direct_agent::{ConfigOption, ContextUsage};
 use gpui::{Bounds, PathBuilder};
 
 use super::*;
@@ -139,7 +141,16 @@ const TIGHT: Spacing = Spacing {
     chevron: 5.,
 };
 
-/// One setting the agent reports: Farhelm's word for it and the agent's own name for its value.
+/// Use the same spelling for a reported value, a pick and an unverified attempt. The host can shed
+/// choices to fit a snapshot, so the exact ID may be the only name available.
+pub(in crate::direct_agent) fn choice_label(option: Option<&ConfigOption>, id: &str) -> HostText {
+    let name = option
+        .and_then(|option| option.choices.iter().find(|choice| choice.id == id))
+        .map_or(id, |choice| shown_name(&choice.name, id));
+    HostText::from_host(name)
+}
+
+/// Farhelm's word for a setting and the agent's own name for its value.
 struct Setting {
     label: &'static str,
     value: HostText,
@@ -318,6 +329,8 @@ impl Pick {
 pub(super) struct Strip {
     pick: Option<Pick>,
     settings: Vec<Setting>,
+    qualifier: Option<&'static str>,
+    description: Option<SharedString>,
     /// `2 queued`, or nothing.
     queued: Option<String>,
     /// The editor's keys, only where there is no pick, setting or queue to show.
@@ -337,6 +350,8 @@ pub(super) struct StripFit {
     /// Use the smaller control text for the count before cutting the command or any setting.
     queued_small: bool,
     spacing: Option<Spacing>,
+    /// The status of the model and effort, if the strip has room to paint it.
+    qualifier: Option<&'static str>,
     /// The width of each value, and of the label over it in a stacked strip.
     cells: Vec<Pixels>,
     /// The size of the values and the count unless it uses the smaller control text.
@@ -661,6 +676,15 @@ impl Strip {
                 ..StripFit::default()
             };
         }
+        let qualifier = self.qualifier.map_or(px(0.), |words| {
+            text_width(
+                window,
+                UI_FONT,
+                words.into(),
+                SMALL_SIZE,
+                gpui::FontWeight::MEDIUM,
+            )
+        });
         let around =
             |spacing: Spacing| {
                 let count = self.settings.len() as f32;
@@ -669,6 +693,12 @@ impl Strip {
                     + count * spacing.after
                     + spacing.tail)
             };
+        let with_status = |spacing: Spacing| {
+            around(spacing)
+                + self
+                    .qualifier
+                    .map_or(px(0.), |_| qualifier + px(spacing.before + spacing.after))
+        };
         let sum = |widths: &[Pixels]| widths.iter().fold(px(0.), |sum, width| sum + *width);
 
         if width > px(STACK_AT) || width == px(0.) {
@@ -683,16 +713,17 @@ impl Strip {
                 .fold(px(0.), |sum, (label, _, _)| sum + *label + px(LABEL_GAP));
             let words = pick + labels + sum(&cells) + end(measured.queued);
             for spacing in [FULL, SNUG] {
-                if words + around(spacing) <= room {
+                if words + with_status(spacing) <= room {
                     return StripFit {
                         pick,
                         stacked: false,
                         queued_small: false,
                         spacing: Some(spacing),
+                        qualifier: self.qualifier,
                         cells,
                         text: secondary,
                         height: row,
-                        context: context(room - words - around(spacing), secondary),
+                        context: context(room - words - with_status(spacing), secondary),
                     };
                 }
             }
@@ -718,13 +749,14 @@ impl Strip {
             (TIGHT, false, measured.queued),
             (TIGHT, true, measured.queued_small),
         ] {
-            let occupied = pick + sum(&whole) + around(spacing) + end(count);
+            let occupied = pick + sum(&whole) + with_status(spacing) + end(count);
             if occupied <= room {
                 return StripFit {
                     pick,
                     stacked: true,
                     queued_small,
                     spacing: Some(spacing),
+                    qualifier: self.qualifier,
                     cells: whole,
                     text,
                     height: stack,
@@ -733,13 +765,25 @@ impl Strip {
             }
         }
         // The settings get their full widths before the command gets more than its mark and an ellipsis.
-        let available = room - around(TIGHT) - end(measured.queued_small);
+        // A qualifier can give way, but never a label, the queue count or the command mark.
+        // Keep its words in the accessible description even at the pane's width floor.
+        let minimum = wanted
+            .iter()
+            .fold(pick.min(PICK_MIN), |sum, (label, _)| sum + *label);
+        let mut available = room - with_status(TIGHT) - end(measured.queued_small);
+        let qualifier = if available < minimum {
+            available = room - around(TIGHT) - end(measured.queued_small);
+            None
+        } else {
+            self.qualifier
+        };
         let pick = pick.min((available - sum(&whole)).max(PICK_MIN));
         StripFit {
             pick,
             stacked: true,
             queued_small: true,
             spacing: Some(TIGHT),
+            qualifier,
             cells: share(available - pick, &wanted),
             text,
             height: stack,
@@ -788,7 +832,11 @@ impl Strip {
                 self.context.filter(|_| fit.context.is_none()),
                 |line, usage| line.role(Role::Label).aria_label(context_label(usage)),
             );
-        let name = self.pick.as_ref().map(|pick| pick.words.accessible_name());
+        let name = self
+            .pick
+            .as_ref()
+            .map(|pick| pick.words.accessible_name())
+            .or_else(|| self.description.as_ref().map(|_| "Prompt settings".into()));
         let pill = self
             .pick
             .map(|pick| pick.draw(fit.pick, self.help, self.clearance.clone(), window, cx));
@@ -807,6 +855,7 @@ impl Strip {
             .id(STATUS_ID)
             .debug_selector(|| STATUS_ID.into())
             .when_some(name, |strip, name| strip.role(Role::Group).aria_label(name))
+            .when_some(self.description, |strip, text| strip.aria_description(text))
             .flex_none()
             .w_full()
             .h(height)
@@ -835,10 +884,18 @@ impl Strip {
     }
 }
 
-/// The dark, pointed ground of the settings, with a chevron between each two.
+/// The dark, pointed ground of the settings, with a chevron between each two. A qualifier follows
+/// the whole pick, whether it ends with the model or the effort. Permissions stand on their own.
 fn ribbon(settings: &[Setting], fit: &StripFit, spacing: Spacing, height: Pixels) -> gpui::Div {
+    let mut pairs = Vec::with_capacity(settings.len() + 1);
     let last = settings.len().saturating_sub(1);
-    let pairs = settings.iter().enumerate().map(|(index, setting)| {
+    for (index, setting) in settings.iter().enumerate() {
+        let qualifier = fit.qualifier.filter(|_| {
+            setting.label != PERMISSIONS
+                && settings
+                    .get(index + 1)
+                    .is_none_or(|next| next.label == PERMISSIONS)
+        });
         let label = div()
             .flex_none()
             .whitespace_nowrap()
@@ -858,7 +915,7 @@ fn ribbon(settings: &[Setting], fit: &StripFit, spacing: Spacing, height: Pixels
             })
             .child(setting.sentence().named_by_parent());
         let id = setting.pair_id();
-        div()
+        let pair = div()
             .id(ElementId::Name(id.clone()))
             .debug_selector(move || id.to_string())
             .role(Role::Label)
@@ -872,9 +929,12 @@ fn ribbon(settings: &[Setting], fit: &StripFit, spacing: Spacing, height: Pixels
             } else {
                 spacing.before
             }))
-            .pr(px(
-                spacing.after + if index == last { spacing.tail } else { 0. }
-            ))
+            .pr(px(spacing.after
+                + if index == last && qualifier.is_none() {
+                    spacing.tail
+                } else {
+                    0.
+                }))
             .map(|pair| {
                 if fit.stacked {
                     pair.flex_col()
@@ -889,8 +949,33 @@ fn ribbon(settings: &[Setting], fit: &StripFit, spacing: Spacing, height: Pixels
                         .child(value)
                 }
             })
-            .when(index > 0, |pair| pair.child(chevron(spacing.chevron)))
-    });
+            .when(index > 0, |pair| pair.child(chevron(spacing.chevron)));
+        pairs.push(pair.into_any_element());
+        if let Some(words) = qualifier {
+            pairs.push(
+                div()
+                    .id("direct-agent-selection")
+                    .relative()
+                    .flex_none()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .pl(px(spacing.before))
+                    .pr(px(
+                        spacing.after + if index == last { spacing.tail } else { 0. }
+                    ))
+                    .whitespace_nowrap()
+                    .font_family(UI_FONT)
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_size(SMALL_SIZE)
+                    .line_height(px(SMALL_LINE))
+                    .text_color(theme::color(theme::DARK.fg_dim))
+                    .child(words)
+                    .child(chevron(spacing.chevron))
+                    .into_any_element(),
+            );
+        }
+    }
     div()
         .debug_selector(|| RIBBON_ID.into())
         .relative()
@@ -955,14 +1040,26 @@ fn chevron(reach: f32) -> impl IntoElement {
 }
 
 impl DirectAgentView {
-    /// What the strip says now (R-QHC43). The settings are the ones the agent reports, never what the launch
-    /// asked for. The key hint speaks for the editor, so a closed or inert surface has none. It follows the
+    /// What the strip says now (R-QHC43). Only host metadata can change the settings. The highlight in the
+    /// menu and the choice in the draft say nothing about what the host accepted.
+    /// The key hint speaks for the editor, so a closed or inert surface has none. It follows the
     /// slash-command menu while drawn, offering Enter and Tab only with a highlight
     /// (R-P8XKC). A waiting form suppresses the editor's send hint.
     pub(super) fn prompt_strip(&self, window: &Window, cx: &App) -> Strip {
+        let meta = self.transcript.meta();
+        let idle = self.transcript.turn().is_none();
+        let selection = slash::Selection::from_meta(meta, idle);
+        let model = slash::option_for(slash::Builtin::Model, meta);
+        let effort = slash::option_for(slash::Builtin::Effort, meta);
+        let current_model = model.map(|option| option.current.as_str());
+        let current_effort = effort.map(|option| option.current.as_str());
+        let (model_id, effort_id) = match selection {
+            Some(pick) => (pick.model.or(current_model), pick.effort),
+            None => (current_model, current_effort),
+        };
         let settings: Vec<Setting> = [
-            (MODEL, self.current_setting(ConfigCategory::Model)),
-            (EFFORT, self.current_setting(ConfigCategory::Effort)),
+            (MODEL, model_id.map(|id| choice_label(model, id))),
+            (EFFORT, effort_id.map(|id| choice_label(effort, id))),
             (PERMISSIONS, self.current_mode()),
         ]
         .into_iter()
@@ -973,6 +1070,24 @@ impl DirectAgentView {
             })
         })
         .collect();
+        // A steer still addresses the running turn. Keep the reported settings available when the
+        // strip shows another choice, unless the host could no longer verify them.
+        let description = selection.map(|pick| {
+            let mut words = HostSentence::new("direct-agent-selection-description");
+            if let Some(status) = pick.qualifier {
+                words = words.text(status).text(".");
+            }
+            if pick.explain {
+                if pick.qualifier.is_some() {
+                    words = words.text(" ");
+                }
+                words = words.text(slash::PICK_NOTE);
+            }
+            if !idle && meta.unverified.is_none() {
+                words = slash::with_current(words.text(" "), meta);
+            }
+            words.accessible_name()
+        });
         let held = self.transcript.held().len();
         let queued = (held > 0).then(|| format!("{held} queued"));
         let editable = !self.inert && self.closed().is_none();
@@ -1012,6 +1127,8 @@ impl DirectAgentView {
         Strip {
             pick,
             settings,
+            qualifier: selection.and_then(|pick| pick.qualifier),
+            description,
             queued,
             hint,
             // A reconnect keeps the old transcript until the new attachment supplies its own snapshot.

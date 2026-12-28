@@ -86,8 +86,11 @@ links are found and followed.
   agent commands. Keep origin marks, headers, pills and accessible prefixes. Highlight the pick, nothing if absent. With
   no pick, prefer exact match, current choice or first row. One check covers Enter, Tab and clicks (visibility, 400 ms
   and early keys in detail). Refuse withdrawn rows. The menu delays forms (R-YC4WY). Escape cancels dictation first.
-  Built-ins never queue. Show pending model and effort separately from active settings. Clicks and `/clear` require the
-  conversation shown uncovered. `/clear` keeps chips.
+  Built-ins never queue. Show host-accepted selections on the strip. Freeze separate current and selection marks in the
+  menu, including their accessible names. Explain an idle pick's lifetime in both choice menus and the strip's
+  accessible description (phase conditions in detail). Outside composition, plain Page Up and Page Down from the editor
+  scroll an overflowing choice menu with a note without moving the highlight. An unverified pair never settles a setting
+  on reconnect. Clicks and `/clear` require the conversation shown uncovered. `/clear` keeps chips.
 
 **Keys, attachments, drafts and copy**
 
@@ -784,13 +787,15 @@ form. Carry the gesture's mark (R-35JH4).
 Cap the never-focus popover (R-RWZ0K, R-9B0KF) above activity, request and editor together (R-JARBF, R-N40W8). Shift+Tab
 reaches the transcript without closing. Clicking refocuses the editor (R-7Q1B1, R-J71VR). Hover only shades (R-9GM3R).
 
-Freeze commands, choices, order and current marks per opening. Append late commands once to an empty agent section. Keep
-the highlight. Typing filters. During composition keep prior rows but run nothing. If nothing matches, close and try
-fresh rows if the edit or fill permits opening.
+Freeze commands, choices, order, current marks and selection marks per opening. Append late commands once to an empty
+agent section. Keep the highlight. Typing filters. During composition keep prior rows but run nothing. If nothing
+matches, close and try fresh rows if the edit or fill permits opening.
 
 Highlight the pick by identity, nothing if absent. Without a pick prefer exact name (Farhelm first), current choice,
 then first row (`/model` for `/`). Match escaped IDs too. Arrows precede history and skip unseen additions. Scroll to
-highlights on opening, movement and edits.
+highlights on opening, movement and edits. When a choice menu with a note overflows, plain Page Up and Page Down from
+the focused editor outside composition scroll the menu without changing the highlight. This lets a keyboard user read
+the whole note even where only one row fits. Shift+Page Up and Shift+Page Down still page the transcript.
 
 Compute width for up to 512 entries (R-44AXK). Use R-48XTJ's marks (Terminal and “Agent” until listed) in highlighted
 ink when selected, otherwise harness colors for agents (R-AVK7G, R-KZ1EX). Headers never highlight. Choices omit origin
@@ -808,9 +813,18 @@ Enter, Tab and clicks share one check (R-G9KB0, R-TS3VJ, R-YT23K).
 - If the agent no longer offers the command or choice, say so. Keep draft, pick and chips. A click picks before refusal.
   A default isn't a pick. Never substitute or send the fragment.
 
-Queue follows the same draft and pick checks but accepts only messages. Show pending model and effort as next-turn
-choices, leaving the current marks on confirmed settings. A pending choice counts as displayed for a setting change
-across a reconnect.
+Queue follows the same draft and pick checks but accepts only messages. Only the host's metadata changes the settings
+shown on the strip (R-F20D9). A menu highlight never does. Across a reconnect a pending choice counts as displayed for a
+setting change (R-A70GF). An unverified display pair cannot settle one.
+
+In `/model` and `/effort`, keep `current` on the confirmed values even while working. Mark the selection with a distinct
+muted pill (`next turn`, `checking`, `unconfirmed` or `pending`). Give the pill a computed-width `flex_none()` slot
+(R-44AXK) and include its status in the choice's accessible name (R-R6TZG).
+
+When `selection_phase` is `next_start`, or a host omits the phase but shows a pending choice while idle, explain that an
+idle pick applies to the next new turn and Restart or a successful `/clear` discards it. Use only session metadata to
+decide this. Put the explanation in the strip's accessible description and a quiet footer on both choice menus. Account
+for the footer in layout without changing `child_indexes` or `MENU_MIN_ROOM`. Never select, highlight or tab to it.
 
 Built-ins never queue. Require a live connection and ready agent. Otherwise explain and keep the draft. Turns allow
 setting changes. Clicks and Farhelm's `/clear` require this connection's conversation shown without reconnect card or
@@ -825,6 +839,9 @@ a blocking one waits refuse `/clear` and list choices, which the host refuses.
 enforced_by: test:tests.rs::a_clear_with_something_in_the_way_keeps_the_draft,
 test:tests.rs::a_saved_steer_can_come_back_beside_a_newer_draft,
 test:tests/slash_menu.rs::the_open_menu_keeps_its_choices_and_current_mark,
+test:tests/slash_menu.rs::the_menu_distinguishes_the_pick_from_the_current_choice,
+test:tests/slash_menu.rs::a_short_menu_pages_the_note_from_the_editor,
+test:tests/action_notes.rs::an_unverified_pick_does_not_settle_a_setting,
 test:tests/slash_menu.rs::late_commands_fill_the_section_once,
 test:tests/slash_menu.rs::the_whole_command_wins_over_a_longer_name,
 test:tests/slash_menu.rs::clear_runs_before_its_first_menu_frame,

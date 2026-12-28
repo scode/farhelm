@@ -9,6 +9,18 @@ use farhelm_proto::direct_agent::{
     PermissionRequest, PromptEntry, PromptState, StopTarget,
 };
 
+/// A pending pick can acknowledge a newer command even if the previous one went unverified. In that case
+/// current is a placeholder and might happen to spell a real choice's ID.
+fn displayed_setting<'a>(
+    meta: &farhelm_proto::direct_agent::SessionMeta,
+    option: &'a farhelm_proto::direct_agent::ConfigOption,
+) -> Option<&'a str> {
+    option.pending.as_deref().or_else(|| {
+        (meta.unverified.is_none() || option.category == ConfigCategory::Other)
+            .then_some(option.current.as_str())
+    })
+}
+
 /// A stream break and the end of catch-up can be separated by another break, or by
 /// discarding the whole surface. Only a complete record promotes an action to a note.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -172,7 +184,7 @@ impl Actions {
             .iter()
             .find(|option| option.id == id);
         let already_displayed = option
-            .is_some_and(|option| option.pending.as_deref().unwrap_or(&option.current) == value);
+            .is_some_and(|option| displayed_setting(chat.transcript.meta(), option) == Some(value));
         if replacing || !already_displayed {
             self.track(Action::Setting {
                 id: id.into(),
@@ -434,7 +446,8 @@ impl Actions {
                 } => {
                     if chat.transcript.meta().config_options.iter().any(|option| {
                         option.id == *id
-                            && option.pending.as_ref().unwrap_or(&option.current) == value
+                            && displayed_setting(chat.transcript.meta(), option)
+                                == Some(value.as_str())
                     }) {
                         if !*already_displayed {
                             return false;
