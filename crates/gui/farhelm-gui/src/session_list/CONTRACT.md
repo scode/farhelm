@@ -150,10 +150,12 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   Clone, Delete, Suspend and Resume availability from `session_list::availability`. Use exhaustive `SessionAction` for
   drawing and `Actionable::allows_action` for the live check before confirmation or direct dispatch. No private
   availability flags or boolean parameters to select availability checks. Resume host uses the standalone helper, Rename
-  and the status dot share `menu::refused`, and open questions keep visible refusals (surface differences and bulk
-  actions in detail). Row and header Delete both ask on interruption unless skipped.
-- R-M9ES0: Withhold plain Stop on unresolved hosts, with an explanation. Single-session and bulk Stop recheck the host
-  at dispatch.
+  and the status dot share `menu::refused`, and open questions keep visible refusals. Centered single-session Stop,
+  Suspend and Stop and suspend questions stay open with the reason when an answer cannot start the request (surface
+  differences and bulk actions in detail). Row and header Delete both ask on interruption unless skipped.
+- R-M9ES0: Withhold plain Stop on unresolved hosts, with an explanation. Single-session and bulk Stop recheck the
+  captured host at dispatch even when a filter hides the row. For a single-session plain Stop, explain a deletion in
+  progress or a failed deletion awaiting Retry even then (R-08Z5Q).
 - R-0AM7N: For plain Stop, Restart, Rename, ordinary Delete, Replace, New terminal and closing a tab, only a 504 with
   `HelmMarker::HostReplyBound` draws as a neutral waiting line. An unmarked 504 stays a failure. Clear on newer evidence
   for that session, action and, for a close, tab (missing rows, removals and accepted gaps in detail). A bulk action
@@ -478,8 +480,11 @@ test:crates/gui/farhelm-gui/src/trash/cue/tests.rs::reduced_motion_or_a_hidden_b
 The row menu, open-session header, caret menus, recovery and unavailable cards, post-Stop recovery and Delete shortcut
 share the decision, including why an action is unavailable (for offline Stop, R-S63QS). The live check can veto a press.
 It cannot change what the user acted on (R-DT3YT, R-2TZ5M). Once a question is open, keep its own guards and show a
-refusal if the operation cannot proceed (R-0GZCQ, R-M9ES0). Silently dropping the answer through `allows_action` would
-look like success.
+refusal if the operation cannot proceed (R-0GZCQ, R-M9ES0). If a single-session Stop, Suspend or Stop and suspend
+request cannot start, leave the reason on the session. A centered question also stays open with that reason, including
+for the container Stop question's extra answer and recovery Suspend (R-PT006 still applies). An anchored question closes
+on confirmation. Once the request starts, close the question and report the outcome on the session. Silently dropping
+the answer through `allows_action` would look like success.
 
 Keep the surface differences the product specifies (R-KJ5VF).
 
@@ -497,7 +502,10 @@ The unavailable card's **Resume host** targets a standalone host (R-HBM0E). Use 
 snapshot (R-WA74T). Bulk eligibility stays in `bulk.rs` and `bulk_environment.rs` (R-RY01J, R-X4PSX).
 
 enforced_by: test:availability.rs::session_action_matrix, test:environment_tests.rs::session_action_parity,
-test:lifecycle_tests.rs::a_consented_replace_that_finds_its_session_busy_says_so, review
+test:lifecycle_tests.rs::a_consented_replace_that_finds_its_session_busy_says_so,
+test:environment_tests.rs::centered_session_answers_retry_only_after_showing_the_refusal,
+test:environment_tests.rs::a_refused_recovery_keeps_the_suspend_offer,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::header_answers_without_an_anchor_keep_the_refusal, review
 
 ### R-M9ES0: When plain Stop is safe
 
@@ -505,8 +513,8 @@ Plain Stop requires a current host entry. A pending or failed lookup, a missing 
 environment metadata cannot establish that plain Stop is safe. Disable the single-session control and explain why.
 Recheck before sending, including after a question, without converting a plain Stop click into consent to suspend. Check
 the host captured with the question, so a confirmed Stop is still sent when a filter has hidden the session's row
-meanwhile. If that check refuses the Stop, a question asked from the session's row and centered in the window stays up
-with the reason. Any other question closes and leaves the reason on the session.
+meanwhile. If the session's environment is being deleted or its deletion failed and awaits Retry, refuse plain Stop and
+explain which applies, even if the row is filtered out or another operation is pending. Show the refusal as in R-08Z5Q.
 
 Bulk Stop excludes these rows (R-RY01J). Recheck each queued target by its captured host id at dispatch, even if a
 filter has hidden the session since acceptance (R-7VQSH).
@@ -516,6 +524,7 @@ test:environment_tests.rs::a_failed_host_lookup_blocks_stop_but_recovery_still_c
 test:environment_tests.rs::plain_stop_rechecks_the_host_after_confirmation,
 test:environment_tests.rs::a_centered_stop_is_sent_after_a_filter_hid_its_row,
 test:environment_tests.rs::a_centered_stop_that_cannot_be_sent_stays_up_and_says_why,
+test:environment_tests.rs::a_centered_stop_of_a_deleting_environment_gives_its_reason_as_a_sentence,
 test:bulk_tests.rs::queued_stop_checks_the_registry_at_dispatch, review
 
 ### R-0AM7N: When to clear a waiting line

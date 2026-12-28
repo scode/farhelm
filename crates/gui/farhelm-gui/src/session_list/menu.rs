@@ -681,7 +681,7 @@ impl SessionList {
         let centered = on_confirm.clone();
         self.ask_about_row_or(
             key,
-            question,
+            |_| question(),
             mark,
             on_confirm,
             |question, subject, window, cx| {
@@ -695,7 +695,7 @@ impl SessionList {
     /// Ask as [`Self::ask_about_row`] does, except that `centered` asks the centered question. The two places differ in
     /// how long the question can live: beside the row it closes with the row, while the centered one stays when a
     /// filter hides the row. So its asker may need it to stay up and show a refusal ([`prompt::ask_fallible`], which
-    /// has no anchored form).
+    /// has no anchored form). Build again for the fallback so extra answers use that same presentation.
     #[expect(
         clippy::too_many_arguments,
         reason = "ask_about_row's, and how the centered question is asked"
@@ -703,7 +703,7 @@ impl SessionList {
     pub(super) fn ask_about_row_or<T: Clone + 'static>(
         &mut self,
         key: &str,
-        question: impl Fn() -> Question<T>,
+        question: impl Fn(&prompt::Presentation) -> Question<T>,
         mark: &Mark,
         on_confirm: impl FnOnce(T, &mut Window, &mut App) + 'static,
         centered: impl FnOnce(Question<T>, Option<Subject>, &mut Window, &mut App) -> Option<LayerId>,
@@ -717,7 +717,7 @@ impl SessionList {
         };
         let asked = anchor.and_then(|anchor| {
             prompt::ask_anchored(
-                question(),
+                question(&prompt::Presentation::Anchored(anchor.clone())),
                 anchor,
                 Subject::session(key, cx),
                 mark,
@@ -726,7 +726,14 @@ impl SessionList {
                 cx,
             )
         });
-        let asked = asked.or_else(|| centered(question(), Subject::session(key, cx), window, cx));
+        let asked = asked.or_else(|| {
+            centered(
+                question(&prompt::Presentation::Centered),
+                Subject::session(key, cx),
+                window,
+                cx,
+            )
+        });
         let Some(layer) = asked else {
             return false;
         };
@@ -1753,11 +1760,21 @@ impl RowMenu {
                         let row = asked.key.clone();
                         asking
                             .update(cx, |list, cx| {
-                                list.ask_about_row(
+                                list.ask_about_row_or(
                                     &row,
-                                    || environment::question(&asked, ui),
+                                    |_| environment::question(&asked, ui),
                                     &mark,
                                     environment::confirm,
+                                    |question, subject, window, cx| {
+                                        prompt::ask_fallible(
+                                            question,
+                                            subject,
+                                            &mark,
+                                            environment::confirm_centered,
+                                            window,
+                                            cx,
+                                        )
+                                    },
                                     window,
                                     cx,
                                 )

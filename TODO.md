@@ -62,11 +62,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   recent repositories, edited folders and managed checkouts. An awake host still takes one press. From plan
   `launcher-environments-explain`. Plan: `plans/queue/refresh-before-launcher-wake.md`.
 
-- **Keep centered Stop and Suspend questions open on refusal.** Explain why Suspend or Stop and suspend could not start,
-  including the container Stop alternative. For plain Stop look up the host independently of row filters so ongoing and
-  failed deletions still explain the refusal. Coordinate with confirm-stop-work. From plan
-  `session-pane-cards-offer-help`. Plan: `plans/queue/keep-refused-stop-questions.md`.
-
 - **Keep all four interactive host checks available during automatic updates.** Use a separate bounded multi-slot budget
   for background planning and automatic checks after sign-in. Neither may queue or time out a manual setup, Update or
   Uninstall behind maintenance. Preserve the run limits and R-5PK8W, R-R4XDT and R-WWEPC. From plan

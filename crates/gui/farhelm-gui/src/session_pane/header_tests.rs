@@ -1707,6 +1707,112 @@ fn escape_returns_to_the_terminal_and_cancel_to_the_button(cx: &mut TestAppConte
     assert_eq!(pending(&mut fake), []);
 }
 
+/// The header has its own fallback when the opener has no anchor. Both Stop choices and both questions that wait
+/// for an activity read must stay open on a local refusal. Cancel and Escape retain their different destinations.
+#[gpui::test]
+fn header_answers_without_an_anchor_keep_the_refusal(cx: &mut TestAppContext) {
+    use crate::operations::{OpKey, Work};
+    use crate::session_list::environment_tests::{
+        Provider, connected, environment_host, listing, one, refuse_centered_answer, registry,
+        retry_centered_answer,
+    };
+
+    let (mut fake, _connection) = started(cx);
+    let mut state = crate::session_list::menu_tests::snapshot(&[(session("a"), 0)], false);
+    state.push(registry(&environment_host(
+        Provider::Container,
+        connected(),
+    )));
+    fake.connect(state);
+    cx.run_until_parked();
+    let (main, cx) = test_support::open_view(cx, MainView::new);
+    let pane = cx.update(|_, cx| main.read(cx).session_pane().clone());
+    cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
+    pending(&mut fake);
+    let pressed = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| pane.update(cx, |pane, cx| pane.header.open_question(window, cx)))
+    };
+
+    // Plain Stop asks synchronously. Drop the header's anchors between presentation and dispatch, leaving
+    // the button's actual listener and its displayed session snapshot in place.
+    for (answer, action, dismiss, returns_to) in [
+        ("prompt-confirm", "Stop", "enter", "session-header-stop"),
+        (
+            "prompt-alternative-0",
+            "Stop and suspend",
+            "escape",
+            "terminal-grid",
+        ),
+    ] {
+        test_support::show_next_frame(cx);
+        let at = test_support::center(cx, "session-header-stop");
+        cx.update(|window, cx| {
+            pane.update(cx, |pane, _| pane.header = Default::default());
+            test_support::click_before_redraw(at, window, cx);
+        });
+        test_support::settle(cx);
+        assert_eq!(pressed(cx), Some(Control::Action(Action::Stop)));
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+        refuse_centered_answer(&mut fake, cx, "a", answer, action);
+        cx.simulate_keystrokes(dismiss);
+        test_support::settle(cx);
+        assert_eq!(pressed(cx), None);
+        assert_eq!(focused_id(cx).as_deref(), Some(returns_to));
+        assert!(crate::session_list::environment_tests::pending(&mut fake).is_empty());
+    }
+
+    // A pending Delete replaces the buttons with progress, so the activity read's reply really has no anchor.
+    // End that hold before testing a separate operation taking the session key while the question is up.
+    for (button, control, action, path, body) in [
+        (
+            "session-header-environment",
+            Control::Environment,
+            "Suspend",
+            "/api/hosts/2/suspend",
+            Value::Null,
+        ),
+        (
+            "session-header-stop",
+            Control::Action(Action::Stop),
+            "Stop and suspend",
+            "/api/sessions/a/stop-and-suspend",
+            json!({"refuse_if_tabs_open": true, "refuse_if_agent_running": false, "refuse_if_working": false}),
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let (mut fake, _connection) = started(&mut app);
+        let mut state = crate::session_list::menu_tests::snapshot(&[(session("a"), 0)], false);
+        state.push(registry(&environment_host(Provider::Sandbox, connected())));
+        fake.connect(state);
+        app.run_until_parked();
+        let (main, cx) = test_support::open_view(&mut app, MainView::new);
+        let pane = cx.update(|_, cx| main.read(cx).session_pane().clone());
+        test_support::click(cx, button);
+        let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
+        let ops = cx.update(|_, cx| crate::session::current_operations(cx).unwrap());
+        let key = OpKey::session("a");
+        cx.update(|_, cx| {
+            ops.update(cx, |ops, cx| {
+                ops.hold(&key, Work::EnvironmentDelete, cx).unwrap()
+            })
+        });
+        test_support::settle(cx);
+        assert!(!drawn(cx, button));
+        fake.reply(read, 200, Some(listing(&[session("a")], false)));
+        test_support::settle(cx);
+        assert_eq!(
+            cx.update(
+                |window, cx| pane.update(cx, |pane, cx| pane.header.open_question(window, cx))
+            ),
+            Some(control)
+        );
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        cx.update(|_, cx| ops.update(cx, |ops, cx| ops.release(&key, cx)));
+        refuse_centered_answer(&mut fake, cx, "a", "prompt-confirm", action);
+        retry_centered_answer(&mut fake, cx, "a", "prompt-confirm", path, body);
+    }
+}
+
 /// The open question's button reads as pressed and does not answer or reopen it on a second click, as the row's menu
 /// button is inert while its question is open: a second click must not stack a second question or answer the first.
 /// GPUI's driver record does not carry the expanded state, so "pressed" is read where the button takes it from, the
