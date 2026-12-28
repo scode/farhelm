@@ -703,6 +703,9 @@ struct SourceAction {
     launch_revision: u64,
 }
 
+/// A phase alone cannot authorize waking a replacement installation at the same address.
+type WakeTarget = (Install, &'static str);
+
 /// The automatic folder New or Clone offers for an installation, with its history state and wake eligibility.
 /// An unread history reply can make Launch available without changing the displayed `~`.
 type DefaultFolderTarget = (Install, String, FolderDefault, bool);
@@ -732,9 +735,10 @@ pub(crate) struct Launcher {
     launch_revision: u64,
     /// The [`Self::launch_revision`] each frame showed.
     launch_frame: ActionFrame<u64>,
-    /// A click needs the wake and draft-loss warnings on screen before the button goes down.
-    /// Track them apart from availability, which the press itself can change by settling a typed model.
-    wake_frame: ActionFrame<bool, bool>,
+    /// New and Clone need the installation shown asleep. Source actions have no target here,
+    /// but changing either warning (wake or draft loss) still resets their mouse-down guard.
+    /// Track these apart from availability, which the press can change by settling a typed model.
+    wake_frame: ActionFrame<Option<WakeTarget>, (bool, bool)>,
     /// A keyboard event can redraw the launcher and recover focus from a removed chip before the user sees the
     /// new focus. An Enter in that gap cannot authorize a launch from the unseen frame.
     custom_chips_frame: ActionFrame<Vec<String>>,
@@ -1927,7 +1931,16 @@ impl Launcher {
             .source_frame
             .current()
             .and_then(|action| self.shown_consent(action.shown()?, after_choice, cx));
-        self.press_at(source, Mark::take(cx), window, cx);
+        let wake = self.wake_frame.current();
+        self.press_at(
+            source,
+            wake.as_ref()
+                .and_then(ShownAction::shown)
+                .and_then(Option::as_ref),
+            Mark::take(cx),
+            window,
+            cx,
+        );
     }
 
     /// Authorize Replace with or Restart with only if the presented action was available, the launch revision
@@ -1957,6 +1970,14 @@ impl Launcher {
     fn press_wakes(&self, cx: &App) -> bool {
         self.chosen_host(cx)
             .is_some_and(|host| self.draft.can_wake(host))
+    }
+
+    /// The pinned disclosure for New and Clone. Source actions also guard a change in
+    /// the other direction (asleep to connected) through their own source consent.
+    fn wake_target(&self, cx: &App) -> Option<WakeTarget> {
+        let host = self.chosen_host(cx)?;
+        (!self.ends_a_run() && self.draft.can_wake(host))
+            .then(|| (Install::of(host), phase::host_words(host)))
     }
 
     /// Whether a launch here ends the source's current run. These modes check the frame a press was made on in
@@ -2018,6 +2039,7 @@ impl Launcher {
     fn press_at(
         &mut self,
         answered_source: Option<SourceConsent>,
+        shown_wake: Option<&WakeTarget>,
         mark: Mark,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -2041,6 +2063,22 @@ impl Launcher {
             self.pressed = true;
             self.reveal_wait = true;
             cx.notify();
+            return;
+        }
+        // A recent can change the destination synchronously. Compare after it fills, but before
+        // a setting read or preview can keep the press. A live refusal still explains itself.
+        if let Some(target) = self.wake_target(cx)
+            && shown_wake != Some(&target)
+            && self.refusal(cx).is_none()
+        {
+            // Showing the phase explains this press. If it also took back an accepted
+            // launch, say why that earlier press will never start a session (R-QHP63).
+            if self.checkout_launch_waits() || self.press_waits_for_read() {
+                self.launch_dropped(Note::StaleAnswer(yolo_question::StaleAnswer::Wake), cx);
+            } else {
+                self.note = None;
+                cx.notify();
+            }
             return;
         }
         if self.press_waiting_checkout_launch(mark, cx) {
@@ -2191,11 +2229,7 @@ impl Launcher {
         if checkout.is_some_and(|checkout| !checkout.shown_wake)
             && self.checkout_wake_notice(cx).is_some()
         {
-            self.wake_refused(
-                HostSentence::new("launcher-yolo-checkout-wake-changed")
-                    .text("The host now needs to wake before it can prepare a checkout. Launch again to review the current setup."),
-                cx,
-            );
+            self.checkout_wake_changed(cx);
             return;
         }
         if self.begin_host_wake(yolo_consent, source, mark, window, cx) {
@@ -3321,9 +3355,12 @@ impl Render for Launcher {
         // key, so the button must not look or act busy then.
         let launch_busy = holding || self.checking_setting() || self.hook_inline(cx).is_some();
         let launch_action = self.launch_frame.capture(self.launch_revision, (), window);
-        let wake_action = self
-            .wake_frame
-            .capture(self.press_wakes(cx), source.loses_draft, window);
+        let wake = self.wake_target(cx);
+        let wake_action = self.wake_frame.capture(
+            wake.clone(),
+            (self.press_wakes(cx), source.loses_draft),
+            window,
+        );
         let source_action = if self.ends_a_run() {
             let action = SourceAction {
                 consent: source,
@@ -4031,8 +4068,7 @@ impl Render for Launcher {
                 // typed in the field, which makes it available.
                 let saw_launch =
                     launcher.shows_launch_revision(launch_action.shown_before_press(cx));
-                let saw_wake =
-                    wake_action.shown_before_press(cx) == Some(&launcher.press_wakes(cx));
+                let shown_wake = wake_action.shown_before_press(cx);
                 // A click authorizes only the source warning shown with this button. Using its
                 // own snapshot lets `shown_consent` reject an unseen launch if the button was drawn
                 // as unavailable or a template has applied since.
@@ -4040,11 +4076,17 @@ impl Render for Launcher {
                     if let Some(shown) = action.shown() {
                         let source = launcher
                             .shown_consent(shown, false, cx)
-                            .filter(|_| saw_launch && saw_wake);
-                        launcher.press_at(source, Mark::take(cx), window, cx);
+                            .filter(|_| saw_launch && shown_wake.is_some());
+                        launcher.press_at(source, None, Mark::take(cx), window, cx);
                     }
                 } else if saw_launch {
-                    launcher.press_at(None, Mark::take(cx), window, cx);
+                    launcher.press_at(
+                        None,
+                        shown_wake.and_then(Option::as_ref),
+                        Mark::take(cx),
+                        window,
+                        cx,
+                    );
                 }
             })),
         );
@@ -4066,6 +4108,22 @@ impl Render for Launcher {
                 closing_held,
                 on_launcher(weak.clone(), Launcher::cancel),
             );
+        // The picker can clip the end of a long host name. Keep the phase out of that
+        // label's width budget and in the pinned row even when the form scrolls away.
+        if let Some((_, words)) = wake {
+            let label = format!("Host: {words}");
+            frame = frame.footer_actions(
+                div()
+                    .id("launcher-wake-phase")
+                    .debug_selector(|| "launcher-wake-phase".into())
+                    .role(Role::Label)
+                    .aria_label(label.clone())
+                    .flex_none()
+                    .text_size(metrics::TEXT_SM)
+                    .text_color(theme::color(palette.fg_1))
+                    .child(label),
+            );
+        }
         if wide {
             // Two independent scroll viewports need the same finite space between the pinned header and actions.
             // Give the inline Save panel room in a tall window, and let the frame cap it to the current viewport.

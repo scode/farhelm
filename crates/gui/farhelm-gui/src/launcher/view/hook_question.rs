@@ -226,6 +226,14 @@ impl Launcher {
         }
     }
 
+    /// A read alone does not promise a launch. Only a press accepted during the read
+    /// needs an explanation when a later press supersedes it.
+    pub(super) fn press_waits_for_read(&self) -> bool {
+        self.hook_question
+            .as_ref()
+            .is_some_and(|state| state.press.is_some())
+    }
+
     /// Check once per explicit choice. A failed read leaves ordinary launching available and never offers a write.
     ///
     /// Asks nothing while a launch waits for its checkout folder. A real change of agent has ended that launch by now
@@ -236,11 +244,7 @@ impl Launcher {
     /// ([`Launcher::cancel_changed_press`]), so the read out is the one for this choice, and starting another would lose
     /// the press.
     pub(super) fn check_hook_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let press_waits = self
-            .hook_question
-            .as_ref()
-            .is_some_and(|state| state.press.is_some());
-        if self.checkout_launch_waits() || press_waits {
+        if self.checkout_launch_waits() || self.press_waits_for_read() {
             return;
         }
         let tab = self.draft.tab;

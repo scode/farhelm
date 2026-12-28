@@ -295,6 +295,47 @@ impl Launcher {
         cx.notify();
     }
 
+    /// The answer covered an exact checkout path. Waking the host would let it allocate another one.
+    pub(super) fn checkout_wake_changed(&mut self, cx: &mut Context<Self>) {
+        self.wake_refused(
+            HostSentence::new("launcher-yolo-checkout-wake-changed")
+                .text("The host now needs to wake before it can prepare a checkout. Review the current setup before trying again."),
+            cx,
+        );
+    }
+
+    /// A one-off answer can reach the old button before a redraw. R-45WFZ covers changes the prompt has drawn.
+    /// Only the launcher can check whether the host now needs waking.
+    /// Compare before switching to Guarded so a stale press leaves the draft alone. The permanent answer checks
+    /// the whole launch before both the write and the retry.
+    fn accepts_yolo_destination(&mut self, ask: &YoloAsk, cx: &mut Context<Self>) -> bool {
+        let Some(target) = ask
+            .target
+            .as_ref()
+            .filter(|target| self.matches_yolo_target(target, cx))
+        else {
+            self.yolo_installation_changed(cx);
+            return false;
+        };
+        if self.ends_a_run()
+            || !self.press_wakes(cx)
+            || matches!(&ask.shown, Some(ShownYoloLaunch::Wake(wake)) if &wake.install == target.installation())
+        {
+            return true;
+        }
+        self.clear_press_result();
+        if self.refusal(cx).is_some() {
+            self.drop_waiting_launch(cx);
+            self.pressed = true;
+            cx.notify();
+        } else if ask.checkout_path.is_some() && !ask.shown_checkout_wake {
+            self.checkout_wake_changed(cx);
+        } else {
+            self.launch_dropped(super::Note::StaleAnswer(StaleAnswer::Wake), cx);
+        }
+        false
+    }
+
     /// Ask the pending YOLO question, now that the launcher is shown again for the user's action at `mark`. Asked once:
     /// a question already asked stays as it is.
     pub(in crate::launcher) fn ask_pending_yolo(
@@ -320,10 +361,7 @@ impl Launcher {
                 run: Box::new(move |ask, window, cx| {
                     let mark = Mark::take(cx);
                     let _ = launcher.update(cx, |launcher, cx| {
-                        if !ask.target.as_ref().is_some_and(|target| {
-                            launcher.matches_yolo_target(target, cx)
-                        }) {
-                            launcher.yolo_installation_changed(cx);
+                        if !launcher.accepts_yolo_destination(ask, cx) {
                             return;
                         }
                         launcher.draft.choose_permissions(Some(LaunchPermission::Guarded));
@@ -455,6 +493,8 @@ pub enum StaleAnswer {
     /// settings, as [`StaleAnswer::Launch`]'s do, because those can be as the user left them: the default folder can
     /// move by itself.
     Setup,
+    /// Describe the wake at the time of the refused launch. The alert can outlast the suspension.
+    Wake,
     /// A draft or recovery copy appeared after the last warning the user agreed to.
     Draft,
     /// The registered custom agents are not the ones listed then.
@@ -479,6 +519,10 @@ impl StaleAnswer {
                 .text(" again to confirm."),
             StaleAnswer::Launch => HostSentence::new("launcher-yolo-launch-changed")
                 .text("Your session settings changed. Review them and press ")
+                .text(button)
+                .text(" again."),
+            StaleAnswer::Wake => HostSentence::new("launcher-wake-changed")
+                .text("Launching would have woken the host. Review the current setup and press ")
                 .text(button)
                 .text(" again."),
             StaleAnswer::Setup => HostSentence::new("launcher-setup-offer-launch-changed")
@@ -665,6 +709,10 @@ fn stale_launcher_answer(
             // closed.
             launcher.pressed = true;
             launcher.note = None;
+        } else if !launcher.ends_a_run() && launcher.press_wakes(cx) {
+            // A newly sleeping host changes what the answer would do even when every
+            // setting remains as the user left it.
+            launcher.note = Some(super::Note::StaleAnswer(StaleAnswer::Wake));
         } else {
             launcher.note = Some(super::Note::StaleAnswer(StaleAnswer::Launch));
         }
@@ -706,6 +754,8 @@ fn launcher_owner(launcher: WeakEntity<Launcher>) -> Owner {
                 // Saving succeeded independently of any remaining checks before dispatch.
                 if let AnswerKind::Permanent = kind {
                     launcher.setting_saved(ask);
+                } else if !launcher.accepts_yolo_destination(ask, cx) {
+                    return;
                 }
                 if let Some(target) = ask.target.clone() {
                     let checkout = ask.asked_checkout();

@@ -368,10 +368,10 @@ linux/launcher-agent-registration-loading--dark.png 914dfe861f6ebc0c01c35a1499da
 linux/launcher-agent-registration-loading--light.png 9329d4f779a6c5259783e5e988b131505156bdc0
 linux/launcher-agent-registration-unavailable--dark.png 57a004feae7d8762c9a9393d44baf95b342001da
 linux/launcher-agent-registration-unavailable--light.png 96cd546b2e9542116ba5a9aafa3484b6ad6dd17a
-linux/launcher-checkout-on-suspended-host--dark.png dc4f9c3743b39f0b342e300625f8906e09f45de8
-linux/launcher-checkout-on-suspended-host--light.png 3580ae9c4d83faa86e84cba1004cb126ab4331ac
-linux/launcher-checkout-on-unverified-host--dark.png fb678e714f6a15e88b449799b3020419575c2269
-linux/launcher-checkout-on-unverified-host--light.png 1ddbefcd3387fe9f4c004e540468b56a7e5cde30
+linux/launcher-checkout-on-suspended-host--dark.png dc5a13bf5a18b24a0e20b597b7068e45fd481b31
+linux/launcher-checkout-on-suspended-host--light.png 576660e8d5315eb2bd7ab834e34035031e57cff1
+linux/launcher-checkout-on-unverified-host--dark.png b4c2f75c7d154cfa896acf50d0001517b1d1e83f
+linux/launcher-checkout-on-unverified-host--light.png 7961419ae254e717c0acfc48e728e3e9f3a5e98a
 linux/launcher-checkout-preview-wake-refusal--dark.png e5c7ad6c80866913e0141b57295daf778a151699
 linux/launcher-checkout-preview-wake-refusal--light.png 71721f69b18ddeb6828c5b23b4d109e4aafdd800
 linux/launcher-command-registration-deleted--dark.png 32a737662abb8b829825d6cef021ab64ea095fa4
@@ -402,8 +402,8 @@ linux/launcher-custom-restart-menu--dark.png 7d360782ffc9c3a6cc703ce8b5aee34ef89
 linux/launcher-custom-restart-menu--light.png f4f8ab863a8ecd1077383384a481750b277bfa65
 linux/launcher-custom-yolo-question--dark.png fec569002d874c6b0a8c29f10b212f2ca3530a92
 linux/launcher-custom-yolo-question--light.png 51a130f9fd8025ae183f21379275b97b47a1df26
-linux/launcher-deleted-custom-quick-launch--dark.png d6a14598eb5ba8567caaed8c5e423fcd2a5f3e9c
-linux/launcher-deleted-custom-quick-launch--light.png 525eb1f02d5b10318bbd5ff0b88ff50611bbb2ff
+linux/launcher-deleted-custom-quick-launch--dark.png 5d8ceca40f079bc7b61ef961fd7094aa3e604322
+linux/launcher-deleted-custom-quick-launch--light.png 6ae8a618c2db8043b2c7b7f437e2b976f439f552
 linux/launcher-experimental-agent--dark.png 301b86ea1829685877a19c7e2ac8f32ddeb08c24
 linux/launcher-experimental-agent--light.png 4b1b7a36a9e9de24fbb69f7fbc288ee19db4a30b
 linux/launcher-experimental-agent-narrow--dark.png 7ba6b87abf55e16d5aa14fe840ee6ca535255dac
@@ -418,8 +418,8 @@ linux/launcher-incomplete-custom-quick-launch--dark.png 77e7faca822bdd765179a5f5
 linux/launcher-incomplete-custom-quick-launch--light.png b6d346dedac444f5223a2551ac5a11d7bc43211d
 linux/launcher-incomplete-template--dark.png 6667f43b63b310c7c67a7af3f1a10a0d5ee741cd
 linux/launcher-incomplete-template--light.png a1b3c77f4bc5dba1a315cbcb4c99c6e4dcd80732
-linux/launcher-late-wake-failure--dark.png e6a64fb58b0fb3efb0efdc6cb14e04463cba22e4
-linux/launcher-late-wake-failure--light.png 8adce9af5c2669fbb69f094dc7b195050aebd9b9
+linux/launcher-late-wake-failure--dark.png e7d5ebe93f4dd42639b86d519e2b41ff18b95477
+linux/launcher-late-wake-failure--light.png 462a682b8e885bdac70b387d39064b2402c59142
 linux/launcher-managed-checkout--dark.png 760d0e1f9f3701ad5bb9a37f2c80c868558d562b
 linux/launcher-managed-checkout--light.png 8a723711b60a0896587b5033b63b9d311666ae9c
 linux/launcher-managed-checkout-narrow--dark.png 25330e8464c9b139d8fe24d9656031475485359b

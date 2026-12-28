@@ -60,7 +60,8 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 - R-5QZ93: The helm remembers bounded recent agent-launch setups and folders per target-install identity; a retargeted
   row cannot expose old history.
 - R-Q6GC6: A recent row fills every saved choice and destination; Enter on its highlight from the empty field launches,
-  unless filling the form drops a waiting template (R-4VP47); a query result only fills.
+  unless filling the form drops a waiting template (R-4VP47) or the press would wake a host without meeting R-MQ2SJ; a
+  query result only fills.
 - R-BMT37: Folder search uses the bounded history, never a recursive walk; browsing asks the supervisor for one bounded
   directory level.
 - R-CHJ9S: The Recent group appears in launcher results only when it has matches for the current filter.
@@ -124,8 +125,10 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 
 **Waking a host**
 
-- R-MQ2SJ: An accepted launch keeps the launcher hidden through a host wake; after reconnect it sends its create (fresh
-  checkouts get a new preview first).
+- R-MQ2SJ: In visible New and Clone, a press may wake an existing host only if the frame on screen when the press began
+  showed that same installation needed waking. If a wake is needed but was not shown for that installation, keep the
+  draft, show the current state and wait for a fresh press. An accepted launch keeps the launcher hidden through a host
+  wake; after reconnect it sends its create (fresh checkouts get a new preview first).
 - R-VQZWW: Busy retries and connection waiting share one 60-second budget, paused by an accepted Resume and the
   provider's Resuming phase.
 - R-H7CQF: When the 60-second wait expires, the launcher returns with its draft and says why; a later connection cannot
@@ -367,11 +370,13 @@ test:crates/farhelm-helm/src/store.rs::create_history_evicts_by_creation_sequenc
 ### R-Q6GC6: Using a recent setup
 
 A recent row fills every saved choice and destination. Clicking it fills the form. When the empty command field's
-keyboard highlight is on that row, Enter also launches it through the ordinary Launch path. If filling the form drops a
-waiting template, that Enter launches nothing (R-4VP47). A query result for a recent setup fills the form without
-launching.
+keyboard highlight is on that row, Enter also launches it through the ordinary Launch path. If the wake check in R-MQ2SJ
+fails, Enter fills the form and waits for a fresh press. If filling the form drops a waiting template, that Enter
+launches nothing (R-4VP47). A query result for a recent setup fills the form without launching.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::a_click_fills_and_enter_launches,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::recent_checkout_enter_across_suspension_fills_without_waking,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_suspended_recent_checkout_can_replace_a_new_environment_in_one_press,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::enter_on_a_recent_setup_that_drops_a_template_launches_nothing,
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_recent_setup_from_search_fills_and_launches_nothing
 
@@ -633,12 +638,22 @@ test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_timed_out_rest
 
 ### R-MQ2SJ: The launcher stays hidden through a wake
 
+In visible New and Clone, a press may wake an existing host only if the frame on screen when the press began showed that
+same installation needed waking. If a wake is needed but was not shown for that installation, keep the draft, show the
+current state and wait for a fresh press. This includes Enter on a recent setup. Showing the new state while the mouse
+button is down does not count. A connected host needs no extra press.
+
 The wake is R-6J06Y's. Once the host reconnects, an existing-folder launch can send its create, and a fresh checkout
 obtains its preview on the new connection before sending it.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_wake_uses_the_fresh_connection_and_the_unsuffixed_host_name,
-review
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::new_and_clone_wake_only_a_host_shown_asleep,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::an_awake_host_needs_one_press,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_shown_wake_does_not_cover_a_replacement_installation,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_connected_frame_retires_the_previous_wake,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_stale_press_cannot_wait_for_the_setup_read,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_yolo_answer_cannot_wake_a_host_shown_connected, review
 
 ### R-VQZWW: One 60-second budget
 

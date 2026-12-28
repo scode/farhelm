@@ -200,6 +200,9 @@ pub(super) struct SearchBox {
     start_highlight: Option<SetupSource>,
     /// Enter uses the displayed start row or main action. A resize can withdraw the row before its next frame is shown.
     start_enter_frame: ActionFrame<Option<SetupSource>>,
+    /// The choice can stay valid across suspension. Its wake disclosure gates launching,
+    /// independently of the choice frame that lets Enter fill the form.
+    recent_wake: ActionFrame<super::WakeTarget>,
     /// The highlighted recent setup or template that was withdrawn (the pane narrowed away, even before a frame drew the
     /// pick), until a frame has been shown since.
     /// Enter in that gap explains the lost choice (R-WHFSN) instead of dropping silently, so a user who pressed it for
@@ -740,6 +743,7 @@ impl Launcher {
         let wide = command_pane_fits(window);
         if !wide {
             self.withdraw_start_choice();
+            self.search_box.recent_wake.clear();
         }
         let inline = self.search_box.inline_results;
         if self.search_open(window, cx) && wide != inline {

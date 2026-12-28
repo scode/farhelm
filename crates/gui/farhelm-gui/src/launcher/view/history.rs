@@ -318,7 +318,7 @@ impl Launcher {
         };
         key.verified
             && key.install == Install::of(host)
-            && (self.draft.can_wake(host)
+            && (self.draft.existing_wake_provider(host).is_some()
                 || matches!(
                     host.state,
                     HostStateView::EnvironmentChanging {
@@ -332,7 +332,7 @@ impl Launcher {
     /// A retained reply is never a source of working directories or preview authority.
     fn suspended_checkout_setups(&self, cx: &App) -> Option<&LaunchHistoryReply> {
         let host = self.chosen_host(cx)?;
-        (self.draft.can_wake(host) && self.retains_checkout_setups(cx))
+        (self.draft.existing_wake_provider(host).is_some() && self.retains_checkout_setups(cx))
             .then(|| self.history.answered.as_ref().map(|(_, reply)| reply))
             .flatten()
     }

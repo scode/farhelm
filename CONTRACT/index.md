@@ -68,6 +68,16 @@ tag = "permanent"
 reason = "stays in ."
 
 [[trigger]]
+name = "launcher-template-presentation"
+question = "Does a launch press still require a frame showing the last applied template batch?"
+paths = [
+  "crates/gui/farhelm-gui/src/launcher/view.rs",
+  "crates/gui/farhelm-gui/src/launcher/view/search/start.rs",
+  "crates/gui/farhelm-gui/src/launcher/view/hook_question.rs",
+]
+open = ["crates/gui/farhelm-gui/src/templates/INTERNALS.md"]
+
+[[trigger]]
 name = "cached-session-rows"
 question = "Can the helm still read the session rows it cached before an upgrade?"
 paths = ["crates/farhelm-proto/src/lib.rs","crates/farhelm-helm/src/store.rs"]
