@@ -9,7 +9,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [landing 3f1acf] `keep-refused-stop-questions.md` — Keep centered Stop and Suspend questions open when the action cannot start and explain deletion even on filtered rows.
 - [landing 5d1565] `isolate-automatic-host-checks.md` — Keep all four interactive host checks available during automatic updates.
 - [complete] `keep-modal-window-controls.md` — Keep the window title bar usable over dialogs.
-- [complete] `route-capture-admission.md` — Expose conversation report admission rules to agent checks.
+- [landing 35ac45] `route-capture-admission.md` — Expose conversation report admission rules to agent checks.
 - [complete] `route-conversation-pins.md` — Expose conversation pin rules to the supervisor store.
 - [complete] `route-launcher-search.md` — Expose search rules to the launcher view.
 - [in-flight 1f76f9] `contain-modal-input-focus.md` — Keep input-method text inside the active dialog, question or menu.
