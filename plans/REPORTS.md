@@ -21,7 +21,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`remove-prompt-strip-exp`](reports/remove-prompt-strip-exp.report.md) landed 2026-12-27 in #7052: Remove `· exp` from the Farhelm prompt strip
 - [`qualify-uninstall-link-removal`](reports/qualify-uninstall-link-removal.report.md) landed 2026-12-27 in #7055: Protect unrelated Terminal commands in Mac removal advice.
 - [`codex-model-confirm-and-notices`](reports/codex-model-confirm-and-notices.report.md) landed 2026-12-28 in #7058, #7061, #7062: Show the selected Codex model immediately, confirm switches for Restart, and handle startup notices
-- [`distinguish-cancelled-host-signin`](reports/distinguish-cancelled-host-signin.report.md) landed 2026-12-28 in #7070: End cancelled Uninstall, Update and Re-run sign-ins quietly only after confirmed disconnection before confirmation or start.
 - [`keep-refused-stop-questions`](reports/keep-refused-stop-questions.report.md) landed 2026-12-28 in #7066: Keep centered Stop and Suspend questions open when the action cannot start and explain deletion even on filtered rows.
 - [`isolate-automatic-host-checks`](reports/isolate-automatic-host-checks.report.md) landed 2026-12-28 in #7074: Keep all four interactive host checks available during automatic updates.
 - [`route-capture-admission`](reports/route-capture-admission.report.md) landed 2026-12-28 in #7072: Expose conversation report admission rules to agent checks.
