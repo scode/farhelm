@@ -109,3 +109,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`show-full-launcher-permission-help`](reports/show-full-launcher-permission-help.report.md) landed 2026-12-28 in #7068: Show the full permission warning in launcher help.
 - [`retain-refused-checkout-edits`](reports/retain-refused-checkout-edits.report.md) landed 2026-12-28 in #7067: Keep refused checkout edits available for correction and show conflicting saved values before overwrite.
 - [`retire-host-launch-refusals`](reports/retire-host-launch-refusals.report.md) landed 2026-12-28 in #7071: Clear seen host refusals when launching ends and keep unseen ones with retry advice.
+- [`distinguish-cancelled-host-signin`](reports/distinguish-cancelled-host-signin.report.md) landed 2026-12-28 in #7070: End cancelled Uninstall, Update and Re-run sign-ins quietly only after confirmed disconnection before confirmation or start.
