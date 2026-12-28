@@ -12,16 +12,16 @@
 - [Files and attachments](#files-and-attachments) (9)
 - [Host setup and connections](#host-setup-and-connections) (56)
 - [Installation and updates](#installation-and-updates) (27)
-- [Keyboard and accessibility](#keyboard-and-accessibility) (26)
+- [Keyboard and accessibility](#keyboard-and-accessibility) (24)
 - [Launch templates](#launch-templates) (21)
-- [Launcher](#launcher) (58)
+- [Launcher](#launcher) (55)
 - [Notifications and feedback](#notifications-and-feedback) (14)
 - [Prompts and forms](#prompts-and-forms) (30)
 - [Requests and approvals](#requests-and-approvals) (7)
 - [Sessions and window controls](#sessions-and-window-controls) (73)
 - [Settings and configuration transfer](#settings-and-configuration-transfer) (20)
 - [Terminal and shell tabs](#terminal-and-shell-tabs) (25)
-- [Tunnels](#tunnels) (7)
+- [Tunnels](#tunnels) (4)
 
 ## Agent commands
 
@@ -989,14 +989,6 @@
 
 ## Keyboard and accessibility
 
-- [`marking-sessions-needs-a-mouse.md`](marking-sessions-needs-a-mouse.md) — A keyboard user cannot mark sessions, so
-  every bulk action (Stop, Delete, Restart, Replace, moving to a group, muting) is out of reach, including restarting
-  all interrupted sessions after a reboot.
-
-- [`no-key-leaves-a-focused-terminal.md`](no-key-leaves-a-focused-terminal.md) — Once a session's terminal has focus, a
-  keyboard user has no key that reaches the sidebar, the filters, the session's buttons, the hints above the terminal,
-  Hosts or Settings. They need a mouse.
-
 - [`quick-switcher-highlight-silent.md`](quick-switcher-highlight-silent.md) — A screen reader user moving through the
   quick switcher with the arrow keys is not told which session Enter will open, and two sessions with the same title
   sound alike because the rows give no host or folder.
@@ -1209,14 +1201,6 @@
   repository is being prepared on a host, a new session waits for it with an empty terminal and soon reads Idle, with
   nothing saying that it waits, for minutes or without limit if the other one is at a password prompt.
 
-- [`browse-result-hidden-below-form.md`](browse-result-hidden-below-form.md) — Pressing Browse beside Folder shows
-  nothing while the host is asked, and the folder list or error then appears at the very end of the form, below all
-  agent options and without scrolling, so the button looks broken.
-
-- [`browse-closes-at-every-folder.md`](browse-closes-at-every-folder.md) — Every row in the Browse list, including
-  Parent, picks that folder and closes the list, so reaching a folder four levels down means pressing Browse, scrolling
-  and choosing again at each level.
-
 - [`typed-repository-not-selected.md`](typed-repository-not-selected.md) — A user who types `acme/bar` in Repository and
   presses Tab sees the field filled in, yet Launch answers "Select a GitHub repository before launching" until they go
   back and press Enter or click the same text in the list.
@@ -1316,10 +1300,6 @@
 - [`yolo-stop-asking-hides-the-undo.md`](yolo-stop-asking-hides-the-undo.md) — 'Start, and don't ask again on this host'
   turns the YOLO question off for a host for good and doesn't say that this can be undone or where, unlike the app's
   other such answers (`launcher/view/yolo_question.rs:646`).
-
-- [`browse-lists-hidden-folders-first.md`](browse-lists-hidden-folders-first.md) — Browse usually starts in the home
-  folder, where it lists `.cache`, `.config`, `.ssh` and every other hidden folder first, each as a full path, so the
-  user has to scroll past them to find a project.
 
 - [`folder-field-never-completes-paths.md`](folder-field-never-completes-paths.md) — The Folder field opens a list that
   filters as the user types, but it knows only folders used before, so a new folder's whole path has to be typed from
@@ -1636,9 +1616,8 @@
   text size the minus or plus button looks and explains itself as usual, but pressing it does nothing, so it seems
   stuck.
 
-- [`mac-menu-lacks-settings.md`](mac-menu-lacks-settings.md) — A Mac user who presses Cmd+, or opens the app menu to
-  find Settings finds nothing there; Check for Updates and Help are missing from the menu bar too, and Settings has no
-  shortcut at all.
+- [`mac-menu-lacks-settings.md`](mac-menu-lacks-settings.md) — Settings now has a menu item and shortcut. Check for
+  Updates and Help are still missing from the Mac menu bar.
 
 - [`full-screen-lost-at-relaunch.md`](full-screen-lost-at-relaunch.md) — A user who keeps Farhelm in full screen gets an
   ordinary window after every relaunch, including Restart to update, and has to enter full screen again.
@@ -1964,9 +1943,8 @@
   "font", "zoom" or "keyboard shortcuts" answers "No matches" and suggests other words, although Farhelm has these
   controls elsewhere, so the user concludes that they do not exist.
 
-- [`added-form-rows-start-unfocused.md`](added-form-rows-start-unfocused.md) — After Add tunnel in Host settings or a
-  recipe, or New recipe in Settings, typing goes nowhere because focus is not in the new form's first field, while New
-  credential starts in its name.
+- [`added-form-rows-start-unfocused.md`](added-form-rows-start-unfocused.md) — Add tunnel now focuses the new port. New
+  recipe in Settings still needs checking.
 
 ## Terminal and shell tabs
 
@@ -2083,14 +2061,3 @@
 - [`tunnel-retry-seconds-never-count-down.md`](tunnel-retry-seconds-never-count-down.md) — Hosts says 'Tunnels failed
   (retrying in 30s)' and the number stays the same until the next failure, so a user who fixed the cause cannot tell
   when Farhelm tries again.
-
-- [`tunnel-save-error-names-no-row.md`](tunnel-save-error-names-no-row.md) — With several tunnels, one empty or mistyped
-  port makes Save answer only 'Tunnel ports must be from 1 to 65535', with no row or field named or marked, even when
-  the box is just empty.
-
-- [`tunnel-limit-greys-add-button.md`](tunnel-limit-greys-add-button.md) — In a host's settings the Add tunnel button is
-  disabled after 32 tunnels, and neither the page nor the button's help says that there is a limit.
-
-- [`tunnel-row-boxes-lose-their-labels.md`](tunnel-row-boxes-lose-their-labels.md) — A tunnel row's three boxes are
-  named only by grey hints that vanish once filled, and 'Host' in Host settings means a machine on the user's side, so
-  '8080 → localhost : 3000' is easily misread.

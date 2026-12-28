@@ -120,3 +120,17 @@ them. Approved.
 
 Keep this effort open. The maintainer will return to it. This review adds no new batch beyond the specific follow-ups
 above.
+
+## Review of browse-launch-folders
+
+[#7164](https://github.com/scode/farhelm/pull/7164/changes) Approved. You can explore folders in New and Clone without
+changing Folder until you choose Use. A failed read leaves the last readable level available.
+
+Continue the session navigation work. Keep the effort open and leave completion while typing for later. The maintainer
+accepted both confident recommendations for Plan follow-ups.
+
+- Explain why Browse omitted folders whose names aren't valid UTF-8. Show a count, examples and rename advice without
+  hiding usable folders. Stop for reassessment if this needs more than a compatible addition to the listing and a
+  warning.
+- Ignore a click if a different folder, host or home choice replaces the pressed row in the Folder dropdown. Test a
+  refresh during the click. Home and Local home both put `~` in Folder, so a wrong pick could be hard to spot.
