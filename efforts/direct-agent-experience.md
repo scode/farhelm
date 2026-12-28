@@ -3936,3 +3936,36 @@ growing replies and a moving reader. The synthetic delay is in frames and has no
 often does real output already arrive together? Can Farhelm reuse unchanged rows while preserving scroll position and
 showing corrections and requests immediately? I would measure that narrow alternative before introducing any wait for
 more output.
+
+## Review of prompt-strip-agent-name
+
+[#7120](https://github.com/scode/farhelm/pull/7120/changes) The prompt identifies the agent even while its settings are
+loading. Approved.
+
+## Review of indent-work-summaries
+
+[#7127](https://github.com/scode/farhelm/pull/7127/changes) Expanding a stretch of work keeps the surrounding replies
+aligned. Approved.
+
+## Review of codex-context-meter
+
+[#7128](https://github.com/scode/farhelm/pull/7128/changes) The percentage by the prompt estimates context use from the
+last call. Approved.
+
+## Review of measure-codex-input
+
+[#7159](https://github.com/scode/farhelm/pull/7159/changes) Typing alone skipped most history work. Small additions to a
+growing reply repeated it, and holding updates back delayed corrections and approvals. Approved.
+
+Continue with one Plan follow-ups item. Compare reuse of unchanged replies and timing information at 400 and 8,000
+entries, reverse the typing-only test order and check tables, reading position, selection, memory and immediate
+corrections and approvals. Ship in this step if the savings are substantial, behavior matches a full rebuild and the
+implementation stays simple. Otherwise record the measurements and stop. The replay cannot establish real
+keyboard-to-display latency.
+
+## Review of visible-quit-warnings
+
+[#7151](https://github.com/scode/farhelm/pull/7151/changes) History by itself no longer prompts on quit. Approved. Plan
+the confident follow-ups in Plan follow-ups. Name filtered sessions by title and host when known, and let people copy
+local drafts and recoverable messages from Session unavailable with their delivery status. Leave tracking hidden
+sessions, conflicting launch reports and partial answers out of this step.
