@@ -113,3 +113,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`keep-refused-stop-questions`](reports/keep-refused-stop-questions.report.md) landed 2026-12-28 in #7066: Keep centered Stop and Suspend questions open when the action cannot start and explain deletion even on filtered rows.
 - [`isolate-automatic-host-checks`](reports/isolate-automatic-host-checks.report.md) landed 2026-12-28 in #7074: Keep all four interactive host checks available during automatic updates.
 - [`route-capture-admission`](reports/route-capture-admission.report.md) landed 2026-12-28 in #7072: Expose conversation report admission rules to agent checks.
+- [`route-conversation-pins`](reports/route-conversation-pins.report.md) landed 2026-12-28 in #7073: Expose conversation pin rules to the supervisor store.

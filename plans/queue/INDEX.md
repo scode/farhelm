@@ -4,7 +4,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [complete] `refresh-before-launcher-wake.md` — Require a fresh press when a host falls asleep before New or Clone can launch.
 - [complete] `keep-modal-window-controls.md` — Keep the window title bar usable over dialogs.
-- [landing b9c1d9] `route-conversation-pins.md` — Expose conversation pin rules to the supervisor store.
 - [landing 4b9d96] `route-launcher-search.md` — Expose search rules to the launcher view.
 - [complete] `contain-modal-input-focus.md` — Keep input-method text inside the active dialog, question or menu.
 - [complete] `scroll-dialog-messages.md` — Make long dialog messages scrollable from the keyboard by default.
