@@ -105,6 +105,28 @@ pub struct HostText {
 }
 
 impl HostText {
+    /// The bytes an ellipsis would replace. A Markdown path that can be shortened must
+    /// keep its fold action even when the whole path is currently visible.
+    pub(crate) fn path_omission(&self, path: Range<usize>, limit: usize) -> Option<Range<usize>> {
+        let text = self.presentation.get(path.clone())?;
+        if text.chars().count() <= limit {
+            return None;
+        }
+        // Keep the slash with the filename, however long it is. Prefer a complete
+        // leading directory when it fits. A bare filename has no middle to lose.
+        let end = text.trim_end_matches('/').rfind('/')?;
+        let budget = limit.saturating_sub(1 + text[end..].chars().count()).max(1);
+        let (limit, _) = text[..end].char_indices().nth(budget)?;
+        let start = text[..limit]
+            .rfind('/')
+            .filter(|&i| i > 0)
+            .map_or(limit, |i| i + 1);
+        if text[start..end].chars().count() < 2 {
+            return None;
+        }
+        Some(path.start + start..path.start + end)
+    }
+
     /// Take a host-supplied value. Call this where the GUI first reads a host-authored field (a session title, a host
     /// name, a model name, an error message relayed from a supervisor), not later at drawing time.
     pub fn from_host(raw: impl Into<Arc<str>>) -> Self {
@@ -722,23 +744,7 @@ impl HostSentence {
             Part::Emphasized(value, styles) => (value, Some(styles)),
             Part::App(..) | Part::Mono(_) => return None,
         };
-        let text = value.presentation.get(path.clone())?;
-        if text.chars().count() <= limit {
-            return None;
-        }
-        // Keep the slash with the filename, however long it is. Prefer a complete
-        // leading directory when it fits. A bare filename has no middle to lose.
-        let end = text.trim_end_matches('/').rfind('/')?;
-        let budget = limit.saturating_sub(1 + text[end..].chars().count()).max(1);
-        let (limit, _) = text[..end].char_indices().nth(budget)?;
-        let start = text[..limit]
-            .rfind('/')
-            .filter(|&i| i > 0)
-            .map_or(limit, |i| i + 1);
-        if text[start..end].chars().count() < 2 {
-            return None;
-        }
-        let cut = path.start + start..path.start + end;
+        let cut = value.path_omission(path.clone(), limit)?;
         let mut shown = value.presentation.to_string();
         shown.replace_range(cut.clone(), "…");
         value.presentation = shown.into();
@@ -1245,6 +1251,12 @@ impl TextProbe {
             .links
             .iter()
             .position(|range| range.start <= index && index < range.end)
+    }
+
+    /// One box per painted line, in window coordinates. A press can outlive a redraw that moved or rewrapped a
+    /// link without changing which link lies under the pointer. Keep these boxes with the press to tell.
+    pub(crate) fn link_boxes(&self, index: usize) -> Option<Vec<Bounds<Pixels>>> {
+        self.0.borrow().as_ref()?.link_boxes(index)
     }
 
     /// Whether all of link `index` can be seen: painted, and cut off nowhere by what surrounds it. Something drawn on

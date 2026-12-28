@@ -382,8 +382,8 @@ test:attached/tests.rs::a_link_that_replaces_an_oversized_one_is_not_blamed_on_t
 
 ### R-SZ05K: A loopback click needs a known destination at mouse down
 
-Beyond R-47Y29: `Destination::admit` (`tunnels.rs`) decides for both surfaces. Locality comes from the session's tunnel
-list, unknown until its first successful read.
+Beyond R-47Y29: `Destination::admit_route` (`tunnels.rs`) decides for both surfaces. Locality comes from the session's
+tunnel list, unknown until its first successful read.
 
 For a remote session the display must name the host and port, offer a tunnel or say there is none, and have been
 presented whole, again after a frame clips or covers it (R-E8249). A changed destination or hint host at release is

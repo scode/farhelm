@@ -137,10 +137,13 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   bullets aligned and preserve the narrow-pane failure indication.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
-- R-99F5K: Beyond R-Z6HX9/R-EAST9/R-47Y29: on macOS, remote loopback links, tunnelable or not, require the remote-host
-  hover presented, visible and uncovered at press (a click without it is refused with the terminal's explanation),
-  Cmd-click tunnels with consent or is refused when no tunnel can carry the link, other clicks open locally, and tunnel
-  failures show in the terminal's notice unless inert (local/non-Mac exclusions in detail).
+- R-99F5K: On every platform opening a qualifying web label requires full, presented, uncovered disclosure of its
+  browser destination and applicable warnings at press. Keep the same occurrence, route and disclosure through release.
+  An early or oversized reveal under R-Z6HX9 opens nothing. On macOS, remote loopback links (R-EAST9, R-47Y29),
+  tunnelable or not, require the remote-host hover presented, visible and uncovered at press (a click without it is
+  refused with the terminal's explanation), Cmd-click tunnels with consent or is refused when no tunnel can carry the
+  link, other admitted primary clicks open locally, and tunnel failures show in the terminal's notice unless inert
+  (local/non-Mac exclusions in detail).
 
 ## Rules
 
@@ -627,21 +630,35 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_text_size_shortcut_st
 
 ### R-99F5K: A remote loopback address's hover and tunnel
 
-The transcript's web addresses open on click (R-Z6HX9), subject to hover disclosure, and a remote session's loopback
-address (R-RN9SB's set) offers the terminal's tunnel (R-EAST9). In the Mac app, the hover reads the session's tunnels
-(shared with its shell tabs, R-CZFGC) and, once the helm says the session's host is remote, shows the terminal's
-destination display with its tunnel hint (R-2VP7A): the host and port, Cmd-click to open it through a tunnel, and that a
-plain click opens it on this Mac. A display already open takes the hint's new words when the tunnels are read again. Cmd
-with no other modifier opens the address through the session's tunnel, asking R-Z0J91's first-tunnel consent; any other
-click opens its parsed serialization on this Mac. Either happens only once that display was presented on screen, fully
-visible and uncovered; a click while it was not is refused with the terminal's explanation. An address no tunnel can
-carry (over 4096 bytes, or on port 0) gets the same wait and display, whose hint says that no tunnel can open it and
+Printed addresses follow R-2VP7A. On every platform, hovering over a qualifying Markdown web label (R-NFHM0) underlines
+it, shows a pointing hand and discloses the real host, port and full serialized browser URL beside the pointer. Include
+the terminal's warnings about what the label says (R-GVP2M, R-NR8DB, R-1A5SK). Hover neither visits the address nor
+changes the transcript's layout, Tab order or copied text.
+
+Opening from the label requires that this entire disclosure, including any tunnel hint, has already been presented fully
+visible and uncovered at press (R-E8249). No timer applies. Cancel if the occurrence, disclosure or route changes before
+release, including a modifier change that switches between opening locally and tunneling. A valid early click or one
+whose panel cannot fit reveals the address under R-Z6HX9 without opening it. Keep the Mac loopback refusal explanation
+even then (R-47Y29).
+
+In the Mac app, a remote session's loopback address (R-RN9SB's set) offers the terminal's tunnel (R-EAST9). Hovering
+over a loopback link reads the session's tunnels (shared with its shell tabs, R-CZFGC) and, once the helm says the
+session's host is remote, shows the terminal's destination display with its tunnel hint (R-2VP7A). It names the session
+host and port and explains that Cmd-click tunnels and a plain click opens on this Mac. A display already open takes the
+hint's new words when the tunnels are read again. Cmd with no other modifier opens the address through the session's
+tunnel, asking R-Z0J91's first-tunnel consent. Never fall back to a local open on refusal, cancellation or failure. Any
+other admitted primary click opens its parsed serialization on this Mac. Either happens only once that display was
+presented on screen, fully visible and uncovered. Otherwise refuse with the terminal's explanation. An address no tunnel
+can carry (over 4096 bytes, or on port 0) gets the same wait and display, whose hint says that no tunnel can open it and
 Cmd-click won't, and its Cmd-click is refused with the terminal's explanation (R-47Y29, R-SZ05K). A failed tunnel read,
 open or close shows in the terminal's tunnel notice over the top of the transcript (R-14Z7Z), not drawn while the
-surface is inert. A local session's loopback address gets no such hover and no tunnel, as R-RN9SB gives it no offer, and
-neither does any address outside the Mac app.
+surface is inert. A local session's loopback address gets no tunnel hint or tunnel (R-RN9SB). Outside the Mac app there
+is no locality lookup, tunnel hint or tunnel. The label still needs disclosure in both cases.
 
 enforced_by: test:tests.rs::a_remote_loopback_address_offers_a_tunnel_and_a_plain_click_opens_it_here,
+test:tests.rs::web_label_needs_a_presented_disclosure, test:tests.rs::web_label_changed_route_cancels_the_click,
+test:tests.rs::web_label_tunnels_only_after_consent,
+test:tests.rs::web_label_pending_locality_reveals_only_the_pressed_occurrence,
 test:tests.rs::a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm,
 test:tests.rs::with_consent_a_cmd_click_opens_at_once_and_a_refusal_shows_until_dismissed,
 test:tests.rs::a_shorter_serialization_cannot_qualify_an_overlong_link_for_a_tunnel,

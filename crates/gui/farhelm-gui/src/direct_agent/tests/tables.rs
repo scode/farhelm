@@ -590,17 +590,7 @@ fn copy_table_copies_what_every_cell_shows(cx: &mut TestAppContext) {
     h.attach(snapshot(vec![reply(table)], None, Vec::new()));
     assert!(h.named("Copy table").is_none(), "still arriving");
     h.send(notice("after"));
-    let writes = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
-    let button = h.place("Copy table").center();
-    h.click_at(button);
-    assert_eq!(
-        h.clipboard().as_deref(),
-        Some("A\tB\tC\n1\t\tx\n2<U+0009>b\n| 3 | 4 | 5 | 6 |\nname\tp | q\t")
-    );
-    assert_ne!(
-        h.cx.update(|_, cx| crate::components::clipboard_writes(cx)),
-        writes
-    );
+    h.assert_table_copy("A\tB\tC\n1\t\tx\n2<U+0009>b\n| 3 | 4 | 5 | 6 |\nname\tp | q\t");
 }
 
 /// Why this matters: selecting rows is how everything else in the transcript is copied, and a panned table shows only
@@ -631,6 +621,237 @@ fn a_selection_copies_whole_table_rows(cx: &mut TestAppContext) {
         line(&|column| format!("cell1x{column}")),
     ];
     assert_eq!(h.clipboard(), Some(expected.join("\n")));
+}
+
+impl Harness<'_> {
+    /// Copy through the button to include any addresses the view has revealed. Check the write
+    /// count too, since two successive copies can have the same contents.
+    fn assert_table_copy(&mut self, expected: &str) {
+        let button = self.place("Copy table").center();
+        let writes = self
+            .cx
+            .update(|_, cx| crate::components::clipboard_writes(cx));
+        self.click_at(button);
+        assert_eq!(
+            self.cx
+                .update(|_, cx| crate::components::clipboard_writes(cx)),
+            writes + 1
+        );
+        assert_eq!(self.clipboard().as_deref(), Some(expected));
+    }
+}
+
+/// The same source line can occur twice, with the same link twice on each line. Neither a line fold
+/// nor the URL alone identifies the address the user wanted to see. A drag from a disclosed label
+/// copies only the selected row. An early press reveals just one cell even if the hover is shown
+/// before release, and only that cell contributes an address to Copy table.
+#[test]
+fn only_the_clicked_cell_reveals_its_address() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let url = "https://example.com/docs";
+        let row = format!("| [docs]({url}) | [docs]({url}) |");
+        let text = format!("| First | Second |\n|---|---|\n{row}\n{row}");
+        h.attach(snapshot(
+            vec![reply(&text), notice("after")],
+            None,
+            Vec::new(),
+        ));
+        let name = format!("Second: docs ({url})");
+        assert_eq!(h.each(&name).len(), 2);
+        let first = h.link_point(1, 0);
+        let second = h.link_point(1, 1);
+        h.disclose_web_label(first, url);
+        assert_eq!(h.link_point(1, 1), second, "hover moved the next cell");
+        let writes = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
+        assert_eq!(drag_rows(&mut h, first, second), writes + 1);
+        assert_eq!(h.clipboard().as_deref(), Some("docs\tdocs"));
+        h.assert_table_copy("First\tSecond\ndocs\tdocs\ndocs\tdocs");
+
+        let on = h.link_point(2, 1);
+        h.rest_on(on);
+        assert!(h.points_at(2));
+        assert_eq!(
+            h.hover_visibility(),
+            Err(crate::terminal::disclosure::Hidden::Unpresented)
+        );
+        h.cx.simulate_mouse_down(on, MouseButton::Left, Modifiers::none());
+        assert!(h.read(|view, _| view.links.pressing()));
+        test_support::show_next_frame(h.cx);
+        h.cx.simulate_mouse_up(on, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        h.assert_no_navigation();
+        assert_eq!(h.each(&name).len(), 2, "each name still has one address");
+        h.assert_table_copy(&format!("First\tSecond\ndocs\tdocs\ndocs\tdocs ({url})"));
+        let printed = h.link_point(2, 2);
+        h.rest_on(printed);
+        h.click_at(printed);
+        assert_eq!(h.cx.opened_url().as_deref(), Some(url));
+    });
+}
+
+/// A pan during a press can leave a plausible suffix on screen. That ends the press.
+/// Even a fresh hover and click on the suffix must wait until the whole label is visible again.
+#[test]
+fn a_cut_web_label_does_nothing() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let url = "https://example.com/docs";
+        let text = wide(1).replace("cell0x0", &format!("[manual]({url})"));
+        h.attach(snapshot(
+            vec![reply(&text), notice("after")],
+            None,
+            Vec::new(),
+        ));
+        let edge = h.place("Title 0").left();
+        let first = h.link_point(1, 0);
+        let cell = h.cell();
+        let tail = first + gpui::point(px(4. * cell), px(0.));
+        h.disclose_web_label(tail, url);
+        h.cx.simulate_mouse_down(tail, MouseButton::Left, Modifiers::none());
+        assert!(h.read(|view, _| view.links.pressing()));
+        h.swipe(tail, -3. * cell, 0.);
+        let cut = h.link_point(1, 0);
+        let visible = cut + (tail - first);
+        assert!(
+            cut.x < edge && visible.x > edge,
+            "only the suffix is visible"
+        );
+        assert!(!h.read(|view, _| view.links.pressing()));
+        h.cx.simulate_mouse_up(tail, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        h.rest_on(visible);
+        assert!(!h.points_at(1));
+        h.click_at(visible);
+        h.assert_no_navigation();
+        assert!(
+            h.read(|view, _| view.links.link_point(1, 1)).is_none(),
+            "no inline address"
+        );
+        h.swipe(visible, 3. * cell, 0.);
+        h.disclose_web_label(tail, url);
+        h.click_at(tail);
+        assert_eq!(h.cx.opened_url().as_deref(), Some(url));
+    });
+}
+
+/// Panning and then widening the pane can put an identical label back under a still pointer.
+/// Neither the original press nor another click without movement may borrow the earlier disclosure.
+#[test]
+fn a_table_move_retires_a_disclosed_label() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.pane_width(520.);
+        let url = "https://example.com/docs";
+        let row = vec![format!("[docs]({url})"); 14].join(" | ");
+        let text = format!("{}\n| {row} |", wide(0));
+        h.attach(snapshot(
+            vec![reply(&text), notice("after")],
+            None,
+            Vec::new(),
+        ));
+        let start = h.link_point(1, 1);
+        h.swipe(start, -10_000., 0.);
+        let step = h.place("Title 12").left() - h.place("Title 11").left();
+        let on = h.link_point(1, 12);
+        h.disclose_web_label(on, url);
+        h.cx.simulate_mouse_down(on, MouseButton::Left, Modifiers::none());
+        assert!(h.read(|view, _| view.links.pressing()));
+        h.pane_width(520. + f32::from(step));
+        let adjacent = h.link_point(1, 11);
+        assert!(
+            adjacent.y == on.y && (adjacent.x - on.x).abs() <= px(1.),
+            "the adjacent column took its place"
+        );
+        assert!(!h.read(|view, _| view.links.pressing()));
+        h.cx.simulate_mouse_up(on, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        h.click_at(on);
+        assert!(!h.points_at(1));
+        h.assert_no_navigation();
+        assert!(
+            h.read(|view, _| view.links.link_point(1, 14)).is_none(),
+            "no inline address"
+        );
+        let near = on + gpui::point(px(2.), px(0.));
+        h.disclose_web_label(near, url);
+        h.click_at(near);
+        assert_eq!(h.cx.opened_url().as_deref(), Some(url));
+    });
+}
+
+/// A sticky heading covers a row that still has a link. Its buried hit must get neither a hover nor
+/// an inline reveal, while a fully visible copy just below the heading opens after disclosure.
+#[gpui::test]
+fn a_pinned_heading_covers_web_labels(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let url = "https://example.com/docs";
+    // Use the same pinned table geometry as the printed-link regression. Extra
+    // lines below the table give the heading room to pin before the bottom.
+    let row = format!("| [docs]({url}) | b |\n").repeat(30);
+    let text = format!("| A | B |\n|---|---|\n{row}\n{}", "line\n".repeat(80));
+    h.attach(snapshot(
+        vec![reply(&text), notice("after")],
+        None,
+        Vec::new(),
+    ));
+    h.choose();
+    keys(h.cx, "shift-tab home tab");
+    let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
+    let first = h.link_point(1, 0);
+    let step = h.link_point(2, 0).y - first.y;
+    let covered = gpui::point(first.x, view.top() + h.place("A").size.height / 2.);
+    let by = covered.y - h.link_point(4, 0).y;
+    h.swipe(covered, 0., f32::from(by));
+    let heading = h.place("A");
+    assert_eq!(heading.top(), view.top());
+    assert!(heading.contains(&covered));
+    assert_eq!(h.link_point(4, 0), covered);
+    h.rest_on(covered);
+    assert!(!h.points_at(4));
+    h.click_at(covered);
+    h.assert_no_navigation();
+    let below = covered + gpui::point(px(0.), step * 2.);
+    h.disclose_web_label(below, url);
+    h.click_at(below);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(url));
+    // Return to the table tools to check even the rows covered when we clicked.
+    h.wheel(100_000.);
+    settle(h.cx);
+    h.assert_table_copy(&format!("A\tB{}", "\ndocs\tb".repeat(30)));
+}
+
+/// A replacement can reuse the cell, its words and even its address. A press is for the
+/// original occurrence. It cannot open either destination or reveal an address in the new row.
+#[gpui::test]
+fn a_rewritten_cell_never_inherits_a_click(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let table = |url: &str| format!("| Title |\n|---|\n| [docs]({url}) |");
+    let old = "https://example.com/old";
+    let new = "https://example.com/new";
+    h.attach(snapshot(
+        vec![reply(&table(old)), notice("after")],
+        None,
+        Vec::new(),
+    ));
+    for replacement in [old, new] {
+        let on = h.link_point(1, 0);
+        h.disclose_web_label(on, old);
+        h.cx.simulate_mouse_down(on, MouseButton::Left, Modifiers::none());
+        assert!(h.read(|view, _| view.links.pressing()));
+        h.send(replace_reply(&table(replacement)));
+        test_support::redraw(h.cx);
+        assert_eq!(h.link_point(1, 0), on);
+        assert!(!h.read(|view, _| view.links.pressing()));
+        h.cx.simulate_mouse_up(on, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        h.assert_no_navigation();
+        h.assert_table_copy("Title\ndocs");
+    }
+    let on = h.link_point(1, 0);
+    h.disclose_web_label(on, new);
+    h.click_at(on);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(new));
 }
 
 /// Why this matters: tables of pull requests are what this was made for, and panning slides a link under a pointer that
@@ -709,7 +930,7 @@ fn a_link_a_wider_pane_moves_waits_for_the_pointer(cx: &mut TestAppContext) {
 fn a_press_ends_when_its_table_is_panned(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let cells: Vec<String> = (0..14)
-        .map(|column| format!("[pull request {column}](https://example.com/{column})"))
+        .map(|column| format!("[pull request {column}](reviews/{column}.md)"))
         .collect();
     let table = format!("{}\n| {} |", wide(0), cells.join(" | "));
     h.attach(snapshot(
@@ -1595,7 +1816,7 @@ fn a_shrinking_table_disturbs_nothing_below() {
 fn only_what_a_row_says_sizes_its_columns() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
-        let text = GROWING.replace("a2", "[label](https://example.com/a/long/destination)");
+        let text = GROWING.replace("a2", "[label](docs/a/long/destination.md)");
         h.attach(snapshot(vec![reply(&text)], turn_one(), Vec::new()));
         let before = h.place("B").left();
         let long = "words ".repeat(12);

@@ -132,19 +132,22 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   host cannot settle it.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to hover disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the terminals'
-  web link choice. A shortened path or differing label only toggles the full line (the drawer for a tool title). Name
-  the full path or target to assistive technology even when closed. A link moved under the pointer by either toggle, or
-  by opening or closing any other drawer, a work group or an inner exploration group, waits for pointer movement
-  (whole-target and fold rules in detail). Keep an unfinished or unsupported inline `[label](target)` literal, including
-  the path. Copying gives what the surface shows, except that a folded row that doesn't fit the pane copies its whole
-  line, counts and status with long paths still shortened, and a folded or narrowed work-group header its full
-  untruncated summary row with displayed timing (never hidden bodies). While a folded row doesn't fit, its counts and
-  status included, its links do nothing. In a table (R-PW8TS), copy the displayed spelling across all columns, including
-  those outside the viewport. Separate explicit cells with tabs and rows with newlines. Keep explicit empties, omit
-  implicit trailing cells, syntax, padding and wraps, and copy a surplus line as one escaped literal line. Selection
-  keeps stats and visible times. Copy table takes the completed table including headings without reply metadata. Neither
-  includes a destination hidden behind a closed label. Only fully visible table targets act. A link moved under the
-  pointer by table layout or panning waits for pointer movement too. Retire stale links and selections on a rewrite.
+  web link choice. Of labels that differ from their targets, only qualifying Markdown web labels (R-NFHM0) open directly
+  after full hover disclosure. A valid early click or one whose panel cannot fit reveals just that occurrence's address
+  and never opens it. Other differing labels and shortened paths toggle the full line (the drawer for a tool title),
+  leaving qualifying labels alone. Name the full path or target to assistive technology even when closed. A link moved
+  under the pointer by a reveal or toggle, or by opening or closing any other drawer, a work group or an inner
+  exploration group, waits for pointer movement (whole-target and fold rules in detail). Keep an unfinished or
+  unsupported inline `[label](target)` literal, including the path. Copying gives what the surface shows, except that a
+  folded row that doesn't fit the pane copies its whole line, counts and status with long paths still shortened, and a
+  folded or narrowed work-group header its full untruncated summary row with displayed timing (never hidden bodies).
+  While a folded row doesn't fit, its counts and status included, its links do nothing. In a table (R-PW8TS), copy the
+  displayed spelling across all columns, including those outside the viewport. Separate explicit cells with tabs and
+  rows with newlines. Keep explicit empties, omit implicit trailing cells, syntax, padding and wraps, and copy a surplus
+  line as one escaped literal line. Selection keeps stats and visible times. Copy table takes the completed table
+  including headings without reply metadata. Neither includes a destination hidden behind a closed label. Only fully
+  visible table targets act. A link moved under the pointer by table layout or panning waits for pointer movement too.
+  Retire stale links and selections on a rewrite.
 - R-PW8TS: Only assistant replies render pipe tables. Require a complete matching header and delimiter in one quote
   context outside code, never joining across blocks or gaps. A table indented by four or more columns needs the same
   indentation on every line, and is drawn that far in (limit in detail). Keep streaming tails visible, absent trailing
@@ -962,25 +965,32 @@ replaces the leading `>` markers of a block quote, including nested quotes. A si
 shows just its label. If the label is the target itself, it works like the same text printed directly. Other link syntax
 and unfinished links show as written.
 
-When the label differs from the target, clicking it with or without modifiers reveals the line's full text. Each such
-target appears after its label. Clicking the line again anywhere but on a live link closes it. The line stays open
-through updates and reattachment. A growing line takes the fold of its new text, closed by default. A link that opening
-or closing a line, a drawer (its `… N more lines` with or without a `shortened` or `partial` label included) or a group
-brings under the pointer can't be clicked until the pointer moves. The same goes for a link that a table's layout or
+When a differing label qualifies as a web link (R-NFHM0), show the full browser destination and any warnings beside the
+pointer on hover. Keep just the blue label in the reply. Once the disclosure has appeared in full (R-99F5K), the label
+takes the same primary click as the address. A valid click before the disclosure appears, or when it cannot fit, shows
+the address once after that label alone, even among identical links. It opens nothing, even if the disclosure appears
+before release. The label stays live. The displayed address takes a separate click under the printed address rules.
+
+Clicking any other differing label with or without modifiers opens the line, showing each such target after its label.
+This leaves qualifying web labels and any addresses already revealed beside them alone. Clicking the line again anywhere
+but on a live link closes it, subject to the clipping rules below. The line stays open through updates and reattachment.
+A growing line takes the fold of its new text, closed by default. Revealing an address or toggling a line, drawer
+(including its `… N more lines` with or without a `shortened` or `partial` label) or group can bring a link under the
+pointer. That link waits for pointer movement before a click can act. The same goes for a link that a table's layout or
 panning moved there. In a table, only links, labels and shortened paths that are fully visible act. Clicking a link that
-is cut off there does nothing, not even close its line. A cut-off label or shortened path doesn't open its line, but a
-click on a cut-off label still closes an open one. Assistive technology gets the target with the label even while the
-line is closed. A web address or path shown in full follows the rules below. A `file://` address never opens, and
-Farhelm never treats it as the same file as a path.
+is cut off there, including a qualifying web label, does nothing, not even close its line. A cut-off label or shortened
+path doesn't open its line, but a click on a cut-off toggle label still closes an open one. Assistive technology gets
+the full target once with the label, even before a reveal or hover. A web address or path shown in full follows the
+rules below. A `file://` address never opens, and Farhelm never treats it as the same file as a path.
 
 A long path in a reply, attachment row or folded tool title keeps its start and its whole file name, with `…` in the
 middle. Resizing the pane leaves that spelling alone. Clicking it with or without modifiers reveals the full line just
-as clicking a label does. In a tool title it opens the drawer. Assistive technology gets the full path even when the
-path is shortened. Leave paths intact everywhere else, including fenced code, open tool output, prompts, the path inside
-an opened recording (R-MQKCY), thoughts, notices, permission requests (R-N40W8), the line an answered request leaves,
-and forms with the rows they leave (R-YC4WY). Never shorten a path that contains or touches a visible escape. Use the
-same printed paths the terminal recognizes, including within a label. An attachment is one path even when it contains
-spaces. A line past the terminal's length limit (R-1A6GH) gets neither links nor shortening.
+as clicking a toggle label does. In a tool title it opens the drawer. Assistive technology gets the full path even when
+the path is shortened. Leave paths intact everywhere else, including fenced code, open tool output, prompts, the path
+inside an opened recording (R-MQKCY), thoughts, notices, permission requests (R-N40W8), the line an answered request
+leaves, and forms with the rows they leave (R-YC4WY). Never shorten a path that contains or touches a visible escape.
+Use the same printed paths the terminal recognizes, including within a label. An attachment is one path even when it
+contains spaces. A line past the terminal's length limit (R-1A6GH) gets neither links nor shortening.
 
 Links are found by the terminal's own rules for printed web addresses and paths (`CONTRACT/terminal-links.md`,
 `CONTRACT/file-links.md`). A web address opens on this machine on a plain click with no confirmation, subject to hover
@@ -1013,6 +1023,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/view.rs::a_label_right_after_anothe
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drag_across_rows_copies_what_they_show,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_printed_web_address_opens_on_click,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::web_label_pending_locality_reveals_only_the_pressed_occurrence,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::web_label_tunnels_only_after_consent,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_hovered_path_shows_the_file_display_once_the_host_vouches_for_it,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_click_on_a_checked_path_saves_the_disclosed_file,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_link_inside_escaped_text_stays_escaped_and_plain,

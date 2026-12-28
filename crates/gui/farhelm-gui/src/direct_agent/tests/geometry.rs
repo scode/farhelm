@@ -176,7 +176,9 @@ fn a_fold_measures_what_it_shows() {
 fn an_open_destination_measures_its_row() {
     with_real_text_system(|cx| {
         let mut h = harness(cx);
-        let link = format!("[docs](https://example.com/{})", "long/".repeat(60));
+        // Non-web destinations still open and close with the whole line. A web label
+        // can reveal its address independently of that fold.
+        let link = format!("[docs](file:///docs/{})", "long/".repeat(60));
         let text = format!("before\n{link}\nafter");
         h.attach(snapshot(vec![reply(&text)], turn_one(), Vec::new()));
         let height = |h: &mut Harness| h.read(|view, _| view.geometry().height(1)).unwrap();
