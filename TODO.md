@@ -62,11 +62,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   recent repositories, edited folders and managed checkouts. An awake host still takes one press. From plan
   `launcher-environments-explain`. Plan: `plans/queue/refresh-before-launcher-wake.md`.
 
-- **Keep all four interactive host checks available during automatic updates.** Use a separate bounded multi-slot budget
-  for background planning and automatic checks after sign-in. Neither may queue or time out a manual setup, Update or
-  Uninstall behind maintenance. Preserve the run limits and R-5PK8W, R-R4XDT and R-WWEPC. From plan
-  `rules-hosts-and-app`. Plan: `plans/queue/isolate-automatic-host-checks.md`.
-
 - **Keep the window title bar usable over dialogs.** Allow Linux dragging, double-click, Minimize, Maximize and Close
   and Mac dragging. Keep app controls underneath inert. Title-bar input must leave quick switcher and shortcut popups
   open. Resolve open-dialog-freezes-window-bar.md. From plan `rules-hosts-and-app`. Plan:

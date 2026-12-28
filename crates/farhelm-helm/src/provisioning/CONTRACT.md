@@ -300,7 +300,8 @@ rule here that starts "Beyond R-..." adds to that product rule.
   before probing and again before a confirmed run's preflight. The panel offers neither then.
 - R-WP8W5: Setup and Update refuse a deleting environment before using their own connection, including when rechecking a
   plan made before the seal.
-- R-5PK8W: Provisioning bounds concurrent runs and planning probes across the fleet with background automatic updates
+- R-5PK8W: Provisioning bounds concurrent runs and planning probes across the fleet with automatic planning and
+  replanning after sign-in isolated from interactive checks in their own bounded multi-slot budget and background runs
   kept in a separate 1-host-at-a-time budget (R-R4XDT) so automatic updates cannot starve interactive setups, manual
   updates, uninstalls or environment session launches; a scan's admission takes the automatic slot or declines like a
   busy host, consuming no attempt, while an update whose sign-in check has just succeeded (normally on the user's
@@ -704,16 +705,17 @@ test:/crates/farhelm-helm/src/provisioning.rs::a_deleting_environment_refuses_up
 
 ### R-5PK8W: Automatic updates have a budget of their own
 
-Beyond R-WWEPC: an automatic update takes only the automatic slot, never one of the interactive slots that setups,
-manual updates, uninstalls, Tensorlake setups and environment session launches share, and it takes that slot at
-admission. While another host's automatic update holds it, the scan's admission declines the way it declines a busy
-host, consuming no attempt, so a host never waits for the slot claimed and locked: its own Update, edits, removal and
-environment actions stay available. The automatic scan plans no host while the slot is taken; the slot's release wakes
-the scan, which plans the host again. An update whose SSH sign-in check has just succeeded (R-ZEAR5), normally on the
-user's answer and also when the check succeeded without asking anyone, is R-R4XDT's exception: it is planned and
-admitted at once, taking the slot when it is free and otherwise running beside the update that holds it, with no slot at
-all, so an answered sign-in is never held open behind other hosts' updates or asked again. Interactive runs are
-confirmed first and then wait for their shared slot on their own task, holding only their own host busy and locked.
+Beyond R-WWEPC: automatic checks, including replanning after sign-in, use only their own planning budget. At run
+admission an automatic update takes only the automatic run slot, never one of the interactive slots that setups, manual
+updates, uninstalls, Tensorlake setups and environment session launches share, and it takes that slot at admission.
+While another host's automatic update holds it, the scan's admission declines the way it declines a busy host, consuming
+no attempt, so a host never waits for the slot claimed and locked: its own Update, edits, removal and environment
+actions stay available. The automatic scan plans no host while the slot is taken; the slot's release wakes the scan,
+which plans the host again. An update whose SSH sign-in check has just succeeded (R-ZEAR5), normally on the user's
+answer and also when the check succeeded without asking anyone, is R-R4XDT's exception: it is planned and admitted at
+once, taking the slot when it is free and otherwise running beside the update that holds it, with no slot at all, so an
+answered sign-in is never held open behind other hosts' updates or asked again. Interactive runs are confirmed first and
+then wait for their shared slot on their own task, holding only their own host busy and locked.
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning.rs::automatic_updates_run_one_at_a_time_without_taking_an_interactive_slot,

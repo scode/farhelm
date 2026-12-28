@@ -2718,6 +2718,10 @@ retired: R-976QA
   maintainer authorized treating an undismissed warning from a finished setup or Update as a problem in the attention
   list. A required Update still takes precedence and keeps the amber edge and accessible warning. Closing the list still
   dismisses only optional Update reminders, for this UI session.
+- 2026-12-28 (R-WWEPC, R-5PK8W): the maintainer's request in `isolate-automatic-host-checks` supersedes the shared
+  planning limit from 2026-12-13 clarified on 2026-12-24. Slow automatic checks could occupy all four places before a
+  manual setup, Update or Uninstall could start checking another host. Scans and checks after sign-in now share their
+  own bounded set of places so they can proceed together. The run limits stay the same.
 
 ## Local install and uninstall
 

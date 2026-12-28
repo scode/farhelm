@@ -99,7 +99,7 @@ pub(in crate::provisioning) enum AttemptState {
     Attempted(u64),
 }
 
-/// Keep Ready work with the listener's per-host reservation. Batch planning can use a shared planning
+/// Keep Ready work with the listener's per-host reservation. Batch planning can use an automatic planning
 /// slot while the fleet scan probes another host. Dropping the reservation cancels unadmitted work.
 pub(in crate::provisioning) struct PendingUpdate {
     sign_in: AutomaticSignIn,
@@ -323,7 +323,7 @@ async fn eligible_memory<'a>(
 }
 
 /// Once planning yields its slot, order prompt activation against a committing opt-out. The Ready continuation
-/// waits for this specific check and then plans and admits at once, behind only the service's ordinary planning
+/// waits for this specific check and then plans and admits at once, behind only the service's automatic planning
 /// limits. Another host's automatic update holding the automatic run slot does not hold it back: the fresh
 /// connection lapses after about a minute, so its update starts beside that one rather than waiting its turn and
 /// asking the user again (R-R4XDT's exception), and it still takes no interactive slot. The continuation runs on any
