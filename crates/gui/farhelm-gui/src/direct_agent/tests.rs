@@ -167,7 +167,7 @@ fn more_text(lead: HandedBack, count: usize, why: HandedBack) -> String {
         },
         files: 0,
     };
-    super::view::more_unsent_text(lead, more, false)
+    super::view::more_unsent_text(lead, more, super::view::HistoryHint::Browse(count))
 }
 
 /// The default session for tests that use Antigravity (Farhelm)'s name or commands.
@@ -1197,7 +1197,7 @@ fn a_saved_steer_can_come_back_beside_a_newer_draft(cx: &mut TestAppContext) {
     assert!(h.history().iter().any(|text| text == "guide"));
     assert_eq!(
         test_support::label(h.cx, NOTE_ID).as_deref(),
-        Some("Couldn't join the current turn (Up recalls it): guide")
+        Some("Couldn't join the current turn (Up browses history): guide")
     );
     assert!(h.sent().is_empty());
 }
@@ -2512,7 +2512,9 @@ fn a_retraction_meets_a_draft_typed_meanwhile(cx: &mut TestAppContext) {
     );
     assert_eq!(
         test_support::label(h.cx, NOTE_ID),
-        Some(format!("{RETRACTED_NAMED_TEXT} (Up recalls it): queued"))
+        Some(format!(
+            "{RETRACTED_NAMED_TEXT} (Up browses history): queued"
+        ))
     );
     keys(h.cx, "up");
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("queued"));
@@ -2559,7 +2561,7 @@ fn a_retraction_beside_a_draft_keeps_the_files_in_order(cx: &mut TestAppContext)
     assert!(h.read(|view, _| view.chips().is_empty()));
     assert_eq!(
         test_support::label(h.cx, NOTE_ID).as_deref(),
-        Some("Taken back from the queue (Up recalls it): review these")
+        Some("Taken back from the queue (Up browses history): review these")
     );
     assert!(!h.has_element(super::view::MISSING_FILES_ROW_ID));
     keys(h.cx, "up");
@@ -2613,7 +2615,9 @@ fn files_added_meanwhile_keep_a_retraction_out_of_the_editor(cx: &mut TestAppCon
         assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
         assert_eq!(
             test_support::label(h.cx, NOTE_ID),
-            Some(format!("{RETRACTED_NAMED_TEXT} (Up recalls it): queued"))
+            Some(format!(
+                "{RETRACTED_NAMED_TEXT} (Up browses history): queued"
+            ))
         );
         keys(h.cx, "up");
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("queued"));
@@ -2642,7 +2646,7 @@ fn files_added_meanwhile_keep_a_retraction_out_of_the_editor(cx: &mut TestAppCon
     assert!(h.read(|view, _| view.chips().is_empty()));
     assert_eq!(
         test_support::label(h.cx, NOTE_ID).as_deref(),
-        Some("Taken back from the queue (Up recalls it): review these")
+        Some("Taken back from the queue (Up browses history): review these")
     );
     assert!(!h.has_element(super::view::MISSING_FILES_ROW_ID));
     keys(h.cx, "up");
@@ -2956,7 +2960,10 @@ fn a_refused_prompt_comes_back_at_once(cx: &mut TestAppContext) {
         let (editor, note) = if draft.is_empty() {
             ("mine", REFUSED_TEXT.to_owned())
         } else {
-            (draft, format!("{REFUSED_NAMED_TEXT} (Up recalls it): mine"))
+            (
+                draft,
+                format!("{REFUSED_NAMED_TEXT} (Up browses history): mine"),
+            )
         };
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(editor));
         assert_eq!(test_support::label(h.cx, NOTE_ID), Some(note));
@@ -3040,7 +3047,7 @@ fn refusals_arriving_one_by_one_are_all_accounted_for(cx: &mut TestAppContext) {
         assert_eq!(
             test_support::label(h.cx, NOTE_ID),
             Some(
-                "Rejected by the host, and 1 other prompt came back (Up recalls them): a"
+                "Rejected by the host, and 1 other prompt came back (Up browses history): a"
                     .to_owned()
             )
         );
@@ -3058,7 +3065,7 @@ fn refusals_arriving_one_by_one_are_all_accounted_for(cx: &mut TestAppContext) {
             test_support::label(h.cx, NOTE_ID),
             Some(format!(
                 "{REFUSED_TEXT}{}",
-                more_unsent_text(refused, both, false)
+                more_unsent_text(refused, both, super::view::HistoryHint::Browse(2))
             ))
         );
         let history = h.history();
@@ -3084,7 +3091,7 @@ fn refusals_arriving_one_by_one_are_all_accounted_for(cx: &mut TestAppContext) {
         h.present();
         assert_eq!(
             test_support::label(h.cx, NOTE_ID),
-            Some(format!("{REFUSED_NAMED_TEXT} (Up recalls it): a")),
+            Some(format!("{REFUSED_NAMED_TEXT} (Up browses history): a")),
             "the premise: the note outlives the draft"
         );
         h.refuse("b");
@@ -3109,7 +3116,9 @@ fn refusals_arriving_one_by_one_are_all_accounted_for(cx: &mut TestAppContext) {
     h.attach(during_a_turn());
     assert_eq!(
         test_support::label(h.cx, NOTE_ID),
-        Some("Rejected by the host, and 1 other prompt came back (Up recalls them): a".to_owned())
+        Some(
+            "Rejected by the host, and 1 other prompt came back (Up browses history): a".to_owned()
+        )
     );
     h.sent();
     keys(h.cx, "ctrl-c");
@@ -3129,7 +3138,11 @@ fn refusals_arriving_one_by_one_are_all_accounted_for(cx: &mut TestAppContext) {
         test_support::label(h.cx, NOTE_ID),
         Some(format!(
             "{RETRACTED_TEXT}{}",
-            more_unsent_text(HandedBack::Retracted, both, false)
+            more_unsent_text(
+                HandedBack::Retracted,
+                both,
+                super::view::HistoryHint::Browse(2)
+            )
         ))
     );
     let history = h.history();
@@ -3342,7 +3355,7 @@ fn a_cut_off_retraction_settles_by_id(cx: &mut TestAppContext) {
             Left::Nothing => ("", None),
             Left::InHistory => {
                 assert!(h.history().iter().any(|text| text == "a"));
-                ("", Some(format!("{POSSIBLE_TEXT} (Up recalls it): a")))
+                ("", Some(format!("{POSSIBLE_TEXT} (Up browses history): a")))
             }
         };
         assert_eq!(
@@ -3427,7 +3440,7 @@ fn a_refused_prompt_meeting_a_draft_is_named_not_put_back(cx: &mut TestAppContex
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("draft"));
     assert_eq!(
         test_support::label(h.cx, NOTE_ID),
-        Some(format!("{REFUSED_NAMED_TEXT} (Up recalls it): first"))
+        Some(format!("{REFUSED_NAMED_TEXT} (Up browses history): first"))
     );
     // The prompt history walks back from the newest prompt sent, so the handed-back one is reached a few presses in.
     let mut walked = Vec::new();
@@ -5735,7 +5748,7 @@ fn a_refusal_cannot_hide_possible_delivery_after_reconnect(cx: &mut TestAppConte
         if draft {
             assert_eq!(
                 note,
-                "1 of 2 other prompts may have been delivered. Rejected by the host (Up recalls them): first"
+                "1 of 2 other prompts may have been delivered. Rejected by the host (Up browses history): first"
             );
         } else {
             assert_eq!(
@@ -5856,8 +5869,189 @@ fn the_count_on_exit_includes_prompts_already_in_history(cx: &mut TestAppContext
     assert!(h.sent().is_empty(), "nothing is resent");
 }
 
-/// An exit replaces the editor and the Up hint with a file count. Restart
-/// restores the hint. A retained file never needs a reattachment reminder.
+/// A disconnect can leave just one unsent message beside a newer draft. Keep its note
+/// through the menu's lifetime. Only a menu with room to draw takes Up away from history.
+#[test]
+fn a_cut_off_prompt_offers_up_except_while_the_menu_takes_it() {
+    use super::slash::{ANCHOR_ID, Builtin, Entry, MENU_ID};
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(Vec::new(), None, Vec::new()));
+        h.choose();
+        assert!(h.editor_focused());
+        h.submit("check");
+        assert_eq!(h.sent(), [send_prompt("check")]);
+        h.type_in("x");
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        h.attach(snapshot(Vec::new(), None, Vec::new()));
+        assert_eq!(h.draft_text(), "x");
+        assert_eq!(h.history(), ["check"]);
+        let browse = "This prompt wasn't sent (Up browses history): check";
+        let in_menu = "This prompt wasn't sent (in prompt history): check";
+        assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(browse));
+        assert!(h.editor_focused());
+        keys(h.cx, "backspace");
+        h.type_in("/");
+        assert!(test_support::drawn(h.cx, MENU_ID));
+        assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(in_menu));
+        keys(h.cx, "down");
+        assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Effort)));
+        keys(h.cx, "up");
+        assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Model)));
+        assert_eq!(h.draft_text(), "/");
+        keys(h.cx, "escape");
+        assert!(!h.menu_open());
+        assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(browse));
+        keys(h.cx, "up");
+        assert_eq!(h.draft_text(), "check");
+        keys(h.cx, "down");
+        assert_eq!(h.draft_text(), "/");
+        test_support::select_all_text(h.cx);
+        keys(h.cx, "backspace");
+        h.type_in("/");
+        assert!(test_support::drawn(h.cx, MENU_ID));
+        // Leave less than one row above the anchor without closing the menu.
+        let anchor = test_support::bounds(h.cx, ANCHOR_ID);
+        h.resize(PANE.1 - f32::from(anchor.top()) + 20.);
+        assert!(h.menu_open());
+        assert!(!test_support::drawn(h.cx, MENU_ID));
+        assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(browse));
+        assert!(h.editor_focused());
+        keys(h.cx, "up");
+        assert_eq!(h.draft_text(), "check");
+        assert!(h.sent().is_empty());
+    });
+}
+
+/// A waiting permission request swallows a repeated Up over an empty editor. The note
+/// should name history there, even while an upload keeps the return out of the editor.
+/// A fresh press still starts a walk. Whitespace and completed chips are drafts in their own right.
+#[gpui::test]
+fn a_returned_prompts_hint_follows_the_request_and_the_draft(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    assert!(h.editor_focused());
+    h.submit("check");
+    h.drop_file(&real_file());
+    assert_eq!(
+        h.read(|view, cx| view.attachments().read(cx).outstanding()),
+        1
+    );
+    h.refuse("check");
+    assert_eq!(h.history(), ["check"]);
+    assert_eq!(h.draft_text(), "");
+    let browse = "Rejected by the host (Up browses history): check";
+    let waiting = "Rejected by the host (in prompt history): check";
+    assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(browse));
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r1", None,
+    )));
+    h.present();
+    assert_eq!(h.ask_look(), AskLook::Dimmed);
+    assert!(h.editor_focused());
+    assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(waiting));
+    press_shown(h.cx, "up", true);
+    assert_eq!(h.draft_text(), "");
+    press_shown(h.cx, "up", false);
+    assert_eq!(h.draft_text(), "check");
+    assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(browse));
+    keys(h.cx, "down");
+    assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(waiting));
+    h.type_in(" ");
+    assert_eq!(h.draft_text(), " ");
+    assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(browse));
+    keys(h.cx, "backspace");
+    assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(waiting));
+    h.send(resolved("r1", "o-no"));
+    h.present();
+    assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(browse));
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r2", None,
+    )));
+    h.present();
+    assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(waiting));
+    h.finish_upload(&real_file(), "/srv/up/file");
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/file"]);
+    assert_eq!(h.draft_text(), "");
+    assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(browse));
+    keys(h.cx, "up");
+    assert_eq!(h.draft_text(), "check");
+    assert!(h.read(|view, _| view.chips().is_empty()));
+}
+
+/// U+0085 is whitespace in history but visible in a quote. Neither the escaped
+/// spelling nor the presence of an unrelated entry should earn the return a shortcut.
+#[gpui::test]
+fn a_blank_return_does_not_offer_up_for_unrelated_history(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(holding(
+        snapshot(vec![user_prompt("older")], turn_one(), Vec::new()),
+        &["\u{85}"],
+    ));
+    h.choose();
+    assert!(h.editor_focused());
+    assert_eq!(h.held(), ["\u{85}"]);
+    keys(h.cx, "escape");
+    assert_eq!(h.sent(), [retract(1)]);
+    h.type_in("draft");
+    h.send(retracted(&[], 1, 1));
+    h.present();
+    assert_eq!(h.history(), ["older"]);
+    let note = test_support::label(h.cx, NOTE_ID).unwrap();
+    assert_eq!(note, "Taken back from the queue: <U+0085>");
+    keys(h.cx, "up");
+    assert_eq!(h.draft_text(), "older");
+}
+
+/// A blank return counts toward delivery but never enters history. Keep
+/// both facts visible after retiring the editor lead and when a menu
+/// takes the arrows away from a quoted group.
+#[gpui::test]
+fn mixed_returns_count_only_recallable_prompts_in_history(cx: &mut TestAppContext) {
+    for quoted in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let prompts = ["a", "\u{85}", "b"];
+        let held = &prompts[..if quoted { 2 } else { 3 }];
+        h.attach(holding(snapshot(Vec::new(), turn_one(), Vec::new()), held));
+        h.choose();
+        assert!(h.editor_focused());
+        for id in (1..=held.len()).rev() {
+            keys(h.cx, "escape");
+            assert_eq!(h.sent(), [retract(id as u64)]);
+        }
+        if quoted {
+            h.type_in("/");
+            assert!(h.menu_open());
+        }
+        for id in (1..=held.len()).rev() {
+            h.send(retracted(&held[..id - 1], 1, id as u64));
+            h.present();
+        }
+        assert_eq!(h.history(), ["a"]);
+        let note = |h: &mut Harness<'_>| test_support::label(h.cx, NOTE_ID).unwrap();
+        if quoted {
+            assert!(note(&mut h).contains("(1 of 2 in prompt history): <U+0085>"));
+            keys(h.cx, "escape");
+            assert!(note(&mut h).contains("(1 of 2 in history, Up to browse)"));
+        } else {
+            assert_eq!(h.draft_text(), "b");
+            assert!(note(&mut h).ends_with("2 more came back. 1 is in prompt history (Up)."));
+            keys(h.cx, "ctrl-c");
+            assert_eq!(
+                note(&mut h),
+                "2 prompts were taken back from the queue. 1 is in prompt history (Up)."
+            );
+        }
+        keys(h.cx, "up");
+        assert_eq!(h.draft_text(), "a");
+    }
+}
+
+/// An exit replaces the editor and the Up hint with a file count. Up on the transcript
+/// must leave the kept draft alone. Restart restores the hint without a file reminder.
 #[gpui::test]
 fn a_note_quoting_a_prompt_offers_up_only_while_there_is_an_editor(cx: &mut TestAppContext) {
     let another_run = |phase| {
@@ -5875,7 +6069,7 @@ fn a_note_quoting_a_prompt_offers_up_only_while_there_is_an_editor(cx: &mut Test
         h.submit("review these");
         h.type_in("draft");
         h.refuse("review these");
-        let open = "Rejected by the host (Up recalls it): review these";
+        let open = "Rejected by the host (Up browses history): review these";
         assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(open));
         assert!(!h.has_element(super::view::MISSING_FILES_ROW_ID));
         h.send(DirectAgentOutput::Exited {
@@ -5883,6 +6077,13 @@ fn a_note_quoting_a_prompt_offers_up_only_while_there_is_an_editor(cx: &mut Test
             signal: None,
         });
         assert!(!h.has_element(COMPOSER_ID), "the premise: no editor");
+        h.choose();
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(TRANSCRIPT_STOP_ID)
+        );
+        keys(h.cx, "up");
+        assert_eq!(h.kept_draft(), Some(("draft".into(), Vec::new())));
         assert_eq!(
             test_support::label(h.cx, NOTE_ID).as_deref(),
             Some("Rejected by the host (1 file): review these")
@@ -11298,7 +11499,8 @@ fn a_displaced_file_alone_guards_quit_but_not_replace(cx: &mut TestAppContext) {
 }
 
 /// File-only messages used to disappear behind the count of other returns.
-/// A named return and a count must both offer Up for every recoverable message.
+/// A named return and a count must both offer Up for every recoverable message
+/// while the editor has its arrows. The menu must take the hint away from both.
 /// Closing the editor still replaces the hint with a file count.
 #[gpui::test]
 fn a_note_offers_up_for_file_only_returns(cx: &mut TestAppContext) {
@@ -11312,20 +11514,28 @@ fn a_note_offers_up_for_file_only_returns(cx: &mut TestAppContext) {
         h.attach_file(real_file(), "/srv/up/Cargo.toml");
         keys(h.cx, "enter");
         h.submit("b");
-        h.type_in("draft");
+        h.type_in("/");
+        assert!(test_support::drawn(h.cx, super::slash::MENU_ID));
         h.refuse("");
         assert_eq!(
             note(&mut h),
-            "Rejected by the host (Up recalls it): Cargo.toml"
+            "Rejected by the host (in prompt history): Cargo.toml"
         );
         assert!(!h.has_element(super::view::MISSING_FILES_ROW_ID));
         h.refuse("b");
         assert_eq!(
             note(&mut h),
-            "Rejected by the host, and 1 other prompt came back \
-             (Up recalls them): Cargo.toml"
+            "Rejected by the host, and 1 other prompt came back (in prompt history): Cargo.toml"
         );
-        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("draft"));
+        assert!(h.editor_focused());
+        keys(h.cx, "up");
+        assert_eq!(h.draft_text(), "/");
+        keys(h.cx, "escape");
+        assert!(!h.menu_open());
+        assert_eq!(
+            note(&mut h),
+            "Rejected by the host, and 1 other prompt came back (Up browses history): Cargo.toml"
+        );
         keys(h.cx, "up");
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("b"));
         keys(h.cx, "up");
@@ -11366,12 +11576,43 @@ fn a_note_offers_up_for_file_only_returns(cx: &mut TestAppContext) {
         note(&mut h),
         format!("{REFUSED_TEXT} 2 more are in the prompt history (Up).")
     );
+    // Replacing the whole draft in one edit keeps the note about the editor.
+    // This exercises the count both before and after Ctrl+C retires that note.
+    assert!(h.editor_focused());
+    test_support::select_all_text(h.cx);
+    h.type_in("/");
+    assert!(test_support::drawn(h.cx, super::slash::MENU_ID));
+    assert_eq!(
+        note(&mut h),
+        format!("{REFUSED_TEXT} 2 more are in the prompt history.")
+    );
+    keys(h.cx, "escape");
+    assert_eq!(
+        note(&mut h),
+        format!("{REFUSED_TEXT} 2 more are in the prompt history (Up).")
+    );
     keys(h.cx, "ctrl-c");
     h.present();
     assert_eq!(
         note(&mut h),
         "2 prompts, rejected by the host, are in the prompt history (Up)."
     );
+    assert!(h.editor_focused());
+    h.type_in("/");
+    assert!(test_support::drawn(h.cx, super::slash::MENU_ID));
+    assert_eq!(
+        note(&mut h),
+        "2 prompts, rejected by the host, are in the prompt history."
+    );
+    keys(h.cx, "up");
+    assert_eq!(h.draft_text(), "/");
+    keys(h.cx, "escape");
+    assert_eq!(
+        note(&mut h),
+        "2 prompts, rejected by the host, are in the prompt history (Up)."
+    );
+    keys(h.cx, "up");
+    assert_eq!(h.draft_text(), "b");
 }
 
 impl Harness<'_> {
@@ -11573,7 +11814,7 @@ fn a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft(cx: &mut T
     );
     assert_eq!(
         test_support::label(h.cx, NOTE_ID).as_deref(),
-        Some("Taken back from the queue (Up recalls it): f.txt")
+        Some("Taken back from the queue (Up browses history): f.txt")
     );
     assert!(!h.has_element(super::view::MISSING_FILES_ROW_ID));
     keys(h.cx, "down");
@@ -23734,7 +23975,10 @@ fn an_uncertain_send_of_attachments_alone_is_named_by_its_file(cx: &mut TestAppC
     settle(h.cx);
     h.attach_after_eviction(snapshot(Vec::new(), None, Vec::new()));
     let note = test_support::label(h.cx, NOTE_ID).unwrap();
-    assert_eq!(note, format!("{POSSIBLE_TEXT} (Up recalls it): Cargo.toml"));
+    assert_eq!(
+        note,
+        format!("{POSSIBLE_TEXT} (Up browses history): Cargo.toml")
+    );
     assert!(!h.has_element(super::view::MISSING_FILES_ROW_ID));
     assert!(h.read(|v, _| v.chips()).is_empty());
     h.choose();
@@ -25338,10 +25582,9 @@ fn the_menus_rows_hold_what_the_agent_wrote_as_host_text() {
     );
 }
 
-/// Why: R-A70GF names a prompt a reattach cut off in a note beside the user's new draft, and that note can be the only
-/// trace of the prompt left (history skips it, and the transcript never showed it). A refused `/model` used to replace
-/// the note with its own reason, so the user lost the prompt to a command that changed nothing; and a refusal drawn
-/// among the transcript's rows went with them when the reader scrolled up.
+/// A prompt cut off by a reconnect might never appear in the transcript. Its note can be
+/// the only visible reminder that it's in history. A refused `/model` used to replace the
+/// note with its own reason. A refusal in the transcript would scroll out of view.
 ///
 /// Spec: with "check the release notes" sent, a draft of `/model nope` typed, and the link dropping before the echo, a
 /// reattach to a snapshot without the prompt names it beside the draft. With a long reply scrolled up from, Enter on the
@@ -25369,7 +25612,7 @@ fn a_refused_setting_leaves_the_note_about_a_prompt_that_may_not_have_gone(
         snapshot(Vec::new(), turn_one(), Vec::new()),
         settings(),
     ));
-    let named = format!("{UNSENT_NAMED_TEXT}: check the release notes");
+    let named = format!("{UNSENT_NAMED_TEXT} (Up browses history): check the release notes");
     assert_eq!(
         test_support::label(h.cx, NOTE_ID).as_deref(),
         Some(named.as_str()),
@@ -25457,7 +25700,7 @@ fn the_note_and_a_long_refusal_both_fit_beside_the_editor_and_outlast_a_setting_
             snapshot(Vec::new(), turn_one(), Vec::new()),
             settings(),
         ));
-        let named = format!("{UNSENT_NAMED_TEXT}: {prompt}");
+        let named = format!("{UNSENT_NAMED_TEXT} (Up browses history): {prompt}");
         assert_eq!(
             test_support::label(h.cx, NOTE_ID).as_deref(),
             Some(named.as_str()),
@@ -25492,7 +25735,7 @@ fn the_note_and_a_long_refusal_both_fit_beside_the_editor_and_outlast_a_setting_
             NOTE_ROW_ID,
             NOTE_ID,
             &named,
-            &format!("{UNSENT_NAMED_TEXT}: check"),
+            "This prompt wasn't sent (Up",
         );
         let refused = check_warning(
             &nodes,
@@ -34855,8 +35098,9 @@ fn a_long_reminder_gives_its_height_to_a_request() {
 /// A reattach can leave a prompt named beside the user's new draft. That note used to hide a file refusal.
 /// At the pane's width floor even separate rows could disappear under the menu or scroll away with the transcript.
 ///
-/// While reading back, the escaped prompt and the refusal both show and have separate accessible names. They
-/// leave the request, the editor and the selected command alone as the last upload becomes the 32nd chip.
+/// While reading back, the prompt and refusal keep separate accessible names. The whole escaped
+/// quote stays in the name even when the hint pushes it past the two visible lines. The warnings
+/// leave the request, editor and selected command alone as the last upload becomes the 32nd chip.
 /// At the largest text size the request must still fit above the warnings even as the editor fills up.
 #[test]
 fn a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes() {
@@ -34882,11 +35126,17 @@ fn a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes(
             settings(),
         ));
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/m"));
-        let prefix = format!("{UNSENT_NAMED_TEXT}: <U+202E>check");
-        let label = format!("{prefix}{tail}");
-        assert_eq!(
-            test_support::label(h.cx, NOTE_ID).as_deref(),
-            Some(label.as_str())
+        let quote = format!("<U+202E>check{tail}");
+        let label = format!("{UNSENT_NAMED_TEXT} (Up browses history): {quote}");
+        let menu_label = format!("{UNSENT_NAMED_TEXT} (in prompt history): {quote}");
+        // Before narrowing the pane, verify that the escaped start of
+        // the quote reaches the screen as well as the accessible name.
+        check_warning(
+            &test_support::frame(h.cx),
+            NOTE_ROW_ID,
+            NOTE_ID,
+            &label,
+            "This prompt wasn't sent (Up browses history): <U+202E>check",
         );
 
         // A kept draft's chips would have gone with the first prompt. Attach to the next one and hold the last
@@ -34948,9 +35198,14 @@ fn a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes(
         let refusal = "3 files not attached. 0/32 slots free.";
         // The title scrolls with the details. Even if only its first line fits, all three answers
         // and the hint must stay in the bar.
-        let check_pane = |nodes: &[gpui::DriverNode]| {
+        let check_pane = |nodes: &[gpui::DriverNode], expected: &str| {
             let bounds = |id: &str| within(nodes, id)[0].bounds;
-            let named = check_warning(nodes, NOTE_ROW_ID, NOTE_ID, &label, &prefix);
+            let prefix = if expected == menu_label {
+                "This prompt wasn't sent (in"
+            } else {
+                "This prompt wasn't sent (Up"
+            };
+            let named = check_warning(nodes, NOTE_ROW_ID, NOTE_ID, expected, prefix);
             let refused = check_warning(
                 nodes,
                 ATTACHMENT_NOTE_ROW_ID,
@@ -35037,7 +35292,7 @@ fn a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes(
             assert!(h.editor_focused());
             assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/"));
             let nodes = test_support::frame(h.cx);
-            let (ask, named, refused) = check_pane(&nodes);
+            let (ask, named, refused) = check_pane(&nodes, &menu_label);
             let menu = test_support::bounds(h.cx, super::slash::MENU_ID);
             assert!(menu.bottom() <= ask.top(), "{menu:?} above {ask:?}");
             if busy {
@@ -35093,7 +35348,7 @@ fn a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes(
         assert!(!h.menu_open());
         assert!(h.editor_focused());
         let nodes = test_support::frame(h.cx);
-        check_pane(&nodes);
+        check_pane(&nodes, &label);
         let short = within(&nodes, COMPOSER_ID)[0].bounds;
         assert!(
             short.size.height < tall.size.height,
@@ -35104,10 +35359,10 @@ fn a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes(
         expected.insert(expected.len() - 1, '!');
         assert_eq!(h.read(|view, cx| view.draft(cx)), Some(expected));
 
-        // Clearing the draft brings back the longer list of shortcuts for answering the request.
+        // Clearing the text leaves the chips, so the editor still has a draft for Up.
         keys(h.cx, "ctrl-c");
         assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
-        check_pane(&test_support::frame(h.cx));
+        check_pane(&test_support::frame(h.cx), &label);
     });
 }
 
@@ -35262,7 +35517,7 @@ fn every_note_shows_its_count_however_long_the_quoted_prompt_is() {
     // Every key typed is a step with a frame of its own, so this is no longer than it has to be.
     let long = format!("check{}", " review this change".repeat(8));
 
-    let prompts = "other prompts came back (Up recalls them): ";
+    let prompts = "other prompts came back (Up browses history): ";
     let closed = "other prompts may have too (1 file total): ";
     // Each case: how the prompts are settled, the words that must show, and the rest of the words before the quote. The
     // first end after the number and its space: the longest lead leaves no room for all of "more" at the largest size.

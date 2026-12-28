@@ -2621,7 +2621,8 @@ fn an_input_method_in_the_form_keeps_its_keys(cx: &mut TestAppContext) {
 
 /// The form takes Up before the user even touches it. Hide the shortcut for both kinds of note,
 /// but leave the missing file and the reconnect note in sight even after a validation error. Putting the form away or
-/// settling it must bring back the hint without a new outbox event.
+/// settling it must bring back the hint without a new outbox event. The same Up that
+/// leaves the draft alone in the form must then recall the returned prompt and file.
 #[test]
 fn a_form_hides_only_the_recall_hint() {
     use super::super::view::{MISSING_FILES_ID, MISSING_FILES_ROW_ID, NOTE_ROW_ID, TRANSCRIPT_ID};
@@ -2658,7 +2659,7 @@ fn a_form_hides_only_the_recall_hint() {
             let note = |h: &mut Harness| test_support::label(h.cx, NOTE_ID).unwrap();
             let before = note(&mut h);
             assert!(
-                before.contains(if quoted { "Up recalls" } else { "(Up)" }),
+                before.contains(if quoted { "Up browses history" } else { "(Up)" }),
                 "{before}"
             );
             h.sent();
@@ -2742,9 +2743,17 @@ fn a_form_hides_only_the_recall_hint() {
             assert_eq!(note(&mut h), before);
             h.click_control(ANSWER_ID);
             assert!(!note(&mut h).contains("Up"));
+            assert!(h.dock_drawn() && !h.editor_focused());
+            assert_eq!(h.draft_text(), "x");
+            keys(h.cx, "up");
+            assert_eq!(h.draft_text(), "x", "the form kept the arrow");
             h.send(settled(&asked, QuestionOutcome::Withdrawn));
             h.present();
             assert_eq!(note(&mut h), before);
+            assert!(h.editor_focused());
+            keys(h.cx, "up");
+            assert_eq!(h.draft_text(), "second");
+            assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/a"]);
         });
     }
 }
