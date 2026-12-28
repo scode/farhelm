@@ -45,7 +45,7 @@ create, Restart, Restart with and a tab open admit or refuse, what a restart off
 running-agent prompt, and how a starting supervisor tells a holder of its state directory on its way out from one
 serving. The product promises behind them are in the session-creation, sessions-restart and harness parts; how report
 admission decides is in this module's `INTERNALS.md`, per harness in `vendor/INTERNALS.md`, and for the steps every
-report goes through in the `INTERNALS.md` of `crates/farhelm-supervisor/src/service/capture`.
+report goes through in the `CONTRACT.md` of `crates/farhelm-supervisor/src/service/capture`.
 
 ## Summary
 

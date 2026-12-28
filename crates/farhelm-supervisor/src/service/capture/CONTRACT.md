@@ -74,6 +74,13 @@ accepted report (R-H4XZZ); this module is where reports are accepted. The user-f
 - R-GFN9V: Hooks that predate the required `--vendor` discriminator fail closed.
 - R-MJPB2: Pre-discriminator senders and outdated OMP reporter assets fail closed; neither is grandfathered.
 
+**Report admission**
+
+- R-BT97N: Report admission runs five ordered steps: cheap gating, the capture claim plus reload, chain proofs, one
+  atomic compare-and-swap commit, then the mirror (list in detail).
+- R-3ZMF0: A report rejected at any step before the write changes nothing durable, in memory, pending or offered.
+- R-E88T9: The report capture claim has no time limit; a slow wait is only logged.
+
 **Hook command lines across versions**
 
 - R-P6AC4: The hook command lines and flags a session holds (`farhelm internal hook --vendor <adapter>`, `--announce`,
@@ -208,6 +215,35 @@ enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_without_a_ve
 
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_without_a_vendor_flag_fails_closed_at_parse,
 test:crates/farhelm-supervisor/src/service/core.rs::omp_report_with_an_unverifiable_asset_file_fails_closed
+
+### R-BT97N: The five admission steps
+
+1. Cheap envelope, kind and generation gating with no vendor I/O: the report file's discriminator check re-applied
+   against the fenced resolution, plus raw event, source and agent-identity validation before diagnostic sanitation.
+2. The capture claim (one shared session-keyed `capture_locks` registry for report admission and readiness refresh,
+   never the lifecycle claim; R-E88T9) and a reload comparing kind, generation and the complete prior binding.
+3. The mutation-free runtime and vendor-root proofs over the recorded chain. Evidence recorded when the report was made
+   cannot change during verification, so there is no repeat walk.
+4. The atomic generation-plus-complete-binding compare-and-swap committing identity, locator, provenance, source and the
+   readiness reset, and for pinned kinds the replacement pin and any correction notification, together, with the exact
+   prior pin as an additional fence.
+5. The mirror of only the committed result into the matching current-generation entry under the same claim.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/store.rs::admitting_a_proven_binding_commits_version_atomically_with_cas, review
+
+### R-3ZMF0: Rejection changes nothing
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_pin_preserves_all_state_on_evidence_validation_and_write_failures,
+test:crates/farhelm-supervisor/src/service/core.rs::a_codex_report_without_an_owned_host_changes_nothing
+
+### R-E88T9: No time limit on the claim
+
+Why: every operation under the claim is local and no hook waits on it.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::claude_report_survives_the_former_claim_deadline,
+test:crates/farhelm-supervisor/src/service/core.rs::omp_report_survives_the_former_claim_deadline
 
 ### R-P6AC4: Hook command lines are a cross-version surface
 

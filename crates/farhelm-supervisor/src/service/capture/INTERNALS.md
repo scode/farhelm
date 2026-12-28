@@ -1,9 +1,10 @@
 # Conversation capture: internals
 
 Rules for changing conversation capture: how capture state is reconciled, how a report's process chain is attributed,
-the five admission steps, the provenance columns, how report files are drained, and the instructions pointer that rides
-on the injected hook (the injection itself is in `service/core` and `agent_kind`). Per-harness facts that change whether
-a product promise holds are in the harness parts; the facts below are how this module implements them.
+how admission interacts with refresh, Restart and per-agent checks, the provenance columns, how report files are
+drained, and the instructions pointer that rides on the injected hook (the injection itself is in `service/core` and
+`agent_kind`). Per-harness facts that change whether a product promise holds are in the harness parts; the facts below
+are how this module implements them. See `CONTRACT.md` for the five admission steps.
 
 ## Summary
 
@@ -81,14 +82,10 @@ a product promise holds are in the harness parts; the facts below are how this m
 
 **Admission**
 
-- R-BT97N: Report admission runs five ordered steps: cheap gating, the capture claim plus reload, chain proofs, one
-  atomic compare-and-swap commit, then the mirror (list in detail).
-- R-3ZMF0: A report rejected at any step before the write changes nothing durable, in memory, pending or offered.
 - R-SV9JJ: Refresh and report-only passes take the same claim and reload with the row's version, so memory-derived
   offers use the same gate; a rejected report never withdraws readiness.
 - R-QV0F7: Restart verification and lifecycle resets keep their durable generation and binding fences and do not all
   take the capture claim.
-- R-E88T9: The report capture claim has no time limit; a slow wait is only logged.
 - R-KT7XW: The discriminator gate applies to every kind; attribution checks apply to all but Goose and Pi; new framework
   entry points default to deny.
 - R-HT2Y6: Claude admission runs under the shared capture claim, reloads the complete binding and pin before
@@ -422,28 +419,6 @@ enforced_by: review
 
 enforced_by: review
 
-### R-BT97N: The five admission steps
-
-1. Cheap envelope, kind and generation gating with no vendor I/O: the report file's discriminator check re-applied
-   against the fenced resolution, plus raw event, source and agent-identity validation before diagnostic sanitation.
-2. The capture claim (one shared session-keyed `capture_locks` registry for report admission and readiness refresh,
-   never the lifecycle claim; R-E88T9) and a reload comparing kind, generation and the complete prior binding.
-3. The mutation-free runtime and vendor-root proofs over the recorded chain. Evidence recorded when the report was made
-   cannot change during verification, so there is no repeat walk.
-4. The atomic generation-plus-complete-binding compare-and-swap committing identity, locator, provenance, source and the
-   readiness reset, and for pinned kinds the replacement pin and any correction notification, together, with the exact
-   prior pin as an additional fence.
-5. The mirror of only the committed result into the matching current-generation entry under the same claim.
-
-enforced_by:
-test:crates/farhelm-supervisor/src/store.rs::admitting_a_proven_binding_commits_version_atomically_with_cas, review
-
-### R-3ZMF0: Rejection changes nothing
-
-enforced_by:
-test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_pin_preserves_all_state_on_evidence_validation_and_write_failures,
-test:crates/farhelm-supervisor/src/service/core.rs::a_codex_report_without_an_owned_host_changes_nothing
-
 ### R-SV9JJ: Passes share the gate
 
 The row's version is carried beside the identity, so the gate needs no second lookup.
@@ -455,13 +430,6 @@ review
 ### R-QV0F7: Restart and resets keep their own fences
 
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::a_capture_landing_mid_restart_refuses_the_generation, review
-
-### R-E88T9: No time limit on the claim
-
-Why: every operation under the claim is local and no hook waits on it.
-
-enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::claude_report_survives_the_former_claim_deadline,
-test:crates/farhelm-supervisor/src/service/core.rs::omp_report_survives_the_former_claim_deadline
 
 ### R-KT7XW: Which checks apply to which kind
 

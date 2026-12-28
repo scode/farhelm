@@ -2,8 +2,9 @@
 
 Rules for changing per-harness report admission for Codex, Grok, Muse and OMP. The claim, pin and compare-and-swap rules
 that admission shares, and where a launch sets up Grok's reporter or clears Muse's pin, are in the parent's
-`INTERNALS.md`. The admission steps, default attribution, and the Claude and Antigravity rules are in the `INTERNALS.md`
-of `crates/farhelm-supervisor/src/service/capture`, which reading lists for this module do not include.
+`INTERNALS.md`. The five admission steps are in `crates/farhelm-supervisor/src/service/capture/CONTRACT.md`. Default
+attribution and the Claude and Antigravity rules are in that directory's `INTERNALS.md`, which reading lists for this
+module do not include.
 
 ## Summary
 
