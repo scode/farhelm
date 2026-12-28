@@ -13,3 +13,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`conversation-recovery-messages`](reports/conversation-recovery-messages.report.md) landed 2026-12-28 in #7130: Explain why a chat can't be restored and what Delete would remove.
 - [`delete-refusal-messages`](reports/delete-refusal-messages.report.md) landed 2026-12-28 in #7129: Distinguish an exited shell awaiting cleanup from an unreachable helper when Delete refuses.
 - [`accurate-recall-hints`](reports/accurate-recall-hints.report.md) landed 2026-12-28 in #7152: Show the Up hint for returned messages only when the editor can browse history.
+- [`settings-switch-clicks`](reports/settings-switch-clicks.report.md) landed 2026-12-28 in #7146: Let people copy switch explanations without changing Settings or Host settings.
