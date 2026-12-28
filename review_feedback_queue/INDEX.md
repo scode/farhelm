@@ -62,10 +62,6 @@ consequences.
   warning names one shell can still trigger replacement after it changes to two. The question is whether that press must
   be rejected even where closing both is allowed.
 
-- [`trailing-replace-reveal-before-presentation.md`](trailing-replace-reveal-before-presentation.md) — Two quick presses
-  of Enter may confirm Replace before the scrolled answer reappears. Whether earlier visibility counts as consent is
-  unclear.
-
 - [`trailing-marked-menu-shift-before-close.md`](trailing-marked-menu-shift-before-close.md) — Likely, based on source
   inspection. If the menu moves before it closes, a click meant for Pin or Stop can instead delete or replace the marked
   sessions.
