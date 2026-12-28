@@ -4,7 +4,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 
 - [`settings-consent`](reports/settings-consent.report.md) landed 2026-12-26 in #6888: Keep explanations separate from consent.
 - [`replace-history`](reports/replace-history.report.md) landed 2026-12-26 in #6894: Explain conversation loss in Replace with.
-- [`voice-send`](reports/voice-send.report.md) landed 2026-12-26 in #6905: Wait for Send when recording times out.
 - [`claude-endpoint`](reports/claude-endpoint.report.md) landed 2026-12-26 in #6907: Use the Claude Code connection you chose.
 - [`expired-signin`](reports/expired-signin.report.md) landed 2026-12-26 in #6916: Keep password typing away from the terminal.
 - [`new-tab-focus`](reports/new-tab-focus.report.md) landed 2026-12-26 in #6913: Direct typing to the new terminal tab immediately.
