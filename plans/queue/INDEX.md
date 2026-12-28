@@ -20,4 +20,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 408259] `prompt-strip-agent-name.md` — Show the session's agent before the model in the Farhelm prompt strip, even before settings arrive.
 - [in-flight 0c83dd] `direct-agent-web-labels.md` — Open Markdown web links from their labels in Farhelm replies, including Cmd-click through a tunnel on Mac.
 - [in-flight c6997a] `indent-work-summaries.md` — Indent work summaries and their expanded details so replies stand out.
-- [pending] `codex-context-meter.md` — Show context used in Codex sessions and retain the reading through supervisor updates.
+- [in-flight 489095] `codex-context-meter.md` — Show context used in Codex sessions and retain the reading through supervisor updates.
