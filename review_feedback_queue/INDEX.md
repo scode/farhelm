@@ -17,10 +17,6 @@ consequences.
   button while it is disabled can leave the press active. A later drag can approve a request, stop work or close another
   shell.
 
-- [`trailing-skipped-frame-clear-click.md`](trailing-skipped-frame-clear-click.md) — If the command menu moves and
-  returns quickly, a click intended for Model can run Clear while the agent is idle. The exact timing has not been
-  observed.
-
 - [`trailing-escape-hint-discards-dictation.md`](trailing-escape-hint-discards-dictation.md) — Pressing Escape to
   dismiss the menu can discard a new recording or the part added since Continue.
 
