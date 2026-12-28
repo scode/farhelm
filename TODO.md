@@ -57,10 +57,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Make dialog messages scrollable by keyboard by default.** Include the recipe, credential and custom agent editors in
-  Settings, Add host's recipe editor and Checkout Trash refusals. Keep ordinary focused button activation unchanged.
-  From plan `screen-readers-reach-controls`. Plan: `plans/queue/scroll-dialog-messages.md`.
-
 - **Keep unusable folder picks behind matching agents.** When folders are fixed, rank even parenthetical agent matches
   above unavailable folders and disabled Replace recents. Dim unusable new-environment folders. Keep usable matching
   recent setups ahead. Omit path-entry advice on offline and failed reads only when the folder cannot change. From plan

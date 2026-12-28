@@ -1,10 +1,9 @@
 //! Tests of the dialog frame: a long body scrolls with the answers in view, a frame too tall for the window scrolls as
 //! a whole, the answers wrap in a narrow window, the header's Close comes first in Tab's order, and a body given a
-//! scroll stop has it whenever it holds nothing to focus, and scrolls by keyboard through it. Notices given a stop have
-//! it on the same rule, between the body and the answers in Tab's order, scroll through it, and scroll on Page Up, Page
-//! Down, Home and End from an answer inside them (and from nowhere else), which keeps its other keys; notices without
-//! the opt-in take no keys. Every body scrolls on those keys from a control inside it (and from nowhere else), while a
-//! button keeps its arrows and Space and a text field the keys it uses. A growing field brings its typing line into
+//! scroll stop has it whenever it holds nothing to focus, and scrolls by keyboard through it. Notices get the same
+//! stop by default, between the body and the answers in Tab order. Both regions scroll on Page Up, Page Down,
+//! Home and End from a control inside them. Buttons keep their arrows and Space, and fields keep their
+//! editing keys. A growing field brings its typing line into
 //! view on edits and leaves manual scrolling alone between edits. The notices sit above the answers' row unless
 //! asked to sit under it, and a footer of notices alone draws no empty answers row. And the frame's size caps against
 //! the window's content area, as pure arithmetic since no test window reports client decorations.
@@ -14,14 +13,18 @@ use std::rc::Rc;
 
 use gpui::{
     FocusHandle, InteractiveElement as _, IntoElement, Modifiers, ParentElement as _, ScrollDelta,
-    ScrollEvent, Styled as _, TestAppContext, VisualTestContext, div, point, px, size,
+    ScrollEvent, StatefulInteractiveElement as _, Styled as _, TestAppContext, VisualTestContext,
+    div, point, px, size,
 };
 
 use crate::components::dialog::frame_limits;
 use crate::components::text_input::GROWING_MAX_ROWS;
-use crate::components::{Button, DialogFrame, HoverHelp, Role, TextInput, TextInputState, Tier};
+use crate::components::{
+    Button, DialogFrame, HoverHelp, Role, TextInput, TextInputState, Tier, scroll_from_controls,
+};
+use crate::focus::{self, TabReach};
 use crate::test_support::{
-    bounds, check, click, focused_id, keys, linux_content_area, open, redraw,
+    bounds, check, click, focused_id, follow, keys, linux_content_area, open, redraw,
 };
 
 use super::{each_scroll_key_scrolls, lines, role_and_name};
@@ -433,15 +436,9 @@ fn the_scroll_keys_scroll_a_dialog_body_through_its_stop(cx: &mut TestAppContext
 
 /// A Trash-like dialog under `trash`: a body holding one archive's Delete (`entry`); notices holding a question of
 /// `count` lines (`line-0` on) and then its Cancel (`q-cancel`) and Delete permanently (`q-submit`, counting its
-/// presses in `submitted`), usable while `usable` holds, with the notices given the stop "Global checkout deletion
-/// confirmation" when `opt_in` holds (and drawn as plain notices otherwise); and a Close answer (`close`) in the
-/// answers' row.
-fn trash_question(
-    count: usize,
-    usable: bool,
-    opt_in: bool,
-    submitted: Rc<Cell<usize>>,
-) -> DialogFrame {
+/// presses in `submitted`), usable while `usable` holds. Close sits outside the notices. These are ordinary
+/// buttons so we can check their activation independently of the prompt's answer visibility guards.
+fn trash_question(count: usize, usable: bool, submitted: Rc<Cell<usize>>) -> DialogFrame {
     let button = |id: &'static str, label: &'static str| {
         Button::new(id, label, HoverHelp::tooltip(label), Role::Button).tier(Tier::Neutral)
     };
@@ -456,22 +453,7 @@ fn trash_question(
                 .disabled(!usable)
                 .on_click(move |_, _, _| submitted.set(submitted.get() + 1)),
         );
-    let frame =
-        DialogFrame::new("trash", "Trash", body, vec![button("close", "Close")]).notices(question);
-    if opt_in {
-        frame.notices_stop("Global checkout deletion confirmation")
-    } else {
-        frame
-    }
-}
-
-/// Whether the notices' stop is drawn: an element with the region role named "Global checkout deletion confirmation".
-fn notices_stop_drawn(cx: &mut VisualTestContext) -> bool {
-    role_and_name(cx, "trash-notices-stop")
-        == (
-            Some(Role::Region),
-            Some("Global checkout deletion confirmation".into()),
-        )
+    DialogFrame::new("trash", "Trash", body, vec![button("close", "Close")]).notices(question)
 }
 
 /// Why this matters: the old Trash dialog drew its global Delete all question in the same scroll region as a dialog's
@@ -491,13 +473,16 @@ fn the_notices_stop_sits_between_the_body_and_the_answers_while_no_answer_takes_
     let usable = Rc::new(Cell::new(true));
     let drawn = usable.clone();
     let cx = open(cx, move |_, _| {
-        trash_question(3, drawn.get(), true, Rc::default()).into_any_element()
+        trash_question(3, drawn.get(), Rc::default())
+            .notices_stop("Global checkout deletion confirmation")
+            .into_any_element()
     });
     cx.simulate_resize(size(px(720.), px(400.)));
     cx.run_until_parked();
     check(cx);
-    assert!(
-        !notices_stop_drawn(cx),
+    assert_eq!(
+        role_and_name(cx, "trash-notices-stop").0,
+        None,
         "notices holding usable answers have no stop"
     );
     for (step, expected) in ["entry", "q-cancel", "q-submit", "close"]
@@ -523,7 +508,14 @@ fn the_notices_stop_sits_between_the_body_and_the_answers_while_no_answer_takes_
         Some("trash-notices-stop"),
         "Shift+Tab from Close reached the notices' stop"
     );
-    assert!(notices_stop_drawn(cx), "a region named by its label");
+    assert_eq!(
+        role_and_name(cx, "trash-notices-stop"),
+        (
+            Some(Role::Region),
+            Some("Global checkout deletion confirmation".into())
+        ),
+        "the explicit name overrides the default"
+    );
     keys(cx, "shift-tab");
     assert_eq!(
         focused_id(cx).as_deref(),
@@ -541,7 +533,7 @@ fn the_notices_stop_sits_between_the_body_and_the_answers_while_no_answer_takes_
 #[gpui::test]
 fn the_scroll_keys_scroll_the_notices_through_their_stop(cx: &mut TestAppContext) {
     let cx = open(cx, move |_, _| {
-        trash_question(80, false, true, Rc::default()).into_any_element()
+        trash_question(80, false, Rc::default()).into_any_element()
     });
     cx.simulate_resize(size(px(720.), px(400.)));
     cx.run_until_parked();
@@ -564,15 +556,25 @@ fn the_scroll_keys_scroll_the_notices_through_their_stop(cx: &mut TestAppContext
 /// Specified, in notices whose question overflows them and whose answers are usable, with Tab on Delete permanently
 /// (which scrolls the notices to show it): Down, Space and Up leave the notices where they are, and Space presses the
 /// button once; Page Up scrolls them back toward the start and Home to it; Page Down scrolls them forward again and End
-/// to where Tab left them, the end; focus stays on the answer throughout, and the notices have no stop. Then, with
+/// to where Tab left them, the end. Another Page Down there must leave the enclosing region alone.
+/// Enter and Space each still press the visible button once. Then, with
 /// focus on Close in the answers' row, outside the notices, Page Up and Home leave them where they are: the keys come
 /// only from a control inside the notices, not from anywhere in the dialog.
 #[gpui::test]
 fn page_keys_scroll_the_notices_from_an_answer_inside_them(cx: &mut TestAppContext) {
     let submitted = Rc::new(Cell::new(0));
     let count = submitted.clone();
+    let outer = gpui::ScrollHandle::new();
+    let drawn = outer.clone();
     let cx = open(cx, move |_, _| {
-        trash_question(40, true, true, count.clone()).into_any_element()
+        // The card itself takes no page keys. Give the notices an ancestor that does, with room to scroll.
+        let region = div()
+            .id("outer")
+            .size_full()
+            .overflow_y_scroll()
+            .child(trash_question(40, true, count.clone()))
+            .child(div().h(px(800.)));
+        focus::scroll_region(scroll_from_controls(region, &drawn), &drawn).into_any_element()
     });
     cx.simulate_resize(size(px(720.), px(400.)));
     cx.run_until_parked();
@@ -609,12 +611,37 @@ fn page_keys_scroll_the_notices_from_an_answer_inside_them(cx: &mut TestAppConte
         "Page Down scrolled forward: {paged_down:?}"
     );
     assert_eq!(top(cx, "end"), revealed, "End scrolled to the end");
+    assert!(
+        outer.max_offset().y > px(0.) && outer.offset().y == px(0.),
+        "only the notices scrolled"
+    );
+    assert_eq!(
+        top(cx, "pagedown"),
+        revealed,
+        "Page Down stopped at the end"
+    );
+    assert_eq!(
+        outer.offset().y,
+        px(0.),
+        "the key stayed in the nearest region"
+    );
     assert_eq!(
         focused_id(cx).as_deref(),
         Some("q-submit"),
         "focus stayed on the answer"
     );
-    assert!(!notices_stop_drawn(cx), "and the notices have no stop");
+    assert_eq!(role_and_name(cx, "trash-notices-stop").0, None);
+    let answer = bounds(cx, "q-submit");
+    let region = bounds(cx, "trash-notices");
+    assert!(answer.top() >= region.top() && answer.bottom() <= region.bottom());
+    keys(cx, "enter");
+    assert_eq!(
+        submitted.get(),
+        2,
+        "Enter pressed the button once after scrolling"
+    );
+    keys(cx, "space");
+    assert_eq!(submitted.get(), 3, "Space pressed it once after scrolling");
 
     keys(cx, "tab");
     assert_eq!(
@@ -629,45 +656,86 @@ fn page_keys_scroll_the_notices_from_an_answer_inside_them(cx: &mut TestAppConte
     );
 }
 
-/// Why this matters: for the notices, taking keys from a control inside them is an opt-in, not a property of every
-/// notices region (R-4QMTF names plain notices among the exceptions to the rule that a scrolling region scrolls with
-/// the page keys from a control inside it). The launcher opts in for all of its notices.
-///
-/// Specified, in the same overflowing question drawn through plain notices (no `notices_stop`), with Tab on Delete
-/// permanently (which scrolls the notices to show it): Page Up and Home leave the notices where they are, and the
-/// notices have no stop.
+/// Plain Tab and Shift+Tab must reach a message even when macOS skips buttons. If a button appears while
+/// the user is reading, moving focus to it would turn the next Space into a press. Keep the stop until
+/// the user leaves it, then let the button provide the way in.
 #[gpui::test]
-fn notices_without_the_opt_in_take_no_keys_from_their_answers(cx: &mut TestAppContext) {
+fn plain_messages_have_a_named_stop_until_focus_leaves_it(cx: &mut TestAppContext) {
+    let retry = Rc::new(Cell::new(false));
+    let drawn = retry.clone();
     let cx = open(cx, move |_, _| {
-        trash_question(40, true, false, Rc::default()).into_any_element()
+        let message = div()
+            .child(lines(40, "Message"))
+            .children(drawn.get().then(|| {
+                Button::new(
+                    "retry",
+                    "Retry",
+                    HoverHelp::tooltip("Try again"),
+                    Role::Button,
+                )
+            }));
+        DialogFrame::new("form", "Form", div().child("Details"), Vec::new())
+            .scroll_stop("Details")
+            .notices(message)
+            .into_any_element()
     });
     cx.simulate_resize(size(px(720.), px(400.)));
     cx.run_until_parked();
     check(cx);
-    let start = bounds(cx, "line-0").top();
-    keys(cx, "tab tab tab");
-    assert_eq!(
-        focused_id(cx).as_deref(),
-        Some("q-submit"),
-        "the premise: Delete permanently holds focus"
-    );
-    let revealed = bounds(cx, "line-0").top();
+    let reach = Rc::new(Cell::new(TabReach::EveryControl));
+    follow(cx, &reach);
+    keys(cx, "tab");
+    for rule in [TabReach::EveryControl, TabReach::TextFieldsAndPopups] {
+        reach.set(rule);
+        for key in ["tab", "shift-tab"] {
+            assert_eq!(focused_id(cx).as_deref(), Some("form-body-stop"));
+            keys(cx, key);
+            assert_eq!(focused_id(cx).as_deref(), Some("form-notices-stop"));
+            assert_eq!(
+                role_and_name(cx, "form-notices-stop"),
+                (Some(Role::Region), Some("Dialog messages".into()))
+            );
+            let region = bounds(cx, "form-notices");
+            assert!(bounds(cx, "line-39").top() > region.bottom());
+            keys(cx, "end");
+            let last = bounds(cx, "line-39");
+            assert!(last.top() >= region.top() && last.bottom() <= region.bottom());
+            keys(cx, "home tab");
+        }
+    }
+    keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("form-notices-stop"));
+    retry.set(true);
+    redraw(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("form-notices-stop"));
+    let start = first_line(cx);
+    keys(cx, "space");
     assert!(
-        revealed < start,
-        "the premise: the question overflows, so reaching its answer scrolled it"
+        first_line(cx) < start,
+        "Space still pages through the message"
     );
-    keys(cx, "pageup home");
-    assert_eq!(
-        bounds(cx, "line-0").top(),
-        revealed,
-        "plain notices took no keys from their answer"
-    );
-    assert!(!notices_stop_drawn(cx), "and have no stop");
+    keys(cx, "alt-tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("retry"));
+    assert_eq!(role_and_name(cx, "form-notices-stop").0, None);
+}
+
+/// Supplying the name ahead of the message must create neither a footer nor an empty tab stop.
+/// Otherwise Tab could land on a region with nothing to read.
+#[gpui::test]
+fn a_notices_label_alone_adds_no_footer_or_stop(cx: &mut TestAppContext) {
+    let cx = open(cx, |_, _| {
+        DialogFrame::new("form", "Form", div().child("Details"), Vec::new())
+            .notices_stop("Save result")
+            .into_any_element()
+    });
+    assert!(cx.debug_bounds("form-body").is_some());
+    assert!(cx.debug_bounds("form-answers").is_none());
+    assert!(cx.debug_bounds("form-notices-stop").is_none());
 }
 
 // ---- The body's page keys -------------------------------------------------------------------------------------------
 
-/// Where the body's first line (`line-0`) is drawn, which moves exactly as far as the body scrolls.
+/// The first line moves exactly as far as the region containing it scrolls.
 fn first_line(cx: &mut VisualTestContext) -> gpui::Pixels {
     bounds(cx, "line-0").top()
 }
@@ -715,6 +783,19 @@ fn page_keys_scroll_a_dialog_body_from_a_button_inside_it(cx: &mut TestAppContex
 /// body where it is, and Page Down then scrolls it; with Tab on to the box, Page Down leaves the body where it is.
 #[gpui::test]
 fn a_text_field_in_a_dialog_body_keeps_the_keys_it_uses(cx: &mut TestAppContext) {
+    check_field_keys(cx, "form-body");
+}
+
+/// The same fields in notices must still get their editing keys. A listener taking Home before the
+/// field does would leave the caret where it was and scroll the field out of sight.
+#[gpui::test]
+fn a_text_field_in_notices_keeps_the_keys_it_uses(cx: &mut TestAppContext) {
+    check_field_keys(cx, "form-notices");
+}
+
+/// Exercise both kinds of field between long stretches of content so a stolen key in either direction
+/// would move the region. Page Down should move it from the single-line field alone.
+fn check_field_keys(cx: &mut TestAppContext, region: &'static str) {
     let kept: Rc<RefCell<Option<(TextInputState, TextInputState)>>> = Rc::default();
     let drawn = kept.clone();
     let cx = open(cx, move |window, cx| {
@@ -732,27 +813,39 @@ fn a_text_field_in_a_dialog_body_keeps_the_keys_it_uses(cx: &mut TestAppContext)
             .child(TextInput::new("field", &field, "Name", help("Name")))
             .child(TextInput::new("notes", &notes, "Notes", help("Notes")))
             .child(div().debug_selector(|| "tail".into()).h(px(1200.)));
-        DialogFrame::new("form", "A long form", body, Vec::new()).into_any_element()
+        if region == "form-notices" {
+            DialogFrame::new("form", "A long form", div().child("Details"), Vec::new())
+                .notices(body)
+        } else {
+            DialogFrame::new("form", "A long form", body, Vec::new())
+        }
+        .into_any_element()
     });
     cx.simulate_resize(size(px(720.), px(400.)));
     cx.run_until_parked();
     check(cx);
-    let (field, _) = kept.borrow().clone().expect("the fields were drawn");
-    // Both ends out of view, so a key the body took in either direction would move it.
+    let (field, notes) = kept.borrow().clone().expect("the fields were drawn");
+    // Both ends out of view, so a key the region took in either direction would move it.
     let away_from_both_ends = |cx: &mut VisualTestContext| {
-        let body = bounds(cx, "form-body");
-        first_line(cx) < body.top() && bounds(cx, "tail").bottom() > body.bottom()
+        let viewport = bounds(cx, region);
+        first_line(cx) < viewport.top() && bounds(cx, "tail").bottom() > viewport.bottom()
     };
     keys(cx, "tab");
+    assert!(cx.update(|window, cx| field.focus_handle(cx).is_focused(window)));
     assert!(away_from_both_ends(cx), "the premise, on the field");
     let shown = first_line(cx);
-    keys(cx, "end y home x end z");
+    keys(cx, "end");
+    assert_eq!(first_line(cx), shown, "End stayed in the field");
+    keys(cx, "y home");
+    assert_eq!(first_line(cx), shown, "Home stayed in the field");
+    keys(cx, "x end z");
     let text = cx.update(|_, cx| field.text(cx));
     assert_eq!(text.as_ref(), "xabcyz", "End and Home moved the caret");
-    assert_eq!(first_line(cx), shown, "the body took neither");
+    assert_eq!(first_line(cx), shown, "the region took neither");
     keys(cx, "pagedown");
-    assert!(first_line(cx) < shown, "Page Down scrolled the body");
+    assert!(first_line(cx) < shown, "Page Down scrolled the region");
     keys(cx, "tab");
+    assert!(cx.update(|window, cx| notes.focus_handle(cx).is_focused(window)));
     assert!(away_from_both_ends(cx), "the premise, on the box");
     let shown = first_line(cx);
     keys(cx, "pagedown");
@@ -988,9 +1081,7 @@ fn without_a_frame_the_dialog_limits_are_the_windows() {
     assert_eq!(frame_limits(window, None, true).height, px(752.));
 }
 
-/// Why this matters: a dialog whose footer holds only notices (Add host's recipe editor, whose own answers are its
-/// notices) must not draw an empty answers row under them; the row's gap would leave the footer taller below the notices
-/// than above, which the old editor footer, holding its actions directly, was not.
+/// An empty answers row under a lone notice would leave the footer taller below the notice than above it.
 ///
 /// Specified: a frame with notices and no answers, note or lead draws its footer with the same space above the notices
 /// as below them.
@@ -1045,8 +1136,7 @@ fn notices_layout(cx: &mut TestAppContext, below: bool) -> [gpui::Bounds<gpui::P
     ]
 }
 
-/// Why this matters: settings' recipe editor pins its own answers as notices above the dialog's row, ruled off from it
-/// (`notices_rule`), so above is the default. Specified: without `notices_below` the notices region sits above the
+/// Settings pins the recipe editor's messages above its actions. Without `notices_below` the notices region sits above the
 /// answers' row, and the body above both.
 #[gpui::test]
 fn notices_sit_above_the_answers_by_default(cx: &mut TestAppContext) {

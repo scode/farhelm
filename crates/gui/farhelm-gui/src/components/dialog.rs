@@ -23,17 +23,13 @@
 //! status line, a colored phase dot beside the build. It draws its own heading in their place
 //! ([`DialogFrame::heading`]), and its title, "Host settings · <name>", stays the dialog's accessible name.
 //! The session launcher's footer gives a press of its main action room for a confirmation or refusal
-//! ([`DialogFrame::notices`], placed under the row by [`DialogFrame::notices_below`]). Settings pins
-//! the recipe editor's own answers in that region above the row, as a band ruled off from its Close
-//! ([`DialogFrame::notices_rule`]).
+//! ([`DialogFrame::notices`], placed under the row by [`DialogFrame::notices_below`]). Settings pins the
+//! recipe editor's messages above its answers so scrolling through a refusal leaves the buttons in view.
 //! Every body scrolls on Page Up, Page Down, Home and End from a control inside it that has no use for the key
 //! ([`scroll_from_controls`]), as the old app's browser scrolled the container around a focused control, so a long
 //! body of controls (the Templates editor's) reads to its end from the keyboard without tabbing through all of them.
 //! A body whose content may hold nothing focusable can also have a tab stop of its own that the keys scroll
-//! ([`DialogFrame::scroll_stop`]; `scroll_box.rs` has the full account). So can the notices region, which also scrolls
-//! on those four keys from a control inside it only once given that stop ([`DialogFrame::notices_stop`]), for a
-//! question whose text outgrows the region while one of its answers holds focus (the old Trash dialog's global
-//! confirmation) and for a message too long for it (a failed launch's reason).
+//! ([`DialogFrame::scroll_stop`], described in `scroll_box.rs`). Notices get both behaviors by default.
 //!
 //! The old app's Announcements dialog drew its parts tighter than the ordinary dialog
 //! (`.announcements-dialog > .dialog-header` in the old stylesheet): [`DialogFrame::compact`]. The old Welcome card
@@ -118,7 +114,7 @@ pub struct DialogFrame {
     notices_from_start: bool,
     compact: bool,
     scroll_stop: Option<SharedString>,
-    notices_stop: Option<SharedString>,
+    notices_label: SharedString,
     flat_margin_when_wide: bool,
 }
 
@@ -170,7 +166,7 @@ impl DialogFrame {
             notices_from_start: false,
             compact: false,
             scroll_stop: None,
-            notices_stop: None,
+            notices_label: "Dialog messages".into(),
             flat_margin_when_wide: false,
         }
     }
@@ -310,17 +306,20 @@ impl DialogFrame {
     /// (the launcher's refusal and YOLO question, under its row). It is pinned with the answers rather than scrolling
     /// with the body, so a refusal is always seen beside the action that caused it, and it scrolls on its own once
     /// taller than about a quarter of the window (`.launch-composer-notices`), so long text never pushes the answers
-    /// away. The pointer scrolls it; the keyboard does too once [`Self::notices_stop`] is set.
+    /// away.
+    ///
+    /// A control in the region scrolls it with Page Up, Page Down, Home and End unless it uses the key itself.
+    /// When nothing inside can take focus, the region gets its own tab stop named "Dialog messages"
+    /// ([`Self::notices_stop`] overrides the name). It follows [`Self::scroll_stop`]'s rule, including keeping
+    /// focus if a control becomes available. Its place in Tab order follows its position above or below the row.
     pub fn notices(mut self, notices: impl IntoElement) -> Self {
         self.notices = Some(notices.into_any_element());
         self
     }
 
     /// Rule the notices off from the answers' row below them: a line in the dim border color under the notices, 12
-    /// pixels below their content. For notices that are a surface of their own rather than a word about the frame's
-    /// answers: Settings pins the recipe editor's Cancel and Save there, which belong to the editor and not to the
-    /// dialog's Close, and the old app drew them as a band with its own rule (`.recipe-editor-sticky-actions`,
-    /// `border-top: 1px solid var(--border-dim)`) above the footer's. Without notices it draws nothing.
+    /// pixels below their content, as in the old app's `.recipe-editor-sticky-actions` band. Without notices
+    /// it draws nothing.
     pub fn notices_rule(mut self) -> Self {
         self.notices_rule = true;
         self
@@ -380,30 +379,10 @@ impl DialogFrame {
         self
     }
 
-    /// Make the [`Self::notices`] region scrollable from the keyboard, for a question or message there whose text can
-    /// outgrow it (the Trash dialog's global Delete all question, whose heading and the line naming what it deletes
-    /// would otherwise stay above view while an answer holds focus; the launcher's reason for a failed launch). Two
-    /// parts, both the old region's:
-    ///
-    /// - Page Up, Page Down, Home and End scroll the region while a control inside it holds focus
-    ///   ([`scroll_from_controls`]), as the browser scrolled the region around a focused answer. The arrows and Space
-    ///   stay the control's.
-    /// - Whenever the region holds no tab stop (every answer disabled, or a message without a control), it is a stop of
-    ///   its own named `label`, under [`Self::scroll_stop`]'s rule and with its keys, in Tab order after the body and
-    ///   before the answers' row, or after that row with [`Self::notices_below`]. Its keys act only while the stop
-    ///   itself holds focus. Its ring reaches out to the card's sides, as the old full-width region's did, and two
-    ///   pixels above and below the notices.
-    ///
-    /// The old Trash dialog drew its question in the shared `ScrollRegion` named "Global checkout deletion
-    /// confirmation" (`crates/farhelm-ui/src/list/trash.rs` lines 1474 to 1479 at reference commit `24bc0580`), the
-    /// same component as a dialog's body: a tab stop with the region role and that name only while no control inside
-    /// it was in Tab order (`crates/farhelm-ui/src/modal_dialog.rs` lines 599 to 604), with the ring two pixels inside
-    /// its edge (`crates/farhelm-ui/assets/app.css` lines 9498 to 9500). With its answers usable it was no stop, and
-    /// the warning stayed "reachable by scrolling upwards" (`list/trash.rs` lines 658 to 661) through WebKit, which
-    /// scrolls the focused element's scrolling container on those keys. Without this, the region is drawn exactly as
-    /// before.
+    /// Override the accessible name of the [`Self::notices`] stop when the dialog can be more specific
+    /// (e.g. "Global checkout deletion confirmation"). A label alone creates no stop.
     pub fn notices_stop(mut self, label: impl Into<SharedString>) -> Self {
-        self.notices_stop = Some(label.into());
+        self.notices_label = label.into();
         self
     }
 }
@@ -645,7 +624,6 @@ impl RenderOnce for DialogFrame {
         };
         // A scroll region like the body, so a control inside (a question's answers) is scrolled into view when focus
         // reaches it.
-        let notices_stop = self.notices_stop;
         let notices = self.notices.map(|notices| {
             let scroll = scroll_handle(format!("{}-notices-scroll", self.id), window, cx);
             if self.notices_from_start {
@@ -663,9 +641,6 @@ impl RenderOnce for DialogFrame {
                         .border_color(theme::color(palette.border_dim))
                 })
                 .child(notices);
-            let Some(label) = notices_stop else {
-                return focus::scroll_region(region, &scroll).into_any_element();
-            };
             // The old region spanned the dialog's width with its text 24 pixels in (`app.css` line 9525 at the
             // reference commit), and its ring lay two pixels inside that edge. The notices sit inside the footer's
             // padding instead, so the ring's sides reach out across it to the card's inner edge, where the body's ring
@@ -680,7 +655,15 @@ impl RenderOnce for DialogFrame {
             };
             let region = scroll_from_controls(region, &scroll);
             let notices = format!("{}-notices", self.id);
-            region_with_stop(&notices, label, ring, region, &scroll, window, cx).into_any_element()
+            region_with_stop(
+                &notices,
+                self.notices_label,
+                ring,
+                region,
+                &scroll,
+                window,
+                cx,
+            )
         });
         let footer = div()
             .debug_selector(|| format!("{}-answers", self.id))
@@ -693,8 +676,7 @@ impl RenderOnce for DialogFrame {
             .bg(theme::color(palette.bg_1))
             .border_t_1()
             .border_color(theme::color(palette.border_dim));
-        // A footer of notices alone (Add host's recipe editor, whose answers are its notices) draws no empty row, which
-        // would leave the footer's gap below them.
+        // An empty answers row would leave the footer's gap below a lone notice.
         let row = has_row.then_some(row);
         let footer = if self.notices_below {
             footer.children(row).children(notices)

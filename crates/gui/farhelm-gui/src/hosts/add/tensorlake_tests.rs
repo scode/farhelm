@@ -599,6 +599,96 @@ fn the_inline_editor_opens_at_its_top(cx: &mut TestAppContext) {
     }
 }
 
+/// If Save scrolls with a long refusal, Home can hide a button that still takes Enter.
+/// On both platforms plain Tab in either direction must
+/// reach the message, End and Home must show its last and first lines with both buttons
+/// visible, and a keyboard retry must send the same draft once.
+#[test]
+fn the_recipe_refusal_scrolls_without_hiding_cancel_or_save() {
+    use crate::focus::{self, TabReach};
+    use crate::test_support::bounds;
+
+    for (reach, next_button, previous_button, retry) in [
+        (TabReach::EveryControl, "tab", "shift-tab", "enter"),
+        (
+            TabReach::TextFieldsAndPopups,
+            "alt-tab",
+            "alt-shift-tab",
+            "space",
+        ),
+    ] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let (mut helm, cx) = open_new_recipe(cx, &[]);
+            cx.update(|_, cx| focus::follow_tab_reach(std::rc::Rc::new(move || reach), cx));
+            cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+            settle(cx);
+            assert!(focus_in(cx, "recipe-name"));
+            type_text(cx, "newbox");
+            // Backwards from Name, past the header close, to the last button in the dialog.
+            keys(cx, previous_button);
+            keys(cx, previous_button);
+            assert_eq!(focused_id(cx).as_deref(), Some("recipe-save"));
+            keys(cx, "enter");
+            let (save, draft) = one_command(&mut helm, Method::Post, "/api/tensorlake/recipes");
+            assert_eq!(draft["name"], "newbox");
+            let reason = "The recipe could not be saved. ".repeat(100) + "Try again.";
+            helm.reply(save, 409, Some(json!(reason)));
+            settle(cx);
+            assert_eq!(
+                label(cx, "recipe-editor-error").as_deref(),
+                Some(reason.as_str())
+            );
+            assert_eq!(focused_id(cx).as_deref(), Some("recipe-save"));
+            keys(cx, previous_button);
+            assert_eq!(focused_id(cx).as_deref(), Some("recipe-cancel"));
+            keys(cx, "shift-tab");
+            assert_eq!(focused_id(cx).as_deref(), Some("add-host-notices-stop"));
+
+            let region = bounds(cx, "add-host-notices");
+            let start = bounds(cx, "recipe-editor-error");
+            assert_eq!(start.top(), region.top());
+            assert!(
+                start.bottom() > region.bottom(),
+                "the refusal must overflow"
+            );
+            for key in ["end", "home"] {
+                keys(cx, key);
+                assert_eq!(focused_id(cx).as_deref(), Some("add-host-notices-stop"));
+                let message = bounds(cx, "recipe-editor-error");
+                if key == "end" {
+                    assert_eq!(message.bottom(), region.bottom());
+                } else {
+                    assert_eq!(message, start);
+                }
+                let nodes = frame(cx);
+                for id in ["recipe-cancel", "recipe-save"] {
+                    let button = nodes
+                        .iter()
+                        .find(|node| node.element_id.as_deref() == Some(id))
+                        .unwrap();
+                    assert!(
+                        button.bounds.top() >= region.bottom(),
+                        "{id} below the message"
+                    );
+                    assert_eq!(button.visible_bounds, button.bounds, "{id} after {key}");
+                }
+            }
+
+            keys(cx, "shift-tab");
+            assert!(focus_in(cx, "recipe-editor"));
+            keys(cx, "tab");
+            assert_eq!(focused_id(cx).as_deref(), Some("add-host-notices-stop"));
+            keys(cx, next_button);
+            assert_eq!(focused_id(cx).as_deref(), Some("recipe-cancel"));
+            keys(cx, next_button);
+            assert_eq!(focused_id(cx).as_deref(), Some("recipe-save"));
+            keys(cx, retry);
+            let (_, sent) = one_command(&mut helm, Method::Post, "/api/tensorlake/recipes");
+            assert_eq!(sent, draft);
+        });
+    }
+}
+
 /// Why this matters: the point of making a recipe from Add host is to create the sandbox from it, so a done Save must
 /// come back to the form with that recipe chosen, and with focus where the user goes on from.
 ///

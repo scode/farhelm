@@ -2,7 +2,7 @@
 summary = "Components, host text and time: controls over GPUI Kit that require label, help and role; theme tokens as the only color source; dialog frames; the one owner of one-shot transitions; Kit confinement; host-supplied text as a type (one escaping element, direction isolation); the one ticker, shared clocks and clock text in the viewer's zone."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-input-mapping","vendor"]
 implements = ["desktop-chrome-and-ui","keyboard-focus","security","session-status-row","terminal-links","launcher-composer","launch-agent-options","templates-quick-launch","session-view","sessions-lifecycle","templates","file-links","direct-agents","attachments","terminal-core","session-creation","hosts-ui","environments-sandbox-sessions","app-updates","agent-cli-approvals","environments-recipes","launcher-flow","agent-cli-launch"]
-implements_rules = ["R-DKAHM", "R-M0DN7", "R-Z8SP5", "R-35CEX", "R-GG4C8", "R-3J7J9"]
+implements_rules = ["R-DKAHM", "R-M0DN7", "R-Z8SP5", "R-35CEX", "R-GG4C8", "R-3J7J9", "R-D9SQ8", "R-SD38R", "R-WWGDW"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/host_text.rs"
@@ -96,9 +96,10 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-Q56DY: A place where focus rests uses `focus_stop`, inside an area that scrolls (R-4QMTF) if it can outgrow that
   area, or `scroll_stop_on` if it scrolls itself and may hold no control, on a handle it owns.
 - R-N004A: A stop's keys are its own only while the stop itself holds focus.
-- R-73S9R: A dialog's notices region can take the body's stop (`DialogFrame::notices_stop`).
-- R-4QMTF: An opted-in scrolling region scrolls with Page Up/Down, Home and End from a control inside it (exceptions in
-  detail).
+- R-73S9R: A dialog's notices region supports keyboard scrolling by default. With no focusable content it gets the
+  body's kind of named stop. `DialogFrame::notices_stop` overrides its name.
+- R-4QMTF: Page Up/Down, Home and End scroll an enabled region from a control inside it unless the control uses the key.
+  Dialog bodies and notices enable this by default.
 - R-8AQQD: Arrows and Space stay the control's, and the keys scroll only the nearest region that takes them.
 - R-D4YBF: A focused `TextInput` gets a one-shot deferred reveal in enclosing `focus::scroll_region`s only on a user
   edit (including composition changes to an escaped copy) or when a permission bar appears or changes above its form.
@@ -420,32 +421,31 @@ test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_question_too_
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_press_focuses_the_box_and_neither_modified_keys_nor_its_controls_scroll_it
 
-### R-73S9R: The notices region can take the stop
+### R-73S9R: Keyboard access to dialog notices
 
-A dialog's notices region can take the body's stop too (`DialogFrame::notices_stop`); the Trash dialog's global
-confirmation, the launcher's notices, the save results in host settings, the Templates dialog's Undo offer and the
-reason a centered question's answer failed do. Its ring reaches out to the card's sides, since the notices sit inside
-the footer's padding.
+Every populated notices region supports keyboard scrolling. A message with no focusable content gets the same kind of
+named stop as the body. A dialog can give it a more specific name with `DialogFrame::notices_stop`. Its ring reaches out
+to the card's sides, since the notices sit inside the footer's padding.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::the_scroll_keys_scroll_the_notices_through_their_stop
+test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::the_scroll_keys_scroll_the_notices_through_their_stop,
+test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::plain_messages_have_a_named_stop_until_focus_leaves_it
 
 ### R-4QMTF: Scrolling from a control inside
 
-A scrolling region that opts in through one component-layer rule (`components::scroll_from_controls`) scrolls with Page
-Up, Page Down, Home and End from a control inside it. That covers a dialog's scrolling body (opted in by default), the
-notices region once given its stop, an anchored question's capped host-value line from its answers, and any area's
-region drawn through it.
+Page Up, Page Down, Home and End scroll a region enabled through `components::scroll_from_controls` from a control
+inside it. Dialog bodies and notices enable this by default. The answers to an anchored question also scroll its capped
+host-value line. In the launcher the user can read a long failure and can scroll the sandbox question's disclosure
+(R-1FQYB) from Cancel.
 
-Exceptions: a control keeps a key it uses itself (a text field its Home and End, a multi-line box Page Up and Page Down
-too, a tab strip its Home and End), and notices without the stop take none of the keys. The launcher's notices opt in
-whatever they show, so the user can read a long failure and can scroll the sandbox question's disclosure (R-1FQYB) from
-Cancel.
+A control keeps a key it uses itself. Text fields and tab strips keep Home and End. A multi-line box also keeps Page Up
+and Page Down.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::page_keys_scroll_a_dialog_body_from_a_button_inside_it,
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::a_text_field_in_a_dialog_body_keeps_the_keys_it_uses,
-test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::notices_without_the_opt_in_take_no_keys_from_their_answers,
+test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::a_text_field_in_notices_keeps_the_keys_it_uses,
+test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::page_keys_scroll_the_notices_from_an_answer_inside_them,
 test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::the_yolo_warning_can_be_read_from_cancel_in_a_small_window
 
 ### R-8AQQD: The control keeps its arrows and Space
@@ -453,7 +453,9 @@ test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::the_yolo_warning_can_be_
 From a control, the arrows and Space stay the control's. Page Up, Page Down, Home and End scroll only the nearest region
 that takes them and stop at its end; they never go on to scroll the containers outside it.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::page_keys_scroll_the_notices_from_an_answer_inside_them,
+review
 
 ### R-D4YBF: Keeping the typing line in view
 

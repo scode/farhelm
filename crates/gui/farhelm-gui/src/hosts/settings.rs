@@ -1802,9 +1802,8 @@ impl Render for HostSettingsDialog {
             })
             .filter(|lines| !lines.is_empty());
         if let Some(lines) = outcome {
-            // A stop of its own, since the lines hold no control: a long delivery warning beside the instruction to
-            // reopen can outgrow the region's share of a small window, and the keyboard must still reach its end
-            // (R-W4PPP).
+            // The lines hold no control, so the frame gives them a stop. Name it for the save that
+            // produced the result, even when the delivery warning fills the region (R-W4PPP).
             let (label, id) = if self.page == Page::Tunnels {
                 ("Tunnel save result", "host-tunnels-outcome")
             } else {

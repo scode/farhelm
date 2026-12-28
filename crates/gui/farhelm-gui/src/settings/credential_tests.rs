@@ -1268,6 +1268,27 @@ fn a_replacement_sends_only_the_secret_and_shows_the_hosts_it_did_not_reach(
     );
 }
 
+/// Reading the end of a refusal by keyboard must leave the write-only token
+/// ready to send again. The user can't recover it from the catalog.
+#[test]
+fn a_credential_save_refusal_scrolls_before_retry() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+        show_credentials(&mut helm, cx, json!([]));
+        press(cx, "credentials-add-github");
+        fill(cx, "credential-name", "ci-token");
+        fill(cx, "credential-secret", "fictional-token");
+        super::tests::read_refusal_and_retry(
+            &mut helm,
+            cx,
+            Method::Post,
+            "/api/credentials",
+            "credential-error",
+            &["credential-cancel", "credential-save"],
+        );
+    });
+}
+
 /// R-87W6Z: "a failed save keeps the draft and shows its reason", and the old editor showed the helm's words in place.
 /// A refused save treated as saved would lose a secret the user cannot read back. Specified: a creation the helm refuses
 /// (409, the name taken) leaves the editor open with the helm's words as an alert and the typed secret in the field and

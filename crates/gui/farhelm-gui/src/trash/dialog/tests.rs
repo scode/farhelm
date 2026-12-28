@@ -2,14 +2,14 @@
 //! each host's card shows, an entry's Delete and Retry questions and their answers, the settle pause after rows move,
 //! the refusals the dialog keeps (and when it lets them go), and the face an archive time is drawn in.
 //!
-//! Two tests need the real text system with the bundled fonts, since the test context's gives every character the same
-//! width: the archive time's, whose outcome is a font face, and the one about names that wrap beside their sizes.
+//! The archive time's font face and the wrapping of checkout names and refusal text depend on glyph widths.
+//! Those tests use the real text system with the bundled fonts.
 //!
 //! The dialog opens from the button's own press, as the user opens it, and the tests read what it drew from GPUI's
 //! driver record of the frame by element id (`trash-entry-delete-<host>-<id>`, `trash-host-totals-<host>`,
 //! `trash-notice-<host>-<n>-message` and so on). The fixtures are the button tests'.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -2531,6 +2531,70 @@ fn a_confirmation_while_the_registry_is_unreadable_sends_nothing_and_says_why(
     confirm_refused(&mut helm, cx, Refused::Connection);
 }
 
+/// A local refusal replaces the global question without leaving either answer to scroll it from. Plain Tab in
+/// either direction must reach the message between the archive list and Close, even on a Mac that skips buttons.
+/// End must reveal the last line without moving focus, and the next button must still close Trash.
+#[test]
+fn a_local_refusal_can_be_read_from_the_keyboard() {
+    const STOP: &str = "checkout-trash-dialog-notices-stop";
+    for (reach, next, activate) in [
+        (focus::TabReach::EveryControl, "tab", "enter"),
+        (focus::TabReach::TextFieldsAndPopups, "alt-tab", "space"),
+    ] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let (mut helm, _, cx) = opened(cx);
+            test_support::click(cx, "trash-delete-all");
+            push_registry_failure(&mut helm, &["1", "2", "3"]);
+            test_support::settle(cx);
+            assert!(node(&frame(cx), "trash-hosts-error").is_some());
+            confirm_refused(&mut helm, cx, Refused::Connection);
+            tab_to(cx, "trash-close");
+            test_support::follow(cx, &Rc::new(Cell::new(reach)));
+
+            // The refusal has fixed wording. Go below the app's minimum width to make it wrap past the cap.
+            cx.simulate_resize(size(px(174.), px(350.)));
+            test_support::settle(cx);
+            assert_eq!(focused_id(cx).as_deref(), Some("trash-close"));
+            assert_eq!(
+                test_support::label(cx, STOP).as_deref(),
+                Some("Dialog messages")
+            );
+            test_support::keys(cx, "shift-tab");
+            assert_eq!(focused_id(cx).as_deref(), Some(STOP));
+            test_support::keys(cx, "shift-tab");
+            assert_eq!(
+                focused_id(cx).as_deref(),
+                Some("checkout-trash-dialog-body-stop")
+            );
+            test_support::keys(cx, "tab");
+            assert_eq!(focused_id(cx).as_deref(), Some(STOP));
+
+            test_support::keys(cx, "home");
+            let nodes = frame(cx);
+            let start = node(&nodes, "trash-refusal").expect("the refusal");
+            assert_eq!(start.visible_bounds.top(), start.bounds.top());
+            assert!(
+                start.visible_bounds.bottom() < start.bounds.bottom(),
+                "the last line must start clipped"
+            );
+            test_support::keys(cx, "end");
+            let nodes = frame(cx);
+            let end = node(&nodes, "trash-refusal").expect("the refusal");
+            assert!(end.bounds.top() < start.bounds.top());
+            assert_eq!(end.visible_bounds.bottom(), end.bounds.bottom());
+            assert_eq!(focused_id(cx).as_deref(), Some(STOP));
+
+            test_support::keys(cx, next);
+            assert_eq!(focused_id(cx).as_deref(), Some("trash-close"));
+            let nodes = frame(cx);
+            let close = node(&nodes, "trash-close").expect("footer Close");
+            assert_eq!(close.visible_bounds, close.bounds);
+            test_support::keys(cx, activate);
+            assert!(!test_support::any_open(cx));
+        });
+    }
+}
+
 /// Why this matters: Delete all can become unavailable while its question is up, and when it was where focus was before
 /// the question opened (here the default click rule focused it), a cancelled question returns focus to it; a button
 /// that could not take focus then would drop the keyboard user out of the dialog (the old app fell back to Close for
@@ -2806,8 +2870,7 @@ fn top(cx: &mut VisualTestContext, id: &str) -> Pixels {
 /// Why this matters: R-SD38R puts the global question in "its own bounded, keyboard-scrollable region directly above
 /// the footer". Focus starts on Delete permanently, at the question's end, so once the question outgrows its region
 /// the line naming what it deletes sits above view, and without the region's page keys a keyboard user would confirm a
-/// deletion whose count and hosts they cannot read. The old region was a scroll region the browser scrolled around the
-/// focused answer; the frame's notices do so only when the dialog opts in.
+/// deletion whose count and hosts they cannot read. The answer itself must give keyboard access to the warning.
 ///
 /// Specified, in a window 400 pixels tall (shorter than the app's minimum, standing in for host names long enough to
 /// make the question outgrow the region at any height), with the global question open: focus is on Delete permanently

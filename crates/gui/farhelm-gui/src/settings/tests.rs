@@ -189,6 +189,86 @@ fn open_rail_with_example_code(
     open_rail_with(cx, &Preferences::default(), vec![example_code_catalog()])
 }
 
+/// Refuse an editor's Save with enough text to hide the remedy. The editor has its own
+/// footer. A refusal shown while closing Settings would get an explicit stop and
+/// wouldn't exercise the default. Pass the footer buttons in Tab order, Save last.
+/// Use real text metrics in the caller since wrapping determines what fits.
+///
+/// Start each traversal on Save. Plain Tab in either direction must reach the message
+/// even on a Mac with Keyboard navigation off. Only the walk through the ordinary
+/// buttons needs Option there. Each retry should send the original draft exactly once.
+pub(super) fn read_refusal_and_retry(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    method: Method,
+    path: &str,
+    error: &'static str,
+    buttons: &[&'static str],
+) {
+    use crate::focus::TabReach::{EveryControl, TextFieldsAndPopups};
+
+    let save = *buttons.last().unwrap();
+    let reason = "Could not save this change. ".repeat(70) + "Retry";
+    cx.simulate_resize(size(px(900.), px(600.)));
+    settle(cx);
+    click(cx, save);
+    let (mut request, draft) = one_command(helm, method, path);
+    for (reach, forward, backward, retry) in [
+        (EveryControl, "tab", "shift-tab", "enter"),
+        (TextFieldsAndPopups, "alt-tab", "alt-shift-tab", "space"),
+    ] {
+        cx.update(|_, cx| focus::follow_tab_reach(Rc::new(move || reach), cx));
+        helm.reply(request, 409, Some(json!(reason)));
+        settle(cx);
+        assert_eq!(label_of(cx, error).as_deref(), Some(reason.as_str()));
+        assert!(!drawn(cx, "settings-close-outcome"));
+        assert_eq!(focused_id(cx).as_deref(), Some(save));
+        for &button in buttons.iter().rev().skip(1) {
+            keys(cx, backward);
+            assert_eq!(focused_id(cx).as_deref(), Some(button));
+        }
+        keys(cx, "shift-tab");
+        assert_eq!(focused_id(cx).as_deref(), Some("settings-notices-stop"));
+        keys(cx, "shift-tab");
+        assert_ne!(focused_id(cx).as_deref(), Some("settings-notices-stop"));
+        keys(cx, "tab");
+        assert_eq!(focused_id(cx).as_deref(), Some("settings-notices-stop"));
+
+        // The same region can remember a previous scroll position across retries.
+        keys(cx, "home");
+        // A wrapped host sentence can be taller than the viewport. Compare its bottom edge
+        // with the clip instead of requiring the whole text run to fit at once.
+        let viewport = bounds(cx, "settings-notices");
+        let start = bounds(cx, error);
+        assert!(
+            start.bottom() > viewport.bottom(),
+            "{start:?} in {viewport:?}"
+        );
+        keys(cx, "end");
+        assert_eq!(focused_id(cx).as_deref(), Some("settings-notices-stop"));
+        let end = bounds(cx, error);
+        assert!(end.top() < start.top());
+        assert!(
+            end.bottom() <= viewport.bottom() + px(0.5) && end.bottom() > viewport.top(),
+            "{end:?} in {viewport:?}"
+        );
+        for &button in buttons {
+            keys(cx, forward);
+            assert_eq!(focused_id(cx).as_deref(), Some(button));
+        }
+        let nodes = frame(cx);
+        let button = nodes
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(save))
+            .unwrap();
+        assert_eq!(button.visible_bounds, button.bounds);
+        keys(cx, retry);
+        let (next, body) = one_command(helm, method, path);
+        assert_eq!(body, draft);
+        request = next;
+    }
+}
+
 /// A saved agent lets tests distinguish reverting a command from dropping the entire Add form.
 fn example_code_catalog() -> CollectionState {
     CollectionState {
@@ -913,6 +993,30 @@ fn creating_and_deleting_a_custom_agent_follows_the_catalog(cx: &mut TestAppCont
         sent(&mut helm).is_empty(),
         "closing must not re-register it"
     );
+}
+
+/// A custom agent page supplies its own actions and refusal. The last line must be
+/// readable without a mouse and Save must still apply to this registration.
+#[test]
+fn a_custom_agent_save_refusal_scrolls_before_retry() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx, _) = open_rail_with_example_code(cx);
+        open_settings(cx);
+        click_nav(cx, "settings-section-custom-example-code");
+        fill(cx, "custom-agent-command", EDITED_COMMAND);
+        read_refusal_and_retry(
+            &mut helm,
+            cx,
+            Method::Put,
+            "/api/custom-agents/example-code",
+            "custom-agent-error",
+            &[
+                "custom-agent-delete-custom-example-code",
+                "custom-agent-discard-custom-example-code",
+                "custom-agent-save-custom-example-code",
+            ],
+        );
+    });
 }
 
 /// The registration the custom agent Delete tests below delete: Example Code, `example-code`.

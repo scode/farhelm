@@ -29,10 +29,8 @@
 //!   a refused save would come back under the row as the last build's refusal once the editor closed. A refusal that
 //!   lands after the editor is gone (Settings closed while the save was out) has nowhere else to show, so it stays on
 //!   the key and the row shows it, in the helm's words, until the recipe's next build or save starts.
-//! - **The answers are a separate element.** [`Editor::actions`] builds the error line, the busy line and the buttons
-//!   for whichever dialog hosts the editor to place. Settings pins the notices above the actions and puts the
-//!   buttons beside Close while the editor is visible. Add host's Tensorlake sandbox uses the same actions as its
-//!   footer for "New recipe…".
+//! - **The answers stay in view.** [`Editor::footer`] gives each dialog the buttons separately from the error and
+//!   busy lines. Both dialogs pin the buttons below the scrolling notices. Settings puts Close beside them.
 //! - **Two hosts, one editor.** Where the editor is open ([`Host`]) decides the little that differs, as the old
 //!   editor's `in_add_host` did: in Settings → Recipes, Back above the title, where focus starts; in Add host, focus
 //!   starting in Name and no Back, while Add host's Escape and header close ask before closing Add host as Settings'
@@ -720,27 +718,18 @@ impl Editor {
         cx.notify();
     }
 
-    /// The editor's answers for its hosting dialog to place (the module docs): the error, the busy line, then Delete
-    /// at the left and Cancel and Save at the right. The inline delete confirmation replaces those buttons.
-    /// The centered leave question has its own layer, so the host keeps drawing the ordinary footer under it.
-    pub(crate) fn actions(editor: &Entity<Editor>, cx: &App) -> AnyElement {
+    /// Add host pins Cancel and Save below the optional outcome. It only creates recipes, so it
+    /// never needs to know whether a Delete confirmation has replaced the buttons.
+    pub(crate) fn actions(editor: &Entity<Editor>, cx: &App) -> (AnyElement, Option<AnyElement>) {
         let (row, outcome, _) = Self::footer(editor, false, cx);
-        div()
-            .id("recipe-editor-actions")
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .w_full()
-            .children(outcome)
-            .child(row)
-            .into_any_element()
+        (row, outcome)
     }
 
-    /// Build the same editor controls for Settings and Add host. Settings locates the outcome above the footer
-    /// row and lets the inline delete confirmation replace Close while it is asking.
+    /// Both dialogs pin the row. Settings uses ghost buttons beside Close and hides Close while
+    /// the inline delete confirmation occupies the row (the third return value).
     pub(in crate::settings) fn footer(
         editor: &Entity<Editor>,
-        pinned: bool,
+        in_settings: bool,
         cx: &App,
     ) -> (AnyElement, Option<AnyElement>, bool) {
         let this = editor.read(cx);
@@ -753,7 +742,7 @@ impl Editor {
             .map(|delete| {
                 // The pinned action row sizes its children by their contents. Give the whole question the available
                 // width so its warning wraps inside the footer before Cancel and Delete are laid out.
-                if pinned {
+                if in_settings {
                     div()
                         .min_w_0()
                         .w_full()
@@ -777,7 +766,7 @@ impl Editor {
                     HoverHelp::tooltip("Delete this recipe").below(),
                     Role::Button,
                 )
-                .tier(if pinned {
+                .tier(if in_settings {
                     Tier::DangerGhost
                 } else {
                     Tier::Neutral
@@ -799,7 +788,11 @@ impl Editor {
                     .below(),
                     Role::Button,
                 )
-                .tier(if pinned { Tier::Ghost } else { Tier::Neutral })
+                .tier(if in_settings {
+                    Tier::Ghost
+                } else {
+                    Tier::Neutral
+                })
                 .disabled(busy)
                 .on_click(move |_, window, cx| {
                     let _ = weak.update(cx, |editor, cx| editor.leave(window, cx));
