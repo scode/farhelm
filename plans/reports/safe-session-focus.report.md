@@ -65,3 +65,75 @@ Opus review caught choice-only answers and additional session actions and prompt
 returning. The full spec review and focused reviews caught omissions in the rules, split menus and draft protection,
 including the recovery screen. The final focused review verified the corrections. The wording review found no issues
 with the new accessible label “Question controls.”
+
+### Landing
+
+The Sessions shortcut now works from questions, the transcript and the session header, and returns to the answer you
+left. Closing a warning opened from an approval no longer leaves Enter on a button that throws away unsent answers,
+unsaved edits or an interrupted recording.
+
+This landed third of four plans in the round, after modal-restart-save and session-jump-visibility, and before
+reuse-chat-formatting. Main had also gained the clearer Stop permissions and two fixes for editing prompts since it was
+based. Three independent reviewers checked the whole change again. A fourth compared everything landing together and
+found no conflict.
+
+**One more case fixed at landing.** A reviewer found a way Enter could still answer a question you hadn't touched.
+Suppose a chat has an interrupted recording and an empty prompt, and a question opens by itself with the agent's choice
+already selected. You move to the recording's Discard, then choose Tunnel and open on an approval. The approval expires
+while the warning is up. When you dismiss the warning, focus used to go to the prompt behind the question, where Enter
+sent that choice. It now goes to the transcript, where Enter does nothing. I added a test. It fails without the fix and
+passes with it. Two independent reviewers agreed with the fix. They found that my test used a kind of question one Enter
+can't send, so I changed it to one it can. A third reviewer checked that change.
+
+I also corrected a rule in the specification. It listed unsent text and answers as work to protect on this path, but not
+a file attached to an unsent prompt. The app already protected the file.
+
+**Two related gaps remain.** Neither has a TODO entry.
+
+The first is about sending something too early. If you came from a button that has gone, or from one that asks before
+acting such as Delete, closing the warning or pressing Escape on the approval can still put focus where Enter sends
+something. With a finished set of answers, that's Submit. With an unsent prompt, it's the prompt. If a question opened
+by itself and you haven't touched it, Enter in the prompt can send the agent's preselected choice once no approval is
+waiting. It takes a new press of Enter each time. The specification allows this today, and it was like this before this
+plan. I left it because your request covered buttons that throw work away, and these don't. Using the same safe places
+here too would be a small change.
+
+The second is Cancel during live dictation. If focus was there before the warning, it goes back there, and Enter drops
+what you've just said. I left it because your request covered interrupted recordings, which stay until you deal with
+them.
+
+The executor's note about the keyboard shortcuts guide still stands. The next docs refresh should mention that Escape
+doesn't return to a control that could lose work.
+
+**Run at landing, for all four plans together.** All 7,599 unit tests of the desktop app passed on a Linux cloud
+machine, because the test worker couldn't be reached (`a196218a-7884-44ac-818c-998753c11728`). Another 28 are marked to
+run only on request, so this run left them out. The full Linux screenshot comparison matched
+(`d552e738-77b1-4d83-9ec3-30bb57d5eb71`). A lint of the whole project passed on the final code. I turned off three style
+rules that earlier landings found main already breaks. The formatting, whitespace, specification, TODO, changelog,
+instruction and test delay checks passed.
+
+The screenshot comparison ran before the small landing fix in safe-session-focus. I didn't repeat it, because the fix
+changes one condition about where the keyboard goes and nothing that is drawn. The unit tests ran with the fix. I then
+corrected its new test and ran the tests for closing a warning opened from an approval again. They passed
+(`061c73c1-61f6-4e7f-995a-0d0ebfc9cdef`). Without the fix, and with the check of where focus lands set aside, only the
+new test failed, because Enter had sent the answer (`47eceeee-3f05-4136-9848-28922a1ccbb8`).
+
+**Skipped.** End-to-end, helm and supervisor tests, because these plans change only the desktop app. The chat benchmarks
+weren't repeated. I ran nothing on a Mac.
+
+```sh
+cargo nextest run --locked -p farhelm-gui --lib
+cargo nextest run --locked -p farhelm-gui --lib -E 'test(card_warning)'
+python3 scripts/check-gui-goldens.py
+cargo clippy --locked --workspace --all-targets -- -D warnings \
+  -A clippy::large-enum-variant -A clippy::err-expect -A clippy::cloned-ref-to-slice-refs
+python3 -B scripts/spec-for check
+python3 -B scripts/todo-picker.py check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python -B scripts/check-test-sleeps.py
+python -B scripts/test-check-test-sleeps.py
+dprint check <changed Markdown files>
+cargo fmt --check
+git diff --check <base> <tip>
+```
