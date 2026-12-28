@@ -21,7 +21,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`qualify-uninstall-link-removal`](reports/qualify-uninstall-link-removal.report.md) landed 2026-12-27 in #7055: Protect unrelated Terminal commands in Mac removal advice.
 - [`codex-model-confirm-and-notices`](reports/codex-model-confirm-and-notices.report.md) landed 2026-12-28 in #7058, #7061, #7062: Show the selected Codex model immediately, confirm switches for Restart, and handle startup notices
 - [`rank-usable-launcher-results`](reports/rank-usable-launcher-results.report.md) landed 2026-12-28 in #7081: Rank matching agents above unavailable folder choices in launcher search.
-- [`explain-queued-turn-waits`](reports/explain-queued-turn-waits.report.md) landed 2026-12-28 in #7078: Explain why messages are still queued and show when a take-back is pending.
 - [`retire-clear-refusals`](reports/retire-clear-refusals.report.md) landed 2026-12-28 in #7083: Remove an obsolete /clear refusal without dismissing other warnings.
 - [`require-visible-escape-target`](reports/require-visible-escape-target.report.md) landed 2026-12-28 in #7082: Require an uncovered permission question before Escape can refuse it.
 - [`reveal-composing-line`](reports/reveal-composing-line.report.md) landed 2026-12-28 in #7090: Keep the active composition line visible without disrupting manual scrolling.
