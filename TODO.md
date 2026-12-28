@@ -50,10 +50,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 - **Browse folders beside Folder in New.** Show progress, errors and results there. Open parent and child folders until
   I choose Use. Put hidden folders last, restore focus safely and leave completion while typing for another decision.
   Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/browse-launch-folders.md`.
-- **Explain tunnel fields in Host settings and recipes.** Keep direction and field labels visible after typing. Identify
-  and reveal the row and field that failed validation. Focus newly added rows and explain the 32-tunnel limit beside Add
-  in recipes. Leave routing alone. Effort: `efforts/user-experience-tweaks.md`. Plan:
-  `plans/queue/tunnel-field-labels.md`.
 
 ## Near term
 

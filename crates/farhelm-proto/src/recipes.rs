@@ -908,6 +908,29 @@ pub fn check_size(size: RecipeSize) -> Result<(), String> {
 /// are fixed. Duplicate packages are not refused here: the helm drops them
 /// when it stores the recipe, as [`parse_packages`] does.
 pub fn check_recipe(recipe: &RecipeSave) -> Result<(), String> {
+    check_recipe_detailed(recipe).map_err(|issue| issue.to_string())
+}
+
+/// Recipe editors can point to a particular tunnel input. Other failures
+/// keep the same explanation the helm returns.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RecipeIssue {
+    #[error("{0}")]
+    Other(String),
+    #[error("{0}")]
+    Tunnel(TunnelIssue),
+}
+
+/// Run the full save check, retaining the location of a tunnel error.
+/// A credential error still takes precedence over any tunnel error.
+pub fn check_recipe_detailed(recipe: &RecipeSave) -> Result<(), RecipeIssue> {
+    check_recipe_fields(recipe).map_err(RecipeIssue::Other)?;
+    check_tunnels_detailed(&recipe.tunnels).map_err(RecipeIssue::Tunnel)
+}
+
+/// Check everything except tunnels. Keep this private so save callers
+/// can't accidentally skip validating the listener list.
+fn check_recipe_fields(recipe: &RecipeSave) -> Result<(), String> {
     if let Some(label) = &recipe.label {
         check_recipe_label(label)?;
     }
@@ -972,8 +995,7 @@ pub fn check_recipe(recipe: &RecipeSave) -> Result<(), String> {
         recipe.claude.as_ref(),
         recipe.codex.as_ref(),
         recipe.github_token_credential.as_deref(),
-    )?;
-    check_tunnels(&recipe.tunnels)
+    )
 }
 
 pub(crate) use strict::host_tunnels;
@@ -1019,29 +1041,81 @@ fn stored_tunnels_fail_closed_without_echoing_input() {
 /// Only the remote ports must be unique and exclude 22. Multiple listeners
 /// can target the same service, including SSH. Errors may quote user input.
 pub fn check_tunnels(tunnels: &[Tunnel]) -> Result<(), String> {
+    check_tunnels_detailed(tunnels).map_err(|issue| issue.to_string())
+}
+
+/// Both editors distinguish the remote listener from the destination port,
+/// even when the same range check fails on either one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TunnelField {
+    Listener,
+    Host,
+    Port,
+}
+
+/// A local validation failure. Display preserves the diagnostic used by
+/// callers that have no editor, including the quoted destination on error.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TunnelIssue {
+    #[error("you can configure at most {TUNNELS_CAP} tunnels")]
+    TooMany,
+    /// Zero-based position in the list checked, valid only for that draft.
+    #[error("{reason}")]
+    Row {
+        index: usize,
+        field: TunnelField,
+        reason: TunnelReason,
+    },
+}
+
+/// Editors can explain the remedy without interpreting the diagnostic.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TunnelReason {
+    #[error("tunnel ports must be from 1 to 65535")]
+    ZeroPort,
+    #[error("choose a different listening port because 22 is reserved for SSH")]
+    ReservedListener,
+    #[error("listening port {0} is used by two tunnels")]
+    DuplicateListener(u16),
+    /// The original input, including the empty string for a missing host.
+    #[error("{0:?} is not a host name, IPv4 address or bracketed IPv6 address")]
+    InvalidHost(String),
+}
+
+/// Report the list limit first, then the first invalid mapping in draft
+/// order. A duplicate belongs to the later row that reused the listener.
+pub fn check_tunnels_detailed(tunnels: &[Tunnel]) -> Result<(), TunnelIssue> {
     if tunnels.len() > TUNNELS_CAP {
-        return Err(format!("you can configure at most {TUNNELS_CAP} tunnels"));
+        return Err(TunnelIssue::TooMany);
     }
     for (index, tunnel) in tunnels.iter().enumerate() {
-        if tunnel.sandbox_port == 0 || tunnel.port == 0 {
-            return Err("tunnel ports must be from 1 to 65535".into());
+        let issue = |field, reason| TunnelIssue::Row {
+            index,
+            field,
+            reason,
+        };
+        if tunnel.sandbox_port == 0 {
+            return Err(issue(TunnelField::Listener, TunnelReason::ZeroPort));
+        }
+        if tunnel.port == 0 {
+            return Err(issue(TunnelField::Port, TunnelReason::ZeroPort));
         }
         if tunnel.sandbox_port == 22 {
-            return Err("choose a different listening port because 22 is reserved for SSH".into());
+            return Err(issue(TunnelField::Listener, TunnelReason::ReservedListener));
         }
         if tunnels[..index]
             .iter()
             .any(|earlier| earlier.sandbox_port == tunnel.sandbox_port)
         {
-            return Err(format!(
-                "listening port {} is used by two tunnels",
-                tunnel.sandbox_port
+            return Err(issue(
+                TunnelField::Listener,
+                TunnelReason::DuplicateListener(tunnel.sandbox_port),
             ));
         }
         if !check_tunnel_host(&tunnel.host) {
-            return Err(format!(
-                "{:?} is not a host name, IPv4 address or bracketed IPv6 address",
-                tunnel.host
+            return Err(issue(
+                TunnelField::Host,
+                TunnelReason::InvalidHost(tunnel.host.clone()),
             ));
         }
     }

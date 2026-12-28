@@ -155,7 +155,9 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   only the path's shape, and affects only new checkouts.
 - R-35CEX: Only ordinary SSH hosts offer Tunnels after Credentials. Saving replaces that host's outbound mappings,
   separate from recipe tunnels and desktop localhost links. Warn prominently that any process on the remote host,
-  including other users' processes, can reach those services while connected (fields and status in detail).
+  including other users' processes, can reach those services while connected (fields and status in detail). Keep the
+  direction and field labels visible on filled rows. Add tunnel focuses the new Remote port. When Save finds an invalid
+  field, name its row and field and bring it into view.
 - R-2W26P: Hosts offer sixteen icons and seven identity colors, kept by the helm; the color tints the icon and
   optionally terminal frames, never a status or the host name.
 - R-DF4WV: New Tensorlake and container hosts allow YOLO launches without asking; every other permission, and YOLO on
@@ -811,6 +813,7 @@ immediately (R-D2FPQ). Host details show the live status and mappings, with the 
 alone does not mean the listeners are up.
 
 enforced_by: test:crates/gui/farhelm-gui/src/hosts/offers/tests.rs::each_kind_decides_its_own_offers,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::tunnel_add_and_save_focus_the_field_in_the_current_draft,
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::saving_tunnels_holds_close_and_waits_for_a_launch,
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::tunnels_follow_pushes_until_edited_and_freeze_on_identity_change,
 review

@@ -142,7 +142,13 @@ fn drafts_become_requests_or_local_refusals() {
 
     let mut bad = Draft::new_recipe();
     bad.cpus = "two".into();
-    assert!(bad.to_save().err().expect("refused").contains("CPUs"));
+    assert!(
+        bad.to_save()
+            .err()
+            .expect("refused")
+            .message
+            .contains("CPUs")
+    );
     let mut bad = Draft::new_recipe();
     bad.tunnels.push(TunnelDraft {
         sandbox_port: "70000".into(),
@@ -179,7 +185,7 @@ fn labels_reopen_change_and_clear() {
     draft.label = "  ".into();
     assert_eq!(draft.to_save().unwrap().label, None);
     draft.label = "x".repeat(65);
-    assert!(draft.to_save().err().unwrap().contains("label"));
+    assert!(draft.to_save().err().unwrap().message.contains("label"));
     for typed in ["Web\ntools", "Web\t", "\u{85}Web", "Web\u{2028}", "\n"] {
         draft.label = typed.into();
         assert!(
@@ -187,6 +193,7 @@ fn labels_reopen_change_and_clear() {
                 .to_save()
                 .err()
                 .unwrap_or_else(|| panic!("{typed:?} is refused"))
+                .message
                 .contains("single line"),
             "{typed:?}"
         );
@@ -242,7 +249,7 @@ fn named_endpoint_selection_survives_origin_changes_and_can_be_removed() {
     );
     draft.claude.token_credential = "work-endpoint".into();
     draft.claude.base_url.clear();
-    assert!(draft.to_save().err().unwrap().contains("base URL"));
+    assert!(draft.to_save().err().unwrap().message.contains("base URL"));
     draft.claude_mode = AgentMode::None;
     assert!(draft.to_save().unwrap().claude.is_none());
 }
@@ -270,7 +277,7 @@ fn claude_modes_keep_the_endpoint_draft_and_submit_only_the_selected_choice() {
 fn codex_modes_keep_the_endpoint_draft_and_submit_only_the_selected_choice() {
     let mut draft = Draft::new_recipe();
     draft.codex_mode = AgentMode::Endpoint;
-    assert!(draft.to_save().err().unwrap().contains("base URL"));
+    assert!(draft.to_save().err().unwrap().message.contains("base URL"));
     draft.codex.base_url = "https://codex.example/v1".into();
     draft.codex.token_credential = "endpoint-work".into();
     assert!(draft.to_save().unwrap().codex.is_some());
@@ -319,4 +326,88 @@ fn the_github_token_choice_saves_back_and_none_sends_no_name() {
     );
     draft.github_token_credential.clear();
     assert!(draft.to_save().unwrap().github_token_credential.is_none());
+}
+
+/// The form parses text before checking recipe semantics. A malformed port
+/// comes first, but a duplicate listener waits for a bad package to be fixed.
+#[test]
+fn tunnel_fields_follow_the_order_of_the_recipe_save_checks() {
+    use farhelm_proto::recipes::TunnelField::{Host, Listener, Port};
+    let mut draft = Draft::new_recipe();
+    for (listener, host, port, field, remedy) in [
+        ("", "localhost", "1", Listener, "enter the Inside port"),
+        ("x", "localhost", "1", Listener, "enter a number"),
+        ("22", "localhost", "1", Listener, "different Inside port"),
+        ("8080", "localhost", "70000", Port, "1 to 65535"),
+        ("8080", "localhost", "0", Port, "1 to 65535"),
+        ("8080", " ", "1", Host, "enter the destination host"),
+        ("8080", "bad host", "1", Host, "hostname"),
+    ] {
+        draft.tunnels = vec![TunnelDraft {
+            sandbox_port: listener.into(),
+            host: host.into(),
+            port: port.into(),
+        }];
+        let error = draft.to_save().err().expect("invalid tunnel");
+        assert_eq!(error.target, Some((0, field)));
+        assert!(error.message.contains(remedy), "{error:?}");
+    }
+    draft.packages = "-bad".into();
+    draft.tunnels = vec![
+        TunnelDraft {
+            sandbox_port: "8080".into(),
+            host: "[::1]".into(),
+            port: "22".into()
+        };
+        2
+    ];
+    draft.tunnels[1].port.clear();
+    let error = draft.to_save().err().expect("unparsed port");
+    assert_eq!(error.target, Some((1, Port)));
+    draft.tunnels[1].port = "22".into();
+    let error = draft.to_save().err().expect("invalid package");
+    assert_eq!(error.target, None);
+    assert!(error.message.contains("package"));
+    draft.packages.clear();
+    let error = draft.to_save().err().expect("duplicate listener");
+    assert_eq!(error.target, Some((1, Listener)));
+}
+
+/// Add stays available at the limit. Save must explain how to shorten the list even if the
+/// last row is empty. Once every port parses, other recipe checks still precede tunnel checks.
+#[test]
+fn excess_tunnels_need_a_list_remedy_even_before_typing() {
+    use farhelm_proto::recipes::TUNNELS_CAP;
+    let mut draft = Draft::new_recipe();
+    draft.tunnels = (0..TUNNELS_CAP)
+        .map(|index| TunnelDraft {
+            sandbox_port: (8000 + index).to_string(),
+            host: "localhost".into(),
+            port: "22".into(),
+        })
+        .collect();
+    assert!(draft.to_save().is_ok());
+    draft.tunnels.push(TunnelDraft::default());
+    let remedy = format!("Remove tunnels until at most {TUNNELS_CAP} remain");
+    let error = draft.to_save().err().expect("empty excess row");
+    assert_eq!(error.target, None);
+    assert_eq!(error.message, remedy);
+    draft.tunnels[TUNNELS_CAP] = TunnelDraft {
+        sandbox_port: "9000".into(),
+        host: "localhost".into(),
+        port: "22".into(),
+    };
+    draft.packages = "-bad".into();
+    assert!(
+        draft
+            .to_save()
+            .err()
+            .expect("invalid package")
+            .message
+            .contains("package")
+    );
+    draft.packages.clear();
+    let error = draft.to_save().err().expect("filled excess row");
+    assert_eq!(error.target, None);
+    assert_eq!(error.message, remedy);
 }

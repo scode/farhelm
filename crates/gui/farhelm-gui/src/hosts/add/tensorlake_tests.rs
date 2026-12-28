@@ -757,6 +757,62 @@ fn a_snapshot_deletion_refusal_keeps_the_new_recipe_in_add_host(cx: &mut TestApp
     assert_eq!(retry, body);
 }
 
+/// Add host owns the scrolling body and footer. After the leave question closes, a local refusal must
+/// reveal the offending field in that body. Typing there and pressing Save must send the corrected
+/// tunnel under the name entered before opening the question.
+#[test]
+fn leaving_add_host_reveals_the_invalid_recipe_tunnel() {
+    use crate::test_support::bounds;
+
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx) = open_new_recipe(cx, &[]);
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        settle(cx);
+        assert!(focus_in(cx, "recipe-name"));
+        type_text(cx, "newbox");
+        walk_back_to(cx, "recipe-add-tunnel");
+        assert_eq!(
+            label(cx, "recipe-tunnels-limit").as_deref(),
+            Some("Up to 32 tunnels per recipe")
+        );
+        keys(cx, "space");
+        assert!(focus_in(cx, "recipe-tunnel-0-sandbox-port"));
+        type_text(cx, "8080");
+        keys(cx, "tab");
+        assert!(focus_in(cx, "recipe-tunnel-0-host"));
+        type_text(cx, "localhost");
+
+        // Start the question away from the tunnel so returning to the opener alone can't
+        // put the failed field back in view.
+        walk_back_to(cx, "recipe-base-Managed Ubuntu");
+        click(cx, "recipe-cancel");
+        assert!(shows(cx, "Save these changes before leaving?"));
+        let port = "recipe-tunnel-0-port";
+        assert!(bounds(cx, port).top() > bounds(cx, "add-host-body").bottom());
+        click(cx, "prompt-confirm");
+        assert!(!drawn(cx, "prompt-confirm"));
+        assert!(helm.commands().is_empty());
+        assert_eq!(
+            label(cx, "recipe-editor-error").as_deref(),
+            Some("Tunnel 1 — enter the destination port (1–65535)")
+        );
+        assert!(focus_in(cx, port));
+        let field = bounds(cx, port);
+        assert_eq!(field.intersect(&bounds(cx, "add-host-body")), field);
+        type_text(cx, "3000");
+        assert!(!drawn(cx, "recipe-editor-error"));
+        click(cx, "recipe-save");
+        let (_, body) = one_command(&mut helm, Method::Post, "/api/tensorlake/recipes");
+        assert_eq!(body["name"], "newbox");
+        assert_eq!(
+            body["recipe"]["tunnels"],
+            json!([
+                {"sandbox_port": 8080, "host": "localhost", "port": 3000}
+            ])
+        );
+    });
+}
+
 /// Why this matters: closing Add host must not silently drop a recipe being written, and the editor's own Cancel must
 /// return to the form rather than close Add host.
 ///

@@ -18,8 +18,9 @@ leftover-sandbox list (each read of that list is a round, R-KB023 in `tensorlake
 - R-5QYXT: Settings switches record a refusal when it arrives; only the operation store's notification resumes a waiting
   close for a preference save no Settings form owns.
 - R-FCTN5: A refusal met while waiting to close, a Tensorlake key question, or a credential replacement that missed
-  hosts, keeps Settings open. Show that page scrolled to that refusal, question or missed-host lines only if the user
-  waited (R-NR1D5, R-MBG7X). A closing credential save that missed hosts moves no focus into the page.
+  hosts, keeps Settings open. Only if the user waited, show the page with the refusal, question or missed-host lines in
+  view and reveal any recipe tunnel field that failed validation (R-NR1D5, R-MBG7X, R-Q5RRJ). A closing credential save
+  that missed hosts moves no focus into the page.
 - R-1VRAE: Closing Settings waits for the spare row's save; the shared synchronous configuration-save fence makes a save
   that outlives the dialog finish before a reopened read can seed another edit.
 - R-82HQS: Closing Settings waits for an outstanding ntfy save or test; one that outlives the dialog is not retracted,
@@ -152,13 +153,15 @@ even if the page already shows another error. Reveal a refused switch, the Termi
 microphone choice, or the Hosts idle auto-suspend picker with its failure line under it. A form whose words sit in the
 page (the file types list, the Voice preamble, a checkout field, a Tensorlake key) has its field revealed. ntfy's
 refusal and a failed Send test take the page's bottom. The recipe, credential and custom agent editors pin their
-refusals by the footer and scroll nothing. A credential save that a close sent or waits on and that missed hosts moves
-no focus into the page, where revealing a control could scroll the missed-host lines at the overview's top away. Focus
-stays where it was, or goes to the footer's Close when it was in the closing editor, unless the user moved on since the
-close's latest press (R-8E0C9). That can be the Close or Escape that asked, the question's Save, or a Close or Escape
-pressed again while it waits.
+refusals by the footer. They scroll only to reveal a recipe tunnel field whose validation stopped the close (R-Q5RRJ). A
+credential save that a close sent or waits on and that missed hosts moves no focus into the page, where revealing a
+control could scroll the missed-host lines at the overview's top away. Focus stays where it was, or goes to the footer's
+Close when it was in the closing editor, unless the user moved on since the close's latest press (R-8E0C9). That can be
+the Close or Escape that asked, the question's Save, or a Close or Escape pressed again while it waits.
 
-enforced_by: test:credential_tests.rs::missed_hosts_reported_while_closing_keep_settings_on_the_overview,
+enforced_by: test:recipe_leave_tests.rs::a_closing_save_reveals_the_invalid_recipe_tunnel_field,
+test:recipe_leave_tests.rs::a_closing_save_reports_a_bad_recipe_tunnel_without_interrupting_search,
+test:credential_tests.rs::missed_hosts_reported_while_closing_keep_settings_on_the_overview,
 test:credential_tests.rs::missed_hosts_do_not_interrupt_search,
 test:tensorlake_key_tests.rs::a_later_key_question_leaves_focus_in_search,
 test:tests.rs::a_second_close_renews_the_request_to_see_a_refusal,

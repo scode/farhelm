@@ -308,8 +308,8 @@ linux/host-settings-dialog-end--dark.png 0f035ead40b2330a63eaeccdd6a3713fd83118e
 linux/host-settings-dialog-end--light.png 2a43dc31aad9d4a493e2dc20546ea75828ee54cd
 linux/host-settings-tailscale-format--dark.png 53b6c71971df547875486c88313154fa9a96e27c
 linux/host-settings-tailscale-format--light.png 01fdaafbce27fb463fd229a0beb59ad95acce5b1
-linux/host-settings-tunnels--dark.png f5374e102d0a7c7c8dfd48615a37c194cc9cd7a7
-linux/host-settings-tunnels--light.png 5ffc7346d16ac57c43c267f65849009fcc7087fd
+linux/host-settings-tunnels--dark.png 546327e5e50b739a6b577dc0e61611a2a7951aea
+linux/host-settings-tunnels--light.png fc3aea22bc8711071bea2e296aeca2e0245e500c
 linux/host-setup-busy-refusal--dark.png 6c18373adc9d6702e22f854533ef381ebbc9e43c
 linux/host-setup-busy-refusal--light.png b456ca30196687142f87f7a9d8dedd0900db5eba
 linux/host-setup-failed-hosts-panel--dark.png bdc9e527f3be0b46b1b447cb7b797dec5ab35cba
@@ -666,8 +666,8 @@ linux/settings-recipe-editor-end--dark.png 1035289329a9e0637916cfe1e0509c0771f25
 linux/settings-recipe-editor-end--light.png bd09e79bca6fa8ddb06634176c2b0ffc0106eb92
 linux/settings-recipe-editor-in-use--dark.png c396628d3f1077648756429a31f6274cc4a19fac
 linux/settings-recipe-editor-in-use--light.png d27b483f79d3372ef6d4e84d680def2ad1ef2427
-linux/settings-recipe-editor-middle--dark.png 4868f0531ecf2942aaf10a3b7b5a4db541ceb1df
-linux/settings-recipe-editor-middle--light.png b47e7cda60eea16202df78e9d661e90f4f198c37
+linux/settings-recipe-editor-middle--dark.png 7836e2a2790fd1ab3c7c52101d0eef75baffc606
+linux/settings-recipe-editor-middle--light.png d644bdad270f190325e4a033ae94337990f74c18
 linux/settings-recipes--dark.png 4406c5caf74c89b2376efd0676e499b6a7149f7e
 linux/settings-recipes--light.png 9342dd41806baadc562e480160435f17f464c7a1
 linux/settings-recipes-disk--dark.png b405f204842f0c1f88e6ead6122c83da64985042

@@ -9,22 +9,23 @@
 use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::tensorlake::{MachineRecord, MachineRole, RecordedEntry, UnconfirmedCleanup};
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
 use super::Section;
 use super::recipe_editor_tests::{draft, one_command, open_editor_with, show, show_with_hosts};
 use super::recipe_tests::{answer_account, entry, idle};
 use super::tests::{
-    available, drawn, fill, into_view, label_of, open_settings, painted, push_hosts, reach,
-    section_button, sent,
+    DIALOG_BODY, available, drawn, fill, finish_a_closing_checkout_save, into_view, label_of,
+    open_settings, painted, push_hosts, reach, section_button, sent, shows_whole,
+    start_a_closing_checkout_save,
 };
 use crate::host_text::tests::paints_isolated;
 use crate::hosts::tests::{connected, host, made_from};
 use crate::operations::{HelmMarker, OpKey, Work};
 use crate::session;
 use crate::test_support::{
-    any_open, bounds, center, click, click_again, focused_id, frame, keys, settle,
+    any_open, bounds, center, click, click_again, focus_in, focused_id, frame, keys, settle,
 };
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
@@ -317,6 +318,105 @@ fn the_questions_save_finishes_the_leave_once_the_save_is_done(cx: &mut TestAppC
     assert_eq!(draft(cx).disk_gb, "40");
     assert_eq!(question(cx), None);
     assert!(drawn(cx, "recipe-save"));
+}
+
+/// Clearing just the destination port makes the recipe dirty. Scroll back to the name so
+/// the test can distinguish revealing the failed input from merely showing its editor.
+fn recipe_with_a_bad_tunnel(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    let mut saved = entry("rust-dev", idle(), Value::Null);
+    saved["tunnels"] = json!([{"sandbox_port": 8080, "host": "localhost", "port": 3000}]);
+    let (mut helm, cx) = show(cx, vec![saved]);
+    open_editor_with(&mut helm, cx, "recipe-edit-rust-dev", json!([]));
+    cx.simulate_resize(size(px(720.), px(560.)));
+    settle(cx);
+    fill(cx, "recipe-tunnel-0-port", "");
+    assert!(draft(cx).tunnels[0].port.is_empty());
+    into_view(cx, "recipe-name");
+    assert!(bounds(cx, "recipe-tunnel-0-port").top() > bounds(cx, DIALOG_BODY).bottom());
+    (helm, cx)
+}
+
+/// With Recipes already visible there is no page switch to reset the scroll position.
+/// Closing Save must still leave the port and its caption in view without writing the recipe.
+#[gpui::test]
+fn closing_on_recipes_reveals_the_bad_tunnel(cx: &mut TestAppContext) {
+    let (mut helm, cx) = recipe_with_a_bad_tunnel(cx);
+    click(cx, "settings-close");
+    click(cx, "prompt-confirm");
+    assert!(label_of(cx, "recipe-editor-error").is_some_and(|words| words.contains("Tunnel 1")));
+    assert!(shows_whole(cx, "recipe-tunnel-0-port", DIALOG_BODY));
+    assert!(shows_whole(cx, "recipe-tunnel-0-port-label", DIALOG_BODY));
+    assert!(
+        super::tests::sent_reads(&mut helm)
+            .iter()
+            .all(|(_, path)| path == "/api/credentials")
+    );
+}
+
+/// Leave the first write unanswered so the user can move on before Save reaches the recipe.
+fn closing_with_a_bad_tunnel(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext, u64) {
+    let (mut helm, cx) = recipe_with_a_bad_tunnel(cx);
+    let save = start_a_closing_checkout_save(&mut helm, cx);
+    assert!(!drawn(cx, "recipe-editor"));
+    (helm, cx, save)
+}
+
+/// A closing Save can reach a hidden recipe after another page's write. Show the failed field in
+/// the space left by the pinned error and let the user correct it without finding it again.
+#[gpui::test]
+fn a_closing_save_reveals_the_invalid_recipe_tunnel_field(cx: &mut TestAppContext) {
+    let (mut helm, cx, save) = closing_with_a_bad_tunnel(cx);
+    helm.reply(save, 204, None);
+    settle(cx);
+    // Showing Recipes again refreshes its credential picker alongside the checkout read-back.
+    // Neither request is a recipe write.
+    let mut reads: Vec<_> = super::tests::sent_reads(&mut helm)
+        .into_iter()
+        .map(|(_, path)| path)
+        .collect();
+    reads.sort();
+    assert_eq!(reads, ["/api/checkout-post-clone", "/api/credentials"]);
+    assert!(label_of(cx, "recipe-editor-error").is_some_and(|words| words.contains("Tunnel 1")));
+    assert!(shows_whole(cx, "recipe-tunnel-0-port", DIALOG_BODY));
+    assert!(shows_whole(cx, "recipe-tunnel-0-port-label", DIALOG_BODY));
+    click(cx, "recipe-tunnel-0-port");
+    cx.simulate_input("4000");
+    settle(cx);
+    assert_eq!(draft(cx).tunnels[0].port, "4000");
+    assert!(!drawn(cx, "recipe-editor-error"));
+    assert_eq!(sent(&mut helm), []);
+}
+
+/// Local validation can run well after the question's Save. A search begun during the first
+/// write keeps both its text and the keyboard, with a report pointing back to Recipes.
+#[gpui::test]
+fn a_closing_save_reports_a_bad_recipe_tunnel_without_interrupting_search(cx: &mut TestAppContext) {
+    let (mut helm, cx, save) = closing_with_a_bad_tunnel(cx);
+    click(cx, "settings-search-field");
+    assert!(focus_in(cx, "settings-search-field"));
+    cx.simulate_input("idle auto-suspend");
+    settle(cx);
+    let heading = label_of(cx, "settings-search-heading");
+    assert!(
+        heading
+            .as_ref()
+            .is_some_and(|text| text.contains("idle auto-suspend"))
+    );
+    finish_a_closing_checkout_save(&mut helm, cx, save);
+    assert_eq!(super::tests::close_outcome(cx), "Save failed. See Recipes.");
+    assert_eq!(label_of(cx, "settings-search-heading"), heading);
+    assert!(focus_in(cx, "settings-search-field"));
+    keys(cx, "escape");
+    assert_eq!(super::tests::heading(cx).as_deref(), Some("Checkouts"));
+    super::tests::click_section(cx, Section::Recipes);
+    let read = one_command(&mut helm);
+    assert_eq!(
+        (read.method, read.path.as_str()),
+        (Method::Get, "/api/credentials")
+    );
+    assert!(label_of(cx, "recipe-editor-error").is_some_and(|words| words.contains("Tunnel 1")));
+    assert!(draft(cx).tunnels[0].port.is_empty());
+    assert_eq!(sent(&mut helm), []);
 }
 
 /// New recipe becomes focusable when the saved editor goes away. The user clicked Search during the

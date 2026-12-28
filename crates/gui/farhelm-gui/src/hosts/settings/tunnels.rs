@@ -6,7 +6,7 @@
 //! draft follows pushes, which installation it belongs to, or what a save acknowledges.
 
 use farhelm_helm_client::{ApiPath, Method};
-use farhelm_proto::recipes::{TUNNELS_CAP, Tunnel};
+use farhelm_proto::recipes::{TUNNELS_CAP, Tunnel, TunnelField};
 use farhelm_proto::ui_channel::{HostView, SaveHostTunnels};
 use gpui::{
     AnyElement, AnyWindowHandle, App, Context, Entity, InteractiveElement as _, IntoElement,
@@ -16,6 +16,7 @@ use gpui::{
 
 use crate::components::tunnel::{Location, TunnelDraft, TunnelRow, parse_tunnels};
 use crate::components::{Button, HoverHelp, Tier, unavailable_name};
+use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
 use crate::hosts::{LAUNCH_IN_FLIGHT, launch_in_flight};
 use crate::operations::{Command, NotStarted, OpKey, Outcome, Work};
@@ -43,6 +44,9 @@ pub(super) struct HostTunnelsSection {
     saving: bool,
     saved: bool,
     error: Option<HostText>,
+    /// The index belongs to the draft that failed validation. Any edit (including Remove)
+    /// or reload clears it along with the message before a row can take another's place.
+    invalid: Option<(usize, TunnelField)>,
     frame: ActionFrame<Vec<TunnelDraft>, (bool, bool)>,
     window: AnyWindowHandle,
     _pushes: Subscription,
@@ -82,6 +86,7 @@ impl HostTunnelsSection {
             saving: false,
             saved: false,
             error: None,
+            invalid: None,
             frame: ActionFrame::default(),
             window: window.window_handle(),
             _pushes: pushes,
@@ -96,8 +101,12 @@ impl HostTunnelsSection {
 
     /// Tests check focus on the actual input before typing. Kit gives every single-line field the same id.
     #[cfg(test)]
-    pub(super) fn remote_input(&self) -> crate::components::TextInputState {
-        self.rows[0].sandbox_port.clone()
+    pub(super) fn input(
+        &self,
+        index: usize,
+        field: TunnelField,
+    ) -> &crate::components::TextInputState {
+        self.rows[index].field(field)
     }
 
     /// Compare live input text, including invalid and incomplete fields, before applying a footer action.
@@ -139,6 +148,7 @@ impl HostTunnelsSection {
     fn reload(&mut self, stored: &[Tunnel], window: &mut Window, cx: &mut Context<Self>) {
         self.touched = false;
         self.error = None;
+        self.invalid = None;
         if self
             .rows
             .iter()
@@ -170,6 +180,7 @@ impl HostTunnelsSection {
         self.touched = true;
         self.saved = false;
         self.error = None;
+        self.invalid = None;
         cx.notify();
     }
 
@@ -246,18 +257,20 @@ impl HostTunnelsSection {
             .accessible_name("Save")
             .tier(Tier::Primary)
             .busy(busy)
-            .on_click(move |_, _, cx| {
+            .on_click(move |_, window, cx| {
                 let Some(draft) = action.shown().filter(|_| still_shown(cx)) else {
                     return;
                 };
-                let _ = weak.update(cx, |section, cx| section.save(draft, cx));
+                let _ = weak.update(cx, |section, cx| section.save(draft, window, cx));
             }),
         );
         Some(answers)
     }
 
+    /// Only a local field error on the displayed draft moves focus. Once a save goes to
+    /// the helm the user can switch pages while waiting. A refusal there stays on this page.
     /// Saving can reconnect this host, so it observes the same one-sided launch exclusion as Destination.
-    fn save(&mut self, draft: &[TunnelDraft], cx: &mut Context<Self>) {
+    fn save(&mut self, draft: &[TunnelDraft], window: &mut Window, cx: &mut Context<Self>) {
         if self.saving
             || self.identity_changed
             || !self.unsaved(cx)
@@ -270,9 +283,21 @@ impl HostTunnelsSection {
         }
         let tunnels = match parse_tunnels(draft) {
             Err(reason) => {
-                self.error = Some(HostText::from_host(
-                    crate::components::capitalize_validation(reason),
-                ));
+                self.error = Some(HostText::from_host(reason.message));
+                self.invalid = reason.target;
+                if let Some((index, field)) = self.invalid
+                    && let Some(row) = self.rows.get(index)
+                {
+                    let input = row.field(field);
+                    // The pinned error takes space from the scrolling form.
+                    let target = input.focus_handle(cx);
+                    focus::focus_in_layer(
+                        focus::LayerTarget::AfterLayout(&target),
+                        &Mark::take(cx),
+                        window,
+                        cx,
+                    );
+                }
                 cx.notify();
                 return;
             }
@@ -445,7 +470,11 @@ impl Render for HostTunnelsSection {
             let key = row.key;
             let port: &str = &row.sandbox_port.text(cx);
             let saved = stored.iter().find(|mapping| mapping.sandbox_port == port);
-            row.render(i, self.saving, saved, cx, move |_, _, cx| {
+            let invalid = self
+                .invalid
+                .filter(|(index, _)| *index == i)
+                .map(|(_, field)| field);
+            row.render(i, self.saving, saved, invalid, cx, move |_, _, cx| {
                 let _ = weak.update(cx, |section, cx| section.remove(key, cx));
             })
             .into_any_element()
@@ -474,6 +503,11 @@ impl Render for HostTunnelsSection {
                 if !section.saving && section.rows.len() < TUNNELS_CAP {
                     section.append(&TunnelDraft::default(), window, cx);
                     section.changed(cx);
+                    // Only Add owns this move. A store push uses append too.
+                    if let Some(row) = section.rows.last() {
+                        let input = row.field(TunnelField::Listener).focus_handle(cx);
+                        focus::focus_in_layer(&input, &Mark::take(cx), window, cx);
+                    }
                 }
             });
         });

@@ -147,8 +147,7 @@ pub(super) fn type_into(cx: &mut VisualTestContext, id: &str, text: &str) {
     panic!("Tab never reached the field {id} in a frame with {focusable} focusable nodes");
 }
 
-/// Choose the Software card `id` the way a keyboard user does: Tab to it and Space. The second row of cards can lie
-/// below the dialog's view.
+/// Activate a button by keyboard. Cards and tunnel actions can lie below the dialog's view.
 pub(super) fn choose(cx: &mut VisualTestContext, id: &str) {
     reach(cx, id);
     keys(cx, "space");
@@ -892,13 +891,17 @@ fn hiding_an_invalid_size_restores_the_saved_fields(cx: &mut TestAppContext) {
 /// its neighbor's (the rows are keyed by themselves, not their position). An empty row cannot be saved, and saying why
 /// before a round trip keeps the rows in place. Specified: Edit on a recipe with one tunnel shows "Tunnel 1"; Add tunnel
 /// adds a second, empty row; removing the first leaves the new row, now named "Tunnel 1", and the draft holds only it;
-/// Save then sends nothing and says the ports must be from 1 to 65535. A screen reader can read the sentence on who can
-/// use the tunnels (R-R6TZG).
+/// Save then sends nothing and points to the missing Inside port. A screen reader can read both the limit and who
+/// can use the tunnels (R-R6TZG).
 #[gpui::test]
 fn tunnel_rows_are_added_and_removed_by_row(cx: &mut TestAppContext) {
     let (mut helm, cx) = show(cx, vec![with_credentials("rust-dev")]);
     open_editor(&mut helm, cx, "recipe-edit-rust-dev");
     assert_eq!(label_of(cx, "recipe-tunnel-0").as_deref(), Some("Tunnel 1"));
+    assert_eq!(
+        label_of(cx, "recipe-tunnels-limit").as_deref(),
+        Some("Up to 32 tunnels per recipe")
+    );
     assert!(
         label_of(cx, "recipe-tunnels-help")
             .is_some_and(|words| words.contains("including agents, can use these tunnels")),
@@ -921,8 +924,113 @@ fn tunnel_rows_are_added_and_removed_by_row(cx: &mut TestAppContext) {
     assert_eq!(sent(&mut helm), []);
     assert_eq!(
         label_of(cx, "recipe-editor-error").as_deref(),
-        Some("Tunnel ports must be from 1 to 65535")
+        Some("Tunnel 1 — enter the Inside port (1–65535)")
     );
+    assert!(crate::test_support::focus_in(
+        cx,
+        "recipe-tunnel-1-sandbox-port"
+    ));
+}
+
+/// When a row disappears, its neighbors keep their text and keys but change numbers. Save must identify
+/// the current row, reveal the missing destination port above the new refusal and accept a correction
+/// typed there. At the window minimum the saved row must still explain which end is which. If the
+/// user saves on the way out and starts searching, a later refusal must leave the search alone.
+#[test]
+fn saving_a_recipe_reveals_the_renumbered_tunnel_port() {
+    use super::tests::{DIALOG_BODY, into_view, shows_whole};
+    use crate::test_support::{check, focus_in};
+
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut recipe = with_credentials("rust-dev");
+        recipe["tunnels"] = json!([
+            {"sandbox_port": 8080, "host": "localhost", "port": 3000},
+            {"sandbox_port": 8081, "host": "db", "port": 5432}
+        ]);
+        let (mut helm, cx) = show(cx, vec![recipe]);
+        open_editor(&mut helm, cx, "recipe-edit-rust-dev");
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        settle(cx);
+        into_view(cx, "recipe-tunnel-0-sandbox-port");
+        into_view(cx, "recipe-tunnel-0-sandbox-port-label");
+        let body = bounds(cx, DIALOG_BODY);
+        let nodes = frame(cx);
+        for caption in ["Inside port", "→", "Host", "Port"] {
+            assert!(
+                nodes.iter().flat_map(|node| &node.texts).any(|line| {
+                    line.text.as_ref() == caption
+                        && line.visible_bounds.intersect(&body) == line.bounds
+                }),
+                "missing or clipped {caption:?} on a filled row"
+            );
+        }
+
+        choose(cx, "recipe-add-tunnel");
+        assert!(focus_in(cx, "recipe-tunnel-2-sandbox-port"));
+        cx.simulate_input("9000");
+        check(cx);
+        keys(cx, "tab");
+        assert!(focus_in(cx, "recipe-tunnel-2-host"));
+        cx.simulate_input("localhost");
+        check(cx);
+        choose(cx, "recipe-tunnel-0-remove");
+        assert_eq!(label_of(cx, "recipe-tunnel-2").as_deref(), Some("Tunnel 2"));
+        let edited = draft(cx);
+        assert_eq!(edited.tunnels[1].sandbox_port, "9000");
+        assert_eq!(edited.tunnels[1].host, "localhost");
+        assert!(edited.tunnels[1].port.is_empty());
+
+        let port = "recipe-tunnel-2-port";
+        wheel(cx, 5000.);
+        assert!(bounds(cx, port).top() > bounds(cx, DIALOG_BODY).bottom());
+        click(cx, "recipe-save");
+        assert_eq!(sent(&mut helm), []);
+        assert_eq!(draft(cx), edited);
+        assert_eq!(
+            label_of(cx, "recipe-editor-error").as_deref(),
+            Some("Tunnel 2 — enter the destination port (1–65535)")
+        );
+        assert!(focus_in(cx, port));
+        assert!(shows_whole(cx, port, DIALOG_BODY));
+        cx.simulate_input("22");
+        check(cx);
+        assert!(!drawn(cx, "recipe-editor-error"));
+        click(cx, "recipe-cancel");
+        assert!(painted(cx).contains("Save these changes before leaving?"));
+        click(cx, "prompt-confirm");
+        let save = one_command(&mut helm);
+        assert_eq!(
+            (save.method, save.path.as_str()),
+            (Method::Put, "/api/tensorlake/recipes/rust-dev")
+        );
+        assert_eq!(
+            save.body.unwrap()["tunnels"],
+            json!([
+                {"sandbox_port": 8081, "host": "db", "port": 5432},
+                {"sandbox_port": 9000, "host": "localhost", "port": 22}
+            ])
+        );
+        click(cx, "settings-search-field");
+        assert!(focus_in(cx, "settings-search-field"));
+        cx.simulate_input("idle auto-suspend");
+        settle(cx);
+        let search = label_of(cx, "settings-search-heading");
+        assert!(
+            search
+                .as_deref()
+                .is_some_and(|words| words.contains("idle auto-suspend"))
+        );
+        helm.reply(save.id, 409, Some(json!("recipe is busy")));
+        settle(cx);
+        assert_eq!(label_of(cx, "settings-search-heading"), search);
+        assert!(focus_in(cx, "settings-search-field"));
+        keys(cx, "escape");
+        assert_eq!(draft(cx).tunnels[1].port, "22");
+        assert_eq!(
+            label_of(cx, "recipe-editor-error").as_deref(),
+            Some("recipe is busy")
+        );
+    });
 }
 
 /// A tunnel has no separate Save or confirmation. Once the user types into a row,

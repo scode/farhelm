@@ -671,6 +671,8 @@ impl CloseRefusal {
 ///
 /// The Tensorlake key question is the other way round: its words stand above its answers, so the page starts from its
 /// top, and revealing Cancel from there leaves the words on screen above it ([`PageEnd::Top`]).
+/// A recipe tunnel starts there too so the field caption stays above the input when the pinned
+/// error takes space away from the form.
 ///
 /// The reveal waits for the frame that lays the page out at that end, since only a drawn control has a position to
 /// reveal, so that view is on screen for one frame before the control's.
@@ -1209,6 +1211,18 @@ impl SettingsDialog {
     ) {
         if self.may_reveal(press, window, cx) {
             self.show_close_refusal(&CloseRefusal::edit(edit), window, cx);
+            // A changed recipe skipped by this close can still show a field error from a previous
+            // Save. Reveal only the field that stopped this Save, once the pinned error has
+            // taken its share of the page. Closing Settings asks for no change of focus.
+            if let (CloseOutcome::Refused(_), Edit::Recipe(editor)) = (&outcome, edit)
+                && let Some(input) = editor.read(cx).invalid_tunnel(cx)
+            {
+                let field = input.focus_handle(cx);
+                self.close_scroll = Some(CloseScroll {
+                    from: PageEnd::Top,
+                    reveal: Some(Reveal::Control(field)),
+                });
+            }
         } else {
             self.close_outcome = Some(outcome);
         }
@@ -1501,8 +1515,8 @@ impl SettingsDialog {
     /// The scroll that shows `edit`'s refusal, for each kind of form. Forms whose words sit in the scrolling page
     /// reveal their own control, with the line drawn under it; ntfy's refusal and a failed Send test's line are the
     /// last lines of Notifications, so they take the bottom alone. The recipe and credential editors pin their refusals
-    /// beside the dialog's footer (R-A0269), and the custom agent editor pins its own there too, so they scroll
-    /// nothing.
+    /// beside the dialog's footer (R-A0269), and the custom agent editor pins its own there too. Only
+    /// [`Self::show_or_report`] knows whether a recipe tunnel field stopped this Save and needs revealing.
     fn form_scroll(&self, edit: &Edit, cx: &App) -> Option<CloseScroll> {
         match edit {
             Edit::Alerts(alerts) => {

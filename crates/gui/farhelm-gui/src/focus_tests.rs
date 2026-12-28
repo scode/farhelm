@@ -3348,6 +3348,29 @@ fn focus_in_layer_moves_focus_inside_the_dialog_and_scrolls_the_control_into_vie
     );
 }
 
+/// A pinned error can shrink the viewport around a drawn field. Wait for the new bounds before
+/// scrolling to it, and respect a click between the request and the redraw even if focus stayed put.
+#[gpui::test]
+fn a_drawn_control_can_wait_for_fresh_bounds(cx: &mut TestAppContext) {
+    let (cx, _, start, target, _) = open_layer_dialog(cx);
+    let header = bounds(cx, "tall");
+    let empty = point(header.center().x, header.top() + px(10.));
+    for interrupt in [true, false] {
+        cx.update(|window, cx| {
+            let mark = Mark::take(cx);
+            focus::focus_in_layer(focus::LayerTarget::AfterLayout(&target), &mark, window, cx);
+            assert!(start.is_focused(window));
+            if interrupt {
+                click_before_redraw(empty, window, cx);
+                assert!(focus::has_moved_on(&mark, cx));
+            }
+        });
+        redraw(cx);
+        assert!(focused(cx, if interrupt { &start } else { &target }));
+        assert_eq!(shows_whole(cx, "target", "tall-body"), !interrupt);
+    }
+}
+
 /// Once the user has pressed a key or clicked since the action whose result arrives, the result moves no focus
 /// (R-V4P1S: "Once the user has moved on, a later result moves no focus"). Focus staying on the same
 /// control does not show the user has not moved on: both the key and the click here leave it where it was.
