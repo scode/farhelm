@@ -57,10 +57,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Warn when a disconnected chat cannot send Stop.** Explain that Escape or Ctrl+C did not stop the agent when pressed
-  offline. Preserve the separate warning for an already sent stop cut off by reconnect. From plan
-  `stop-first-then-clear`. Plan: `plans/queue/explain-disconnected-stop.md`.
-
 - **Show why queued messages are still waiting.** Keep the reason visible across reconnects while a stopped turn winds
   down. Show progress on slow take-backs without treating the request as confirmed. From plan `stop-first-then-clear`.
   Plan: `plans/queue/explain-queued-turn-waits.md`.

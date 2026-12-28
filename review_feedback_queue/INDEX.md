@@ -248,9 +248,8 @@ consequences.
   saying that a new conversation began or giving the old one's ID, which Restart with… would need to reopen it, so a
   slip or a change of mind looks like lost work.
 
-- [`interrupting-chat-agent-shows-no-response.md`](interrupting-chat-agent-shows-no-response.md) — Escape or Ctrl+C
-  pressed while disconnected is dropped without a word, and after a stop that the agent is slow to honor, new prompts
-  wait without a reason.
+- [`interrupting-chat-agent-shows-no-response.md`](interrupting-chat-agent-shows-no-response.md) — After a slow stop,
+  nothing explains why messages wait or shows that a take-back is underway.
 
 - [`unreachable-host-blocks-reading-chat.md`](unreachable-host-blocks-reading-chat.md) — When the host becomes
   unreachable, a chat already on screen can no longer be scrolled, selected or copied, and the half-written prompt
