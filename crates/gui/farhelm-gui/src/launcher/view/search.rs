@@ -603,8 +603,6 @@ impl Launcher {
                 self.changed(cx);
             }
             Row::Host { id, .. } => self.pick_host(id, window, cx),
-            // Choosing an agent type makes the tab Agent itself; a model of the agent already chosen does not, so the
-            // model row switches it first.
             Row::Harness(harness) => self.choose_harness(harness, window, cx),
             Row::CustomAgent { id, .. } => self.choose_custom_agent(&id, window, cx),
             // Through the templates' application path, as a template shortcut's press in the open launcher: it waits
@@ -614,49 +612,33 @@ impl Launcher {
                 window,
                 cx,
             ),
-            Row::Model { id, harness, .. } => {
-                let picked_agent =
-                    self.draft.agent.harness != Some(harness) || self.draft.tab != Tab::Agent;
-                // A hand switch from Command raises no banner (`LaunchDraft::switch_agent`).
-                // The tab is switched here first, for the model's sake, so the
-                // edit's escalation is judged as if from the Agent tab and dropped.
-                let from_command = self.draft.tab == Tab::Command;
-                self.draft.choose_tab(Tab::Agent);
-                let wrapper = self.remembered_wrapper(harness, None, cx);
-                let mut edit = self.draft.choose_catalog_model(
-                    harness,
-                    &id,
-                    self.catalog.as_deref(),
-                    wrapper.as_deref(),
-                );
-                if from_command {
-                    edit.escalation = None;
-                }
-                self.drop_typed_model(window, cx);
-                self.chose(edit, window, cx);
-                if picked_agent && self.draft.agent.harness == Some(harness) {
-                    self.check_hook_question(window, cx);
-                }
+            Row::Model {
+                ref id, harness, ..
             }
-            // A model from a past launch, recognized or custom on the agent it ran with.
-            Row::HistoryModel { id, harness } => {
-                let picked_agent =
-                    self.draft.agent.harness != Some(harness) || self.draft.tab != Tab::Agent;
-                // A hand switch from Command raises no banner (`LaunchDraft::switch_agent`).
-                // The tab is switched here first, for the model's sake, so the
-                // edit's escalation is judged as if from the Agent tab and dropped.
-                let from_command = self.draft.tab == Tab::Command;
-                self.draft.choose_tab(Tab::Agent);
-                let wrapper = self.remembered_wrapper(harness, None, cx);
-                let mut edit = self.draft.choose_history_model(
-                    harness,
-                    &id,
-                    self.catalog.as_deref(),
-                    wrapper.as_deref(),
-                );
-                if from_command {
-                    edit.escalation = None;
+            | Row::HistoryModel { ref id, harness } => {
+                let same_agent = self.draft.agent.harness == Some(harness);
+                let picked_agent = !same_agent || self.draft.tab != Tab::Agent;
+                // A cross-agent pick switches tabs itself after saving the
+                // original tab for Undo. Only a same-agent pick needs help.
+                if same_agent {
+                    self.draft.choose_tab(Tab::Agent);
                 }
+                let wrapper = self.remembered_wrapper(harness, None, cx);
+                let edit = if matches!(row, Row::HistoryModel { .. }) {
+                    self.draft.choose_history_model(
+                        harness,
+                        id,
+                        self.catalog.as_deref(),
+                        wrapper.as_deref(),
+                    )
+                } else {
+                    self.draft.choose_catalog_model(
+                        harness,
+                        id,
+                        self.catalog.as_deref(),
+                        wrapper.as_deref(),
+                    )
+                };
                 self.drop_typed_model(window, cx);
                 self.chose(edit, window, cx);
                 if picked_agent && self.draft.agent.harness == Some(harness) {

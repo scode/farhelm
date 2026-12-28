@@ -131,7 +131,7 @@ impl HookQuestion {
 }
 
 /// Each tab retains its own agent choice while another tab is active.
-fn offer_slot(tab: Tab) -> usize {
+pub(super) fn offer_slot(tab: Tab) -> usize {
     match tab {
         Tab::Agent => 0,
         Tab::Command => 1,
@@ -221,7 +221,19 @@ impl Launcher {
         self.changed(cx);
         // Model text kept while the Command tab was shown was not tried there.
         self.retry_typed_model(RetryAfter::UserAction, window, cx);
-        if self.draft.tab != previous && self.hook_offer_on_return[offer_slot(tab)].is_some() {
+        self.recheck_hook_on_return(previous, window, cx);
+    }
+
+    /// Undo can restore a tab without a tab click. After the edit retires
+    /// stale answers, ask again only for the surviving unanswered offer.
+    pub(super) fn recheck_hook_on_return(
+        &mut self,
+        previous: Tab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab = self.draft.tab;
+        if tab != previous && self.hook_offer_on_return[offer_slot(tab)].is_some() {
             self.check_hook_question(window, cx);
         }
     }

@@ -359,16 +359,60 @@ fn undo_of_the_first_agents_warning_keeps_the_choice_deliberate() {
     assert_eq!(edit.escalation, None, "a displayed default is no choice");
 }
 
-/// An agent chosen while the Command tab is showing switches to the Agent tab, and raises no banner: the user was not
-/// looking at the permission it changed.
+/// Hiding Agent behind Command preserves its permission baseline. Undo
+/// must restore both drafts, including the tab the user was editing.
 #[test]
-fn a_switch_from_the_command_tab_raises_no_banner() {
+fn a_switch_from_command_compares_the_retained_permission() {
     let mut draft = new_draft();
     draft.choose_harness(LaunchHarness::Codex, None, None);
+    draft.choose_permissions(Some(LaunchPermission::Guarded));
     draft.choose_tab(Tab::Command);
-    let edit = draft.choose_harness(LaunchHarness::Pi, None, None);
+    let before = draft.clone();
+    let edit = draft.choose_harness(LaunchHarness::OpenCode, None, None);
     assert_eq!(draft.tab, Tab::Agent);
-    assert_eq!(edit.escalation, None);
+    let warning = edit.escalation.expect("Guarded became YOLO");
+    assert_eq!(warning.before, Some(LaunchPermission::Guarded));
+    assert_eq!(warning.after, Some(LaunchPermission::Yolo));
+    assert_eq!(*warning.undo, before);
+}
+
+/// Command must not turn a passive default, a shell or a switch at
+/// equal or lower risk into an escalation. A deliberate first choice
+/// still counts even with no agent selected yet.
+#[test]
+fn command_preserves_the_warning_exceptions() {
+    use LaunchHarness::{Bash, Claude, Codex, OpenCode};
+    use LaunchPermission::{Custom, Guarded};
+
+    for (from, permission, to) in [
+        (Codex, Guarded, Claude),
+        (Codex, Custom, Claude),
+        (Codex, Guarded, Codex),
+        (Codex, Guarded, Bash),
+        (Bash, Guarded, OpenCode),
+    ] {
+        let mut draft = new_draft();
+        draft.choose_harness(from, None, None);
+        draft.choose_permissions(Some(permission));
+        draft.choose_tab(Tab::Command);
+        assert_eq!(
+            (draft.tab, draft.agent.harness, draft.agent.permissions),
+            (Tab::Command, Some(from), Some(permission))
+        );
+        let edit = draft.choose_harness(to, None, None);
+        assert_eq!(draft.tab, Tab::Agent);
+        assert_eq!(draft.agent.harness, Some(to));
+        assert_eq!(edit.escalation, None, "{from:?} to {to:?}");
+    }
+    for explicit in [false, true] {
+        let mut draft = LaunchDraft::new(Some(1), "~".into(), Some(Guarded));
+        if explicit {
+            draft.choose_permissions(Some(Guarded));
+        }
+        draft.choose_tab(Tab::Command);
+        let edit = draft.choose_harness(OpenCode, None, None);
+        assert_eq!(edit.escalation.is_some(), explicit);
+    }
 }
 
 /// An agent switch clears the model the new agent does not offer and says so, as the old reconciliation notice did;

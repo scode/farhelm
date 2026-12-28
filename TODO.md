@@ -75,11 +75,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   prompt whose text remains in history. From plan `returned-prompt-missing-file-row`. Plan:
   `plans/queue/accurate-recall-hints.md`.
 
-- **Warn when launcher search loosens the retained Agent permission.** Compare agent and model picks from Command with
-  the kept Agent choice. Show the red banner and Undo on escalation under R-2456G. Cover Guarded Codex to YOLO OpenCode
-  and update the no-banner tests. From plan `launcher-and-template-form-polish`. Plan:
-  `plans/queue/warn-on-command-tab-escalation.md`.
-
 - **Let Tab reach all approval controls on a default Mac.** Once focus enters the card, let Tab and Shift+Tab reach its
   buttons and waiting request headers regardless of Keyboard navigation. Preserve the raised warning's focus order. From
   plan `approval-card-focus-and-shortcut`. Plan: `plans/queue/tab-through-approval-requests.md`.
