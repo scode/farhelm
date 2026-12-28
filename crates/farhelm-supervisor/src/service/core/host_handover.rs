@@ -1366,8 +1366,11 @@ impl LaterLaunches<'_> {
 /// reboot in it says nothing about the agent that may be running. A launching
 /// row with no address is already how "something may have started and nothing is
 /// known about it" is spelled, for both kinds of agent: it lists as unknown and
-/// records nothing.
+/// records nothing. The backup's tracking decision can't explain why the
+/// later launch hasn't reported a conversation. Leave it in the store in
+/// case the next reload finds that the backup's launch still applies.
 pub(super) fn stand_for_later_launch(row: &mut StoredSession) {
+    row.tracking_skip = None;
     row.outcome = LastOutcome::Launching;
     row.terminal_address = String::new();
     row.failed_before_host = false;

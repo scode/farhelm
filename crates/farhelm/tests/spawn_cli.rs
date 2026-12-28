@@ -74,6 +74,7 @@ fn spawn_command() -> Command {
 fn child_session(cwd: String) -> SessionInfo {
     SessionInfo {
         persistent_hook_setup: Default::default(),
+        tracking_skip: None,
         terminal_missing: false,
         unsaved_conversation: None,
         screen_yolo: false,

@@ -28,9 +28,12 @@ class SourceBudget:
     The time bound exists so a stuck run fails instead of hanging CI, not to keep the check fast. It was 60 s until
     the repository's tests alone took about that long to scan on a loaded machine (2026-11-01), and the scan grows
     with every test added; 180 s keeps a hard stop with room for that growth and for busy runners.
+
+    The byte bound likewise exists to stop a runaway read, not to cap the repository. It was 64 MiB until the Rust
+    source reached that size (2026-12-28), so it has to stay well above what the repository holds.
     """
 
-    def __init__(self, *, seconds=180, entries=100000, byte_limit=64 * 1024 * 1024):
+    def __init__(self, *, seconds=180, entries=100000, byte_limit=128 * 1024 * 1024):
         self.deadline = time.monotonic() + seconds
         self.nodes = 0
         self.entries = entries

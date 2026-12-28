@@ -10,8 +10,8 @@ use gpui::{
 
 use super::changed::Changed;
 use super::{
-    Input, Launcher, choices, help_line, label_with_note, labelled_note, on_launcher, row,
-    shown_text,
+    App, Input, Launcher, Mode, SessionRow, choices, help_line, label_with_note, labelled_note,
+    on_launcher, row, shown_text,
 };
 use crate::assets::Icon;
 use crate::components::{Button, HoverHelp, Role, Tier};
@@ -19,6 +19,7 @@ use crate::host_text::{HostSentence, HostText};
 use crate::launcher::custom_registration::CustomRegistration;
 use crate::launcher::draft::harness_label;
 use crate::launcher::request::capitalized;
+use crate::session_list::restart;
 use crate::theme::{self, metrics};
 
 const WRAPPER_LABEL: &str = "Wrapper prefix";
@@ -61,6 +62,11 @@ impl Launcher {
             return fields;
         }
         if let Some((harness, label)) = offered.zip(label) {
+            let skip_help = if required {
+                self.tracking_skip_help(harness, cx)
+            } else {
+                None
+            };
             fields.push(
                 row(
                     "launcher-conversation-row",
@@ -69,7 +75,9 @@ impl Launcher {
                         "launcher-conversation",
                         &self.conversation,
                         label.clone(),
-                        HoverHelp::tooltip(if waiting_for_registration {
+                        HoverHelp::tooltip(if let Some(help) = &skip_help {
+                            help.clone()
+                        } else if waiting_for_registration {
                             format!(
                                 "The {label} to resume once this custom agent finishes loading."
                             )
@@ -120,6 +128,8 @@ impl Launcher {
                         palette,
                     ).into_any_element(),
                 );
+            } else if let Some(help) = skip_help {
+                fields.push(help_line(help, palette).into_any_element());
             } else if required && !waiting_for_registration {
                 fields.push(
                     help_line(required_conversation_help(harness), palette).into_any_element(),
@@ -295,6 +305,28 @@ impl Launcher {
                 .on_click(on_launcher(cx.weak_entity(), Self::toggle_more_options)),
             )
             .into_any_element()
+    }
+
+    /// The requirement belongs to the opening draft. Its explanation can change on a push
+    /// even while the offer stays the same. Never borrow a different launch's explanation
+    /// for this draft, or keep the old one when the source or its evidence disappears.
+    fn tracking_skip_help(&self, harness: LaunchHarness, cx: &App) -> Option<String> {
+        let Mode::RestartWith(restart) = &self.draft.mode else {
+            return None;
+        };
+        let row = self
+            .store
+            .read(cx)
+            .collections()
+            .get::<SessionRow>(&restart.source)?;
+        if row.info.launch != restart.opened {
+            return None;
+        }
+        let reason = restart::tracking_skip_reason(&row.info)?;
+        let field = harness.conversation_field_name();
+        Some(format!(
+            "{reason}. Enter the {field} to restart this session."
+        ))
     }
 
     /// Keep the required selector open while the catalog is unread. Validation of the entered name waits for an

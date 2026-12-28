@@ -360,7 +360,7 @@ pub(crate) fn submits_a_line(frame: &[u8]) -> bool {
         .any(|(index, &byte)| byte == b'\r' && (index == 0 || frame[index - 1] != 0x1b))
 }
 
-/// Publish an identity and immediately hint any changed restart offer.
+/// Publish an identity and immediately hint a changed restart offer or explanation.
 /// A refresh may be cancelled after publishing one session, so delaying the hint
 /// until the whole pass finishes would lose that session's update.
 pub(crate) fn advance_capture(
@@ -372,11 +372,10 @@ pub(crate) fn advance_capture(
     // Taken under the caller's capture lock (`state`): the runtime's lock
     // nests inside it, which `status::entry_restart_offer` explains.
     let continues_none = super::status::continues_no_conversation(entry);
-    let offer =
-        |state: &CaptureState| super::status::entry_restart_offer(entry, continues_none, state);
-    let before = offer(state);
+    let fields = |state: &CaptureState| super::status::restart_fields(entry, continues_none, state);
+    let before = fields(state);
     let advanced = state.advance(next);
-    if offer(state) != before {
+    if fields(state) != before {
         sup.hint_sessions_changed();
     }
     advanced
@@ -839,6 +838,7 @@ mod tests {
         sup.store
             .insert_session(
                 crate::store::StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: captured.map(|_| "hook".to_string()),
@@ -1629,6 +1629,36 @@ mod tests {
         note_first_input(&entry, before_input, true);
 
         assert!(entry.run.first_input.lock().unwrap().is_some());
+    }
+
+    /// A stored identity without ownership proof still leaves Restart unavailable. Clients need a hint
+    /// to remove the explanation that applied while the session had no identity at all.
+    #[farhelm_testtrace::test]
+    async fn a_capture_can_remove_a_tracking_blocker_without_changing_the_offer() {
+        let state = StateDir::new();
+        let sup = Supervisor::new(state.path()).await.expect("supervisor");
+        let mut hints = crate::service::hints::test_support::HintProbe::attach(&sup).await;
+        let mut entry = entry_with(None, crate::store::LastOutcome::Running);
+        entry.snapshot.kind = AgentKind::Pi;
+        entry.snapshot.resume_template = Some(vec!["pi".into(), "{conversation}".into()]);
+        entry.run.tracking_skip = Some(farhelm_proto::TrackingSkip::HostPolicy);
+        let before = super::super::status::entry_info(&entry);
+        assert_eq!(before.tracking_skip, entry.run.tracking_skip);
+        assert!(advance_capture(
+            &sup,
+            &entry,
+            &mut entry.run.capture.lock().unwrap(),
+            CaptureState::Reported {
+                conversation: "historical".into(),
+                ownership_version: 0
+            },
+        ));
+        let after = super::super::status::entry_info(&entry);
+        assert_eq!(after.restart_offer, before.restart_offer);
+        assert_eq!(after.tracking_skip, None);
+        hints
+            .expect_hint("the tracking explanation disappeared")
+            .await;
     }
 
     /// Spec: a capture-state advance that changes the session's restart

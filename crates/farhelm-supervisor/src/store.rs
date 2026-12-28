@@ -77,7 +77,7 @@
 
 use anyhow::Context;
 use base64::Engine as _;
-use farhelm_proto::PersistentHookSetup;
+use farhelm_proto::{PersistentHookSetup, TrackingSkip};
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -912,6 +912,8 @@ pub struct PriorRun {
     pub launch_boot_ended: bool,
     /// The previous run's hook diagnostic, restored with its setup result.
     launch_hooked: bool,
+    /// The previous launch's reason in its stored form. Only that launch can get it back.
+    tracking_skip: Option<String>,
     /// Whether the prior launch's shim was responsible for a handoff marker.
     handoff_marker_expected: bool,
     /// Setup result of the previous run in its stored form, restored with the previous terminal on a definitive abort.
@@ -946,6 +948,7 @@ impl PriorRun {
         self.terminal_address.clear();
         self.failed_before_host = false;
         self.launch_boot_ended = false;
+        self.tracking_skip = None;
     }
 }
 
@@ -954,7 +957,7 @@ impl PriorRun {
 /// address, the current generation, the captured conversation, the current
 /// launch's scope selection, ownership provenance, boot-finality proof and
 /// terminal kind, persistent hook setup, hook diagnostic, handoff expectation,
-/// direct-agent choices and the no-host proof in that order.
+/// direct-agent choices, the no-host proof and the tracking skip reason in that order.
 ///
 /// Named only because the tuple is wide enough that clippy (rightly) asks
 /// for it; it has exactly one producer and one consumer, both inside that
@@ -973,6 +976,7 @@ type RelaunchBasisColumns = (
     i64,
     Option<String>,
     bool,
+    Option<String>,
 );
 
 /// The columns [`SessionStore::restart_pending_launch`] reads inside its
@@ -1526,6 +1530,10 @@ pub struct StoredSession {
     /// silent-hook warning can start at the next qualifying Enter. Rows from
     /// before schema 29 default false; their argv cannot be reconstructed.
     pub launch_hooked: bool,
+    /// Why this launch skipped tracking, when the spawn knew. An unhooked
+    /// launch need not have a reason, and a saved conversation can still
+    /// make this session resumable despite a skip.
+    pub tracking_skip: Option<TrackingSkip>,
     /// Whether this launch's shim publishes a marker when preparation ends.
     /// Recorded before starting the host. A migrated row can belong to a live
     /// shim that never writes this marker, so its default preserves Enter timing.
@@ -1835,6 +1843,8 @@ pub(crate) enum NotificationAdmission {
 ///   one works on the table as it was then.
 /// - 46: keep the IDs the session bell offers to copy. Older rows have
 ///   no reliable source for those IDs (R-1WTF6).
+/// - 47: keep the reason the launch skipped tracking. Earlier launches
+///   have no such record, even if the host currently disables tracking.
 ///
 /// `may_migrate` is the caller's assertion that it holds this state
 /// directory's exclusivity (see `service::StateDirOwnership`). Upgrading a
@@ -1901,7 +1911,8 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
                  handoff_marker_expected INTEGER NOT NULL DEFAULT 0,
                  direct_config_overrides TEXT,
                  failed_before_host INTEGER NOT NULL DEFAULT 0
-                     CHECK (failed_before_host IN (0, 1))
+                     CHECK (failed_before_host IN (0, 1)),
+                 tracking_skip TEXT
              ) STRICT;
 
              CREATE TABLE supervisor_meta (
@@ -1975,7 +1986,7 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
                  generation INTEGER NOT NULL,
                  PRIMARY KEY (session_id, generation)
              ) STRICT;
-             PRAGMA user_version = 46;
+             PRAGMA user_version = 47;
              COMMIT;",
         )
         .context("creating schema")?;
@@ -2896,6 +2907,24 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
             .context("migrating schema from version 45 to 46")?;
         version = 46;
     }
+    if version == 46 {
+        let tx = conn.unchecked_transaction()?;
+        // As at step 45, some fixtures rewind only the version stamp.
+        // A real schema 46 has no reason to carry forward. Leave it NULL.
+        let present: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'tracking_skip')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !present {
+            tx.execute_batch("ALTER TABLE sessions ADD COLUMN tracking_skip TEXT;")
+                .context("adding the reason a launch skipped tracking")?;
+        }
+        tx.pragma_update(None, "user_version", 47)?;
+        tx.commit()
+            .context("migrating schema from version 46 to 47")?;
+        version = 47;
+    }
     if version == SCHEMA_VERSION {
         return Ok(());
     }
@@ -3474,9 +3503,9 @@ fn insert_session_row(
           last_activity_at, last_work_started_at, conversation_source, session_launch, \
           capture_ownership_version, omp_reporter_asset, omp_launch_program, launch_hooked, launch_boot_ended, \
           terminal_kind, persistent_hook_setup, setup_persistent_hooks_on_create, handoff_marker_expected, \
-          failed_before_host) \
+          failed_before_host, tracking_skip) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-                 ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)",
+                 ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
         rusqlite::params![
             row.id,
             row.title,
@@ -3507,6 +3536,7 @@ fn insert_session_row(
             row.setup_persistent_hooks_on_create,
             row.handoff_marker_expected,
             row.failed_before_host,
+            row.tracking_skip.as_ref().map(serde_json::to_string).transpose()?,
         ],
     )
     .context("inserting session row")?;
@@ -3559,21 +3589,22 @@ const SESSION_COLUMNS: &str = "id, title, cwd, terminal_address, \
                                session_launch, \
                                capture_ownership_version, omp_reporter_asset, omp_launch_program, launch_hooked, launch_boot_ended, \
                                terminal_kind, persistent_hook_setup, setup_persistent_hooks_on_create, handoff_marker_expected, \
-                               failed_before_host";
+                               failed_before_host, tracking_skip";
 
 /// The raw columns of one session row, before the fallible decoding that
 /// cannot happen inside a rusqlite row mapper (whose error type is
 /// rusqlite's own — see `load_all`'s two-stage comment).
 ///
-/// The trailing members are the raw creation sequence, the raw launch JSON
-/// the raw terminal kind, and the optional hook setup JSON. Every other column is already in place on the
-/// partially built `StoredSession`.
+/// The trailing members are the raw creation sequence, the raw launch JSON,
+/// the raw terminal kind and the optional hook setup and tracking skip JSON.
+/// Every other column is already in place on the partially built `StoredSession`.
 type SessionColumns = (
     StoredSession,
     OutcomeColumns,
     i64,
     Option<String>,
     String,
+    Option<String>,
     Option<String>,
 );
 
@@ -3609,6 +3640,7 @@ fn read_session_columns(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionColumn
             omp_reporter_asset: r.get(19)?,
             omp_launch_program: r.get(20)?,
             launch_hooked: r.get::<_, i64>(21)? != 0,
+            tracking_skip: None,
             handoff_marker_expected: r.get(26)?,
             persistent_hook_setup: PersistentHookSetup::default(),
             setup_persistent_hooks_on_create: r.get(25)?,
@@ -3620,6 +3652,7 @@ fn read_session_columns(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionColumn
         r.get(17)?,
         r.get(23)?,
         r.get(24)?,
+        r.get(28)?,
     ))
 }
 
@@ -3648,7 +3681,13 @@ fn decode_session_row(columns: SessionColumns) -> anyhow::Result<StoredSession> 
         launch,
         kind,
         hook_setup,
+        tracking_skip,
     ) = columns;
+    if let Some(reason) = tracking_skip {
+        row.tracking_skip = Some(serde_json::from_str(&reason).with_context(|| {
+            format!("session {} has an unreadable tracking skip reason", row.id)
+        })?);
+    }
     if let Some(hook_setup) = hook_setup {
         row.persistent_hook_setup = serde_json::from_str(&hook_setup)
             .with_context(|| format!("session {} has an unreadable hook setup result", row.id))?;
@@ -3799,8 +3838,8 @@ fn read_reservation(conn: &Connection, intent_key: &str) -> anyhow::Result<Optio
 /// Shared by the two ways a row takes a later generation, a Restart opening one
 /// ([`SessionStore::begin_relaunch_named`]) and a reload finding one that already runs
 /// ([`SessionStore::adopt_later_launch`]), so a new launch-scoped column cannot be cleared by one and missed by the
-/// other. The report pin (`codex_report_pin`, shared by every pinned kind), OMP's launch provenance and the hook flag
-/// describe the launch, not the conversation it resumes, so a launch must never inherit them. What each caller keeps
+/// other. The report pin (`codex_report_pin`, shared by every pinned kind), OMP's launch provenance,
+/// the hook flag and any skip reason describe one launch. A new launch must never inherit them. What each caller keeps
 /// or clears beside these (conversation, launch settings, a direct agent's choices) is its own.
 ///
 /// `kind`, when given, is the kind of host the launch runs in; `None` keeps the row's.
@@ -3817,7 +3856,7 @@ fn open_launch_generation(
         "UPDATE sessions SET outcome_state = ?3, exit_code = ?4, annotation = ?5, error_detail = ?6, \
          terminal_address = '', generation = ?7, launch_scoped = ?8, \
          omp_reporter_asset = NULL, omp_launch_program = NULL, launch_hooked = 0, launch_boot_ended = 0, \
-         persistent_hook_setup = NULL, handoff_marker_expected = 1, codex_report_pin = NULL, \
+         persistent_hook_setup = NULL, tracking_skip = NULL, handoff_marker_expected = 1, codex_report_pin = NULL, \
          terminal_kind = COALESCE(?9, terminal_kind), failed_before_host = 0 \
          WHERE id = ?1 AND generation = ?2",
         rusqlite::params![
@@ -4734,8 +4773,8 @@ impl SessionStore {
     /// an empty terminal address, which the launch-evidence predicates read as
     /// NOT-launch-evidence for Error rows (see `reserved_launch_evidence`):
     /// a separately written Error must never imply Created.
-    /// The hook diagnostic clears with that refusal: no launch was confirmed,
-    /// so a later supervisor must not expect a report from this retained row.
+    /// No launch was confirmed. Clear the hook diagnostics so a later supervisor
+    /// neither expects a report nor attributes a missing report to this attempt.
     /// This is the only writer that sets [`StoredSession::failed_before_host`],
     /// so a caller must know that the launch left no host: it never started
     /// one, or it confirmed that the one it started has ended.
@@ -4760,7 +4799,7 @@ impl SessionStore {
                     let updated = tx
                         .execute(
                             "UPDATE sessions SET outcome_state = 'error', error_detail = ?2, launch_hooked = 0, \
-                         persistent_hook_setup = NULL, failed_before_host = 1 \
+                         persistent_hook_setup = NULL, tracking_skip = NULL, failed_before_host = 1 \
                      WHERE id = ?1 AND generation = 0 AND outcome_state IN ('launching', 'interrupted')",
                             rusqlite::params![session_id, refusal_detail],
                         )
@@ -5095,12 +5134,15 @@ impl SessionStore {
                     // the same committed snapshot the other two conditions are
                     // read from is what makes that atomic rather than a second
                     // read racing the first.
+                    // This retry reuses the generation but will make its own
+                    // hook decision. A replay above keeps the original row.
                     let mut row = StoredSession {
                         conversation_source: None,
                         capture_ownership_version: 0,
                         omp_reporter_asset: None,
                         omp_launch_program: None,
                         launch_hooked: false,
+                        tracking_skip: None,
                         launch_boot_ended: false,
                         failed_before_host: false,
                         created_at: preserved_created_at,
@@ -5298,7 +5340,7 @@ impl SessionStore {
                             "SELECT outcome_state, exit_code, annotation, error_detail, \
                      terminal_address, generation, captured_conversation, launch_scoped, \
                      capture_ownership_version, launch_boot_ended, terminal_kind, persistent_hook_setup, launch_hooked, \
-                     handoff_marker_expected, direct_config_overrides, failed_before_host \
+                     handoff_marker_expected, direct_config_overrides, failed_before_host, tracking_skip \
                      FROM sessions WHERE id = ?1",
                             rusqlite::params![id],
                             |r| {
@@ -5316,6 +5358,7 @@ impl SessionStore {
                                     r.get(13)?,
                                     r.get(14)?,
                                     r.get(15)?,
+                                    r.get(16)?,
                                 ))
                             },
                         )
@@ -5335,6 +5378,7 @@ impl SessionStore {
                         handoff_marker_expected,
                         direct_config_overrides,
                         failed_before_host,
+                        tracking_skip,
                     )) = current
                     else {
                         return Ok(RelaunchDecision::Gone);
@@ -5347,6 +5391,7 @@ impl SessionStore {
                     let prior = PriorRun {
                         direct_config_overrides,
                         failed_before_host,
+                        tracking_skip,
                         cleared_capture: if clear_capture {
                             let source: Option<String> = tx.query_row("SELECT conversation_source FROM sessions WHERE id = ?1", [&id], |r| r.get(0))?;
                             Some((captured_conversation.clone(), source, capture_ownership_version))
@@ -5545,6 +5590,7 @@ impl SessionStore {
         let replaced_launch = prior.replaced_launch.clone();
         let direct_config_overrides = prior.direct_config_overrides.clone();
         let failed_before_host = prior.failed_before_host;
+        let tracking_skip = prior.tracking_skip.clone();
         self.conn
             .call(
                 "relaunch abort task panicked",
@@ -5558,7 +5604,7 @@ impl SessionStore {
                      capture_ownership_version = CASE WHEN ?10 THEN ?13 ELSE capture_ownership_version END, \
                      terminal_kind = ?14, persistent_hook_setup = ?15, launch_hooked = ?16, handoff_marker_expected = ?17, \
                      session_launch = COALESCE(?18, session_launch), direct_config_overrides = ?19, \
-                     failed_before_host = ?20 \
+                     failed_before_host = ?20, tracking_skip = ?21 \
                      WHERE id = ?1 AND generation = ?7",
                     rusqlite::params![
                         id,
@@ -5581,6 +5627,7 @@ impl SessionStore {
                         replaced_launch,
                         direct_config_overrides,
                         failed_before_host,
+                        tracking_skip,
                     ],
                 )
                 .context("restoring the outcome a failed restart replaced")?;
@@ -6553,24 +6600,30 @@ impl SessionStore {
             .await
     }
 
-    /// Publish the observed hook setup with the hook flag. The generation fence excludes a superseded spawn.
+    /// Record the whole decision before the terminal starts. A superseded
+    /// spawn must not overwrite any part of its replacement's decision.
     pub(crate) async fn record_persistent_hook_setup(
         &self,
         id: &str,
         generation: i64,
         hooked: bool,
         setup: &PersistentHookSetup,
+        tracking_skip: Option<TrackingSkip>,
     ) -> anyhow::Result<()> {
         let id = id.to_string();
         let setup = encode_persistent_hook_setup(setup)?;
+        let tracking_skip = tracking_skip
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
         self.conn
             .call(
                 "launch hook setup task panicked",
                 move |conn: &mut Connection| -> anyhow::Result<()> {
                     conn.execute(
-                        "UPDATE sessions SET launch_hooked = ?3, persistent_hook_setup = ?4 \
+                        "UPDATE sessions SET launch_hooked = ?3, persistent_hook_setup = ?4, tracking_skip = ?5 \
                          WHERE id = ?1 AND generation = ?2",
-                        rusqlite::params![id, generation, i64::from(hooked), setup],
+                        rusqlite::params![id, generation, i64::from(hooked), setup, tracking_skip],
                     )
                     .context("recording the launch's conversation hook setup")?;
                     Ok(())
@@ -8267,7 +8320,8 @@ mod tests {
     /// moved to generation 1 by a Restart. Refusing its create fails and
     /// leaves its row and its reservation as they were. Refusing the other's,
     /// still at generation 0, retains it as an error with the no-host mark and
-    /// settles its reservation as failed.
+    /// settles its reservation as failed. Any skip recorded before the start
+    /// must clear with the refusal because no launch was confirmed.
     #[farhelm_testtrace::test]
     async fn a_refused_create_leaves_a_restarted_session_alone() {
         let (_dir, store) = fresh_store().await;
@@ -8317,12 +8371,84 @@ mod tests {
             ReservationOutcome::Pending
         );
 
+        let policy = Some(TrackingSkip::HostPolicy);
+        store
+            .record_persistent_hook_setup(
+                "untouched",
+                0,
+                false,
+                &PersistentHookSetup::NotRequested,
+                policy,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .session("untouched")
+                .await
+                .unwrap()
+                .unwrap()
+                .tracking_skip,
+            policy
+        );
         let retained = refuse("untouched", "untouched-key").await.unwrap();
         assert!(matches!(retained.outcome, LastOutcome::Error { .. }));
         assert!(retained.failed_before_host);
+        assert_eq!(retained.tracking_skip, None);
+        assert_eq!(store.session("untouched").await.unwrap(), Some(retained));
         assert_eq!(
             reservation_of(&store, "untouched-key").await.outcome,
             failed()
+        );
+    }
+
+    /// After a backup restore, neither adopting a later launch nor undoing
+    /// a Restart that kept that launch can attribute the backup's skip to it.
+    #[farhelm_testtrace::test]
+    async fn a_later_host_never_inherits_the_backups_skip() {
+        let (_dir, store) = fresh_store().await;
+        for id in ["adopt", "undo"] {
+            let mut row = launching_row(id);
+            row.tracking_skip = Some(TrackingSkip::HostPolicy);
+            store.insert_session(row, None).await.unwrap();
+            assert_eq!(
+                store.session(id).await.unwrap().unwrap().tracking_skip,
+                Some(TrackingSkip::HostPolicy)
+            );
+        }
+        let moved = store
+            .adopt_later_launch("adopt", 0, 1, false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(moved.tracking_skip, None);
+        assert_eq!(store.session("adopt").await.unwrap(), Some(moved));
+
+        let mut claim = claimed(
+            store
+                .begin_relaunch_named(
+                    "undo",
+                    uncaptured_basis(),
+                    false,
+                    false,
+                    None,
+                    None,
+                    Some(1),
+                )
+                .await
+                .unwrap(),
+        );
+        assert_eq!(claim.generation, 2);
+        claim.prior.keep_later_host();
+        assert!(
+            store
+                .abort_relaunch("undo", claim.generation, &claim.prior)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            store.session("undo").await.unwrap().unwrap().tracking_skip,
+            None
         );
     }
 
@@ -8459,6 +8585,7 @@ mod tests {
                 omp_reporter_asset: None,
                 omp_launch_program: None,
                 launch_hooked: false,
+                tracking_skip: None,
                 launch_boot_ended: false,
                 failed_before_host: false,
                 handoff_marker_expected: true,
@@ -8678,6 +8805,7 @@ mod tests {
                     omp_reporter_asset: None,
                     omp_launch_program: None,
                     launch_hooked: false,
+                    tracking_skip: None,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
                     failed_before_host: false,
@@ -12310,6 +12438,7 @@ mod tests {
         let migrated = SessionStore::open(&path, true).await.unwrap();
         let row = migrated.session("old-launch").await.unwrap().unwrap();
         assert!(!row.launch_hooked);
+        assert_eq!(row.tracking_skip, None);
         assert_eq!(row.generation, 0);
         drop(migrated);
         let reopened = SessionStore::open(&path, true).await.unwrap();
@@ -12517,12 +12646,47 @@ mod tests {
         assert!(!migrated.setup_persistent_hooks_on_create);
     }
 
+    /// An unhooked row in schema 46 cannot tell us why tracking was absent.
+    /// Neither value of the old flag should produce a reason or change on upgrade.
+    #[farhelm_testtrace::test]
+    async fn schema_47_keeps_the_hook_flag_without_inventing_a_skip() {
+        let (dir, store) = fresh_store().await;
+        for (id, hooked) in [("hooked", true), ("unhooked", false)] {
+            let mut row = launching_row(id);
+            row.launch_hooked = hooked;
+            store.insert_session(row, None).await.unwrap();
+        }
+        let before = store.load_all().await.unwrap();
+        assert_eq!(before.len(), 2);
+        assert_eq!(before.iter().filter(|row| row.launch_hooked).count(), 1);
+        drop(store);
+        let path = dir.path().join("supervisor.db");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "ALTER TABLE sessions DROP COLUMN tracking_skip;
+                 PRAGMA user_version = 46;",
+            )
+            .unwrap();
+        assert!(
+            !column_names(&path, "sessions")
+                .iter()
+                .any(|name| name == "tracking_skip")
+        );
+        let migrated = SessionStore::open(&path, true).await.unwrap();
+        for row in before {
+            assert_eq!(row.tracking_skip, None);
+            assert_eq!(migrated.session(&row.id).await.unwrap(), Some(row));
+        }
+    }
+
     /// A hook belongs to one launch, even when Restart preserves its identity.
     /// New generations clear the flag atomically, and late writes from the old
-    /// spawn must not re-arm it. The next spawn can record either policy.
+    /// spawn must not re-arm it or replace a new skip. Undo must recover
+    /// the displaced decision, including a skip from before a reopen.
     #[farhelm_testtrace::test]
     async fn launch_hook_policy_is_fenced_and_reset_on_relaunch() {
-        let (_dir, store) = fresh_store().await;
+        let (dir, store) = fresh_store().await;
         let mut row = launching_row("hook-policy");
         row.launch_hooked = true;
         row.persistent_hook_setup = PersistentHookSetup::Installed;
@@ -12550,7 +12714,13 @@ mod tests {
             PersistentHookSetup::NotRequested
         );
         store
-            .record_persistent_hook_setup("hook-policy", 0, true, &PersistentHookSetup::Installed)
+            .record_persistent_hook_setup(
+                "hook-policy",
+                0,
+                true,
+                &PersistentHookSetup::Installed,
+                None,
+            )
             .await
             .unwrap();
         let fenced = store.session("hook-policy").await.unwrap().unwrap();
@@ -12599,15 +12769,57 @@ mod tests {
             restored.persistent_hook_setup,
             PersistentHookSetup::Installed
         );
+
+        let id = "skipped";
+        store.insert_session(launching_row(id), None).await.unwrap();
+        let setup = PersistentHookSetup::NotRequested;
+        let policy = Some(TrackingSkip::HostPolicy);
+        store
+            .record_persistent_hook_setup(id, 0, false, &setup, policy)
+            .await
+            .unwrap();
+        drop(store);
+        let store = SessionStore::open(&dir.path().join("supervisor.db"), true)
+            .await
+            .unwrap();
+        let read = async || store.session(id).await.unwrap().unwrap();
+        assert_eq!(read().await.tracking_skip, policy);
+        let claim = claimed(
+            store
+                .begin_relaunch(id, uncaptured_basis(), false)
+                .await
+                .unwrap(),
+        );
+        assert_eq!(read().await.tracking_skip, None);
+        let conflict = Some(TrackingSkip::UserSettingsFlag);
+        store
+            .record_persistent_hook_setup(id, claim.generation, false, &setup, conflict)
+            .await
+            .unwrap();
+        assert_eq!(read().await.tracking_skip, conflict);
+        store
+            .record_persistent_hook_setup(id, 0, false, &setup, policy)
+            .await
+            .unwrap();
+        assert_eq!(read().await.tracking_skip, conflict);
+        assert!(
+            store
+                .abort_relaunch(id, claim.generation, &claim.prior)
+                .await
+                .unwrap()
+        );
+        assert_eq!(read().await.tracking_skip, policy);
     }
 
-    /// A pending-create retry inserts an unhooked decision before spawning
-    /// again, rather than inheriting the interrupted attempt's policy. Its
-    /// successful spawn can then record the hook in that retained generation.
+    /// A replay preserves a launch's decision. A takeover clears the old
+    /// decision before spawning again, even though it reuses the generation.
+    /// Reopening must see each replacement, including the absence of a reason on success.
     #[farhelm_testtrace::test]
     async fn a_create_retry_rewrites_its_launch_hook_policy() {
-        let (_dir, store) = fresh_store().await;
-        let mut row = launching_row("hook-retry");
+        let (dir, store) = fresh_store().await;
+        let id = "hook-retry";
+        let read = async || store.session(id).await.unwrap().unwrap();
+        let mut row = launching_row(id);
         row.launch_hooked = true;
         store
             .insert_session(
@@ -12620,14 +12832,9 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(
-            store
-                .session("hook-retry")
-                .await
-                .unwrap()
-                .unwrap()
-                .launch_hooked
-        );
+        assert!(read().await.launch_hooked);
+        let setup = PersistentHookSetup::NotRequested;
+        let skip = Some(TrackingSkip::ReporterUnavailable);
         let retry = store
             .restart_pending_launch(row, "hook-retry-intent")
             .await
@@ -12636,26 +12843,62 @@ mod tests {
             panic!("the retry must acquire the interrupted create");
         };
         assert!(!snapshot.launch_hooked);
-        assert!(
-            !store
-                .session("hook-retry")
-                .await
-                .unwrap()
-                .unwrap()
-                .launch_hooked
-        );
+        assert!(!read().await.launch_hooked);
         store
-            .record_launch_hooked("hook-retry", snapshot.generation, true)
+            .record_persistent_hook_setup(id, snapshot.generation, false, &setup, skip)
             .await
             .unwrap();
-        assert!(
+        let skipped = read().await;
+        assert_eq!(skipped.tracking_skip, skip);
+        let mut replay = launching_row(id);
+        // A different terminal kind makes the retry's evidence inapplicable.
+        // Even without a confirmed address this must replay the earlier attempt.
+        replay.terminal_kind = TerminalKind::AgentHost;
+        assert_eq!(
             store
-                .session("hook-retry")
+                .restart_pending_launch(replay, "hook-retry-intent")
                 .await
-                .unwrap()
-                .unwrap()
-                .launch_hooked
+                .unwrap(),
+            RetryClaim::Launched
         );
+        assert_eq!(read().await, skipped);
+
+        let retry = store
+            .restart_pending_launch(skipped, "hook-retry-intent")
+            .await
+            .unwrap();
+        let RetryClaim::Acquired { snapshot, .. } = retry else {
+            panic!("a matching retry must acquire the interrupted create");
+        };
+        assert_eq!(snapshot.tracking_skip, None);
+        assert_eq!(read().await.tracking_skip, None);
+        let generation = snapshot.generation;
+        store
+            .record_persistent_hook_setup(
+                id,
+                generation,
+                false,
+                &setup,
+                Some(TrackingSkip::HostPolicy),
+            )
+            .await
+            .unwrap();
+        drop(store);
+        let path = dir.path().join("supervisor.db");
+        let store = SessionStore::open(&path, true).await.unwrap();
+        assert_eq!(
+            store.session(id).await.unwrap().unwrap().tracking_skip,
+            Some(TrackingSkip::HostPolicy)
+        );
+        store
+            .record_persistent_hook_setup(id, generation, true, &setup, None)
+            .await
+            .unwrap();
+        drop(store);
+        let store = SessionStore::open(&path, true).await.unwrap();
+        let hooked = store.session(id).await.unwrap().unwrap();
+        assert!(hooked.launch_hooked);
+        assert_eq!(hooked.tracking_skip, None);
     }
 
     /// A relaunch opens its generation with UNKNOWN OMP launch provenance
@@ -12863,6 +13106,7 @@ mod tests {
                     omp_reporter_asset: None,
                     omp_launch_program: None,
                     launch_hooked: false,
+                    tracking_skip: None,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
                     failed_before_host: false,
@@ -12927,6 +13171,7 @@ mod tests {
                     omp_reporter_asset: None,
                     omp_launch_program: None,
                     launch_hooked: false,
+                    tracking_skip: None,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
                     failed_before_host: false,
@@ -13570,6 +13815,7 @@ mod tests {
                     omp_reporter_asset: None,
                     omp_launch_program: None,
                     launch_hooked: false,
+                    tracking_skip: None,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
                     failed_before_host: false,
@@ -13656,6 +13902,7 @@ mod tests {
                     omp_reporter_asset: None,
                     omp_launch_program: None,
                     launch_hooked: false,
+                    tracking_skip: None,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
                     failed_before_host: false,
@@ -13805,6 +14052,7 @@ mod tests {
                         omp_reporter_asset: None,
                         omp_launch_program: None,
                         launch_hooked: false,
+                        tracking_skip: None,
                         handoff_marker_expected: false,
                         launch_boot_ended: false,
                         failed_before_host: false,
@@ -15017,6 +15265,7 @@ mod tests {
                     omp_reporter_asset: None,
                     omp_launch_program: None,
                     launch_hooked: false,
+                    tracking_skip: None,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
                     failed_before_host: false,
@@ -15099,6 +15348,7 @@ mod tests {
             omp_reporter_asset: None,
             omp_launch_program: None,
             launch_hooked: false,
+            tracking_skip: None,
             handoff_marker_expected: false,
             launch_boot_ended: false,
             failed_before_host: false,
@@ -16918,6 +17168,7 @@ mod tests {
                     omp_reporter_asset: None,
                     omp_launch_program: None,
                     launch_hooked: false,
+                    tracking_skip: None,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
                     failed_before_host: false,
@@ -16944,6 +17195,7 @@ mod tests {
                     omp_reporter_asset: None,
                     omp_launch_program: None,
                     launch_hooked: false,
+                    tracking_skip: None,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
                     failed_before_host: false,
@@ -17040,6 +17292,7 @@ mod tests {
                     omp_reporter_asset: None,
                     omp_launch_program: None,
                     launch_hooked: false,
+                    tracking_skip: None,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
                     failed_before_host: false,
@@ -17166,6 +17419,7 @@ mod tests {
                     omp_reporter_asset: None,
                     omp_launch_program: None,
                     launch_hooked: false,
+                    tracking_skip: None,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
                     failed_before_host: false,
@@ -17748,6 +18002,7 @@ mod tests {
                     omp_reporter_asset: None,
                     omp_launch_program: None,
                     launch_hooked: false,
+                    tracking_skip: None,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
                     failed_before_host: false,
@@ -18518,6 +18773,7 @@ mod tests {
                         omp_reporter_asset: None,
                         omp_launch_program: None,
                         launch_hooked: false,
+                        tracking_skip: None,
                         handoff_marker_expected: false,
                         launch_boot_ended: false,
                         failed_before_host: false,
@@ -19329,6 +19585,7 @@ mod tests {
             omp_reporter_asset: None,
             omp_launch_program: None,
             launch_hooked: false,
+            tracking_skip: None,
             handoff_marker_expected: false,
             launch_boot_ended: false,
             failed_before_host: false,

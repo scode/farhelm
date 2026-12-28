@@ -2281,6 +2281,7 @@ impl Supervisor {
                 // A direct agent has no hooks: its identity and status
                 // arrive over its protocol.
                 hooked: false,
+                tracking_skip: None,
                 persistent_hook_setup: farhelm_proto::PersistentHookSetup::default(),
                 spawning: Some(spawning),
             })),

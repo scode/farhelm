@@ -12958,6 +12958,7 @@ mod tests {
     fn session(id: &str, created_at: i64) -> SessionInfo {
         SessionInfo {
             persistent_hook_setup: Default::default(),
+            tracking_skip: None,
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,
@@ -29189,6 +29190,51 @@ mod tests {
         let cached = store.cached_sessions(host).await.unwrap();
         assert_eq!(cached.len(), 1, "the overlapping id must not duplicate");
         assert_eq!(cached[0].title, "renamed", "the newer copy must win");
+    }
+
+    /// A later launch can still lack a conversation even though tracking
+    /// is enabled again. The cached explanation must survive a helm restart,
+    /// then disappear on refresh and wake the UI even if nothing else changed.
+    #[farhelm_testtrace::test]
+    async fn refresh_clears_an_omitted_tracking_skip_without_an_offer_change() {
+        use farhelm_proto::{LaunchHarness, RestartOffer, TrackingSkip};
+
+        let (dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "cache.example", "identity-a").await;
+        let launch =
+            crate::launches::compile(wrapped_selection(LaunchHarness::Codex, None, None)).unwrap();
+        let mut info = SessionInfo {
+            agent_kind: launch.agent_kind(),
+            invocation: launch.display_command(),
+            launch,
+            restart_offer: RestartOffer::NotCaptured,
+            tracking_skip: Some(TrackingSkip::HostPolicy),
+            ..session("s1", 100)
+        };
+        store
+            .replace_host_sessions(host, "identity-a", vec![admitted_row(host, &info)], false)
+            .await
+            .unwrap();
+        drop(store);
+
+        let store = HelmStore::open_fixture(&dir.path().join("helm.db"))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.cached_sessions(host).await.unwrap(),
+            vec![info.clone()]
+        );
+
+        info.tracking_skip = None;
+        let changed = store
+            .replace_host_sessions(host, "identity-a", vec![admitted_row(host, &info)], false)
+            .await
+            .unwrap();
+        assert!(
+            changed,
+            "clearing the explanation must invalidate the listing"
+        );
+        assert_eq!(store.cached_sessions(host).await.unwrap(), vec![info]);
     }
 
     /// An unclassified startup reply must carry the last cached status and restart flag

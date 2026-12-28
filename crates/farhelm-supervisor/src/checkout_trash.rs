@@ -2160,6 +2160,7 @@ mod tests {
             store
                 .insert_session(
                     crate::store::StoredSession {
+                        tracking_skip: None,
                         persistent_hook_setup: Default::default(),
                         setup_persistent_hooks_on_create: false,
                         id: id.into(),

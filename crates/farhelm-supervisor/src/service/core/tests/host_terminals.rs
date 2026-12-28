@@ -26,7 +26,7 @@ use crate::hosts::{HostTerminal, Liveness};
 use crate::procs::{Ancestry, ChainLink, ProcessIdentity};
 use crate::service::report_files::Disposition;
 use farhelm_proto::io::parse_control;
-use farhelm_proto::{FrameKind, TerminalSelector};
+use farhelm_proto::{FrameKind, TerminalSelector, TrackingSkip};
 use std::sync::atomic::Ordering;
 
 /// How long any wait in these tests may take before it fails.
@@ -121,6 +121,7 @@ pub(crate) fn host_row(id: &str, socket: &Path) -> StoredSession {
         omp_reporter_asset: None,
         omp_launch_program: None,
         launch_hooked: false,
+        tracking_skip: None,
         handoff_marker_expected: false,
         launch_boot_ended: false,
         failed_before_host: false,
@@ -8711,13 +8712,17 @@ async fn an_unreadable_later_terminal_launch_is_unknown_whatever_the_backup_says
 }
 
 /// What `s1` is after a reload over `row`, an older database's record of it:
-/// its entry, and the row as the reload left it.
+/// its entry, and the row as the reload left it. Check the stored skip
+/// first so a missing write can't pass for a successful clear on adoption.
 async fn reload_s1(
     state: &StateDir,
     sup: &Supervisor,
     row: StoredSession,
 ) -> (Arc<SessionEntry>, StoredSession) {
+    let skip = row.tracking_skip;
     sup.store.insert_session(row, None).await.expect("the row");
+    let stored = sup.store.session("s1").await.unwrap().unwrap();
+    assert_eq!(stored.tracking_skip, skip);
     let seams = SupervisorSeams::default();
     let (mut sessions, _) = Supervisor::reload_sessions(state.path(), &sup.store, &seams, true)
         .await
@@ -8751,6 +8756,8 @@ async fn reload_s1(
 /// (`s1`'s terminal is then a placeholder at that host), when launch 2's first
 /// stage still runs, and when the launch directory cannot be listed. With no
 /// launch 1 host either, `s1` is judged from its row, and lists as exited.
+/// Only this last case can explain missing capture with launch 0's host
+/// policy. Keep that evidence on disk until a newer launch takes its place.
 #[farhelm_testtrace::test]
 async fn the_newest_later_terminal_launch_that_is_not_gone_decides() {
     #[derive(Debug, Clone, Copy, PartialEq)]
@@ -8832,14 +8839,19 @@ async fn the_newest_later_terminal_launch_that_is_not_gone_decides() {
         }
 
         let mut before = host_row("s1", &socket_in_state(&state));
+        before.launch = named_test_launch();
+        before.tracking_skip = Some(TrackingSkip::HostPolicy);
         before.outcome = LastOutcome::Exited {
             exit_code: Some(0),
             annotation: None,
         };
         let (entry, row) = reload_s1(&state, &sup, before.clone()).await;
         let shown = crate::service::status::entry_info(&entry);
+        assert_eq!(shown.restart_offer, RestartOffer::NotCaptured, "{newest:?}");
         match newest {
             Newest::Gone => {
+                assert_eq!(shown.tracking_skip, None);
+                assert_eq!(row.tracking_skip, None);
                 assert_eq!(
                     (row.generation, &row.outcome, row.terminal_address.as_str()),
                     (1, &LastOutcome::Running, first_name.as_str())
@@ -8857,6 +8869,8 @@ async fn the_newest_later_terminal_launch_that_is_not_gone_decides() {
                 assert!(shown.has_provisional_unknown_status(), "{shown:?}");
             }
             Newest::Unreadable | Newest::Unusable | Newest::Starting | Newest::NotListed => {
+                assert_eq!(shown.tracking_skip, None, "{newest:?}");
+                assert_eq!(row.tracking_skip, before.tracking_skip, "{newest:?}");
                 assert_eq!(shown.status, SessionStatus::Unknown, "{newest:?}");
                 assert!(shown.unknown_authoritative, "{newest:?}");
                 assert_eq!((row.generation, &row.outcome), (0, &before.outcome));
@@ -8867,6 +8881,8 @@ async fn the_newest_later_terminal_launch_that_is_not_gone_decides() {
                 }
             }
             Newest::AllGone => {
+                assert_eq!(shown.tracking_skip, before.tracking_skip);
+                assert_eq!(row.tracking_skip, before.tracking_skip);
                 assert!(
                     matches!(shown.status, SessionStatus::Exited { .. }),
                     "{:?}",
@@ -9860,6 +9876,10 @@ pub(super) async fn hide_launch_folder(state: &StateDir, sup: &Supervisor) -> im
     let mut first = sup.sessions.lock().await;
     for (id, entry) in &again {
         assert_eq!(entry.run.recovery, first[id].run.recovery);
+        assert_eq!(
+            crate::service::status::entry_info(entry).tracking_skip,
+            crate::service::status::entry_info(&first[id]).tracking_skip
+        );
         assert!(
             entry
                 .session
@@ -9938,21 +9958,27 @@ async fn a_superseded_host_ends_even_when_launch_records_cannot_be_listed() {
 
 /// An inaccessible index cannot prove which backup outcome is current.
 /// Keep the terminal placeholder and a provisional refusal until repair, then consult the durable
-/// row again, including an Error with no terminal.
+/// row again, including an Error with no terminal. Both startup reloads
+/// must hide any tracking skip until repair confirms the original launch.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test]
 async fn unlisted_launch_records_defer_the_stored_outcome() {
     for index in 0..4 {
         let state = StateDir::new();
-        let (_, row) = backup_rows(&host_row("s1", &socket_in_state(&state))).remove(index);
+        let (_, mut row) = backup_rows(&host_row("s1", &socket_in_state(&state))).remove(index);
+        row.launch = named_test_launch();
+        let skip = (!row.failed_before_host).then_some(TrackingSkip::HostPolicy);
+        row.tracking_skip = skip;
         let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
             .await
             .unwrap();
         sup.store.insert_session(row, None).await.unwrap();
         let before = sup.store.session("s1").await.unwrap().unwrap();
+        assert_eq!(before.tracking_skip, skip);
         let repair = hide_launch_folder(&state, &sup).await;
         let entry = sup.sessions.lock().await["s1"].clone();
         let info = crate::service::status::entry_info(&entry);
+        assert_eq!(info.tracking_skip, None);
         assert!(
             info.unknown_authoritative && !info.terminal_missing,
             "{info:?}"
@@ -9976,6 +10002,7 @@ async fn unlisted_launch_records_defer_the_stored_outcome() {
         assert!(sup.recover_launch_directory().await);
         let entry = sup.sessions.lock().await["s1"].clone();
         let info = crate::service::status::entry_info(&entry);
+        assert_eq!(info.tracking_skip, skip);
         assert!(info.status.has_ended(), "{index} {info:?}");
         if index == 3 {
             assert!(matches!(

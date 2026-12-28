@@ -201,6 +201,41 @@ fn an_interrupted_session_opens_on_its_card_with_no_terminal(cx: &mut TestAppCon
     assert_eq!(focused_id(main.cx).as_deref(), Some(CARD));
 }
 
+/// An interruption explains the lost terminal. Keep that separate from the known launch
+/// decision that prevents resuming, even when the recovery card speaks both on focus.
+#[gpui::test]
+fn an_interrupted_session_explains_the_tracking_skip(cx: &mut TestAppContext) {
+    use farhelm_proto::ui_channel::Collection;
+
+    let mut state = snapshot(
+        &[(interrupted("a").restart_offer("not_captured"), 0)],
+        false,
+    );
+    let row = &mut state
+        .iter_mut()
+        .find(|collection| collection.collection == Collection::Sessions)
+        .expect("the premise: one session collection")
+        .entries[0]
+        .value;
+    row["tracking_skip"] = json!("host_policy");
+    let main = open_main(cx, state);
+    assert_eq!(focused_id(main.cx).as_deref(), Some(CARD));
+    assert!(!drawn(main.cx, "session-card-restart"));
+    let name = label_of(main.cx, CARD).expect("the card is named by its explanation");
+    for words in [
+        "reboot",
+        "Codex",
+        "FARHELM_AGENT_HOOKS",
+        "Replace starts the session over",
+    ] {
+        assert!(name.contains(words), "missing {words} in {name}");
+    }
+    assert!(
+        !name.contains("feedback") && !name.contains("first prompt"),
+        "{name}"
+    );
+}
+
 /// The recovery card is read on focus. A failed hook reason must leave its Replace instruction readable beside
 /// right-to-left host text, and assistive technology must name the same escaped error without drawing controls.
 #[gpui::test]

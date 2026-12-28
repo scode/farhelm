@@ -13,7 +13,10 @@ use super::{HookInjection, HookPolicy, effective_program_index, with_launch_envi
 /// opt-out, then the executable and extension artifact.
 pub(crate) fn inject_hooks(mut argv: Vec<String>, policy: &HookPolicy<'_>) -> HookInjection {
     if !pi_interactive_invocation(&argv) {
-        return HookInjection::skipped(argv, "Pi invocation is a utility command or is ambiguous");
+        return HookInjection::skipped(
+            argv,
+            super::HookRefusal::Other("Pi invocation is a utility command or is ambiguous"),
+        );
     }
     if !policy.hooks.allows(farhelm_proto::AgentKind::Pi) {
         return HookInjection::skipped(argv, super::HOOKS_DISABLED_REASON);
@@ -24,7 +27,7 @@ pub(crate) fn inject_hooks(mut argv: Vec<String>, policy: &HookPolicy<'_>) -> Ho
             if policy.exe.is_none() {
                 super::EXE_NOT_UTF8_REASON
             } else {
-                "Pi extension artifact is unavailable"
+                super::PI_UNAVAILABLE
             },
         );
     };

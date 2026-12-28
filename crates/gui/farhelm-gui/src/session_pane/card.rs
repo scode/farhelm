@@ -927,7 +927,7 @@ mod tests {
             text(&row("not_captured", "claude", Some(legacy(true)))),
             format!(
                 "{ended}. Choose Replace with to continue — Farhelm never captured this Claude session's conversation, \
-                 so Restart can't resume it; Replace with opens the launcher with its command to start it over. (If \
+                 so Restart can't resume it; Replace with… opens this session's command in the session launcher. (If \
                  you expected Restart here, please send feedback from the Help (?) menu.)"
             )
         );

@@ -5116,6 +5116,7 @@ mod tests {
             .store
             .insert_session(
                 crate::store::StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -5493,6 +5494,7 @@ mod tests {
         sup.store
             .insert_session(
                 crate::store::StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -5593,6 +5595,7 @@ mod tests {
         sup.store
             .insert_session(
                 crate::store::StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -5744,6 +5747,7 @@ mod tests {
         sup.store
             .insert_session(
                 crate::store::StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: Some("hook".to_string()),
@@ -9102,6 +9106,7 @@ mod tests {
             .store
             .insert_session(
                 crate::store::StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -10917,6 +10922,7 @@ mod tests {
             "s1".to_string(),
             Arc::new(SessionEntry {
                 info: SessionInfo {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     terminal_missing: false,
                     screen_yolo: false,
@@ -10962,6 +10968,7 @@ mod tests {
                     first_input: Arc::new(std::sync::Mutex::new(None)),
                     handoff_seen: crate::service::core::hook_flag(true),
                     capture: Arc::new(std::sync::Mutex::new(CaptureState::Unclaimed)),
+                    tracking_skip: None,
                     hooked: crate::service::core::hook_flag(false),
                     hook_warned: crate::service::core::hook_flag(false),
                     activity: crate::service::ticker::ActivitySample::unsampled(),
@@ -11122,6 +11129,7 @@ mod tests {
     fn fake_entry(id: &str, created_at: i64) -> Arc<SessionEntry> {
         Arc::new(SessionEntry {
             info: SessionInfo {
+                tracking_skip: None,
                 persistent_hook_setup: Default::default(),
                 terminal_missing: false,
                 screen_yolo: false,
@@ -11167,6 +11175,7 @@ mod tests {
                 first_input: Arc::new(std::sync::Mutex::new(None)),
                 handoff_seen: crate::service::core::hook_flag(true),
                 capture: Arc::new(std::sync::Mutex::new(CaptureState::Unclaimed)),
+                tracking_skip: None,
                 hooked: crate::service::core::hook_flag(false),
                 hook_warned: crate::service::core::hook_flag(false),
                 activity: crate::service::ticker::ActivitySample::unsampled(),

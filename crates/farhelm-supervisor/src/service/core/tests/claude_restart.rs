@@ -1,16 +1,18 @@
-//! Restart of a Claude session whose report named a transcript: the resume command when Claude saved the
-//! conversation or finished a turn in it, the start command when it did neither as far as Farhelm can tell (R-KFY26),
-//! which also clears the capture (R-XV9Y4) and tells the user which conversation was dropped (R-NEB0H).
+//! Restart of a Claude session, including launches without tracking. When a report named a transcript, Restart
+//! resumes if Claude saved the conversation or finished a turn in it. Otherwise it starts fresh (R-KFY26),
+//! clears the capture (R-XV9Y4) and tells the user which conversation was dropped (R-NEB0H).
 //!
-//! Each test drives the public Restart path on a supervisor with real terminal hosts and reads the launch spec the
-//! supervisor published for the relaunched generation, which is what the launch shim would execute. The shim itself is
-//! a stand-in that never consumes the spec: a `sleep` that keeps the old agent alive, so Restart takes its ordinary
+//! Each test drives the public Restart path on a supervisor with real terminal hosts. For a relaunch we read
+//! the published launch spec, which is what the launch shim would execute. The shim itself is a stand-in that
+//! never consumes the spec. It runs `sleep` to keep the old agent alive so Restart takes its ordinary
 //! stop path. A save made after the stop is placed through the supervisor's `restart_stopped` seam, which runs once the
 //! old agent is gone and before the check.
 
 use super::*;
+use crate::agent_kind::AgentHooks;
 use crate::launch::LaunchSpec;
 use crate::store::StoredSessionNotification;
+use farhelm_proto::TrackingSkip;
 
 /// How the transcript Claude reported stands when the Restart runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +61,196 @@ fn spec_of(state: &StateDir, id: &str, generation: i64) -> LaunchSpec {
     let spec_path = crate::launch::spec_path_for_launch(state.path(), id, generation);
     serde_json::from_slice(&std::fs::read(&spec_path).expect("the spec is still on disk"))
         .expect("the spec parses")
+}
+
+/// Reopen the same state with a new host policy. A second supervisor that missed the state directory claim
+/// would run read-only and never take over the live terminal.
+async fn with_hooks(state: &StateDir, shim: &Path, agent_hooks: AgentHooks) -> Arc<Supervisor> {
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        shim.to_owned(),
+        SupervisorTimeouts::default(),
+        SupervisorSeams {
+            agent_hooks,
+            launch_shell: Some("/bin/sh".into()),
+            ..host_seams()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(sup.owns_state_dir());
+    sup
+}
+
+/// Check the actual list projection, since a usable capture can hide a skip that remains on disk.
+async fn listed_session(sup: &Supervisor, id: &str) -> SessionInfo {
+    crate::service::listing::list_all(sup)
+        .await
+        .unwrap()
+        .sessions
+        .into_iter()
+        .find(|info| info.id == id)
+        .expect("the supervisor lists this session")
+}
+
+/// The listing and both unnamed restarts must agree about the launch that actually ran. In particular, an
+/// upgraded row has no skip evidence even if today's policy and the saved command both suggest an explanation.
+/// An agent request supplies the expected launch. Restart with supplies a valid replacement with Resume enabled.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn restart_explains_the_launch_policy_after_the_host_policy_changes() {
+    let settings = "claude --settings strict.json {farhelm_args}";
+    let resume = "claude --resume {conversation} {farhelm_args}";
+    for (command, resume, skip, old_row) in [
+        (
+            "claude {farhelm_args}",
+            Some(resume),
+            TrackingSkip::HostPolicy,
+            false,
+        ),
+        (
+            settings,
+            Some(resume),
+            TrackingSkip::UserSettingsFlag,
+            false,
+        ),
+        (settings, None, TrackingSkip::UserSettingsFlag, false),
+        (settings, Some(resume), TrackingSkip::UserSettingsFlag, true),
+    ] {
+        let state = StateDir::new();
+        let shim = long_lived_launcher(&state);
+        let (first, next) = if skip == TrackingSkip::HostPolicy {
+            (AgentHooks::None, AgentHooks::All)
+        } else {
+            (AgentHooks::All, AgentHooks::None)
+        };
+        let sup = with_hooks(&state, &shim, first).await;
+        let launch = declared_command(command, LaunchHarness::Claude, resume);
+        let created = sup
+            .create_session(
+                CreateInputs {
+                    cwd: state.path().to_str().unwrap(),
+                    launch: launch.clone(),
+                    title: None,
+                    cols: 80,
+                    rows: 24,
+                    github_checkout: None,
+                    named_start: None,
+                    prompt: None,
+                    setup_persistent_hooks: false,
+                    extra_instructions: None,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        let id = &created.id;
+        let row = sup.store.session(id).await.unwrap().unwrap();
+        assert!(!row.launch_hooked);
+        assert_eq!(row.tracking_skip, Some(skip));
+        assert_eq!(created.tracking_skip, resume.is_some().then_some(skip));
+        if old_row {
+            // Match the result of migrating a row from before skip reasons. The store tests exercise the migration.
+            sup.store
+                .record_persistent_hook_setup(
+                    id,
+                    row.generation,
+                    false,
+                    &row.persistent_hook_setup,
+                    None,
+                )
+                .await
+                .unwrap();
+        }
+        sup.stop_in_order().await;
+        drop(sup);
+
+        let sup = with_hooks(&state, &shim, next).await;
+        let host = own_agent_host(&sup, id, row.generation).await;
+        let pid = host
+            .probe()
+            .unwrap()
+            .live_pid()
+            .expect("the original agent runs after takeover");
+        let listed = listed_session(&sup, id).await;
+        let blocker = (resume.is_some() && !old_row).then_some(skip);
+        let offer = if resume.is_some() {
+            RestartOffer::NotCaptured
+        } else {
+            RestartOffer::NoResumeCommand
+        };
+        assert_eq!(listed.restart_offer, offer);
+        assert_eq!(listed.tracking_skip, blocker);
+        for (replacement, expected) in [
+            (None, Some(launch)),
+            (Some(claude_launch(Launch::Command)), None),
+        ] {
+            let error = sup
+                .restart_session(id, true, replacement, expected)
+                .await
+                .unwrap_err();
+            assert_eq!(error_kind(&error), ErrorKind::Conflict, "{error:#}");
+            let message = format!("{error:#}");
+            if blocker.is_some() {
+                assert!(message.contains("Claude"), "{message}");
+            }
+            assert_eq!(
+                message.contains("FARHELM_AGENT_HOOKS"),
+                blocker == Some(TrackingSkip::HostPolicy),
+                "{message}"
+            );
+            assert_eq!(
+                message.contains("--settings"),
+                blocker == Some(TrackingSkip::UserSettingsFlag),
+                "{message}"
+            );
+            assert_eq!(
+                message.contains("did not opt into Resume"),
+                resume.is_none(),
+                "{message}"
+            );
+            assert_eq!(
+                message.contains("normally becomes available"),
+                old_row,
+                "{message}"
+            );
+            assert!(!message.contains("feedback"), "{message}");
+            assert_eq!(
+                host.probe().unwrap().live_pid(),
+                Some(pid),
+                "a refusal must leave the agent running"
+            );
+        }
+    }
+}
+
+/// A resume command can have its own settings even though the start command took Farhelm's hooks. The
+/// replacement must record the actual skip but still advertise and accept Restart on the saved conversation.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_skip_on_resume_keeps_the_saved_conversation_resumable() {
+    let state = StateDir::new();
+    let replacement = declared_command(
+        "echo ran-start {farhelm_args}",
+        LaunchHarness::Claude,
+        Some("echo ran-resume --settings strict.json {conversation} {farhelm_args}"),
+    );
+    let (sup, id, spec) = restart_claude(
+        &state,
+        Transcript::Saved,
+        Launch::Command,
+        How::With(Box::new(replacement)),
+        None,
+    )
+    .await;
+    assert!(!ran_start(&spec));
+    let row = sup.store.session(&id).await.unwrap().unwrap();
+    assert_eq!(row.tracking_skip, Some(TrackingSkip::UserSettingsFlag));
+    let listed = listed_session(&sup, &id).await;
+    assert_eq!(listed.restart_offer, RestartOffer::Resume);
+    assert_eq!(listed.tracking_skip, None);
+    let again = sup.restart_session(&id, true, None, None).await.unwrap();
+    assert_eq!(again.restart_offer, RestartOffer::Resume);
+    assert_eq!(again.tracking_skip, None);
+    assert!(!ran_start(&spec_of(&state, &id, row.generation + 1)));
 }
 
 /// The session's launch: start and resume commands that say which one ran, as literal words the spec carries.

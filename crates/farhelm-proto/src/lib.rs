@@ -326,7 +326,7 @@ pub const PROTOCOL_VERSION: u32 = 128;
 /// refuse that host's database. Bumping it is a store change: it goes with
 /// the matching migration step and the fresh schema's `user_version` in the
 /// store, never on its own.
-pub const SUPERVISOR_SCHEMA_VERSION: i64 = 46;
+pub const SUPERVISOR_SCHEMA_VERSION: i64 = 47;
 
 /// The most characters an [`AgentVerb::Notify`] reason may have once the helm has cleaned it; the helm refuses a longer
 /// one rather than cut it. One short sentence is what the instruction asks for; the cap keeps a runaway reason out of
@@ -1151,6 +1151,46 @@ impl SessionStatus {
     }
 }
 
+/// Why the supervisor skipped conversation tracking for one launch. A missing report alone
+/// establishes none of these. Persistent hooks have a separate setup result because a
+/// previously installed hook can still report even when this launch didn't install one.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackingSkip {
+    /// Host policy silenced this agent, regardless of any conflicting command flags.
+    HostPolicy,
+    /// The command actually expanded for this start or resume supplied its own settings.
+    UserSettingsFlag,
+    /// The reporter extension needed for this launch was unavailable.
+    ReporterUnavailable,
+}
+
+impl TrackingSkip {
+    /// Explain a missing capture to the app or an agent, leaving final punctuation to the caller.
+    /// Call this only for a skip the supervisor would publish in [`SessionInfo::tracking_skip`].
+    /// A launch that skipped tracking can still resume a conversation captured earlier.
+    pub fn restart_blocker(self, kind: AgentKind, wording: ReadinessWording) -> Option<String> {
+        let name = kind.display_name()?;
+        Some(match self {
+            Self::HostPolicy => format!(
+                "FARHELM_AGENT_HOOKS on this host disabled conversation tracking for {name} at launch"
+            ),
+            Self::UserSettingsFlag => {
+                let command = match wording {
+                    ReadinessWording::ToTheUser => "your command",
+                    ReadinessWording::Neutral => "the launch command",
+                };
+                format!(
+                    "Farhelm skipped {name} conversation tracking because {command} already used --settings"
+                )
+            }
+            Self::ReporterUnavailable => format!(
+                "Farhelm couldn't track the conversation because its {name} extension was unavailable at launch"
+            ),
+        })
+    }
+}
+
 /// What the supervisor did with the opt-in to install persistent conversation hooks for this run.
 /// Older session snapshots and launches without the opt-in default to `NotRequested`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -1264,6 +1304,9 @@ pub struct SessionInfo {
     /// The current generation's result, so advice about Restart reflects what this launch attempted.
     #[serde(default, skip_serializing_if = "PersistentHookSetup::is_not_requested")]
     pub persistent_hook_setup: PersistentHookSetup,
+    /// Optional Restart explanation (R-F9K19). Older listings and cached rows decode without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tracking_skip: Option<TrackingSkip>,
     /// The session has no agent terminal or its terminal host is known gone.
     /// An unreadable host may recover, and an exited agent's host may retain
     /// output. Older cached rows omit this field and keep the ordinary
@@ -2447,10 +2490,9 @@ impl AgentKind {
     /// refusal, and the agent instructions (`AGENTS.md`,
     /// "Code rules"; the map in `farhelm-supervisor`'s
     /// `agent_kind` module lists this place). It states what normally
-    /// happens, not what will: a report can also be missing because the
-    /// agent was set up not to report or because Farhelm refused it, and
-    /// nothing in a session's listing tells those apart from waiting, which
-    /// is why the app's wording invites feedback when Restart never comes.
+    /// happens. A known tracking skip has its own explanation. Without
+    /// that evidence the app cannot tell a late report from one that
+    /// Farhelm refused, so it invites feedback when Restart never comes.
     /// The timings come from each agent's reporter (see `agent_kind`'s
     /// per-kind modules and its reporter assets). Grok's timing applies
     /// to the unified choice. An old Grok session needs a separate
@@ -6940,6 +6982,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn session_info_created_at_json_shape_is_pinned() {
         let info = SessionInfo {
+            tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             unsaved_conversation: None,
@@ -7030,6 +7073,54 @@ mod tests {
             serde_json::from_value::<SessionInfo>(present).unwrap(),
             info
         );
+    }
+
+    /// A helm and supervisor on the same protocol version can upgrade in either order.
+    /// The older listing has no explanation. An older reader of a newer listing must
+    /// still see the same offer and the same strictly decoded launch.
+    #[farhelm_testtrace::test]
+    fn tracking_skip_is_additive_on_session_list_rows() {
+        let mut frame = Frame {
+            kind: FrameKind::Control,
+            channel: 0,
+            body: serde_json::to_vec(&serde_json::json!({
+                "type": "session_list", "req_id": 1, "truncated": false,
+                "sessions": [{
+                    "id": "s", "title": "demo", "cwd": "/work", "invocation": "claude",
+                    "agent_kind": "claude", "restart_offer": "not_captured",
+                    "launch": {
+                        "kind": "command", "command": "claude {farhelm_args}",
+                        "yolo": false, "agent": "claude",
+                        "resume": "claude --resume {conversation} {farhelm_args}"
+                    }
+                }]
+            }))
+            .unwrap(),
+        };
+        let old = crate::io::parse_control(&frame).unwrap();
+        let ControlMsg::SessionList { sessions, .. } = &old else {
+            panic!("expected a session list");
+        };
+        assert_eq!(sessions[0].tracking_skip, None);
+        let original = serde_json::to_value(&old).unwrap();
+        assert!(original["sessions"][0].get("tracking_skip").is_none());
+
+        let mut wire = original;
+        wire["sessions"][0]["tracking_skip"] = serde_json::json!("host_policy");
+        frame.body = serde_json::to_vec(&wire).unwrap();
+        let new = crate::io::parse_control(&frame).unwrap();
+        let ControlMsg::SessionList { sessions, .. } = &new else {
+            panic!("expected a session list");
+        };
+        assert_eq!(sessions[0].tracking_skip, Some(TrackingSkip::HostPolicy));
+        assert_eq!(serde_json::to_value(&new).unwrap(), wire);
+
+        // An unknown spelling makes the real decoder see the field as an older build would.
+        let row = wire["sessions"][0].as_object_mut().unwrap();
+        let reason = row.remove("tracking_skip").unwrap();
+        row.insert("future_tracking_skip".into(), reason);
+        frame.body = serde_json::to_vec(&wire).unwrap();
+        assert_eq!(crate::io::parse_control(&frame).unwrap(), old);
     }
 
     /// A Running row from an older supervisor or cache must keep its usual
@@ -7433,6 +7524,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn session_info_github_fields_decode_absent_and_roundtrip() {
         let mut info = SessionInfo {
+            tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             unsaved_conversation: None,
@@ -9671,6 +9763,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn an_agent_is_known_ended_by_status_except_a_direct_agents_error() {
         let info = |agent_kind: crate::AgentKind, status: SessionStatus| SessionInfo {
+            tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             unsaved_conversation: None,
@@ -9914,6 +10007,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn session_info_agent_kind_decodes_absent_as_generic_and_roundtrips() {
         let info = SessionInfo {
+            tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             unsaved_conversation: None,
@@ -9978,6 +10072,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn session_info_annotation_and_restart_offer_json_shapes_are_pinned() {
         let bare = SessionInfo {
+            tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             unsaved_conversation: None,
@@ -10132,6 +10227,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn the_effective_activity_falls_back_to_creation_time_only_when_unknown() {
         let at = |created_at: i64, last_activity_at: i64| SessionInfo {
+            tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             unsaved_conversation: None,
@@ -10183,6 +10279,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn effective_work_start_falls_back_stably_and_saturates() {
         let mut info = SessionInfo {
+            tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             unsaved_conversation: None,
@@ -10230,6 +10327,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn session_info_tabs_json_shape_is_pinned() {
         let info = SessionInfo {
+            tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             unsaved_conversation: None,
@@ -10343,6 +10441,7 @@ mod tests {
     #[test]
     fn a_session_cached_with_terminal_kinds_still_decodes() {
         let info = SessionInfo {
+            tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             unsaved_conversation: None,
@@ -11140,6 +11239,7 @@ mod tests {
         let reply = ControlMsg::SessionRestarted {
             req_id: 42,
             session: SessionInfo {
+                tracking_skip: None,
                 persistent_hook_setup: PersistentHookSetup::Failed {
                     reason: "cannot write the hook file".into(),
                 },
@@ -11371,6 +11471,7 @@ mod tests {
         let msg = ControlMsg::SessionRestarted {
             req_id: 8,
             session: SessionInfo {
+                tracking_skip: None,
                 persistent_hook_setup: Default::default(),
                 terminal_missing: false,
                 unsaved_conversation: None,
@@ -11524,6 +11625,7 @@ mod tests {
                 ControlMsg::SessionRenamed {
                     req_id: 50,
                     session: SessionInfo {
+                        tracking_skip: None,
                         persistent_hook_setup: Default::default(),
                         terminal_missing: false,
                         unsaved_conversation: None,
@@ -12150,6 +12252,7 @@ mod tests {
             req_id: 1,
             sealed: false,
             sessions: vec![SessionInfo {
+                tracking_skip: None,
                 persistent_hook_setup: Default::default(),
                 terminal_missing: false,
                 unsaved_conversation: None,

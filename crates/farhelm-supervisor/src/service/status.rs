@@ -592,6 +592,33 @@ pub(crate) fn entry_restart_offer(
     )
 }
 
+/// A skipped hook explains only the absence of an identity. Even an unverified identity can yield
+/// NotCaptured, but its verification failure has nothing to do with how this run started.
+pub(super) fn tracking_blocker(
+    offer: RestartOffer,
+    captured: Option<&str>,
+    skip: Option<farhelm_proto::TrackingSkip>,
+) -> Option<farhelm_proto::TrackingSkip> {
+    skip.filter(|_| offer == RestartOffer::NotCaptured && captured.is_none())
+}
+
+/// Compute both fields under the same capture lock for listings and change hints.
+pub(super) fn restart_fields(
+    entry: &SessionEntry,
+    continues_none: bool,
+    capture: &super::capture::CaptureState,
+) -> (RestartOffer, Option<farhelm_proto::TrackingSkip>) {
+    let offer = entry_restart_offer(entry, continues_none, capture);
+    (
+        offer,
+        tracking_blocker(
+            offer,
+            capture.committed_conversation(),
+            entry.run.tracking_skip,
+        ),
+    )
+}
+
 /// Whether session `entry`'s current run is a directly integrated agent
 /// known to continue no conversation: its `initialize` advertised neither
 /// resume nor load (`DirectAgentHandle::continues_no_conversation`).
@@ -762,7 +789,7 @@ fn project_entry(
         // A later tick can still save a published conversation after its
         // host goes. The offer and the explanation must agree on that save.
         let capture = entry.run.capture.lock().expect("capture mutex poisoned");
-        info.restart_offer = entry_restart_offer(entry, continues_none, &capture);
+        (info.restart_offer, info.tracking_skip) = restart_fields(entry, continues_none, &capture);
         info.unsaved_conversation = unsaved_conversation(
             entry,
             reading,

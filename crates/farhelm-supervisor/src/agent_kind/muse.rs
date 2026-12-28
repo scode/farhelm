@@ -22,7 +22,9 @@ impl AgentIntegration for MuseIntegration {
     }
 
     fn inject_hooks(&self, argv: Vec<String>, policy: &HookPolicy<'_>) -> HookInjection {
-        inject_hook_argv_tail(self, AgentKind::Muse, argv, policy, hook_refusal)
+        inject_hook_argv_tail(self, AgentKind::Muse, argv, policy, |argv| {
+            hook_refusal(argv).map(HookRefusal::Other)
+        })
     }
 
     /// The callbacks carry their report destination because Muse can scrub every Farhelm variable
@@ -136,7 +138,9 @@ mod tests {
             assert!(unreadable.args.is_empty());
             assert!(matches!(
                 unreadable.log,
-                HookLog::Skipped("the supervisor socket path is not UTF-8")
+                HookLog::Skipped(HookRefusal::Other(
+                    "the supervisor socket path is not UTF-8"
+                ))
             ));
         }
     }
@@ -193,7 +197,9 @@ mod tests {
             assert!(!injected.hooked);
             assert!(matches!(
                 injected.log,
-                HookLog::Skipped("invocation already configures muse hooks")
+                HookLog::Skipped(HookRefusal::Other(
+                    "invocation already configures muse hooks"
+                ))
             ));
         }
         for words in [

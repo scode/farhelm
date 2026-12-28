@@ -33,11 +33,14 @@ pub(crate) mod trust;
 /// Only literal options count. After `--` the same words can be prompt
 /// text. Legacy injection already refuses a bare `--` before this check
 /// because it would have to append the hook after it (R-KRQ5X).
-pub(crate) fn hook_refusal(argv: &[String]) -> Option<&'static str> {
+pub(crate) fn hook_refusal(argv: &[String]) -> Option<super::HookRefusal> {
     argv.iter()
         .take_while(|element| element.as_str() != "--")
         .any(|element| element == "--settings" || element.starts_with("--settings="))
-        .then_some("invocation already passes --settings")
+        .then_some(super::HookRefusal::Tracking(
+            farhelm_proto::TrackingSkip::UserSettingsFlag,
+            "invocation already passes --settings",
+        ))
 }
 
 /// The value Farhelm stores for a Claude report of `session_id` while no finished turn is recorded for it

@@ -330,8 +330,8 @@ pub(crate) fn legacy_hook_not_added_text(reason: &str) -> String {
 }
 
 /// Why a spawn did not add Farhelm's conversation hook, when the user should
-/// hear about it (`crate::agent_kind::hook_skip_notifies` decides which skips
-/// qualify; turning hooks off with `FARHELM_AGENT_HOOKS` never does).
+/// hear about it. Turning hooks off with `FARHELM_AGENT_HOOKS` can explain
+/// a missing conversation at Restart but never earns a notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum HookSkip {
     /// A launch composed with `{farhelm_args}` whose reporter extension could

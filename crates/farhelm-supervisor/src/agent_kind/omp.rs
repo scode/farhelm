@@ -410,7 +410,9 @@ pub(crate) fn inject_hooks(
 ) -> super::HookInjection {
     use super::HookInjection;
     match omp_injection_decision(&argv) {
-        OmpInjection::Leave(reason) => HookInjection::skipped(argv, reason),
+        OmpInjection::Leave(reason) => {
+            HookInjection::skipped(argv, super::HookRefusal::Other(reason))
+        }
         OmpInjection::Inject { pointer } => {
             if !policy.hooks.allows(farhelm_proto::AgentKind::Omp) {
                 return HookInjection::skipped(argv, super::HOOKS_DISABLED_REASON);
@@ -421,7 +423,7 @@ pub(crate) fn inject_hooks(
                     if policy.exe.is_none() {
                         super::EXE_NOT_UTF8_REASON
                     } else {
-                        "OMP extension artifact is unavailable"
+                        super::OMP_UNAVAILABLE
                     },
                 );
             };
