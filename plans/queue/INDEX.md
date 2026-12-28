@@ -25,3 +25,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 0e7c09] `linux-remote-localhost-link-card.md` — Explain where remote localhost links open on Linux approval cards and offer only Open and Deny.
 - [pending] `card-dialog-safe-focus-return.md` — Return focus to a safe control when a dialog or warning opened from an approval card closes over a confirmation or menu. (after `skip-discard-on-card-return.md`)
 - [in-flight 72129a] `agent-stop-card-live-tabs.md` — Show live status and open terminal tab counts on agent Stop cards. Refuse Stop if the card showed zero at approval and a tab is open at the check.
+- [pending] `prompt-strip-agent-name.md` — Show the session's agent before the model in the Farhelm prompt strip, even before settings arrive.
