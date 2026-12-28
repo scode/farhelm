@@ -96,3 +96,27 @@ separately in Plan follow-ups. The tunnel work includes the two Host settings fi
   the choice. List hidden folders last and return focus to the form. Leave completion while typing for later.
 - In Host settings and recipes, keep tunnel direction and field labels visible. Identify and reveal the row and field
   that failed validation. Focus new rows and explain the 32-tunnel limit beside Add in recipes. Leave routing alone.
+
+## Review of helper-and-hook-guidance
+
+[#7149](https://github.com/scode/farhelm/pull/7149/changes) An explicit folder can override the request for a separate
+checkout. Approved.
+
+## Review of explain-installed-hooks
+
+[#7148](https://github.com/scode/farhelm/pull/7148/changes) Disabling setup leaves installed hooks alone. Approved.
+Record both clarifications for the next docs refresh. No change to how hooks work.
+
+## Review of session-list-keys
+
+[#7160](https://github.com/scode/farhelm/pull/7160/changes) The session list can be reached and marked by keyboard.
+Approved. In Plan follow-ups, check the host jump and Replace question in idle windows and fix only reproduced failures.
+Explain how to reach the next name alongside M, including Option+Tab on Mac.
+
+## Review of tunnel-field-labels
+
+[#7165](https://github.com/scode/farhelm/pull/7165/changes) Tunnel direction and field errors are visible where you edit
+them. Approved.
+
+Keep this effort open. The maintainer will return to it. This review adds no new batch beyond the specific follow-ups
+above.
