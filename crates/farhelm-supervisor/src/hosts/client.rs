@@ -284,7 +284,12 @@ pub enum Gone {
     Refused,
 }
 
-/// Why a host that answers cannot be used.
+/// A socket name gives us a candidate (R-BXHPM). The same observation
+/// can reach the user long after the connection attempt.
+pub(super) const NOT_ACCEPTING: &str =
+    "a helper process appeared to be running but wasn't accepting connections";
+
+/// Why the connection failed without establishing that the host is gone.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Unavailable {
     /// `Welcome` named a version this supervisor does not speak.
@@ -307,11 +312,9 @@ pub enum Unavailable {
     #[error("it closed the connection before answering")]
     Closed,
     /// The socket takes no connection (its file is missing, or it refuses
-    /// or turns away every attempt), but a live process of this user still
-    /// serves it by its command line: a host whose backlog filled while it
-    /// was stopped or wedged, or whose socket file was removed under it.
-    /// The peer is that process.
-    #[error("it no longer takes connections, but its process still runs")]
+    /// or turns away every attempt). The peer is a process whose command
+    /// line names a socket with this name. That says nothing about a child.
+    #[error("{}", NOT_ACCEPTING)]
     NotAccepting,
     /// Connecting failed in a way that says nothing about a host, or the
     /// process table could not be searched for one before judging the
