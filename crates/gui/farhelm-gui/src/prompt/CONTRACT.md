@@ -352,6 +352,9 @@ An inline question has no layer of its own. In a dialog, its owner's layer suppl
 page, focus goes home instead of back to a destructive answer (R-EN4P4).
 
 enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_expiring_over_delete_returns_to_cancel,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::denying_add_host_over_replace_returns_home,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_dialog_over_inline_replace_returns_home,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_dialog_over_an_inline_question_uses_the_owners_safe_return,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_expiring_after_the_prior_control_vanishes_returns_to_cancel,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_never_returns_to_a_destructive_questions_container, review
 

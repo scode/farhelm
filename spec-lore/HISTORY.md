@@ -2351,6 +2351,13 @@ retired: R-976QA
   distinguishes them, and leaves open whether a restart whose reply was lost succeeded. Source: the TODO to name the
   original session, plan `menu-escape-focus-and-waiting-forms`.
 
+- 2026-12-27 (R-DK175, R-EN4P4) The maintainer confirmed that closing a dialog or warning opened from an approval card
+  over a confirmation or menu must skip destructive controls. Clicking Tunnel and open could leave Delete as the control
+  to return to. A second Enter after Cancel or as Allow finished saving could then delete the session just as easily as
+  one arriving when the request expired. The user now has to select Delete again. See item 95, the first question in
+  `product-council/decisions/2026-12-26-approval-card-focus-and-shortcut-review.md`, and plan
+  `card-dialog-safe-focus-return`.
+
 ## Input that arrives before the screen catches up
 
 - 2026-10-10 (R-5NHH8, R-G9KB0, R-MJERP, R-YT23K): the maintainer confirmed that early input in the sub-second window

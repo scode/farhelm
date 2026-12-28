@@ -125,14 +125,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   prompt whose text remains in history. From plan `returned-prompt-missing-file-row`. Plan:
   `plans/queue/accurate-recall-hints.md`.
 
-- **Avoid destructive controls when a dialog opened from an approval card closes.** When any dialog or warning opened
-  from an approval card (such as the SSH tunnel warning or Add host) closes over an open confirmation dialog or menu —
-  whether opened by mouse or keyboard, and whether closed by deliberate dismissal, expiry, or completion of a background
-  save — follow `R-EN4P4` so focus returns to the prior control only if it is still available and safe, and otherwise
-  falls back to Cancel (in a confirmation) or a safe item (in a menu), never a destructive control like Delete. Add this
-  exception to `R-DK175` in `CONTRACT/keyboard-focus.md`. From plan `approval-card-focus-and-shortcut`. Plan:
-  `plans/queue/card-dialog-safe-focus-return.md`.
-
 - **Explain why Farhelm can't recover a chat.** Distinguish a missing saved conversation, one Farhelm can't read and one
   that needs a newer version. Keep technical details in logs. Explain what Delete would remove before suggesting it.
   Include the shared advice about deleting a whole sandbox or container and distinguish a process known to belong

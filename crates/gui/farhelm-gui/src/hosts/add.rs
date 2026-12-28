@@ -339,8 +339,8 @@ pub(crate) fn reopen_environment(
 ///
 /// An agent's dialog, first opened from its card or reopened after a refused setup, belongs to the request's card and
 /// to no layer ([`layers::opened_from_approval_card`], whose contract names both): another layer's close never takes
-/// it. The mark keeps that contract, and takes effect once Add host can open over another dialog. Until then
-/// [`open_for_agent`] refuses that, and no layer holding focus can become the dialog's parent anyway.
+/// it. [`open_for_agent`] refuses to open over another dialog, but the page can still be asking to replace an
+/// interrupted session. The mark keeps a close from handing Enter back to Replace (R-EN4P4).
 fn open_with(
     opener: &FocusHandle,
     mark: &Mark,

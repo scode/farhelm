@@ -5425,6 +5425,247 @@ fn a_card_expiring_after_the_prior_control_vanishes_returns_to_cancel(cx: &mut T
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
 }
 
+/// Report the same origin for a click that leaves focus underneath as for keyboard activation
+/// from Allow. Keep the card drawn throughout. Its loss would hide a bad close behind another recovery.
+fn open_card_dialog(cx: &mut VisualTestContext) -> LayerId {
+    assert!(cx.debug_bounds("card").is_some());
+    let id = cx.update(|window, cx| {
+        let mark = Mark::take(cx);
+        let id = prompt::ask(
+            question("above").starts_on_cancel(),
+            None,
+            &mark,
+            |_, _, _| panic!("confirmed the covering question"),
+            window,
+            cx,
+        )
+        .expect("the card's dialog opened");
+        layers::opened_from_approval_card(id, window, cx);
+        id
+    });
+    settle(cx);
+    assert!(is_open(cx, id));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    id
+}
+
+/// A harmless control can disappear as the card's dialog closes, before the window draws the change.
+/// Recovery in that first frame must still avoid Delete. Losing the same control later, independently
+/// of the return, goes to the nearest control as usual (R-EN4P4, R-KR9GC).
+#[gpui::test]
+fn a_card_dialog_returns_safely_when_the_prior_control_goes(cx: &mut TestAppContext) {
+    /// Keep the row's height even without the button, so the closest answer stays the same.
+    struct Body(FocusHandle, Rc<Cell<bool>>);
+    impl Render for Body {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .flex()
+                .justify_end()
+                .h(px(40.))
+                .when(self.1.get(), |row| row.child(button("copy", &self.0)))
+        }
+    }
+    for (before_close, after_return) in [(true, false), (false, false), (false, true)] {
+        let mut app = cx.new_app();
+        let (cx, _card, _, _) = card_over_page(&mut app);
+        let copy = handle(cx);
+        let shown = Rc::new(Cell::new(true));
+        let body = Body(copy.clone(), shown.clone());
+        let delete = ask_delete(cx, question("alpha").body(move |_, _, cx| cx.new(|_| body)));
+        request_focus(cx, &copy);
+        assert!(focused(cx, &copy));
+        let cancel = center(cx, "prompt-cancel");
+        let confirm = center(cx, "prompt-confirm");
+        assert!(
+            center(cx, "copy").x > (confirm.x + cancel.x) / 2.,
+            "Delete must be closest"
+        );
+        let cover = open_card_dialog(cx);
+        if before_close {
+            shown.set(false);
+            redraw(cx);
+        }
+        assert_eq!(cx.debug_bounds("copy").is_none(), before_close);
+        cx.update(|window, cx| {
+            shown.set(after_return);
+            layers::close(cover, window, cx);
+        });
+        settle(cx);
+        assert!(!is_open(cx, cover) && is_open(cx, delete));
+        if after_return {
+            assert!(focused(cx, &copy));
+            shown.set(false);
+            redraw(cx);
+            assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+        } else {
+            assert!(cx.debug_bounds("copy").is_none());
+            assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+            keys(cx, "enter");
+            assert!(!is_open(cx, delete));
+        }
+    }
+}
+
+/// Discard in Settings' unsaved-changes question looks neutral. A second Enter after closing a
+/// card's dialog must choose Keep editing rather than throwing the draft away or saving it.
+#[gpui::test]
+fn a_card_dialog_skips_a_neutral_discard(cx: &mut TestAppContext) {
+    let (cx, _card, _, _) = card_over_page(cx);
+    let leave = prompt::Question::new(
+        "Save changes?",
+        prompt::Answer::new("Save", HoverHelp::tooltip("Save changes"), Tier::Primary),
+        (),
+    )
+    .cancel_answer(prompt::Answer::new(
+        "Keep editing",
+        HoverHelp::tooltip("Keep the draft"),
+        Tier::Neutral,
+    ))
+    .alternative(
+        prompt::Answer::new(
+            "Discard",
+            HoverHelp::tooltip("Discard changes"),
+            Tier::Neutral,
+        )
+        .discard(),
+        |_, _, _| panic!("discarded the draft"),
+    );
+    let id = cx
+        .update(|window, cx| {
+            let mark = Mark::take(cx);
+            prompt::ask(
+                leave,
+                None,
+                &mark,
+                |_, _, _| panic!("saved the draft"),
+                window,
+                cx,
+            )
+        })
+        .expect("unsaved changes");
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    keys(cx, "shift-tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-alternative-0"));
+    let cover = open_card_dialog(cx);
+    keys(cx, "escape");
+    assert!(!is_open(cx, cover) && is_open(cx, id));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    keys(cx, "enter");
+    assert!(!is_open(cx, id));
+}
+
+/// The interrupted session asks about replacing it on the page. Its destructive answer may still
+/// have focus when the user clicks the card. Closing the card's dialog must send Enter home.
+#[gpui::test]
+fn a_card_dialog_over_inline_replace_returns_home(cx: &mut TestAppContext) {
+    let home = cx.update(|cx| cx.focus_handle().tab_stop(true));
+    let entered = Rc::new(Cell::new(false));
+    let slot: Rc<RefCell<Option<prompt::Inline<()>>>> = Rc::default();
+    let (start, pressed, drawn) = (home.clone(), entered.clone(), slot.clone());
+    let cx = open(cx, move |_, _| {
+        let pressed = pressed.clone();
+        div()
+            .child(button("home", &start).on_click(move |_, _, _| pressed.set(true)))
+            .children(drawn.borrow().clone())
+            .into_any_element()
+    });
+    let _card = install_card(cx, top_right());
+    cx.update(|window, cx| {
+        focus::set_home(Some(&home), window, cx);
+        let mark = Mark::take(cx);
+        let replace = prompt::Question::new(
+            "Replace interrupted session?",
+            prompt::Answer::new(
+                "Replace",
+                HoverHelp::tooltip("Replace this session"),
+                Tier::Danger,
+            ),
+            (),
+        );
+        slot.replace(Some(prompt::ask_inline(
+            replace,
+            &mark,
+            |_, _, _| panic!("replaced"),
+            window,
+            cx,
+        )));
+    });
+    redraw(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    let cover = open_card_dialog(cx);
+    keys(cx, "escape");
+    assert!(!is_open(cx, cover));
+    assert!(focused(cx, &home));
+    assert!(cx.debug_bounds("prompt-confirm").is_some());
+    keys(cx, "enter");
+    assert!(entered.get());
+}
+
+/// An inline confirmation supplies no return target of its own. Its dialog's starting control
+/// must win over the destructive answer and over the inline question's own Cancel (R-BTVHC).
+#[gpui::test]
+fn a_card_dialog_over_an_inline_question_uses_the_owners_safe_return(cx: &mut TestAppContext) {
+    /// Edit starts with focus. Asking the question moves focus off it without replacing the dialog.
+    struct Editor(FocusHandle, Option<prompt::Inline<String>>);
+    impl Render for Editor {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(500.))
+                .child(button("edit", &self.0))
+                .children(self.1.clone())
+        }
+    }
+    let (cx, _card, _, _) = card_over_page(cx);
+    let edit = handle(cx);
+    let (owner, editor) = cx.update(|window, cx| {
+        let editor = cx.new(|_| Editor(edit.clone(), None));
+        let mark = Mark::take(cx);
+        let id = layers::open_dialog(
+            Dialog {
+                view: editor.clone().into(),
+                container: cx.focus_handle(),
+                start: edit.clone(),
+                subject: None,
+                main_action: None,
+                keeps_focus_on_empty_click: true,
+                returns_to: focus::ReturnTo::Opener,
+                on_dismiss: None,
+                placement: DialogPlacement::Centered,
+                dismiss_on_outside_press: false,
+            },
+            &mark,
+            window,
+            cx,
+        )
+        .expect("the editor opened");
+        (id, editor)
+    });
+    settle(cx);
+    assert!(focused(cx, &edit));
+    cx.update(|window, cx| {
+        let mark = Mark::take(cx);
+        let inline = prompt::ask_inline(
+            question("alpha"),
+            &mark,
+            |_, _, _| panic!("deleted"),
+            window,
+            cx,
+        );
+        editor.update(cx, |editor, cx| {
+            editor.1 = Some(inline);
+            cx.notify();
+        });
+    });
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    let cover = open_card_dialog(cx);
+    keys(cx, "escape");
+    assert!(!is_open(cx, cover) && is_open(cx, owner));
+    assert!(focused(cx, &edit));
+    assert!(cx.debug_bounds("prompt-confirm").is_some());
+}
+
 /// If the card has already left the frame when its dialog closes, no later loss of focus on Allow can rescue a
 /// bad return. The close itself must pick Cancel over Delete, even with Allow's handle still alive.
 #[gpui::test]
@@ -5556,21 +5797,38 @@ fn a_card_never_returns_to_a_destructive_questions_container(cx: &mut TestAppCon
 /// item even when looking for the nearest remaining command.
 #[gpui::test]
 fn a_card_never_returns_to_a_danger_menu_item(cx: &mut TestAppContext) {
-    check_menu_return(cx, true);
+    check_menu_return(cx, true, Installed::disappear);
 }
 
 /// A menu can start on Delete even if Tab skips it. Returning from a card must still skip Delete.
 #[gpui::test]
 fn a_card_skips_a_danger_item_outside_the_tab_order(cx: &mut TestAppContext) {
-    check_menu_return(cx, false);
+    check_menu_return(cx, false, Installed::disappear);
+}
+
+/// The menu can stay open behind the warning. Dismissing it with the card still drawn must
+/// return to the safe command, even though Allow, too, is still available.
+#[gpui::test]
+fn a_card_dialog_skips_delete_in_a_menu(cx: &mut TestAppContext) {
+    check_menu_return(cx, true, |card, cx| {
+        let cover = open_card_dialog(cx);
+        keys(cx, "escape");
+        assert!(!is_open(cx, cover) && cx.debug_bounds("card").is_some());
+        assert!(!focused(cx, &card.allow));
+    });
 }
 
 /// Keep Delete both the start and the last focused item, so neither fallback can bypass its danger mark.
-fn check_menu_return(cx: &mut TestAppContext, tab_stop: bool) {
+fn check_menu_return(
+    cx: &mut TestAppContext,
+    tab_stop: bool,
+    leave: impl FnOnce(&Installed, &mut VisualTestContext),
+) {
     /// The first item also sits closer to the card. Only the second is safe.
-    struct Menu(FocusHandle, FocusHandle);
+    struct Menu(FocusHandle, FocusHandle, Rc<Cell<bool>>);
     impl Render for Menu {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let chosen = self.2.clone();
             layers::panel(cx)
                 .w(px(180.))
                 .child(
@@ -5582,17 +5840,19 @@ fn check_menu_return(cx: &mut TestAppContext, tab_stop: bool) {
                         Role::MenuItem,
                     )
                     .danger()
+                    .on_click(|_, _, _| panic!("deleted"))
                     .focus(&self.0),
                 )
-                .child(button("details", &self.1))
+                .child(button("details", &self.1).on_click(move |_, _, _| chosen.set(true)))
         }
     }
     let (cx, card, _, anchor) = card_over_page(cx);
     let delete = cx.update(|_, cx| cx.focus_handle().tab_stop(tab_stop));
     let details = handle(cx);
+    let chosen = Rc::new(Cell::new(false));
     let id = cx
         .update(|window, cx| {
-            let menu = cx.new(|_| Menu(delete.clone(), details.clone()));
+            let menu = cx.new(|_| Menu(delete.clone(), details.clone(), chosen.clone()));
             let mark = Mark::take(cx);
             layers::open_popover(
                 Popover::menu(menu, cx.focus_handle(), anchor, delete.clone()),
@@ -5605,8 +5865,10 @@ fn check_menu_return(cx: &mut TestAppContext, tab_stop: bool) {
     settle(cx);
     assert!(focused(cx, &delete));
     card.take_focus(cx);
-    card.disappear(cx);
+    leave(&card, cx);
     assert!(is_open(cx, id) && focused(cx, &details));
+    keys(cx, "enter");
+    assert!(chosen.get());
 }
 
 /// A click away from a card is deliberate. It must send focus home even though the card is still drawn.

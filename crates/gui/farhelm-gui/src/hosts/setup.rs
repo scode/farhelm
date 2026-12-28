@@ -372,9 +372,8 @@ pub(crate) fn confirm(offer: Offer, window: &mut Window, cx: &mut App) {
         cx,
     );
     // An agent's confirmation opens in the place of its Add host, which belongs to the request's card, so it does too
-    // (`layers::opened_from_approval_card`, whose contract names it). The mark keeps that contract, and takes effect
-    // once Add host can open over another dialog: until then `add::open_for_agent` refuses that, and no layer holding
-    // focus can become the confirmation's parent.
+    // (`layers::opened_from_approval_card`). Even though Add host refuses to open over a dialog, the page may
+    // still hold an inline question. Keep the safe return through setup and any reopened Add host (R-EN4P4).
     if from_agent && let Some(asked) = asked {
         layers::opened_from_approval_card(asked, window, cx);
     }
