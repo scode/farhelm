@@ -183,6 +183,7 @@ pub(crate) fn banner(kept: &KeptRecording, words: HostSentence) -> Banner {
         )
     };
     let discard = button("discard", "Discard", "Delete this recording permanently")
+        .discards(true)
         .first_click_only(true)
         .on_click(move |_, _, cx| {
             recordings::discard(id, cx);

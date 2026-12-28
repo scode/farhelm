@@ -906,6 +906,7 @@ impl Editor {
                         "Discard unsaved changes",
                         Tier::Ghost,
                     )
+                    .discards(true)
                     .disabled(!dirty || busy)
                     .on_click(move |_, window, cx| {
                         let Some(action) = discard_action.shown().cloned() else {

@@ -785,6 +785,7 @@ impl Render for CheckoutField {
                     HoverHelp::tooltip("Restore the saved value of this field"),
                     Role::Button,
                 )
+                .discards(true)
                 .tier(Tier::Ghost)
                 .on_click(move |_, _, cx| {
                     let _ = weak.update(cx, |field, cx| {

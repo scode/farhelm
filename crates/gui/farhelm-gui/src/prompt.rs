@@ -224,6 +224,8 @@ pub struct Answer {
     /// The button's tier: [`Tier::Danger`] for a destructive confirmation, [`Tier::Primary`] for an ordinary one,
     /// [`Tier::DangerOutline`] for a permanent answer beside a one-off danger answer.
     pub tier: Tier,
+    /// Carry the effect of [`Self::discard`] through to the button regardless of its tier.
+    discards: bool,
     disabled_reason: Option<Rc<DisabledReason>>,
 }
 
@@ -251,8 +253,16 @@ impl Answer {
             label: label.into(),
             help,
             tier,
+            discards: false,
             disabled_reason: None,
         }
+    }
+
+    /// Mark an answer that drops unsaved edits. This affects only where focus can return
+    /// from an approval card. The question's tiers still decide Mac Tab traversal (R-HHRNV).
+    pub(crate) fn discard(mut self) -> Self {
+        self.discards = true;
+        self
     }
 
     /// Recheck this answer's availability while the question is open. Other answers keep their own availability
@@ -1187,6 +1197,7 @@ impl<T: Clone + 'static> Render for Prompt<T> {
             Role::Button,
         )
         .tier(question.cancel.tier)
+        .discards(question.cancel.discards)
         .busy(busy)
         .focus(&self.cancel_focus)
         .on_click(answer(Which::Cancel, cx));
@@ -1204,6 +1215,7 @@ impl<T: Clone + 'static> Render for Prompt<T> {
             Role::Button,
         )
         .tier(question.confirm.tier)
+        .discards(question.confirm.discards)
         .disabled(!question.confirm_enabled || confirm_reason.is_some())
         .busy(busy)
         .focus(&self.confirm_focus)
@@ -1224,6 +1236,7 @@ impl<T: Clone + 'static> Render for Prompt<T> {
                     Role::Button,
                 )
                 .tier(alternative.tier)
+                .discards(alternative.discards)
                 .disabled(reason.is_some())
                 .busy(busy)
                 .focus(focus)

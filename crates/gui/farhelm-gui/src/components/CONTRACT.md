@@ -79,8 +79,8 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 
 - R-NJES0: Component constructors require a label, hover help and an accessibility role.
 - R-XWXS5: A constructor's visible description counts as its hover help.
-- R-XY93X: Danger-tier buttons and danger menu items register as destructive with the focus coordinator, so safe focus
-  return from an approval card never lands on them.
+- R-XY93X: Danger-tier buttons, danger menu items and Discard buttons that throw away a kept recording or unsaved edits
+  register as destructive for focus return from an approval card (R-EN4P4), regardless of how Discard is styled.
 - R-1A6DV: Options driven by their owning field (`OptionRow`) never take focus.
 - R-EC8PY: Launcher and quick switcher option rows keep focus on their field as the selection moves.
 - R-0X2W3: A pointer control whose action its owner offers by keyboard may take no focus (today `MarkToggle` and
@@ -306,10 +306,13 @@ enforced_by: review
 
 Marking these controls where they are drawn lets the coordinator skip them on return from an approval card (R-EN4P4)
 without a list per dialog or menu. A danger option in a radio group only changes a form value, so it gets no such mark.
-An answer drawn in another tier, such as Discard in Settings' unsaved-changes question, can get focus back if the user
-had put it there.
+Mark Discard on the kept recording's bar and notices, in a page footer, beside a field and in an unsaved-changes
+question. In Settings the question returns to Keep editing when Discard had focus (R-BTVHC). The mark leaves the Mac Tab
+order alone (R-HHRNV).
 
 enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_expiring_over_delete_returns_to_cancel,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_card_skips_discard_in_settings,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_card_skips_discard_on_the_recording_bar_and_notice,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_never_returns_to_a_danger_menu_item,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_skips_a_danger_item_outside_the_tab_order, review
 

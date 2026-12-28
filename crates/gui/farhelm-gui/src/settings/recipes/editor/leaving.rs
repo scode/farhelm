@@ -220,7 +220,8 @@ impl Editor {
                 "Discard",
                 "Discard these changes and go back",
                 Tier::Neutral,
-            ),
+            )
+            .discard(),
             move |departure, window, cx| {
                 let _ = discard.update(cx, |editor, cx| {
                     let mark = Mark::take(cx);

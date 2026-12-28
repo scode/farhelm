@@ -729,7 +729,8 @@ impl TemplatesDialog {
                     "Discard",
                     "Discard these changes, then continue",
                     Tier::Neutral,
-                ),
+                )
+                .discard(),
                 move |(departure, editor), window, cx| {
                     let _ = discard.update(cx, |dialog, cx| {
                         if dialog.is_open_editor(&editor, cx) {

@@ -213,6 +213,7 @@ impl HostTunnelsSection {
                     HoverHelp::tooltip("Restore this host's saved tunnels"),
                     Role::Button,
                 )
+                .discards(true)
                 .tier(Tier::Ghost)
                 .on_click(move |_, window, cx| {
                     let Some(draft) = action.shown().filter(|_| still_shown(cx)) else {

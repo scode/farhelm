@@ -951,6 +951,7 @@ impl SettingsDialog {
                     HoverHelp::tooltip("Restore the saved values on this page"),
                     gpui::Role::Button,
                 )
+                .discards(true)
                 .tier(Tier::Ghost)
                 .on_click(move |_, window, cx| {
                     let Some(action) = action.shown_before_press(cx).cloned() else {
@@ -1858,7 +1859,8 @@ impl SettingsDialog {
                 "Discard",
                 HoverHelp::tooltip("Discard all the listed changes"),
                 Tier::Ghost,
-            ),
+            )
+            .discard(),
             move |approved, window, cx| {
                 let _ = discard.update(cx, |dialog, cx| {
                     // Closing drops every draft, so a draft that is new or changed since the question opened needs

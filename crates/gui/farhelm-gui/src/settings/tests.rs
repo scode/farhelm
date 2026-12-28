@@ -6089,6 +6089,44 @@ fn one_checkout_save_writes_both_changed_fields_in_order(cx: &mut TestAppContext
     assert!(!any_open(cx), "the waiting close went on");
 }
 
+/// A card can take focus from either of Settings' plain Discard buttons. Losing the card
+/// must leave the draft intact, and Enter in the close question must keep editing (R-EN4P4).
+#[gpui::test]
+fn a_card_skips_discard_in_settings(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_ntfy(
+        &mut helm,
+        cx,
+        ntfy("https://ntfy.sh", "alerts", "default", true),
+    );
+    reach(cx, "ntfy-clear-token");
+    keys(cx, "space");
+    // The opening page's switch is gone. Put the card at the rightmost footer button
+    // so Close is the nearest safe control to Allow.
+    let at = bounds(cx, "settings-footer-close").origin;
+    let card = crate::layers_tests::install_card(cx, Rc::new(move |_| Some(at)));
+    reach(cx, NOTIFICATIONS_DISCARD);
+    card.take_focus(cx);
+    keys(cx, "escape");
+    assert_eq!(focused_id(cx).as_deref(), Some("settings-footer-close"));
+    assert_eq!(switch_on(cx, "ntfy-clear-token"), Some(true));
+
+    click(cx, "settings-close");
+    // Save starts focused. Keep editing is the safe return only after the card goes away.
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    reach(cx, "prompt-alternative-0");
+    card.take_focus(cx);
+    card.disappear(cx);
+    assert!(test_support::focus_in(cx, "prompt-cancel"));
+    keys(cx, "enter");
+    assert!(!drawn(cx, "prompt"));
+    assert_eq!(switch_on(cx, "ntfy-clear-token"), Some(true));
+    click(cx, NOTIFICATIONS_DISCARD);
+    assert_eq!(switch_on(cx, "ntfy-clear-token"), Some(false));
+    assert_eq!(card.answers.get(), 0);
+    assert!(sent(&mut helm).is_empty());
+}
+
 /// Discarding Clear saved token restores the input's ability to accept a replacement. After that replacement is saved,
 /// a further edit and its Discard leave no "ntfy alert settings saved": it would read as though the discarded text had
 /// been saved.
