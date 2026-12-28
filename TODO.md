@@ -57,10 +57,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Require a visible permission question before Escape refuses it.** An ask first drawn behind an approval card must
-  appear uncovered before Escape can refuse it. Preserve Escape stopping a running turn and the existing answer guard
-  under R-WSGMQ and R-N40W8. From plan `stop-first-then-clear`. Plan: `plans/queue/require-visible-escape-target.md`.
-
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to
