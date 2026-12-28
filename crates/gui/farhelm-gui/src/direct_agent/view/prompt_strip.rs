@@ -1,8 +1,8 @@
-//! The prompt strip: the agent's settings on the prompt editor's top edge, and the elbow that ties them to the draft.
+//! The prompt strip identifies the session's agent and settings on the editor's top edge.
 //!
 //! The strip takes the place of both the editor's own rule and the line of settings that used to be under it
-//! (R-QHC43). A picked command comes first while the menu is out of sight. Next come the model, the effort and the
-//! permission mode. A host-accepted pick replaces the model and effort together. The reported pair stays
+//! (R-QHC43). A picked command comes first while the menu is out of sight. Next come the agent, the model, the
+//! effort and the permission mode. A host-accepted pick replaces the model and effort together. The reported pair stays
 //! available in the menu and to assistive technology. When prompts are queued, their count stands at the far end.
 //! A thin rule fills the gap, so the strip is the editor's edge at any width. The agent's context reading takes
 //! only space the rule can spare once the rest of the strip fits.
@@ -15,8 +15,9 @@
 //! With room, each label stands before its value on one row. In a pane of [`STACK_AT`] or less, or where the row
 //! doesn't fit, each label goes above its value. The labels are never cut: "Default" alone doesn't say which setting
 //! is at its default. First take back the spacing and shrink the count. Then cut the picked command's name, and
-//! finally the values, longest first ([`Strip::fit`]). Where the selection qualifier would crowd out
-//! the labels, it stays in the strip's accessible description alone.
+//! then the values, longest first ([`Strip::fit`]). Where the selection qualifier would crowd out
+//! the labels, it stays in the strip's accessible description alone. The launch name gives way last. Its mark can
+//! move into the label row first. The group names the agent even when the whole segment has to disappear.
 //!
 //! The choice is made from the pane's width, never from the transcript's, which narrows when its scrollbar comes and
 //! would make the strip's height and the scrollbar chase each other. Rows are made before the pane is laid out, so the
@@ -35,11 +36,11 @@ use crate::assets::UI_FONT;
 
 /// The queued prompts' count on the strip.
 pub(crate) const QUEUED_ID: &str = "direct-agent-queued";
-/// The editor's key hint, on a strip with nothing else to say.
+/// The editor's key hint, which can share a strip with the agent alone.
 pub(crate) const HINT_ID: &str = "direct-agent-hint";
 /// The elbow from the strip to the draft's first line.
 pub(crate) const ELBOW_ID: &str = "direct-agent-elbow";
-/// The part of the strip that holds the settings.
+/// The pointed band carrying the launch identity and any settings.
 pub(crate) const RIBBON_ID: &str = "direct-agent-ribbon";
 
 /// The pane width, in pixels, at which every label stands above its value even if the row would fit.
@@ -98,6 +99,8 @@ pub(super) const STANDALONE_PADDING: f32 = 3.;
 
 /// The elbow's stroke.
 const ELBOW_STROKE: f32 = 2.;
+/// Both the leading letter and the elbow use the draft gutter as their reference at any zoom.
+const ELBOW_OFFSET: f32 = 0.26;
 
 /// The spacing of the settings in pixels, and the size of what is drawn in it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -166,19 +169,6 @@ impl Setting {
         setting_id(self.label)
     }
 
-    /// The model is what the eye looks for, so it alone takes the prompt's color.
-    fn leads(&self) -> bool {
-        self.label == MODEL
-    }
-
-    fn weight(&self) -> gpui::FontWeight {
-        if self.leads() {
-            gpui::FontWeight::BOLD
-        } else {
-            gpui::FontWeight::NORMAL
-        }
-    }
-
     fn sentence(&self) -> HostSentence {
         HostSentence::new(self.value_id()).host(&self.value)
     }
@@ -190,7 +180,7 @@ impl Setting {
     fn value_width(&self, size: Pixels, window: &Window) -> Pixels {
         let face = gpui::TextStyle {
             font_family: TERMINAL_FONT.into(),
-            font_weight: self.weight(),
+            font_weight: gpui::FontWeight::NORMAL,
             ..Default::default()
         };
         self.sentence()
@@ -325,9 +315,63 @@ impl Pick {
     }
 }
 
+const AGENT_ID: &str = "prompt-agent";
+const MARK_SIZE: f32 = 15.;
+const MARK_GAP: f32 = 6.;
+
+/// The stacked shape already has a label line. Moving the mark there costs no extra height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MarkPosition {
+    Beside,
+    Above,
+    Hidden,
+}
+
+/// Only the visual segment participates in fitting. The accessible name always comes from the launch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct AgentFit {
+    name: &'static str,
+    /// Room for the name alone, before the mark and the join.
+    width: Pixels,
+    mark: MarkPosition,
+}
+
+impl AgentFit {
+    /// After taking back the mark, keep a recognizable prefix or leave the whole segment out.
+    /// The last few pixels are more useful to a setting or the command than to a bare ellipsis.
+    fn shortened(mut self, excess: Pixels, size: Pixels, window: &Window) -> Option<Self> {
+        if excess > px(0.) {
+            self.mark = MarkPosition::Hidden;
+            self.width -= excess.ceil();
+            // The strip uses the terminal's fixed-width face. Leave two letters before the ellipsis.
+            if self.width < terminal_width(window, "XX…".into(), size, gpui::FontWeight::BOLD) {
+                return None;
+            }
+        }
+        Some(self)
+    }
+
+    /// The extra room in front of the settings, accounting for the first label's change of inset.
+    /// With no settings the segment itself closes the ribbon, including its pointed end.
+    fn extra(self, spacing: Spacing, inset: Pixels, alone: bool) -> Pixels {
+        let join = if alone {
+            spacing.tail
+        } else {
+            spacing.before - spacing.first
+        };
+        let mark = if self.mark == MarkPosition::Beside {
+            MARK_SIZE + MARK_GAP
+        } else {
+            0.
+        };
+        inset + self.width + px(mark + spacing.after + join)
+    }
+}
+
 /// What the strip says in this frame.
 pub(super) struct Strip {
     pick: Option<Pick>,
+    agent: slash::AgentOrigin,
     settings: Vec<Setting>,
     qualifier: Option<&'static str>,
     description: Option<SharedString>,
@@ -345,6 +389,9 @@ pub(super) struct Strip {
 pub(super) struct StripFit {
     /// The pill including its gap to the settings. Zero when the menu speaks for the pick or there is no pick.
     pick: Pixels,
+    agent: Option<AgentFit>,
+    /// Follow the center of the elbow's stroke as the terminal text size changes.
+    inset: Pixels,
     /// Each label is above its value.
     stacked: bool,
     /// Use the smaller control text for the count before cutting the command or any setting.
@@ -505,6 +552,11 @@ impl StripFit {
         if self.pick > px(0.) && next.pick == px(0.) {
             crate::components::withdraw_hover_help(PICK_ID, window, cx);
         }
+        if self.agent.is_some()
+            && self.agent.map(|agent| agent.name) != next.agent.map(|agent| agent.name)
+        {
+            crate::components::withdraw_hover_help(AGENT_ID, window, cx);
+        }
         *self = next;
     }
 
@@ -518,6 +570,7 @@ impl StripFit {
 struct Measured {
     /// Each setting's label beside its value, the same label above it, and the value.
     settings: Vec<(Pixels, Pixels, Pixels)>,
+    agent: Option<AgentFit>,
     /// The queue count in the strip's usual face and the smaller control face. Both are zero for an empty queue.
     queued: Pixels,
     queued_small: Pixels,
@@ -562,9 +615,9 @@ fn share(room: Pixels, wanted: &[(Pixels, Pixels)]) -> Vec<Pixels> {
 }
 
 impl Strip {
-    /// The elbow starts below the pill or settings. Without either it comes from the middle of the rule.
+    /// The elbow starts below the pill or ribbon. Without either it comes from the middle of the rule.
     pub(super) fn has_leading_item(&self) -> bool {
-        self.pick.is_some() || !self.settings.is_empty()
+        self.pick.is_some() || self.agent.short_name().is_some() || !self.settings.is_empty()
     }
 
     fn measure(&self, secondary: Pixels, window: &Window) -> Measured {
@@ -578,6 +631,11 @@ impl Strip {
             )
         };
         Measured {
+            agent: self.agent.short_name().map(|name| AgentFit {
+                name,
+                width: terminal_width(window, name.into(), secondary, gpui::FontWeight::BOLD),
+                mark: MarkPosition::Beside,
+            }),
             settings: self
                 .settings
                 .iter()
@@ -647,32 +705,53 @@ impl Strip {
         };
         let pick = self.pick.as_ref().map_or(px(0.), |pick| pick.width);
         let measured = self.measure(secondary, window);
+        let inset = metrics.char_width() * 2. * ELBOW_OFFSET + px(ELBOW_STROKE / 2.);
+        let extra = |agent: Option<AgentFit>, spacing| {
+            agent.map_or(px(0.), |agent| {
+                agent.extra(spacing, inset, self.settings.is_empty())
+            })
+        };
         if self.settings.is_empty() {
-            // A picked command can be long even before the agent reports any settings.
-            // Give the count its smaller face before cutting the pill, just as in a stacked strip.
-            let queued_small = self.queued.is_some() && pick + end(measured.queued) > room;
+            // The hint may truncate. It never competes with a pick or queue count, but like
+            // either of them it gets room before the optional context reading.
+            let hint = self.hint.map_or(px(0.), |words| {
+                metrics.char_width() * 2.
+                    + px(2. * HINT_PADDING)
+                    + terminal_width(window, words.into(), secondary, gpui::FontWeight::NORMAL)
+            });
+            let mut agent = measured.agent;
+            let mut spacing = FULL;
+            if pick + hint + extra(agent, spacing) + end(measured.queued) > room {
+                spacing = TIGHT;
+            }
+            let queued_small =
+                self.queued.is_some() && pick + extra(agent, spacing) + end(measured.queued) > room;
             let count = if queued_small {
                 measured.queued_small
             } else {
                 measured.queued
             };
             let spare = room - end(count);
-            let pick = pick.min(spare.max(PICK_MIN));
-            // Even an empty ribbon can have the editor's key hint, including the two-cell gutter before it.
-            let reading = self.context.and_then(|_| {
-                let hint = self.hint.map_or(px(0.), |words| {
-                    metrics.char_width() * 2.
-                        + px(2. * HINT_PADDING)
-                        + terminal_width(window, words.into(), secondary, gpui::FontWeight::NORMAL)
+            // A pill and a queue can both precede the first settings snapshot. There is
+            // no label row to take the mark, so reclaim its width before cutting the name.
+            let budget = spare - pick.min(PICK_MIN);
+            if extra(agent, spacing) > budget {
+                agent = agent.and_then(|mut identity| {
+                    identity.mark = MarkPosition::Hidden;
+                    identity.shortened(extra(Some(identity), spacing) - budget, secondary, window)
                 });
-                context(spare - hint - pick, secondary)
-            });
+            }
+            let spare = spare - extra(agent, spacing);
+            let pick = pick.min(spare.max(PICK_MIN));
             return StripFit {
                 pick,
+                agent,
+                inset,
+                spacing: agent.map(|_| spacing),
                 height: row,
                 queued_small,
                 text: secondary,
-                context: reading,
+                context: context(spare - hint - pick, secondary),
                 ..StripFit::default()
             };
         }
@@ -713,9 +792,12 @@ impl Strip {
                 .fold(px(0.), |sum, (label, _, _)| sum + *label + px(LABEL_GAP));
             let words = pick + labels + sum(&cells) + end(measured.queued);
             for spacing in [FULL, SNUG] {
-                if words + with_status(spacing) <= room {
+                let occupied = words + with_status(spacing) + extra(measured.agent, spacing);
+                if occupied <= room {
                     return StripFit {
                         pick,
+                        agent: measured.agent,
+                        inset,
                         stacked: false,
                         queued_small: false,
                         spacing: Some(spacing),
@@ -723,7 +805,7 @@ impl Strip {
                         cells,
                         text: secondary,
                         height: row,
-                        context: context(room - words - with_status(spacing), secondary),
+                        context: context(room - occupied, secondary),
                     };
                 }
             }
@@ -744,15 +826,23 @@ impl Strip {
             .iter()
             .map(|(label, value)| (*label).max(*value))
             .collect();
-        for (spacing, queued_small, count) in [
-            (SNUG, false, measured.queued),
-            (TIGHT, false, measured.queued),
-            (TIGHT, true, measured.queued_small),
+        let above = measured.agent.map(|agent| AgentFit {
+            mark: MarkPosition::Above,
+            ..agent
+        });
+        for (spacing, queued_small, count, agent) in [
+            (SNUG, false, measured.queued, measured.agent),
+            (TIGHT, false, measured.queued, measured.agent),
+            (TIGHT, false, measured.queued, above),
+            (TIGHT, true, measured.queued_small, above),
         ] {
-            let occupied = pick + sum(&whole) + with_status(spacing) + end(count);
+            let occupied =
+                pick + sum(&whole) + with_status(spacing) + end(count) + extra(agent, spacing);
             if occupied <= room {
                 return StripFit {
                     pick,
+                    agent,
+                    inset,
                     stacked: true,
                     queued_small,
                     spacing: Some(spacing),
@@ -771,15 +861,20 @@ impl Strip {
             .iter()
             .fold(pick.min(PICK_MIN), |sum, (label, _)| sum + *label);
         let mut available = room - with_status(TIGHT) - end(measured.queued_small);
-        let qualifier = if available < minimum {
+        let qualifier = if available < minimum + extra(above, TIGHT) {
             available = room - around(TIGHT) - end(measured.queued_small);
             None
         } else {
             self.qualifier
         };
+        let excess = minimum + extra(above, TIGHT) - available;
+        let agent = above.and_then(|agent| agent.shortened(excess, text, window));
+        available -= extra(agent, TIGHT);
         let pick = pick.min((available - sum(&whole)).max(PICK_MIN));
         StripFit {
             pick,
+            agent,
+            inset,
             stacked: true,
             queued_small: true,
             spacing: Some(TIGHT),
@@ -789,6 +884,98 @@ impl Strip {
             height: stack,
             context: None,
         }
+    }
+
+    /// Center the launch name across both rows unless its decorative mark takes the label row.
+    /// Its hover help must leave the same room for answers as the rest of the strip's help.
+    fn identity(
+        &self,
+        agent: AgentFit,
+        fit: &StripFit,
+        spacing: Spacing,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let above = agent.mark == MarkPosition::Above;
+        let mark = (agent.mark != MarkPosition::Hidden).then(|| {
+            let (icon, ink) = self.agent.mark(slash::Origin::Agent, false, &theme::DARK);
+            // A stacked mark must fit the label line even when the pane has shed its padding.
+            let size = px(if above { SMALL_LINE } else { MARK_SIZE });
+            div()
+                .debug_selector(|| "prompt-agent-mark".into())
+                .flex_none()
+                .size(size)
+                .child(
+                    gpui::svg()
+                        .path(icon.path())
+                        .size(size)
+                        .text_color(theme::color(ink)),
+                )
+        });
+        let name = div()
+            .flex_none()
+            .w(agent.width)
+            .font_weight(gpui::FontWeight::BOLD)
+            .text_color(theme::color(theme::PROMPT_ACCENT))
+            .when(fit.stacked, |name| name.line_height(value_line(fit.text)))
+            .truncate()
+            .child(agent.name);
+        let alone = self.settings.is_empty();
+        let segment = div()
+            .id(AGENT_ID)
+            .debug_selector(|| AGENT_ID.into())
+            .relative()
+            .flex_none()
+            .h_full()
+            .pl(fit.inset)
+            .pr(px(spacing.after + if alone { spacing.tail } else { 0. }))
+            .flex()
+            .items_center()
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |mut bounds, (), window, _| {
+                        // The inset chevron's point stands two pixels into the next setting.
+                        if !alone {
+                            bounds.size.width += px(2.);
+                        }
+                        let tip = if alone { spacing.tip } else { spacing.chevron };
+                        paint_ground(bounds, tip, theme::PROMPT_AGENT, window);
+                    },
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+            .map(|segment| {
+                if above {
+                    segment
+                        .flex_col()
+                        .justify_center()
+                        .children(mark)
+                        .child(name)
+                } else {
+                    segment
+                        .flex_row()
+                        .gap(px(MARK_GAP))
+                        .child(name)
+                        .children(mark)
+                }
+            });
+        let help = self
+            .help
+            .then(|| HoverHelp::tooltip(agent.name).avoiding(self.clearance.clone()));
+        with_hover_help(
+            segment,
+            &AGENT_ID.into(),
+            help.as_ref(),
+            false,
+            None,
+            window,
+            cx,
+        )
+        .into_any_element()
     }
 
     /// Draw the strip, `height` tall, across the pane. `gutter` is the draft's, which the rule crosses before a key
@@ -802,10 +989,12 @@ impl Strip {
         cx: &mut App,
     ) -> AnyElement {
         let rule = || div().h(px(1.)).bg(theme::color(theme::DARK.border));
-        let ribbon = fit
-            .spacing
-            .filter(|_| !self.settings.is_empty())
-            .map(|spacing| ribbon(&self.settings, fit, spacing, height));
+        let ribbon = fit.spacing.map(|spacing| {
+            let identity = fit
+                .agent
+                .map(|agent| self.identity(agent, fit, spacing, window, cx));
+            ribbon(identity, &self.settings, fit, spacing, height)
+        });
         let queued = self.queued.map(|words| {
             div()
                 .id(QUEUED_ID)
@@ -832,11 +1021,16 @@ impl Strip {
                 self.context.filter(|_| fit.context.is_none()),
                 |line, usage| line.role(Role::Label).aria_label(context_label(usage)),
             );
-        let name = self
-            .pick
-            .as_ref()
-            .map(|pick| pick.words.accessible_name())
-            .or_else(|| self.description.as_ref().map(|_| "Prompt settings".into()));
+        // The pill speaks for the command owner, which may differ from the session agent.
+        // Name both in reading order even if space hides all or part of either.
+        let name = match (self.pick.as_ref(), self.agent.short_name()) {
+            (Some(pick), Some(agent)) => {
+                Some(pick.words.clone().text(", ").text(agent).accessible_name())
+            }
+            (None, Some(agent)) => Some(agent.into()),
+            (Some(pick), None) => Some(pick.words.accessible_name()),
+            (None, None) => self.description.as_ref().map(|_| "Prompt settings".into()),
+        };
         let pill = self
             .pick
             .map(|pick| pick.draw(fit.pick, self.help, self.clearance.clone(), window, cx));
@@ -884,9 +1078,15 @@ impl Strip {
     }
 }
 
-/// The dark, pointed ground of the settings, with a chevron between each two. A qualifier follows
+/// The agent and settings share a pointed ribbon, with a chevron at each join. A qualifier follows
 /// the whole pick, whether it ends with the model or the effort. Permissions stand on their own.
-fn ribbon(settings: &[Setting], fit: &StripFit, spacing: Spacing, height: Pixels) -> gpui::Div {
+fn ribbon(
+    identity: Option<AnyElement>,
+    settings: &[Setting],
+    fit: &StripFit,
+    spacing: Spacing,
+    height: Pixels,
+) -> gpui::Div {
     let mut pairs = Vec::with_capacity(settings.len() + 1);
     let last = settings.len().saturating_sub(1);
     for (index, setting) in settings.iter().enumerate() {
@@ -907,12 +1107,8 @@ fn ribbon(settings: &[Setting], fit: &StripFit, spacing: Spacing, height: Pixels
             .w(fit.cells.get(index).copied().unwrap_or_default())
             .whitespace_nowrap()
             .truncate()
-            .font_weight(setting.weight())
-            .text_color(if setting.leads() {
-                theme::color(theme::PROMPT_ACCENT)
-            } else {
-                tone_color(Tone::Plain)
-            })
+            .font_weight(gpui::FontWeight::NORMAL)
+            .text_color(tone_color(Tone::Plain))
             .child(setting.sentence().named_by_parent());
         let id = setting.pair_id();
         let pair = div()
@@ -924,7 +1120,7 @@ fn ribbon(settings: &[Setting], fit: &StripFit, spacing: Spacing, height: Pixels
             .flex_none()
             .h_full()
             .flex()
-            .pl(px(if index == 0 {
+            .pl(px(if index == 0 && identity.is_none() {
                 spacing.first
             } else {
                 spacing.before
@@ -949,7 +1145,9 @@ fn ribbon(settings: &[Setting], fit: &StripFit, spacing: Spacing, height: Pixels
                         .child(value)
                 }
             })
-            .when(index > 0, |pair| pair.child(chevron(spacing.chevron)));
+            .when(index > 0 || identity.is_some(), |pair| {
+                pair.child(chevron(spacing.chevron, index == 0))
+            });
         pairs.push(pair.into_any_element());
         if let Some(words) = qualifier {
             pairs.push(
@@ -971,7 +1169,7 @@ fn ribbon(settings: &[Setting], fit: &StripFit, spacing: Spacing, height: Pixels
                     .line_height(px(SMALL_LINE))
                     .text_color(theme::color(theme::DARK.fg_dim))
                     .child(words)
-                    .child(chevron(spacing.chevron))
+                    .child(chevron(spacing.chevron, false))
                     .into_any_element(),
             );
         }
@@ -986,18 +1184,21 @@ fn ribbon(settings: &[Setting], fit: &StripFit, spacing: Spacing, height: Pixels
         .child(
             canvas(
                 |_, _, _| (),
-                move |bounds, (), window, _| paint_ground(bounds, spacing.tip, window),
+                move |bounds, (), window, _| {
+                    paint_ground(bounds, spacing.tip, theme::DARK.bg_0, window)
+                },
             )
             .absolute()
             .top_0()
             .left_0()
             .size_full(),
         )
+        .children(identity)
         .children(pairs)
 }
 
 /// Fill the ribbon's shape: round at the left, tapering to a point at the right.
-fn paint_ground(bounds: Bounds<Pixels>, tip: f32, window: &mut Window) {
+fn paint_ground(bounds: Bounds<Pixels>, tip: f32, color: theme::Token, window: &mut Window) {
     let round = theme::metrics::RADIUS_SM;
     let (left, top, right, bottom) = (bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
     let shoulder = right - px(tip);
@@ -1012,22 +1213,29 @@ fn paint_ground(bounds: Bounds<Pixels>, tip: f32, window: &mut Window) {
     path.curve_to(point(left + round, top), point(left, top));
     path.close();
     if let Ok(path) = path.build() {
-        window.paint_path(path, theme::color(theme::DARK.bg_0));
+        window.paint_path(path, theme::color(color));
     }
 }
 
-/// The mark between two settings. It is drawn from the second one's left edge back into the first one's spacing.
-fn chevron(reach: f32) -> impl IntoElement {
+/// The join after the agent outlines the green point at any height. Between settings the
+/// smaller inset strokes can keep their fixed slope even in a stacked strip.
+fn chevron(reach: f32, outline: bool) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
             // The point stands a little inside the setting it leads to, which centers the mark between the two words.
             let tip = point(bounds.left() + px(2.), bounds.center().y);
-            let reach = px(reach).min(bounds.size.height / 2.);
+            let half = bounds.size.height / 2.;
+            let arm = if outline {
+                point(px(reach), half)
+            } else {
+                let inset = px(reach).min(half);
+                point(inset, inset)
+            };
             let mut path = PathBuilder::stroke(px(1.5));
-            path.move_to(tip - point(reach, reach));
+            path.move_to(tip - arm);
             path.line_to(tip);
-            path.line_to(tip - point(reach, -reach));
+            path.line_to(tip - point(arm.x, -arm.y));
             if let Ok(path) = path.build() {
                 window.paint_path(path, theme::color(theme::DARK.border_sidebar_edge));
             }
@@ -1126,6 +1334,7 @@ impl DirectAgentView {
             .flatten();
         Strip {
             pick,
+            agent: self.agent,
             settings,
             qualifier: selection.and_then(|pick| pick.qualifier),
             description,
@@ -1162,7 +1371,7 @@ impl DirectAgentView {
             .absolute()
             .top(top)
             .h(bottom - top)
-            .left(px(PANE_PADDING) + gutter * 0.26)
+            .left(px(PANE_PADDING) + gutter * ELBOW_OFFSET)
             .w(gutter * 0.48)
             .border_color(if self.ready() {
                 theme::color(theme::PROMPT_ACCENT)

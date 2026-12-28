@@ -8001,9 +8001,15 @@ mod recent {
 
     /// A row whose launch and current agent agree that its main surface is the conversation.
     fn direct(key: &'static str) -> Fixture {
-        let row = session(key).agent_kind("antigravity-acp");
+        direct_as(key, "antigravity-acp")
+    }
+
+    /// Vary the stored launch while keeping the command and transcript identical. Neither can
+    /// distinguish the agents for the prompt strip.
+    fn direct_as(key: &'static str, agent: &'static str) -> Fixture {
+        let row = session(key).agent_kind(agent);
         let mut launch = row.entry().value["launch"].take();
-        launch["selection"]["harness"] = json!("antigravity-acp");
+        launch["selection"]["harness"] = json!(agent);
         row.launch(launch)
     }
 
@@ -8042,6 +8048,16 @@ mod recent {
     }
 
     impl Fleet<'_> {
+        /// Read the strip itself. The same name in the header or a session row would hide
+        /// a missing or stale launch on the prompt.
+        #[track_caller]
+        fn assert_prompt_agent(&mut self, expected: &str) {
+            assert_eq!(
+                test_support::label(self.cx, crate::direct_agent::view::STATUS_ID).as_deref(),
+                Some(expected)
+            );
+        }
+
         /// Switch as for a quick switcher pick. A key may be absent from the sidebar's current query.
         fn visit(&mut self, key: &str) {
             self.cx
@@ -8093,6 +8109,73 @@ mod recent {
             );
             keys(self.cx, "x enter");
             assert!(self.cx.update(|_, cx| view.read(cx).holds_submitted_work()));
+        }
+    }
+
+    /// When two hosts report the same bare ID, the strip must still follow the open session's
+    /// own launch. It has a name before either agent reports settings and keeps it across a
+    /// reconnect. A newly published launch for the same key must replace that name at once.
+    #[gpui::test]
+    fn the_prompt_agent_follows_the_full_session_key_and_its_current_launch(
+        cx: &mut TestAppContext,
+    ) {
+        const A: &str = "00000000-0000-4000-8000-000000000002:same";
+        const B: &str = "00000000-0000-4000-8000-000000000003:same";
+        let (mut fleet, agents) = conversations(
+            cx,
+            &[direct(A).host(2), direct_as(B, "codex-direct").host(3)],
+        );
+        assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Attaching);
+        fleet.assert_prompt_agent("Antigravity");
+        fleet.ready_agent(&agents, 0);
+        fleet.visit(B);
+        assert_eq!(agents.borrow()[1].1.session, B);
+        fleet.assert_prompt_agent("Codex");
+        fleet.ready_agent(&agents, 1);
+        agents.borrow_mut()[1].0.drop_link();
+        settle(fleet.cx);
+        assert_eq!(agents.borrow_mut()[1].0.phase(), FakePhase::Reconnecting);
+        fleet.assert_prompt_agent("Codex");
+        fleet.ready_agent(&agents, 1);
+        fleet.assert_prompt_agent("Codex");
+        fleet.visit(A);
+        fleet.assert_prompt_agent("Antigravity");
+
+        fleet.helm.push(change(
+            listing_meta(&[A, B], 2, false),
+            &[direct_as(A, "codex-direct").host(2)],
+            &[],
+        ));
+        settle(fleet.cx);
+        assert_eq!(fleet.selected().as_deref(), Some(A));
+        fleet.assert_prompt_agent("Codex");
+    }
+
+    /// Exercise Replace and Replace with at the pane's input boundary. The helm publishes a new
+    /// session in place of the removed one. Its launch alone must identify the agent on the first
+    /// frame, whether it repeats the old choice or switches agents.
+    #[gpui::test]
+    fn the_prompt_names_the_replacement_before_its_first_snapshot(cx: &mut TestAppContext) {
+        let (mut fleet, agents) = conversations(cx, &[direct("a")]);
+        fleet.ready_agent(&agents, 0);
+        fleet.assert_prompt_agent("Antigravity");
+        for (index, old, new, name) in [
+            (1, "a", direct("b"), "Antigravity"),
+            (2, "b", direct_as("c", "codex-direct"), "Codex"),
+        ] {
+            answer_everything(&mut fleet.helm);
+            settle(fleet.cx);
+            let key = new.key;
+            fleet
+                .helm
+                .push(change(listing_meta(&[key], 1, false), &[new], &[old]));
+            settle(fleet.cx);
+            assert_eq!(fleet.selected().as_deref(), Some(key));
+            assert_eq!(agents.borrow()[index].1.session, key);
+            assert_eq!(agents.borrow_mut()[index].0.phase(), FakePhase::Attaching);
+            fleet.assert_prompt_agent(name);
+            fleet.ready_agent(&agents, index);
+            fleet.assert_prompt_agent(name);
         }
     }
 
@@ -8502,6 +8585,7 @@ mod recent {
         fleet.visit("a");
         assert_eq!(fleet.conversation().entity_id(), original.entity_id());
         assert_eq!(fleet.attached(), ["b"], "no speculative grid for a");
+        fleet.assert_prompt_agent("Antigravity");
         fleet
             .helm
             .push(change(carrying(filtered(&["b"], 2, 1), "a"), &[a], &[]));
@@ -8522,6 +8606,7 @@ mod recent {
         };
         cut_after_answer(&mut fleet);
         assert_eq!(fleet.conversation().entity_id(), original.entity_id());
+        fleet.assert_prompt_agent("Antigravity");
         assert_eq!(agents.borrow().len(), 1);
 
         fleet.helm.push(change(filtered(&["b"], 1, 1), &[], &[]));

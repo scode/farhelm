@@ -1,4 +1,4 @@
-//! The prompt strip as a user sees it (R-QHC43, R-P2FZ3). Settings and context share the editor's top edge.
+//! The prompt strip as a user sees it (R-QHC43, R-P2FZ3). The agent, settings and context share the editor's top edge.
 //! The elbow ties them to the draft, which has a block caret.
 //!
 //! What fits where is a matter of text widths, so the tests of the layout use the real text system. They read a frame
@@ -23,6 +23,8 @@ use crate::theme;
 /// The strip's words for each setting, in the order it shows them.
 const LABELS: [&str; 3] = ["Model", "Effort", "Permissions"];
 
+const AGENT: &str = "prompt-agent";
+const MARK: &str = "prompt-agent-mark";
 const CONTEXT: &str = "direct-agent-context";
 const GAUGE: &str = "direct-agent-context-gauge";
 const EXACT: &str = "Context · 442,500 of 1,048,576 tokens";
@@ -111,12 +113,23 @@ struct Placed {
     cut: bool,
 }
 
+/// The name and its mark move separately. Record the actual text as well as its box to catch a
+/// shortened name that stayed shortened after the pane grew again.
+#[derive(Clone, Debug, PartialEq)]
+struct Identity {
+    segment: Bounds<Pixels>,
+    name: String,
+    words: Bounds<Pixels>,
+    mark: Option<Bounds<Pixels>>,
+}
+
 /// Where a frame drew the strip and what is on it.
 #[derive(Clone, Debug, PartialEq)]
 struct Drawn {
     pane: Bounds<Pixels>,
     strip: Bounds<Pixels>,
     ribbon: Option<Bounds<Pixels>>,
+    agent: Option<Identity>,
     /// The key hint can be truncated. A reading must leave even a partial hint alone.
     hint: Option<(Bounds<Pixels>, Vec<String>)>,
     settings: Vec<Placed>,
@@ -151,6 +164,23 @@ impl Drawn {
                 && inner.bottom() <= outer.bottom() + px(1.)
         };
         let mut from = strip.left();
+        if let Some(agent) = &self.agent {
+            assert!(inside(agent.segment, strip), "{case}: {self:?}");
+            assert!(inside(agent.words, agent.segment), "{case}: {self:?}");
+            if let Some(mark) = agent.mark {
+                assert!(inside(mark, agent.segment), "{case}: {self:?}");
+                assert!(!agent.name.ends_with('…'), "{case}: {self:?}");
+                assert!(
+                    mark.left() >= agent.words.right() - px(1.)
+                        || mark.bottom() <= agent.words.top() + px(1.),
+                    "{case}: {self:?}"
+                );
+            }
+            from = agent.segment.right();
+        }
+        if let Some((hint, _)) = &self.hint {
+            assert!(hint.left() >= from, "{case}: {self:?}");
+        }
         for placed in &self.settings {
             assert!(placed.pair.left() >= from, "{case}: {self:?}");
             from = placed.pair.right();
@@ -183,6 +213,22 @@ impl Drawn {
 }
 
 impl Harness<'_> {
+    /// In a wide pane without a picked command, the agent should be drawn once and spoken once.
+    /// A second label on the decorative mark or painted name would repeat it to a screen reader.
+    #[track_caller]
+    fn check_agent(&mut self, name: &str) {
+        let nodes = test_support::frame(self.cx);
+        let spoken: Vec<_> = within(&nodes, STATUS_ID)
+            .into_iter()
+            .filter_map(test_support::spoken)
+            .filter(|words| words.contains(name))
+            .collect();
+        assert_eq!(spoken, [name]);
+        let shown = texts_within(&nodes, AGENT);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].text.as_ref(), name);
+    }
+
     /// The driver record omits descriptions, so look at the actual accessibility tree. In a narrow pane
     /// this can be the only place a user can still read the qualifier.
     fn strip_description(&mut self) -> Option<String> {
@@ -241,6 +287,29 @@ impl Harness<'_> {
     /// item present, the rule itself must reach the inset. A hidden placeholder would shorten the rule.
     fn strip(&mut self) -> Drawn {
         let nodes = test_support::frame(self.cx);
+        let mark = self.cx.debug_bounds(MARK);
+        let agent = self.cx.debug_bounds(AGENT).map(|segment| {
+            let lines = texts_within(&nodes, AGENT);
+            let [line] = lines.as_slice() else {
+                panic!("one agent name: {lines:?}");
+            };
+            assert!(
+                line.visible_bounds.size.width >= line.bounds.size.width - px(1.),
+                "clipped name: {line:?}"
+            );
+            let glyphs = within(&nodes, AGENT)
+                .into_iter()
+                .filter(|node| node.type_name.ends_with("Svg"))
+                .count();
+            assert_eq!(glyphs, usize::from(mark.is_some()), "{segment:?}");
+            Identity {
+                segment,
+                name: line.text.to_string(),
+                words: line.bounds,
+                mark,
+            }
+        });
+        assert!(agent.is_some() || mark.is_none(), "mark without a name");
         let settings = LABELS
             .iter()
             .filter_map(|label| {
@@ -271,6 +340,7 @@ impl Harness<'_> {
             pane: node_bounds(&nodes, VIEW_ID),
             strip: node_bounds(&nodes, STATUS_ID),
             ribbon: self.cx.debug_bounds(RIBBON_ID),
+            agent,
             hint: nodes
                 .iter()
                 .find(|node| node.element_id.as_deref() == Some(HINT_ID))
@@ -378,6 +448,7 @@ impl Harness<'_> {
     /// Check that a fresh frame draws the strip once, at the bottom of the pane, with nothing of an editor.
     #[track_caller]
     fn assert_alone(&mut self, case: &str) {
+        self.check_agent("Antigravity");
         let shown = [
             pair("Model", "Neon"),
             pair("Effort", "Low"),
@@ -406,8 +477,8 @@ impl Harness<'_> {
 /// else there is.
 ///
 /// Spec: for each choice of the model, the effort and the permission mode, the strip shows just the ones the agent
-/// reports, in that order, each under its label and in an element of its own whose name says both. With none there is
-/// no ribbon, and the key hint stands, except while the surface is inert, since there is no editor for it to speak of.
+/// reports, in that order, each under its label and in an element of its own whose name says both. With none the
+/// agent still leads, beside the key hint unless the surface is inert and has no editor to hint at.
 /// Each change comes over the live connection.
 #[gpui::test]
 fn the_strip_shows_only_what_the_agent_reports(cx: &mut TestAppContext) {
@@ -423,10 +494,12 @@ fn the_strip_shows_only_what_the_agent_reports(cx: &mut TestAppContext) {
             .filter_map(|(label, name)| Some(pair(label, name?)))
             .collect();
         assert_eq!(h.settings_shown(), expected);
-        assert_eq!(test_support::drawn(h.cx, RIBBON_ID), chosen != 0);
+        h.check_agent("Antigravity");
+        assert!(test_support::drawn(h.cx, RIBBON_ID));
         assert_eq!(h.has_element(HINT_ID), chosen == 0, "{given:?}");
         if chosen == 0 {
             h.set_inert(true);
+            h.check_agent("Antigravity");
             assert!(!h.has_element(HINT_ID), "inert");
             h.set_inert(false);
             assert!(h.has_element(HINT_ID), "no longer inert");
@@ -437,12 +510,15 @@ fn the_strip_shows_only_what_the_agent_reports(cx: &mut TestAppContext) {
 /// The strip follows live metadata through a switch, including refusal and a different reported pair.
 /// A missing effort belongs to the selected model. Borrowing the old effort would promise a setting
 /// the host never accepted. Keep the draft in place and the reported pair available during work.
+/// The agent is known even before settings arrive and stays put through all of these changes.
 #[test]
 fn the_strip_follows_the_hosts_selection() {
     with_real_text_system(|cx| {
         let mut h =
             harness_with_sessions(cx, direct_sessions_for(LaunchHarness::CodexDirect), vec![]);
         h.cx.simulate_accessibility_activation();
+        h.check_agent("Codex");
+        assert!(h.settings_shown().is_empty());
         let mut meta = models_with("a", &[("a", "A"), ("b", "B"), ("c", "C")]);
         meta.mid_turn_behavior = MidTurnBehavior::Steer;
         h.attach(advertising(snapshot(vec![], None, vec![]), meta.clone()));
@@ -450,8 +526,23 @@ fn the_strip_follows_the_hosts_selection() {
         assert!(h.editor_focused());
         h.type_in("First line\nSecond line");
         let draft = h.element_bounds(COMPOSER_ID);
+        // Starting work moves the whole strip to make room for steering. Compare the
+        // identity within the strip so that movement cannot mask a shift inside it.
+        let relative = |drawn: Drawn| {
+            let mut agent = drawn.agent.expect("the launch identifies Codex");
+            agent.segment.origin.y -= drawn.strip.top();
+            agent.words.origin.y -= drawn.strip.top();
+            if let Some(mark) = &mut agent.mark {
+                mark.origin.y -= drawn.strip.top();
+            }
+            agent
+        };
+        let identity = relative(h.strip());
+        assert!(identity.mark.is_some());
         let check =
             |h: &mut Harness<'_>, model: &str, effort: Option<&str>, status: Option<&str>| {
+                h.check_agent("Codex");
+                assert_eq!(relative(h.strip()), identity);
                 let mut expected = vec![pair("Model", model)];
                 expected.extend(effort.map(|value| pair("Effort", value)));
                 expected.push(pair("Permissions", "Guarded"));
@@ -535,9 +626,9 @@ fn the_strip_follows_the_hosts_selection() {
 }
 
 /// Two identical drafts can run different commands. Once the menu closes the strip must tell them apart, even when
-/// the agent stops listing its command. At 320 px with large text the queue count shrinks first, leaving room
-/// for the whole pill until the settings arrive. Even if a selection qualifier has to give way too,
-/// the strip still says both the whole pick and that qualifier to a screen reader.
+/// the agent stops listing its command. The pill names the command's owner and the ribbon names the
+/// session's agent, even when they differ. At 320 px with large text the strip must still speak both
+/// names and the selection qualifier even when the visible strip can't fit all three.
 #[test]
 fn the_strip_names_the_pick_even_when_the_pill_is_cut() {
     with_real_text_system(|cx| {
@@ -556,9 +647,11 @@ fn the_strip_names_the_pick_even_when_the_pill_is_cut() {
         h.click_at(away);
         assert!(!h.menu_open());
         assert_eq!(plain(&h.only_line(PICK_ID).text), "Farhelm /clear");
+        assert_eq!(h.only_line(AGENT).text.as_ref(), "Antigravity");
+        assert!(h.element_bounds(PICK_ID).right() < h.element_bounds(AGENT).left());
         assert_eq!(
             test_support::label(h.cx, STATUS_ID).as_deref(),
-            Some("Farhelm /clear")
+            Some("Farhelm /clear, Antigravity")
         );
         h.choose();
         assert!(h.editor_focused());
@@ -581,11 +674,11 @@ fn the_strip_names_the_pick_even_when_the_pill_is_cut() {
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
         let expected = format!("{} /clear", agent_name());
         assert_eq!(plain(&h.only_line(PICK_ID).text), expected);
-        assert_eq!(test_support::label(h.cx, STATUS_ID), Some(expected.clone()));
+        let spoken = format!("{expected}, Antigravity");
+        assert_eq!(test_support::label(h.cx, STATUS_ID), Some(spoken.clone()));
         assert!(!h.has_element(HINT_ID));
 
-        // With no settings the strip stays on one line. The owner and command together are too long
-        // beside a full-size count, but fit beside a small one.
+        // Without settings the pill competes with the agent and the count alone.
         h.send(turn_one_started());
         h.send(queue_updated(&["waiting"; 16], 1));
         h.zoom(TextSize::MAX);
@@ -594,8 +687,10 @@ fn the_strip_names_the_pick_even_when_the_pill_is_cut() {
         assert_eq!(alone.pane.size.width, px(320.));
         assert!(alone.settings.is_empty());
         h.assert_small_queue();
-        assert!(h.element_bounds(PICK_ID).right() < alone.queued.unwrap().left());
-        assert_eq!(plain(&h.only_line(PICK_ID).text), expected);
+        alone.check("command before settings");
+        let agent = alone.agent.expect("a name fits without the settings");
+        assert!(h.element_bounds(PICK_ID).right() <= agent.segment.left());
+        assert_eq!(test_support::label(h.cx, STATUS_ID), Some(spoken.clone()));
 
         // The settings now compete with the pick. This update also withdraws the agent's /clear.
         h.send(DirectAgentOutput::SessionMetaUpdated(reported(
@@ -605,6 +700,10 @@ fn the_strip_names_the_pick_even_when_the_pill_is_cut() {
         assert_eq!(drawn.pane.size.width, px(320.));
         assert_eq!(drawn.settings.len(), 3);
         assert!(drawn.queued.is_some());
+        assert!(
+            drawn.agent.is_none(),
+            "the premise: no room for a prefix: {drawn:?}"
+        );
         h.assert_small_queue();
         drawn.check("agent command");
         let pill = h.element_bounds(PICK_ID);
@@ -614,7 +713,20 @@ fn the_strip_names_the_pick_even_when_the_pill_is_cut() {
             line.visible_bounds.size.width > px(0.) && line.text.ends_with('…'),
             "{line:?}"
         );
-        assert_eq!(test_support::label(h.cx, STATUS_ID), Some(expected.clone()));
+        assert_eq!(test_support::label(h.cx, STATUS_ID), Some(spoken.clone()));
+        // A little more room buys a recognizable prefix before it buys a mark. Omitting the
+        // name at every crowded width would still pass the test at the width floor.
+        h.pane_width(405.);
+        let wider = h.strip();
+        wider.check("name before mark");
+        let identity = wider.agent.expect("room for part of the name");
+        assert!(
+            identity.name.starts_with("An") && identity.name.ends_with('…'),
+            "{identity:?}"
+        );
+        assert!(identity.mark.is_none());
+        assert_eq!(test_support::label(h.cx, STATUS_ID), Some(spoken.clone()));
+        h.pane_width(320.);
         h.cx.simulate_accessibility_activation();
         let mut meta = reported(["Unknown", "Unknown", "Guarded"].map(Some));
         meta.unverified = Some(UnverifiedSelection {
@@ -631,7 +743,7 @@ fn the_strip_names_the_pick_even_when_the_pill_is_cut() {
         h.assert_small_queue();
         assert_eq!(h.element_bounds(COMPOSER_ID), draft);
         assert!(!h.has_element("direct-agent-selection"));
-        assert_eq!(test_support::label(h.cx, STATUS_ID), Some(expected));
+        assert_eq!(test_support::label(h.cx, STATUS_ID), Some(spoken));
         assert_eq!(h.strip_description().unwrap(), "Unconfirmed.");
     });
 }
@@ -664,7 +776,7 @@ fn a_picked_choice_names_farhelm_and_escapes_the_agents_words() {
         assert_eq!(plain(&h.only_line(PICK_ID).text), expected);
         assert_eq!(
             test_support::label(h.cx, STATUS_ID).as_deref(),
-            Some(expected)
+            Some("Farhelm /model Pro<U+202E> (p<U+200B>), Antigravity")
         );
     });
 }
@@ -707,7 +819,7 @@ fn assert_strip_fits(queued: usize) {
             snapshot(Vec::new(), turn_one(), Vec::new()),
             &queued,
         ));
-        let widths = [320., 405., 430., 431., 900.];
+        let widths = [320., 405., 429., 430., 431., 900.];
         for points in [TextSize::MIN, TextSize::DEFAULT.points(), TextSize::MAX] {
             h.zoom(points);
             for names in names {
@@ -719,6 +831,11 @@ fn assert_strip_fits(queued: usize) {
                     h.pane_width(width);
                     let case = format!("{names:?} in {width} px at {points}");
                     let drawn = h.strip();
+                    assert_eq!(
+                        test_support::label(h.cx, STATUS_ID).as_deref(),
+                        Some("Antigravity"),
+                        "{case}"
+                    );
                     assert_eq!(drawn.settings.len(), 3, "{case}");
                     assert_eq!(drawn.queued.is_some(), !queued.is_empty(), "{case}");
                     drawn.check(&case);
@@ -769,20 +886,103 @@ fn only_a_value_without_room_is_cut(cx: &mut TestAppContext) {
     assert_eq!(h.settings_shown()[0], pair("Model", long));
 }
 
+/// The same model can run under different agents. Even a model the agent didn't list must leave the launch
+/// name alone. Use identical settings and find the transition on the actual fonts, since the two names take
+/// different room. An implementation that measured only the settings would stack at the same width for both.
+#[test]
+fn the_whole_ribbon_decides_when_to_stack() {
+    let mut boundaries = Vec::new();
+    for (launch, name) in [
+        (LaunchHarness::CodexDirect, "Codex"),
+        (LaunchHarness::AntigravityAcp, "Antigravity"),
+    ] {
+        with_real_text_system(|cx| {
+            let mut h = harness_with_sessions(cx, direct_sessions_for(launch), vec![]);
+            h.attach(snapshot(vec![], None, vec![]));
+            h.check_agent(name);
+            let before = h.strip();
+            assert!(before.settings.is_empty() && before.hint.is_some());
+            before.check(name);
+            let mut meta = reported([Some("Other"), Some("xhigh"), Some("Default")]);
+            let model = "a-model-with-an-unlisted-id";
+            meta.config_options[0].current = model.into();
+            h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+            h.check_agent(name);
+            assert_eq!(
+                h.settings_shown(),
+                [
+                    pair("Model", model),
+                    pair("Effort", "xhigh"),
+                    pair("Permissions", "Default")
+                ]
+            );
+            let full = h.strip();
+            full.check(name);
+            assert!(!full.stacked(), "the premise: {full:?}");
+            let agent = full.agent.unwrap();
+            let mark = agent.mark.expect("room for the mark");
+            assert!(
+                (mark.left() - agent.words.right() - px(6.)).abs() <= px(1.),
+                "{agent:?}"
+            );
+            assert!((mark.size.width - px(15.)).abs() <= px(1.), "{mark:?}");
+            // The elbow's left border is its two-pixel vertical stroke.
+            let elbow = test_support::bounds(h.cx, ELBOW_ID);
+            assert!(
+                (agent.words.left() - elbow.left() - px(1.)).abs() <= px(1.),
+                "{agent:?} {elbow:?}"
+            );
+
+            let mut at = |width: u16| {
+                h.pane_width(f32::from(width));
+                let frame = h.strip();
+                frame.check(name);
+                frame
+            };
+            let (mut low, mut high) = (431, 900);
+            assert!(
+                at(low).stacked(),
+                "the premise: the long model forces stacking"
+            );
+            while high - low > 1 {
+                let middle = u16::midpoint(low, high);
+                if at(middle).stacked() {
+                    low = middle;
+                } else {
+                    high = middle;
+                }
+            }
+            for (width, stacked) in [(high, false), (low, true), (high, false)] {
+                let frame = at(width);
+                assert_eq!(frame.stacked(), stacked, "{name} at {width}: {frame:?}");
+                assert_eq!(frame.agent.unwrap().name, name);
+                assert!(frame.settings.iter().all(|setting| !setting.cut));
+            }
+            boundaries.push(high);
+        });
+    }
+    assert!(boundaries[0] < boundaries[1], "{boundaries:?}");
+}
+
 /// Why: the strip took the place of the editor's rules and of a padded line below the editor, and one point of doing so
 /// was to give the room back to the conversation. A strip that grew by a few pixels with each fix would lose that.
 ///
 /// Spec: at the default text size the strip is 24 px tall with each label beside its value, and 37 px with the labels
-/// above, which short names switch to between 431 and 430 px. In a wide pane the strip and a draft of one line take at
-/// least ten pixels less than what they replaced: two lines, their 28 px of padding, and two rules.
+/// above. With a single short setting it switches between 431 and 430 px. In a wide pane the strip and a one-line
+/// draft take at least ten pixels less than what they replaced: two lines, their 28 px of padding, and two rules.
 #[test]
 fn the_strip_takes_less_room_than_what_it_replaced() {
     with_real_text_system(|cx| {
-        let mut h = showing(cx, ["Neon", "Low", "Auto"]);
+        let mut h = harness(cx);
+        h.attach(advertising(
+            snapshot(vec![], None, vec![]),
+            reported([Some("Neon"), None, None]),
+        ));
         for (width, stacked, height) in [
             (900., false, 24.),
             (431., false, 24.),
             (430., true, 37.),
+            (429., true, 37.),
             (320., true, 37.),
         ] {
             h.pane_width(width);
@@ -970,8 +1170,10 @@ impl Harness<'_> {
         );
         let start = drawn
             .ribbon
-            .or_else(|| drawn.hint.as_ref().map(|(at, _)| *at))
-            .map_or(drawn.strip.left(), |at| at.right());
+            .into_iter()
+            .chain(drawn.hint.as_ref().map(|(at, _)| *at))
+            .map(|at| at.right())
+            .fold(drawn.strip.left(), Pixels::max);
         let end = if let Some(queued) = drawn.queued {
             // The gap is a cell at the reading's size, even if the count uses the small control face.
             let cell = self.read(|view, cx| {
@@ -1027,8 +1229,8 @@ impl Harness<'_> {
     }
 }
 
-/// Find the first whole-pixel width that shows a part of the reading. Use a strip with the key hint and no
-/// settings so there is just one transition per part. Stacking settings can free space when the pane narrows.
+/// Find the first whole-pixel width that shows a part of the reading. Use the agent and key hint alone
+/// so there is just one transition per part. Stacking settings can free space when the pane narrows.
 fn first_width(h: &mut Harness<'_>, part: &'static str) -> u16 {
     let mut shows = |width: u16| {
         h.pane_width(f32::from(width));
@@ -1248,6 +1450,36 @@ fn context_help_freezes_until_the_next_hover() {
             &mut h,
             "Context · 18,446,744,073,709,551,615 of 18,446,744,073,709,551,615 tokens",
         );
+    });
+}
+
+/// The session can be identified before it reports context or commands. Its help still
+/// needs the answer row's clearance when nothing else on the strip needs it.
+#[test]
+fn the_agent_name_leaves_permission_answers_uncovered() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(vec![], None, vec![]));
+        h.choose();
+        h.resize(420.);
+        h.present();
+        let at = test_support::center(h.cx, AGENT);
+        h.rest_on(at);
+        advance(h.cx, crate::layers::HOVER_DELAY);
+        h.present();
+        assert!(test_support::drawn(h.cx, "tooltip-card"));
+        h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+            "r1", None,
+        )));
+        h.present();
+        assert!(h.has_element(ASK_BAR_ID));
+        assert!(!test_support::drawn(h.cx, "tooltip-card"));
+        h.rest_on(gpui::point(px(1.), px(1.)));
+        let at = test_support::center(h.cx, AGENT);
+        h.rest_on(at);
+        advance(h.cx, crate::layers::HOVER_DELAY);
+        h.present();
+        assert!(!test_support::drawn(h.cx, "tooltip-card"));
     });
 }
 
@@ -1488,8 +1720,8 @@ fn context_belongs_to_the_live_attachment() {
 /// Why: the settings are something to read, not controls. As tab stops they would stand between the user and the editor
 /// (R-7Q1B1).
 ///
-/// Spec: with all three settings and context shown, Shift+Tab goes from the editor to the transcript and Tab back to
-/// the editor and then out of the surface.
+/// Spec: with the agent, all three settings and context shown, Shift+Tab goes from the editor to the transcript
+/// and Tab back to the editor and then out of the surface.
 #[test]
 fn the_strip_adds_no_tab_stops() {
     with_real_text_system(|cx| {
@@ -1503,6 +1735,7 @@ fn the_strip_adds_no_tab_stops() {
         ));
         h.choose();
         assert!(h.editor_focused());
+        h.check_agent("Antigravity");
         assert!(h.paints("Context 42%"));
         keys(h.cx, "shift-tab");
         assert_eq!(

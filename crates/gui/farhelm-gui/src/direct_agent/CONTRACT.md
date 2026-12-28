@@ -122,14 +122,18 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   line, with the open turn's time beside its status and a selected tool call's time after five seconds (detail). For an
   idle, ready agent with none of these it is not drawn, and the lit elbow and an accessible `Ready` say so. Show a
   pending or unverified pair on the strip. Follow R-QHC43 for its qualifier, keeping the status accessible even where
-  only the pair fits. It fits its pane by moving labels above values, then cutting values after a picked command's name
-  (detail). Fit context only in spare rule space, dropping its gauge first, then the whole reading (R-3VV6W). Shrink
-  permission details before scrolling options to keep the draft or open form visible. For R-3WY57's reply ages and live
-  and frozen turn, tool, subagent and approval times, use one shared clock at a time and expose values on demand
-  (detail). Pin subagents above the line. Show confirmed background work on an otherwise idle agent. An optional form
-  keeps Answer on the line even between turns unless a permission request waits. Each undelivered prompt's warning
-  quotes its start where available, says whether it might have reached the agent and counts the prompt's files. For a
-  lasting refusal (R-48MNQ) the card holds no pulse or spinner handle and draws no spinner even under reduced motion.
+  only the pair fits. Lead the permanent ribbon with the known launch agent, after any picked command. Use bold prompt
+  green on dark green for the name, with its decorative mark where available and space permits. Keep the full name
+  accessible once even when hidden. Give Model, Effort and Permissions the same normal terminal foreground and weight
+  and keep supplied spelling. Stack labels above values before cutting the pill and then values. Drop the logo before
+  shortening or hiding the name last (detail). Fit context only in spare rule space, dropping its gauge first, then the
+  whole reading (R-3VV6W). Shrink permission details before scrolling options to keep the draft or open form visible.
+  For R-3WY57's reply ages and live and frozen turn, tool, subagent and approval times, use one shared clock at a time
+  and expose values on demand (detail). Pin subagents above the line. Show confirmed background work on an otherwise
+  idle agent. An optional form keeps Answer on the line even between turns unless a permission request waits. Each
+  undelivered prompt's warning quotes its start where available, says whether it might have reached the agent and counts
+  the prompt's files. For a lasting refusal (R-48MNQ) the card holds no pulse or spinner handle and draws no spinner
+  even under reduced motion.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9/R-47Y29: on macOS, remote loopback links, tunnelable or not, require the remote-host
@@ -891,26 +895,30 @@ The prompt strip (R-QHC43) is attached to the editor, below the draft's chips. U
 and while the surface is inert, no editor is in view, and the strip stands once at the bottom of the pane, with no elbow
 or key hint. While the draft is a picked command and the menu isn't drawn, a pill comes first, with the origin mark and
 a label naming the owner, command and any choice, e.g. `Farhelm /model Pro`. The strip's accessible name keeps all of
-it. Show no key hint beside a pill. The settings follow and a thin rule runs from them to the right edge or, when
-prompts are queued, to `N queued`. With no pill, setting or queued prompt, the key hint (R-P8XKC) takes the settings'
-place.
+it. Show no key hint beside a pill. The known session agent follows any pill even without settings, then the available
+settings follow and a thin rule runs from them to the right edge or, when prompts are queued, to `N queued`. With no
+pill, setting or queued prompt, the key hint (R-P8XKC) takes the settings' place.
 
 Read Model and Effort together from session metadata, taking a pending pick first, then an unverified attempt, then
 current settings. Use choice labels where available, otherwise the exact IDs. Omit Effort if the selected model has none
-specified. Keep the model green. Put the muted qualifier (R-QHC43) beside the selection even for an effort-only change,
-at control size. Never show a qualifier alone. Omit the separate line below the editor and its 17 px allowance. In the
-strip's accessible description keep the full status, the confirmed settings during work and the explanation of an idle
-pick's lifetime (R-51AQN). Escape and direction-isolate host text throughout (R-67S0N).
+specified. Use the same normal terminal foreground and weight for all three values. Keep supplied spelling. Give the
+short agent name bold prompt green on a dark green segment including its point, with the decorative sidebar mark in its
+usual ink to the right. Align the first letter over the elbow when present without a pill. Keep the elbow in its gutter
+with a pill. Keep any applicable fallback hint beside the agent. Put the muted qualifier (R-QHC43) beside the selection
+even for an effort-only change, at control size. Never show a qualifier alone. Omit the separate line below the editor
+and its 17 px allowance. In the strip's accessible description keep the full status, the confirmed settings during work
+and the explanation of an idle pick's lifetime (R-51AQN). Escape and direction-isolate host text throughout (R-67S0N).
 
 Choose the strip's shape by the pane's width, never by the transcript's, which changes with its scrollbar. Only when
 prompts are queued, set aside room for `N queued` first. When something has to give way, take the spacing first, then
 set the count in the app's small text. Cut the pill before cutting any values, the longest first and none to less than
 its label's width. If the qualifier still won't fit, omit it. Keep all labels whole, Permissions and the queued count in
-place. Everything on the strip fits a 320 px pane at the largest text size, in one row or in labels over values. The
-editor's and the form's height budgets count the strip as it is drawn. In a pane too short for all of it the padding
-goes before a line of the draft or an answer does, and values under their labels, with any queued count beside them,
-take at most the size of the compact controls, like the pinned warnings (R-Q52B9). A tick never changes the strip's
-height.
+place. Fit even at 320 px and maximum text size in one row or with labels above values. When tight in a stacked strip,
+move the logo above the name. After the existing cuts omit the logo, then ellipsize the name, omitting its segment if no
+recognizable prefix fits. Keep the known name accessible in full. The editor's and the form's height budgets count the
+strip as it is drawn. In a pane too short for all of it the padding goes before a line of the draft or an answer does,
+and values under their labels, with any queued count beside them, take at most the size of the compact controls, like
+the pinned warnings (R-Q52B9). A tick never changes the strip's height.
 
 Fit the strip without context first. In the rule left over, align the reading (R-3VV6W) to the right edge or, when
 prompts are queued, one cell clear of `N queued`. Measure `Context 100%` at the strip's value size, including gaps and

@@ -322,9 +322,9 @@
 //!
 //! The upload strip has its own space above the activity line. The recording controls and ask bar (R-N40W8) have theirs
 //! below it, so none of them covers the newest rows. The draft's chips are next, and then the prompt strip on the
-//! editor's top edge: model, effort and permissions, with the queue's count at the far end
-//! ([`prompt_strip`]). Once the agent takes no more prompts a calm line replaces the editor beside any
-//! remaining chips, with the strip by itself below it.
+//! editor's top edge. After any picked command come the agent, model, effort and permissions, with the queue's
+//! count at the far end ([`prompt_strip`]). Once the agent takes no more prompts a calm line replaces the editor
+//! beside any remaining chips, with the strip by itself below it.
 //!
 //! An unsent prompt, a refused submission or command, a refused attachment and a paste that came too late each get a
 //! warning between the ask bar and editor (or the closed line), in that order, below the upload strip, and `/clear`'s
@@ -2675,7 +2675,7 @@ pub struct DirectAgentView {
     /// from here.
     strip_fit: prompt_strip::StripFit,
     /// The request, open form or minimized form's Answer row, whichever is closest above the prompt strip.
-    /// Context help can use the space between them (e.g. attachment chips) but must leave the answers uncovered.
+    /// Strip help can use the space between them (e.g. attachment chips) but must leave the answers uncovered.
     context_clearance: Option<Rc<crate::components::HelpClearance>>,
     /// Made at the first draw, which has the window a text input needs.
     composer: Option<Composer>,
@@ -2720,8 +2720,7 @@ pub struct DirectAgentView {
     frame: Option<HostColor>,
     /// The session's agent type is an experimental integration (`LaunchHarness::is_experimental`).
     experimental: bool,
-    /// The session's agent as the slash-command menu marks and names the commands it advertises, from the pushed row
-    /// ([`agent_origin`]).
+    /// The last launch reported for this view's session, shared by the prompt strip and slash commands.
     agent: slash::AgentOrigin,
     /// The session's tunnels, which the terminal set hands its shell tabs, as the agent terminal's are.
     tunnels: Entity<Tunnels>,
@@ -2807,7 +2806,8 @@ impl DirectAgentView {
         let mut view = DirectAgentView {
             frame: chrome::frame_color(&target.session, cx),
             experimental: is_experimental(&target.session, cx),
-            agent: agent_origin(&target.session, cx),
+            agent: agent_origin(&target.session, cx)
+                .unwrap_or_else(|| slash::AgentOrigin::of(None)),
             waiting: drafts::waiting(&target.session, cx),
             outbox,
             recall,
@@ -7717,7 +7717,7 @@ impl DirectAgentView {
     }
 
     /// What the surface takes from the pushed state: the frame's color, whether the agent is experimental, the agent
-    /// the slash-command menu names, the text size, and the tunnel reads that are due (as the terminal's
+    /// the strip and slash-command menu name, the text size, and the tunnel reads that are due (as the terminal's
     /// `follow_store`). Disarm the bar and any open form when the first approval card arrives or the last one goes.
     fn follow_store(&mut self, cx: &mut Context<Self>) {
         let remote = tunnels::session_is_remote(&self.target.session, cx);
@@ -7734,7 +7734,9 @@ impl DirectAgentView {
         self.follow_text_size(cx);
         let frame = chrome::frame_color(&self.target.session, cx);
         let experimental = is_experimental(&self.target.session, cx);
-        let agent = agent_origin(&self.target.session, cx);
+        // A reconnect or a filtered list can temporarily omit the row. The view belongs to one
+        // full session key, so keep its launch until that key reports a replacement.
+        let agent = agent_origin(&self.target.session, cx).unwrap_or(self.agent);
         let exit = exit_offered(&self.target.session, cx);
         if frame != self.frame
             || experimental != self.experimental
@@ -7829,14 +7831,12 @@ fn exit_offered(session: &str, cx: &App) -> Exit {
     if offered { Exit::Restart } else { Exit::Stop }
 }
 
-/// The agent of session `session` as the slash-command menu marks and names the commands it advertises, from the
-/// pushed row's launch through [`crate::harness`] (R-48XTJ); a row not listed yet claims no harness.
-fn agent_origin(session: &str, cx: &App) -> slash::AgentOrigin {
-    let store = session::current_store(cx);
-    let row = store
-        .as_ref()
-        .and_then(|store| store.read(cx).collections().get::<SessionRow>(session));
-    slash::AgentOrigin::of(row.map(|row| &row.info.launch))
+/// Distinguish a missing row from a present launch without a known agent. Only the latter
+/// establishes that the strip should forget an earlier name.
+fn agent_origin(session: &str, cx: &App) -> Option<slash::AgentOrigin> {
+    let store = session::current_store(cx)?;
+    let row = store.read(cx).collections().get::<SessionRow>(session)?;
+    Some(slash::AgentOrigin::of(Some(&row.info.launch)))
 }
 
 /// Live elapsed time compares clocks on two machines. A host ahead of the viewer reads `0:00` until
@@ -12409,7 +12409,8 @@ impl Render for DirectAgentView {
         // the bottom of the pane.
         // Prepare the strip first. Only while its help waits or shows does the protected row need to
         // record its bounds. That row prepaints before the strip, including when a form puts it last.
-        self.context_clearance = ((self.transcript.meta().context.is_some()
+        self.context_clearance = ((self.agent.short_name().is_some()
+            || self.transcript.meta().context.is_some()
             || self.slash.draft.kind.pick().is_some())
             && (self.transcript.ask().is_some() || self.question_waits()))
         .then(Rc::default);
