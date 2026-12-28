@@ -25,6 +25,25 @@ This file holds what applies to every flow and every change under `plans/`, then
 (`plans/AGENTS.md`, "Flows and reading lists"). The details live in `plans/.agents/`; read them when your reading list
 names them, in full.
 
+## Making a product decision from the question alone
+
+For every question, assume the maintainer knows Farhelm but remembers nothing about this change. Give them enough to
+decide even if they jump straight to this item on a long page.
+
+Start with a concrete example. What is someone trying to do? What do they click or type, what do they see next, and what
+happens if they go ahead? Name the controls as they appear. If a warning matters, give the relevant words, where and
+when they appear, whether they interrupt the user and exactly what confirms the action. Check the UI or its
+implementation when the report leaves that unclear. Say what you couldn't establish.
+
+Explain what people can still do, what they lose and how they could recover. For example, "Replace loses the link"
+leaves the reader guessing whether the conversation is gone. Say that replacing deletes the old Farhelm session. You
+can't use Restart on it again. The agent can still have the chat, but you may have to find its conversation ID yourself.
+Explain unfamiliar terms where they come up. Drop invented labels and internal names.
+
+Show how the same example plays out under each realistic choice, including leaving things alone. Separate current
+behavior from the proposal. Make the tradeoff explicit before asking the question. Cut implementation history before
+cutting context the maintainer needs to decide.
+
 ## Unattended means no questions
 
 NOTE: Executors and the monitor run unattended. Nobody watches their conversation, so a question asked there is one

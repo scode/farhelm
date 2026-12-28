@@ -67,9 +67,21 @@ spec-wording framing ("how should we word this rule?"), or opaque spec rule IDs 
 them. For any behavior gap or caveat that needs a decision, open with the user-visible guarantee and the exact
 circumstance where it does not hold (for example: "X is not an absolute guarantee: under circumstance Y, the user sees
 Z. Is that acceptable?"); put spec wording or internal mechanics last or leave them out, and include a rule ID only as a
-parenthetical searchable reference if useful. Before publishing any `Decision needed:` item, check that a Farhelm user
-who has never read the code could understand its first sentence. This applies to both the review page and the
-one-at-a-time walkthrough.
+parenthetical searchable reference if useful. Apply `plans/AGENTS.md`, "Making a product decision from the question
+alone", to each whole item, including FYIs, effort choices, council advice and clarifications on the page or in a
+walkthrough.
+
+Before sharing the page, have a fresh read-only sub-agent check the text the maintainer actually sees. Give it this
+section's reading test and only the visible text for each item, with its heading and options. Exclude collapsed reports,
+code and your background notes. Have it read each question without relying on other items, and each plan without the
+council's answer first. Include every decision and recommendation, even in a large batch. One reader can cover many
+items. Save its findings in the local review directory.
+
+Ask the reader to describe what the user does, what appears where, what happens next, what could be lost or recovered
+and what each choice changes. Have it flag every assumption it had to supply. If it can only repeat the question or has
+to guess, verify the facts, rewrite the item and have a fresh reader check the revision. The council record's separate
+cold read cannot catch missing context in the page summary. When the maintainer asks for clarification, fix the item
+itself, check the other items for the same omission and keep the picker IDs stable.
 
 The page holds every report in `REPORTS.md`, oldest first, cut down to what the maintainer can act on; they made this
 concise form the default on 2026-10-23. Multi-plan pages open with an "At a glance" summary table linking to each plan

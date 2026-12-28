@@ -363,7 +363,8 @@ directly from the settled behavior.
 
 Every planning flow in this file asks its up-front questions using the `interactive-artifact` skill; load and follow it
 by name. One page holds every open question for every plan in the request, so the maintainer can revisit and edit
-answers. Here's what it needs:
+answers. Apply `plans/AGENTS.md`, "Making a product decision from the question alone", to each question. A reader should
+be able to choose from the example and its consequences before reading any quoted rules. Here's what it needs:
 
 - One bordered box per plan, headed by the plan's name in product terms and its slug, with the heading kept in view
   while scrolling. A bare id prefix on each question does not tell the maintainer which plan it is about.
