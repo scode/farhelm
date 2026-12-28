@@ -41,9 +41,9 @@ bulk bar and marks in the session-list part.
   session confirmations (R-CR7XB). A saved Always allow survives an agent Stop refusal. A later Stop covered by that
   permission can close tabs without asking (R-1K60C).
 - R-7KJS4: Where the session list showed open tabs, Stop, Delete or Replace also closes a tab opened too recently for
-  the list to show it or between the prompt and the click (accepted). The prompt need not name the exact tabs. This
-  includes Stop with the prompt skipped. The opening tab takes focus immediately and discards early typing. A failure
-  keeps focus until dismissal or departure.
+  the list to show it, between the prompt and the click, or while a session in a batch waits for its turn (accepted).
+  The prompt need not name the exact tabs. This includes Stop with the prompt skipped. The opening tab takes focus
+  immediately and discards early typing. A failure keeps focus until dismissal or departure.
 - R-A4QZ1: Once the main program has exited, consent for Stop, Delete or Replace also covers its leftover background
   jobs, reaped within the containment limits.
 - R-2SRFP: Only what a destructive action or a launch is shown and fenced against has to be current.
@@ -289,6 +289,11 @@ This holds whether the prompt named open tabs alone or together with stopping th
 
 Accepted gap: a tab opened after such a prompt was shown is closed without its own consent. Why: the user cannot type
 into a tab while the question holds the keyboard.
+
+The same gap is accepted after the answer, or after the click when nothing was asked. In a bulk Stop, Delete or Replace,
+a session with an open tab can wait for its turn, and another tab that opens there meanwhile is closed too, although the
+user may already be typing into it. Why: the user agreed to end this session and close its terminals, and one more
+doesn't change that. A session that showed no tab at the click isn't covered (R-9BG71).
 
 The same gap is accepted when the session list shows another open tab but hasn't yet shown a newly opened one. Stop,
 Delete or Replace closes the new tab too, even though the question didn't count it. This also applies when Skip session

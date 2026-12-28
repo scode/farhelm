@@ -24,10 +24,6 @@ consequences.
   containing an in-progress export can leave a partial file behind even on normal quit. It may contain the credentials
   the user chose to include.
 
-- [`trailing-queued-replace-closes-late-tab.md`](trailing-queued-replace-closes-late-tab.md) — Likely, based on source
-  inspection. When a session already has a tab, a queued Replace can close a second shell that opened and appeared in
-  the list after the user confirmed.
-
 - [`trailing-filtered-restart-forgets-run-change.md`](trailing-filtered-restart-forgets-run-change.md) — Likely, based
   on source inspection. A marked Restart waiting behind another session can stop a newer failed agent if its row leaves
   the list before its turn, even when the app already saw the change.
