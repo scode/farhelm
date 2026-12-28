@@ -62,10 +62,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   disabled-hooks-restart-promises-availability.md. From plan `claude-settings-flag-clash`. Plan:
   `plans/queue/remember-skipped-tracking.md`.
 
-- **Report early output before SSH exits on session connections.** For direct and container connections keep specific
-  SSH failures first. On generic status 255 distinguish host output before command start. Keep output out of logs and
-  agent replies. From plan `ignore-remote-shell-startup-banners`. Plan: `plans/queue/report-ssh-output-before-exit.md`.
-
 - **Show early host output in provisioning reports.** For Setup, Update and Uninstall on SSH and Tailscale, distinguish
   status 255 after output before command start. Prefer specific SSH failures, retain ordinary timeouts and confine a
   short stdout excerpt to the in-app report. From plan `ignore-remote-shell-startup-banners`. Plan:
