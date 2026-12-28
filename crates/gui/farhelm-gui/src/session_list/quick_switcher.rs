@@ -79,7 +79,7 @@
 //!   accepted gap: asking the helm first would slow down every pick for a rare race. A session created just before the
 //!   snapshot is not refused by mistake, because the helm sends its pending changes before it answers a read
 //!   (R-6XCCZ), so the pushed listing is at least as new as the snapshot.
-//! - **Closing.** Escape, Close and a press outside the card close it and return focus to what held it when it opened
+//! - **Closing.** Escape, Close and a press on the backdrop close it and return focus to what held it when it opened
 //!   ([`ReturnTo::Opener`]). The veil takes that press, so it never also reaches the row or terminal under it.
 //! - **Templates.** A query that starts with `tl:` in any ASCII case ([`template_rows::template_query`]) turns the
 //!   card into the templates section: "Templates" for the heading, the templates whose names hold the rest of the
@@ -475,7 +475,7 @@ pub(crate) fn open(
     let mark = Mark::take(cx);
     let switcher = cx.new(|cx| QuickSwitcher::new(list, mode, window, cx));
     let start = switcher.read(cx).input.focus_handle(cx);
-    // Near the window's top, and closed by a press outside the card, as the old switcher was: the layer manager's
+    // Near the window's top, and closed by a press on the backdrop, as the old switcher was: the layer manager's
     // placement for exactly this dialog. The press goes the way Escape goes, so focus returns to the opener.
     let Some(layer) = layers::open_dialog(
         Dialog {

@@ -641,6 +641,8 @@ struct Band {
     drops: Rc<Cell<usize>>,
     root: crate::root::Attachment,
     button: gpui::FocusHandle,
+    /// Where a test hangs a menu, well below the band.
+    anchor: Rc<std::cell::RefCell<Option<crate::layers::Anchor>>>,
     /// Every decision a band row made, in order.
     decided: Rc<std::cell::RefCell<Vec<(Row, PressAction)>>>,
     /// How many times the control's own click ran.
@@ -710,6 +712,12 @@ impl gpui::Render for Band {
                     .w(px(400.))
                     .h(px(200.)),
             )
+            .child(test_support::anchor_element(
+                "band-menu-anchor",
+                &self.anchor,
+                window,
+                cx,
+            ))
             .child(title_band::watch_presses());
         crate::root::wrap(content, &self.root, window, cx)
     }
@@ -720,6 +728,7 @@ struct OpenBand<'a> {
     drops: Rc<Cell<usize>>,
     cx: &'a mut gpui::VisualTestContext,
     button: gpui::FocusHandle,
+    anchor: Rc<std::cell::RefCell<Option<crate::layers::Anchor>>>,
     decided: Rc<std::cell::RefCell<Vec<(Row, PressAction)>>>,
     clicks: Rc<Cell<usize>>,
 }
@@ -736,17 +745,143 @@ fn open_band(cx: &mut TestAppContext) -> OpenBand<'_> {
         drops: received,
         root: crate::root::attach(window, cx),
         button: cx.focus_handle().tab_stop(true),
+        anchor: Rc::default(),
         decided: recorded,
         clicks: counted,
     });
-    let button = cx.update(|_, cx| scene.read(cx).button.clone());
+    let (button, anchor) = cx.update(|_, cx| {
+        let scene = scene.read(cx);
+        (scene.button.clone(), scene.anchor.clone())
+    });
     OpenBand {
         drops,
         cx,
         button,
+        anchor,
         decided,
         clicks,
     }
+}
+
+/// A dialog hides page hitboxes, including the controls that would normally claim a press.
+/// Only row background may still move the window, even on activation or above a split veil.
+#[gpui::test]
+fn a_veiled_title_band_keeps_window_gestures_and_leaves_focus_in_the_dialog(
+    cx: &mut TestAppContext,
+) {
+    let mut band = open_band(cx);
+    band.cx
+        .update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    let inside = test_support::handle(band.cx);
+    let (id, _, _) = test_support::open_dialog(band.cx, vec![("inside", inside.clone())], &inside);
+    for raised in [false, true] {
+        if raised {
+            band.cx
+                .update(|window, cx| crate::layers::above_approval_region(id, window, cx));
+        }
+        test_support::settle(band.cx);
+        for control in ["band-button", "band-text"] {
+            assert_eq!(band.press(control, 1), None);
+            let at = test_support::center(band.cx, control);
+            band.cx.simulate_click(at, gpui::Modifiers::none());
+        }
+        assert_eq!(band.clicks.get(), 0);
+        test_support::keys(band.cx, "tab");
+        let mark = band.cx.update(|window, cx| {
+            assert!(crate::focus::last_input_was_keyboard(window, cx));
+            crate::focus::Mark::take(cx)
+        });
+        assert_eq!(
+            band.press("band-wordmark", 1),
+            Some((Row::AppBar, PressAction::Drag))
+        );
+        band.cx.update(|window, cx| {
+            assert!(crate::focus::has_moved_on(&mark, cx));
+            assert!(!crate::focus::last_input_was_keyboard(window, cx));
+        });
+        assert_eq!(
+            band.press("band-top-row", 2),
+            Some((Row::SessionTop, PressAction::None))
+        );
+        assert_eq!(
+            band.press("band-top-row", 2),
+            Some((Row::SessionTop, PressAction::Zoom))
+        );
+        let at = test_support::center(band.cx, "band-wordmark");
+        let to = test_support::center(band.cx, "outside");
+        band.decided.borrow_mut().clear();
+        test_support::activation_click(band.cx, at, to);
+        assert_eq!(&*band.decided.borrow(), &[(Row::AppBar, PressAction::Drag)]);
+        assert!(test_support::is_open(band.cx, id));
+        assert!(band.cx.update(|window, _| inside.is_focused(window)));
+    }
+    // A card over the split backdrop owns its press even where the title band would drag.
+    let card = crate::layers_tests::install_card(
+        band.cx,
+        Rc::new(|_| Some(gpui::point(gpui::px(420.), gpui::px(0.)))),
+    );
+    let allow = test_support::center(band.cx, "card-allow");
+    assert!(test_support::bounds(band.cx, "band-top-row").contains(&allow));
+    test_support::click(band.cx, "card-allow");
+    assert_eq!(card.answers.get(), 1);
+    assert!(test_support::is_open(band.cx, id));
+}
+
+/// Moving the window must not leave a menu open over the dialog. The press lies outside the menu, so the
+/// menu closes and gives focus back to the dialog, and the same press still starts the window's move
+/// (R-H223C). The dialog itself stays.
+#[gpui::test]
+fn a_veiled_title_band_press_closes_a_menu_over_the_dialog(cx: &mut TestAppContext) {
+    let mut band = open_band(cx);
+    band.cx
+        .update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    let inside = test_support::handle(band.cx);
+    let item = test_support::handle(band.cx);
+    let (dialog, _, _) =
+        test_support::open_dialog(band.cx, vec![("inside", inside.clone())], &inside);
+    let anchor = band.anchor.borrow().clone().unwrap();
+    let menu = test_support::open_menu(band.cx, anchor, vec![("item", item.clone())]);
+    test_support::settle(band.cx);
+    assert!(test_support::is_open(band.cx, menu));
+    assert!(band.cx.update(|window, _| item.is_focused(window)));
+    assert_eq!(
+        band.press("band-wordmark", 1),
+        Some((Row::AppBar, PressAction::Drag))
+    );
+    test_support::settle(band.cx);
+    assert!(!test_support::is_open(band.cx, menu));
+    assert!(test_support::is_open(band.cx, dialog));
+    assert!(band.cx.update(|window, _| inside.is_focused(window)));
+}
+
+/// Keyboard shortcuts opts into backdrop dismissal. A Mac window gesture must leave that
+/// hook untouched, and the next press on the actual backdrop must still reach it.
+#[gpui::test]
+fn veiled_band_presses_leave_shortcuts_open_until_a_backdrop_press(cx: &mut TestAppContext) {
+    let mut band = open_band(cx);
+    let id = band.cx.update(|window, cx| {
+        crate::focus::set_click_focuses_controls(false, cx);
+        crate::shortcuts::open_from_menu(&band.button, &crate::focus::Mark::take(cx), window, cx)
+            .unwrap()
+    });
+    test_support::settle(band.cx);
+    let focus = band.cx.update(|window, cx| window.focused(cx).unwrap());
+    let title = test_support::center(band.cx, "band-wordmark");
+    for button in [gpui::MouseButton::Right, gpui::MouseButton::Middle] {
+        assert_eq!(band.press_at(title, button, 1), None);
+        assert!(test_support::is_open(band.cx, id));
+        assert!(band.cx.update(|window, _| focus.is_focused(window)));
+    }
+    assert_eq!(
+        band.press("band-wordmark", 1),
+        Some((Row::AppBar, PressAction::Drag))
+    );
+    assert!(test_support::is_open(band.cx, id));
+    assert!(band.cx.update(|window, _| focus.is_focused(window)));
+    let outside = gpui::point(gpui::px(4.), gpui::px(80.));
+    assert!(!test_support::bounds(band.cx, "keyboard-shortcuts").contains(&outside));
+    assert_eq!(band.press_at(outside, gpui::MouseButton::Right, 1), None);
+    assert!(!test_support::is_open(band.cx, id));
 }
 
 /// A Mac window can be moved while raising it. Neither text nor a button is a drag
@@ -1268,6 +1403,20 @@ mod mac {
         let divider = test_support::bounds(cx, "sidebar-divider");
         let at = gpui::point(divider.center().x, px(24.));
         assert_eq!(press_at(cx, at), None, "the sidebar's resize edge");
+
+        // The veil hides the ordinary hitboxes. The grip still owns even the part that
+        // overlaps the row, and controls and labels must stay out of the draggable area.
+        let inside = test_support::handle(cx);
+        test_support::open_dialog(cx, vec![("inside", inside.clone())], &inside);
+        test_support::settle(cx);
+        assert_eq!(press_at(cx, at), None);
+        let at = test_support::center(cx, "app-version");
+        assert_eq!(press_at(cx, at), None, "the version text");
+        let at = center(cx, "session-header-stop");
+        assert_eq!(press_at(cx, at), None, "a session action");
+        let at = center(cx, "app-wordmark");
+        assert_eq!(press_at(cx, at), drag(Row::AppBar));
+        assert!(cx.update(|window, _| inside.is_focused(window)));
     }
 
     /// R-N25GD: a tab is one of the band's controls, so a press on it keeps the tab's own

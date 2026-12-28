@@ -437,8 +437,9 @@ superseded: the bridge drives the app by its controls rather than by pixels; typ
 - **The Linux window draws a title bar of its own where the compositor draws none.** R-ZF97Y then said the Linux window
   layout keeps its appearance and gains no drag or zoom (R-8DCBW now covers the bar); under GNOME's Mutter, which draws
   no decorations, the window would otherwise have no title bar at all and could not be moved with the pointer (settled
-  by the migration's coordinator on 2026-11-13). The bar is inert while a dialog is open, as the macOS band is, and
-  under KDE the minimum is 722 by 596, since it is set before the compositor says whether it draws the bar.
+  by the migration's coordinator on 2026-11-13). The bar and the macOS band's empty background still take pointer input
+  while a dialog is open (R-8DCBW, R-H223C). Under KDE the minimum is 722 by 596, since it is set before the compositor
+  says whether it draws the bar.
 - **Text in the title band is not selectable.** In the old app a double-click on the band's text (the version, say)
   selected a word of it; GPUI's labels are not selectable, and the maintainer decided on 2026-11-13 that, apart from the
   terminal and text fields, text is copyable only through the copy buttons and copy menu items the old app had, so no

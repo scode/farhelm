@@ -358,6 +358,9 @@ impl Sidebar {
             .bottom_0()
             .left(px(shown as f32) - px(1.))
             .w(DIVIDER_WIDTH)
+            // The grip overlaps the title rows. Its ordinary pointer block is hidden by a dialog,
+            // but those same pixels must still be excluded from window dragging.
+            .child(crate::desktop::title_band::exclusion())
             .child(self.divider(width, window, cx).grip())
             .into_any_element()
     }

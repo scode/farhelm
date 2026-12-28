@@ -777,7 +777,7 @@ fn open_from_menu(cx: &mut VisualTestContext) {
     assert_eq!(focused_id(cx).as_deref(), Some(CLOSE));
 }
 
-/// R-XAED1, R-N66ZJ: "Keyboard shortcuts is also available from the ? menu", and "Escape, Close or a click outside
+/// R-XAED1, R-N66ZJ: "Keyboard shortcuts is also available from the ? menu", and "Escape, Close or a click on the backdrop
 /// closes Keyboard shortcuts and restores the opener's focus (such as the terminal or ? button)". This runs under the
 /// macOS click rule, where the click that opened the menu left the `?` button unfocused, so R-DK175 returns focus to
 /// where it was before that click: the menu's own close puts it back there before the overview opens, and the overview
@@ -822,7 +822,7 @@ fn the_menu_item_opens_the_overview_and_every_close_returns_focus_where_it_was(
             "escape" => keys(main.cx, "escape"),
             _ => {
                 main.cx
-                    .simulate_click(point(px(4.), px(4.)), Modifiers::none());
+                    .simulate_click(point(px(4.), px(80.)), Modifiers::none());
                 settle(main.cx);
             }
         }

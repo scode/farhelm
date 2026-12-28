@@ -81,6 +81,85 @@ fn press(cx: &mut VisualTestContext, at: Point<Pixels>, count: usize, moving: bo
     test_support::settle(cx);
 }
 
+/// The window bar must work without taking keyboard focus above all three dialogs. A later
+/// backdrop press closes the switcher and shortcuts, while an ordinary dialog stays open.
+#[gpui::test]
+fn title_bar_input_leaves_the_switcher_and_shortcuts_open(cx: &mut TestAppContext) {
+    use crate::actions::{QUICK_SWITCHER_CHORD, THIS_PLATFORM};
+    use crate::session_list::tests::preferences_state;
+    use farhelm_input_mapping::Platform;
+    use farhelm_proto::ui_channel::Preferences;
+
+    let shortcuts = match THIS_PLATFORM {
+        Platform::Mac => "cmd-/",
+        Platform::Linux => "ctrl-shift-/",
+    };
+    for (chord, card) in [
+        (QUICK_SWITCHER_CHORD, "quick-switcher"),
+        (shortcuts, "keyboard-shortcuts"),
+        ("", "panel"),
+    ] {
+        let mut app = cx.new_app();
+        app.update(|cx| {
+            cx.set_global(super::DrawBar);
+            cx.set_global(Commands::default());
+            cx.set_global(Decisions::default());
+        });
+        let main = test_support::open_main(
+            &mut app,
+            vec![
+                test_support::sessions(&["a"]),
+                preferences_state(Preferences {
+                    welcome_seen: Some(true),
+                    visit_history: vec!["a".into()],
+                    ..Preferences::default()
+                }),
+            ],
+        );
+        let cx = main.cx;
+        if chord.is_empty() {
+            let inside = test_support::handle(cx);
+            test_support::open_dialog(cx, vec![("inside", inside.clone())], &inside);
+            test_support::settle(cx);
+        } else {
+            test_support::keys(cx, chord);
+        }
+        let body = test_support::bounds(cx, card);
+        let bar = test_support::bounds(cx, "main-title-bar");
+        assert!(bar.bottom() <= body.top());
+        let focus = cx.update(|window, cx| window.focused(cx).expect("dialog focus"));
+        let at = bar.center();
+        press(cx, at, 1, true);
+        for _ in 0..2 {
+            press(cx, at, 1, false);
+            press(cx, at, 2, false);
+        }
+        assert_eq!(
+            decisions(cx),
+            [PressAction::Drag, PressAction::Zoom, PressAction::Zoom]
+                .map(|action| (Row::LinuxTitleBar, action))
+        );
+        for id in [
+            "title-bar-minimize",
+            "title-bar-maximize",
+            "title-bar-close",
+        ] {
+            test_support::click(cx, id);
+            assert!(test_support::any_open(cx));
+            assert!(cx.update(|window, _| focus.is_focused(window)));
+        }
+        assert_eq!(
+            commands(cx),
+            [Command::Minimize, Command::Zoom, Command::Close]
+        );
+        let outside = point(px(4.), bar.bottom() + px(80.));
+        assert!(!body.contains(&outside));
+        cx.simulate_click(outside, Modifiers::none());
+        test_support::settle(cx);
+        assert_eq!(test_support::any_open(cx), chord.is_empty(), "{card}");
+    }
+}
+
 /// The window draws its own bar only where it must: on Linux when the compositor left the decorations to it, and
 /// never in fullscreen; under a compositor that draws its own title bar, and on macOS, a second bar would stack under
 /// the native one. Specified: client decorations draw it on Linux and nowhere else; server decorations and fullscreen

@@ -16,7 +16,7 @@
 //! - **Refusals.** The chord does nothing while a dialog or menu holds the keyboard (this dialog included), while the
 //!   window is inert, or before the helm's preferences have arrived with the snapshot, which stands in for R-NV6YA's
 //!   "before preferences load", exactly as the quick switcher's chord does.
-//! - **Closing.** Escape, Close and a press outside close it, and focus goes back where it was: to what held it when
+//! - **Closing.** Escape, Close and a press on the backdrop close it, and focus goes back where it was: to what held it when
 //!   the chord opened the dialog (the terminal, usually), or to the `?` button when the menu did.
 //! - **A static table, per platform.** [`sections`] is the old `rows` ported: fixed rows with their chords written out
 //!   for a Mac and for Linux, of which the dialog shows only this build's ([`THIS_PLATFORM`]). It deliberately does not
@@ -354,7 +354,7 @@ pub(crate) fn preferences_arrived(cx: &App) -> bool {
 }
 
 /// Open the dialog, with closing returning focus as `returns_to` says. Focus starts on Close, as the old dialog's did,
-/// and a press on the veil closes it the way Escape does (R-N66ZJ: "Escape, Close or a click outside closes
+/// and a press on the veil closes it the way Escape does (R-N66ZJ: "Escape, Close or a click on the backdrop closes
 /// Keyboard shortcuts").
 fn open(
     platform: Platform,

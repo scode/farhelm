@@ -106,7 +106,8 @@ bell, the host rail's notices and downloads panels, status sounds).
 - R-6E7NY: A question drawn inline in a dialog takes Escape first while focus is in it, as its Cancel.
 - R-KB711: A dialog's Close control goes through the dismissal hook; a popover's outside press (unlike a dismissible
   dialog's veil) and closes by opener, anchor/subject loss, or reset do not.
-- R-H223C: Only a dialog that asks for it closes on a press its veil takes.
+- R-H223C: Only dialogs that opt in dismiss on a backdrop press, through Escape’s dismissal hook. Window title-bar input
+  never counts as a backdrop press.
 - R-9VHNH: Dialogs are centered, or near the window's top when the opener asks.
 - R-SH3DN: An overlay closes when its subject is gone, not when it moves.
 - R-7W585: Auto-closing a menu that opted in (`layers::close_auto`: its items, header or offers changed, the attention
@@ -350,11 +351,14 @@ review
 
 ### R-H223C: Veil presses
 
-A dialog that asks for it (the quick switcher) also closes on a press its veil takes, through Escape's path, so the same
-dismissal hook decides. A press on something drawn above the veil (an approval card, or a menu opened from inside the
-dialog) is not such a press. Any other dialog's veil only takes the press.
+A dialog that asks for it (the quick switcher or Keyboard shortcuts) also closes on a press its veil takes, through
+Escape's path, so the same dismissal hook decides. The veil never treats window title-bar input as a backdrop press. A
+press on something drawn above the veil (an approval card, or a menu opened from inside the dialog) is not such a press.
+Any other dialog's veil only takes the press.
 
 enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::a_press_outside_a_dialog_that_asks_for_it_dismisses_it,
+test:crates/gui/farhelm-gui/src/desktop/tests.rs::a_veiled_title_band_keeps_window_gestures_and_leaves_focus_in_the_dialog,
+test:crates/gui/farhelm-gui/src/desktop/linux_title_bar/tests.rs::title_bar_input_leaves_the_switcher_and_shortcuts_open,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_press_outside_an_ordinary_dialog_leaves_it_open,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_press_on_the_veil_beside_a_menu_over_the_dialog_closes_only_the_menu
 

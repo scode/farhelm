@@ -57,11 +57,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Keep the window title bar usable over dialogs.** Allow Linux dragging, double-click, Minimize, Maximize and Close
-  and Mac dragging. Keep app controls underneath inert. Title-bar input must leave quick switcher and shortcut popups
-  open. Resolve open-dialog-freezes-window-bar.md. From plan `rules-hosts-and-app`. Plan:
-  `plans/queue/keep-modal-window-controls.md`.
-
 - **Keep input-method text inside the active dialog, question or menu.** Reject accessibility focus requests targeting
   the page behind the active layer before keyboard focus changes. Close the momentary escape on a Linux click of the
   menu opener. Preserve independent approval controls. From plan `screen-readers-reach-controls`. Plan:

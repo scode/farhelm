@@ -849,6 +849,7 @@ impl Render for Region {
             .role(Role::Region)
             .aria_label("Requests waiting for your approval")
             .occlude()
+            .child(layers::window_gesture_exclusion())
             .absolute()
             .left(place.left)
             .top(place.top)

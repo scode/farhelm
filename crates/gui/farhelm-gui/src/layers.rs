@@ -48,10 +48,10 @@
 //!   a wide popover near the right edge ended in Kit's frame, outside the page, where R-7RPY1 has a click on a
 //!   terminal link refused while its destination display is not wholly inside the page (popovers moved into the
 //!   content area on 2026-11-16, [`popover_origin`] says more). The notices panels cap their height by the content
-//!   area too, so a full one still fits. A dialog's veil still covers the bar, so the bar stays inert while a dialog
-//!   is open. Under a compositor's decorations and on macOS the content area is the whole window. The pills and the
+//!   area too, so a full one still fits. Dialog veils leave the window's own title bar exposed.
+//!   Under a compositor's decorations and on macOS the content area is the whole window. The pills and the
 //!   approval region are still placed against the whole window.
-//! - **A dialog is modal.** It draws a veil over the window that takes every click. A click on its empty space (label
+//! - **A dialog is modal.** Its veil keeps presses off the page. A click on its empty space (label
 //!   text included, even when selectable) keeps focus on the control in use in the dialogs R-K8WN2 lists, and moves focus to the
 //!   dialog itself in the others ([`Dialog::keeps_focus_on_empty_click`]); a click on a menu's empty space keeps focus
 //!   on its item. Tab stays inside the topmost layer, dialog or menu alike (the focus coordinator walks GPUI's tab
@@ -868,8 +868,8 @@ pub struct Dialog {
     pub on_dismiss: Option<DismissHook>,
     /// Where the dialog sits: [`DialogPlacement::Centered`] for every dialog but the quick switcher.
     pub placement: DialogPlacement,
-    /// Whether a press on the veil, outside the dialog, dismisses it: the old quick switcher closed that way; every
-    /// other dialog passes `false`, and its veil only takes the press. It goes through the same path as Escape
+    /// Whether a press on the veil dismisses the dialog. The switcher and Keyboard shortcuts opt in.
+    /// A window gesture never dismisses either. Dismissal goes through the same path as Escape
     /// ([`dismiss_top`]), so [`Dialog::on_dismiss`] still decides and focus returns as Escape returns it; the veil
     /// still takes the press, so the page behind never sees it. A press on an approval card, drawn above the veil
     /// ([`install_approval_region`]), is the card's and leaves the dialog open, as the old switcher stayed open.
@@ -2945,13 +2945,15 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
                 // An outside press is a press the veil itself takes, not one outside the dialog's bounds: a press on an
                 // occluding surface drawn above the veil (an approval card, a menu) never reaches the veil. The content
                 // occludes so a press on it does not reach the veil either, nor a card under a split dialog's box.
-                let content = content.when(dismissible || split, |content| content.occlude());
-                let veil = div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
+                // Even a non-dismissible body masks the Mac band's backdrop marker.
+                let content = content.occlude().child(window_gesture_exclusion());
+                // The root already sits inside Kit's frame. Move both the split and ordinary
+                // backdrops below the drawn bar, leaving the same space for dialog placement.
+                let bar = crate::desktop::linux_title_bar::drawn_height(window, cx);
+                let page = || div().absolute().top(bar).bottom_0().left_0().w_full();
+                let veil = page()
                     .occlude()
+                    .child(crate::desktop::title_band::veil_region())
                     .bg(theme::color(palette.scrim_dialog));
                 let veil = veil.when(dismissible, |veil| {
                     // Only while this dialog is the top layer the user answers ([`top_layer`]): a press beside a menu
@@ -2973,19 +2975,15 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
                 // beside the dialog goes on to the card or the veil under it.
                 let frame = if split {
                     overlay = overlay.child(gpui::deferred(veil).with_priority(veil_depth));
-                    div().absolute().top_0().left_0().size_full()
+                    page()
                 } else {
                     veil
                 };
-                // The veil covers the whole root view, title bar included, so the bar stays inert; the dialog is
-                // placed below the bar, in the content area (`desktop::linux_title_bar::content_area`). The root view
-                // already sits inside Kit's frame, so the bar's height is the only padding it needs.
-                let bar = crate::desktop::linux_title_bar::bar_height(window);
                 let frame = frame.flex().justify_center();
                 match options.placement {
-                    DialogPlacement::Centered => frame.items_center().pt(bar).child(content),
+                    DialogPlacement::Centered => frame.items_center().child(content),
                     DialogPlacement::Top => {
-                        let height = crate::desktop::linux_title_bar::content_area(window)
+                        let height = crate::desktop::linux_title_bar::area_below(window, bar)
                             .size
                             .height;
                         // A column, so a view that can shrink (`flex_1` and `min_h_0`, a list that scrolls) fits the
@@ -2994,7 +2992,7 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
                         // It is not clipped at the cap: a clip there would also cut off the card's own drop shadow.
                         frame
                             .items_start()
-                            .pt(bar + (height * 0.12).min(px(80.)))
+                            .pt((height * 0.12).min(px(80.)))
                             .child(content.max_h(height * 0.75).flex().flex_col())
                     }
                 }
@@ -3029,6 +3027,7 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
                     // outside it. The card's own scrolling content still takes the wheel; nothing behind it does.
                     content
                         .occlude()
+                        .child(window_gesture_exclusion())
                         .on_mouse_down_out(move |event, window, cx| {
                             close_on_outside_press(id, why, &pressed, event.position, window, cx);
                         })
@@ -3725,6 +3724,12 @@ impl Element for RecordPainted {
     ) {
         self.child.paint(window, cx);
     }
+}
+
+/// A further dialog can cover a layer or approval card. Retain its bounds under that veil
+/// so a press there cannot reach the window's title band through both surfaces.
+pub(crate) fn window_gesture_exclusion() -> impl IntoElement {
+    crate::desktop::title_band::exclusion()
 }
 
 /// The element around the approval region's view: a zero-size box (see [`install_approval_region`] for why) that
