@@ -535,25 +535,24 @@ fn endpoint_urls_and_credential_names_are_checked() {
     assert!(check_recipe(&save).unwrap_err().starts_with("Codex: "));
 }
 
-/// Spec: at most 32 tunnels; sandbox ports are non-zero, unique and not 22;
-/// target ports are non-zero; hosts are DNS names, IPv4 literals or
-/// bracketed IPv6 literals without a leading `-`.
-///
-/// Why: the tunnels PR builds `-R 127.0.0.1:<p>:<host>:<p>` ssh arguments from
-/// these values. Validating here keeps that argv safe (no option-shaped host,
-/// no spaces), and port 22 is the sandbox's own sshd.
-#[test]
-fn tunnels_are_checked() {
-    let check = |tunnels: Vec<Tunnel>| {
-        let mut save = recipe();
-        save.tunnels = tunnels;
-        check_recipe(&save)
-    };
-    let tunnel = |sandbox_port: u16, host: &str, port: u16| Tunnel {
+/// Give the two ports independent values so a test can tell which one
+/// triggered a refusal.
+fn tunnel(sandbox_port: u16, host: &str, port: u16) -> Tunnel {
+    Tunnel {
         sandbox_port,
         host: host.into(),
         port,
-    };
+    }
+}
+
+/// Both save paths accept DNS names, IPv4 and bracketed IPv6. At the
+/// 32-tunnel limit all listeners may reach the same SSH service.
+/// Only the listening side needs a distinct port and reserves 22 for SSH.
+/// Spaces and option-shaped names fall outside the accepted host
+/// spelling even though the relay no longer builds an SSH command (R-EAETN).
+#[test]
+fn tunnels_are_checked() {
+    let mut save = recipe();
     for host in [
         "lb.internal",
         "127.0.0.1",
@@ -561,7 +560,8 @@ fn tunnels_are_checked() {
         "LB-1.Example.com",
         "localhost",
     ] {
-        assert_eq!(check(vec![tunnel(8080, host, 8080)]), Ok(()), "{host:?}");
+        save.tunnels = vec![tunnel(8080, host, 8080)];
+        assert_eq!(check_recipe(&save), Ok(()), "{host:?}");
     }
     for host in [
         "",
@@ -574,24 +574,96 @@ fn tunnels_are_checked() {
         "a_b",
         "-oProxyCommand=x",
     ] {
-        assert!(check(vec![tunnel(8080, host, 8080)]).is_err(), "{host:?}");
+        save.tunnels = vec![tunnel(8080, host, 8080)];
+        assert!(check_recipe(&save).is_err(), "{host:?}");
     }
-    assert!(check(vec![tunnel(0, "h", 1)]).is_err());
-    assert!(check(vec![tunnel(1, "h", 0)]).is_err());
-    assert!(check(vec![tunnel(22, "h", 22)]).is_err());
-    assert!(check(vec![tunnel(8080, "a", 1), tunnel(8080, "b", 2)]).is_err());
+    save.tunnels = (1000..1032).map(|p| tunnel(p, "[::1]", 22)).collect();
+    assert_eq!(check_tunnels(&save.tunnels), Ok(()));
+    assert_eq!(check_recipe(&save), Ok(()));
+    save.tunnels.push(tunnel(1032, "[::1]", 22));
+    let issue = TunnelIssue::TooMany;
+    assert_eq!(check_tunnels_detailed(&save.tunnels), Err(issue.clone()));
     assert_eq!(
-        check(vec![tunnel(8080, "a", 22), tunnel(8081, "a", 22)]),
-        Ok(())
+        check_recipe_detailed(&save),
+        Err(RecipeIssue::Tunnel(issue))
     );
-    assert!(
-        check(
-            (1..=TUNNELS_CAP as u16 + 1)
-                .map(|p| tunnel(1000 + p, "h", p))
-                .collect()
-        )
-        .is_err()
+    assert_eq!(
+        check_recipe(&save).unwrap_err(),
+        "you can configure at most 32 tunnels"
     );
+}
+
+/// The editors need the exact input even when the helm's words are the
+/// same for two fields. Check those words independently so adding a row
+/// number to an editor cannot change a refusal for another caller.
+#[test]
+fn tunnel_errors_identify_the_input_and_keep_the_plain_message() {
+    use TunnelField::{Host, Listener, Port};
+    use TunnelReason::{DuplicateListener, InvalidHost, ReservedListener, ZeroPort};
+
+    let range = "tunnel ports must be from 1 to 65535";
+    for (bad, field, reason, message) in [
+        (tunnel(0, "h", 1), Listener, ZeroPort, range),
+        (tunnel(1, "h", 0), Port, ZeroPort, range),
+        (
+            tunnel(22, "h", 22),
+            Listener,
+            ReservedListener,
+            "choose a different listening port because 22 is reserved for SSH",
+        ),
+        (
+            tunnel(8080, "b", 2),
+            Listener,
+            DuplicateListener(8080),
+            "listening port 8080 is used by two tunnels",
+        ),
+        (
+            tunnel(8081, "", 2),
+            Host,
+            InvalidHost(String::new()),
+            r#""" is not a host name, IPv4 address or bracketed IPv6 address"#,
+        ),
+        (
+            tunnel(8081, "::1", 2),
+            Host,
+            InvalidHost("::1".into()),
+            r#""::1" is not a host name, IPv4 address or bracketed IPv6 address"#,
+        ),
+    ] {
+        let mut save = recipe();
+        save.tunnels = vec![tunnel(8080, "a", 1), bad];
+        let issue = TunnelIssue::Row {
+            index: 1,
+            field,
+            reason,
+        };
+        assert_eq!(check_tunnels_detailed(&save.tunnels), Err(issue.clone()));
+        assert_eq!(
+            check_recipe_detailed(&save),
+            Err(RecipeIssue::Tunnel(issue))
+        );
+        assert_eq!(check_tunnels(&save.tunnels).unwrap_err(), message);
+        assert_eq!(check_recipe(&save).unwrap_err(), message);
+    }
+}
+
+/// Even the last non-tunnel check takes precedence. An editor should never
+/// send the user to a tunnel while a credential selection blocks the save.
+#[test]
+fn recipe_credentials_are_checked_before_tunnels() {
+    let mut save = recipe();
+    save.tunnels = vec![tunnel(22, "h", 1)];
+    assert!(matches!(
+        check_recipe_detailed(&save),
+        Err(RecipeIssue::Tunnel(_))
+    ));
+    save.github_token_credential = Some("invalid name".into());
+    let message = "select a valid GitHub credential name";
+    assert_eq!(
+        check_recipe_detailed(&save),
+        Err(RecipeIssue::Other(message.into()))
+    );
+    assert_eq!(check_recipe(&save).unwrap_err(), message);
 }
 
 /// Spec: the source's JSON is tagged by `kind` in snake case, and a save

@@ -56,7 +56,9 @@
 //!   an input method to commit text to a covered editor (R-XBPQ5). [`undo_stray_focus`] still handles actual escapes.
 //! - **The one move waiting for a frame.** A control the user's action makes appear (the launcher's flags field once
 //!   Custom is chosen, for one) is not drawn while the action is handled, so [`focus_in_layer`] keeps a move to it as
-//!   the window's one pending move and makes it once a frame has drawn the control inside the layer. The hook is the
+//!   the window's one pending move and makes it once a frame has drawn the control inside the layer.
+//!   [`LayerTarget::AfterLayout`] uses the same slot when a form changes size and the old bounds would leave the
+//!   target clipped. The hook is the
 //!   position record every control already draws ([`record_position`] and [`track`]): when the pending target records
 //!   itself while a frame is prepared, the coordinator queues the move with `window.defer`, which GPUI runs once that
 //!   frame is drawn and on screen, where the layer's containment can be read.
@@ -736,8 +738,8 @@ struct PointerLanding {
     shown: Rc<Cell<bool>>,
 }
 
-/// A [`focus_in_layer`] move to a control not drawn yet, kept until the frame that draws it or until something drops
-/// it. Weak, so a target that goes away never keeps its handle alive.
+/// A [`focus_in_layer`] move waiting for the target's next draw, either its first or the first with
+/// fresh bounds. The weak reference lets the target go away while the move is pending.
 struct Pending {
     target: WeakFocusHandle,
     /// The mark of the user's action the move answers: still checked when the move is made.
@@ -993,9 +995,24 @@ pub(crate) fn focus_chosen_approval(copy_id: &FocusHandle, window: &mut Window, 
     }
 }
 
+/// Most actions can use the position on screen. An action that resizes the
+/// scroll region must use the position recorded with the new viewport.
+pub enum LayerTarget<'a> {
+    Current(&'a FocusHandle),
+    /// The caller also invalidates the form so the target gets recorded again.
+    AfterLayout(&'a FocusHandle),
+}
+
+impl<'a> From<&'a FocusHandle> for LayerTarget<'a> {
+    fn from(handle: &'a FocusHandle) -> Self {
+        Self::Current(handle)
+    }
+}
+
 /// Move focus to `target`, a control inside the topmost layer that holds focus (a dialog, or a menu above it), because
-/// of something the user did there, and scroll it into view as after Tab; at once if a frame has drawn `target` there,
-/// or else after the first frame that does. Every move the app makes to another control of the open dialog or menu
+/// of something the user did there, and scroll it into view as after Tab. A handle moves at once if drawn there.
+/// A new control or [`LayerTarget::AfterLayout`] waits for the next draw of that control.
+/// Every move to another control of the open dialog or menu
 /// goes through here, whether it answers the user's action at once or a result that arrives later, and whether
 /// `target` was already drawn or the action makes it appear, and whether the action opens or closes a question drawn
 /// inline in the dialog: choosing Custom in the launcher, for example, moves focus into the permission flags field that
@@ -1019,13 +1036,22 @@ pub(crate) fn focus_chosen_approval(copy_id: &FocusHandle, window: &mut Window, 
 /// that replaces the control holding focus still lands on its target), or if the frame that draws `target` draws it
 /// outside the layer. A pending target must be a Tab stop. Only Tab stops are guaranteed to report their
 /// position, which tells the coordinator the frame has drawn the target.
-pub fn focus_in_layer(target: &FocusHandle, chosen: &Mark, window: &mut Window, cx: &mut App) {
+pub fn focus_in_layer<'a>(
+    target: impl Into<LayerTarget<'a>>,
+    chosen: &Mark,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (target, after_layout) = match target.into() {
+        LayerTarget::Current(handle) => (handle, false),
+        LayerTarget::AfterLayout(handle) => (handle, true),
+    };
     let Some(state) = state(window, cx) else {
         return;
     };
     match in_layer(target, chosen, window, cx) {
-        InLayer::Move => apply_and_reveal(Move::To(target), window, cx),
-        InLayer::Wait => {
+        InLayer::Move if !after_layout => apply_and_reveal(Move::To(target), window, cx),
+        InLayer::Move | InLayer::Wait => {
             debug_assert!(
                 target.tab_stop,
                 "a pending focus_in_layer target must be a Tab stop"
@@ -1158,7 +1184,7 @@ pub(crate) fn focus_after_editor_close(
 
 /// What a [`focus_in_layer`] move may do now, judged against the frame on screen.
 enum InLayer {
-    /// The target is drawn inside the layer: move.
+    /// The target is drawn inside the layer. It can take focus now unless the caller needs fresh bounds.
     Move,
     /// The target, or the layer itself, is not drawn yet: keep the move until a frame draws the target.
     Wait,

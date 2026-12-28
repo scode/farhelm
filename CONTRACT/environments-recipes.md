@@ -49,7 +49,10 @@ Tensorlake hosts in the tensorlake-hosts part.
   Credentials.
 - R-CNNSD: The endpoint picker offers None and endpoint-token names and keeps the choice across URL edits; an
   unavailable choice stays visible but cannot be saved.
-- R-Q5RRJ: A recipe tunnel makes an environment loopback port reach a host and port as seen from the helm's machine.
+- R-Q5RRJ: A recipe tunnel makes an environment loopback port reach a host and port as seen from the helm's machine. In
+  both recipe editors keep the direction and field labels visible on filled rows. Show the 32-tunnel limit beside Add
+  tunnel, which focuses the new Inside port. When Save finds an invalid field, name its row and field and bring it into
+  view whenever showing the failed form (R-MBG7X).
 - R-NHFCJ: Recipes store only credential names (tokens live in the credential catalog); missing or wrong-kind
   credentials and deleting an in-use credential are refused.
 - R-XT92Q: Replacing a named token pushes it to hosts already using it (including connections being acquired); others
@@ -361,7 +364,11 @@ test:crates/farhelm-helm/src/environment/recipes_tests.rs::endpoint_references_s
 
 ### R-Q5RRJ: Recipe tunnels
 
-enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::tunnels_are_checked, review
+enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::tunnels_are_checked,
+test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::tunnel_errors_identify_the_input_and_keep_the_plain_message,
+test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::saving_a_recipe_reveals_the_renumbered_tunnel_port,
+test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::leaving_add_host_reveals_the_invalid_recipe_tunnel,
+review
 
 ### R-NHFCJ: Recipes hold credential names only
 

@@ -2,8 +2,8 @@
 //!
 //! Plain Rust over the shared recipe types, ported nearly verbatim from the old editor's `Draft`, `endpoint_save` and
 //! their helpers (`tensorlake/recipe_editor.rs` at reference commit `24bc0580`). The rules it applies are the helm's
-//! own, shared through `farhelm_proto::recipes` ([`check_recipe`], [`parse_packages`]; the editor checks a new name with
-//! `check_recipe_name` before this), so a refusal the form can explain is said at once rather than after a round trip,
+//! own, shared through `farhelm_proto::recipes` ([`check_recipe_detailed`], [`parse_packages`]). The editor checks
+//! a new name with `check_recipe_name` before this, so the editor can explain a refusal before a round trip,
 //! and the helm checks everything again.
 //!
 //! Here's the TLDR of its rules:
@@ -23,11 +23,11 @@
 //!   nothing the user did not touch, the credential choices included.
 
 use farhelm_proto::recipes::{
-    RecipeBase, RecipeSave, RecipeSize, RecipeView, check_recipe, check_recipe_label, check_size,
-    parse_packages, recipe_label,
+    RecipeBase, RecipeIssue, RecipeSave, RecipeSize, RecipeView, check_recipe_detailed,
+    check_recipe_label, check_size, parse_packages, recipe_label,
 };
 
-use crate::components::tunnel::TunnelDraft;
+use crate::components::tunnel::{DraftError, Location, TunnelDraft, parse_rows};
 // An agent's endpoint draft and mode live with the other shared credential pieces, since an ordinary SSH host's
 // credential choices in Host settings choose the same way; other users import them from there.
 use crate::settings::named_credentials::{AgentMode, EndpointDraft};
@@ -164,7 +164,7 @@ impl Draft {
     /// A size the user changed can go dormant, but never persist untouched defaults for a recipe
     /// with no size. Typing those same defaults counts as leaving them
     /// untouched. An incomplete edit leaves the last saved size alone.
-    pub(in crate::settings) fn to_save(&self) -> Result<RecipeSave, String> {
+    pub(in crate::settings) fn to_save(&self) -> Result<RecipeSave, DraftError> {
         let base = self.recipe_base();
         let size = if base.requires_size() {
             Some(self.size()?)
@@ -174,11 +174,7 @@ impl Draft {
                 .filter(|size| *size != DEFAULT_SIZE || self.saved_size.is_some())
                 .or(self.saved_size)
         };
-        let tunnels = self
-            .tunnels
-            .iter()
-            .map(TunnelDraft::parse)
-            .collect::<Result<Vec<_>, _>>()?;
+        let tunnels = parse_rows(&self.tunnels, Location::Recipe)?;
         let claude = if self.claude_mode == AgentMode::Endpoint {
             Some(
                 self.claude
@@ -198,7 +194,7 @@ impl Draft {
             None
         };
         // Before the trim below, which would take a line break or tab at the edge away from the check in
-        // `check_recipe` and save a label the helm refuses when it is sent as typed.
+        // `check_recipe_detailed` and save a label the helm refuses when it is sent as typed.
         check_recipe_label(&self.label)?;
         let save = RecipeSave {
             label: recipe_label(&self.label),
@@ -211,7 +207,10 @@ impl Draft {
                 .then(|| self.github_token_credential.clone()),
             tunnels,
         };
-        check_recipe(&save)?;
+        check_recipe_detailed(&save).map_err(|issue| match issue {
+            RecipeIssue::Other(message) => DraftError::from(message),
+            RecipeIssue::Tunnel(issue) => DraftError::explain(issue, Location::Recipe),
+        })?;
         Ok(save)
     }
 

@@ -20,8 +20,8 @@
 //!   confirmation goes with it.
 //! - **Save finishes the leave.** Save in the question saves as Save does, and the done answer completes the departure
 //!   it was asked for; a refused save keeps the editor open with the helm's words, as any refused save does. Discard
-//!   leaves at once. The question goes when it is answered, so a refused save shows the ordinary answers again under
-//!   its words.
+//!   leaves at once. The question closes before its Save runs, so a local tunnel refusal can focus the input in
+//!   the editor just as a press of the editor's own Save does.
 //! - **Nothing leaves while a save is out.** Back and Cancel are unavailable while a save or a delete is out, as in the
 //!   old editor, and a close of Add host during a save stays and asks nothing (R-32JTB: waiting for the helm's round
 //!   trip is accepted), as Add host's own dismissal does while it is busy. So the question is never asked over a save
@@ -241,10 +241,10 @@ impl Editor {
             question,
             None,
             &mark,
-            move |departure, _, cx| {
+            move |departure, window, cx| {
                 let _ = save.update(cx, |editor, cx| {
                     let mark = Mark::take(cx);
-                    if editor.save(cx) {
+                    if editor.save_visible(&mark, window, cx) {
                         editor.leaving = Some((departure, mark));
                     }
                 });

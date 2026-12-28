@@ -1,14 +1,16 @@
 //! One outbound tunnel, shared by the recipe editor and Host settings. Each editor owns the list,
 //! the baseline it compares against, and what to do when the user edits or removes a row.
 
-use farhelm_proto::recipes::{Tunnel, check_tunnels};
+use farhelm_proto::recipes::{
+    TUNNELS_CAP, Tunnel, TunnelField, TunnelIssue, TunnelReason, check_tunnels_detailed,
+};
 use gpui::{
     App, ClickEvent, Context, Div, InteractiveElement as _, ParentElement as _, Role, SharedString,
     Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 
 use super::{Button, HoverHelp, TextInput, TextInputEvent, TextInputState, Tier};
-use crate::theme;
+use crate::theme::{self, metrics};
 
 const FIELD_HEIGHT: f32 = 36.;
 
@@ -31,30 +33,113 @@ impl From<&Tunnel> for TunnelDraft {
     }
 }
 
-impl TunnelDraft {
-    /// Parse the fields only. Recipe saves check the result as part of the whole recipe, preserving
-    /// which error the editor shows first. Host settings uses [`parse_tunnels`] for the same checks.
-    pub(crate) fn parse(&self) -> Result<Tunnel, String> {
-        let port = |text: &str| {
-            text.trim()
-                .parse::<u16>()
-                .map_err(|_| "tunnel ports must be from 1 to 65535".to_string())
-        };
-        Ok(Tunnel {
-            sandbox_port: port(&self.sandbox_port)?,
-            host: self.host.trim().to_string(),
-            port: port(&self.port)?,
-        })
+/// The position belongs to the draft that failed. A list limit or another
+/// recipe error has no tunnel input to focus.
+#[derive(Clone, Debug)]
+pub(crate) struct DraftError {
+    pub(crate) message: String,
+    pub(crate) target: Option<(usize, TunnelField)>,
+}
+
+impl From<String> for DraftError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            target: None,
+        }
     }
 }
 
+impl From<&str> for DraftError {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+impl DraftError {
+    /// Display the current row number, even after an earlier row was removed.
+    fn at(index: usize, field: TunnelField, remedy: String) -> Self {
+        Self {
+            message: format!("Tunnel {} — {remedy}", index + 1),
+            target: Some((index, field)),
+        }
+    }
+
+    /// Explain the failed check in the vocabulary of this form. Leave
+    /// untrusted host text in its input rather than quoting it in a prompt.
+    pub(crate) fn explain(issue: TunnelIssue, location: Location) -> Self {
+        let TunnelIssue::Row {
+            index,
+            field,
+            reason,
+        } = issue
+        else {
+            return format!("Remove tunnels until at most {TUNNELS_CAP} remain").into();
+        };
+        let listener = location.listener_label();
+        let remedy = match reason {
+            TunnelReason::ZeroPort => format!(
+                "enter a number from 1 to 65535 for the {}",
+                location.label(field)
+            ),
+            TunnelReason::ReservedListener => {
+                format!("choose a different {listener} because 22 is reserved for SSH")
+            }
+            TunnelReason::DuplicateListener(port) => {
+                format!("choose a different {listener} because another tunnel already uses {port}")
+            }
+            TunnelReason::InvalidHost(host) if host.is_empty() => {
+                "enter the destination host".into()
+            }
+            TunnelReason::InvalidHost(_) => {
+                "enter a hostname, IPv4 address or bracketed IPv6 address in Host".into()
+            }
+        };
+        Self::at(index, field, remedy)
+    }
+}
+
+/// Parse all ports before checking any mapping. Recipe saves have other
+/// checks between these phases, so a semantic error must wait for them.
+pub(crate) fn parse_rows(
+    rows: &[TunnelDraft],
+    location: Location,
+) -> Result<Vec<Tunnel>, DraftError> {
+    rows.iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let port = |text: &str, field| {
+                let text = text.trim();
+                text.parse::<u16>().map_err(|error| {
+                    // A blank row beyond the limit needs removal, not two more ports. Only
+                    // replace a parse failure here so a parseable recipe still checks packages first.
+                    if rows.len() > TUNNELS_CAP {
+                        return DraftError::explain(TunnelIssue::TooMany, location);
+                    }
+                    let label = location.label(field);
+                    let remedy = match error.kind() {
+                        std::num::IntErrorKind::Empty => format!("enter the {label} (1–65535)"),
+                        std::num::IntErrorKind::PosOverflow => {
+                            format!("enter a number from 1 to 65535 for the {label}")
+                        }
+                        _ => format!("enter a number for the {label} (1–65535)"),
+                    };
+                    DraftError::at(index, field, remedy)
+                })
+            };
+            Ok(Tunnel {
+                sandbox_port: port(&row.sandbox_port, TunnelField::Listener)?,
+                host: row.host.trim().to_string(),
+                port: port(&row.port, TunnelField::Port)?,
+            })
+        })
+        .collect()
+}
+
 /// Validate the complete list before a host save. Only the list can tell us about duplicate listeners.
-pub(crate) fn parse_tunnels(rows: &[TunnelDraft]) -> Result<Vec<Tunnel>, String> {
-    let tunnels = rows
-        .iter()
-        .map(TunnelDraft::parse)
-        .collect::<Result<Vec<_>, _>>()?;
-    check_tunnels(&tunnels)?;
+pub(crate) fn parse_tunnels(rows: &[TunnelDraft]) -> Result<Vec<Tunnel>, DraftError> {
+    let tunnels = parse_rows(rows, Location::Host)?;
+    check_tunnels_detailed(&tunnels).map_err(|issue| DraftError::explain(issue, Location::Host))?;
     Ok(tunnels)
 }
 
@@ -66,6 +151,14 @@ pub(crate) enum Location {
 }
 
 impl Location {
+    fn label(self, field: TunnelField) -> &'static str {
+        match field {
+            TunnelField::Listener => self.listener_label(),
+            TunnelField::Host => "destination host",
+            TunnelField::Port => "destination port",
+        }
+    }
+
     fn listener_label(self) -> &'static str {
         match self {
             Self::Recipe => "Inside port",
@@ -136,7 +229,16 @@ impl TunnelRow {
         }
     }
 
-    /// The index is only for the accessible names. A Remove press belongs to the row's key,
+    /// Resolve a failure against the inputs already owned by this row.
+    pub(crate) fn field(&self, field: TunnelField) -> &TextInputState {
+        match field {
+            TunnelField::Listener => &self.sandbox_port,
+            TunnelField::Host => &self.host,
+            TunnelField::Port => &self.port,
+        }
+    }
+
+    /// The index numbers the row for the user. A Remove press belongs to the row's key,
     /// even if another row takes its place before the release. The owner supplies the saved
     /// mapping because Host settings can receive a new list while the recipe baseline stays put.
     pub(crate) fn render(
@@ -144,6 +246,7 @@ impl TunnelRow {
         index: usize,
         busy: bool,
         saved: Option<&TunnelDraft>,
+        invalid: Option<TunnelField>,
         cx: &App,
         remove: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Stateful<Div> {
@@ -160,34 +263,50 @@ impl TunnelRow {
             Location::Host => ("host", "remote-port", "Remove this tunnel from the host"),
         };
         let id = format!("{prefix}-tunnel-{}", self.key);
-        // Give the longer "Remote port" placeholder room without taking width from the hostname.
-        let (listener_width, port_width) = match self.location {
-            Location::Recipe => (96., 96.),
-            Location::Host => (120., 72.),
-        };
-        let port = |suffix: &str, label: &'static str, input: &TextInputState, width: f32| {
-            // The input's element ID doesn't expose its bounds to pointer tests.
-            // Target the fixed-width wrapper so tests click the field a user sees.
+        // Keep the captions with each row as the list scrolls. Only Host
+        // stretches, leaving space for five digits on either side.
+        let field = |suffix: &str, kind: TunnelField, label: &'static str, help: &'static str| {
             let field_id = format!("{id}-{suffix}");
-            let selector = field_id.clone();
+            let caption = format!("{field_id}-label");
+            // Keep repeated text out of the flexible input's sizing probes (R-44AXK).
+            // The two port columns already have fixed widths.
+            let caption_box = if kind == TunnelField::Host {
+                div().w(px(48.))
+            } else {
+                div().w_full()
+            };
+            let selector = if kind == TunnelField::Host {
+                format!("{field_id}-field")
+            } else {
+                field_id.clone()
+            };
             div()
-                .w(px(width))
-                .flex_none()
-                .debug_selector(move || selector)
+                .flex()
+                .flex_col()
+                .gap(px(3.))
                 .child(
-                    TextInput::new(
-                        field_id,
-                        input,
-                        label,
-                        HoverHelp::tooltip("A port from 1 to 65535"),
-                    )
-                    .height(px(FIELD_HEIGHT))
-                    .monospace(),
+                    caption_box
+                        .flex_none()
+                        .debug_selector(move || caption)
+                        .text_size(metrics::TEXT_SM)
+                        .child(label),
+                )
+                .child(
+                    div().debug_selector(move || selector).child(
+                        TextInput::new(field_id, self.field(kind), label, HoverHelp::tooltip(help))
+                            .height(px(FIELD_HEIGHT))
+                            .invalid(invalid == Some(kind))
+                            .monospace(),
+                    ),
                 )
         };
+        let port_help = "A port from 1 to 65535";
         let arrow = |text: &'static str| {
             div()
                 .flex_none()
+                .h(px(FIELD_HEIGHT))
+                .flex()
+                .items_center()
                 .text_color(theme::color(theme::palette(cx).fg_1))
                 .child(text)
         };
@@ -196,45 +315,64 @@ impl TunnelRow {
             .role(Role::Group)
             .aria_label(SharedString::from(format!("Tunnel {number}")))
             .flex()
-            .items_center()
-            .gap(px(6.))
+            .flex_col()
+            .gap(px(4.))
             .w_full()
             .min_w_0()
-            .child(port(
-                listener,
-                self.location.listener_label(),
-                &self.sandbox_port,
-                listener_width,
-            ))
-            .child(arrow("→"))
             .child(
-                div().flex_1().min_w_0().child(
-                    TextInput::new(
-                        format!("{id}-host"),
-                        &self.host,
-                        "Host",
-                        HoverHelp::tooltip(
-                            "Hostname or IP to reach from the machine running the helm",
-                        ),
-                    )
-                    .height(px(FIELD_HEIGHT))
-                    .monospace(),
-                ),
+                div()
+                    .w_full()
+                    .flex_none()
+                    .text_size(metrics::TEXT_SM)
+                    .child(format!("Tunnel {number}")),
             )
-            .child(arrow(":"))
-            .child(port("port", "Port", &self.port, port_width))
             .child(
-                Button::new(
-                    format!("{id}-remove"),
-                    "Remove",
-                    HoverHelp::tooltip(help),
-                    Role::Button,
-                )
-                .accessible_name(format!("Remove tunnel {number}"))
-                .tier(Tier::Neutral)
-                .discards(discards)
-                .disabled(busy)
-                .on_click(remove),
+                div()
+                    .flex()
+                    .items_end()
+                    .gap(px(6.))
+                    .w_full()
+                    .min_w_0()
+                    .child(
+                        field(
+                            listener,
+                            TunnelField::Listener,
+                            self.location.listener_label(),
+                            port_help,
+                        )
+                        .w(px(108.))
+                        .flex_none(),
+                    )
+                    .child(arrow("→"))
+                    .child(
+                        field(
+                            "host",
+                            TunnelField::Host,
+                            "Host",
+                            "Hostname or IP to reach from the machine running the helm",
+                        )
+                        .flex_1()
+                        .min_w_0(),
+                    )
+                    .child(arrow(":"))
+                    .child(
+                        field("port", TunnelField::Port, "Port", port_help)
+                            .w(px(76.))
+                            .flex_none(),
+                    )
+                    .child(
+                        Button::new(
+                            format!("{id}-remove"),
+                            "Remove",
+                            HoverHelp::tooltip(help),
+                            Role::Button,
+                        )
+                        .accessible_name(format!("Remove tunnel {number}"))
+                        .tier(Tier::Neutral)
+                        .discards(discards)
+                        .disabled(busy)
+                        .on_click(remove),
+                    ),
             )
     }
 }

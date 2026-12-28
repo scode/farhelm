@@ -29,6 +29,8 @@
 //!   a refused save would come back under the row as the last build's refusal once the editor closed. A refusal that
 //!   lands after the editor is gone (Settings closed while the save was out) has nowhere else to show, so it stays on
 //!   the key and the row shows it, in the helm's words, until the recipe's next build or save starts.
+//! - **A tunnel error belongs to its draft.** The editor's own Save and the leave question's Save focus the bad
+//!   input. When closing Settings, the close sequence decides whether to show the failed form (R-MBG7X).
 //! - **The answers stay in view.** [`Editor::footer`] gives each dialog the buttons separately from the error and
 //!   busy lines. Both dialogs pin the buttons below the scrolling notices. Settings puts Close beside them.
 //! - **Two hosts, one editor.** Where the editor is open ([`Host`]) decides the little that differs, as the old
@@ -52,7 +54,8 @@ pub(super) use users::InUse as RecipeUsers;
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::recipes::{
-    CreateRecipe, DiskShortfall, RecipeSave, RecipeView, check_recipe_name,
+    CreateRecipe, DiskShortfall, RecipeSave, RecipeView, TUNNELS_CAP, TunnelField,
+    check_recipe_name,
 };
 use gpui::{
     AnyElement, AnyWindowHandle, App, Context, Entity, EntityId, FocusHandle, FontWeight,
@@ -245,6 +248,13 @@ impl Host {
 enum Problem {
     /// Words alone: the form's own, or the helm's.
     Words(HostText),
+    /// A local refusal that also points to one input. The row is a position in the failed
+    /// draft, independent of the key that stays with a row across removals.
+    Tunnel {
+        reason: HostText,
+        index: usize,
+        field: TunnelField,
+    },
     /// A delete refused over the hosts that use the recipe, which are listed rather than described.
     InUse(users::InUse),
 }
@@ -529,6 +539,23 @@ impl Editor {
             .map(|(problem, _)| problem)
     }
 
+    /// Only the draft that produced the error can give its row number meaning. A removal can
+    /// put another row at the same position, even if the invalid input itself is unchanged.
+    fn tunnel_error(&self, cx: &App) -> Option<(usize, TunnelField)> {
+        match self.error(cx)? {
+            Problem::Tunnel { index, field, .. } => Some((*index, *field)),
+            Problem::Words(_) | Problem::InUse(_) => None,
+        }
+    }
+
+    /// The input to reveal for a failed Save. A save or delete clears the old error when it
+    /// starts, so a busy editor has no input to reveal. Settings also uses this when a recipe
+    /// stops a closing save, but only the close sequence knows whether to show that page.
+    pub(in crate::settings) fn invalid_tunnel(&self, cx: &App) -> Option<&TextInputState> {
+        let (index, field) = self.tunnel_error(cx)?;
+        Some(self.tunnels.get(index)?.field(field))
+    }
+
     /// Every text field, for locking them all while a save is out.
     fn inputs(&self) -> impl Iterator<Item = &TextInputState> {
         [
@@ -567,6 +594,24 @@ impl Editor {
             .set_read_only(busy || self.saved.is_some(), cx);
     }
 
+    /// The editor's Save button and its leave question both act on a visible form. The prompt
+    /// has already returned focus by the time it calls us. A closing Settings save calls
+    /// [`Self::save`] directly since the user may be typing on another page.
+    fn save_visible(&mut self, mark: &Mark, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let sent = self.save(cx);
+        if !sent && let Some(input) = self.invalid_tunnel(cx) {
+            // The pinned error takes space from the scrolling form on either mount.
+            let target = input.focus_handle(cx);
+            crate::focus::focus_in_layer(
+                crate::focus::LayerTarget::AfterLayout(&target),
+                mark,
+                window,
+                cx,
+            );
+        }
+        sent
+    }
+
     /// Save (see the module docs): check, then create or update under the recipe's key, and say whether it was sent.
     /// Does nothing while a save or delete is out, when Save is drawn busy.
     pub(in crate::settings) fn save(&mut self, cx: &mut Context<Self>) -> bool {
@@ -586,8 +631,18 @@ impl Editor {
         }
         let recipe = match draft.to_save() {
             Ok(recipe) => recipe,
-            Err(reason) => {
-                self.fail(capitalize_validation(reason), draft, cx);
+            Err(error) => {
+                let reason = HostText::from_host(capitalize_validation(error.message));
+                let problem = match error.target {
+                    Some((index, field)) => Problem::Tunnel {
+                        reason,
+                        index,
+                        field,
+                    },
+                    None => Problem::Words(reason),
+                };
+                self.error = Some((problem, draft));
+                cx.notify();
                 return false;
             }
         };
@@ -690,11 +745,13 @@ impl Editor {
         cx.notify();
     }
 
-    /// Add tunnel: a new empty row at the end.
+    /// Start typing in the new Inside port. Only an explicit Add asks for focus, so loading
+    /// existing tunnels still leaves the editor's opening focus to its host.
     fn add_tunnel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy() {
             return;
         }
+        let mark = Mark::take(cx);
         let row = TunnelRow::new(
             self.next_tunnel,
             Location::Recipe,
@@ -704,7 +761,9 @@ impl Editor {
             |_, cx| cx.notify(),
         );
         self.next_tunnel += 1;
+        let listener = row.field(TunnelField::Listener).focus_handle(cx);
         self.tunnels.push(row);
+        crate::focus::focus_in_layer(&listener, &mark, window, cx);
         cx.notify();
     }
 
@@ -815,9 +874,9 @@ impl Editor {
                 // out, which has the busy look on Delete.
                 .busy(this.saving)
                 .disabled(this.deleting)
-                .on_click(move |_, _, cx| {
+                .on_click(move |_, window, cx| {
                     let _ = weak.update(cx, |editor, cx| {
-                        editor.save(cx);
+                        editor.save_visible(&Mark::take(cx), window, cx);
                     });
                 })
             };
@@ -841,7 +900,7 @@ impl Editor {
                 .gap(px(8.))
                 .children(error.map(|problem| {
                     match problem {
-                        Problem::Words(reason) => {
+                        Problem::Words(reason) | Problem::Tunnel { reason, .. } => {
                             choices::failure_outcome("recipe-editor-error", reason, cx)
                                 .into_any_element()
                         }
@@ -1184,16 +1243,22 @@ impl Render for Editor {
                     ),
             );
 
+        let invalid = self.tunnel_error(cx);
         let tunnels = self.tunnels.iter().enumerate().map(|(index, row)| {
             let key = row.key;
             let weak = weak.clone();
             // Loaded keys are the original indices. Removing a row changes only the visible
             // numbering, and added rows have no saved counterpart.
             let saved = self.baseline.tunnels.get(key as usize);
-            row.render(index, busy, saved, cx, move |_, _, cx| {
+            let field = invalid
+                .filter(|(row, _)| *row == index)
+                .map(|(_, field)| field);
+            row.render(index, busy, saved, field, cx, move |_, _, cx| {
                 let _ = weak.update(cx, |editor, cx| editor.remove_tunnel(key, cx));
             })
         });
+        // The cap applies on Save. As before, the draft can have extra rows.
+        let limit = format!("Up to {TUNNELS_CAP} tunnels per recipe");
         let add_tunnel = Button::new(
             "recipe-add-tunnel",
             "Add tunnel",
@@ -1321,7 +1386,20 @@ impl Render for Editor {
                         .flex_col()
                         .gap(px(LABEL_GAP))
                         .children(tunnels)
-                        .child(div().flex().child(add_tunnel)),
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .flex_wrap()
+                                .gap(px(EDITOR_GAP))
+                                .child(add_tunnel)
+                                .child(
+                                    choices::help(limit.clone(), cx)
+                                        .id("recipe-tunnels-limit")
+                                        .role(Role::Note)
+                                        .aria_label(limit),
+                                ),
+                        ),
                 )
                 // A note with its words as its name, as a host's tunnel settings have, because it says who can connect.
                 .child(

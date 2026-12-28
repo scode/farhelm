@@ -23,7 +23,7 @@ use std::rc::Rc;
 use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::host_appearance::{HostColor, HostIcon};
-use farhelm_proto::recipes::EndpointView;
+use farhelm_proto::recipes::{EndpointView, Tunnel, TunnelField};
 use farhelm_proto::ui_channel::{
     CollectionChanges, HostCredentialDelivery, HostCredentialsView, HostStateView, HostView,
 };
@@ -4766,25 +4766,133 @@ fn tunnel_port(cx: &mut VisualTestContext) -> String {
     })
 }
 
+/// Kit gives every field the same id. Check the specific row and field before sending it any text.
+fn check_tunnel_focus(cx: &mut VisualTestContext, index: usize, field: TunnelField) {
+    let editor = dialog(cx);
+    assert!(
+        cx.update(|window, cx| {
+            editor
+                .read(cx)
+                .tunnels
+                .as_ref()
+                .expect("SSH host")
+                .read(cx)
+                .input(index, field)
+                .focus_handle(cx)
+                .is_focused(window)
+        }),
+        "expected focus on tunnel {} {field:?}",
+        index + 1
+    );
+}
+
 /// Replace the first field through the input handler. Check focus before sending text, since the page scrolls.
 fn type_remote_port(cx: &mut VisualTestContext, port: &str) {
     click_shown(cx, "host-tunnel-1-remote-port");
-    let editor = dialog(cx);
-    assert!(cx.update(|window, cx| {
-        editor
-            .read(cx)
-            .tunnels
-            .as_ref()
-            .expect("SSH host")
-            .read(cx)
-            .remote_input()
-            .focus_handle(cx)
-            .is_focused(window)
-    }));
+    check_tunnel_focus(cx, 0, TunnelField::Listener);
     select_all_text(cx);
     cx.simulate_input(port);
     settle(cx);
     assert_eq!(tunnel_port(cx), port);
+}
+
+/// Add and a registry refresh both append rows. Only Add should move focus. After
+/// removing an earlier row, Save must name the new position, reveal the missing destination
+/// port above the pinned failure and send the corrected list only when asked again.
+#[test]
+fn tunnel_add_and_save_focus_the_field_in_the_current_draft() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx) = open_build_box(cx);
+        show(cx, Page::Tunnels);
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        settle(cx);
+        let before = crate::test_support::focused_handle(cx);
+        let mut mappings: Vec<_> = (8080..8087)
+            .map(|sandbox_port| Tunnel {
+                sandbox_port,
+                host: "localhost".into(),
+                port: 3000,
+            })
+            .collect();
+        push_build_box(
+            &mut helm,
+            |view| view.outbound_tunnels = Some(mappings.clone()),
+            cx,
+        );
+        assert!(cx.update(|window, _| before.is_focused(window)));
+        assert_eq!(tunnel_port(cx), "8080");
+        assert!(
+            label(cx, "host-tunnels-warning")
+                .unwrap()
+                .contains("other users")
+        );
+        reveal(cx, "host-tunnel-1-remote-port-label");
+        let body = bounds(cx, "host-settings-body");
+        for id in [
+            "host-tunnel-1-remote-port-label",
+            "host-tunnel-1-host-label",
+            "host-tunnel-1-port-label",
+        ] {
+            let caption = bounds(cx, id);
+            assert!(
+                caption.left() >= body.left()
+                    && caption.right() <= body.right()
+                    && caption.size.width > px(0.)
+                    && caption.size.height > px(0.),
+                "{id}: {caption:?} in {body:?}"
+            );
+        }
+
+        click_shown(cx, "host-tunnel-add");
+        check_tunnel_focus(cx, 7, TunnelField::Listener);
+        cx.simulate_input("9000");
+        settle(cx);
+        keys(cx, "tab");
+        check_tunnel_focus(cx, 7, TunnelField::Host);
+        cx.simulate_input("localhost");
+        settle(cx);
+        // Removing the first row both renumbers the draft and puts the incomplete
+        // row below the fold. Its input id follows its key through that change.
+        click_shown(cx, "host-tunnel-1-remove");
+        mappings.remove(0);
+        assert_eq!(tunnel_port(cx), "8081");
+        assert_eq!(label(cx, "host-tunnel-8").as_deref(), Some("Tunnel 7"));
+        let port = "host-tunnel-8-port";
+        assert!(bounds(cx, port).top() >= bounds(cx, "host-settings-body").bottom());
+        click(cx, "host-tunnels-save");
+        assert!(helm.commands().is_empty());
+        assert_eq!(
+            label(cx, "host-tunnels-error").as_deref(),
+            Some("Tunnel 7 — enter the destination port (1–65535)")
+        );
+        check_tunnel_focus(cx, 6, TunnelField::Port);
+        let (body, at) = (bounds(cx, "host-settings-body"), bounds(cx, port));
+        assert!(
+            at.top() >= body.top() && at.bottom() <= body.bottom(),
+            "{at:?} in {body:?}"
+        );
+
+        cx.simulate_input("22");
+        settle(cx);
+        assert!(!drawn(cx, "host-tunnels-error"));
+        assert!(helm.commands().is_empty());
+        click(cx, "host-tunnels-save");
+        mappings.push(Tunnel {
+            sandbox_port: 9000,
+            host: "localhost".into(),
+            port: 22,
+        });
+        let sent = helm.commands();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            (sent[0].method, sent[0].path.as_str()),
+            (Method::Put, "/api/hosts/2/tunnels")
+        );
+        assert_eq!(
+            sent[0].body,
+            Some(json!({"expected_identity": null, "tunnels": mappings}))
+        );
+    });
 }
 
 /// Removing the stored mapping drops no typing. Once the user edits a port,
@@ -4943,7 +5051,8 @@ fn saving_tunnels_holds_close_and_waits_for_a_launch(cx: &mut TestAppContext) {
     assert!(!any_open(cx));
 }
 
-/// Port 22 is reserved before dispatch. Clearing the last row still needs a real save, and a refused clear
+/// The reserved port belongs to the listener, so Save should return focus there.
+/// Clearing the last row still needs a real save, and a refused clear
 /// must leave the empty draft intact until the user discards it.
 #[gpui::test]
 fn a_refused_clear_keeps_the_empty_tunnel_draft(cx: &mut TestAppContext) {
@@ -4953,8 +5062,9 @@ fn a_refused_clear_keeps_the_empty_tunnel_draft(cx: &mut TestAppContext) {
     assert!(helm.commands().is_empty());
     assert_eq!(
         label(cx, "host-tunnels-error").as_deref(),
-        Some("Choose a different listening port because 22 is reserved for SSH")
+        Some("Tunnel 1 — choose a different Remote port because 22 is reserved for SSH")
     );
+    check_tunnel_focus(cx, 0, TunnelField::Listener);
     click_shown(cx, "host-tunnel-1-remove");
     assert!(!drawn(cx, "host-tunnels-error"));
     click(cx, "host-tunnels-save");

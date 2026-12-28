@@ -63,7 +63,8 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
 - R-V4D20: Inside the open dialog, a move to another control goes through `focus::focus_in_layer`.
 - R-895Y0: Both do nothing once the user has moved on; `focus_in_layer` also refuses once focus left the dialog.
 - R-FZ5CF: In the open dialog or menu, a move to a control not drawn yet waits as the window's one pending move until a
-  frame draws it; on the page, `focus::focus_control` moves focus at once.
+  frame draws it. An action that resizes the scroll region and requests a redraw can ask a drawn Tab stop to wait for
+  fresh bounds the same way. On the page, `focus::focus_control` moves focus at once.
 - R-RW94D: Any other focus move drops the pending move, and area code never schedules a focus move on a frame itself
   (exception in detail); an action, or an update that takes a control away (pushed, or an answer from the helm), may
   name where recovery goes for one frame, via `focus::recover_in_layer_to`. For a control under another layer, the
@@ -214,13 +215,16 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::a_waiting_focus_in_layer_is_drop
 ### R-FZ5CF: The one move waiting for a frame
 
 In the open dialog or menu, a control that is not drawn yet (one the action itself makes appear, or any control of a
-dialog opened in the same update) becomes the window's one pending move (`focus::focus_in_layer`). The coordinator makes
-it, with the same checks, once a frame has drawn the control: the position record every control draws while a frame is
+dialog opened in the same update) becomes the window's one pending move (`focus::focus_in_layer`). An action that
+resizes the scroll region and requests a redraw can use `LayerTarget::AfterLayout` for a drawn Tab stop. This puts the
+move in the same slot so a pinned error can take its space before the field scrolls into view. The coordinator makes it,
+with the same checks, once a frame has drawn the control: the position record every control draws while a frame is
 prepared tells it the target was drawn, and the move runs once that frame is drawn. On the page `focus::focus_control`
 keeps no pending move: it moves focus at once, also to a control that the same update makes appear, and doesn't scroll
 to one that isn't drawn yet (R-RQADB).
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::focus_in_layer_waits_for_the_frame_that_draws_its_target,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_drawn_control_can_wait_for_fresh_bounds,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::focus_in_layer_asked_as_its_dialog_opens_moves_after_the_first_frame
 
 ### R-RW94D: Newer moves win
