@@ -253,7 +253,14 @@ impl Harness<'_> {
                 let [label, value] = &texts[..] else {
                     panic!("{id} draws its label and its value: {texts:?}");
                 };
-                let name = test_support::spoken(node).unwrap_or_default().to_owned();
+                // The accessible control includes the timing cue. Only its inner
+                // pair is guaranteed to contain exactly two text runs.
+                let control = format!("prompt-control-{}", label.text);
+                let target = nodes
+                    .iter()
+                    .find(|n| n.element_id.as_deref() == Some(control.as_str()))
+                    .unwrap();
+                let name = test_support::spoken(target).unwrap_or_default().to_owned();
                 Some((
                     node.bounds.left(),
                     (label.text.to_string(), plain(&value.text), name),
@@ -576,6 +583,7 @@ fn the_strip_follows_the_hosts_selection() {
         check(&mut h, "B", Some("High"), None);
         h.send(turn_one_started());
         check(&mut h, "B", Some("High"), Some("Next turn"));
+        assert!(h.has_element("direct-agent-model-timing"));
         assert_eq!(
             h.strip_description().unwrap(),
             format!(
@@ -1790,13 +1798,13 @@ fn context_belongs_to_the_live_attachment() {
     });
 }
 
-/// Why: the settings are something to read, not controls. As tab stops they would stand between the user and the editor
-/// (R-7Q1B1).
+/// The settings have a shared stop before Transcript. Preserve the user's
+/// single Shift+Tab from the editor to the transcript (R-7Q1B1).
 ///
 /// Spec: with the agent, all three settings and context shown, Shift+Tab goes from the editor to the transcript
 /// and Tab back to the editor and then out of the surface.
 #[test]
-fn the_strip_adds_no_tab_stops() {
+fn the_strip_keeps_transcript_next_to_the_editor() {
     with_real_text_system(|cx| {
         let mut h = harness(cx);
         h.attach(advertising(
@@ -1925,5 +1933,578 @@ fn reading_back_while_the_agent_writes_leaves_the_draft_alone() {
         assert_eq!(places(&mut h), before);
         assert!(h.editor_focused());
         assert_eq!(h.read(|view, cx| view.draft(cx)), Some("x".repeat(65)));
+    });
+}
+
+/// The same gesture must work on a clipped value and a full-width one.
+/// Neither a preview nor a click may turn a draft into a slash command.
+#[test]
+fn hovering_and_picking_a_model_keeps_the_editor() {
+    for (width, agent) in [
+        (390., LaunchHarness::AntigravityAcp),
+        (1050., LaunchHarness::CodexDirect),
+    ] {
+        with_real_text_system(|cx| {
+            let mut h = harness_with_sessions(cx, direct_sessions_for(agent), vec![]);
+            h.attach(advertising(
+                snapshot(vec![], None, vec![]),
+                models_with("a", &[("a", "Current long model name"), ("b", "Other")]),
+            ));
+            h.choose();
+            h.pane_width(width);
+            h.type_in("Check the tests too.");
+            h.present();
+            let at = h.strip().settings[0].pair.center();
+            h.rest_on(at);
+            assert!(!h.has_element("prompt-setting-menu"));
+            advance(h.cx, Duration::from_millis(300));
+            h.present();
+            assert!(h.editor_focused());
+            assert!(h.has_element("prompt-setting-menu"));
+            h.click_row(&format!("strip-{}", choice_row("b")));
+            assert_eq!(h.sent(), [set_config("model", "b")]);
+            assert!(h.editor_focused());
+            assert_eq!(
+                h.read(|view, cx| view.draft(cx)).as_deref(),
+                Some("Check the tests too.")
+            );
+            assert!(!h.has_element("prompt-setting-menu"));
+        });
+    }
+}
+
+/// The strip adds one stop, leaving Shift+Tab to Transcript intact.
+/// Dismissing the menu returns to the setting. Choosing moves to the editor.
+#[test]
+fn the_settings_share_a_stop_before_transcript() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(advertising(
+            snapshot(vec![], None, vec![]),
+            models_with("a", &[("a", "A"), ("b", "B")]),
+        ));
+        h.choose();
+        // With macOS keyboard navigation off, the setting still opens
+        // a popup. It remains reachable when Tab skips ordinary buttons.
+        h.cx.update(|_, cx| {
+            crate::focus::set_click_focuses_controls(false, cx);
+            crate::focus::follow_tab_reach(
+                std::rc::Rc::new(|| crate::focus::TabReach::TextFieldsAndPopups),
+                cx,
+            );
+        });
+        h.type_in("Still composing");
+        h.present();
+        keys(h.cx, "shift-tab shift-tab right enter");
+        h.present();
+        keyboard(&mut h, "enter", true);
+        assert!(h.sent().is_empty());
+        assert!(h.has_element("prompt-setting-menu"));
+        keys(h.cx, "escape");
+        h.present();
+        assert!(!h.has_element("prompt-setting-menu"));
+        assert!(h.sent().is_empty());
+        keys(h.cx, "enter down enter");
+        h.present();
+        assert_eq!(h.sent(), [set_config("effort", "high")]);
+        assert!(h.editor_focused());
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("Still composing")
+        );
+    });
+}
+
+/// A passive menu must never intercept the editor's turn or queue shortcut.
+/// A focused one must never pass Escape on to the running turn.
+#[test]
+fn a_setting_preview_leaves_escape_with_the_editor() {
+    for queued in [false, true] {
+        with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            let snapshot = snapshot(vec![], turn_one(), vec![]);
+            let event = if queued {
+                holding(snapshot, &["queued"])
+            } else {
+                snapshot
+            };
+            h.attach(advertising(event, settings()));
+            h.choose();
+            h.present();
+            let at = h.strip().settings[0].pair.center();
+            h.rest_on(at);
+            advance(h.cx, Duration::from_millis(300));
+            h.present();
+            assert!(h.has_element("prompt-setting-menu"));
+            h.press_without_moving("escape");
+            // The snapshot already identifies the held prompt. Escape
+            // can retract it directly without racing an in-flight send.
+            assert_eq!(h.sent(), [if queued { retract(1) } else { stop(1) }]);
+        });
+    }
+}
+
+/// The first frame of a question belongs to the question. A held key that
+/// used to point at a model must neither pick it nor answer the question.
+#[test]
+fn a_request_retires_the_open_setting() {
+    for from_keyboard in [false, true] {
+        with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.attach(advertising(
+                snapshot(vec![], turn_one(), vec![]),
+                settings(),
+            ));
+            h.choose();
+            h.present();
+            if from_keyboard {
+                keys(h.cx, "shift-tab shift-tab enter");
+            } else {
+                let at = h.strip().settings[0].pair.center();
+                h.click_at(at);
+            }
+            h.present();
+            assert!(h.has_element("prompt-setting-menu"));
+            h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+                "request", None,
+            )));
+            assert!(!h.has_element("prompt-setting-menu"));
+            keyboard(&mut h, "enter", true);
+            assert!(h.sent().is_empty());
+        });
+    }
+}
+
+/// A fresh menu should scroll to the current choice, even when its name
+/// collides with every other name. The ID is what Enter sends.
+#[test]
+fn a_long_setting_menu_starts_at_the_reported_id() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let ids: Vec<_> = (0..30).map(|i| format!("model{i}")).collect();
+        let choices: Vec<_> = ids.iter().map(|id| (id.as_str(), "Shared")).collect();
+        h.attach(advertising(
+            snapshot(vec![], None, vec![]),
+            models_with("model25", &choices),
+        ));
+        h.choose();
+        h.pane_width(390.);
+        h.present();
+        let at = h.strip().settings[0].pair.center();
+        h.click_at(at);
+        h.present();
+        let menu = h.element_bounds("prompt-setting-menu");
+        h.pane_width(280.);
+        h.present();
+        assert!(h.element_bounds("prompt-setting-menu").size.width <= px(264.));
+        h.pane_width(390.);
+        h.present();
+        assert_eq!(h.element_bounds("prompt-setting-menu"), menu);
+        let selected = h.element_bounds(&format!("strip-{}", choice_row("model25")));
+        assert!(selected.top() >= menu.top() && selected.bottom() <= menu.bottom());
+        for _ in 0..5 {
+            keys(h.cx, "down");
+            h.present();
+        }
+        let first = h.element_bounds(&format!("strip-{}", choice_row("model0")));
+        assert!(
+            first.top() >= menu.top() && first.bottom() <= menu.bottom(),
+            "{first:?} {menu:?}"
+        );
+        // The last row is not the end of the explanation. Page keys
+        // must leave the arrow selection alone while revealing the note.
+        keys(h.cx, "end");
+        h.present();
+        let note = h.element_bounds("setting-menu-note");
+        assert!(note.bottom() <= menu.bottom() + px(1.), "{note:?} {menu:?}");
+        keys(h.cx, "down enter");
+        assert_eq!(h.sent(), [set_config("model", "model1")]);
+    });
+}
+
+/// Withdrawal and reconnect can both put a new action under a held press.
+/// Neither release can pick it, even when the replacement has the same name.
+#[test]
+fn a_setting_press_belongs_to_one_offer_on_one_connection() {
+    for reconnect in [false, true] {
+        with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            let offer = |id| models_with("a", &[("a", "A"), (id, "B")]);
+            let snapshot = || advertising(snapshot(vec![], None, vec![]), offer("b"));
+            h.attach(snapshot());
+            h.choose();
+            h.type_in("Keep me");
+            h.present();
+            let target = h.strip().settings[0].pair.center();
+            h.click_at(target);
+            h.present();
+            let at = h
+                .element_bounds(&format!("strip-{}", choice_row("b")))
+                .center();
+            h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            if reconnect {
+                h.fake().drop_proven_link();
+                h.fake().attach();
+                deliver(&mut h.fake(), snapshot());
+                h.fake().replay_complete();
+                settle(h.cx);
+            } else {
+                h.send(DirectAgentOutput::SessionMetaUpdated(offer("replacement")));
+            }
+            h.present();
+            h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+            settle(h.cx);
+            assert!(!h.has_element("prompt-setting-menu"));
+            assert!(h.sent().is_empty());
+            assert_eq!(
+                h.read(|view, cx| view.draft(cx)).as_deref(),
+                Some("Keep me")
+            );
+            if !reconnect {
+                assert_eq!(
+                    test_support::label(h.cx, REFUSAL_ID).as_deref(),
+                    Some(super::super::view::PICK_WITHDRAWN_TEXT)
+                );
+            }
+        });
+    }
+}
+
+/// A diagonal crossing can leave the anchor before entering the menu.
+/// Switching fields during that grace period must not restart the dwell.
+#[test]
+fn a_preview_switches_immediately_and_survives_the_gap() {
+    with_real_text_system(|cx| {
+        let mut h = showing(cx, ["A", "Low", "Default"]);
+        h.choose();
+        h.present();
+        let strip = h.strip();
+        h.rest_on(strip.settings[0].pair.center());
+        advance(h.cx, Duration::from_millis(300));
+        h.present();
+        let model = h.element_bounds("prompt-setting-menu");
+        h.rest_on(strip.settings[1].pair.center());
+        h.present();
+        let effort = h.element_bounds("prompt-setting-menu");
+        assert!(effort.size.width < model.size.width);
+        let mut gap = strip.settings[1].pair.center();
+        gap.y = effort.bottom() + px(1.);
+        h.rest_on(gap);
+        advance(h.cx, Duration::from_millis(200));
+        h.rest_on(effort.center());
+        advance(h.cx, Duration::from_millis(300));
+        assert!(h.has_element("prompt-setting-menu"));
+        assert!(h.editor_focused());
+        assert!(h.sent().is_empty());
+    });
+}
+
+/// An effort shared by two models is current only for the old one.
+/// The row for the new model must keep its pending mark until confirmation,
+/// even when the two IDs are byte-for-byte identical.
+#[test]
+fn the_same_effort_on_a_new_model_is_still_a_pick() {
+    with_real_text_system(|cx| {
+        let mut h =
+            harness_with_sessions(cx, direct_sessions_for(LaunchHarness::CodexDirect), vec![]);
+        let mut meta = models_with("a", &[("a", "A"), ("b", "B")]);
+        meta.mid_turn_behavior = MidTurnBehavior::Steer;
+        meta.config_options[0].pending = Some("b".into());
+        meta.config_options[1].pending = Some("low".into());
+        meta.selection_phase = Some(SelectionPhase::NextStart);
+        h.attach(advertising(snapshot(vec![], None, vec![]), meta.clone()));
+        h.choose();
+        h.present();
+        let at = h.strip().settings[1].pair.center();
+        h.click_at(at);
+        h.present();
+        let label = |h: &mut Harness<'_>| {
+            test_support::label(
+                h.cx,
+                &format!(
+                    "strip-{}-choice-effort-6-effort-low",
+                    super::super::slash::MENU_ID
+                ),
+            )
+            .unwrap()
+        };
+        assert!(label(&mut h).contains("Next turn"));
+        assert!(!label(&mut h).contains("Current"));
+        meta.config_options[0].current = "b".into();
+        for option in &mut meta.config_options {
+            option.pending = None;
+        }
+        meta.selection_phase = None;
+        h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+        h.present();
+        assert!(label(&mut h).contains("Current"));
+        assert!(h.sent().is_empty());
+    });
+}
+
+/// A fast pointer skips the gap entirely. GPUI may deliver the panel's
+/// enter before the setting's leave in that single move.
+#[test]
+fn a_direct_move_to_a_choice_keeps_the_preview_open() {
+    with_real_text_system(|cx| {
+        let mut h = showing(cx, ["A", "Low", "Default"]);
+        h.choose();
+        h.present();
+        let at = h.strip().settings[0].pair.center();
+        h.rest_on(at);
+        advance(h.cx, Duration::from_millis(300));
+        h.present();
+        let row = test_support::center(h.cx, "prompt-setting-choice-0");
+        h.rest_on(row);
+        h.type_in("x");
+        advance(h.cx, Duration::from_millis(350));
+        assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("x"));
+        h.present();
+        assert!(h.has_element("prompt-setting-menu"));
+        assert!(h.editor_focused());
+    });
+}
+
+/// Selecting text in the editor is not a request to inspect a setting,
+/// even when the drag pauses over the strip longer than the hover delay.
+#[test]
+fn dragging_out_of_the_editor_suppresses_the_setting_preview() {
+    with_real_text_system(|cx| {
+        let mut h = showing(cx, ["A", "Low", "Default"]);
+        h.choose();
+        h.type_in("Select these words");
+        h.present();
+        let start = h.element_bounds(COMPOSER_ID).center();
+        let at = h.strip().settings[0].pair.center();
+        h.cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        h.cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+        advance(h.cx, Duration::from_millis(350));
+        assert!(!h.has_element("prompt-setting-menu"));
+        h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        h.rest_on(start);
+        h.rest_on(at);
+        advance(h.cx, Duration::from_millis(300));
+        assert!(h.has_element("prompt-setting-menu"));
+    });
+}
+
+/// A window losing activation leaves keyboard navigation in place. A hidden
+/// session instead retires its menu and returns with working controls.
+#[test]
+fn a_setting_survives_app_switching_but_not_a_hidden_tab() {
+    with_real_text_system(|cx| {
+        let mut h = showing(cx, ["A", "Low", "Default"]);
+        h.choose();
+        h.present();
+        let at = h.strip().settings[0].pair.center();
+        h.click_at(at);
+        for active in [false, true] {
+            h.cx.update(|_, cx| crate::ticker::set_active_override(Some(active), cx));
+            h.present();
+            assert!(h.has_element("prompt-setting-menu"));
+        }
+        let view = h.view.clone();
+        h.cx.update(|_, cx| view.update(cx, |v, cx| v.tab_hidden(cx)));
+        h.present();
+        assert!(!h.has_element("prompt-setting-menu"));
+        h.click_at(at);
+        h.present();
+        assert!(h.has_element("prompt-setting-menu"));
+        assert!(h.sent().is_empty());
+    });
+}
+
+/// The user must be able to read why an existing setting cannot be changed
+/// without Enter falling through to the draft or a guessed default.
+#[test]
+fn an_empty_setting_opens_an_explanation() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(advertising(
+            snapshot(vec![], None, vec![]),
+            models_with("custom", &[]),
+        ));
+        h.choose();
+        h.type_in("Keep this draft");
+        h.present();
+        keys(h.cx, "shift-tab shift-tab enter");
+        h.present();
+        assert!(h.has_element("prompt-setting-menu"));
+        assert!(h.cx.debug_bounds("prompt-setting-choice-0").is_none());
+        keyboard(&mut h, "enter", true);
+        keys(h.cx, "end escape");
+        assert!(h.sent().is_empty());
+        assert_eq!(
+            h.read(|v, cx| v.draft(cx)).as_deref(),
+            Some("Keep this draft")
+        );
+    });
+}
+
+/// After the menu disappears a second press lands on the transcript.
+/// Put a real foldable heading underneath and prove a fresh click still works.
+#[test]
+fn a_double_click_picks_once_and_leaves_the_work_folded() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let events = vec![
+            long_reply(80),
+            DirectAgentOutput::ToolCallStarted {
+                diff_totals: None,
+                omitted_parts: 0,
+                started_at_ms: None,
+                id: "read".into(),
+                kind: ToolKind::Read,
+                title: "main.rs".into(),
+                locations: vec![],
+                body: vec![],
+            },
+            DirectAgentOutput::ToolCallFinished {
+                exit_code: None,
+                diff_totals: None,
+                omitted_parts: 0,
+                finished_at_ms: None,
+                id: "read".into(),
+                outcome: ToolOutcome::Completed,
+                body: None,
+            },
+            tagged_reply(1),
+        ];
+        h.attach(advertising(snapshot(events, None, vec![]), settings()));
+        h.choose();
+        h.present();
+        let target = h.strip().settings[0].pair.center();
+        h.click_at(target);
+        h.present();
+        let choice = h.element_bounds(&format!("strip-{}", choice_row("carbon")));
+        let heading = test_support::center(h.cx, "direct-agent-select-80");
+        h.wheel(f32::from(choice.center().y - heading.y));
+        h.present();
+        let mut at = test_support::center(h.cx, "direct-agent-select-80");
+        at.x = choice.center().x;
+        assert!(choice.contains(&at));
+        let folded = h.rows().len();
+        h.rest_on(at);
+        h.click_times(at, 2);
+        assert_eq!(h.sent(), [set_config("model", "carbon")]);
+        assert_eq!(h.rows().len(), folded);
+        h.click_times(at, 1);
+        assert_eq!(h.rows().len(), folded + 1);
+    });
+}
+
+/// A small move while toggling a menu can look like leaving the button
+/// to GPUI. Only physically leaving the target should rearm its preview.
+#[test]
+fn a_toggle_stays_closed_until_the_pointer_leaves() {
+    with_real_text_system(|cx| {
+        let mut h = showing(cx, ["A", "Low", "Default"]);
+        h.choose();
+        h.present();
+        let mut at = h.strip().settings[0].pair.center();
+        h.rest_on(at);
+        h.click_at(at);
+        h.present();
+        assert!(h.has_element("prompt-setting-menu"));
+        h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        at.x += px(1.);
+        h.cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+        h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        h.rest_on(at);
+        advance(h.cx, Duration::from_millis(350));
+        assert!(!h.has_element("prompt-setting-menu"));
+        let away = h.element_bounds(COMPOSER_ID).center();
+        h.rest_on(away);
+        h.rest_on(at);
+        advance(h.cx, Duration::from_millis(300));
+        assert!(h.has_element("prompt-setting-menu"));
+    });
+}
+
+/// A refusal is not acceptance. Keep the confirmed pair and let a fresh
+/// activation retry the exact same option without consuming the draft.
+#[test]
+fn a_refused_strip_pick_can_be_retried() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(advertising(snapshot(vec![], None, vec![]), settings()));
+        h.choose();
+        h.type_in("Keep this");
+        for attempt in 0..2 {
+            h.present();
+            let at = h.strip().settings[0].pair.center();
+            h.click_at(at);
+            h.present();
+            h.click_row(&format!("strip-{}", choice_row("carbon")));
+            assert_eq!(h.sent(), [set_config("model", "carbon")]);
+            if attempt == 0 {
+                h.send(DirectAgentOutput::Notice {
+                    kind: NoticeKind::InputRefused,
+                    text: "Unavailable".into(),
+                });
+            }
+            assert_eq!(h.settings_shown()[0], pair("Model", "Gemini 4 Neon"));
+            assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("Keep this"));
+        }
+    });
+}
+
+/// Two identical long labels need their distinct IDs even when wrapped.
+/// Neither the label nor the ID can reverse the surrounding menu text.
+#[test]
+fn duplicate_setting_names_keep_their_escaped_ids() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let name = format!("{}\u{202e}", "Long model ".repeat(12));
+        let meta = models_with("a", &[("a", &name), ("b\u{200b}", &name)]);
+        h.attach(advertising(snapshot(vec![], None, vec![]), meta));
+        h.choose();
+        h.pane_width(390.);
+        h.present();
+        let at = h.strip().settings[0].pair.center();
+        h.click_at(at);
+        h.present();
+        let row = format!("strip-{}", choice_row("b\u{200b}"));
+        let label = test_support::label(h.cx, &row).unwrap();
+        assert!(
+            label.contains("<U+202E>") && label.contains("b<U+200B>"),
+            "{label}"
+        );
+        keys(h.cx, "down enter");
+        assert_eq!(h.sent(), [set_config("model", "b\u{200b}")]);
+    });
+}
+
+/// A model reported during work can be a one-turn reroute. It does not
+/// name the next turn's effort list until the host confirms a pending pair.
+#[test]
+fn effort_does_not_attribute_choices_to_a_rerouted_model() {
+    with_real_text_system(|cx| {
+        let mut h =
+            harness_with_sessions(cx, direct_sessions_for(LaunchHarness::CodexDirect), vec![]);
+        let mut meta = models_with("a", &[("a", "Rerouted")]);
+        meta.mid_turn_behavior = MidTurnBehavior::Steer;
+        h.attach(advertising(
+            snapshot(vec![], turn_one(), vec![]),
+            meta.clone(),
+        ));
+        h.choose();
+        h.present();
+        let at = h.strip().settings[1].pair.center();
+        h.click_at(at);
+        h.present();
+        assert_eq!(
+            test_support::label(h.cx, "prompt-setting-menu").as_deref(),
+            Some("Effort")
+        );
+        keys(h.cx, "escape");
+        meta.selection_phase = Some(SelectionPhase::NextStart);
+        meta.config_options[0].pending = Some("a".into());
+        meta.config_options[1].pending = Some("high".into());
+        h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+        h.present();
+        let cue = h.element_bounds("direct-agent-selection");
+        assert!(cue.left() >= h.strip().settings[1].pair.right());
+        assert!(!h.has_element("direct-agent-model-timing"));
     });
 }

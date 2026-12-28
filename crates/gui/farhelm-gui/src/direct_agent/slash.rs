@@ -521,6 +521,15 @@ impl Catalog {
     }
 }
 
+/// A strip opening has the same choices as its unfiltered slash menu. In
+/// particular it inherits deduplication by ID and the unverified-pair rule.
+pub(super) fn setting_rows(command: Builtin, meta: &SessionMeta, idle: bool) -> Vec<Entry> {
+    Catalog::new(meta, idle).matching(Query::Choices {
+        command,
+        filter: "",
+    })
+}
+
 /// What a fresh menu would list. A dismissed fragment can reopen it if rows still match.
 pub(crate) fn entries(query: Query<'_>, meta: &SessionMeta) -> Vec<Entry> {
     Catalog::new(meta, false).matching(query)

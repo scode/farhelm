@@ -124,8 +124,9 @@ bell, the host rail's notices and downloads panels, status sounds).
   even the opener's least height does not fit.
 - R-RWZ0K: A popover opened as never-focus takes no focus, traps no Tab, returns no focus, and closes alone.
 - R-9B0KF: Closing a layer closes the layers opened from it (exceptions in detail).
-- R-X9JFN: The launcher's floating lists, a direct agent's slash-command menu and the terminal's overlays on a zero-size
-  anchor use never-focus popovers; "the topmost layer" in the focus rules means the topmost layer that holds focus.
+- R-X9JFN: The launcher's floating lists, a direct agent's slash-command menu and prompt setting previews, and the
+  terminal's overlays on a zero-size anchor use never-focus popovers; "the topmost layer" in the focus rules means the
+  topmost layer that holds focus.
 - R-G5V54: One popover lets the pointer through (the drag-copy notice): only its × takes input, and neither Escape nor
   an outside press closes it.
 - R-6Z885: A popover may take focus without trapping Tab (list panels such as tunnels, notifications and downloads);
@@ -394,10 +395,12 @@ test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popover_follows_its_anchor_an
 
 ### R-7W585: Menus that close themselves over a session
 
-The session, group, marked-session, host and transcript web link menus opt in, however they were opened. Every other
-`Popover::menu` caller stays ordinary when its anchor or subject goes, the session header's Restart and Replace menus
-and the all-tabs list included (as are sign-in, tunnels, notices and pickers), and so do dialogs and anchored questions.
-A reset of the connection to the helm is an ordinary close too. A submenu closes with its parent (R-9B0KF).
+The session, group, marked-session, host and transcript web link menus opt in, however they were opened. Focused prompt
+setting menus opt in on automatic closure (R-2805S). Preview, ordinary dismissal and connection reset never arm this
+guard. Every other `Popover::menu` caller stays ordinary when its anchor or subject goes, the session header's Restart
+and Replace menus and the all-tabs list included (as are sign-in, tunnels, notices and pickers), and so do dialogs and
+anchored questions. A reset of the connection to the helm is an ordinary close too. A submenu closes with its parent
+(R-9B0KF).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_second_escape_after_the_last_layer_closed_reaches_nothing_within_the_interval,
@@ -426,7 +429,8 @@ keep what lies below the anchor clear caps it instead (`Anchor::capped_to_room_a
 the room between the anchor's top and the content area's top, measured against the anchor in the frame being drawn, so
 it never flips; and where that room is less than the least height the opener names, the popover is not drawn at all,
 though it stays open, and the anchor answers whether that is so (`Anchor::lacks_room_above`) for the opener's keys. The
-cap clips nothing, so the popover keeps its shadow and its content must shrink itself.
+cap clips nothing, so the popover keeps its shadow and its content must shrink itself. For a prompt setting, align
+horizontally with the setting inside the pane and measure vertical clearance above the whole prompt area.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popover_above_its_anchor_stays_above_and_flips_below_only_when_it_cannot_fit,
@@ -463,10 +467,10 @@ test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_over_a_popover_that_ne
 
 ### R-X9JFN: Who uses never-focus popovers
 
-The launcher's floating lists, a directly integrated agent's slash-command menu (above its prompt editor, R-JARBF) and
-the terminal's overlays on a zero-size anchor element use the never-focus popover. Wherever the focus rules say "the
-topmost layer" (Tab's trap, where focus recovers) they mean the topmost layer that holds focus, which such a popover
-never is.
+The launcher's floating lists, a directly integrated agent's slash-command menu and prompt setting previews (above its
+prompt editor, R-JARBF), and the terminal's overlays on a zero-size anchor element use the never-focus popover. Wherever
+the focus rules say "the topmost layer" (Tab's trap, where focus recovers) they mean the topmost layer that holds focus,
+which such a popover never is.
 
 enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::focus_moves_go_on_under_a_popover_that_never_takes_focus
 

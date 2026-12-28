@@ -41,11 +41,13 @@ the test in R-8E0C9.
   header's Close put away one part of it (detail), cancel no further download (R-XWERQ), press no Discard, Continue or
   Send on a kept recording's bar or notice and no live Send or Cancel while opening the microphone or listening
   (R-3J7J9) and reach nothing under the file status line or refused-click explanation that the first click put away
-  (R-GJ3JZ) or the upload messages it dismissed in a terminal or chat (R-EDBS2).
+  (R-GJ3JZ), the upload messages it dismissed in a terminal or chat (R-EDBS2) or a prompt setting menu. They activate no
+  other prompt setting or choice.
 - R-V4P1S: New terminal immediately selects and focuses the opening tab. Its completion never takes the user back after
   a switch. Once the user has moved on, a later result moves no focus, opens no dialog and switches no session, except
   that a Replace whose source is still selected selects its replacement (still moving no focus), and that an open
-  session, group, marked-session or host menu closes and returns focus when the result changes its items (R-2805S).
+  session, group, marked-session, host or prompt setting menu may close and return focus when the result invalidates it
+  (R-2805S).
 - R-JEQ5E: A launch that fails or needs a follow-up answer after the user moved on shows a notice naming the session
   when one is known, and how many more wait behind the same notice. Clicking it brings back the launcher with its draft
   and message or question.
@@ -127,9 +129,9 @@ the test in R-8E0C9.
   the new focus, whose control applies its own activation rules.
 - R-REG31: After Escape closes the last open dialog or menu, cancels voice dictation, or leaves an approval card with no
   dialog or menu open, a held Escape or a second tap within half a second goes nowhere. After a session, group,
-  marked-session, right-click or host menu closes on its own and returns focus to a session, unmodified Escape and
-  unmodified Enter go nowhere for half a second, nor does the rest of such a press if it is held longer, unless another
-  key or click happens first. Otherwise, Enter after a close goes to whatever has focus.
+  marked-session, right-click, host or focused prompt setting menu closes on its own and returns focus to a session,
+  unmodified Escape and unmodified Enter go nowhere for half a second, nor does the rest of such a press if it is held
+  longer, unless another key or click happens first. Otherwise, Enter after a close goes to whatever has focus.
 - R-RPNXY: While another dialog or menu is still open, one under a focused approval card included (R-P1QYF), a fresh
   second Escape closes that one.
 - R-M8STH: Escape cancels the session header's Stop, Restart, Replace or Delete question and returns focus to the
@@ -154,14 +156,17 @@ the test in R-8E0C9.
   discard edits, withdraw unsent answers or delete a kept recording, R-EN4P4).
 - R-KR9GC: Inside a dialog or menu focus stays inside; when the focused control goes, focus moves to the closest
   remaining control there (or one named by the action or update that removed it, R-RW94D), never out, except that a
-  session's, group's or marked-session sidebar menu, or a host's menu, closes instead (R-2805S).
+  session's, group's or marked-session sidebar menu, a host's menu or a focused prompt setting menu closes instead
+  (R-2805S).
 - R-2805S: Nothing closes a dialog, menu, popup list or confirmation it did not open, except when the thing it is about
   is gone, a session's or group's sidebar menu or a host's menu would show different items or shift them within it, the
   actions a marked-session menu offers change, fewer than two marked sessions remain shown for a marked menu opened by
   right press or Shift+F10, the attention list above a sidebar menu changes (R-M37S7), an anchored question's anchor
   goes, the tab a close question names is renamed, or the connection to the helm resets (Settings unsaved-changes and
   configuration import exceptions in detail). A press on a session, group, marked-session or host menu that is closing
-  because its items or offered actions changed, or because too few marked sessions remain, chooses none of its items.
+  because its items or offered actions changed, or because too few marked sessions remain, chooses none of its items. A
+  prompt setting menu also closes when the session, run, anchor, room or eligibility goes away or a blocking form or
+  approval arrives.
 
 **Things changing underneath**
 
@@ -198,7 +203,8 @@ the test in R-8E0C9.
 
 - R-W4PPP: Every scrollable region can be reached and scrolled by keyboard alone on every platform the desktop app ships
   on (exceptions in detail).
-- R-A06TZ: A scrollable region whose content holds nothing focusable gets its own tab stop with an accessible name.
+- R-A06TZ: A scrollable region whose content holds nothing focusable gets its own tab stop with an accessible name,
+  except a prompt setting preview (R-W4PPP).
 - R-HHRNV: On macOS, regions holding only buttons need no extra tab stop. Tab and Shift+Tab reach a destructive
   question's enabled answer buttons even with Keyboard navigation off. Once focus is inside the approval region, Tab and
   Shift+Tab also reach its enabled buttons and waiting request headers with Keyboard navigation off, except while a
@@ -356,7 +362,9 @@ The launcher's header Close puts away search results, a highlighted item, Save a
 it closes the launcher and discards the draft. The later clicks of a double-click on it neither put away another part
 nor close the launcher.
 
-enforced_by: test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::a_double_click_cancels_only_one_download,
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::a_double_click_picks_once_and_leaves_the_work_folded,
+test:crates/gui/farhelm-gui/src/layers/downloads/tests.rs::a_double_click_cancels_only_one_download,
 test:vendor/gpui_platform_linux/src/linux/wayland/client.rs::wayland_click_counts_a_late_second_press,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::enter_after_answering_a_question_reaches_the_terminal,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_emptied_editor_pauses_the_answers,
@@ -743,7 +751,8 @@ holds back a fresh Enter. It goes straight through when the user closes a menu, 
 helm closes everything, or when another popup or menu closes on its own, such as the session header's Restart and
 Replace menus or the list of all tabs.
 
-enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::a_request_retires_the_open_setting,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::approval_shortcut_from_terminal,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::auto_close_guards_the_terminal_through_half_a_second,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::auto_close_guards_a_direct_agent_through_half_a_second,
@@ -858,8 +867,8 @@ test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::closing_settings_
 ### R-KR9GC: Focus stays inside a dialog or menu
 
 Never out to the page or a terminal behind it. The exception is a session's, group's or marked-session sidebar menu, or
-a host's menu: when one of its items goes, the menu closes (R-2805S), and focus returns as when the user closes it
-(R-DK175).
+a host's menu or a focused prompt setting menu: when one of its items goes, the menu closes (R-2805S), and focus returns
+as when the user closes it (R-DK175).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_control_vanishing_inside_a_dialog_moves_focus_to_the_closest_remaining_one,
@@ -872,6 +881,9 @@ test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::a_changed_run_closes_the_me
 Each dialog, menu, popup list or confirmation goes away when the user closes it, when whatever opened it closes it, or
 when the thing it is about is gone (a deleted session's open menu, say). A bulk Stop that finishes, for example, leaves
 a Delete confirmation open on another row alone.
+
+Close a prompt setting menu if the session, run, anchor, room or available actions change, or a blocking form or
+approval arrives. Selection marks alone never close it. Only a focused menu can arm the automatic close guard (R-REG31).
 
 The sidebar's menu for a session or group, and a host's menu in Hosts or the host rail, each close when one of their own
 items appears, goes, is renamed, changes places or changes the text under its name, and a press on the changed menu
@@ -905,7 +917,9 @@ its form (R-5YFKT).
 
 Why: for the Settings exceptions, the newer answer wins.
 
-enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_closes_when_its_subject_is_gone,
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::a_setting_survives_app_switching_but_not_a_hidden_tab,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_closes_when_its_subject_is_gone,
 test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::the_marked_menu_closes_when_its_offers_change,
 test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::a_changed_description_leaves_the_marked_menu_open,
 test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::a_closing_marked_menu_cannot_move_delete_under_pin,
@@ -1030,11 +1044,12 @@ enforced_by: test:crates/gui/farhelm-gui/src/components/submenu.rs::a_submenu_re
 The platforms are macOS and Linux. The variants:
 
 - Pop-up suggestion lists and menus scroll with their own arrow keys.
+- A prompt setting preview takes no focus. Opening its keyboard menu makes the same rows and explanations scrollable.
 - The pointer-only file hover cannot be scrolled by anyone.
 - The terminal scrolls vertically with Shift+PageUp/PageDown. When an ended program's full-screen frame is wider than
   the pane, Left and Right scroll it horizontally (R-7BF1B).
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::a_long_setting_menu_starts_at_the_reported_id,
 test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_is_a_tab_stop_with_its_role_and_every_scroll_key_scrolls_it,
 test:crates/gui/farhelm-gui/src/notices_bell/tests.rs::the_keyboard_scrolls_entries_that_hold_no_control,
 test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::the_keyboard_scrolls_the_panels_entries,
@@ -1043,7 +1058,9 @@ test:crates/gui/farhelm-gui/src/desktop/tests.rs::the_notices_scroll_from_the_ke
 
 ### R-A06TZ: A region with nothing focusable gets a tab stop
 
-enforced_by:
+For prompt settings only the keyboard menu gets the named scroll stop when it has no enabled row.
+
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::an_empty_setting_opens_an_explanation,
 test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_is_a_tab_stop_with_its_role_and_every_scroll_key_scrolls_it
 
 ### R-HHRNV: Button-only regions on macOS

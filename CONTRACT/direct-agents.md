@@ -197,8 +197,9 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   text under Up (R-A70GF). The prompt strip shows a pill naming a pick when the menu isn't drawn. After any pill, lead
   with the session's short agent name when known, even before settings arrive. Keep that identity accessible once in
   full even if hidden (mark and fit in detail). Show reported settings only, except that Codex (Farhelm) shows the
-  host-accepted Model and Effort together immediately. Leave a known unsent idle pick unqualified. Show other pending
-  and unconfirmed picks with a muted status where it fits (detail). Keep confirmed values available during work, explain
+  host-accepted Model and Effort together immediately. Hover Model or Effort to preview choices, or click or use the
+  keyboard to choose without disturbing the draft. Leave a known unsent idle pick unqualified. Show other pending and
+  unconfirmed picks with a muted status where it fits (detail). Keep confirmed values available during work, explain
   when idle picks expire and give retry advice once if verification fails. Refuse `/clear` while checking a switch after
   a turn (timing in detail).
 - R-3VV6W: While connected, ready and still open, Antigravity (Farhelm) and Codex (Farhelm) show the last available
@@ -1255,18 +1256,31 @@ once even when shortened or hidden (R-F20D9). Use the settings the agent reports
 as described below. Omit absent settings with their separators. What the launch asked for never stands in for it, and
 the permissions are never inferred from the session's shield. The agent's mode counts as **Permissions** only where its
 modes are about permissions. A harness whose modes mean something else has to say what they are through its adapter. The
-strip only shows. Nothing on it is a button or a Tab stop.
+agent name and mark take no input.
+
+Model and Effort share one Tab stop just before Transcript, including on macOS with Keyboard navigation off. Left and
+Right switch settings. Hover a label or its value for about 300 ms to preview choices without taking focus. Allow the
+same time to cross to the preview. Switching previews is immediate. Click a choice directly or click the setting or
+press Enter to open the keyboard menu at the pick, current choice or first available row. Up and Down move and reveal
+the highlight. Escape returns to the previous focus. A successful pick focuses the editor without changing its contents,
+selection, history, files or voice input. The reply takes no focus.
+
+Offer the same live choices as the slash commands, preserving their order and disambiguating identical labels. Never
+query the launch catalog. Explain missing choices. Keep the menu above the prompt controls and inside the pane. Do not
+show it over a request, during a drag or while another menu is open. Reject a press spanning a move, replacement or
+withdrawal. Close on loss of the setting or eligibility (R-2805S).
 
 In Codex (Farhelm), show the pick on the strip as soon as the host accepts it. A newer pending pick wins over an
 unverified attempt, which wins over the reported pair. Take Model and Effort together. Never borrow a missing effort
-from the previous model. Where it fits (R-F20D9), beside the pair show a muted `Next turn` for an unsent pick during
-work, `Checking` for a sent switch awaiting confirmation, `Unconfirmed` if verification failed or `Pending` if the host
-gives no phase for a pending pick. Leave confirmed settings and an idle pick with a known phase unqualified. During work
-also give the confirmed values in the menu and the strip's accessible description. Keep the menu's current marks on the
-reported settings. Mark the pick distinctly. Explain in both places that an idle pick applies to the next new turn and
-is discarded on Restart or successful `/clear`. If verification fails, say once that the choice may have applied and
-choosing again retries it. A choice for the next turn counts as accepted for persistence below only once Codex confirms
-it (R-H7VBZ). Queue never runs a built-in command.
+from the previous model. Where it fits (R-F20D9), show a muted `Next turn` inside each changed setting for an unsent
+pick during work. Compare IDs against the same snapshot. Where the change is uncertain, show one cue on the last setting
+in the pair. Show a single `Checking` for a sent switch awaiting confirmation, `Unconfirmed` if verification failed or
+`Pending` if the host gives no phase for a pending pick. Leave confirmed settings and an idle pick with a known phase
+unqualified. During work also give the confirmed values in the menu and the strip's accessible description. Keep the
+menu's current marks on the reported settings. Mark the pick distinctly. Explain in both places that an idle pick
+applies to the next new turn and is discarded on Restart or successful `/clear`. If verification fails, say once that
+the choice may have applied and choosing again retries it. A choice for the next turn counts as accepted for persistence
+below only once Codex confirms it (R-H7VBZ). Queue never runs a built-in command.
 
 On one row each label stands before its value. In a pane 430 px wide or less, or where the complete strip excluding
 optional context doesn't fit on one row, each label goes above its value, in the same order. A label is never cut, since
@@ -1292,7 +1306,9 @@ as `/clear`), Farhelm's built-in always lists first and is highlighted by defaul
 (with the menu open or closed) runs Farhelm's built-in. Picking the agent's command runs only that command. A submitted
 prompt that comes back stays a message until its first word is edited (R-51AQN).
 
-enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::taking_back_and_stopping_clears_the_way_for_a_clear,
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::hovering_and_picking_a_model_keeps_the_editor,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::the_settings_share_a_stop_before_transcript,
+test:crates/farhelm/tests/e2e/direct_agents.rs::taking_back_and_stopping_clears_the_way_for_a_clear,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::the_menu_distinguishes_the_pick_from_the_current_choice,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::commands_are_checked_against_the_new_session,
 test:crates/farhelm-supervisor/src/direct_agent/codex/settings.rs::only_a_confirmed_switch_replaces_the_saved_pair,
@@ -1343,7 +1359,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::the_strip_shows_onl
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::everything_on_the_strip_fits_at_any_width,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::only_a_value_without_room_is_cut,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::the_strip_stands_alone_where_there_is_no_editor,
-test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::the_strip_adds_no_tab_stops,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::the_strip_keeps_transcript_next_to_the_editor,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_busy_clear_is_refused_and_keeps_the_waiting_prompt,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_restart_keeps_the_viewers_model_and_effort,
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_after_reboot_keeps_the_viewers_model_and_effort,

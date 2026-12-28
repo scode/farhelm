@@ -945,10 +945,11 @@ current settings. Use choice labels where available, otherwise the exact IDs. Om
 specified. Use the same normal terminal foreground and weight for all three values. Keep supplied spelling. Give the
 short agent name bold prompt green on a dark green segment including its point, with the decorative sidebar mark in its
 usual ink to the right. Align the first letter over the elbow when present without a pill. Keep the elbow in its gutter
-with a pill. Keep any applicable fallback hint beside the agent. Put the muted qualifier (R-QHC43) beside the selection
-even for an effort-only change, at control size. Never show a qualifier alone. Omit the separate line below the editor
-and its 17 px allowance. In the strip's accessible description keep the full status, the confirmed settings during work
-and the explanation of an idle pick's lifetime (R-51AQN). Escape and direction-isolate host text throughout (R-67S0N).
+with a pill. Keep any applicable fallback hint beside the agent. Keep timing at control size inside each changed
+setting, or once in the last visible setting of the pair for an uncertain or shared status (R-QHC43). Never show a
+qualifier alone. Omit the separate line below the editor and its 17 px allowance. In the strip's accessible description
+keep the full status, the confirmed settings during work and the explanation of an idle pick's lifetime (R-51AQN).
+Escape and direction-isolate host text throughout (R-67S0N).
 
 Choose the strip's shape by the pane's width, never by the transcript's, which changes with its scrollbar. Only when
 prompts are queued, set aside room for `N queued` first. When something has to give way, take the spacing first, then

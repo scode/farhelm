@@ -4768,3 +4768,7 @@ retired: R-QKS1Y
   before settings arrive, so the maintainer chose to give its name the emphasis the model used to have. A picked
   command's pill still names the command's owner. See B2 under “Harness identity in the prompt strip” in
   `efforts/direct-agent-experience.md`.
+- 2026-12-28 (R-QHC43, R-F20D9, R-H7VBZ) In `prompt-setting-help` the maintainer chose to let users change Model and
+  Effort where they see them. This supersedes the display-only strip. The settings share one Tab stop. The agent name
+  and mark still take no input. During work, “Next turn” belongs beside each value known to have changed. A single
+  status still describes the pair when the host cannot say which value changed.

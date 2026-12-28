@@ -1124,6 +1124,123 @@ static SCENES: &[Scene] = &[
         setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::PromptWorking, cx),
     },
     Scene {
+        name: "direct-agent-prompt-keyboard-preview",
+        size: (1074., 944.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::ModelKeyboard, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-unavailable-preview",
+        size: (414., 1004.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::ModelUnavailable, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-duringwork-preview",
+        size: (1074., 944.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::ModelDuringWork, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-model-preview",
+        size: (1074., 944.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::ModelPreview, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-model-compact-preview",
+        size: (414., 1004.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::ModelPreview, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-effort-wide-preview",
+        size: (1074., 944.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::EffortPreview, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-effort-preview",
+        size: (414., 1004.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::EffortPreview, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-codex-effort-preview",
+        size: (1074., 944.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::CodexEffort, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-codex-effort-compact-preview",
+        size: (414., 1004.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::CodexEffort, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-antigravity-model-preview",
+        size: (1074., 944.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::AntigravityModel, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-antigravity-model-compact-preview",
+        size: (414., 1004.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::AntigravityModel, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-scroll-preview",
+        size: (414., 584.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::ScrolledModels, cx);
+        },
+    },
+    Scene {
+        name: "direct-agent-prompt-scroll-compact-preview",
+        size: (344., 364.),
+        draw: direct_agent::draw,
+        setup: |state, window, cx| {
+            window.set_driver_enabled(true);
+            direct_agent::setup(state, direct_agent::Frame::ScrolledModels, cx);
+        },
+    },
+    Scene {
         name: "direct-agent-prompt-switch",
         size: direct_agent::NORMAL,
         draw: direct_agent::draw,
