@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`agent-stop-card-live-tabs`](reports/agent-stop-card-live-tabs.report.md) landed 2026-12-28 in #7123: Show live status and open terminal tab counts on agent Stop cards. Refuse Stop if the card showed zero at approval and a tab is open at the check.
 - [`prompt-strip-agent-name`](reports/prompt-strip-agent-name.report.md) landed 2026-12-28 in #7120: Show the session's agent before the model in the Farhelm prompt strip, even before settings arrive.
 - [`indent-work-summaries`](reports/indent-work-summaries.report.md) landed 2026-12-28 in #7127: Indent work summaries and their expanded details so replies stand out.
 - [`card-dialog-safe-focus-return`](reports/card-dialog-safe-focus-return.report.md) landed 2026-12-28 in #7131: Return focus to a safe control when a dialog or warning opened from an approval card closes over a confirmation or menu.
