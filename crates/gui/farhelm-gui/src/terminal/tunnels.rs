@@ -285,7 +285,7 @@ pub(crate) fn loopback_link(uri: &str, plain: bool) -> Option<u16> {
 
 /// What the session's tunnels tell a terminal or transcript about a web link. Only `Remote` adds words to the
 /// disclosure, but the absence of those words alone never authorizes a direct open.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Destination {
     /// An ordinary link, including a loopback address the helm confirmed is local.
     Direct,
@@ -621,9 +621,10 @@ impl Tunnels {
         Destination::Remote { hint, tunnelable }
     }
 
-    /// Open `url` through a tunnel, as a Cmd-click on its link asks: after the security warning when consent has not
-    /// been given, otherwise at once. `mark` is the click's, so a warning never opens after the user moved on. Only
-    /// called for a link [`Tunnels::destination`] offered a tunnel for, so the helm already confirmed a remote host.
+    /// Open `url` through a tunnel, as a Cmd-click on its link or a transcript label's Tunnel and open asks: after the
+    /// security warning when consent has not been given, otherwise at once. `mark` is the click's, so a warning never
+    /// opens after the user moved on. Only called for a link [`Tunnels::destination`] offered a tunnel for, so the helm
+    /// already confirmed a remote host.
     ///
     /// The warning is [`ask_consent_about`]'s: a refused consent save shows inside it, not in this state's notice, and
     /// the open is sent only once the save is stored with the warning still up and this state still alive. Until then

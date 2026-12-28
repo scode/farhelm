@@ -137,13 +137,14 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   bullets aligned and preserve the narrow-pane failure indication.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
-- R-99F5K: On every platform opening a qualifying web label requires full, presented, uncovered disclosure of its
-  browser destination and applicable warnings at press. Keep the same occurrence, route and disclosure through release.
-  An early or oversized reveal under R-Z6HX9 opens nothing. On macOS, remote loopback links (R-EAST9, R-47Y29),
-  tunnelable or not, require the remote-host hover presented, visible and uncovered at press (a click without it is
-  refused with the terminal's explanation), Cmd-click tunnels with consent or is refused when no tunnel can carry the
-  link, other admitted primary clicks open locally, and tunnel failures show in the terminal's notice unless inert
-  (local/non-Mac exclusions in detail).
+- R-99F5K: On every platform opening a qualifying web label with a primary click requires full, presented, uncovered
+  disclosure of its browser destination and applicable warnings at press. Keep the same occurrence, route and disclosure
+  through release. An early or oversized reveal under R-Z6HX9 opens nothing. On macOS, remote loopback links (R-EAST9,
+  R-47Y29), tunnelable or not, require the remote-host hover presented, visible and uncovered at press (a click without
+  it is refused with the terminal's explanation), Cmd-click tunnels with consent or is refused when no tunnel can carry
+  the link, other admitted primary clicks open locally, and tunnel failures show in the terminal's notice unless inert
+  (local/non-Mac exclusions in detail). A separate menu command may use the menu's own presented disclosure instead.
+  Offer navigation only when the route is known and shown. A copy-only menu gains no later command.
 
 ## Rules
 
@@ -635,11 +636,11 @@ it, shows a pointing hand and discloses the real host, port and full serialized 
 the terminal's warnings about what the label says (R-GVP2M, R-NR8DB, R-1A5SK). Hover neither visits the address nor
 changes the transcript's layout, Tab order or copied text.
 
-Opening from the label requires that this entire disclosure, including any tunnel hint, has already been presented fully
-visible and uncovered at press (R-E8249). No timer applies. Cancel if the occurrence, disclosure or route changes before
-release, including a modifier change that switches between opening locally and tunneling. A valid early click or one
-whose panel cannot fit reveals the address under R-Z6HX9 without opening it. Keep the Mac loopback refusal explanation
-even then (R-47Y29).
+Opening by primary click on the label requires that this entire disclosure, including any tunnel hint, has already been
+presented fully visible and uncovered at press (R-E8249). No timer applies. Cancel if the occurrence, disclosure or
+route changes before release, including a modifier change that switches between opening locally and tunneling. A valid
+early click or one whose panel cannot fit reveals the address under R-Z6HX9 without opening it. Keep the Mac loopback
+refusal explanation even then (R-47Y29).
 
 In the Mac app, a remote session's loopback address (R-RN9SB's set) offers the terminal's tunnel (R-EAST9). Hovering
 over a loopback link reads the session's tunnels (shared with its shell tabs, R-CZFGC) and, once the helm says the
@@ -655,10 +656,17 @@ open or close shows in the terminal's tunnel notice over the top of the transcri
 surface is inert. A local session's loopback address gets no tunnel hint or tunnel (R-RN9SB). Outside the Mac app there
 is no locality lookup, tunnel hint or tunnel. The label still needs disclosure in both cases.
 
+The label's menu replaces the hover and can supply that disclosure itself (R-Z6HX9, R-47Y29). Show the full destination,
+warnings and applicable hint above the commands. On a Mac make clear that Open in browser opens a remote session's
+loopback address on this Mac. Offer Tunnel and open only for a tunnelable remote loopback address in the Mac app. Use
+the same admission, consent, failure and no-fallback rules as for a primary click. If locality is unknown when needed or
+the whole disclosure cannot fit, the menu stays copy-only. Reopen it to get any newly available command.
+
 enforced_by: test:tests.rs::a_remote_loopback_address_offers_a_tunnel_and_a_plain_click_opens_it_here,
 test:tests.rs::web_label_needs_a_presented_disclosure, test:tests.rs::web_label_changed_route_cancels_the_click,
 test:tests.rs::web_label_tunnels_only_after_consent,
 test:tests.rs::web_label_pending_locality_reveals_only_the_pressed_occurrence,
+test:tests/web_menu.rs::early_enter_opens_once, test:tests/web_menu.rs::menu_tunnel_asks_for_consent,
 test:tests.rs::a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm,
 test:tests.rs::with_consent_a_cmd_click_opens_at_once_and_a_refusal_shows_until_dismissed,
 test:tests.rs::a_shorter_serialization_cannot_qualify_an_overlong_link_for_a_tunnel,

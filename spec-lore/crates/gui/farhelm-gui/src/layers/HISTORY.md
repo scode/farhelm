@@ -4,6 +4,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-28 (R-MRDFC, R-7W585) The transcript web link menu stays at the pointer's opening position while its link
+  remains live. A reply can disappear while the user is choosing a command. To keep Enter out of the draft in that case,
+  extend the 2026-12-26 list of guarded menus to include this one. This follows from the maintainer's menu choices in
+  plan `direct-agent-web-labels`.
+
 - 2026-12-26 (R-X7RG1, R-MJM9P, R-7W585): a menu that closes itself gives no warning, so a key meant for it could reach
   the agent. Plan `menu-escape-focus-and-waiting-forms` (TODO `pf-019`) names only the session, group, marked-session
   and host menus, however opened. Other popups leave the next Enter alone.

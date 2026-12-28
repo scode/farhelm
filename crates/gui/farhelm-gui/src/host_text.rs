@@ -1259,6 +1259,18 @@ impl TextProbe {
         self.0.borrow().as_ref()?.link_boxes(index)
     }
 
+    /// A wrapped prose link can still take a press on its last visible line. A menu
+    /// anchored to it should survive until that line scrolls out of sight too.
+    pub(crate) fn shows_any_link_part(&self, index: usize) -> bool {
+        self.0.borrow().as_ref().is_some_and(|probe| {
+            probe.painted.get().is_some_and(|paint| {
+                probe
+                    .link_boxes(index)
+                    .is_some_and(|boxes| boxes.iter().any(|part| paint.clip.intersects(part)))
+            })
+        })
+    }
+
     /// Whether all of link `index` can be seen: painted, and cut off nowhere by what surrounds it. Something drawn on
     /// top of it is the caller's to notice.
     pub(crate) fn shows_whole_link(&self, index: usize) -> bool {

@@ -110,7 +110,7 @@ impl TooltipOwner {
         self.track_avoiding(None)
     }
 
-    /// Ordinary pointer help can reserve a nearby control's space. Keep its bounds with the target so they
+    /// Help can reserve a nearby control's space, or a menu's own. Keep its bounds with the target so they
     /// follow the current frame even when the text on the card is frozen.
     pub(crate) fn track_avoiding(
         &self,
@@ -356,7 +356,7 @@ pub(super) struct Drawn {
     /// The clip in force where the control is drawn (its scrolling list's, say), which the ring is drawn inside, as the
     /// old ring, an inset shadow on the control, was clipped with it.
     pub(super) clip: Bounds<Pixels>,
-    /// Withhold ordinary pointer help where its final position would obscure this part of the page.
+    /// Withhold help where its final position would obscure this part of the page.
     pub(super) avoid: Option<Bounds<Pixels>>,
 }
 

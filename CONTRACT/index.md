@@ -210,6 +210,11 @@ paths = ["releasing/mac-vm-test/window_geometry.py","releasing/mac-vm-test/test_
 open = ["desktop-chrome-and-ui","crates/gui/farhelm-gui/src/desktop/CONTRACT.md"]
 
 [[allowance]]
+file = "CONTRACT/open-url-and-tunnels.md"
+kind = "size"
+reason = "R-47Y29 keeps the approved Mac rules for early reveals and menu activation alongside the existing refusal and Linux gap"
+
+[[allowance]]
 file = "CONTRACT/security.md"
 kind = "size"
 reason = "the size limits on configuration bundles, in the wording the maintainer approved for R-GTD84, take the part past 25.0 KB"

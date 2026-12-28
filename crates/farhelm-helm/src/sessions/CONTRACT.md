@@ -214,8 +214,8 @@ The merged list and the viewer marks are the session list module's.
   bind.
 - R-GR4N4: An agent's tunnel approval carries its requesting host and connection; the manager requires them to match the
   listener's exact owner and client snapshot.
-- R-VZT7S: The native route (a Cmd-click in a terminal or a directly integrated agent's transcript) is the user's direct
-  selection and has no agent-origin restriction.
+- R-VZT7S: The native route (a Cmd-click in a terminal or a directly integrated agent's transcript, or Tunnel and open
+  in a transcript label's menu) is the user's direct selection and has no agent-origin restriction.
 
 ## Rules
 
@@ -838,6 +838,6 @@ enforced_by:
 test:crates/farhelm-helm/src/tunnels.rs::agent_origin_cannot_follow_session_reassignment_while_waiting_for_admission,
 test:crates/farhelm-helm/src/tunnels.rs::agent_origin_cannot_follow_a_reconnect_while_waiting_for_admission
 
-### R-VZT7S: The user's own Cmd-click
+### R-VZT7S: The user's own tunnel request
 
 enforced_by: review

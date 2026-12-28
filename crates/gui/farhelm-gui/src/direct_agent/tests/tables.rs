@@ -690,6 +690,42 @@ fn only_the_clicked_cell_reveals_its_address() {
     });
 }
 
+/// Panning a later column behind the edge invalidates a waiting Copy. A fresh
+/// secondary press on the remaining glyphs cannot open another menu either.
+#[test]
+fn panning_closes_a_web_menu() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let text = wide(1).replace("cell0x1", "[manual](https://example.com/docs)");
+        h.attach(snapshot(
+            vec![reply(&text), notice("after")],
+            None,
+            Vec::new(),
+        ));
+        let edge = h.place("Title 0").left();
+        let first = h.link_point(1, 0);
+        let cell = h.cell();
+        let before = h.web_writes();
+        h.right_press_label(first);
+        test_support::press(h.cx, "enter", false);
+        let over = gpui::point(edge + px(4.), first.y);
+        assert!(!test_support::bounds(h.cx, "web-menu").contains(&over));
+        h.swipe(over, f32::from(edge - first.x) - 2. * cell, 0.);
+        h.present();
+        test_support::release(h.cx, "enter");
+        let cut = h.link_point(1, 0);
+        let visible = cut + gpui::point(px(4. * cell), px(0.));
+        assert!(cut.x < edge && visible.x > edge);
+        assert!(!test_support::drawn(h.cx, "web-menu"));
+        h.cx.simulate_mouse_down(visible, MouseButton::Right, Modifiers::none());
+        h.cx.simulate_mouse_up(visible, MouseButton::Right, Modifiers::none());
+        h.present();
+        assert!(!test_support::drawn(h.cx, "web-menu"));
+        assert_eq!(h.web_writes(), before);
+        h.assert_no_navigation();
+    });
+}
+
 /// A pan during a press can leave a plausible suffix on screen. That ends the press.
 /// Even a fresh hover and click on the suffix must wait until the whole label is visible again.
 #[test]
@@ -768,6 +804,12 @@ fn a_table_move_retires_a_disclosed_label() {
         settle(h.cx);
         h.click_at(on);
         assert!(!h.points_at(1));
+        // A secondary press has its own opening path. It cannot lend a menu
+        // to the adjacent column before the pointer moves either.
+        h.cx.simulate_mouse_down(on, MouseButton::Right, Modifiers::none());
+        h.cx.simulate_mouse_up(on, MouseButton::Right, Modifiers::none());
+        h.present();
+        assert!(!test_support::drawn(h.cx, "web-menu"));
         h.assert_no_navigation();
         assert!(
             h.read(|view, _| view.links.link_point(1, 14)).is_none(),

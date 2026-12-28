@@ -26,10 +26,8 @@
 //!   (unless placed at a point, below), and closes when the element is no longer drawn (a deleted row's menu). A layer
 //!   may also name a [`Subject`]: an entity whose release closes it, or something that entity holds (a terminal tab),
 //!   or a session the helm's listing proves gone (`Subject::session`, a confirmation about a session that was deleted
-//!   elsewhere). Every overlay is anchored to an element. The one menu R-0R196 opens at a pointer position, a session
-//!   row's, marked selection's or group header's context menu opened by a right press, is still anchored to its row's ⋯
-//!   button and only placed at the press ([`Anchor::at_point`]), so it closes with its row as any row menu does, but
-//!   stays at the press when the row moves (R-MRDFC, R-SH3DN).
+//!   elsewhere). Pointer menus stay at the press ([`Anchor::at_point`]) when their row moves. The sidebar still anchors
+//!   them to the row's ⋯ button, the transcript to the live link in its row (R-MRDFC, R-SH3DN).
 //! - **Three kinds of layer.** A dialog is centered over a veil (or near the window's top, for an opener that asks:
 //!   [`Dialog::placement`]). A popover (a menu, opened from [`Popover::menu`]) is drawn below its anchor, or
 //!   beside it when the anchor asks for that ([`Anchor::beside`], the session row's menu flying out beside the
@@ -378,6 +376,8 @@ enum Kind {
         /// The part of the anchor its clip left in view in that frame, `None` when it was scrolled out whole: where a
         /// press is the anchor's own rather than one outside the popover ([`close_on_outside_press`]).
         anchor_visible: AnchorBounds,
+        /// A press to put the menu away must not also follow a link under it.
+        consumes_outside_press: bool,
         /// Where the popover itself was drawn. An ancestor's outside
         /// press must leave a click inside this surface to the child.
         surface: AnchorBounds,
@@ -617,6 +617,7 @@ impl Subject {
 /// "drawn", so a popover anchored to it still closes when the element goes.
 #[derive(Clone)]
 pub struct Anchor {
+    consumes_outside_press: bool,
     state: WeakEntity<AnchorState>,
     bounds: AnchorBounds,
     visible: AnchorBounds,
@@ -646,6 +647,7 @@ impl Anchor {
             visible: Rc::new(Cell::new(None)),
         });
         Anchor {
+            consumes_outside_press: false,
             bounds: state.read(cx).bounds.clone(),
             visible: state.read(cx).visible.clone(),
             state: state.downgrade(),
@@ -696,6 +698,13 @@ impl Anchor {
             placement: Placement::AtPoint(at),
             ..self
         }
+    }
+
+    /// A link's row tracks its lifetime but has no menu toggle. Even a press back on
+    /// that row dismisses the menu without activating anything under the pointer.
+    pub(crate) fn consuming_outside_press(mut self) -> Self {
+        self.consumes_outside_press = true;
+        self
     }
 
     /// A child menu should stay beside its parent at a narrow window.
@@ -1258,6 +1267,7 @@ impl Anchor {
             dialog,
             anchor: self.bounds.clone(),
             anchor_visible: self.visible.clone(),
+            consumes_outside_press: self.consumes_outside_press,
             surface: Rc::new(Cell::new(None)),
             placement: self.placement.clone(),
             matches_width: self.matches_width,
@@ -3068,12 +3078,34 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
             Kind::Popover {
                 anchor,
                 anchor_visible,
+                consumes_outside_press,
                 surface,
                 placement,
                 matches_width,
                 cap_above,
                 ..
             } => {
+                // Listen just below the menu. Its own surface and approval cards occlude
+                // this listener. Exclude the page from the hit test so even an earlier
+                // capture handler can't start a drag. Wheel events still reach the page.
+                if *consumes_outside_press {
+                    let outside = PlacedLate {
+                        place: LateBox::Window,
+                        child: div()
+                            .size_full()
+                            .block_mouse_except_scroll()
+                            .capture_any_mouse_down(move |_, window, cx| {
+                                if window.has_active_prompt() {
+                                    return;
+                                }
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                close(id, window, cx);
+                            })
+                            .into_any_element(),
+                    };
+                    overlay = overlay.child(gpui::deferred(outside).with_priority(depth));
+                }
                 // A popover that lets the pointer through gets neither part: its wrapper registers no hit area, so
                 // every press, hover and wheel turn reaches what it covers, except on a control inside that occludes
                 // itself, and a press outside it is not the user answering it ([`Popover::passes_pointer`]).
@@ -3092,12 +3124,21 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
                     // click on a menu item or a question's answer also reached the page below: it clicked a control
                     // there, and a terminal there took focus before the answer ran, so the question closed with focus
                     // outside it. The card's own scrolling content still takes the wheel; nothing behind it does.
-                    content
-                        .occlude()
-                        .child(window_gesture_exclusion())
-                        .on_mouse_down_out(move |event, window, cx| {
-                            close_on_outside_press(id, why, &pressed, event.position, window, cx);
-                        })
+                    content.occlude().child(window_gesture_exclusion()).when(
+                        !*consumes_outside_press,
+                        |card| {
+                            card.on_mouse_down_out(move |event, window, cx| {
+                                close_on_outside_press(
+                                    id,
+                                    why,
+                                    &pressed,
+                                    event.position,
+                                    window,
+                                    cx,
+                                );
+                            })
+                        },
+                    )
                 });
                 // A capped layer's height is set at prepaint ([`Anchor::capped_to_room_above`]); the layer's own
                 // wrapper passes that cap on as a column that may shrink, so a view that lets itself shrink (no least

@@ -157,10 +157,14 @@ links are found and followed.
   or a label that opens a line and every link in a cut folded row) via painted `TextProbe` layout. Require a whole
   attachment path and a whole disclosed target except for a Markdown path's `:line` suffix. A differing Markdown label
   qualifies only with one entire strict printed HTTP(S) destination in the original bounded row, both label and target
-  unshortened, unambiguous and clear of escapes. Only a first undisturbed primary click on that same occurrence acts
-  under R-99F5K. A reveal belongs to that occurrence alone, separate from line folds. A link moved under the pointer by
-  revealing an address or toggling a line, any drawer or a work/exploration group header gets no hover, check or click
-  until the pointer moves. Opening requires an undisturbed primary press/release on the same link with any required
+  unshortened, unambiguous and clear of escapes. Only the first undisturbed primary click in a series acts on that
+  occurrence under R-99F5K. Right press opens only that occurrence's menu. Require a separate visible command press or
+  ordered key activation once its first valid frame is shown. Cancel pending activation on dismissal or invalidation.
+  Recheck the occurrence and presentation before copying or opening. If the destination cannot fit, expose it accessibly
+  and require both the warning and Copy link visible and uncovered. Allow only that copy, or nothing if those cannot
+  fit. A reveal belongs to that occurrence alone, separate from line folds. A link moved under the pointer by revealing
+  an address or toggling a line, any drawer or a work/exploration group header gets no hover, check or click until the
+  pointer moves. Opening directly requires an undisturbed primary press/release on the same link with any required
   disclosure presented. A clamped self-covering display is held back like a terminal's (R-8CCXS), and a refused click's
   explanation is raised above approval cards while its link is held back (cancellation, hold and tunnel rules in
   detail). Within tables recognize across styles only inside one cell, applying length limits to the original line.
@@ -1538,7 +1542,7 @@ check and any hold, except that all three go when the table under the pointer is
 its view back, or its columns or indentation change, or when the rows move because a pinned heading comes, goes or
 changes its height.
 
-A link click needs one primary press and its matching release on the same link. The press also starts a row selection.
+A primary link click needs one press and its matching release on the same link. The press also starts a row selection.
 Another press or a release of a different button anywhere in the window cancels both the pending click and the
 unfinished selection. So does the set choosing a shell tab, or the session pane parking the direct surface, with or
 without its shell tabs, for another session (R-CZFGC), which also withdraws the row probes and marks the transcript as
@@ -1565,6 +1569,28 @@ qualifying web label. File clicks remain independent (R-M5XPE).
 A drag that is selecting text opens no display for the links it crosses and closes one that opened after its press. The
 display would take the drag's moves, and the selection would stop short. The link it ends on gets its display after the
 release, beside the pointer.
+
+Right press on a qualifying web label replaces the hover with a focus-taking `Popover::menu` at the pointer (R-MRDFC).
+Bind it to the same occurrence as a reveal. Keep it in place when the link moves and stays valid. On loss of the anchor
+or live hit, including withdrawal, use `guards_auto_close` and `close_auto` (R-7W585). Preserve the selection, draft and
+scrolling. Use ordinary dismissal for Escape, an outside press (consume it), a command or reset. Restore focus under
+R-DK175. Close the menu and take a fresh return mark before asking for tunnel consent.
+
+Measure and check presentation of the whole menu, including commands and help. Use the same escaped, isolated disclosure
+as on hover, never a shortened header. If the full disclosure cannot fit, keep the complete URL available to assistive
+technology and require the warning and Copy link to fit together. If even those cannot fit, offer nothing. Check for
+cover over the required information and command (R-PKRA3). Hide a command's help in any frame where it would cover the
+menu, since that would refuse every command. Each command already shows the same words. Leave the menu's outer 2 pixels
+out of the check, because the help's notch touches the border. Copy link writes the serialized browser URL once through
+the tracked writer (R-KB6F9, R-1JGRX).
+
+The opening release chooses nothing. Require a separate press on a shown command with the disclosure unchanged through
+release. Use the shared menu highlight (R-9GM3R). Apply early arrows and Enter in order (R-G9FHQ). Bind at most one
+pending activation to the available choice at Enter and run it once when the first valid frame is shown (R-TS3VJ). Never
+wait for locality to add a command. Neither a held Enter nor a key meant for the menu may submit the draft or answer a
+question. Cancel pending activation on dismissal, replacement or invalidation. Before any action recheck the session,
+occurrence and presentation. A changed route or hint invalidates the earlier disclosure. A stale choice neither writes
+the clipboard nor contacts the host.
 
 The terminal's file links take the row, byte range in the row's shown text and path as printed. They handle the check,
 display, click, refusals, save, copy and status line. The display opens by the pointer.
@@ -1599,9 +1625,11 @@ serialization, so encoding cannot move a link across the limit. Other admitted p
 serialization (R-MFT3Y) through the app's browser opener. Other printed web addresses have no display. The tunnel notice
 sits under the links' message line in the transcript's top overlay, hidden while the surface is inert.
 
-enforced_by: test:tests.rs::a_printed_web_address_opens_on_click,
+enforced_by: test:tests.rs::a_printed_web_address_opens_on_click, test:tests/web_menu.rs::early_enter_opens_once,
 test:tests.rs::a_selection_drag_across_a_web_label_opens_no_display,
 test:tests.rs::a_selection_drag_along_a_web_label_shows_its_address_afterwards,
+test:tests/web_menu.rs::command_help_never_covers_the_menu, test:tests/web_menu.rs::warned_copy_supersedes_file_copy,
+test:tests/web_menu.rs::lost_menu_protects_draft, test:tests/web_menu.rs::menu_stays_at_opening_point,
 test:tests.rs::web_label_pending_locality_reveals_only_the_pressed_occurrence,
 test:tests.rs::web_label_changed_route_cancels_the_click,
 test:view.rs::only_a_whole_plain_address_acts_through_its_label, test:view.rs::a_web_reveal_belongs_to_one_span,

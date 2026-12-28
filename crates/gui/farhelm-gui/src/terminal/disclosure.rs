@@ -256,10 +256,26 @@ pub(super) fn surface(id: &'static str, window: &Window, cx: &App) -> Stateful<D
 ///
 /// NOTE: This relies on the card painting in every frame it is part of. No view that holds one is cached, so the frame
 /// in which a cover goes away always paints the card again, and that paint asks for the callback that ends the wait.
-pub(super) fn witnessed(panel: impl IntoElement, drawn: Drawn) -> impl IntoElement {
+pub(crate) fn witnessed(panel: impl IntoElement, drawn: Drawn) -> impl IntoElement {
+    witnessed_inside(panel, px(0.), drawn)
+}
+
+/// [`witnessed`] for a card whose outer `edge` holds only its border and padding. Something may touch that edge
+/// without hiding any words or commands. A menu needs this for its commands' own help, whose notch ends on the
+/// menu's border.
+pub(crate) fn witnessed_inside(
+    panel: impl IntoElement,
+    edge: Pixels,
+    drawn: Drawn,
+) -> impl IntoElement {
     let recorder = canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal).id,
+        move |bounds, window, _| {
+            window
+                .insert_hitbox(bounds.inset(edge), HitboxBehavior::Normal)
+                .id
+        },
         move |bounds, hitbox, window, cx| {
+            let bounds = bounds.inset(edge);
             let area = crate::desktop::linux_title_bar::content_area(window);
             // While this frame paints, the last finished one is the frame before it, so the previous paint's hitbox
             // finds the pointer-blocking surfaces that covered the panel there. The display-only surfaces are recorded
@@ -691,6 +707,12 @@ impl Render for DisclosureView {
 impl DisclosureView {
     /// The panel itself, apart from the view so the goldens can draw several without an entity each.
     fn panel(&self, window: &Window, cx: &App) -> AnyElement {
+        witnessed(self.content(window, cx), self.drawn.clone()).into_any_element()
+    }
+
+    /// The transcript menu puts its commands below the same destination and warnings. It must
+    /// witness the whole menu, since showing the address alone cannot authorize a hidden command.
+    pub(crate) fn content(&self, window: &Window, cx: &App) -> AnyElement {
         let palette = theme::palette(cx);
         let mismatch = self.warning.is_some();
         // The old panel's look (`.terminal-link-target` in app.css, see [`surface`]); the loud form danger-filled at
@@ -781,7 +803,7 @@ impl DisclosureView {
                     .mt(px(4.))
                     .child(hint)
             }));
-        witnessed(panel, self.drawn.clone()).into_any_element()
+        panel.into_any_element()
     }
 }
 

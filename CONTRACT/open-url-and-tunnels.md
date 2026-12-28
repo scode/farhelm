@@ -64,8 +64,11 @@ terminal is in the terminal-links part.
   whether the session runs on this Mac, even when an early click on a qualifying transcript label also reveals its
   address (R-Z6HX9). In a remote session either click also needs the remote-host hover presented fully visible and
   uncovered on screen at mouse down and unchanged at release, and Cmd-click on a loopback link that cannot be tunneled
-  is refused with an explanation rather than opening on this Mac. Off a Mac, a remote session's loopback link opens on
-  the user's own computer without a warning (accepted gap, detail).
+  is refused with an explanation rather than opening on this Mac. A transcript label menu can supply the same full,
+  uncovered disclosure itself. Opening still requires known locality and unchanged disclosure. A separate press needs it
+  at press through activation, and ordered Enter can act once on first presentation (R-G9FHQ). A menu opened before
+  locality is known stays copy-only. Off a Mac, a remote session's loopback link opens on the user's own computer
+  without a warning (accepted gap, detail).
 - R-RN9SB: The tunnel offer covers `localhost` and its subdomains, `127.0.0.0/8`, `::1`, `0.0.0.0` and `::`, not LAN
   addresses or other single-label names; sessions on the local host get no offer.
 - R-34JY5: In the Mac app, a link card for a remote session's loopback URL offers Tunnel and open first, naming host and
@@ -286,6 +289,12 @@ hover names the host and port and says a plain click opens the link on this Mac.
 (R-EAST9), or, for a link that cannot be tunneled, says that no tunnel can open it and Cmd-click won't. Cmd-click on
 such a link is then refused with an explanation: it opens nothing on this Mac and sends the helm nothing.
 
+For a qualifying transcript label, the menu may present the same disclosure without prior hover. Its navigation choices
+require locality known when the menu opens. A pointer choice needs a new press on a shown command and unchanged
+disclosure through release. An early Enter selects in input order and acts once when the menu first presents the
+required information fully visible and uncovered. Never wait for a locality reply to make a choice available. Dismissal,
+replacement or invalidation cancels pending activation.
+
 Accepted gap: the Linux desktop app has none of this protection. A click on a loopback link of a remote session opens
 that address on the user's own computer, the wrong machine, and nothing says so. It is accepted until tunnels from
 remote sessions come to Linux (`TODO.md`, "Linux support"), because on Linux the app has no installer and is run from a
@@ -295,6 +304,8 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_loopback_click_needs_a_successful_tunnel_read,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_loopback_click_needs_a_successful_tunnel_read,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::web_label_pending_locality_reveals_only_the_pressed_occurrence,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/web_menu.rs::early_enter_opens_once,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/web_menu.rs::menu_tunnel_asks_for_consent,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_tunnel_offer_arriving_mid_click_does_not_turn_it_into_a_tunnel,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_tunnel_reply_after_a_transcript_press_cannot_authorize_the_click,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_loopback_link_no_tunnel_can_carry_warns_and_refuses_a_cmd_click,

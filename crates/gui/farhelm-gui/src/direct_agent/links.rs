@@ -470,15 +470,21 @@ pub(super) struct RowLinks {
 }
 
 impl RowLinks {
-    /// The whole painted footprint of a hit, including every continuation of a wrapped label.
-    fn boxes(&self, mut link: usize) -> Option<Vec<Bounds<Pixels>>> {
+    /// A hit is numbered across the row, but each cell measures its links from zero.
+    fn probe(&self, mut link: usize) -> Option<(&TextProbe, usize)> {
         for (probe, count) in &self.texts {
             if link < *count {
-                return probe.link_boxes(link);
+                return Some((probe, link));
             }
             link -= count;
         }
         None
+    }
+
+    /// The whole painted footprint of a hit, including every continuation of a wrapped label.
+    fn boxes(&self, link: usize) -> Option<Vec<Bounds<Pixels>>> {
+        let (probe, local) = self.probe(link)?;
+        probe.link_boxes(local)
     }
 
     /// The link under `position` by its number in the row, and whether it can act.
@@ -1178,8 +1184,9 @@ impl TranscriptLinks {
             move |_, (), window, cx| {
                 let pointer = window.mouse_position();
                 let view = view.clone();
-                window.defer(cx, move |_, cx| {
-                    let _ = view.update(cx, |view, cx| view.transcript_painted(pointer, cx));
+                window.defer(cx, move |window, cx| {
+                    let _ =
+                        view.update(cx, |view, cx| view.transcript_painted(pointer, window, cx));
                 });
             },
         )
@@ -1303,6 +1310,53 @@ impl TranscriptLinks {
             return None;
         };
         Some((self.rows.get(&index)?.0, target))
+    }
+
+    /// A menu follows the live occurrence, even when its row moves. A clipped table
+    /// label isn't actionable, and losing the last visible glyph retires any menu.
+    pub(super) fn menu_hit(&self, identity: RowIdentity, target: &LinkTarget) -> Option<usize> {
+        self.rows.iter().find_map(|(&index, (row, links))| {
+            if *row != identity {
+                return None;
+            }
+            let link = links.targets.iter().position(|hit| hit == target)?;
+            let (probe, local) = links.probe(link)?;
+            let visible = if links.whole {
+                probe.shows_whole_link(local)
+            } else {
+                probe.shows_any_link_part(local)
+            };
+            visible.then_some(index)
+        })
+    }
+
+    /// GPUI normally maps Control-click on Mac to the secondary button before dispatch.
+    /// Treat a primary event carrying Control the same way on the Mac platform seam.
+    pub(super) fn context_press(&self, event: &MouseDownEvent) -> bool {
+        event.button == MouseButton::Right
+            || (event.button == MouseButton::Left
+                && self.platform == Platform::Mac
+                && event.modifiers.control)
+    }
+
+    /// The menu replaces the hover. It owns this press through release, including when
+    /// the menu itself cannot fit and the label sits in a row with a fold control.
+    /// A press on a link moved under the pointer is consumed without opening.
+    pub(super) fn take_menu_press(
+        &mut self,
+        at: Point<Pixels>,
+        cx: &mut Context<DirectAgentView>,
+    ) -> bool {
+        self.captured = None;
+        self.press = None;
+        self.suppress_row_click = true;
+        // The menu itself moves no text. Setting a fold hold here would prevent
+        // reopening a copy-only menu at the same point after locality arrives.
+        self.hover_to(None, cx);
+        !self
+            .folded_at
+            .as_ref()
+            .is_some_and(|(point, _)| *point == at)
     }
 
     /// Whether `position` is on an address or path of row `row` that can't act because part of it is cut off.
@@ -2083,14 +2137,8 @@ impl TranscriptLinks {
     /// Where to point at link `link` of row `row`, for tests.
     #[cfg(test)]
     pub(super) fn link_point(&self, row: usize, link: usize) -> Option<Point<Pixels>> {
-        let mut link = link;
-        for (probe, count) in &self.rows.get(&row)?.1.texts {
-            if link < *count {
-                return probe.link_point(link);
-            }
-            link -= count;
-        }
-        None
+        let (probe, local) = self.rows.get(&row)?.1.probe(link)?;
+        probe.link_point(local)
     }
 
     /// The visibility check a press on the hovered link would get. An oversized display can take the
