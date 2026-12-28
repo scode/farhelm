@@ -18,7 +18,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`session-action-wording`](reports/session-action-wording.report.md) landed 2026-12-27 in #7011: Explain notifications, prompt limits, approvals and session actions.
 - [`settings-terminal-guidance`](reports/settings-terminal-guidance.report.md) landed 2026-12-27 in #7019: Clarify custom agent and file settings, terminal stalls and tunnel limits.
 - [`quit-drafts`](reports/quit-drafts.report.md) landed 2026-12-27 in #7028: Ask before quitting with unfinished messages.
-- [`close-notices-window`](reports/close-notices-window.report.md) landed 2026-12-27 in #7038: Close Open-Source Notices with Escape or, on Mac, Cmd+W.
 - [`handle-closed-session-output`](reports/handle-closed-session-output.report.md) landed 2026-12-27 in #7040: Exit normally when a reader closes a plain or JSON agent session listing.
 - [`check-paired-rule-citations`](reports/check-paired-rule-citations.report.md) landed 2026-12-27 in #7041: Check explicit file and rule pairs for stale paths.
 - [`stay-put-on-close-save`](reports/stay-put-on-close-save.report.md) landed 2026-12-27 in #7042: Keep the user's place when a closing Save stops and show the failure even during search.
