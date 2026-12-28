@@ -3,7 +3,6 @@
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
 - [`resize-history`](reports/resize-history.report.md) landed 2026-12-26 in #6926: Keep terminal history when resizing.
-- [`mac-activation`](reports/mac-activation.report.md) landed 2026-12-27 in #6956: Use the first Mac click only to activate Farhelm.
 - [`agent-command-guidance`](reports/agent-command-guidance.report.md) landed 2026-12-27 in #7005, #7015, #7017: Clarify agent command help, restart guidance and checkout errors.
 - [`quit-drafts`](reports/quit-drafts.report.md) landed 2026-12-27 in #7028: Ask before quitting with unfinished messages.
 - [`qualify-uninstall-link-removal`](reports/qualify-uninstall-link-removal.report.md) landed 2026-12-27 in #7055: Protect unrelated Terminal commands in Mac removal advice.
