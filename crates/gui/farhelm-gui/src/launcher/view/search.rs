@@ -1267,6 +1267,11 @@ fn draw_search_rows(
             let refusal = launcher.row_disabled(row, cx);
             let disabled = refusal.is_some();
             let help = match row {
+                // Guarded's warning can run past the short card's last line. Permission guidance
+                // contains no host values, so we can split the displayed text. Refusals still win.
+                Row::Permission(_) if !disabled => {
+                    super::choices::permission_paragraphs(&id, &help.shown_text())
+                }
                 Row::Recent { entry, .. } => recent_hover(
                     help,
                     entry.selection.wrapper_prefix.is_some(),

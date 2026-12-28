@@ -23,6 +23,38 @@ impl Render for TooltipOnly {
     }
 }
 
+impl layers::ShownTooltip {
+    /// Expose the presentation to control tests. The accessible text alone can't distinguish
+    /// short help cut at eight lines from paragraphs carrying exactly the same words.
+    pub(crate) fn presentation(&self) -> &layers::Help {
+        &self.help
+    }
+
+    /// Measure the closing paragraph in the caller's actual frame with the same oracle as the
+    /// standalone layout test. A long help string can survive intact even where the card clips it.
+    pub(crate) fn assert_end_beyond_short_help(&self, nodes: &[gpui::DriverNode]) {
+        use crate::theme::metrics;
+
+        let layers::Help::Paragraphs(parts) = &self.help else {
+            panic!("expected paragraph help, got {:?}", self.help);
+        };
+        let first = painted_text(nodes, self.text.lines().next().unwrap());
+        let warning = parts.last().unwrap().accessible_name();
+        let last = painted_text(nodes, &warning);
+        assert_eq!(last.text, warning);
+        let limit = metrics::TOOLTIP_LINE_HEIGHT * metrics::TOOLTIP_MAX_LINES as f32;
+        assert!(
+            last.bounds.bottom() > first.bounds.top() + limit,
+            "{first:?} {last:?}"
+        );
+        assert!(
+            last.visible_bounds.size.height >= last.bounds.size.height - px(0.5)
+                && last.visible_bounds.size.width >= last.bounds.size.width - px(0.5),
+            "{last:?}"
+        );
+    }
+}
+
 /// The driver record of a frame showing `help` as a tooltip near the top-left corner of a 1000 by 800 window, laid out
 /// with the real text system and the bundled fonts in a headless app (no renderer, which layout does not need). Line
 /// counts and widths are the point of the tests below, and GPUI's test text system gives every character the same

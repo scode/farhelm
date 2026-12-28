@@ -2374,6 +2374,112 @@ fn a_harness_chip_chooses_the_agent_and_its_offered_choices(cx: &mut TestAppCont
     assert_eq!(draft(cx).agent.effort, Some(LaunchEffort::High));
 }
 
+/// The permission warning used to survive in the accessible description even when the short card
+/// cut it off. Check the actual paragraphs and the final warning's painted extent in a tall window.
+fn assert_guarded_help(cx: &mut VisualTestContext, id: &'static str) {
+    let expected = crate::permission::words::permission_help(
+        LaunchHarness::Codex,
+        Some(LaunchPermission::Guarded),
+    );
+    let shown = cx
+        .update(|window, cx| layers::shown_tooltip(window, cx))
+        .unwrap();
+    // Both controls say the same thing. Compare centers to catch a stale card even where the
+    // help tracker sits inside the control's border and the selector includes it.
+    assert_eq!(
+        shown.target_bounds().unwrap().center(),
+        test_support::center(cx, id),
+        "{id}"
+    );
+    assert_eq!(shown.text.as_ref(), expected);
+    let layers::Help::Paragraphs(parts) = shown.presentation() else {
+        panic!("expected paragraph help");
+    };
+    assert!(
+        parts
+            .iter()
+            .map(|part| part.accessible_name().to_string())
+            .eq(expected.split("\n\n"))
+    );
+    shown.assert_end_beyond_short_help(&test_support::frame(cx));
+}
+
+/// Both controls must show the warning on hover and keyboard focus. The neighboring YOLO segment
+/// has its own short explanation, and Enter on the question mark must still open the docs.
+#[test]
+fn guarded_permission_help_survives_hover_and_keyboard_focus() {
+    with_real_text_system(|cx| {
+        let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+        start.choose_harness(LaunchHarness::Codex, None, None);
+        let (_helm, cx) = launcher_on(cx, start);
+        cx.simulate_resize(gpui::size(px(1200.), px(1200.)));
+        settle(cx);
+        let guarded = "launcher-permissions-Guarded";
+        let about = "launcher-permission-help";
+        assert_eq!(toggled(cx, guarded), Some(gpui::Toggled::True));
+        for id in [guarded, about] {
+            super::recents_view_tests::recent_help(cx, id).unwrap();
+            assert_guarded_help(cx, id);
+        }
+        super::recents_view_tests::recent_help(cx, "launcher-permissions-YOLO").unwrap();
+        let short = cx
+            .update(|window, cx| layers::shown_tooltip(window, cx))
+            .unwrap();
+        assert!(matches!(short.presentation(), layers::Help::Line(_)));
+        assert_eq!(
+            short.text.as_ref(),
+            crate::permission::words::permission_tooltip(LaunchPermission::Yolo)
+        );
+
+        cx.simulate_mouse_move(point(px(0.), px(0.)), None, Modifiers::none());
+        settle(cx);
+        assert!(search_focused(cx));
+        for id in [guarded, about] {
+            for _ in 0..50 {
+                keys(cx, "tab");
+                if focused_id(cx).as_deref() == Some(id) {
+                    break;
+                }
+            }
+            assert_eq!(focused_id(cx).as_deref(), Some(id));
+            test_support::advance(cx, layers::HOVER_DELAY);
+            assert_guarded_help(cx, id);
+        }
+        assert!(cx.opened_url().is_none());
+        keys(cx, "enter");
+        assert_eq!(
+            cx.opened_url().as_deref(),
+            Some(super::words::PERMISSION_DOCS)
+        );
+    });
+}
+
+/// Search uses a pane or a floating list depending on width. Both must show the full warning
+/// while the field keeps keyboard focus, even though the result itself never takes focus.
+#[test]
+fn guarded_permission_help_in_both_search_layouts() {
+    for (width, wide) in [
+        (px(1200.), true),
+        (crate::bootstrap::MIN_WINDOW_SIZE.width, false),
+    ] {
+        with_real_text_system(|cx| {
+            let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+            start.choose_harness(LaunchHarness::Codex, None, None);
+            let (_helm, cx) = launcher_on(cx, start);
+            cx.simulate_resize(gpui::size(width, px(1200.)));
+            settle(cx);
+            assert!(search_focused(cx));
+            super::search_view_tests::type_in(cx, "perms:guarded");
+            assert_eq!(option_name(cx, 0).as_deref(), Some("Permissions: Guarded"));
+            assert_eq!(cx.debug_bounds("launcher-command-pane").is_some(), wide);
+            let row = search_option(cx, 0);
+            super::recents_view_tests::recent_help(cx, row).unwrap();
+            assert_guarded_help(cx, row);
+            assert!(search_focused(cx));
+        });
+    }
+}
+
 /// More than five effort choices, Default included, are a select instead of segments, as the old launcher switched to
 /// a native select past five.
 #[gpui::test]

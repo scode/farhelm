@@ -931,10 +931,6 @@ consequences.
   (`session_list/replace_yolo.rs:148`) draws the YOLO question of a session that isn't open only on its row, so while
   the row is hidden the question shows nowhere (R-1QBY8; needs a small decision).
 
-- [`launcher-permission-help-cut-before-warning.md`](launcher-permission-help-cut-before-warning.md) — The launcher's
-  `?` beside Permissions uses the short help form (`launcher/view/choices.rs:649`), cut at eight lines, so the closing
-  warning can be missing (R-5TBDD, R-X68AF).
-
 - [`reset-choices-rule-omits-restart-with.md`](reset-choices-rule-omits-restart-with.md) — R-QGM1Z
   (`CONTRACT/launch-agent-options.md:104`) says that Reset choices returns to remembered values, but in Restart with it
   restores the session's own settings (`launcher/draft.rs:1001`), as its help says.

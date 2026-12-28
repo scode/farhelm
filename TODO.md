@@ -84,11 +84,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   failed deletions still explain the refusal. Coordinate with confirm-stop-work. From plan
   `session-pane-cards-offer-help`. Plan: `plans/queue/keep-refused-stop-questions.md`.
 
-- **Show the full permission warning in launcher help.** Use the paragraph presentation for the question mark, Guarded
-  choice and permission search matches. Remove the eight-line cutoff that can hide the warning. Cover
-  launcher-permission-help-cut-before-warning.md. From plan `menus-and-help-stay-clear`. Plan:
-  `plans/queue/show-full-launcher-permission-help.md`.
-
 - **Keep all four interactive host checks available during automatic updates.** Use a separate bounded multi-slot budget
   for background planning and automatic checks after sign-in. Neither may queue or time out a manual setup, Update or
   Uninstall behind maintenance. Preserve the run limits and R-5PK8W, R-R4XDT and R-WWEPC. From plan
