@@ -43,6 +43,13 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   something new, which can take much more memory and could bring back output that was already gone. From plan
   `resize-history`.
 
+- **Revisit accepting the Claude study without the steps behind its main warning.** Decided on the maintainer's behalf
+  on 2026-12-28 because the plan blocked. In an isolated test, prompts meant for one local test server also reached a
+  second one. The plan stopped further tests of that and recorded that direct Claude stays unavailable. It names the two
+  setups that did it but not the exact settings and steps, so nobody can check the result from the repository. The
+  alternative was to wait for a separately approved study that repeats it. That study is still needed before relying on
+  the result to choose or drop direct Claude. From plan `claude-host-proof`.
+
 ## Immediate
 
 - **Choose Model, Effort and Permissions above the agent prompt.** Match the reviewed menus, share permission choices
