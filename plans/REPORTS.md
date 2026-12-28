@@ -17,7 +17,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`host-install-guidance`](reports/host-install-guidance.report.md) landed 2026-12-27 in #7012: Clarify host controls, installation and uninstall messages.
 - [`session-action-wording`](reports/session-action-wording.report.md) landed 2026-12-27 in #7011: Explain notifications, prompt limits, approvals and session actions.
 - [`settings-terminal-guidance`](reports/settings-terminal-guidance.report.md) landed 2026-12-27 in #7019: Clarify custom agent and file settings, terminal stalls and tunnel limits.
-- [`enter-in-chat`](reports/enter-in-chat.report.md) landed 2026-12-27 in #7023: Keep Enter in chat from granting permission.
 - [`preserve-answer`](reports/preserve-answer.report.md) landed 2026-12-27 in #7026: Keep focus on the answer being typed.
 - [`quit-drafts`](reports/quit-drafts.report.md) landed 2026-12-27 in #7028: Ask before quitting with unfinished messages.
 - [`post-restore-recovery-follow-ups`](reports/post-restore-recovery-follow-ups.report.md) landed 2026-12-27 in #7020, #7022, #7024, #7025, #7027: Post-restore unreadable past-launches recovery, verified chat reuse, Restart launch numbers, and OMP reporter wording.
