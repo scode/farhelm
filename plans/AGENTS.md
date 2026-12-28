@@ -463,23 +463,36 @@ The prompt tells the sub-agent to read these in full before reading the diffs:
 
 - `AGENTS.md`, if its harness did not load it
 - `plans/.agents/landing.md`, "A landing round" (the cross-plan instructions before step 1)
+- This section and `scripts/plans-landing/README.md`, "Accounting for a cross-plan read"
 - `.agents/careful-rebase.md`
 - `.agents/spec-compliance-review.md`
 
-**Discovery.** The monitor and independent reader each cover every diff hunk, including tests and spec edits (across
-readers if divided). The monitor supplies `scripts/spec-for --diff <base>..<head> --json` for each stack and for what
-main gained since each stack's base, with git commit IDs. Use these listings as indexes to find possible interactions.
-Only here may you defer the full must-read until you know which rules govern the interaction. Look beyond shared paths
-and listed dependencies. Follow changed assumptions to unchanged consumers. A new warning can crowd out another change's
-title, for example, even when the two changes edit different files.
+**Discovery.** The monitor and independent reader each read the goals with Decisions and every net diff hunk (across
+readers if divided), including tests, fixtures, specs and what main gained since each plan's base. Compare conflict
+repairs with both inputs. Verify reads for truncation per `.agents/spec-compliance-review.md`, "Reading the rules".
+Trace changed assumptions through unchanged callers and consumers. Check what renders the state, including screenshot
+scenes. Can cancelling a sign-in clear a launch warning that should survive? Look beyond shared files and rule IDs.
 
-**Judgment.** Group the possible interactions. For both sides read the relevant diff shards' entire must-read sets
-(`--shard N`, including indexes and nested legacy specs), then the relevant details at each revision. Include base
-mappings, moves, deletions, manifest changes and changed-line triggers. Use the checkout at each range's head. Route
-missing consumers together with `scripts/spec-for <paths>` and read that listing's must-read in full too. Read material
-shared by several interactions once per revision while still in context. Follow `.agents/spec-compliance-review.md`,
-"Reading the rules", on truncation and compaction. Leave unrelated rules to the plan reviews. Report the ranges,
-interactions, coverage and gaps, including why apparent overlaps are harmless.
+**Judgment.** Only for this cross-plan check, use `scripts/spec-for --diff <base>..<head> --json` on each range as an
+index. Search rule titles for related behavior and route missing consumers with `scripts/spec-for <paths>`. Check base
+mappings, moves, deletions, manifest edits and changed-line triggers using the checkout at each range's head. For each
+possible interaction read the full governing summaries and relevant rule details on both sides at the revisions in
+question, including applicable legacy specs. Check the combined tip. Leave unrelated rules and index entries to plan
+review. If scope or impact is unclear, read the affected shards' whole must-read sets and expand the details. If
+uncertainty remains, report a gap.
+
+**Checkpoint.** Keep notes in round scratch. For the independent read start a separate ledger with the inventory digest
+and use the README's `done` lines. Close related hunks together once checked. Give the IDs, revisions, changed
+assumptions, consumers, contracts and rules followed, disposition and why, in the ledger or a note it names. Keep open
+questions separate. After compaction reload the governing instructions, inventory and notes. Reread the evidence for
+open work. Completed judgments stand unless new evidence, a changed input or a dependency calls them into question.
+Reopen those groups, including any that relied on them. Missing notes mean unfinished work.
+
+**Reconcile.** Compare groups across the whole round, including dependencies discovered late and interactions of more
+than two changes. Check every applicable pair in each shared path or rule group (J rows), using each plan's net gain on
+main across its segments. Dismiss obvious noninteractions together with the reason. A shared reference alone requires no
+additional spec reading. Include dependencies the inventory cannot see. Report coverage, findings, harmless overlaps and
+gaps with the ledger. A ledger entry never excuses a clipped read.
 
 Fence: read-only and independent; the monitor reconciles any disagreement.
 

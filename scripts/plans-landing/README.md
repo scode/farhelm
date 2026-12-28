@@ -73,8 +73,9 @@ directory, `<slug>` a plan, `<claim>` the id `claim` prints.
   path its stack touches (step 3).
 - `landing.py stack --round <n>`: stacks the plans in queue order on `main@origin` and lists each conflicted commit with
   its files. Resolve conflicts by hand as a careful rebase.
-- `landing.py diffs --round <n> --scratch <scratch> --oldest-base <commit>`: writes each plan's diff and main's landed
-  work since the oldest base to `<scratch>/diffs/`, the cross-plan review's input for the monitor and its sub-agent.
+- For an independent read run `cross-review.ts prepare` and `cross-review.ts check` as in "Accounting for a cross-plan
+  read". The optional `landing.py diffs --round <n> --scratch <scratch> --oldest-base <commit>` writes a local overview
+  excluding plans from main's diff. Skip it when reading the inventory's patches.
 - `landing.py pr-map --round <n>`: writes `prs.txt`, refusing a bookmark without exactly one open PR.
 - `landing.py tested --round <n>` when the combined checks start, then run the checks.
 - For each plan, in queue order:
@@ -156,13 +157,14 @@ From a plain git clone of your own (never an executor's or the monitor's checkou
 
 ## Accounting for a cross-plan read
 
-Run from the checkout root. Keep everything below in round scratch. Give each stacked plan one row in RANGES, in the
-form `label base tip` separated by spaces. Use unique labels like `p1`, full Git commit IDs, the parent of the bottom PR
-and the tip of the top PR. Reserve `main-1`, `main-2`, etc. for intervening main. Sort the distinct pre-rebase bases and
-the stack's main base in ancestry order. Add one main row per consecutive pair, skipping identical endpoints. For bases
-A and B and main C that's A through B and B through C. The first plan needs both segments and the second only B through
-C. Check net effects through C, including reversals. If bases diverge, use each distinct nonempty base-to-main range
-instead. Verify all rows and any empty diff warnings against the round before handing it out.
+Run from the checkout root. Keep bulky files in round scratch. The monitor saves the small checkpoint per
+`plans/.agents/landing.md`, "A landing round". Give each stacked plan one row in RANGES, in the form `label base tip`
+separated by spaces. Use unique labels like `p1`, full Git commit IDs, the parent of the bottom PR and the tip of the
+top PR. Reserve `main-1`, `main-2`, etc. for intervening main. Sort the distinct pre-rebase bases and the stack's main
+base in ancestry order. Add one main row per consecutive pair, skipping identical endpoints. For bases A and B and main
+C that's A through B and B through C. The first plan needs both segments and the second only B through C. Check net
+effects through C, including reversals. If bases diverge, use each distinct nonempty base-to-main range instead. Verify
+all rows and any empty diff warnings against the round before handing it out.
 
 ```
 scripts/plans-landing/cross-review.ts prepare RANGES NEW_DIR

@@ -47,6 +47,23 @@ later check exposes a missed interaction, name the original round and failed cas
 the changed premise or the evidence for local verification per `.agents/spec-compliance-review.md`, "Repeating a
 review".
 
+For `cross` children only, instead of recording before the next push, record each child once after its last use, before
+round-end, even if it worked across snapshots. Never record a resumed ID twice. If final usage is unavailable, record
+the gap. A resumed child's active seconds include idle time between assignments.
+
+For each independent cross-plan snapshot append this line to the private monitor log. Replace placeholders, using
+`unknown` for missing evidence. Copy the four counts from the lead's first check JSON before filling gaps.
+
+```
+cross round=N snapshot=N hunks=N uncovered=N joins=N open_joins=N supplements=N new_inputs=N review_only_seconds=N
+```
+
+Count requests to complete missing coverage as supplements and requests due to changed inputs against the new snapshot
+as new_inputs. Record child IDs and UTC validation and review finish times. Count only seconds when this review alone
+held up landing, excluding overlap with validation, other reviews and repairs. Use zero for known full overlap. For each
+interaction log who first found it (reader, supplement, monitor, plan review or later), the failed case or reason it was
+harmless and whether the verdict changed. The coverage check gates review even if recording fails.
+
 The script reads only the named child logs on this host. Run it promptly while the logs are available. A missing count
 means the tool could not get reliable usage for that many reviewers. Leave it missing. If recording fails, note the gap
 in the working log and proceed. Do not copy transcripts or search unrelated sessions for a replacement.
@@ -58,6 +75,10 @@ select individual `spec-cost-v1.planning.<slug>.<pass>.json` files from the plan
 includes unrelated and abandoned drafts. Each file counts once. Compare the records with the expected plans, review
 passes and shard counts in the logs. Entirely absent passes are invisible to the tool. Include failed and repeated work.
 Keep shared round costs separate when attributing costs to individual plans.
+
+Compare cache reads (`cached`), writes (`written`), other input (`input - cached - written`) and output separately. When
+writes are unknown, report the combined non-read input instead. Compare compactions and review-only seconds alongside
+these counts.
 
 Input includes cached reads and writes. Output includes reasoning where the harness counts it. Totals cover only
 measured children, exclude parent work, and are token counts, not prices. Active seconds count overlapping reviewer

@@ -48,10 +48,13 @@ boundary") when the claim was cleared. Only a dirty working copy with no recorde
 clean-main boundary says.
 
 Then write `running` to the Status section. If the log's newest round entry is an `r<n> started` entry (no `r<n> ended`
-follows it), round `<n>` was under way: resume it from its record, `round/<n>` (`cargo xtask records path round/<n>`),
-whose text files are all a resumed round needs; nothing needs restoring. Otherwise start a round.
-`landing.py round-start` refusing a number because its record already holds a round means the same thing: that round was
-started, so resume it rather than starting another.
+follows it), round `<n>` was under way: resume it from its record, `round/<n>` (`cargo xtask records path round/<n>`).
+Otherwise start a round. Before continuing past the opening review verify the recorded checkpoint against current inputs
+as below. Regenerate the inventory and run `check` on the saved ledger. Resume only unfinished or invalidated groups and
+repeat reconciliation. Rebuild missing evidence from the current stacks if old commits or notes are unavailable. A
+missing checkpoint confers no coverage. Reverify a recorded skip instead. `landing.py round-start` refusing a number
+because its record already holds a round means the same thing: that round was started, so resume it rather than starting
+another.
 
 ### Pushing the monitor's records
 
@@ -157,22 +160,52 @@ round's stack verifies conditions (c) and (d) of step 2. Check the actual paths 
 diffs. Record that evidence and recheck it at step 2 and before merging. If it no longer holds, run the independent
 interaction check before merging. Step 2 still applies, including full review for deferred plans.
 
-Give the reader all ranges without your conclusions. A split rule listing alone never calls for another reader. If the
-diffs cannot fit, divide by area with every hunk assigned. Each reader reports changed callers, contracts, state,
-ordering and assumptions even when it found no bug. One independent lead compares across areas and opens the hunks
-behind possible interactions. Add a specialist only for a named risk the lead cannot cover. For a step 2 interaction use
-`.agents/spec-compliance-review.md`, "Choosing the landing review", item 5. Reconcile the independent results with your
-own. Resolve disagreements and complete any missing reads or failed routing before merging. Recheck affected
-interactions on changed inputs, including after a rebase, a fix or a plan dropping out. Record the round's review
-separately from step 2 per `.agents/spec-review-measurement.md`, "Recording a pass".
+For an independent read follow `scripts/plans-landing/README.md`, "Accounting for a cross-plan read". Prepare RANGES
+from the stacked Git IDs and consecutive main segments between bases. Map each plan to its intervening segments. Verify
+the endpoints against the round, including all plans and intervening main. Run
+`scripts/plans-landing/cross-review.ts prepare RANGES NEW_DIR` in the checkout with scratch paths. Both reads use its
+patches. Give the reader the directory, RANGES, segment map, combined tip ID, goals with Decisions, delivered ranges,
+each range's head checkout and routing command, and the cross-plan reading list. Keep every handoff neutral, including
+supplements. Never supply your conclusions, other reviewers' findings or proposed fixes. A split rule listing alone
+never calls for another reader. If the diffs cannot fit, divide by area with every hunk assigned. Each reader reports
+changed callers, contracts, state, ordering and assumptions even when it found no bug. One independent lead compares
+across areas and opens the hunks behind possible interactions. Add a specialist only for a named risk the lead cannot
+cover. For a step 2 interaction use `.agents/spec-compliance-review.md`, "Choosing the landing review", item 5.
+
+Have the independent lead collect the readers' dispositions in one ledger and run
+`scripts/plans-landing/cross-review.ts check RANGES LEDGER` before returning a verdict. Return the first counts even if
+later checks pass. Finish uncovered work and rerun until it passes. Record your own conclusions before opening theirs.
+Verify the ranges and run the check yourself on the independent ledger. Compare the judgments, resolve disagreements and
+complete missing reads or failed routing before merging. Return only open or invalidated work to the reader, then repeat
+the closing comparison. The check verifies accounting only. Review the evidence too. Only this cross-plan check can
+resume its reader. Never count a resumed specialist toward step 2. Fixes still follow
+`.agents/spec-compliance-review.md`, "Repeating a review".
+
+At each handoff back from the lead, copy the small text checkpoint to `cross/<snapshot>/` inside the round record
+(number snapshots from 1, one per inventory). Include RANGES, the segment map, goal and Decisions revisions, the ledger,
+its concise supporting notes, open work and first counts. Keep your own judgments separate. Push with the next ordinary
+records push. Patches, inventories and raw findings stay in scratch. Give a replacement reader the open questions and
+evidence without earlier verdicts on the work it must judge.
+
+If a verdict-changing interaction was missed because a rule went unread, log the failed case and add a standing
+`cross full` line naming the affected modules and rule files to the monitor log. Check for these lines every round.
+Require both reads to cover the full must-read sets of shards touching those areas from then on, starting immediately.
+Pass those scopes to the reader without the verdict.
+
+When inputs change (including a rebase, fix or dropped plan), check what changed against the rest of the round. Keep the
+original ranges for an unchanged merge of a reviewed tree and bookkeeping-only main movement after the snapshot,
+verifying that equivalence and checking for changed goals or Decisions first. For changed ranges prepare a fresh
+inventory. Carry forward only dispositions matched to unchanged material with unchanged dependencies, remapping IDs
+after comparison. Never just replace the digest. Recheck affected interactions and the final comparison and verify
+coverage again. If the independent read was skipped, keep checking the skip conditions instead. Record the round's
+review separately from step 2 per `.agents/spec-review-measurement.md`, "Recording a pass".
 
 Fix what is obvious as part of the landing — including small, unambiguous details belonging to the plan (such as a
 missing validation-inventory entry or a trivial one-line fix) rather than parking them in the landing notes
 (`plans/AGENTS.md`, "Trivial fixes go in the work, not the report"); a conflict that needs a design decision blocks the
-plan it concerns (the paragraph after the numbered list in this section), and the round goes on with the others.
-`landing.py bases`, `stack` and `diffs` (in `scripts/plans-landing/`) prepare the review's inputs: each plan's base and
-what main gained since, the round's plans stacked in queue order with their conflicts listed, and the diffs (written to
-the round's scratch directory, `--scratch`).
+plan it concerns (the paragraph after the numbered list in this section), and the round goes on with the others. Use
+`landing.py bases` and `stack` in `scripts/plans-landing/` for the bases and stacked plans in queue order with their
+conflicts listed. When the independent read is skipped, the monitor still checks the plan and intervening main.
 
 Then, for each `[complete]` plan in queue order:
 
