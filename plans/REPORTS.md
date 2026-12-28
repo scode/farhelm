@@ -120,3 +120,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`contain-modal-input-focus`](reports/contain-modal-input-focus.report.md) landed 2026-12-28 in #7077: Keep input-method text inside the active dialog, question or menu.
 - [`scroll-dialog-messages`](reports/scroll-dialog-messages.report.md) landed 2026-12-28 in #7079: Make long dialog messages scrollable from the keyboard by default.
 - [`rank-usable-launcher-results`](reports/rank-usable-launcher-results.report.md) landed 2026-12-28 in #7081: Rank matching agents above unavailable folder choices in launcher search.
+- [`explain-disconnected-stop`](reports/explain-disconnected-stop.report.md) landed 2026-12-28 in #7080: Explain when Escape or Ctrl+C could not send Stop because chat was disconnected.
