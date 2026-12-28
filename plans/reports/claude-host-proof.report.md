@@ -89,3 +89,66 @@ discarded late answer and cancellation during recorder startup. Whole-stack spec
 corrected host and launch references. Delta review at `7f789aae` covered those and both direct controls. I verified the
 remaining trust comment and evidence corrections locally at `d8d570e8`. No product rules changed. No end-user wording
 changed, so the in-app wording review did not apply.
+
+### Landing
+
+This lands developer tests and findings about running Claude directly. Nothing in the app changes, and direct Claude
+stays unavailable.
+
+This landed second of three plans in the round, after copy-unavailable-drafts and before folder-choice-feedback. An
+independent reviewer read the whole change again and found no bug in the tests. Another compared everything landing
+together and found no conflict.
+
+**A decision I made for you.** During the plan I chose to narrow the study and to record that Farhelm can't yet promise
+where direct Claude sends prompts, so it stays unavailable. I also asked for the settings and steps that sent synthetic
+prompts to a second local address. The executor didn't publish them. The plan's log only says that two setups did it:
+one with a redirect in the project, and one that wrapped just the Claude program. I accepted that instead of asking for
+more redirect experiments. The findings, in `efforts/direct-agent-experience.md`, now name both setups, say what is
+missing, and say to treat the result as unverified until a separately approved study repeats it. If you want that
+evidence before deciding on direct Claude, it needs a new study. I'm adding this to "Plan decisions to revisit" in the
+TODO.
+
+I made two other documentation fixes. The instructions now say that cancelling the scripted tests outside their
+container can leave a test host and helper running until another Farhelm test run cleans up. The list for running all
+tests now includes the type check of these files.
+
+I agree with the executor's recommendation to stop before any conversation work. The tests still haven't run on a Mac.
+
+**Run at landing, for all three plans together.** The unit tests of the four parts these plans touch passed on Linux
+cloud machines, because the test worker couldn't be reached. Another 43 aren't part of a normal run, such as benchmarks
+and tests that need a real Mac, so these runs left them out. The passing tests were 7,618 for the desktop app
+(`cf472a1c-ed89-4ba0-8e84-063518299d5b`), 3,393 for the helm and protocol (`cf37502e-d189-4a7d-86fc-6e0e2fd6539c`) and
+3,047 for the supervisor (`5436cc5e-5f18-44a8-8af0-77bb583ac317`). Two earlier starts ran out of memory while compiling,
+before any test ran. The full Linux screenshot comparison matched (`8f3d37ca-67dd-4664-b1be-7e91dd1c18c6`). After it and
+the helm and protocol tests I only corrected two comments and removed the branch that could never run, all in the
+desktop part of copy-unavailable-drafts, so I didn't repeat them. A lint of the whole project passed. I turned off three
+style rules that earlier landings found main already breaks. All six scripted Claude host cases passed, including the
+two SSH connections (`5467ec9f-c74f-41cc-b98b-8442a617a1bb`). The tests of the script that starts them passed too
+(`e894a568-38f4-423f-8a71-268c0c4721e8`). The formatting, whitespace, specification, changelog, instruction, test delay
+and Deno type checks passed.
+
+**Reused.** The executor's run with the real Claude SDK (`585adb45-348d-4b9e-9fb9-4d91c61a8360`). Landing changed only
+documentation around it.
+
+**Skipped.** End-to-end tests, because no host, storage or connection behavior changed apart from one optional field
+that the unit tests cover. I ran nothing on a Mac.
+
+```sh
+cargo nextest run --locked -p farhelm-gui --lib
+cargo nextest run --locked -p farhelm-helm -p farhelm-proto --lib
+cargo nextest run --locked -p farhelm-supervisor --lib
+python3 scripts/check-gui-goldens.py
+cargo clippy --locked --workspace --all-targets -- -D warnings \
+  -A clippy::large-enum-variant -A clippy::err-expect -A clippy::cloned-ref-to-slice-refs
+python3 -B scripts/claude-host-proof/run.py --scripted-only --ssh-localhost
+python3 -B scripts/test-run-harness-drift.py
+python3 -B scripts/spec-for check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python -B scripts/check-test-sleeps.py
+python -B scripts/test-check-test-sleeps.py
+deno check --no-config --no-lock --no-npm --cached-only scripts/claude-host-proof/*.ts
+dprint check <changed Markdown files>
+cargo fmt --check
+git diff --check <base> <tip>
+```
