@@ -142,3 +142,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`skip-discard-on-card-return`](reports/skip-discard-on-card-return.report.md) landed 2026-12-28 in #7108: Skip immediate Discard actions when focus returns from an approval card.
 - [`retain-covered-download-results`](reports/retain-covered-download-results.report.md) landed 2026-12-28 in #7111: Keep covered saves and undismissed failures in Downloads when the session view disappears.
 - [`surface-sequence-choice-loss`](reports/surface-sequence-choice-loss.report.md) landed 2026-12-28 in #7113: Reveal looser permissions before a template sequence launches and visibly report dropped model, effort or approval choices.
+- [`linux-remote-localhost-link-card`](reports/linux-remote-localhost-link-card.report.md) landed 2026-12-28 in #7109: Explain where remote localhost links open on Linux approval cards and offer only Open and Deny.
