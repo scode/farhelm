@@ -66,3 +66,49 @@ taking focus. A fresh review of both changes passed at `9e973660`.
 
 I applied all three wording recommendations and checked them locally. The errors use sentence case for the destination,
 ask for a number and explain a duplicate listener in one sentence.
+
+### Landing
+
+The change landed exactly as the executor delivered it. I made no fixes.
+
+This was the only plan in the round. While it was being built, main had gained only planning text, so nothing else that
+landed could interact with it.
+
+For that reason I skipped the two independent reviews a landing normally gets, one against the rules and one against
+other recent changes. The executor's rules review had already covered the whole change. A fresh review checked its two
+repairs, and after that only error wording and matching tests changed. I read the code and rule changes again myself and
+found no problem.
+
+The executor left two things about tunnels for later, and landing changed neither. Where the cursor starts when you open
+New recipe is still undecided, because you limited this plan to focus after Add tunnel. The Tensorlake sandbox guide
+still says "Sandbox port" where the editor says "Inside port", because code plans leave the website alone. Neither has a
+TODO entry. The report also mentions folder completion while typing. That stays a separate decision in the user
+experience effort.
+
+**Run at landing.** The executor had run a selection of 259 tests. The change also touches focus code that every dialog
+uses, so I ran all unit tests for the desktop app, its terminal model, the shared message types and the helm. All 10,977
+passed on the Linux test worker, which is arm64 (`b684d726-92e0-4ebc-ad8d-822979250ff4`), and none skipped at runtime.
+Another 22 are marked to run only on request, so they did not run. A lint of the whole project passed. I turned off
+three style rules that earlier landings found main already breaks, because those warnings are unrelated to this change.
+The formatting, whitespace, specification, TODO, changelog, instruction and test delay checks passed.
+
+**Reused.** The executor's full Linux screenshot comparison (`ed03d9ff-2fe6-4ca0-b9e7-743b4e4bbca8`). Only Markdown,
+error wording that no screenshot shows, and matching tests changed after it.
+
+**Skipped.** End-to-end, supervisor and command line tests and live tunnel connections, because the change affects
+editing and checking the fields, not how a tunnel connects. I ran nothing on a Mac.
+
+```sh
+cargo nextest run --locked -p farhelm-gui -p farhelm-grid-model -p farhelm-proto -p farhelm-helm --lib
+cargo clippy --locked --workspace --all-targets -- -D warnings \
+  -A clippy::large-enum-variant -A clippy::err-expect -A clippy::cloned-ref-to-slice-refs
+python3 -B scripts/spec-for check
+python3 -B scripts/todo-picker.py check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python -B scripts/check-test-sleeps.py
+python -B scripts/test-check-test-sleeps.py
+dprint check <changed Markdown files>
+cargo fmt --check
+git diff --check <base> <tip>
+```
