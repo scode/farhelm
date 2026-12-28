@@ -138,6 +138,53 @@ if (!version.success || Deno.version.deno !== "2.9.10") {
 }
 console.log("CLI", cli, "Deno", Deno.version.deno);
 
+/** Hold the direct launch path constant while changing the requested permission mode. */
+async function directDenial(mode: "dontAsk" | "default") {
+  const root = Deno.makeTempDirSync({ dir: "/tmp" });
+  try {
+    const project = root + "/project";
+    const home = root + "/home";
+    const config = root + "/config";
+    for (const path of [project, home, config]) Deno.mkdirSync(path);
+    const result = await new Deno.Command(env.FH_PROOF_DENO, {
+      args: [
+        "run",
+        "--no-config",
+        "--no-lock",
+        "--no-npm",
+        "--cached-only",
+        "-A",
+        "--import-map=/stage/sdk/imports.json",
+        "/fixture/sdk.ts",
+        mode,
+      ],
+      clearEnv: true,
+      env: { ...env, HOME: home, CLAUDE_CONFIG_DIR: config, FH_PROOF_TRUSTED_PROJECT: project },
+      cwd: project,
+      stdin: "null",
+      stderr: "inherit",
+      signal: AbortSignal.timeout(105000),
+    }).output();
+    console.log(mode, result.code, result.signal, "stdout bytes", result.stdout.length);
+    if (!Array.from(Deno.readDirSync(project)).some((entry) => entry.name === "peer.json")) {
+      throw new Error("no direct provider record");
+    }
+    const peer = JSON.parse(Deno.readTextFileSync(project + "/peer.json"));
+    console.log("direct provider counts", peer);
+    if (!result.success || result.stdout.length) throw new Error("direct SDK denial failed");
+    if (
+      peer.prompts !== 1 || peer.requests !== 2 || peer.errors !== 1 || peer.denials !== Number(mode === "default") ||
+      peer.rejected !== 0 ||
+      Array.from(Deno.readDirSync(project)).some((entry) => entry.name === "forbidden.txt")
+    ) throw new Error("unexpected direct Write effect");
+    console.log("direct Write denied", mode, "marked denials", peer.denials);
+  } finally {
+    Deno.removeSync(root, { recursive: true });
+  }
+}
+await directDenial("default");
+await directDenial("dontAsk");
+
 // A zero exit from libtest also means no test matched. Require an actual pass for each peer.
 for (const backend of ["scripted", "sdk"]) {
   const cases = ["joined_denial"];

@@ -339,10 +339,10 @@ rerunning the check.
 
 The isolated Claude host experiment has its own opt-in. Leave it out of this sweep. With separate authorization run
 `python3 -B scripts/run-harness-drift.py --claude-host-proof` on Linux x86_64 with Python 3.11+, rootless Podman and
-setup access to npm and the pinned Ubuntu image. It checks fixture trust before importing the SDK. The scripted
-recovery, journal loss, input limits and helper death tests also run with `--scripted-only` and Deno 2.x. Use
-`python3 -B scripts/claude-host-proof/run.py --scripted-only --ssh-localhost` only for logout and adoption on a
-disposable Linux worker with self-SSH.
+setup access to npm and the pinned Ubuntu image. It checks fixture trust before importing the SDK. Direct controls check
+a policy denial without a callback. The scripted recovery, journal loss, input limits and helper death tests also run
+with `--scripted-only` and Deno 2.x. Use `python3 -B scripts/claude-host-proof/run.py --scripted-only --ssh-localhost`
+only for logout and adoption on a disposable Linux worker with self-SSH.
 
 The `acp_mid_turn_prompt` category uses two Antigravity (Farhelm) YOLO sessions with two prompts each. It checks that a
 background command survives the second prompt and that cancelling the new turn stops it.

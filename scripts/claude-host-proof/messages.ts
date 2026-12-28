@@ -50,8 +50,8 @@ interface Block {
 /** Observe the two requests independently of the helper's command receipts. The second includes the
  * first prompt as history. Count occurrences inside each request, since adding across requests would
  * turn a normal follow-up into a duplicate. The denial marker distinguishes a client answer from a
- * Write that failed for some other reason. */
-export function provider(dir: string) {
+ * Write that failed for some other reason. The policy-only control requires the marker to be absent. */
+export function provider(dir: string, policyOnly = false) {
   const counts = { prompts: 0, errors: 0, denials: 0, requests: 0, rejected: 0 };
   const record = () => Deno.writeTextFileSync(dir + "/peer.json", JSON.stringify(counts));
   record();
@@ -84,7 +84,10 @@ export function provider(dir: string) {
     counts.errors = errors.length;
     counts.denials = errors.filter((b) => JSON.stringify(b.content)?.includes(denial)).length;
     record();
-    if (counts.prompts !== 1 || results.length !== turn - 1 || counts.denials !== turn - 1) {
+    if (
+      counts.prompts !== 1 || results.length !== turn - 1 || counts.errors !== turn - 1 ||
+      counts.denials !== (policyOnly ? 0 : turn - 1)
+    ) {
       throw new Error("unexpected prompt or tool response");
     }
     return reply(body.model, turn === 1 ? dir + "/forbidden.txt" : undefined);

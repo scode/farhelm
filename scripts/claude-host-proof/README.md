@@ -15,6 +15,10 @@ only loopback. The check for an unreachable nonlocal address precedes the versio
 project, home and config. The scripted peer checks the test protocol. Only the SDK peer can show what reached the
 provider through the real CLI. Both use the same launch shim, wrapper and host.
 
+Direct SDK controls require a denied Write in both reported modes. Only default should call the client and include its
+denial marker in the tool error. The dontAsk case requires no callback. The wrapped case also runs in default mode, with
+a pending decision across disconnect.
+
 Before the SDK import, the fixture refuses missing trust, unexpected directories and misplaced staged files. The runner
 checks a real helper refusal and uses an inert project module to test the gate separately. A synthetic version mismatch
 exercises the guard shared by preflight and SDK initialization. These checks establish only fixture policy. They do not
