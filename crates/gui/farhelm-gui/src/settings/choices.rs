@@ -26,7 +26,7 @@ use serde::de::DeserializeOwned;
 
 use super::{Refused, configured};
 use crate::assets::Icon;
-use crate::components::{Button, Checkbox, HoverHelp, IconButton, Select, SelectOption, Tier};
+use crate::components::{Button, HoverHelp, IconButton, Select, SelectOption, Tier};
 use crate::drafts::Draft;
 pub(super) use crate::environment_ui::IDLE_AUTO_SUSPEND;
 use crate::environment_ui::idle_option_help;
@@ -877,8 +877,6 @@ pub(super) fn group(
 ) -> Div {
     let choice = switch.choice;
     let shown = switch.shown(preferences);
-    let sound = choice.preview();
-    let copy = super::card::switch_copy(choice.label(), choice.help(shown), cx);
     let toggle = configured::presented_switch(
         choice.id(),
         choice.label(),
@@ -889,9 +887,18 @@ pub(super) fn group(
         cx,
     )
     .focus(&switch.focus);
-    let row = if let Some(sound) = sound {
+    // The tooltip also explains what happens to running sessions during an update.
+    let toggle = if choice == Choice::AutoUpdateRemoteHosts {
+        toggle.accessible_description(format!(
+            "{} Sessions keep running during updates.",
+            choice.help(shown)
+        ))
+    } else {
+        toggle
+    };
+    let preview = choice.preview().map(|sound| {
         let label = format!("Preview {}", choice.label());
-        let preview = IconButton::new(
+        IconButton::new(
             format!("{}-preview", choice.id()),
             Icon::Play,
             label.clone(),
@@ -900,26 +907,10 @@ pub(super) fn group(
         )
         .tier(Tier::Neutral)
         .square(px(24.))
-        .on_click(move |_, _, cx| crate::sounds::play(sound, cx));
-        // Center Play in the reserved space without giving its full-height alignment wrapper a hitbox.
-        // The switch still takes clicks above and below Play, and the button takes only its own square.
-        div()
-            .relative()
-            .child(toggle.content(copy.pr(px(26.))))
-            .child(
-                div()
-                    .absolute()
-                    .right(Checkbox::SWITCH_MARK_WIDTH + px(8.))
-                    .top_0()
-                    .bottom_0()
-                    .flex()
-                    .items_center()
-                    .child(div().block_mouse_except_scroll().child(preview)),
-            )
-            .into_any_element()
-    } else {
-        toggle.content(copy).into_any_element()
-    };
+        .on_click(move |_, _, cx| crate::sounds::play(sound, cx))
+    });
+    let row =
+        super::card::switch_with_preview(choice.id(), toggle, choice.help(shown), preview, cx);
     let failure = switch
         .draft
         .refusal()

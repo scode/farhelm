@@ -21,8 +21,8 @@ use gpui::{
     App, Div, FocusHandle, ParentElement as _, Role, SharedString, Styled as _, Window, div, px,
 };
 
-use super::{card, choices};
-use crate::components::{Button, Checkbox, HoverHelp, StatusMark, Tier};
+use super::{card, choices, configured};
+use crate::components::{Button, HoverHelp, StatusMark, Tier};
 use crate::desktop::updates;
 use crate::update_readout::{InlineStatus, inline_status};
 
@@ -136,25 +136,30 @@ fn version_group(focus: &FocusHandle, cx: &App) -> Div {
 pub(super) fn section(
     state: &AppUpdates,
     on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Option<[Div; 2]> {
     let on = updates::automatic_updates(cx)?;
-    let switch = Checkbox::new(ID, LABEL, HoverHelp::tooltip(TOOLTIP), Role::Switch)
-        .switch()
-        .content(card::switch_copy(
-            LABEL,
-            if on { HELP_ON } else { HELP_OFF },
-            cx,
-        ))
-        .checked(on)
-        .focus(&state.focus)
-        .on_toggle(on_toggle);
+    // Space can change the value during a mouse press even though the local save is synchronous.
+    let switch = configured::presented_switch(ID, LABEL, TOOLTIP, Some(on), on_toggle, window, cx)
+        .focus(&state.focus);
+    // The off paragraph explains manual updates. Keep the automatic check schedule audible too.
+    let switch = if on {
+        switch
+    } else {
+        switch.accessible_description(format!("{HELP_OFF} When this switch is on, {HELP_ON}"))
+    };
     let group = div()
         .flex()
         .flex_col()
         .gap(px(4.))
         .min_w_0()
-        .child(switch)
+        .child(card::switch_group(
+            ID,
+            switch,
+            if on { HELP_ON } else { HELP_OFF },
+            cx,
+        ))
         .children(
             state
                 .failure

@@ -30,6 +30,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   just the increment, so clear the reading when the breakdown can't establish a normal call. Keep a valid reading
   through supervisor updates when it fits. Never use it for permissions, billing, selection, dispatch or any automated
   decision.
+- 2026-12-28 (R-2743Q) The maintainer accepted the council's confident recommendations for `settings-consent`. Selecting
+  text about a charge or a permission should never authorize it. For every switch that saves at once in Settings or Host
+  settings, only the switch and its short label take clicks. The explanation stays selectable. An intentional click
+  needs no extra confirmation. See `product-council/decisions/2026-12-28-settings-consent-review.md`.
 
 - 2026-12-28 (R-3J7J9, R-6V6DF) The maintainer's TODO in `guard-recording-send` supersedes the exception accepted on
   2026-12-26. Either Send or Cancel can appear under the pointer after Continue. The second click must leave the

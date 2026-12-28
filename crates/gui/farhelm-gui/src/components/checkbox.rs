@@ -77,7 +77,7 @@ enum InlineLabel {
 }
 
 impl Checkbox {
-    /// Visible width of the switch. Settings leaves room beside it for a separate sound preview button.
+    /// Drawn width of the track. Tests use it to press the track separately from its label.
     pub(crate) const SWITCH_MARK_WIDTH: gpui::Pixels = px(34.);
 
     /// A checkbox labelled `label` (drawn beside it and its accessible name) with hover help `help`. `role` is what
@@ -141,6 +141,15 @@ impl Checkbox {
     /// Give assistive technology the full explanation when the hover help is only a short pointer to it.
     pub(crate) fn accessible_description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
+        self
+    }
+
+    /// A switch may already carry a fuller description than its visible paragraph. Keep that
+    /// description, and leave the hover help as the fallback for switches without a paragraph.
+    pub(crate) fn describe_from_help(mut self, text: &SharedString) -> Self {
+        if self.description.is_none() && !text.is_empty() {
+            self.description = Some(text.clone());
+        }
         self
     }
 
@@ -282,7 +291,11 @@ impl RenderOnce for Checkbox {
                 mark.child(super::focus_ring(ring_inset.into(), ring_color).rounded(ring_radius))
             });
         let custom_words = self.content.is_some();
+        // Let a long primary label wrap within the available width. Growing it to fill
+        // the row would make the blank space after a short label clickable.
+        let primary = matches!(self.inline, Some(InlineLabel::Normal));
         let words = div()
+            .when(primary, |words| words.min_w_0())
             .when(custom_words, |words| words.flex_1().min_w_0())
             .when(
                 self.switch && matches!(self.inline, Some(InlineLabel::Quiet)),
@@ -326,7 +339,11 @@ impl RenderOnce for Checkbox {
         // A Settings row (`.setting-row`) put its words at the left and the switch at the far right, 16 pixels apart at
         // least, with the whole row a click target; a checkbox, and an inline switch, sit before their words.
         control = if self.switch && self.inline.is_some() {
-            control.gap(px(4.)).child(mark).child(words)
+            control
+                .when(primary, |control| control.min_w_0())
+                .gap(px(4.))
+                .child(mark)
+                .child(words)
         } else if self.switch {
             control
                 .w_full()

@@ -94,7 +94,6 @@ pub(super) fn spare(
 ) -> Div {
     let switch = spare
         .consent_switch(SPARE_ID, SPARE_LABEL, SPARE_TOOLTIP, on_toggle, window, cx)
-        .content(super::card::switch_copy(SPARE_LABEL, SPARE_HELP, cx))
         .focus(focus);
     let link = Button::new(
         SPARE_DOCS_ID,
@@ -115,7 +114,7 @@ pub(super) fn spare(
         .flex_col()
         .gap(px(GROUP_GAP))
         .min_w_0()
-        .child(switch)
+        .child(super::card::switch_group(SPARE_ID, switch, SPARE_HELP, cx))
         // In a row of its own, so the link is as wide as its words rather than stretched across the column.
         .child(div().flex().child(link))
         .children(failure)

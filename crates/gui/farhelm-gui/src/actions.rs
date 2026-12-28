@@ -400,6 +400,9 @@ actions!(
         /// quick-launch sequence dispatches it on Linux for each key it is handed, since that key may be one the
         /// field's composition was waiting for (`templates::armed`).
         DiscardComposition,
+        /// Selecting Settings help starts a new selection without moving focus.
+        /// No key binding. The focused editor must let Copy reach the new selection.
+        UnselectFieldText,
         /// Open the quick switcher, to find and open any session by typing part of its title, host or folder
         /// (R-WTM2M: Cmd+K on a Mac, Ctrl+Shift+K on Linux, also from a focused terminal). Runs once per press
         /// (`ONCE_PER_PRESS`).
@@ -450,7 +453,7 @@ actions!(
         /// Copy the focused terminal's selection to the clipboard (Cmd+C on a Mac, WebKit's copy in the old app's
         /// terminal). The terminal handles it; with nothing selected it does nothing. The Mac Edit menu's Copy
         /// dispatches it too. A focused text field handles it as its own copy (`components::EditCommand`), and Settings
-        /// copies selected help text.
+        /// and Host settings copy selected help text.
         CopyTerminalSelection,
         /// Open the Keyboard shortcuts dialog (R-NV6YA: Cmd+/ on a Mac, Ctrl+Shift+/ on
         /// Linux, by the physical Slash key; a row in [`PHYSICAL_KEYS`]). Runs once per press (`ONCE_PER_PRESS`). The

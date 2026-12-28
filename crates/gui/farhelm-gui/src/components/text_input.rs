@@ -924,6 +924,28 @@ impl TextInputState {
             .all(|(range, _)| range.is_empty())
     }
 
+    /// Leave the caret in place when the user starts selecting text outside this field.
+    /// Kit's unselect collapses only the active range. Secondary ranges would still take
+    /// Copy, so collapse those at their own caret ends too. Leave an input method's mark alone.
+    fn unselect(&self, window: &mut Window, cx: &mut App) {
+        if self.is_composing(window, cx) || self.selection_empty(cx) {
+            return;
+        }
+        match &self.0 {
+            Field::Line(input) => input.update(cx, |state, cx| state.unselect(window, cx)),
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
+                area.update(cx, |state, cx| {
+                    let mut ranges = state.selections();
+                    for (range, reversed) in &mut ranges {
+                        let caret = if *reversed { range.start } else { range.end };
+                        *range = caret..caret;
+                    }
+                    state.set_selections(ranges, cx);
+                });
+            }
+        }
+    }
+
     /// Every selection as a UTF-8 byte range of [`Self::text`] and whether it was made backwards, the active one first:
     /// the shape Kit's `set_selections` takes back.
     pub(crate) fn selections(&self, cx: &App) -> Vec<(std::ops::Range<usize>, bool)> {
@@ -1733,7 +1755,7 @@ pub enum Vertical {
 /// element's path handles its action: a focused editable field enables all six, a read-only one only Copy and Select
 /// All (Kit handles its Paste, Cut, Undo and Redo only while the field is editable, and [`TextInput`] hands Paste on
 /// only then too), a focused terminal Copy, Paste and Select All, and elsewhere only what the focused view handles
-/// itself (Settings and a direct agent's surface take Copy).
+/// itself (Settings, Host settings and a direct agent's surface take Copy).
 ///
 /// Beside each item the menu shows its action's first binding with no context, or failing that its first binding of
 /// all. The terminal's three actions have no context-free binding, so on a Mac each shows that fallback, its single row
@@ -2262,6 +2284,10 @@ impl RenderOnce for TextInput {
         let state = self.state.clone();
         let wrapper = wrapper.capture_action(move |_: &actions::DiscardComposition, window, cx| {
             state.discard_composition(window, cx);
+        });
+        let state = self.state.clone();
+        let wrapper = wrapper.capture_action(move |_: &actions::UnselectFieldText, window, cx| {
+            state.unselect(window, cx);
         });
         // The Edit menu's Copy, Paste and Select All dispatch the terminal's actions ([`EditCommand`]), which Kit's
         // field does not handle, so they bubble up to here and go back down to the field as Kit's own. The menu then
