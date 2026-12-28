@@ -15,7 +15,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `launcher-draft-exit-warning.md` — Warn before losing a first message.
 - [in-flight 7c801b] `mac-uninstall-app-path.md` — Point to the right Mac app during uninstall.
 - [in-flight b0462f] `helper-and-hook-guidance.md` — Explain which folder a helper will use.
-- [in-flight d0802c] `explain-installed-hooks.md` — Correct the conversation tracking guides.
+- [complete] `explain-installed-hooks.md` — Correct the conversation tracking guides.
 - [pending] `measure-codex-input.md` — Measure typing and scrolling in long Codex chats.
 - [pending] `safe-approval-return.md` — Return safely from an approval request.
 - [pending] `preserve-download-errors.md` — Keep download errors available.
