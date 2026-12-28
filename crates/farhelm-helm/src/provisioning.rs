@@ -12758,11 +12758,55 @@ if gate.exists():
                 })
                 .await;
             let before = *feed.borrow();
-            service.clear_on_adopt(host, "previous").await;
+            service
+                .clear_on_adopt(host, "previous", "replacement")
+                .await;
             assert_eq!(
                 *feed.borrow(),
                 before + u64::from(operation == ProvisioningOperation::Uninstall)
             );
+        }
+    }
+
+    /// Subscribers need one invalidation for all the retired advice.
+    /// Repeating cleanup has no visible effect and must leave the feed quiet.
+    #[farhelm_testtrace::test]
+    async fn adopt_publishes_failed_update_advice_removal_once() {
+        use farhelm_proto::provisioning::StepView;
+
+        let (harness, host, _root, _backend, service) = uninstall_fixture(Vec::new(), false).await;
+        harness.state._automatic_updates.stop();
+        harness.manager.shutdown_and_wait().await;
+        let feed = harness.manager.events().subscribe();
+        let mut run = ProvisioningView {
+            run_id: Some("previous".into()),
+            operation: Some(ProvisioningOperation::Update),
+            status: RunStatus::Failed,
+            // Equal text still represents different evidence in the failure field.
+            message: Some("Check permissions".into()),
+            ..ProvisioningView::idle(host)
+        };
+        for name in ["linger", "credentials"] {
+            run.steps.push(StepView {
+                step: name.into(),
+                name: name.into(),
+                paths: Vec::new(),
+                explanation: None,
+                status: StepStatus::Degraded,
+                message: run.message.clone(),
+            });
+        }
+        service.insert_run_for_test(run.clone()).await;
+        let before = *feed.borrow();
+        for step in &mut run.steps {
+            step.message = None;
+        }
+        for _ in 0..2 {
+            service
+                .clear_on_adopt(host, "previous", "replacement")
+                .await;
+            assert_eq!(*feed.borrow(), before + 1);
+            assert_eq!(service.view(host).await.unwrap(), run);
         }
     }
 
@@ -12779,6 +12823,12 @@ if gate.exists():
                 matches!(state, HostState::IdentityMismatch { .. })
             })
             .await;
+        accept_replacement(harness, state, host).await;
+    }
+
+    /// A refused attach can already have put the host at the adoption
+    /// question. Accept that exact offer without forcing another dial.
+    async fn accept_replacement(harness: &Harness, state: Arc<AppState>, host: HostId) {
         let response = crate::hosts::adopt_host(
             State(state),
             AxPath(host),
@@ -12792,16 +12842,105 @@ if gate.exists():
         harness.await_refreshed_as(host, "replacement", 0).await;
     }
 
-    /// With no stored warning, Details falls back to the completed
-    /// step's message. Adopt must therefore clear the old command there
-    /// too, even after Dismiss, without losing unrelated step evidence.
+    /// Update can install on a silent replacement before discovering
+    /// its identity. In that case the failed run is the only place to
+    /// find the replacement's own logout warning after Adopt. A dial
+    /// that missed the pinned peer cannot tie the warning to that host.
     #[farhelm_testtrace::test]
-    async fn adopt_retires_the_old_commands_but_keeps_the_completed_run() {
+    async fn adopt_keeps_advice_from_the_replacement_that_refused_attach() {
         use farhelm_proto::provisioning::StepView;
 
-        for (operation, dismissed) in [
-            (ProvisioningOperation::Add, true),
-            (ProvisioningOperation::Update, false),
+        for missed_peer in [false, true] {
+            let (harness, host, root, _backend, service) =
+                uninstall_fixture(Vec::new(), false).await;
+            harness.state._automatic_updates.stop();
+            let state = Arc::new(AppState::with_provisioning(
+                Arc::clone(&harness.manager),
+                harness.store.clone(),
+                Arc::clone(&service),
+            ));
+            state._automatic_updates.stop();
+            let mut run = ProvisioningView {
+                run_id: Some("install".into()),
+                operation: Some(ProvisioningOperation::Update),
+                status: RunStatus::Running,
+                steps: vec![StepView {
+                    step: "enable-linger".into(),
+                    name: "Enable lingering".into(),
+                    paths: Vec::new(),
+                    explanation: None,
+                    status: StepStatus::Degraded,
+                    message: Some("sudo loginctl enable-linger current".into()),
+                }],
+                ..ProvisioningView::idle(host)
+            };
+            service.insert_run_for_test(run.clone()).await;
+            harness
+                .fleet
+                .edit(host, |script| script.identity = Some("replacement".into()));
+            harness.fleet.kill_connection(host);
+            harness
+                .await_state(host, |state| {
+                    matches!(state, HostState::IdentityMismatch { .. })
+                })
+                .await;
+            let target = if missed_peer {
+                // The run was pinned but the sessions connection has no pin.
+                let peer =
+                    uninstall_peer(root.path(), "100.100.1.11", "ssh-ed25519 AAAA", true).await;
+                ProvisioningTarget::Remote {
+                    route: crate::access::RemoteRoute::Ssh {
+                        destination: "uninstall.example".into(),
+                        access: crate::ssh::SshAccessKind::Tailscale,
+                    },
+                    prepared: Some(Box::new(crate::ssh::SshAccess::Tailscale(peer))),
+                }
+            } else {
+                ProvisioningTarget::ssh("uninstall.example")
+            };
+            let failure = service.attach_supervisor(host, &target).await.unwrap_err();
+            let reason = if missed_peer {
+                "doesn't match the Tailscale address"
+            } else {
+                "replacement"
+            };
+            assert!(failure.rendered().contains(reason));
+            run.status = RunStatus::Failed;
+            run.message = Some(failure.rendered());
+            service.insert_run_for_test(run.clone()).await;
+            accept_replacement(&harness, state, host).await;
+            if missed_peer {
+                run.steps[0].message = None;
+            }
+            assert_eq!(service.view(host).await.unwrap(), run);
+
+            // The same run becomes stale on a subsequent identity change.
+            service.clear_on_adopt(host, "install", "another").await;
+            run.steps[0].message = None;
+            assert_eq!(service.view(host).await.unwrap(), run);
+        }
+    }
+
+    /// Details can still show an old command after Dismiss or when a
+    /// later failure prevented saving the warning. Adopt retires both
+    /// copies but keeps the step results and the reason the run failed.
+    #[farhelm_testtrace::test]
+    async fn adopt_retires_old_commands_but_keeps_completed_and_failed_runs() {
+        use farhelm_proto::provisioning::StepView;
+
+        for (operation, status, dismissed) in [
+            (ProvisioningOperation::Add, RunStatus::Completed, Some(true)),
+            (
+                ProvisioningOperation::Update,
+                RunStatus::Completed,
+                Some(false),
+            ),
+            (ProvisioningOperation::Add, RunStatus::Failed, None),
+            (
+                ProvisioningOperation::Update,
+                RunStatus::Failed,
+                Some(false),
+            ),
         ] {
             let (harness, host, _root, _backend, service) =
                 uninstall_fixture(Vec::new(), false).await;
@@ -12824,7 +12963,7 @@ if gate.exists():
             let mut run = ProvisioningView {
                 run_id: Some("previous".into()),
                 operation: Some(operation),
-                status: RunStatus::Completed,
+                status,
                 steps: vec![
                     step("enable-linger", StepStatus::Degraded, advice.clone()),
                     step("credentials", StepStatus::Skipped, "No credentials".into()),
@@ -12832,27 +12971,34 @@ if gate.exists():
                 message: Some(advice.clone()),
                 ..ProvisioningView::idle(host)
             };
+            if run.status == RunStatus::Failed {
+                run.steps
+                    .push(step("start", StepStatus::Failed, "Start failed".into()));
+                run.message = Some("Supervisor did not start".into());
+            }
             service.insert_run_for_test(run.clone()).await;
-            harness
-                .store
-                .save_provisioning_warning(host, operation, vec![advice.clone()])
-                .await
-                .unwrap();
-            if dismissed {
-                assert!(
-                    harness
-                        .store
-                        .dismiss_provisioning_warning(host, vec![advice])
-                        .await
-                        .unwrap()
+            if let Some(dismissed) = dismissed {
+                harness
+                    .store
+                    .save_provisioning_warning(host, operation, vec![advice.clone()])
+                    .await
+                    .unwrap();
+                if dismissed {
+                    assert!(
+                        harness
+                            .store
+                            .dismiss_provisioning_warning(host, vec![advice])
+                            .await
+                            .unwrap()
+                    );
+                }
+                assert_eq!(
+                    harness.store.provisioning_warnings().await.unwrap()[&host].dismissed,
+                    dismissed
                 );
             }
-            assert_eq!(
-                harness.store.provisioning_warnings().await.unwrap()[&host].dismissed,
-                dismissed
-            );
             // Cleanup arriving late for an older run must leave this one alone.
-            service.clear_on_adopt(host, "older").await;
+            service.clear_on_adopt(host, "older", "replacement").await;
             assert_eq!(service.view(host).await.unwrap(), run);
             adopt_replacement(&harness, state, host).await;
             assert!(
@@ -12864,7 +13010,9 @@ if gate.exists():
                     .contains_key(&host)
             );
             run.steps[0].message = None;
-            run.message = None;
+            if run.status == RunStatus::Completed {
+                run.message = None;
+            }
             assert_eq!(service.view(host).await.unwrap(), run);
         }
     }
