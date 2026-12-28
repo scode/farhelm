@@ -77,7 +77,9 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   built-in. It never answers a permission request. Tab into the answers selects nothing. Enter there requires an arrow
   choice (R-N40W8). With the menu open Enter runs its highlight only when R-51AQN's presentation and availability checks
   pass. A still-matching typed fragment reopens the menu on Enter only after a close without Escape, with room and no
-  blocking form waiting. Shift+Enter breaks the line unless dictation takes it (R-6VHWT). The menu hint names Enter and
+  blocking form waiting. Once R-51AQN's presentation checks leave Enter to the draft, outside a history walk, Enter on
+  typed bare `/model` or `/effort`, trailing spaces included, opens choices even after Escape or explains what prevents
+  it, sending nothing. Shift+Enter breaks the line unless dictation takes it (R-6VHWT). The menu hint names Enter and
   Tab only with a highlight, otherwise just Esc. A blocking form (R-YC4WY) prevents prompt sends and hides the send
   hint. A minimized optional form leaves both alone, including voice auto-send. With the form open Enter is the form's
   unless focus is in the permission answers (R-N40W8). Require review and explicit Submit for consequential answers.
@@ -537,15 +539,18 @@ automatic voice submission, but by itself leaves manual starts, steering and Que
 main agent is waiting on when estimating which prompts will queue.
 
 While a blocking form waits (R-YC4WY), Enter with a draft, an attachment or a chosen agent command keeps everything and
-says to answer the question first. `/clear` is refused the same way (R-QHC43). `/model` and `/effort` still go to the
-host, which refuses them. Over a form that opened by itself, Enter in the empty editor does nothing until the guard is
-over (R-K1HWE). Then it takes the form up and goes on with a choice as it stands, or only moves into a form that has
-none, since nothing on that screen shows what Enter would agree to. In the form it goes to the next step, or submits
-where the screen has a Submit, except on a consequential review (R-K1HWE). With focus in the permission answers, Enter
-acts only there (R-N40W8). Shift+Enter breaks a line in a plain text field or write-in. An optional question starts
-minimized. While it stays there, Enter, Queue, the slash menu and its shortcuts keep their ordinary meanings.
+says to answer the question first. `/clear` is refused the same way (R-QHC43). Bare `/model` and `/effort` requests keep
+the draft and get the same explanation locally. Submitted setting values still go to the host, which refuses them. Over
+a form that opened by itself, Enter in the empty editor does nothing until the guard is over (R-K1HWE). Then it takes
+the form up and goes on with a choice as it stands, or only moves into a form that has none, since nothing on that
+screen shows what Enter would agree to. In the form it goes to the next step, or submits where the screen has a Submit,
+except on a consequential review (R-K1HWE). With focus in the permission answers, Enter acts only there (R-N40W8).
+Shift+Enter breaks a line in a plain text field or write-in. An optional question starts minimized. While it stays
+there, Enter, Queue, the slash menu and its shortcuts keep their ordinary meanings.
 
 enforced_by: test:tests/questions.rs::a_waiting_form_holds_back_a_prompt_and_a_clear,
+test:tests/draft_kind.rs::enter_requests_choices_even_after_escape,
+test:tests/slash_menu.rs::a_request_for_choices_can_be_retried,
 test:tests/questions.rs::an_optional_form_leaves_steering_and_queue_available,
 test:tests/questions.rs::voice_still_sends_with_an_optional_question,
 test:tests/questions.rs::a_withdrawn_blocking_question_keeps_voice_in_the_draft,

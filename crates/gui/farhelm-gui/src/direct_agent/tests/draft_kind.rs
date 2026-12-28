@@ -708,6 +708,114 @@ fn a_refused_clear_returns_with_its_kind(cx: &mut TestAppContext) {
     }
 }
 
+/// Escape used to leave Enter filling the same text forever. Even when the
+/// user dismissed the choices themselves, a fresh Enter should show them
+/// without selecting one. Only the subsequent selection reaches the agent.
+#[gpui::test]
+fn enter_requests_choices_even_after_escape(cx: &mut TestAppContext) {
+    for (setting, next) in [("model", "Pro2"), ("effort", "high")] {
+        for spaces in ["", "   "] {
+            let mut app = cx.new_app();
+            let mut h = harness(&mut app);
+            h.attach(idle());
+            h.choose();
+            assert!(h.editor_focused());
+            let draft = format!("/{setting}{spaces}");
+            h.type_in(&draft);
+            h.present();
+            assert!(h.menu_open());
+            h.leave_and_return(Step::Escape);
+            assert_eq!(h.kind(), DraftKind::Typed);
+            assert_eq!(h.draft_text(), draft);
+            assert!(h.editor_focused());
+            keys(h.cx, "enter");
+            h.present();
+            assert!(h.sent().is_empty());
+            assert!(h.editor_focused());
+            assert_eq!(h.draft_text(), format!("/{setting} "));
+            assert!(test_support::drawn(h.cx, super::super::slash::MENU_ID));
+            assert_eq!(h.menu_rows().len(), 2);
+            assert!(matches!(h.highlighted(), Some(Entry::Choice { .. })));
+            keys(h.cx, "down enter");
+            assert_eq!(h.sent(), [set_config(setting, next)]);
+            app.quit();
+        }
+    }
+}
+
+/// The spelling alone cannot authorize a built-in. A completed agent
+/// command and a recalled prompt both send the literal name, even when
+/// the agent and Farhelm offer the same command.
+#[gpui::test]
+fn a_bare_model_from_the_agent_stays_a_message(cx: &mut TestAppContext) {
+    for recall in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let mut meta = offered();
+        meta.commands.push(command("model", None));
+        h.attach(advertising(
+            snapshot(vec![user_prompt("/model")], None, Vec::new()),
+            meta,
+        ));
+        h.choose();
+        assert!(h.editor_focused());
+        if recall {
+            keys(h.cx, "up");
+            assert_eq!(h.kind(), DraftKind::Message);
+        } else {
+            h.type_in("/model");
+            assert_eq!(h.menu_rows().len(), 2);
+            keys(h.cx, "down tab");
+            h.leave_and_return(Step::Escape);
+            assert!(matches!(
+                h.kind(),
+                DraftKind::Picked {
+                    row: Entry::Agent { .. },
+                    written: true
+                }
+            ));
+        }
+        assert_eq!(h.draft_text(), "/model");
+        assert!(!h.menu_open());
+        assert!(h.editor_focused());
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [send_prompt("/model")]);
+        app.quit();
+    }
+}
+
+/// Partial names stay ordinary text after Escape. A partial value still
+/// needs an exact match, even if only one choice would fit the filter.
+#[gpui::test]
+fn escape_still_dismisses_incomplete_settings(cx: &mut TestAppContext) {
+    for draft in ["/mod", "/effort hi"] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(idle());
+        h.choose();
+        assert!(h.editor_focused());
+        h.type_in(draft);
+        assert_eq!(h.menu_rows().len(), 1);
+        h.leave_and_return(Step::Escape);
+        assert!(h.editor_focused());
+        keys(h.cx, "enter");
+        h.present();
+        assert!(!h.menu_open());
+        if draft == "/mod" {
+            assert_eq!(h.sent(), [send_prompt(draft)]);
+        } else {
+            assert!(h.sent().is_empty());
+            assert_eq!(h.draft_text(), draft);
+            assert!(
+                test_support::label(h.cx, REFUSAL_ID)
+                    .unwrap()
+                    .contains("Unknown effort")
+            );
+        }
+        app.quit();
+    }
+}
+
 /// Running a picked setting means showing its choices. Filling in the command alone would leave Enter
 /// filling in the same text indefinitely. Even Escape leaves a pick that Tab wrote in the editor.
 #[gpui::test]
@@ -718,6 +826,7 @@ fn enter_on_a_picked_setting_opens_its_choices(cx: &mut TestAppContext) {
     ] {
         for (pick, leave) in [
             ("down", Step::Outside),
+            ("down", Step::SwitchSession),
             ("tab", Step::Outside),
             ("tab", Step::Escape),
         ] {

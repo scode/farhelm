@@ -52,7 +52,7 @@
 //! [`Anchor::capped_to_room_above`] with [`MENU_MIN_ROOM`] as the least room: the layer manager lays the menu out at
 //! prepaint against the anchor's bounds in the frame being drawn, no taller than the room above it, and draws it not at
 //! all where one row does not fit (R-JARBF). The view only asks
-//! ([`Slash::lacks_room`]) when a key arrives. A user's edit or Enter over a fragment can
+//! ([`Slash::lacks_room`]) when a key arrives. An edit, a request for choices or Enter over a fragment can
 //! open the menu. The view catches Tab as `actions::FocusNext` on its way down.
 //!
 //! ## Host text
@@ -733,6 +733,21 @@ pub(crate) enum Run {
     Refuse(Refusal),
 }
 
+impl Run {
+    /// A missing setting or empty list can also refuse a submitted value.
+    /// Only the bare command asks the view to open a menu (R-P8XKC).
+    pub(crate) fn requests_choices(&self, text: &str) -> bool {
+        match self {
+            Run::Fill(_) => true,
+            Run::Refuse(Refusal::NoOption(_) | Refusal::EmptyChoices(_)) => matches!(
+                query(text),
+                Some(Query::Commands { .. } | Query::Choices { filter: "", .. })
+            ),
+            _ => false,
+        }
+    }
+}
+
 /// Why a value command sent nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Refusal {
@@ -1080,8 +1095,9 @@ pub(crate) fn incomplete(run: &Run, text: &str, meta: &SessionMeta) -> bool {
         Run::Prompt(_) => {
             !listed_commands(meta).any(|c| text.strip_prefix('/') == Some(c.name.as_str()))
         }
-        Run::Fill(_) | Run::Refuse(Refusal::NoChoice(..)) => true,
-        Run::Refuse(_) | Run::NewConversation | Run::SetConfig { .. } => false,
+        Run::Refuse(Refusal::NoChoice(..)) => true,
+        // A bare setting is a complete request for choices, even after Escape.
+        Run::Fill(_) | Run::Refuse(_) | Run::NewConversation | Run::SetConfig { .. } => false,
     }
 }
 
