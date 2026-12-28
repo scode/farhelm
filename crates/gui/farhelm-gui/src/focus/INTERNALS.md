@@ -273,12 +273,11 @@ test:crates/gui/farhelm-gui/src/actions_tests.rs::keypad_digits_and_extra_modifi
 
 ### R-DYCFS: Rows run before bindings
 
-For keys left by the after-close guards, capture, dictation and the check for focus outside a layer that keeps Tab
-inside it (R-XBPQ5), the keystroke interceptor matches the rows before any binding or listener: it dispatches the row's
-action and stops the key, so no terminal program or text field receives it, whether or not a feature handles the action
-yet. The check that drops the repeats of a key first pressed elsewhere (R-TJPYT) comes after the rows, so a chord that
-repeats across tabs (R-T9ZRX) keeps repeating. A held repeat of a row whose action ignores repeat is stopped without
-dispatching.
+For keys left by the after-close guards, capture, dictation and the checks for rejected moves and stray focus (R-XBPQ5),
+the keystroke interceptor matches the rows before any binding or listener: it dispatches the row's action and stops the
+key, so no terminal program or text field receives it, whether or not a feature handles the action yet. The check that
+drops the repeats of a key first pressed elsewhere (R-TJPYT) comes after the rows, so a chord that repeats across tabs
+(R-T9ZRX) keeps repeating. A held repeat of a row whose action ignores repeat is stopped without dispatching.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/actions_tests.rs::every_physical_shortcut_runs_from_a_focused_terminal_and_never_reaches_it,

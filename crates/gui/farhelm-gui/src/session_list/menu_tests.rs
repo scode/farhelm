@@ -976,8 +976,8 @@ fn a_press_caught_after_auto_close_stays_caught_while_held(cx: &mut TestAppConte
     }
 }
 
-/// Why this matters: a session's menu and its Delete question lie over the page with the terminal beside them. A screen
-/// reader's request for the terminal used to leave them open and send what the user typed next to the agent (R-XBPQ5).
+/// Force a move past the accessibility guard to check recovery. Without it the next letter
+/// could reach the agent while the menu or its Delete question was still open (R-XBPQ5).
 /// An entered submenu is no reason to undo focus on the parent menu's items, where the pointer and Left put it
 /// (R-714H9).
 ///
@@ -1026,9 +1026,8 @@ fn a_focus_request_leaves_neither_the_menu_nor_its_question(cx: &mut TestAppCont
     assert_eq!(main.program_input(), 0, "nothing reached the agent");
 }
 
-/// Why this matters: where a click focuses controls, pressing a menu's own button focuses it while the menu is still
-/// open, the other way focus can get outside a layer that keeps Tab in. The user pressed nothing in the page, so an
-/// open question must keep its answer focused (R-XBPQ5).
+/// The menu's own button can close it on release. Until then, a press must leave focus in the
+/// open layer even where a click normally focuses buttons (R-XBPQ5).
 ///
 /// Specified, with the Linux click rule: with b's menu open, a press on its button leaves focus on the menu's item, and
 /// the release closes the menu and returns focus to the button. With b's Delete question open instead, a click on that

@@ -1100,16 +1100,9 @@ impl VisualTestContext {
     /// or scrolled away control is in the accessibility tree too. Panics unless exactly one node with that name offers a
     /// press. Call [`Self::simulate_accessibility_activation`] first, or there is no tree.
     pub fn simulate_accessibility_press(&mut self, label: &str) {
-        let target_node = self
-            .update(|window, _| window.a11y.pressable_node(label))
-            .unwrap_or_else(|| panic!("no node named {label:?} offers a press"));
+        let request = self.update(|window, _| window.a11y.action_request(label, accesskit::Action::Click));
         self.test_window(self.window)
-            .simulate_accessibility_action(accesskit::ActionRequest {
-                action: accesskit::Action::Click,
-                target_tree: accesskit::TreeId::ROOT,
-                target_node,
-                data: None,
-            });
+            .simulate_accessibility_action(request);
         self.background_executor.run_until_parked();
     }
 

@@ -285,6 +285,369 @@ fn enter_on_the_dialog_itself_presses_its_main_action(cx: &mut TestAppContext) {
     assert_eq!(pressed.get(), 1, "Enter pressed the main action");
 }
 
+// ---- Accessibility focus and input before recovery -----------------------------------------------------------------
+
+/// Exercise the platform handler while the frame that registered it is still current. The input method can
+/// commit without a key or take a key itself, in which case Farhelm must see the press for input accounting
+/// but its keystroke interceptor never runs. The mark distinguishes those two paths.
+fn commit_text(window: &mut Window, cx: &mut App, consumed_key: bool) -> bool {
+    let before = Mark::take(cx);
+    if consumed_key {
+        window.dispatch_event(
+            gpui::PlatformInput::ImeConsumedKey(gpui::ImeConsumedKeyEvent { is_held: false }),
+            cx,
+        );
+    }
+    let delivered = window.driver_insert_text(if consumed_key { "語" } else { "日本" }, cx);
+    assert_eq!(Mark::take(cx) != before, consumed_key);
+    delivered
+}
+
+/// The covered field stays in the accessibility tree. Keep its state across redraws so the test can
+/// inspect the field that received the original request even after the layer closes.
+fn page_editor(
+    field: &RefCell<Option<TextInputState>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> TextInput {
+    let mut field = field.borrow_mut();
+    let state = field.get_or_insert_with(|| TextInputState::new(window, cx));
+    TextInput::new(
+        "page-field",
+        state,
+        "Page",
+        HoverHelp::tooltip("Page field"),
+    )
+}
+
+/// A real Kit editor installs the platform input handler only in the frame where it has focus.
+struct EditingDialog(TextInputState);
+
+impl Render for EditingDialog {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().w(px(300.)).child(TextInput::new(
+            "dialog-field",
+            &self.0,
+            "Draft",
+            HoverHelp::tooltip("Dialog field"),
+        ))
+    }
+}
+
+/// A request for the page during composition must leave the marked text in the dialog intact. Both
+/// keyless and key-driven commits must still edit the draft. Waiting for recovery before sending text
+/// would miss the frame where GPUI used to install the covered editor's input handler.
+#[gpui::test]
+fn a_rejected_focus_keeps_composition_in_the_dialog(cx: &mut TestAppContext) {
+    let field = Rc::new(RefCell::new(None));
+    let drawn = field.clone();
+    let cx = open(cx, move |window, cx| {
+        page_editor(&drawn, window, cx).into_any_element()
+    });
+    cx.simulate_accessibility_activation();
+    let page = field.borrow().clone().unwrap();
+    let draft = cx.update(TextInputState::new);
+    let dialog = cx
+        .update(|window, cx| {
+            let view = cx.new(|_| EditingDialog(draft.clone()));
+            layers::open_dialog(
+                Dialog {
+                    view: view.into(),
+                    container: cx.focus_handle(),
+                    start: draft.focus_handle(cx),
+                    subject: None,
+                    main_action: None,
+                    keeps_focus_on_empty_click: true,
+                    returns_to: focus::ReturnTo::Opener,
+                    on_dismiss: None,
+                    placement: DialogPlacement::Centered,
+                    dismiss_on_outside_press: false,
+                },
+                &Mark::take(cx),
+                window,
+                cx,
+            )
+        })
+        .unwrap();
+    settle(cx);
+    for consumed in [false, true] {
+        cx.update(|window, cx| {
+            assert!(draft.focus_handle(cx).is_focused(window));
+            draft.compose_for_test(Some("仮"), window, cx);
+            assert!(draft.is_composing(window, cx));
+            window.simulate_accessibility_focus("Page", cx);
+            assert!(draft.is_composing(window, cx), "before redraw");
+            // Register the input handler for the resulting focus without letting deferred recovery run.
+            window.draw(cx).clear(cx);
+            assert!(draft.is_composing(window, cx));
+            assert!(commit_text(window, cx, consumed));
+            assert_eq!(
+                draft.text(cx).as_ref(),
+                if consumed { "日本語" } else { "日本" }
+            );
+            assert!(page.text(cx).is_empty());
+        });
+        settle(cx);
+    }
+    cx.update(|window, cx| {
+        layers::close(dialog, window, cx);
+        window.simulate_accessibility_focus("Page", cx);
+        assert!(page.focus_handle(cx).is_focused(window));
+    });
+    settle(cx);
+    cx.update(|window, cx| {
+        assert!(page.focus_handle(cx).is_focused(window));
+        assert!(commit_text(window, cx, false));
+        assert!(commit_text(window, cx, true));
+        assert_eq!(page.text(cx).as_ref(), "日本語");
+    });
+    settle(cx);
+}
+
+/// On Linux the opener takes focus on mouse down, and so can its enclosing row. Neither may do so
+/// while its menu or anchored question stays up. Exercise both ways text can arrive before release,
+/// when even a momentary escape could route it to the page. Release toggles only the menu.
+#[gpui::test]
+fn a_menu_and_a_question_keep_input_off_the_page_until_release(cx: &mut TestAppContext) {
+    let field = Rc::new(RefCell::new(None));
+    let anchor = Rc::new(RefCell::new(None));
+    let menu = Rc::new(Cell::new(None));
+    let opener = cx.update(|cx| cx.focus_handle().tab_stop(true));
+    let row = cx.update(|cx| cx.focus_handle().tab_stop(true));
+    let (drawn, out, toggle, button_focus) =
+        (field.clone(), anchor.clone(), menu.clone(), opener.clone());
+    let cx = open(cx, move |window, cx| {
+        let at = Anchor::for_element("opener-anchor", window, cx);
+        out.replace(Some(at.clone()));
+        let toggle = toggle.clone();
+        let control = button("opener", &button_focus).on_click(move |_, window, cx| {
+            if let Some(id) = toggle.take() {
+                layers::close(id, window, cx);
+            }
+        });
+        div()
+            .flex()
+            .flex_col()
+            .w(px(260.))
+            .child(page_editor(&drawn, window, cx))
+            .child(focus::track(
+                div().relative().child(control).child(at.track()),
+                &row,
+                focus::OnPress::Focus,
+            ))
+            .into_any_element()
+    });
+    cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
+    cx.simulate_accessibility_activation();
+    redraw(cx);
+    let page = field.borrow().clone().unwrap();
+    let anchor = anchor.borrow().clone().unwrap();
+    let position = center(cx, "opener");
+    cx.simulate_mouse_move(position, None, Modifiers::none());
+    click(cx, "opener");
+    assert!(
+        focused(cx, &opener),
+        "an ordinary Linux press focuses the opener"
+    );
+    for question_open in [false, true] {
+        assert!(focused(cx, &opener));
+        let id = if question_open {
+            let id = cx
+                .update(|window, cx| {
+                    prompt::ask_anchored(
+                        question("alpha"),
+                        anchor.clone(),
+                        None,
+                        &Mark::take(cx),
+                        |_, _, _| panic!("deleted"),
+                        window,
+                        cx,
+                    )
+                })
+                .unwrap();
+            settle(cx);
+            assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+            id
+        } else {
+            let item = handle(cx);
+            let id = open_menu(cx, anchor.clone(), vec![("item", item.clone())]);
+            assert!(focused(cx, &item));
+            menu.set(Some(id));
+            id
+        };
+        let inside = crate::test_support::focused_handle(cx);
+        assert_eq!(center(cx, "opener"), position);
+        let [down, up] = crate::test_support::click_at(position);
+        cx.update(|window, cx| {
+            assert!(window.dispatch_event(down, cx).default_prevented);
+            assert!(layers::is_open(id, window, cx) && inside.is_focused(window));
+            for consumed in [false, true] {
+                window.simulate_accessibility_focus("Page", cx);
+                assert!(inside.is_focused(window), "before redraw");
+                window.draw(cx).clear(cx);
+                assert!(!commit_text(window, cx, consumed));
+                assert!(page.text(cx).is_empty());
+                assert!(inside.is_focused(window));
+            }
+        });
+        settle(cx);
+        assert!(is_open(cx, id) && focused(cx, &inside));
+        cx.update(|window, cx| {
+            window.dispatch_event(up, cx);
+        });
+        settle(cx);
+        assert_eq!(is_open(cx, id), question_open);
+        if question_open {
+            assert!(focused(cx, &inside));
+            keys(cx, "escape");
+        }
+        assert!(focused(cx, &opener));
+    }
+}
+
+/// The parent stays part of the menu when the child takes focus. A check against only the top
+/// container would reject a screen reader's return to the trigger along with requests for the page.
+#[gpui::test]
+fn a_screen_reader_can_move_between_a_submenu_and_its_parent(cx: &mut TestAppContext) {
+    let (cx, _, _, anchor) = card_over_page(cx);
+    cx.simulate_accessibility_activation();
+    // Reuse the pill's anchored button as the trigger inside the parent popover.
+    let controls = PillPage {
+        before: handle(cx),
+        pill: handle(cx),
+        after: handle(cx),
+        anchor: Rc::default(),
+    };
+    let parent = cx
+        .update(|window, cx| {
+            let view = cx.new(|_| PillDialog {
+                page: controls.clone(),
+            });
+            layers::open_popover(
+                Popover::menu(view, cx.focus_handle(), anchor, controls.pill.clone()),
+                &Mark::take(cx),
+                window,
+                cx,
+            )
+        })
+        .unwrap();
+    settle(cx);
+    assert!(focused(cx, &controls.pill));
+    let item = handle(cx);
+    let trigger = controls.anchor.borrow().clone().unwrap();
+    let child = open_menu(cx, trigger.submenu(), vec![("child", item.clone())]);
+    assert!(focused(cx, &item));
+    cx.update(|window, cx| {
+        window.simulate_accessibility_focus("pill", cx);
+        assert!(controls.pill.is_focused(window));
+        window.simulate_accessibility_focus("page", cx);
+        assert!(controls.pill.is_focused(window));
+        window.simulate_accessibility_focus("child", cx);
+        assert!(item.is_focused(window));
+    });
+    settle(cx);
+    assert!(is_open(cx, parent) && is_open(cx, child));
+}
+
+/// A rejected request and Enter can arrive together. Neither the requested command nor the question's
+/// destructive default was chosen. A later deliberate Enter must still work, as must the page command
+/// once the question has closed.
+#[gpui::test]
+fn a_rejected_focus_does_not_activate_either_button(cx: &mut TestAppContext) {
+    let page = cx.update(|cx| cx.focus_handle().tab_stop(true));
+    let presses = Rc::new(Cell::new(0));
+    let (drawn, count) = (page.clone(), presses.clone());
+    let cx = open(cx, move |_, _| {
+        let count = count.clone();
+        button("page", &drawn)
+            .on_click(move |_, _, _| count.set(count.get() + 1))
+            .into_any_element()
+    });
+    cx.simulate_accessibility_activation();
+    let confirmations = Rc::new(Cell::new(0));
+    let count = confirmations.clone();
+    let dialog = cx
+        .update(|window, cx| {
+            prompt::ask(
+                question("alpha"),
+                None,
+                &Mark::take(cx),
+                move |_, _, _| count.set(count.get() + 1),
+                window,
+                cx,
+            )
+        })
+        .unwrap();
+    // Arm the answer first so its own first-frame guard cannot account for the refusal.
+    crate::test_support::show_next_frame(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    let answer = crate::test_support::focused_handle(cx);
+    let request_and_enter =
+        |expected: &FocusHandle, again: Option<&str>, window: &mut Window, cx: &mut App| {
+            window.simulate_accessibility_focus("page", cx);
+            if let Some(label) = again {
+                window.simulate_accessibility_focus(label, cx);
+            }
+            assert!(expected.is_focused(window));
+            // Test mode draws dirty windows as soon as effects drain. Queue the next window update
+            // ahead of that draw to model separate native callbacks arriving before one frame.
+            window.defer(cx, |window, cx| {
+                window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
+            });
+        };
+    // An accepted request for the already focused button is a no-op. It must not
+    // expose that same destructive answer to Enter.
+    for again in [None, Some("Delete")] {
+        cx.update(|window, cx| request_and_enter(&answer, again, window, cx));
+        held(cx, "enter");
+        crate::test_support::release(cx, "enter");
+        assert_eq!((presses.get(), confirmations.get()), (0, 0));
+        assert!(is_open(cx, dialog) && focused(cx, &answer));
+    }
+    // A refusal without a racing key must expire on its own.
+    cx.update(|window, cx| window.simulate_accessibility_focus("page", cx));
+    settle(cx);
+    keys(cx, "enter");
+    assert_eq!(confirmations.get(), 1);
+    assert!(!is_open(cx, dialog));
+    cx.update(|window, cx| request_and_enter(&page, None, window, cx));
+    crate::test_support::release(cx, "enter");
+    assert_eq!(presses.get(), 1);
+}
+
+/// A real handoff to Cancel, unlike a repeated request for the current answer, must
+/// let the user activate the new control even before the next frame settles.
+#[gpui::test]
+fn moving_to_cancel_after_rejection_allows_enter(cx: &mut TestAppContext) {
+    let (cx, _, _, _) = card_over_page(cx);
+    cx.simulate_accessibility_activation();
+    // Returning to Cancel also counts. Comparing only the final handle would swallow Enter.
+    for (round_trip, key) in [(false, "enter"), (true, "enter"), (true, "escape")] {
+        let id = ask_delete(cx, question("alpha"));
+        crate::test_support::show_next_frame(cx);
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+        if round_trip {
+            cx.update(|window, cx| window.simulate_accessibility_focus("Cancel", cx));
+            settle(cx);
+            assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        }
+        cx.update(|window, cx| {
+            let before = window.focused(cx).unwrap();
+            window.simulate_accessibility_focus("page", cx);
+            assert!(before.is_focused(window));
+            if round_trip {
+                window.simulate_accessibility_focus("Delete", cx);
+                assert!(!before.is_focused(window));
+            }
+            window.simulate_accessibility_focus("Cancel", cx);
+            assert_eq!(before.is_focused(window), round_trip);
+            window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+        });
+        crate::test_support::release(cx, key);
+        assert!(!is_open(cx, id));
+    }
+}
+
 // ---- "The user moved on" ---------------------------------------------------------------------------------------------
 
 /// Things the user did not start never open over what they are doing: a layer asked for with a mark the user has moved
@@ -3091,6 +3454,7 @@ fn a_list_that_lets_tab_through_keeps_focus_when_its_focused_control_goes(cx: &m
 #[gpui::test]
 fn tab_walks_a_list_that_lets_tab_through_inside_a_dialog(cx: &mut TestAppContext) {
     let (cx, page) = PillPage::open_scene(cx, PillScene::Dialog);
+    cx.simulate_accessibility_activation();
     assert!(
         focused(cx, &page.before),
         "the premise: the dialog starts on the control before the pill"
@@ -3099,6 +3463,16 @@ fn tab_walks_a_list_that_lets_tab_through_inside_a_dialog(cx: &mut TestAppContex
     let items = vec![("one", one.clone()), ("two", two.clone())];
 
     let (list, _) = page.open_list(cx, items.clone());
+    // The dialog still traps Tab. Its higher list remains reachable to a screen reader even
+    // though the controls in it aren't descendants of the dialog in the dispatch tree.
+    cx.update(|window, cx| {
+        assert!(one.is_focused(window));
+        window.simulate_accessibility_focus("two", cx);
+        assert!(two.is_focused(window));
+        window.simulate_accessibility_focus("one", cx);
+        assert!(one.is_focused(window));
+    });
+    settle(cx);
     keys(cx, "tab");
     assert!(focused(cx, &two), "Tab walks the list's controls");
     keys(cx, "tab");
@@ -5249,8 +5623,8 @@ fn empty_page_space_sends_focus_home_from_a_card(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("card").is_some());
 }
 
-/// The usual undo of a screen reader's request behind a dialog would put focus back on Allow. If Allow vanishes
-/// in that very frame, the undo has to follow the same safe return as a loss of focus on the card itself.
+/// Force the escape that a real accessibility request can no longer cause. If Allow vanishes in the frame
+/// that would have returned focus there, recovery has to follow the same safe return as a loss on the card.
 #[gpui::test]
 fn a_stray_request_as_the_card_vanishes_returns_to_cancel(cx: &mut TestAppContext) {
     let (cx, card, page, _) = card_over_page(cx);
@@ -5346,26 +5720,45 @@ fn an_approval_card_stays_usable_over_a_dialog(cx: &mut TestAppContext) {
     assert!(!is_open(cx, dialog));
 }
 
+/// Even an escape that bypassed the accessibility guard must return to the card. A return straight to
+/// the dialog could leave the next key acting on Save while the user was answering the card.
+#[gpui::test]
+fn a_forced_escape_from_a_card_returns_to_the_card(cx: &mut TestAppContext) {
+    let (cx, card, page, _) = card_over_page(cx);
+    let save = handle(cx);
+    open_dialog(cx, vec![("save", save.clone())], &save);
+    card.take_focus(cx);
+    request_focus(cx, &page);
+    assert!(focused(cx, &card.allow));
+    card.disappear(cx);
+    assert!(focused(cx, &save));
+}
+
 /// Why this matters: a screen reader can put focus on a card's button over a dialog, where Tab does not go, and focus
 /// there is allowed (R-EN4P4). What it must not reach from there either is the page behind the dialog.
 ///
-/// Specified: with a dialog open, a request for Allow leaves focus there; a request for a page button from there
-/// returns to Allow; once the card has gone, focus is in the dialog.
+/// With Delete focused, a request for Allow must succeed. A request for the page from there leaves focus on
+/// Allow even before a frame can repair it. When the card goes away the safe return is Cancel, even though
+/// Delete was closer and had focus.
 #[gpui::test]
 fn a_focus_request_may_reach_a_card_over_a_dialog_but_not_the_page(cx: &mut TestAppContext) {
-    let page = cx.update(|cx| cx.focus_handle().tab_stop(true));
-    let drawn = page.clone();
-    let cx = open(cx, move |_, _| button("page", &drawn).into_any_element());
-    let card = install_card(cx, top_right());
-    let save = handle(cx);
-    open_dialog(cx, vec![("save", save.clone())], &save);
-    request_focus(cx, &card.allow);
-    assert!(focused(cx, &card.allow), "focus may be on a card");
-    request_focus(cx, &page);
-    assert!(focused(cx, &card.allow), "and returns to it from the page");
-    card.shown.set(false);
-    redraw(cx);
-    assert!(focused(cx, &save));
+    let (cx, card, _, _) = card_over_page(cx);
+    cx.simulate_accessibility_activation();
+    let dialog = ask_delete(cx, question("alpha"));
+    cx.update(|window, cx| {
+        window.simulate_accessibility_focus("card-allow", cx);
+        assert!(card.allow.is_focused(window));
+    });
+    settle(cx);
+    cx.update(|window, cx| {
+        assert!(card.allow.is_focused(window));
+        window.simulate_accessibility_focus("page", cx);
+        assert!(card.allow.is_focused(window));
+    });
+    card.disappear(cx);
+    assert!(is_open(cx, dialog));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert_eq!(card.answers.get(), 0);
 }
 
 /// Why this matters: the old "host retirement releases before removal and preserves approval focus", "SSH command

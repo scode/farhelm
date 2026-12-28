@@ -94,13 +94,14 @@ bell, the host rail's notices and downloads panels, status sounds).
 - R-MRDFC: An overlay placed against page content (popover, menu, anchored question, cue, tooltip, pill) is anchored to
   an element, never to coordinates alone (pointer-opened context menus stay at their opening point while anchored to
   their row's button, detail); dialogs and the launch pill are placed against the window.
-- R-X7RG1: Armed keyboard capture takes Escape first. Otherwise, while a focus-taking layer is open, Escape closes only
-  the topmost layer (a never-focus popover over it closes alone first, R-RWZ0K), unless the topmost layer's dismissal
-  hook prevents it or focus is on an approval card, which returns focus instead (R-P1QYF). With no focus-taking layer,
-  an Escape that the half-second after-close guard takes goes nowhere and closes nothing (R-B6QNX, R-REG31). A menu that
-  closed itself can arm it too. Any other plain Escape goes to active dictation first. If dictation is inactive, a
-  focused approval card returns focus (R-P1QYF). Otherwise a focused terminal keeps it unless dictation consumes the key
-  under R-6VHWT (exceptions in detail).
+- R-X7RG1: Armed keyboard capture takes Escape first. An Escape caught by R-XBPQ5 after a rejected or stray move closes
+  nothing. Otherwise, while a focus-taking layer is open, Escape closes only the topmost layer (a never-focus popover
+  over it closes alone first, R-RWZ0K), unless the topmost layer's dismissal hook prevents it or focus is on an approval
+  card, which returns focus instead (R-P1QYF). With no focus-taking layer, an Escape that the half-second after-close
+  guard takes goes nowhere and closes nothing (R-B6QNX, R-REG31). A menu that closed itself can arm it too. Any other
+  plain Escape goes to active dictation first. If dictation is inactive, a focused approval card returns focus
+  (R-P1QYF). Otherwise a focused terminal keeps it unless dictation consumes the key under R-6VHWT (exceptions in
+  detail).
 - R-DBKX9: The topmost layer's dismissal hook decides each dismissal; an editor with a save in flight or an unsaved
   draft stays (an unsaved draft asks first).
 - R-6E7NY: A question drawn inline in a dialog takes Escape first while focus is in it, as its Cancel.
@@ -291,11 +292,12 @@ Exceptions: an Escape that the after-close guard takes, whether the user or the 
 nothing, not even a tooltip, and leaves dictation that is opening or listening running, except that it still cancels a
 held modifier recording (R-6VHWT). While a mode the product says captures the keyboard (the quick-launch sequence) is
 armed, or while the topmost layer's dismissal hook keeps it open, Escape closes nothing, not even a tooltip. Nor does an
-Escape that finds focus outside a layer that keeps Tab inside it: it only brings focus back (R-XBPQ5). Escape also
-passes over the pointer-through popover (R-G5V54). A direct-agent prompt editor, whatever it holds, keeps every Escape
-that takes back a prompt, stops something, puts a form away or finds its target gone (a stale press), and every held
-repeat of one, so such a press neither closes a tooltip nor puts focus help away; only an idle press, with nothing shown
-that a stop would end, goes on (R-DBDAA). `Answer →`, `Minimize` and `Stop turn` on its activity line do the same.
+Escape that finds focus outside a layer that keeps Tab inside it: it only brings focus back (R-XBPQ5). An Escape caught
+after a rejected move (R-XBPQ5) leaves focus in place and closes nothing. Escape also passes over the pointer-through
+popover (R-G5V54). A direct-agent prompt editor, whatever it holds, keeps every Escape that takes back a prompt, stops
+something, puts a form away or finds its target gone (a stale press), and every held repeat of one, so such a press
+neither closes a tooltip nor puts focus help away; only an idle press, with nothing shown that a stop would end, goes on
+(R-DBDAA). `Answer →`, `Minimize` and `Stop turn` on its activity line do the same.
 
 With focus on an approval card, Escape returns focus and closes no layer or popover (R-P1QYF). Armed capture still comes
 first, as does active dictation when no focus-taking layer is open.

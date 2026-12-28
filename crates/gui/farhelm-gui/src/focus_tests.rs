@@ -4700,7 +4700,7 @@ fn a_menu_naming_a_vanished_toggle_that_was_its_opener_recovers_focus(cx: &mut T
     check(scene.cx);
 }
 
-// ---- A screen reader's focus requests -------------------------------------------------------------------------------
+// ---- Recovery after a forced focus move ---------------------------------------------------------------------------
 
 /// Open a window with one page button drawn at `at`, `page` its selector, that counts its presses. Returns its handle.
 fn open_page_button(
@@ -4726,11 +4726,10 @@ fn open_page_button(
     (cx, page, presses)
 }
 
-/// Why this matters: a screen reader can focus any control in the window, one behind an open dialog included, and what
-/// the user typed next went to that control instead of the dialog (R-KR9GC, R-XBPQ5).
+/// Force focus behind the dialog to test recovery separately from the window's accessibility guard.
+/// Without recovery the page could receive the user's next keystroke (R-KR9GC, R-XBPQ5).
 ///
-/// Specification: with a dialog open and focus in its text field, a request for a button on the page leaves focus in
-/// the field, and what is typed before and after it lands there.
+/// After a forced move to a page button, the dialog field regains focus and receives the next letter.
 #[gpui::test]
 fn a_request_for_a_control_behind_a_dialog_leaves_typing_in_the_dialog(cx: &mut TestAppContext) {
     let (cx, page, _) = open_page_button(cx, Rc::default());
@@ -4755,8 +4754,7 @@ fn a_request_for_a_control_behind_a_dialog_leaves_typing_in_the_dialog(cx: &mut 
 /// Why this matters: undoing the request by moving to the dialog's closest control could put focus on the destructive
 /// answer, where a following Enter would act, although the user was on Cancel.
 ///
-/// Specification: with a question open and focus on Cancel, a request for a page button lying under the destructive
-/// answer leaves focus on Cancel.
+/// Force focus onto a page button under the destructive answer. Recovery must take it back to Cancel.
 #[gpui::test]
 fn a_request_behind_a_question_never_moves_focus_to_another_answer(cx: &mut TestAppContext) {
     let at = Rc::default();
@@ -4785,9 +4783,9 @@ fn a_request_behind_a_question_never_moves_focus_to_another_answer(cx: &mut Test
 /// a command the user never chose (R-2J825). The key's repeats belong to that same press, so they must not act in the
 /// dialog either (R-TJPYT).
 ///
-/// Specification: Enter in the same update as a request for a page button behind a dialog presses nothing, and focus is
-/// back on the dialog's control; the held Enter goes no further. With the dialog closed, the same request and Enter do
-/// press the page's button.
+/// Force focus onto a page button behind the dialog and dispatch Enter in the same update.
+/// Nothing fires, focus returns to the dialog and the held Enter goes no further. With the
+/// dialog closed, the same move and Enter press the page button.
 #[gpui::test]
 fn a_key_right_after_a_request_behind_a_dialog_presses_nothing(cx: &mut TestAppContext) {
     let (cx, page, presses) = open_page_button(cx, Rc::default());
@@ -4820,9 +4818,8 @@ fn a_key_right_after_a_request_behind_a_dialog_presses_nothing(cx: &mut TestAppC
 /// Why this matters: a menu keeps the keyboard as a dialog does (R-KR9GC), over the page and over a dialog alike, while
 /// a list floating over a field never holds it (R-X9JFN), so there the request is the user's to make.
 ///
-/// Specification: with a menu open over a dialog, requests for a page button and for the dialog's own control leave
-/// focus on the menu's item; with only the dialog left, a request for the page returns to the dialog's control. With
-/// nothing open but a popover that never takes focus, a requested page button keeps focus through a frame and a key.
+/// Force focus first outside a menu, then outside its parent dialog. Each recovers its prior
+/// control while it is on top. A floating list lets the page keep focus through a frame and a key.
 #[gpui::test]
 fn a_menu_holds_focus_against_a_request_and_a_floating_list_does_not(cx: &mut TestAppContext) {
     let (cx, row, terminal, anchor) = open_menu_over_terminal(cx);

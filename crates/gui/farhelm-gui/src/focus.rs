@@ -50,9 +50,8 @@
 //!   there, a result that arrived later, or a question the prompt draws inline in the dialog opening and closing) only
 //!   through [`focus_in_layer`], and between the parts of one control through [`move_within_control`].
 //!
-//!   A screen reader's request to focus a control goes straight to GPUI, past all of this. One that lands outside the
-//!   layers that keep Tab in is undone once a frame is drawn, or by the next key press if that comes first
-//!   ([`undo_stray_focus`]).
+//!   [`attach`] checks screen-reader focus requests at the window boundary. A later repair would leave time for
+//!   an input method to commit text to a covered editor (R-XBPQ5). [`undo_stray_focus`] still handles actual escapes.
 //! - **The one move waiting for a frame.** A control the user's action makes appear (the launcher's flags field once
 //!   Custom is chosen, for one) is not drawn while the action is handled, so [`focus_in_layer`] keeps a move to it as
 //!   the window's one pending move and makes it once a frame has drawn the control inside the layer. The hook is the
@@ -431,19 +430,22 @@ pub(crate) fn is_first_input_since(mark: &Mark, cx: &App) -> bool {
     Mark::take(cx).0.saturating_sub(mark.0) <= 1
 }
 
-/// Distinguish a fresh press caught after a menu disappears from a repeat so the interceptor can report the
-/// former under R-0Y33Y.
+/// Whether the interceptor should pass a key through or swallow it, and why.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PressGuard {
     Pass,
     Repeat,
+    /// Only a fresh press caught after a menu disappears needs the extra report under R-0Y33Y.
     AutoClosed,
+    /// The key raced an attempted move behind a layer before the next frame settled.
+    RejectedFocus,
 }
 
 /// Record a key-down for "the user moved on" and as the keyboard in use ([`last_input_was_keyboard`]), and say whether
-/// it is swallowed by the closing guard ([`Closing`]). Return the event time even for a swallowed or held key
-/// so [`note_voice_escape`] can time a cancellation. Every key-down marks the keyboard in use. Each fresh press
-/// other than a repeated closing key advances the count. A lone modifier arrives without a key-down.
+/// it is swallowed by [`Closing`] or a focus refusal ([`allow_external_focus`]). Return the event time even
+/// for a swallowed or held key so [`note_voice_escape`] can time a cancellation. Every key-down marks the keyboard
+/// in use. Each fresh press other than a repeated closing key advances the count. A lone modifier arrives without
+/// a key-down.
 ///
 /// The actions module's keystroke interceptor, which sees every key before GPUI matches a binding, calls this before
 /// it does anything else with the key (hands it to the key capture, queues a physical-key row's action), and stops a
@@ -457,6 +459,9 @@ pub(crate) fn note_press(
     cx: &mut App,
 ) -> (PressGuard, Instant) {
     note_input(true, window, cx);
+    let rejected = state(window, cx)
+        .and_then(|state| state.read(cx).retained_focus.take())
+        .is_some_and(|generation| generation == window.focus_generation());
     let now = cx.background_executor().now();
     let focused = window.focused(cx);
     let Some(moved) = installed_mut::<MovedOn>(cx) else {
@@ -474,7 +479,14 @@ pub(crate) fn note_press(
         return (PressGuard::Repeat, now);
     }
     if down.is_held {
-        return (PressGuard::Pass, now);
+        return (
+            if rejected {
+                PressGuard::RejectedFocus
+            } else {
+                PressGuard::Pass
+            },
+            now,
+        );
     }
     if let Some(Closing::AutoClosed { at, caught }) = &mut moved.closing
         && into_session
@@ -493,6 +505,12 @@ pub(crate) fn note_press(
     moved.last_press = Some((down.clone(), now));
     moved.count += 1;
     moved.press_began = focused.map(|handle| handle.downgrade());
+    if rejected {
+        // Focus never moved, so key_held_from_elsewhere cannot recognize the repeats.
+        // Use only the held-key part of the closing guard, leaving every fresh press alone.
+        note_closing(true, window, cx);
+        return (PressGuard::RejectedFocus, now);
+    }
     (PressGuard::Pass, now)
 }
 
@@ -616,6 +634,9 @@ type ActivityWaiter = Box<dyn FnOnce(&mut Window, &mut App)>;
 /// the foundations now is that focus and overlays are not shared between windows.
 pub struct WindowFocus {
     home: Option<WeakFocusHandle>,
+    /// Repeating a request for the current button leaves the guard armed. Moving away
+    /// and back ends it, even when the same button holds focus again (R-2J825).
+    retained_focus: Cell<Option<u64>>,
     /// The root view's own handle: it holds focus when nothing else does. GPUI routes a key press from the focused
     /// element up, and with nothing focused it starts at the window's root element, above Farhelm's key context, so
     /// without this Tab and Escape would reach GPUI Kit's bindings instead of Farhelm's.
@@ -775,10 +796,14 @@ pub struct Attachment {
 /// Attach the coordinator to the root view's window. Every root view does this once, from its constructor, through
 /// [`crate::root::attach`], and draws through [`crate::root::wrap`], which applies [`root`].
 pub fn attach<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Attachment {
+    // Check external requests only. A layer taking its initial focus can precede the frame
+    // that establishes which controls it contains.
+    window.set_a11y_focus_filter(allow_external_focus);
     // Not a tab stop: Tab moves from the root to the first control and never back to the root.
     let root = cx.focus_handle().tab_stop(false);
     let state = cx.new(|_| WindowFocus {
         home: None,
+        retained_focus: Cell::new(None),
         root: root.downgrade(),
         controls: Vec::new(),
         prune_at: 64,
@@ -838,6 +863,27 @@ pub fn attach<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Attachmen
 fn state(window: &Window, cx: &App) -> Option<Entity<WindowFocus>> {
     let id = window.window_handle().window_id();
     installed::<Windows>(cx)?.0.get(&id)?.upgrade()
+}
+
+/// Keep a covered target from receiving even an input-method commit that bypasses the
+/// interceptor. A key arriving before the next frame settles must also miss the control
+/// that kept focus, which might be a destructive answer (R-XBPQ5, R-2J825).
+fn allow_external_focus(handle: &FocusHandle, window: &Window, cx: &mut App) -> bool {
+    if layers::focus_allowed_on(handle, window, cx) {
+        return true;
+    }
+    if let Some(state) = state(window, cx)
+        && window.focused(cx).is_some()
+    {
+        state
+            .read(cx)
+            .retained_focus
+            .set(Some(window.focus_generation()));
+        // Rejection alone doesn't dirty the window. Request the frame that retires the
+        // guard, since the focus request and a racing key arrive in separate updates.
+        window.defer(cx, |window, _| window.refresh());
+    }
+    false
 }
 
 /// Set the window's home: where focus goes whenever nothing holds it and no layer that holds focus is open. The
@@ -1223,12 +1269,15 @@ fn resting_place(window: &Window, cx: &App) -> Option<FocusHandle> {
 /// Recover if the handle we drew for is still current and the finished frame does not contain it.
 ///
 /// While a layer that holds focus is open nothing goes home. What can be wrong then is focus outside the layers that
-/// keep Tab in, where a screen reader's request can put it, and it goes back ([`undo_stray_focus`]). Only for the focus
+/// keep Tab in, and it goes back ([`undo_stray_focus`]). Only for the focus
 /// this frame was drawn for: a move made since, a layer opening say, is the next frame's to judge.
 ///
 /// The root view's own element queues it while every frame is prepared ([`root`]), so it runs once that frame is drawn
 /// and reads it. The focus move asks for the frame that shows it, as every focus move does.
 fn settle_home(frame_focus: Option<FocusHandle>, window: &mut Window, cx: &mut App) {
+    if let Some(state) = state(window, cx) {
+        state.read(cx).retained_focus.set(None);
+    }
     if frame_focus == window.focused(cx) {
         if frame_focus
             .as_ref()
@@ -1263,10 +1312,8 @@ fn settle_home(frame_focus: Option<FocusHandle>, window: &mut Window, cx: &mut A
 }
 
 /// Bring focus back if it is outside the open layers that keep Tab in ([`layers::focus_allowed_on`], R-XBPQ5), and say
-/// whether it was. Two ways lead there. A screen reader can ask GPUI to focus any control in the window, one behind a
-/// dialog included, past this module. And where a click focuses controls, a press on the control an open menu or
-/// question hangs from focuses that control while the layer stays open, since the click that may close it comes only
-/// with the release ([`layers::Popover`]).
+/// whether it was. This is recovery for a move that got past the coordinator. The checks in [`attach`] and
+/// [`track_as`] must prevent the move itself because composition can bypass the key interceptor.
 ///
 /// Focus returns to the control that had it, not to the one closest to the control the request named, which could be
 /// the destructive answer of a question focused on Cancel. Only when the control that had it is gone does recovery
@@ -1535,6 +1582,9 @@ fn track_as<E: InteractiveElement + ParentElement>(
     let element = element.on_any_mouse_down(move |event, window, cx| {
         // Runs before GPUI's own focus-on-press, which a prevented default skips.
         window.prevent_default();
+        // Capture may already have dismissed the menu. If the opener instead keeps it open until
+        // release, neither the button nor a focusable ancestor may take focus in the meantime.
+        // Leave the click itself alone so the opener can still toggle the menu.
         match on_press {
             OnPress::Control if event.button == MouseButton::Left => {
                 pressed(&pressed_handle, window, cx)
@@ -1542,7 +1592,9 @@ fn track_as<E: InteractiveElement + ParentElement>(
             OnPress::Control | OnPress::KeepControl | OnPress::Keep => {}
             OnPress::Focus => {
                 let before = at_press.take();
-                if !press_was_taken(&pressed_handle, before.as_ref(), event, window, cx) {
+                if !press_was_taken(&pressed_handle, before.as_ref(), event, window, cx)
+                    && allow_external_focus(&pressed_handle, window, cx)
+                {
                     apply(Move::To(&pressed_handle), window, cx);
                 }
             }
@@ -2304,7 +2356,7 @@ fn control_kind(handle: &FocusHandle, window: &Window, cx: &App) -> Option<Contr
 /// A control was pressed with the pointer: focus it where a click focuses controls (Linux), leave focus alone where it
 /// does not (macOS). [`track`] calls this for [`OnPress::Control`] elements.
 fn pressed(handle: &FocusHandle, window: &mut Window, cx: &mut App) {
-    if click_focuses_controls(cx) {
+    if click_focuses_controls(cx) && allow_external_focus(handle, window, cx) {
         apply(Move::To(handle), window, cx);
     }
 }
@@ -2446,8 +2498,7 @@ pub(crate) fn enter_layer(handle: &FocusHandle, window: &mut Window, cx: &mut Ap
 
 /// Put focus on `handle` with none of the coordinator's checks. Test builds only, for tests that need focus where no
 /// keyboard or pointer path leaves it (on a dialog another layer covers, on nothing at all, or on a control outside an
-/// open dialog, where assistive technology can put it): every public move here refuses to make those states, as it
-/// should.
+/// open dialog). This deliberately bypasses the guard on real accessibility requests.
 #[cfg(test)]
 pub(crate) fn force_focus(handle: &FocusHandle, window: &mut Window, cx: &mut App) {
     apply(Move::To(handle), window, cx);
@@ -2545,6 +2596,7 @@ pub(crate) fn return_to(
     // So does it end a recovery preference asked in it: recovery after the close is in the layer below.
     if let Some(state) = state(window, cx) {
         state.update(cx, |state, _| {
+            state.retained_focus.set(None);
             state.pending = None;
             state.preferred = None;
         });
