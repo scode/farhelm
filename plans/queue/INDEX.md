@@ -13,7 +13,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 6d4b24] `keep-modal-window-controls.md` — Keep the window title bar usable over dialogs.
 - [complete] `route-capture-admission.md` — Expose conversation report admission rules to agent checks.
 - [in-flight 0781b0] `route-conversation-pins.md` — Expose conversation pin rules to the supervisor store.
-- [pending] `route-launcher-search.md` — Expose search rules to the launcher view.
+- [in-flight 4e252a] `route-launcher-search.md` — Expose search rules to the launcher view.
 - [pending] `contain-modal-input-focus.md` — Keep input-method text inside the active dialog, question or menu.
 - [pending] `scroll-dialog-messages.md` — Make long dialog messages scrollable from the keyboard by default.
 - [pending] `rank-usable-launcher-results.md` — Rank matching agents above unavailable folder choices in launcher search.
