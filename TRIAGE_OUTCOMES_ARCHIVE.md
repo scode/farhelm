@@ -84779,3 +84779,16 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   [#6783](https://github.com/scode/farhelm/pull/6783/changes) (`95f7b4e62`).
 - Completion criteria: Remove the feedback file and index entry.
 - Execution: complete. Removed during triage.
+
+## trailing-collapsed-group-still-marked.md
+
+- Outcome: `discard`
+- Assessment: Collapsing a sidebar group and clicking bulk Delete before the next frame includes the group's marked
+  sessions. The code does this, but whether it is a defect is doubtful: the sessions were marked and on screen in the
+  last frame shown. Both clicks must fall within about 16 ms. Checked on main (`18aa078e2`) by reading the code
+  (`session_list/bulk.rs`), not reproduced. Bucket: `other` suggested.
+- Decision: One question settled 9 findings: "Which remaining stray clicks and key presses should Farhelm ignore?" The
+  maintainer chose "Fix items 1-5, drop 6-9" on 2026-12-28. For this finding that means `discard`.
+- Completion criteria: Remove the queue item without a spec or code change.
+- Execution: change `zkxtnnprmkmmmvkwzrtkszwnzoqrvupm`, bookmark `triage/collapsed-group-still-marked`,
+  [#7198](https://github.com/scode/farhelm/pull/7198/changes).
