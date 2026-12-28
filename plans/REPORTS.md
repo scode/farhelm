@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`prompt-strip-agent-name`](reports/prompt-strip-agent-name.report.md) landed 2026-12-28 in #7120: Show the session's agent before the model in the Farhelm prompt strip, even before settings arrive.
 - [`indent-work-summaries`](reports/indent-work-summaries.report.md) landed 2026-12-28 in #7127: Indent work summaries and their expanded details so replies stand out.
 - [`card-dialog-safe-focus-return`](reports/card-dialog-safe-focus-return.report.md) landed 2026-12-28 in #7131: Return focus to a safe control when a dialog or warning opened from an approval card closes over a confirmation or menu.
 - [`direct-agent-web-labels`](reports/direct-agent-web-labels.report.md) landed 2026-12-28 in #7122, #7125: Open Markdown web links from their labels in Farhelm replies, including Cmd-click through a tunnel on Mac.
