@@ -49,6 +49,10 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- **Show the harness first in the Farhelm prompt strip.** Put the green name over the elbow with the logo to its right
+  on a tinted background, then Model in the same color as Effort and Permissions. Preserve effort spelling (`xhigh`).
+  Follow “Harness identity in the prompt strip” and its mockup. Effort: `efforts/direct-agent-experience.md`.
+
 ## Plan follow-ups
 
 - **Keep messages held during /clear out of later conversations.** A reconnect after another window cleared again must

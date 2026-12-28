@@ -37,6 +37,71 @@ the experimental indication visible.
 Defer a general terminology pass until the Farhelm interface leaves experimental status. Revisit where to show
 **Terminal** then. This decision leaves defaults, CLI selectors and saved launches alone.
 
+## Harness identity in the prompt strip
+
+I want to see which agent will take my prompt even before it reports settings. The same model can run under different
+harnesses. Use **B2 · Name first** in the [interactive comparison](https://snippets.scode.org/s/farhelm-harness-strip/)
+as the visual target for the new segment and emphasis. The other variants are comparisons only. Keep the earlier prompt
+mock for the rest of the layout and the Codex rules below for selection state. The replay illustrates the transition,
+not the timing or copy of a real turn.
+
+### What to draw
+
+- Start the permanent ribbon with the short name in bold Farhelm green and the existing sidebar mark about 6 px to its
+  right at about 15 px in its usual colors. Tint just that segment and its point dark green (mock `#20362F`). Align the
+  first letter with the center of the green elbow's vertical stroke, about 5 px inside the ribbon. Keep the elbow
+  anchored to the editor gutter even when a temporary pill precedes the name. Keep the same inset chevron and baseline
+  as the adjoining segments. No “Harness” label, interface suffix, new line, click action or focus stop. Keep the green
+  elbow and caret.
+- Read left to right as **Codex** / Model `GPT-6.3-Astra` / Effort `medium` / Permissions `YOLO`, or **Antigravity** /
+  Model `Gemini Neon` / Effort `High` / Permissions `Default`. All three values use the same normal weight and light
+  terminal foreground. Keep the small muted labels. Preserve supplied spelling including `xhigh`. Never title-case
+  effort or change the underlying choice ID.
+- A picked slash command still gets its temporary leading pill when the menu is hidden. It says who owns that command.
+  Keep the session identity immediately after it even for a Farhelm-owned command. With no settings, keep identity and
+  the existing fallback hint when applicable. Omit missing fields and dangling dividers. Keep the queue count at the
+  right. Draw the same strip once without the elbow wherever the editor is absent.
+
+### One desktop change
+
+1. Amend `CONTRACT/direct-agents.md` (R-QHC43) and the GUI's `direct_agent/CONTRACT.md` (R-F20D9) with the new order,
+   color and fit rules in the implementation PR. The latter explicitly requires a green model today. Keep the
+   picked-command contract and update the prompt strip module docs. No protocol, supervisor, persistence, launcher,
+   terminal UI or mark asset changes.
+2. Use the pane's session launch identity (the source of `self.agent` for slash commands). Get the short name from the
+   exhaustive GUI harness mapping in `harness.rs`. Reuse the existing agent mark and ink path. Keep full launcher names
+   elsewhere. Never parse a display suffix or infer the harness from settings, a picked command or a previous session.
+   If identity is unavailable omit the segment, including its spacing. If only artwork is unavailable keep the name. A
+   reconnect to the same session keeps its identity. Replace must take the new session's identity even if its settings
+   haven't arrived.
+3. In `direct_agent/view/prompt_strip.rs` pass identity separately from the settings through measurement, fit, ribbon
+   painting and accessibility. Include it in any layout reuse key. Remove the model special case in `Setting::leads` and
+   `weight` from both measurement and painting. Measure the bold name, mark, gap and joins exactly once at current zoom.
+   Include the full name once in reading order and treat the mark as decorative. Leave host text escaping, selection
+   precedence, qualifier placement, menu and confirmed descriptions alone.
+4. Measure against pane width. Reserve the queued count first. Context still takes only spare room, losing the gauge and
+   then the reading before it could force a stack. Use the existing single row (about 24 px), stacking labels above
+   values (about 37 px) at 430 px or less or if the complete row won't fit. Keep the logo on the right while it fits.
+   When tight, center the logo above the left-aligned name so the name stays nearest the elbow. Reclaim gaps and
+   decoration, shrink the count and shorten the pill as today. Preserve whole labels and room for each value. Cut long
+   values first and drop a crowded qualifier visually as today. If still short, drop the decorative logo before
+   shortening the name. Ellipsize the name last and omit the visual segment if even a recognizable prefix won't fit.
+   Retain the full accessible identity. Use the chosen strip height for editor and form budgets. No third row or
+   horizontal scroll.
+
+### Acceptance
+
+Extend `direct_agent/tests/strip.rs` and the existing pane render tests. Check both harnesses with and without settings,
+a missing effort, an unknown model, first attach, reconnect, session switch and Replace. Replay a Codex pick during work
+through Next turn, Checking, confirmation and failed verification. Only the pair and qualifier change. Verify exact
+case, normal model weight and color, stable harness, full accessible values and no new Tab stop.
+
+Exercise a picked command, `16 queued`, context with and without the gauge, a long model and an open form, closed and
+inert panes. Include combinations at 320 px and maximum zoom, 429/430/431 px and both sides of the measured fit
+boundary. Check for clipping, overlap, duplicate marks for the same segment, stray separators, height oscillation and
+lost draft or answer space. Compare wide and narrow captures for both appearances with B2 before accepting changed
+goldens. Run focused strip and affected pane tests, GUI lints and spec checks.
+
 ## Codex model switches and startup notices
 
 **2026-12-27.** Plan one stack in the next sitting. The original Codex implementation has landed. This supersedes the
@@ -143,13 +208,13 @@ the normal compact layout when narrow. Remove the duplicate white line and its h
 | Requested B, Codex reports C                   | Model **C** · Effort Low · Permissions Guarded                |
 | B accepted, verification failed                | Model **B** · Effort High · Unconfirmed · Permissions Guarded |
 
-Keep the model green. Use a muted qualifier beside the pair, also for effort-only changes. During work make the current
-reported pair available in the accessible description and menu. Mark the selection distinctly from the confirmed current
-value. A steer still addresses the running turn. A newer pick C takes display priority over B's check, including on B's
-refusal. Reverting an unsent choice, clear, rejection, mismatch and timeout redraw from the supervisor's state. Don't
-invent effort when the provider selects the default. Explain in the menu and accessible description that an idle pick
-applies to the next new turn and is discarded on Restart or successful clear. On verification failure say once that it
-may have applied and choosing again retries it.
+Keep the harness green. Use a muted qualifier beside the pair, also for effort-only changes. During work make the
+current reported pair available in the accessible description and menu. Mark the selection distinctly from the confirmed
+current value. A steer still addresses the running turn. A newer pick C takes display priority over B's check, including
+on B's refusal. Reverting an unsent choice, clear, rejection, mismatch and timeout redraw from the supervisor's state.
+Don't invent effort when the provider selects the default. Explain in the menu and accessible description that an idle
+pick applies to the next new turn and is discarded on Restart or successful clear. On verification failure say once that
+it may have applied and choosing again retries it.
 
 Today `ConfigOption.pending` merges an unsent pick and a sent switch. A busy flag can't distinguish them. Publish a
 shared optional selection phase (next start or checking) alongside the existing values in session metadata, including
@@ -320,9 +385,9 @@ takes the first's viewport as given. Keep the TODO through the second. Recheck o
   exceptions. If nothing applies, just extend the rule. Never add a second footer. Preserve the experimental notice,
   reconnect messages and returned-prompt counts.
 - Match the dark segmented background, inset chevrons and fine rule extending from the last point to the right. Use
-  small muted UI labels, terminal monospace values at secondary size, green model and light other values. Use theme
-  tokens on the terminal ground in both appearances. Match the rounded two-pixel elbow from the left underside to the
-  first baseline, retaining the two-cell gutter and aligned continuation lines. The elbow stays put when the draft
+  small muted UI labels, terminal monospace values at secondary size, green harness name and light setting values. Use
+  theme tokens on the terminal ground in both appearances. Match the rounded two-pixel elbow from the left underside to
+  the first baseline, retaining the two-cell gutter and aligned continuation lines. The elbow stays put when the draft
   scrolls. Theme the accent from the dark wordmark's block (`#5CF08A`). Draw only the geometry.
 - Size against the actual pane, using shaped escaped widths at current zoom. Reserve end markers first. Aim for the
   mock's 24 px single row at normal size. At 430 px or less, or if the measured pairs won't fit, put each label above
