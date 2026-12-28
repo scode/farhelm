@@ -136,3 +136,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`remember-skipped-tracking`](reports/remember-skipped-tracking.report.md) landed 2026-12-28 in #7098: Explain skipped conversation tracking after reopening a session.
 - [`absorb-upload-dismiss-clicks`](reports/absorb-upload-dismiss-clicks.report.md) landed 2026-12-28 in #7101: Keep repeated upload Dismiss clicks out of terminal and chat while accepting the next independent click.
 - [`guard-implied-template-kind`](reports/guard-implied-template-kind.report.md) landed 2026-12-28 in #7100: Reject commands added to implicit agent templates and explain when to recreate the template.
+- [`recheck-retained-resume-consent`](reports/recheck-retained-resume-consent.report.md) landed 2026-12-28 in #7104: Require the YOLO answer to cover a retained resume command when Resume is restored.
