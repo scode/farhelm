@@ -79,11 +79,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   short stdout excerpt to the in-app report. From plan `ignore-remote-shell-startup-banners`. Plan:
   `plans/queue/explain-ssh-probe-output.md`.
 
-- **Withhold Forget when an unrecorded container host answered.** At offer and confirmation a command start
-  acknowledgment remains an answer after timeout or disconnect (R-S6JK2). On a broken greeting, session limit or drop,
-  advise repairing SSH or the remote shell before cleanup. Preserve recorded identity checks. From plan
-  `ignore-remote-shell-startup-banners`. Plan: `plans/queue/respect-container-probe-answers.md`.
-
 - **Test a session connection that times out after a greeting.** Exercise the full session connection path. Assert
   timeout independently of shell exit and verify that host output stays private outside the in-app report. From plan
   `ignore-remote-shell-startup-banners`. Plan: `plans/queue/test-session-greeting-timeout.md`.

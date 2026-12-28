@@ -1,35 +1,33 @@
-# An over-limit login can offer Forget on an answering host with no recorded machine
+# A startup file that floods stderr can offer Forget on an answering host
 
 Reviewed commit: 0c5a43da32d12729842b34ffd03df7fabd769e77
 
 ## TLDR
 
-Likely, based on source inspection. Farhelm can tell the user a host did not answer even when its command completed,
-then offer to abandon its containers.
+Likely, based on source inspection. On an SSH container host with no recorded machine and account, a startup file that
+writes more than 64 KiB to stderr before Farhelm's command starts makes the check stop before the start marker. Farhelm
+then says the host did not answer and offers to forget it.
 
 ## Details
 
-Source and contract review through `a0074f6bfa0191327f5153bc9e35a56e26375e58`. Check the location there as well as at
-the cited change. The line numbers can differ.
+This is what remains of a wider finding (reviewer record `host-2/l3`). The change for plan
+`respect-container-probe-answers` fixed the case where the command had already started when stderr passed the limit. It
+narrowed this item to the flood before the marker.
 
-Reviewer record `host-2/l3` at `crates/farhelm-helm/src/environment/podman_probe.rs:1228`.
+R-S6JK2 excludes answering hosts without a recorded identity. The login shell runs its startup files before the
+requested command, so their stderr comes before the marker. When stderr passes the limit, capture kills the local `ssh`
+(`wait_for_capture` in `crates/farhelm-helm/src/provisioning/backend.rs`). Farhelm has then seen no marker and no
+stdout, so `PodmanPlaces::identify` in `crates/farhelm-helm/src/environment/podman_probe.rs` returns `NoAnswer`. Both
+the offer and the confirmation accept that.
 
-CONTRACT/environments-containers.md R-S6JK2 excludes answering hosts without a recorded identity. In
-crates/farhelm-helm/src/provisioning/backend.rs:2492-2504,2539-2565 even a normal child exit can be accompanied by a
-drain failure. environment/podman_probe.rs:937-952,1223-1250 folds this into NoAnswer, explicitly tested at :2675-2717.
-environment/forget_host.rs:154-160 permits both offer and confirmation for NoAnswer without a claim.
-crates/gui/farhelm-gui/src/hosts/forget.rs:291-294 says the host did not answer. Preserve completed SSH status
-separately from diagnostic capture, and treat a completed remote command as an answer even if diagnostics overflow.
-Distinguish interrupted capture from known exit in the test.
+Stderr alone can't prove the host answered, because the local SSH client writes there too. A fix would keep draining and
+discarding stderr past the limit until the marker, the exit or the deadline. That changes the capture shared with other
+commands.
 
 Suggested bucket: other, misleading eligibility and diagnosis. Dropping records still requires explicit confirmation
 covering those records.
 
-Confidence: likely, requires an unclaimed place and a successful remote exit with over-limit diagnostics. Existing test
-models local capture, not SSH (source inspection only).
+Confidence: likely. It needs a host without a recorded machine and account and a very noisy startup file. The outcome
+can vary when the output is only just over the limit.
 
 Possible cover: none
-
-Proposed drop: none Additional validation: crates/farhelm-helm/src/provisioning/backend.rs:2762-2777 explicitly discards
-an already collected exit status on a drain error, including a pipe remaining open after exit. This narrows the concern
-to the completed-exit case, independent of commands killed before an answer.

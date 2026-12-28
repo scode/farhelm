@@ -2236,8 +2236,9 @@ fn removal_refusal(reason: String) -> axum::response::Response {
     let mut response = http_error(anyhow::Error::new(HostStoreError::PlaceStillNeeded(
         format!(
             "{reason} If that machine is gone, Farhelm may be able to forget this host with \
-             everything recorded there. It is checking now. If it does not ask you about that, \
-             choose Remove again."
+             everything recorded there. It is checking now. If it does not ask, you can choose \
+             Remove again to repeat the check. If the SSH connection or remote shell is failing, \
+             fix it before deleting containers or recipe images."
         ),
     )));
     let (name, value) = farhelm_proto::ui_channel::HelmMarker::CheckForgetHost.header();
