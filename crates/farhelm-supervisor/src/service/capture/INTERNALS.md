@@ -40,8 +40,10 @@ are how this module implements them. See `CONTRACT.md` for the five admission st
 - R-X039V: The spawn durably records whether the launch received the hook at launch (in argv, or for Codex in the
   per-launch profile its argv names, R-46AQ9) or verified its persistent setup (R-1A9YK) before the agent's terminal
   host starts, fenced by launch generation.
-- R-Q9024: A new spawn records its hook decision in `launch_hooked` before the agent's terminal starts; a relaunch
-  clears it, and a pending-create retry records a fresh unhooked decision first.
+- R-Q9024: Before starting the terminal, record the launch's hook decision and any known skip reason together for this
+  generation. Clear both on a relaunch claim or when a pending create retry takes over to launch again. A replay keeps
+  the original decision. Restore both when the previous launch is restored. Missing evidence says nothing about why
+  tracking was absent.
 - R-V4F5W: No hook clock or diagnostic latch is persisted in the supervisor database.
 - R-WH73Z: Beyond R-C7QWK, the shim publishes a private `.handoff` marker right before exec, and the input path uses the
   proof from before each frame to arm the timer.
@@ -261,7 +263,9 @@ enforced_by: test:crates/farhelm-supervisor/src/store.rs::launch_hook_policy_is_
 ### R-Q9024: Writing `launch_hooked`
 
 `launch_hooked` records whether the launch received the hook at launch (in argv, or for Codex in the per-launch profile
-its argv names, R-46AQ9) or verified its persistent setup (R-1A9YK). It is the silent-hook warning's evidence.
+its argv names, R-46AQ9) or verified its persistent setup (R-1A9YK). It is the silent-hook warning's evidence. A skipped
+launch keeps its reason across reopen even if host policy changes. A launch without that evidence, including an older
+row, has no inferred reason.
 
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::launch_hook_policy_is_fenced_and_reset_on_relaunch,
 test:crates/farhelm-supervisor/src/store.rs::a_create_retry_rewrites_its_launch_hook_policy

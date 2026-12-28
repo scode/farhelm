@@ -91,6 +91,7 @@ fn test_cadence() -> Cadence {
 pub(crate) fn session(id: &str, created_at: i64) -> SessionInfo {
     SessionInfo {
         persistent_hook_setup: Default::default(),
+        tracking_skip: None,
         terminal_missing: false,
         unsaved_conversation: None,
         screen_yolo: false,

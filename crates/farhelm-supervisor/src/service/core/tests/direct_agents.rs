@@ -1797,6 +1797,7 @@ async fn a_direct_restart_resumes_no_conversation_its_kind_refuses() {
         captured_conversation: Some("omp:not json".to_string()),
         generation: 1,
         restart_offer: RestartOffer::Resume,
+        tracking_skip: None,
         persistent_hook_setup: Default::default(),
         resume_argv: None,
         capture_ownership_version: 0,
@@ -1931,6 +1932,7 @@ async fn codex_direct_refuses_a_managed_endpoint_before_stopping() {
         captured_conversation: Some("s1".into()),
         generation: 1,
         restart_offer: RestartOffer::Resume,
+        tracking_skip: None,
         persistent_hook_setup: Default::default(),
         resume_argv: None,
         capture_ownership_version: 0,
@@ -2086,6 +2088,7 @@ pub(super) fn direct_row(id: &str, generation: i64) -> crate::store::StoredSessi
         omp_reporter_asset: None,
         capture_ownership_version: 0,
         conversation_source: None,
+        tracking_skip: None,
         persistent_hook_setup: Default::default(),
         setup_persistent_hooks_on_create: false,
     }

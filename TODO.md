@@ -65,12 +65,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Remember why a session launched without tracking hooks.** Persist and refresh the per-launch reason for Claude, Pi,
-  OMP and host opt-outs. Use it after reopen in Restart, Restart with and agent refusals. Preserve captured
-  conversations and distinguish commands lacking resume configuration. Cover
-  disabled-hooks-restart-promises-availability.md. From plan `claude-settings-flag-clash`. Plan:
-  `plans/queue/remember-skipped-tracking.md`.
-
 - **Keep repeated Dismiss clicks out of the session underneath.** Absorb follow-on clicks after the strip collapses in
   terminal and chat so a double-click cannot select text or overwrite the clipboard. Accept the next independent click
   immediately. From plan `file-transfer-errors-and-banners`. Plan: `plans/queue/absorb-upload-dismiss-clicks.md`.

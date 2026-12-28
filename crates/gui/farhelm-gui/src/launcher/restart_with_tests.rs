@@ -305,18 +305,146 @@ fn row(edit: impl FnOnce(&mut Value)) -> SessionRow {
     serde_json::from_value(value).expect("the fixture still reads as a row")
 }
 
-/// The header greys Restart with with the old app's reason whenever the session's launch cannot be restarted with
+/// A relaunch can change why tracking was skipped without changing settings or the Restart offer. Refresh the
+/// required field's spoken help from the pushed row, including a listing that omits the cause.
+/// Neither the typing in progress nor the launch used to guard submission may follow those pushes.
+#[gpui::test]
+fn required_conversation_help_follows_the_current_launch(cx: &mut TestAppContext) {
+    use farhelm_proto::{AgentKind, ReadinessWording, TrackingSkip};
+
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    let source = session("a")
+        .host(9)
+        .tabs(1)
+        .agent_kind("pi")
+        .restart_offer("not_captured")
+        .launch(json!({
+            "kind": "agent", "selection": {"harness": "pi", "permissions": "yolo"},
+            "start": ["pi", "{farhelm_args}"],
+            "resume": ["pi", "--session", "{conversation}", "{farhelm_args}"]
+        }));
+    let mut listing = change(
+        listing_meta(&["a", "b", "c", "d"], 5, false),
+        &[source],
+        &[],
+    );
+    listing.upsert[0].value["host_identity"] = json!("identity9");
+    let push = |helm: &mut FakeHelm,
+                cx: &mut VisualTestContext,
+                listing: &CollectionChanges,
+                skip: Option<TrackingSkip>| {
+        let mut changes = listing.clone();
+        if let Some(skip) = skip {
+            changes.upsert[0].value["tracking_skip"] = json!(skip);
+        }
+        helm.push(changes);
+        settle(cx);
+    };
+    let help = |skip: TrackingSkip| {
+        let reason = skip
+            .restart_blocker(AgentKind::Pi, ReadinessWording::ToTheUser)
+            .unwrap();
+        format!("{reason}. Enter the session file to restart this session.")
+    };
+    let host = help(TrackingSkip::HostPolicy);
+    let reporter = help(TrackingSkip::ReporterUnavailable);
+    assert_ne!(host, reporter);
+    push(&mut helm, cx, &listing, Some(TrackingSkip::HostPolicy));
+    assert!(restart_with(cx, "a"));
+    assert!(draft(cx).requires_conversation());
+    assert_eq!(name_of(cx, &host).as_ref(), Some(&host));
+    click_in_body(cx, "launcher-conversation");
+    assert!(focus_in(cx, "launcher-conversation"));
+    cx.simulate_input("chat.jsonl");
+    settle(cx);
+    keys(cx, "home");
+    let edited = draft(cx);
+    assert_eq!(edited.conversation, "chat.jsonl");
+
+    push(
+        &mut helm,
+        cx,
+        &listing,
+        Some(TrackingSkip::ReporterUnavailable),
+    );
+    assert!(!has_node(cx, &host));
+    assert_eq!(name_of(cx, &reporter).as_ref(), Some(&reporter));
+    assert_eq!(draft(cx).mode, edited.mode);
+    assert!(focus_in(cx, "launcher-conversation"));
+    cx.simulate_input("my-");
+    settle(cx);
+    assert_eq!(
+        draft(cx).conversation,
+        "my-chat.jsonl",
+        "the caret stayed at the start"
+    );
+
+    listing.upsert[0].value["status"] = json!({"state": "exited", "exit_code": 0});
+    push(
+        &mut helm,
+        cx,
+        &listing,
+        Some(TrackingSkip::ReporterUnavailable),
+    );
+    assert_eq!(name_of(cx, &reporter).as_ref(), Some(&reporter));
+    push(&mut helm, cx, &listing, None);
+    assert!(!has_node(cx, &reporter));
+    let ordinary = "Farhelm doesn't have a saved conversation to resume. Enter its ID or session file to restart it here.";
+    assert_eq!(name_of(cx, ordinary).as_deref(), Some(ordinary));
+
+    listing.upsert[0].value["launch"]["selection"]["model"] = json!("different");
+    push(&mut helm, cx, &listing, Some(TrackingSkip::HostPolicy));
+    assert!(
+        !has_node(cx, &host),
+        "a changed launch can't explain the opening draft"
+    );
+    assert_eq!(draft(cx).mode, edited.mode);
+    assert_eq!(draft(cx).conversation, "my-chat.jsonl");
+    assert_eq!(
+        launch_help(cx).as_deref(),
+        Some("This session's settings changed. Close this dialog and open Restart with… again.")
+    );
+    assert!(restarts(&mut helm, cx).is_empty());
+}
+
+/// The header greys Restart with whenever the session's launch cannot be restarted with
 /// edits (R-GAJC1: the entry "stays visible, greyed, with a tooltip saying why"; R-46TP5 adds the accessible
 /// description), so its reasons are pinned. Specified: a resumable agent launch has none; a command launch without a
 /// resume command, a legacy launch and a harness without conversation reporting name theirs; an agent launch with a
 /// stored resume command, and a directly integrated agent's launch, which has none, are offered even before their
-/// conversation is captured (R-0B625: the conversation field is then required).
+/// conversation is captured (R-0B625: the conversation field is then required). A command
+/// that opted into Resume but missed tracking needs a capture and says why it has none.
 #[test]
 fn restart_with_names_why_it_is_not_offered() {
     let reason = |row: &SessionRow| {
         super::entry::restart_with_reason(row).map(|sentence| sentence.accessible_name())
     };
     assert_eq!(reason(&row(|_| {})), None);
+    for status in [
+        json!({"state": "running"}),
+        json!({"state": "exited", "exit_code": 0}),
+    ] {
+        let session = row(|value| {
+            value["launch"] = json!({
+                "kind": "command", "agent": "claude", "yolo": false,
+                "command": "claude --settings config.json {farhelm_args}",
+                "resume": "claude --resume {conversation} {farhelm_args}"
+            });
+            value["agent_kind"] = json!("claude");
+            value["status"] = status;
+            value["restart_offer"] = json!("not_captured");
+            value["tracking_skip"] = json!("user_settings_flag");
+        });
+        let words = reason(&session).expect("a command cannot take a named conversation");
+        assert!(
+            words.contains("Claude") && words.contains("--settings"),
+            "{words}"
+        );
+        assert!(
+            !words.contains("feedback") && !words.contains("becomes available"),
+            "{words}"
+        );
+    }
     for offer in ["no_resume_command", "no_conversation_reporting"] {
         assert_eq!(reason(&row(|value| {
         value["launch"] = json!({"kind": "agent", "selection": {"harness": "custom", "custom_agent": "acme-code"},

@@ -1688,6 +1688,7 @@ mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -2715,6 +2716,7 @@ mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -2825,6 +2827,7 @@ mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -3423,6 +3426,7 @@ mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,

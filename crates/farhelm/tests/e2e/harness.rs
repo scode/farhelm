@@ -3204,6 +3204,7 @@ mod tests {
     fn scripted_session(id: &str, title: &str) -> SessionInfo {
         SessionInfo {
             persistent_hook_setup: Default::default(),
+            tracking_skip: None,
             terminal_missing: false,
             unsaved_conversation: None,
             screen_yolo: false,

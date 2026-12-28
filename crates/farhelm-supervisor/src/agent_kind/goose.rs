@@ -23,11 +23,14 @@ pub(crate) fn inject_hooks(mut argv: Vec<String>, policy: &HookPolicy<'_>) -> Ho
     let Some(shape) = goose_launch_shape(&argv) else {
         return HookInjection::skipped(
             argv,
-            "Goose invocation is a utility command or is ambiguous",
+            super::HookRefusal::Other("Goose invocation is a utility command or is ambiguous"),
         );
     };
     if shape.reporter_collision {
-        return HookInjection::skipped(argv, "Goose invocation already declares farhelm-reporter");
+        return HookInjection::skipped(
+            argv,
+            super::HookRefusal::Other("Goose invocation already declares farhelm-reporter"),
+        );
     }
     let enabled = policy.hooks.allows(farhelm_proto::AgentKind::Goose) && policy.exe.is_some();
     if !enabled && !shape.resuming {

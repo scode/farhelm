@@ -854,7 +854,7 @@ impl FarhelmArgs {
 
     /// Nothing added, with the reason logged: a skip that silently degrades
     /// identity capture.
-    pub(crate) fn skipped(reason: &'static str) -> Self {
+    pub(crate) fn skipped(reason: HookRefusal) -> Self {
         FarhelmArgs {
             log: HookLog::Skipped(reason),
             ..FarhelmArgs::none()
@@ -867,7 +867,7 @@ impl FarhelmArgs {
 /// last such flag. The caller supplies literal words after any structured
 /// wrapper prefix. Legacy launches have separate refusal rules (R-KRQ5X).
 #[warn(clippy::wildcard_enum_match_arm)]
-pub(crate) fn settings_flag_conflict(kind: AgentKind, argv: &[String]) -> Option<&'static str> {
+pub(crate) fn settings_flag_conflict(kind: AgentKind, argv: &[String]) -> Option<HookRefusal> {
     match kind {
         AgentKind::Claude => claude::hook_refusal(argv),
         AgentKind::Antigravity
@@ -924,7 +924,7 @@ fn hook_tail_args(
     };
     let tail = match integration.hook_argv(exe, policy) {
         Ok(tail) => tail,
-        Err(reason) => return FarhelmArgs::skipped(reason),
+        Err(reason) => return FarhelmArgs::skipped(HookRefusal::Other(reason)),
     };
     // Grok reports through its own configured callbacks and has no tail;
     // claiming it hooked would arm the tripwire against nothing.
@@ -968,7 +968,7 @@ pub(crate) fn instructions_with(extra: Option<&str>) -> String {
 pub(crate) fn reporter_extension_args(
     kind: AgentKind,
     policy: &HookPolicy<'_>,
-    unavailable: &'static str,
+    unavailable: HookRefusal,
     exe_env_var: &str,
 ) -> FarhelmArgs {
     if !policy.hooks.allows(kind) {
@@ -1107,34 +1107,59 @@ pub(crate) fn config_overrides(
     }
 }
 
-/// The skip reason for a kind whose hooks `FARHELM_AGENT_HOOKS` turned off.
-///
-/// Named because the supervisor treats it differently from every other skip:
-/// it is the user's own configuration, so it is logged but never becomes a
-/// session notification (R-MN1BR: "unless the user turned hooks off for
-/// that agent").
-pub(crate) const HOOKS_DISABLED_REASON: &str = "disabled by FARHELM_AGENT_HOOKS";
+/// Disabling hooks never warrants a notice. Whether that also silenced
+/// tracking is a separate question for [`AgentHooks::silences`].
+pub(crate) const HOOKS_DISABLED_REASON: HookRefusal =
+    HookRefusal::Quiet("disabled by FARHELM_AGENT_HOOKS");
 
 /// The skip reason for a farhelm executable path that is not UTF-8. A
 /// supervisor refuses to start on such a path, so a live launch never hits
 /// it; named so that it, too, stays out of session notifications.
-pub(crate) const EXE_NOT_UTF8_REASON: &str = "farhelm executable path is not utf-8";
+pub(crate) const EXE_NOT_UTF8_REASON: HookRefusal =
+    HookRefusal::Quiet("farhelm executable path is not utf-8");
 
-/// Whether a hook skip with this reason should tell the user, as a session
-/// notification, that Farhelm lost track of the launch's conversation: every
-/// skip except the user's own opt-out and the unreachable non-UTF-8 path.
-pub(crate) fn hook_skip_notifies(reason: &str) -> bool {
-    reason != HOOKS_DISABLED_REASON && reason != EXE_NOT_UTF8_REASON
+// The legacy injector and slot expansion have different argv rules but
+// need the same extension, so either can explain the same missing file.
+const PI_UNAVAILABLE: HookRefusal = HookRefusal::Tracking(
+    farhelm_proto::TrackingSkip::ReporterUnavailable,
+    "Pi extension artifact is unavailable",
+);
+const OMP_UNAVAILABLE: HookRefusal = HookRefusal::Tracking(
+    farhelm_proto::TrackingSkip::ReporterUnavailable,
+    "OMP extension artifact is unavailable",
+);
+
+/// A refusal at the point of injection. Keep log text separate from what
+/// Restart can explain. A legacy command's shape can warrant a notice
+/// without establishing any of the causes Restart knows about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HookRefusal {
+    /// Log only. A host opt-out can still explain a missing capture.
+    Quiet(&'static str),
+    /// Eligible for a notification, with no specific Restart explanation.
+    Other(&'static str),
+    /// The launch decision identifies a cause independently of notice delivery.
+    Tracking(farhelm_proto::TrackingSkip, &'static str),
 }
 
-/// What a hook decision asks its caller to log.
+impl HookRefusal {
+    /// Diagnostic text for logs, legacy notices and persistent setup failures.
+    /// Restart gets its explanation from the typed cause, independent of these words.
+    pub(crate) fn reason(self) -> &'static str {
+        match self {
+            Self::Quiet(reason) | Self::Other(reason) | Self::Tracking(_, reason) => reason,
+        }
+    }
+}
+
+/// A launch may be silent whether it got a hook or went without one.
+/// Only a refusal carries evidence about why injection was skipped.
 pub enum HookLog {
     /// Nothing: an un-hookable kind or launch shape that is not worth a
     /// line on every launch.
     Silent,
-    /// "conversation hook flags not injected", with this reason: a skip that
-    /// silently degrades identity capture, so the log is its only evidence.
-    Skipped(&'static str),
+    /// Log the refusal even when no notification is due.
+    Skipped(HookRefusal),
     /// "conversation hook flags injected". Only the hook-tail kinds
     /// (Claude, Codex, Muse) log this.
     Injected,
@@ -1150,7 +1175,7 @@ pub struct HookInjection {
 
 impl HookInjection {
     /// The unchanged argv, not hooked, with a skip reason to log.
-    pub(crate) fn skipped(argv: Vec<String>, reason: &'static str) -> Self {
+    pub(crate) fn skipped(argv: Vec<String>, reason: HookRefusal) -> Self {
         HookInjection {
             argv,
             hooked: false,
@@ -1192,7 +1217,7 @@ fn inject_hook_argv_tail(
     kind: AgentKind,
     mut argv: Vec<String>,
     policy: &HookPolicy<'_>,
-    vendor_refusal: fn(&[String]) -> Option<&'static str>,
+    vendor_refusal: fn(&[String]) -> Option<HookRefusal>,
 ) -> HookInjection {
     if !policy.hooks.allows(kind) {
         return HookInjection::skipped(argv, HOOKS_DISABLED_REASON);
@@ -1202,7 +1227,7 @@ fn inject_hook_argv_tail(
     };
     let tail = match integration.hook_argv(exe, policy) {
         Ok(tail) => tail,
-        Err(reason) => return HookInjection::skipped(argv, reason),
+        Err(reason) => return HookInjection::skipped(argv, HookRefusal::Other(reason)),
     };
     // An integration that offers no tail does not use this hook form.
     // Silently, and WITHOUT the injected line: claiming flags were injected
@@ -1225,7 +1250,7 @@ fn inject_hook_argv_tail(
     // past one would not configure a hook, it would type our flags at the
     // agent.
     if argv.iter().any(|element| element == "--") {
-        return HookInjection::skipped(argv, "invocation contains a bare --");
+        return HookInjection::skipped(argv, HookRefusal::Other("invocation contains a bare --"));
     }
     if let Some(reason) = vendor_refusal(&argv) {
         return HookInjection::skipped(argv, reason);
@@ -1348,7 +1373,7 @@ pub fn delivers_instructions(kind: AgentKind) -> bool {
             },
         );
         if let HookLog::Skipped(reason) = &expansion.log {
-            panic!("{kind:?} refused the instructions fixture with {instructions:?}: {reason}");
+            panic!("{kind:?} refused the instructions fixture with {instructions:?}: {reason:?}");
         }
         expansion
     };
@@ -1489,7 +1514,7 @@ impl AgentIntegration for PiIntegration {
         reporter_extension_args(
             AgentKind::Pi,
             policy,
-            "Pi extension artifact is unavailable",
+            PI_UNAVAILABLE,
             crate::launch::PI_REPORTER_EXE_ENV_VAR,
         )
     }
@@ -1823,7 +1848,7 @@ impl AgentIntegration for OmpIntegration {
         reporter_extension_args(
             AgentKind::Omp,
             policy,
-            "OMP extension artifact is unavailable",
+            OMP_UNAVAILABLE,
             crate::launch::OMP_REPORTER_EXE_ENV_VAR,
         )
     }
@@ -1973,7 +1998,9 @@ impl AgentIntegration for CodexIntegration {
     }
 
     fn inject_hooks(&self, argv: Vec<String>, policy: &HookPolicy<'_>) -> HookInjection {
-        inject_hook_argv_tail(self, AgentKind::Codex, argv, policy, codex::hook_refusal)
+        inject_hook_argv_tail(self, AgentKind::Codex, argv, policy, |argv| {
+            codex::hook_refusal(argv).map(HookRefusal::Other)
+        })
     }
 
     fn parse_record(&self, text: &str) -> anyhow::Result<Option<RecordCorrelators>> {
@@ -4358,7 +4385,7 @@ mod tests {
             match log {
                 HookLog::Injected => assert!(logged_injected, "{kind:?} logged injected"),
                 HookLog::Silent => assert!(!logged_injected, "{kind:?} was silent"),
-                HookLog::Skipped(reason) => panic!("{kind:?} skipped: {reason}"),
+                HookLog::Skipped(reason) => panic!("{kind:?} skipped: {reason:?}"),
             }
         }
 
@@ -4373,7 +4400,7 @@ mod tests {
         assert!(!injection.hooked);
         assert!(matches!(
             injection.log,
-            HookLog::Skipped("disabled by FARHELM_AGENT_HOOKS")
+            HookLog::Skipped(HOOKS_DISABLED_REASON)
         ));
     }
 

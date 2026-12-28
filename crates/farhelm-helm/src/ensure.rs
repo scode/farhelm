@@ -521,6 +521,7 @@ mod tests {
                 "identity-known",
                 (vec![farhelm_proto::SessionInfo {
                     persistent_hook_setup: Default::default(),
+                    tracking_skip: None,
                     terminal_missing: false,
                     unsaved_conversation: None,
                     screen_yolo: false,

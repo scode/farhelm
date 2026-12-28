@@ -75,7 +75,11 @@ report goes through in the `CONTRACT.md` of `crates/farhelm-supervisor/src/servi
 - R-F9K19: `RestartOffer` is `resume` when captured conversation fills the resume command (plus old-Grok R-SMPC8) or,
   for a direct agent, its protocol confirmed a captured conversation and its run can continue (R-A6JEC). An unconfirmed
   Codex (Farhelm) root means `not_captured` (R-W5NN8), with no fallback to a previous ID. Other refusals are
-  `not_captured`, `no_conversation_reporting`, or `no_resume_command` (detail).
+  `not_captured`, `no_conversation_reporting`, or `no_resume_command` (detail). `SessionInfo` carries the current
+  launch's known tracking skip as an optional explanation exactly when missing capture blocks resume and the skip
+  explains the refusal. An omitted reason, including from older peers and cached rows, gives no explanation and replaces
+  any prior reason on refresh. Never expose an earlier launch's reason for a later or possibly later launch (R-6EKEX).
+  The reason changes neither `RestartOffer` nor conversation admission.
 - R-28TJF: The `resume` offer keeps its spelling, because agents in running sessions read it.
 - R-8J5JV: Restart refuses with a `Conflict` naming the reason before anything is stopped if the offer is not `resume`
   or a failed conversation report read is still being retried within R-ARERC's bounded window. Naming a conversation in
@@ -282,8 +286,15 @@ cannot:
 - `no_resume_command`: a launch with no stored resume command: a command launch that declared an agent type without
   opting into Resume, or an older agent launch from before resume commands were stored.
 
+`SessionInfo` carries the current launch's known tracking skip as an optional explanation exactly when missing capture
+blocks resume and the skip explains the refusal. An omitted reason, including from older peers and cached rows, gives no
+explanation and replaces any prior reason on refresh. Never expose an earlier launch's reason for a later or possibly
+later launch (R-6EKEX). The reason changes neither `RestartOffer` nor conversation admission.
+
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::the_restart_offer_reflects_exactly_what_could_honestly_be_run,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::restart_explains_the_launch_policy_after_the_host_policy_changes,
+test:crates/farhelm-supervisor/src/service/capture.rs::a_capture_can_remove_a_tracking_blocker_without_changing_the_offer,
 test:crates/farhelm-supervisor/src/service/core.rs::old_grok_keeps_its_capture_but_refuses_every_restart,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::a_direct_agent_offers_resume_once_its_protocol_reports_a_conversation,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent_that_can_continue_nothing_withdraws_restart_and_keeps_the_capture

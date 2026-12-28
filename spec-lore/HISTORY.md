@@ -2985,6 +2985,9 @@ retired: R-ZP6WB
   the range would not return to a row it had already ended on. That kept two ranges from taking turns when the marked
   bar wrapped and moved rows under a still pointer. Source was the maintainer's `TODO.md` entry for plan
   `sidebar-width-drag-and-read-state`.
+- 2026-12-27 (R-1DHJ0, R-C34JG) The usual timing advice told users to wait for a report even when Farhelm had skipped
+  tracking at launch. Remembering why it skipped tracking lets Restart explain the refusal even if the host's policy has
+  since changed. The settled request in `remember-skipped-tracking` covers both the app and agent refusals.
 
 ## Deleting sessions
 

@@ -44,7 +44,7 @@ perform type resolution, arbitrary function-value alias analysis, or interproced
 custom function is still a candidate; moving a delay behind a newly named wrapper requires review of that wrapper's
 responsibility.
 
-Source reads are bounded to 2 MiB per file, 64 MiB total, 10,000 files and 100,000 directory entries. Reports are
+Source reads are bounded to 2 MiB per file, 128 MiB total, 10,000 files and 100,000 directory entries. Reports are
 bounded to 10,000 calls and an 8 MiB cumulative budget for annotation/report fields; formatted JSON is capped at 16 MiB.
 Annotations are indexed once by source row instead of searched afresh for every call. The 180-second deadline is checked
 around every filesystem operation, parse, native module query and result, and during syntax traversal (where the clock

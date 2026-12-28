@@ -2704,6 +2704,43 @@ fn the_setting_in_restarts_menu_is_its_last_entry_and_opens_the_checkbox(cx: &mu
     assert_eq!(pending(&mut fake), []);
 }
 
+/// A command with Resume needs a capture for both choices. A known host opt-out explains
+/// both without promising a later report or asking for feedback, including to a screen reader.
+#[gpui::test]
+fn a_skipped_command_explains_both_restart_choices(cx: &mut TestAppContext) {
+    use farhelm_proto::{AgentKind, ReadinessWording, TrackingSkip};
+
+    let mut row = offering(&session("a"), 0, "not_captured", "codex");
+    row.value["launch"] = json!({
+        "kind": "command", "agent": "codex", "yolo": false,
+        "command": "codex {farhelm_args}", "resume": "codex resume {conversation} {farhelm_args}"
+    });
+    row.value["tracking_skip"] = json!("host_policy");
+    let (_fake, cx) = open_main(cx, snapshot_of(vec![row], false));
+    let blocker = TrackingSkip::HostPolicy
+        .restart_blocker(AgentKind::Codex, ReadinessWording::ToTheUser)
+        .unwrap();
+    assert!(blocker.contains("FARHELM_AGENT_HOOKS") && blocker.contains("Codex"));
+    let plain = format!("{blocker}. Replace starts the session over");
+    assert_eq!(
+        hover(cx, "session-header-restart"),
+        Some(format!("Restart unavailable — {plain}."))
+    );
+    test_support::click(cx, RESTART_CARET);
+    assert!(drawn(cx, "session-header-restart-options-menu"));
+    for (item, label, expected) in [
+        ("session-header-restart-options-plain", "Restart", plain),
+        (
+            "session-header-restart-options-with",
+            "Restart with…",
+            blocker,
+        ),
+    ] {
+        assert_eq!(hover(cx, item).as_ref(), Some(&expected));
+        assert_eq!(test_support::spoken_description(cx, label), Some(expected));
+    }
+}
+
 /// A failed hook on a declared command keeps both Restart actions greyed. Its reason may include right-to-left
 /// host text. Check that the drawn tooltip and each menu description isolate the error. The description passed to
 /// accessibility spells the hidden character visibly and omits the drawing-only isolate. The GPUI test driver

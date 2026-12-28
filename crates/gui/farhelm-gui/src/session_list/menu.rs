@@ -826,6 +826,8 @@ impl Actionable {
             invocation,
             agent_kind,
             persistent_hook_setup,
+            // A relaunch can change Restart's explanation without changing the offer.
+            tracking_skip,
             github_repo,
             status,
             unknown_authoritative,
@@ -873,6 +875,7 @@ impl Actionable {
             && invocation == &new.invocation
             && agent_kind == &new.agent_kind
             && persistent_hook_setup == &new.persistent_hook_setup
+            && tracking_skip == &new.tracking_skip
             && github_repo == &new.github_repo
             // Even identical Error text can name a different failed run (R-5939G).
             && status == &new.status

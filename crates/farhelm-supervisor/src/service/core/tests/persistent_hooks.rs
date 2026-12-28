@@ -59,6 +59,7 @@ async fn prepare_grok(
                 handoff_marker_expected: false,
                 launch_boot_ended: false,
                 failed_before_host: false,
+                tracking_skip: None,
                 persistent_hook_setup: PersistentHookSetup::NotRequested,
                 setup_persistent_hooks_on_create: requested,
             },
@@ -195,7 +196,7 @@ async fn persistent_hook_install_respects_consent_and_host_opt_out() {
             crate::agent_kind::parse_agent_hooks("claude,antigravity"),
             true,
             PersistentHookSetup::Failed {
-                reason: crate::agent_kind::HOOKS_DISABLED_REASON.into(),
+                reason: crate::agent_kind::HOOKS_DISABLED_REASON.reason().into(),
             },
         ),
     ] {

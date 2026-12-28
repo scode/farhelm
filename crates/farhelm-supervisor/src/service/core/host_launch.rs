@@ -371,6 +371,8 @@ pub(super) struct SpawnedInHost {
     /// the launch is confirmed. Both callers carry this value forward to
     /// that publication; nothing else reads it.
     pub(super) hooked: bool,
+    /// Carry the decision even for a deliberate opt-out, which produces no notification.
+    pub(super) tracking_skip: Option<farhelm_proto::TrackingSkip>,
     /// Companion result for agents whose hooks are discovered from configuration files.
     pub(super) persistent_hook_setup: farhelm_proto::PersistentHookSetup,
     /// [`Supervisor::host_scan`] held shared since just before the host's
@@ -633,6 +635,7 @@ impl Supervisor {
             cmd,
             hooked,
             hook_skip,
+            tracking_skip,
             persistent_hook_setup,
         } = self
             .prepare_launch(
@@ -826,6 +829,7 @@ impl Supervisor {
             host,
             artifacts,
             hooked,
+            tracking_skip,
             persistent_hook_setup,
             spawning,
         })

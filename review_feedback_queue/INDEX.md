@@ -1095,10 +1095,6 @@ consequences.
   is refused because the conversation file was missing, restoring the file does not help, and Restart with asks for an
   ID that Farhelm knows and never shows.
 
-- [`disabled-hooks-restart-promises-availability.md`](disabled-hooks-restart-promises-availability.md) — On a host where
-  conversation hooks are turned off, the greyed Restart says it becomes available after the first prompt and asks for
-  feedback, though Farhelm knows it never will.
-
 - [`omp-guide-recommends-replace-after-update.md`](omp-guide-recommends-replace-after-update.md) — After an update that
   changes OMP tracking, the guide tells users to use Replace, which starts over, while Farhelm's own notification says
   Restart keeps the conversation.

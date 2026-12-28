@@ -3071,6 +3071,8 @@ pub struct SessionSnapshot {
     /// to erase a report from a newer launch.
     pub generation: i64,
     pub restart_offer: RestartOffer,
+    /// The launch decision only when it explains this snapshot's missing conversation.
+    pub tracking_skip: Option<farhelm_proto::TrackingSkip>,
     /// The same generation's persisted setup fact, used when explaining an uncaptured conversation.
     pub persistent_hook_setup: farhelm_proto::PersistentHookSetup,
     /// The resume template with `{conversation}` filled in, or `None` when
@@ -3088,6 +3090,29 @@ pub struct SessionSnapshot {
     /// Resolved working directory, exposed so relaunch identity tests can assert
     /// the stored path independently of process-launch success.
     pub canonical_cwd: Option<String>,
+}
+
+impl SessionSnapshot {
+    /// Both plain and unnamed edited restarts need the same refusal. A named start supplies its own identity.
+    fn unavailable_reason(&self, ended: bool) -> Option<String> {
+        if let Some(reason) = self.tracking_skip.and_then(|skip| {
+            skip.restart_blocker(self.kind, farhelm_proto::ReadinessWording::Neutral)
+        }) {
+            let remedy = match self.launch_kind {
+                LaunchKind::Legacy => {
+                    "Replace with… opens this session's command in the session launcher"
+                }
+                LaunchKind::Agent | LaunchKind::Command => "Replace starts the session over",
+            };
+            return Some(format!("{reason}. {remedy}"));
+        }
+        self.restart_offer.unavailable_reason(
+            self.kind,
+            self.launch_kind,
+            ended,
+            &self.persistent_hook_setup,
+        )
+    }
 }
 
 /// What a launch owes the reservation table — the three cases
@@ -3396,9 +3421,60 @@ impl FarhelmArgsMode {
     }
 }
 
+/// What a skipped hook means for this launch. A deliberate opt-out has
+/// no notice. A legacy command can have a notice but no known cause
+/// for Restart. Both decisions must come from this spawn.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct HookSkips {
+    tracking: Option<farhelm_proto::TrackingSkip>,
+    notice: Option<super::notifications::HookSkip>,
+}
+
+impl HookSkips {
+    /// Policy takes precedence even when injection was silent (a Goose
+    /// resume) or legacy injection checked the command's shape first.
+    /// Persistent callbacks can still report when setup is disabled.
+    fn for_launch(
+        hooks: &crate::agent_kind::AgentHooks,
+        kind: AgentKind,
+        mode: FarhelmArgsMode,
+        refusal: Option<crate::agent_kind::HookRefusal>,
+    ) -> Self {
+        use super::notifications::HookSkip;
+        use crate::agent_kind::HookRefusal;
+        use farhelm_proto::TrackingSkip;
+
+        if hooks.silences(kind) {
+            return Self {
+                tracking: Some(TrackingSkip::HostPolicy),
+                notice: None,
+            };
+        }
+        let Some(refusal) = refusal else {
+            return Self::default();
+        };
+        let tracking = match refusal {
+            HookRefusal::Quiet(_) => return Self::default(),
+            HookRefusal::Other(_) => None,
+            HookRefusal::Tracking(cause, _) => Some(cause),
+        };
+        // Legacy notices name the precise command shape. An expansion
+        // failure without a specific cause retains the generic notice.
+        let notice = match (mode, tracking) {
+            (_, Some(TrackingSkip::HostPolicy)) => None,
+            (FarhelmArgsMode::Legacy, _) => Some(HookSkip::Legacy(refusal.reason())),
+            (_, Some(TrackingSkip::UserSettingsFlag)) => Some(HookSkip::UserSettingsFlag),
+            (_, Some(TrackingSkip::ReporterUnavailable) | None) => {
+                Some(HookSkip::ReporterUnavailable)
+            }
+        };
+        Self { tracking, notice }
+    }
+}
+
 /// What [`with_farhelm_args_using`] decides for one spawn: the argv, the
-/// agent's extra environment, whether the launch is hooked, and the hook skip
-/// to tell the user about, if any (see [`super::notifications::HookSkip`]).
+/// agent's extra environment, whether the launch is hooked, and any
+/// tracking skip and notice (see [`HookSkips`]).
 /// The fifth vector is the exact placeholder expansion, retained separately
 /// so literal provenance and shell execution share one expansion. The last
 /// element is the per-launch profile the expansion names, which the shim
@@ -3410,7 +3486,7 @@ type FarhelmArgsExpansion = (
     Vec<String>,
     Vec<(String, String)>,
     bool,
-    Option<super::notifications::HookSkip>,
+    HookSkips,
     Vec<String>,
     Option<(
         crate::launch::LaunchProfile,
@@ -3461,29 +3537,17 @@ fn with_farhelm_args_using(
     };
     let FarhelmArgsMode::Expand(phase, harness) = mode else {
         let (argv, hooked, skipped) = legacy_hook_injection(argv, snapshot, &policy);
-        // The opt-out is checked here as well as by reason: several legacy
-        // injections inspect the command's shape before the opt-out, so a
-        // refused shape can come back with its own reason even when the user
-        // turned hooks off for that agent (R-MN1BR: their choice never
-        // notifies).
-        let skip = skipped
-            .filter(|reason| crate::agent_kind::hook_skip_notifies(reason))
-            .filter(|_| hooks.allows(snapshot.kind))
-            .map(super::notifications::HookSkip::Legacy);
+        let skip = HookSkips::for_launch(hooks, snapshot.kind, mode, skipped);
         return (argv, Vec::new(), hooked, skip, Vec::new(), None);
     };
     // Skip a structured wrapper's own flags and `--` (R-85Y2P).
     // A command has no declared wrapper boundary. Its first bare `--`
     // ends the scan even in `env -- claude ...` (R-ESR6G).
-    let mut skip = None;
     let expansion = if hooks.allows(snapshot.kind)
         && let Some(reason) = crate::agent_kind::settings_flag_conflict(
             snapshot.kind,
             argv.get(snapshot.wrapper_prefix_words..).unwrap_or(&[]),
         ) {
-        // A skipped hook warrants a notice even without a resume command
-        // (R-MN1BR). The silent-hook timer only covers injected hooks.
-        skip = Some(super::notifications::HookSkip::UserSettingsFlag);
         crate::agent_kind::FarhelmArgs::skipped(reason)
     } else {
         match snapshot.integration() {
@@ -3491,20 +3555,17 @@ fn with_farhelm_args_using(
             None => crate::agent_kind::FarhelmArgs::without_integration(harness),
         }
     };
+    let mut refusal = None;
     match expansion.log {
         crate::agent_kind::HookLog::Silent => {}
         crate::agent_kind::HookLog::Skipped(reason) => {
             info!(
                 session = %session,
                 kind = ?snapshot.kind,
-                reason,
+                reason = reason.reason(),
                 "conversation hook flags not injected"
             );
-            // A flag conflict already has its own explanation. Other
-            // actionable skips mean the reporter could not be set up.
-            if skip.is_none() && crate::agent_kind::hook_skip_notifies(reason) {
-                skip = Some(super::notifications::HookSkip::ReporterUnavailable);
-            }
+            refusal = Some(reason);
         }
         crate::agent_kind::HookLog::Injected => info!(
             session = %session,
@@ -3534,7 +3595,7 @@ fn with_farhelm_args_using(
         expanded,
         expansion.env,
         expansion.hooked,
-        skip,
+        HookSkips::for_launch(hooks, snapshot.kind, mode, refusal),
         shell_arguments,
         profile,
     )
@@ -3642,7 +3703,8 @@ fn with_hook_argv_using(
 ///
 /// The remaining skips are all worth a line because they silently degrade
 /// identity capture: integrations without an accepted report
-/// gain no new exact target. The log is the only evidence for that choice.
+/// gain no new exact target. Only a known tracking skip also survives
+/// as an explanation for Restart.
 ///
 /// ## The instructions pointer rides along
 ///
@@ -3658,7 +3720,7 @@ fn legacy_hook_injection(
     argv: Vec<String>,
     snapshot: &IntegrationSnapshot,
     policy: &crate::agent_kind::HookPolicy<'_>,
-) -> (Vec<String>, bool, Option<&'static str>) {
+) -> (Vec<String>, bool, Option<crate::agent_kind::HookRefusal>) {
     let Some(integration) = snapshot.integration() else {
         return (argv, false, None);
     };
@@ -3671,7 +3733,7 @@ fn legacy_hook_injection(
             info!(
                 session = %session,
                 kind = ?snapshot.kind,
-                reason,
+                reason = reason.reason(),
                 "conversation hook flags not injected"
             );
             skipped = Some(reason);
@@ -3894,9 +3956,10 @@ fn relaunched_entry_with(
             first_input: Arc::new(std::sync::Mutex::new(None)),
             handoff_seen: hook_flag(false),
             capture,
-            // Fresh cells with fresh VALUES, on every relaunch. Both describe a
-            // launch's hook setup and the warning spent on it. `publish_relaunched` arms the flag for this run
-            // after its launch confirms. Carrying over a spent warning would silence a failed hook in the new run.
+            // Publication sets the new launch's hook decision after confirmation. A failed attempt
+            // takes its reason from the generation the store kept. Never inherit a spent warning,
+            // which would silence a failed hook in the new run.
+            tracking_skip: None,
             hooked: hook_flag(false),
             hook_warned: hook_flag(false),
             // Classification is never carried over, though the conversation is: the stored
@@ -4273,12 +4336,7 @@ fn relaunch_argv(snapshot: &SessionSnapshot) -> anyhow::Result<Vec<String>> {
     // `restart_session` refuses first, knowing whether the session ended;
     // this keeps the pure function's own guarantee that an unavailable
     // offer never yields an argv.
-    if let Some(reason) = snapshot.restart_offer.unavailable_reason(
-        snapshot.kind,
-        snapshot.launch_kind,
-        false,
-        &snapshot.persistent_hook_setup,
-    ) {
+    if let Some(reason) = snapshot.unavailable_reason(false) {
         return Err(RequestError::new(
             ErrorKind::Conflict,
             format!(
@@ -4340,6 +4398,9 @@ struct PreparedLaunch {
     cmd: Vec<String>,
     /// Whether this generation starts with a Farhelm conversation hook, from its command or vendor configuration.
     hooked: bool,
+    /// What prevented tracking at spawn, even if a carried capture can
+    /// still resume or the user's own policy suppressed the notification.
+    tracking_skip: Option<farhelm_proto::TrackingSkip>,
     /// The attempt's outcome, carried into the published session after its host starts.
     persistent_hook_setup: farhelm_proto::PersistentHookSetup,
     /// The hook Farhelm could not add, told to the user once the launch
@@ -4357,6 +4418,7 @@ struct StartedLaunch {
     artifacts: LaunchArtifacts,
     /// See [`SpawnedInHost::hooked`].
     hooked: bool,
+    tracking_skip: Option<farhelm_proto::TrackingSkip>,
     persistent_hook_setup: farhelm_proto::PersistentHookSetup,
     /// `Supervisor::host_scan` held shared since just before the host's
     /// first stage started (`host_launch::SpawnedInHost::spawning`): kept
@@ -4663,6 +4725,7 @@ struct Relaunched {
     hooked: bool,
     /// Setup was decided for this new generation, including for a restart from a session with no installed hooks.
     persistent_hook_setup: farhelm_proto::PersistentHookSetup,
+    tracking_skip: Option<farhelm_proto::TrackingSkip>,
     /// The session's tabs to report with the restart: the preflight list,
     /// since a restart keeps every tab open.
     tabs: Vec<TabInfo>,
@@ -5037,6 +5100,9 @@ impl LaunchRecovery {
 /// entry's construction sites.
 #[derive(Clone)]
 pub(crate) struct RunCells {
+    /// The actual launch decision survives changes to the capture. Listings expose it only while missing
+    /// capture prevents resume. Neither the silent-hook timer nor a missing report implies a skip.
+    pub(crate) tracking_skip: Option<farhelm_proto::TrackingSkip>,
     /// Proof that this launch failed and left no host: the stored row's
     /// ([`crate::store::StoredSession::failed_before_host`]), or, for a row
     /// without it, what the reload found through the launch record
@@ -8459,6 +8525,11 @@ impl Supervisor {
                 capture.committed_conversation(),
                 capture.committed_ownership_version().unwrap_or(0),
             );
+            let tracking_skip = super::status::tracking_blocker(
+                restart_offer,
+                capture.committed_conversation(),
+                row.tracking_skip,
+            );
             // Derived before `row.id` is moved into the entry's `info`.
             let scope = launch_scope_unit(&row.id, row.generation, row.launch_scoped);
             let launch_cleanup_done = cleaned_launches.contains(&(row.id.clone(), row.generation));
@@ -8534,6 +8605,7 @@ impl Supervisor {
                 row.id.clone(),
                 Arc::new(SessionEntry {
                     info: SessionInfo {
+                        tracking_skip,
                         persistent_hook_setup: row.persistent_hook_setup,
                         terminal_missing: false,
                         screen_yolo: false,
@@ -8615,6 +8687,7 @@ impl Supervisor {
                         // guess from its command. Its clock remains unset
                         // until the first qualifying Enter after this reload.
                         hooked: hook_flag(row.launch_hooked),
+                        tracking_skip: row.tracking_skip,
                         hook_warned: hook_flag(false),
                         // Activity samples are process-local and deliberately
                         // not durable. Mark this reload provisional so the
@@ -9065,6 +9138,11 @@ impl Supervisor {
             .flatten();
         Ok(Some(SessionSnapshot {
             restart_offer,
+            tracking_skip: super::status::tracking_blocker(
+                restart_offer,
+                captured.as_deref(),
+                row.tracking_skip,
+            ),
             persistent_hook_setup: row.persistent_hook_setup,
             resume_argv,
             kind: snapshot.kind,
@@ -12079,9 +12157,14 @@ impl Supervisor {
                     .await
                     .unwrap_or_default();
                 let snapshot = IntegrationSnapshot::of(&row.launch);
-                let terminal_missing = {
+                let restart_offer = snapshot.restart_offer(
+                    row.captured_conversation.as_deref(),
+                    row.capture_ownership_version,
+                );
+                let (terminal_missing, tracking_skip) = {
                     let sessions = self.sessions.lock().await;
-                    sessions.get(&row.id).map_or_else(
+                    let entry = sessions.get(&row.id);
+                    let terminal_missing = entry.map_or_else(
                         || {
                             self.restarting_rows
                                 .lock()
@@ -12094,9 +12177,24 @@ impl Supervisor {
                         // reads it, so a recovered launch does not answer as
                         // missing its host.
                         |entry| super::status::entry_terminal_missing(entry),
+                    );
+                    // A replay reads the original decision, except when the live row stands for a later launch.
+                    let skip = row.tracking_skip.filter(|_| {
+                        entry.is_none_or(|live| {
+                            live.generation == row.generation && !live.run.recovery.unreadable()
+                        })
+                    });
+                    (
+                        terminal_missing,
+                        super::status::tracking_blocker(
+                            restart_offer,
+                            row.captured_conversation.as_deref(),
+                            skip,
+                        ),
                     )
                 };
                 let info = SessionInfo {
+                    tracking_skip,
                     persistent_hook_setup: row.persistent_hook_setup,
                     terminal_missing,
                     screen_yolo: false,
@@ -12107,10 +12205,7 @@ impl Supervisor {
                     restart_settling: false,
                     has_background_work: false,
                     background_work_unknown: false,
-                    restart_offer: snapshot.restart_offer(
-                        row.captured_conversation.as_deref(),
-                        row.capture_ownership_version,
-                    ),
+                    restart_offer,
                     id: row.id,
                     title: row.title,
                     created_at: row.created_at,
@@ -12289,12 +12384,14 @@ impl Supervisor {
         // Hook setup may already have happened when the host could not be adopted. The generation's row has the
         // outcome even when there was no successful host reply to carry it back to the caller.
         let mut info = info.clone();
-        if info.persistent_hook_setup.is_not_requested()
-            && snapshot.kind.offers_persistent_hooks()
-            && let Ok(Some(row)) = self.store.session(&info.id).await
+        let mut tracking_skip = info.tracking_skip;
+        if let Ok(Some(row)) = self.store.session(&info.id).await
             && row.generation == generation
         {
             info.persistent_hook_setup = row.persistent_hook_setup;
+            tracking_skip = row.tracking_skip;
+            info.tracking_skip =
+                super::status::tracking_blocker(info.restart_offer, None, tracking_skip);
         }
         // A host runtime is published only before an orderly stop gathers
         // the host terminals it closes (`Self::publishable`).
@@ -12324,6 +12421,7 @@ impl Supervisor {
                     // reached the attempted argv. This flag is diagnostic only,
                     // so an honest unknown is safer than arming its tripwire for
                     // a hook that may never have run.
+                    tracking_skip,
                     hooked: hook_flag(false),
                     hook_warned: hook_flag(false),
                     activity: ActivitySample::unsampled(),
@@ -12634,6 +12732,7 @@ impl Supervisor {
             // the same initial kind and template it would have had if
             // the first attempt had not crashed.
             let row = StoredSession {
+                tracking_skip: None,
                 persistent_hook_setup: Default::default(),
                 setup_persistent_hooks_on_create: setup_persistent_hooks,
                 conversation_source: None,
@@ -12775,6 +12874,7 @@ impl Supervisor {
                 _ => None,
             };
             let mut row = StoredSession {
+                tracking_skip: None,
                 persistent_hook_setup: Default::default(),
                 setup_persistent_hooks_on_create: setup_persistent_hooks,
                 conversation_source: None,
@@ -13134,6 +13234,7 @@ impl Supervisor {
             },
         );
         let mut info = SessionInfo {
+            tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
             screen_yolo: false,
@@ -13313,11 +13414,13 @@ impl Supervisor {
                     artifacts,
                     hooked,
                     spawning,
+                    tracking_skip,
                     persistent_hook_setup,
                 }) => Ok(StartedLaunch {
                     terminal: LaunchedHost::Terminal(host),
                     artifacts,
                     hooked,
+                    tracking_skip,
                     persistent_hook_setup,
                     spawning: Some(spawning),
                 }),
@@ -13364,14 +13467,15 @@ impl Supervisor {
                 }
             }
         };
-        let (terminal, artifacts, hooked, persistent_hook_setup, mut spawning) = match started {
-            Ok(StartedLaunch {
-                terminal,
-                artifacts,
-                hooked,
-                persistent_hook_setup,
-                spawning,
-            }) => (terminal, artifacts, hooked, persistent_hook_setup, spawning),
+        let StartedLaunch {
+            terminal,
+            artifacts,
+            hooked,
+            tracking_skip,
+            persistent_hook_setup,
+            mut spawning,
+        } = match started {
+            Ok(start) => start,
             Err(FailedStart::Spec(error)) => {
                 // Publication handles a failure after linking the file.
                 // No host start was attempted, so the row can roll back. A
@@ -13549,6 +13653,8 @@ impl Supervisor {
             }
         };
         info.persistent_hook_setup = persistent_hook_setup;
+        info.tracking_skip =
+            super::status::tracking_blocker(info.restart_offer, None, tracking_skip);
         // The launch reached its terminal — the host and its child exist,
         // and the shim is on its way to `exec` (whether the agent itself
         // then starts is a separate question this create never answers) —
@@ -13830,6 +13936,7 @@ impl Supervisor {
                     // create publishes exactly once, so this is the only
                     // moment the flag can be set for its launch generation.
                     hooked: hook_flag(hooked),
+                    tracking_skip,
                     hook_warned: hook_flag(false),
                     // The agent has printed nothing this supervisor has looked
                     // at yet; the ticker's next sample establishes the baseline
@@ -14319,13 +14426,18 @@ impl Supervisor {
             .session_snapshot(session_id)
             .await
             .context("reading this session's durable snapshot for a restart")?;
-        let Some(snapshot) = snapshot else {
+        let Some(mut snapshot) = snapshot else {
             return Err(RequestError::new(
                 ErrorKind::NotFound,
                 format!("no such session: {}", truncate_for_error(session_id)),
             )
             .into());
         };
+        // An unreadable later launch leaves the backup intact on disk. Its hook decision cannot explain
+        // the current run. This check affects the explanation alone, never the durable resume inputs.
+        if entry.run.recovery.unreadable() || snapshot.generation != entry.generation {
+            snapshot.tracking_skip = None;
+        }
         // One reading for the check and the reason below: a runtime that
         // settles between two would leave the refusal without its reason.
         let reading = entry.direct.as_ref().map(|direct| direct.reading());
@@ -14388,13 +14500,10 @@ impl Supervisor {
             );
         // Only for a conversation that WAS captured but cannot be resumed
         // (an unattributed legacy Codex identity, a record that went
-        // missing). With nothing captured, the session has simply not
-        // reported yet (a Codex session never prompted), and the offer's own
-        // reason below says when it normally will (a directly integrated
-        // agent's names no timing, per R-C34JG, and points to Restart with
-        // instead, per `direct_not_captured_reason` in `farhelm-proto`); any
-        // other offer (no resume command, say) has its own
-        // reason too.
+        // missing). With nothing captured, the refusal below explains
+        // a known tracking skip or gives the usual timing. Direct agents
+        // point to Restart with instead (R-C34JG). Other offers, such
+        // as a missing resume command, have their own reasons.
         if named_start.is_none()
             && !waiting_for_report
             && let Some(refusal) = crate::agent_kind::unverified_resume_refusal(snapshot.kind)
@@ -14447,12 +14556,7 @@ impl Supervisor {
                 .as_ref()
                 .is_some_and(|launch| runs_direct(launch.agent_kind()));
         if named_start.is_none()
-            && let Some(reason) = snapshot.restart_offer.unavailable_reason(
-                snapshot.kind,
-                snapshot.launch_kind,
-                ended,
-                &snapshot.persistent_hook_setup,
-            )
+            && let Some(reason) = snapshot.unavailable_reason(ended)
         {
             let mut message = format!("this session cannot be restarted: {reason}");
             // The terminal Restart with dialog displays the reason itself.
@@ -14731,7 +14835,6 @@ impl Supervisor {
         // conversation is the same. The transcript check goes by the new form
         // too, so a turn finished this late still counts (R-KFY26). Another
         // conversation is not taken over, and the relaunch refuses it.
-        let mut snapshot = snapshot;
         let mut fresh_start = fresh_start;
         let captured = self
             .store
@@ -15231,6 +15334,12 @@ impl Supervisor {
                 // An ambiguous restart can have prepared its own hook files. Publish the result for the
                 // generation the store kept, even when the launch never returned a terminal handle.
                 let mut recovered_info = entry.info.clone();
+                // Only a confirmed rollback can reuse the old decision if the settlement read fails.
+                let mut tracking_skip = if previous_launch_restored && !kept_later {
+                    entry.run.tracking_skip
+                } else {
+                    None
+                };
                 // The entry describes the launch the row now holds, as the
                 // scope above follows the outcome: the previous one after an
                 // applied abort, the selected one otherwise.
@@ -15242,6 +15351,9 @@ impl Supervisor {
                 let still_exists = match self.store.session(&id).await {
                     Ok(Some(row)) => {
                         recovered_info.persistent_hook_setup = row.persistent_hook_setup;
+                        if row.generation == claim.generation {
+                            tracking_skip = row.tracking_skip;
+                        }
                         true
                     }
                     Ok(None) => false,
@@ -15309,6 +15421,18 @@ impl Supervisor {
                     previous.abort();
                 }
                 if still_exists {
+                    let capture = entry.run.capture.lock().expect("capture mutex poisoned");
+                    let integration = IntegrationSnapshot::of(&recovered_info.launch);
+                    recovered_info.restart_offer = integration.restart_offer(
+                        capture.committed_conversation(),
+                        capture.committed_ownership_version().unwrap_or(0),
+                    );
+                    recovered_info.tracking_skip = super::status::tracking_blocker(
+                        recovered_info.restart_offer,
+                        capture.committed_conversation(),
+                        tracking_skip,
+                    );
+                    drop(capture);
                     let mut recovered = relaunched_entry(
                         entry,
                         recovered_info,
@@ -15323,11 +15447,10 @@ impl Supervisor {
                             .clone(),
                         launch_boot_ended,
                     );
+                    let run = &mut Arc::get_mut(&mut recovered).expect("not published yet").run;
+                    run.tracking_skip = tracking_skip;
                     if previous_launch_restored {
-                        Arc::get_mut(&mut recovered)
-                            .expect("not published yet")
-                            .run
-                            .recovery = entry.run.recovery;
+                        run.recovery = entry.run.recovery;
                     }
                     sessions.insert(id.clone(), recovered);
                 }
@@ -15489,17 +15612,27 @@ impl Supervisor {
             scope,
             outcome,
             hooked,
+            tracking_skip,
             persistent_hook_setup,
             tabs,
         } = result;
-        let restart_offer = {
+        let (restart_offer, blocker) = {
             let capture = entry.run.capture.lock().expect("capture mutex poisoned");
-            snapshot.restart_offer(
+            let offer = snapshot.restart_offer(
                 capture.committed_conversation(),
                 capture.committed_ownership_version().unwrap_or(0),
+            );
+            (
+                offer,
+                super::status::tracking_blocker(
+                    offer,
+                    capture.committed_conversation(),
+                    tracking_skip,
+                ),
             )
         };
         let mut info = SessionInfo {
+            tracking_skip: blocker,
             persistent_hook_setup,
             terminal_missing: false,
             screen_yolo: false,
@@ -15567,7 +15700,7 @@ impl Supervisor {
             // supervisor's to adopt by its tag.
             let terminal = self.publishable(Some(terminal));
             info.terminal_missing = super::status::agent_terminal_missing(terminal.as_ref());
-            let published = relaunched_entry(
+            let mut published = relaunched_entry(
                 entry,
                 info.clone(),
                 terminal,
@@ -15576,6 +15709,10 @@ impl Supervisor {
                 outcome,
                 false,
             );
+            Arc::get_mut(&mut published)
+                .expect("not published yet")
+                .run
+                .tracking_skip = tracking_skip;
             // Raised on the NEW entry, whose cell `relaunched_entry` has just
             // minted `false` — this launch's own injection is the ONLY thing
             // that may raise it, whatever the previous launch did. The
@@ -17353,7 +17490,7 @@ impl Supervisor {
         };
         // The hook and the injected environment name the same state directory even if the vendor strips variables.
         let supervisor_sock = Self::socket_path(&self.state_dir);
-        let (argv, env, hooked, hook_skip, shell_arguments, profile) = self.with_farhelm_args(
+        let (argv, env, hooked, skips, shell_arguments, profile) = self.with_farhelm_args(
             argv,
             args_mode,
             snapshot,
@@ -17516,7 +17653,7 @@ impl Supervisor {
             .await;
         let hooked =
             hooked || persistent_hook_setup == farhelm_proto::PersistentHookSetup::Installed;
-        let hook_skip = persistent_hook_skip.or(hook_skip);
+        let hook_skip = persistent_hook_skip.or(skips.notice);
 
         // Launch provenance for the OMP ownership proof, recorded for
         // EVERY OMP launch from the one place that decides injection:
@@ -17550,13 +17687,18 @@ impl Supervisor {
             literal_argv.as_deref().unwrap_or(&spec.argv),
         )
         .await;
-        // The hook decision must survive supervisor restart for every
-        // agent, independently of OMP's admission provenance. Best effort:
-        // a failed write leaves this launch runnable, with reload diagnostics
-        // disabled rather than delaying or refusing a healthy launch.
+        // Record the warning timer's evidence and any Restart explanation
+        // together, independently of OMP's admission provenance. A failed
+        // write leaves the launch runnable with no evidence after reload.
         if let Err(error) = self
             .store
-            .record_persistent_hook_setup(id, generation, hooked, &persistent_hook_setup)
+            .record_persistent_hook_setup(
+                id,
+                generation,
+                hooked,
+                &persistent_hook_setup,
+                skips.tracking,
+            )
             .await
         {
             warn!(session = %id, error = %format!("{error:#}"),
@@ -17571,6 +17713,7 @@ impl Supervisor {
             shell,
             cmd,
             hooked,
+            tracking_skip: skips.tracking,
             persistent_hook_setup,
             hook_skip,
         })
@@ -17594,7 +17737,7 @@ impl Supervisor {
             return (PersistentHookSetup::NotRequested, None);
         }
         if !self.seams.agent_hooks.allows(kind) {
-            let reason = crate::agent_kind::HOOKS_DISABLED_REASON;
+            let reason = crate::agent_kind::HOOKS_DISABLED_REASON.reason();
             info!(session = %id, ?kind, reason, "skipping persistent conversation hook setup");
             return (
                 PersistentHookSetup::Failed {
@@ -18009,7 +18152,16 @@ impl Supervisor {
         leftover_child: Option<crate::hosts::ProcessRoot>,
     ) {
         let snapshot = IntegrationSnapshot::of(&row.launch);
+        let restart_offer = snapshot.restart_offer(
+            row.captured_conversation.as_deref(),
+            row.capture_ownership_version,
+        );
         let info = SessionInfo {
+            tracking_skip: super::status::tracking_blocker(
+                restart_offer,
+                row.captured_conversation.as_deref(),
+                row.tracking_skip,
+            ),
             persistent_hook_setup: row.persistent_hook_setup.clone(),
             terminal_missing: false,
             screen_yolo: false,
@@ -18035,10 +18187,7 @@ impl Supervisor {
             annotation: None,
             tabs: Vec::new(),
 
-            restart_offer: snapshot.restart_offer(
-                row.captured_conversation.as_deref(),
-                row.capture_ownership_version,
-            ),
+            restart_offer,
             github_repo: None,
             working_copy: None,
             notifications: Vec::new(),
@@ -18077,6 +18226,7 @@ impl Supervisor {
                     first_input: Arc::new(std::sync::Mutex::new(None)),
                     capture: Arc::new(std::sync::Mutex::new(capture)),
                     hooked: hook_flag(row.launch_hooked),
+                    tracking_skip: row.tracking_skip,
                     handoff_seen: hook_flag(!row.handoff_marker_expected),
                     hook_warned: hook_flag(false),
                     activity: ActivitySample::unsampled(),
@@ -20439,6 +20589,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     id: id.into(),
@@ -20884,11 +21035,24 @@ pub(crate) mod tests {
             captured_conversation,
             generation: 0,
             restart_offer: offer,
+            tracking_skip: None,
             persistent_hook_setup: Default::default(),
             resume_argv,
             canonical_cwd: None,
             capture_ownership_version: 0,
         }
+    }
+
+    /// Legacy sessions can resume but cannot use plain Replace (R-EY4Z6).
+    /// A tracking refusal must point to the launcher that can start the command over.
+    #[farhelm_testtrace::test]
+    fn a_legacy_tracking_refusal_points_to_replace_with() {
+        let mut snapshot = snapshot_offering(RestartOffer::NotCaptured);
+        snapshot.launch_kind = LaunchKind::Legacy;
+        snapshot.tracking_skip = Some(farhelm_proto::TrackingSkip::HostPolicy);
+        let reason = snapshot.unavailable_reason(true).unwrap();
+        assert!(reason.contains("FARHELM_AGENT_HOOKS"), "{reason}");
+        assert!(reason.contains("Replace with"), "{reason}");
     }
 
     /// Every offer but Resume refuses the restart as a `Conflict` that
@@ -21820,6 +21984,7 @@ pub(crate) mod tests {
             sup.store
                 .insert_session(
                     crate::store::StoredSession {
+                        tracking_skip: None,
                         persistent_hook_setup: Default::default(),
                         setup_persistent_hooks_on_create: false,
                         conversation_source: Some("hook".to_string()),
@@ -22010,6 +22175,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 crate::store::StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: Some("hook".to_string()),
@@ -22111,6 +22277,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 crate::store::StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: Some("hook".to_string()),
@@ -23141,6 +23308,7 @@ pub(crate) mod tests {
     pub(crate) fn entry_with(terminal: Option<HostTerminal>, outcome: LastOutcome) -> SessionEntry {
         SessionEntry {
             info: SessionInfo {
+                tracking_skip: None,
                 persistent_hook_setup: Default::default(),
                 terminal_missing: false,
                 screen_yolo: false,
@@ -23186,6 +23354,7 @@ pub(crate) mod tests {
                 first_input: Arc::new(std::sync::Mutex::new(None)),
                 handoff_seen: hook_flag(true),
                 capture: Arc::new(std::sync::Mutex::new(CaptureState::Unclaimed)),
+                tracking_skip: None,
                 hooked: hook_flag(false),
                 hook_warned: hook_flag(false),
                 activity: ActivitySample::unsampled(),
@@ -23224,6 +23393,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -24681,11 +24851,22 @@ pub(crate) mod tests {
     /// Exercise both rollback and successful publication for a named start that
     /// cannot replace the old capture by reporting. An optional exact-byte asset
     /// collision models preparation failure without changing the process environment.
+    /// Only a skipped reporter explains the resulting refusal. Goose has no
+    /// reporter on a named start even when setup worked as intended.
     async fn named_restart_clears_and_restores_capture(
         harness: LaunchHarness,
         agent_hooks: crate::agent_kind::AgentHooks,
         fail_reporter: bool,
     ) {
+        use farhelm_proto::{ReadinessWording, TrackingSkip};
+
+        let expected_skip = if fail_reporter {
+            Some(TrackingSkip::ReporterUnavailable)
+        } else {
+            agent_hooks
+                .silences(harness.agent_kind())
+                .then_some(TrackingSkip::HostPolicy)
+        };
         let state = StateDir::new();
         // This existing fixture pattern supplies a live agent without an
         // installed vendor agent. It stands in for the launch shim, not
@@ -24899,6 +25080,7 @@ pub(crate) mod tests {
         );
         let restored = sup.store.session(&created.id).await.unwrap().unwrap();
         assert_eq!(restored.generation, before.generation + 1);
+        assert_eq!(restored.tracking_skip, before.tracking_skip);
         assert_ne!(restored.outcome, LastOutcome::Launching);
         assert_eq!(restored.captured_conversation, before.captured_conversation);
         assert_eq!(restored.conversation_source, before.conversation_source);
@@ -24923,6 +25105,10 @@ pub(crate) mod tests {
             .find(|row| row.id == created.id)
             .expect("failed restart republishes the session");
         assert_eq!(listed.restart_offer, farhelm_proto::RestartOffer::Resume);
+        assert_eq!(
+            listed.tracking_skip, None,
+            "the old capture is usable again"
+        );
 
         std::fs::remove_file(&obstruction).expect("remove the deliberate collision");
         sup.restart_session_named(
@@ -24940,6 +25126,7 @@ pub(crate) mod tests {
         .expect("named restart succeeds after removing the obstruction");
         let cleared = sup.store.session(&created.id).await.unwrap().unwrap();
         assert_eq!(cleared.generation, restored.generation + 1);
+        assert_eq!(cleared.tracking_skip, expected_skip);
         assert_eq!(cleared.captured_conversation, None);
         assert_eq!(cleared.conversation_source, None);
         assert_eq!(cleared.capture_ownership_version, 0);
@@ -24956,6 +25143,7 @@ pub(crate) mod tests {
             .into_iter()
             .find(|row| row.id == created.id)
             .expect("successful restart republishes the session");
+        assert_eq!(listed.tracking_skip, expected_skip);
         assert_eq!(
             listed.restart_offer,
             farhelm_proto::RestartOffer::NotCaptured
@@ -24965,6 +25153,12 @@ pub(crate) mod tests {
             .await
             .expect_err("plain Restart must not reopen the old conversation");
         assert!(format!("{refusal:#}").contains("this session cannot be restarted"));
+        if let Some(skip) = expected_skip {
+            let reason = skip
+                .restart_blocker(harness.agent_kind(), ReadinessWording::Neutral)
+                .unwrap();
+            assert!(format!("{refusal:#}").contains(&reason), "{refusal:#}");
+        }
     }
 
     /// The one terminal the entry-replacement tests above and
@@ -25004,6 +25198,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -25134,6 +25329,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -25204,6 +25400,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: source.map(str::to_string),
@@ -25758,6 +25955,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: Some("hook".to_string()),
@@ -25817,6 +26015,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     id: id.clone(),
@@ -25975,6 +26174,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     id: id.clone(),
@@ -26856,6 +27056,53 @@ pub(crate) mod tests {
         );
     }
 
+    /// An unverified Codex identity and no identity at all both give `NotCaptured`.
+    /// Seed an unverified ID alongside a known skip to check precedence. The listing
+    /// must omit the skip and Restart must explain the verification failure.
+    #[farhelm_testtrace::test]
+    async fn a_tracking_skip_does_not_explain_an_unverified_codex_target() {
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        seed_codex_row(&sup, &id, Some("historical-thread"), Some("hook"), 0).await;
+        let skip = Some(farhelm_proto::TrackingSkip::HostPolicy);
+        sup.store
+            .record_persistent_hook_setup(&id, 0, false, &Default::default(), skip)
+            .await
+            .unwrap();
+        drop(sup);
+
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .unwrap();
+        assert!(sup.owns_state_dir());
+        let row = sup.store.session(&id).await.unwrap().unwrap();
+        assert_eq!(row.tracking_skip, skip);
+        assert_eq!(
+            row.captured_conversation.as_deref(),
+            Some("historical-thread")
+        );
+        let listed = crate::service::listing::list_all(&sup).await.unwrap();
+        let info = listed.sessions.iter().find(|info| info.id == id).unwrap();
+        assert_eq!(info.restart_offer, RestartOffer::NotCaptured);
+        assert_eq!(info.tracking_skip, None);
+        let snapshot = sup.session_snapshot(&id).await.unwrap().unwrap();
+        assert_eq!(snapshot.tracking_skip, None);
+        let error = sup
+            .restart_session(&id, true, None, None)
+            .await
+            .unwrap_err();
+        assert_eq!(error_kind(&error), ErrorKind::Conflict, "{error:#}");
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("no verified foreground resume target"),
+            "{message}"
+        );
+        assert!(!message.contains("FARHELM_AGENT_HOOKS"), "{message}");
+    }
+
     /// A Codex conversation saved under an ownership version this build does
     /// not know offers no Resume and no resume command, and its bytes and
     /// version stay as they were through a snapshot and a capture pass
@@ -27006,6 +27253,7 @@ pub(crate) mod tests {
             sup.store
                 .insert_session(
                     StoredSession {
+                        tracking_skip: None,
                         persistent_hook_setup: Default::default(),
                         setup_persistent_hooks_on_create: false,
                         conversation_source: source,
@@ -27111,6 +27359,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     id: id.clone(),
@@ -27221,6 +27470,7 @@ pub(crate) mod tests {
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     id: id.clone(),
@@ -27912,6 +28162,7 @@ await new Promise(() => {});
                 .store
                 .insert_session(
                     StoredSession {
+                        tracking_skip: None,
                         persistent_hook_setup: Default::default(),
                         setup_persistent_hooks_on_create: false,
                         id: id.to_string(),
@@ -29403,6 +29654,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     id: id.to_string(),
@@ -29624,6 +29876,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -29722,6 +29975,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -29787,6 +30041,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -29895,6 +30150,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -29998,6 +30254,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -30598,6 +30855,7 @@ exit 1
         store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -31992,6 +32250,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -32299,6 +32558,7 @@ exit 1
             .await
             .unwrap();
         let row = StoredSession {
+            tracking_skip: None,
             persistent_hook_setup: Default::default(),
             setup_persistent_hooks_on_create: false,
             conversation_source: None,
@@ -33096,6 +33356,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     id: "refused".into(),
@@ -33724,6 +33985,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -33815,6 +34077,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -34492,6 +34755,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -34592,6 +34856,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -34901,6 +35166,7 @@ exit 1
             sup.store
                 .insert_session(
                     StoredSession {
+                        tracking_skip: None,
                         persistent_hook_setup: Default::default(),
                         setup_persistent_hooks_on_create: false,
                         conversation_source: None,
@@ -35059,6 +35325,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -35216,6 +35483,7 @@ exit 1
             .store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -35319,6 +35587,7 @@ exit 1
             .expect("supervisor");
         let cwd = state.path().to_string_lossy().to_string();
         let stranded = StoredSession {
+            tracking_skip: None,
             persistent_hook_setup: Default::default(),
             setup_persistent_hooks_on_create: false,
             conversation_source: None,
@@ -35472,6 +35741,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -35769,6 +36039,7 @@ exit 1
         sup.store
             .insert_session(
                 StoredSession {
+                    tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     conversation_source: None,
@@ -36035,11 +36306,14 @@ exit 1
     /// Why: the opt-out is the user's choice and notifying about it would be
     /// noise they cannot act on, while the other skips silently cost Restart
     /// its resume, which is exactly what a notification is for. The legacy
-    /// reason is what names the flag in the way (the plan's M5).
+    /// reason is what names the flag in the way (the plan's M5). Restart
+    /// needs the launch fact even when there is no notice, and must never
+    /// mistake an unrelated legacy shape refusal for a missing reporter.
     #[farhelm_testtrace::test]
     fn hook_skips_notify_except_for_the_users_own_opt_out() {
         use crate::agent_kind::{AgentHooks, AgentInstructions, LaunchPhase};
         use crate::service::notifications::HookSkip;
+        use farhelm_proto::TrackingSkip;
         let argv = |program: &str| {
             vec![
                 program.to_string(),
@@ -36054,7 +36328,12 @@ exit 1
             with_farhelm_args_using(
                 argv,
                 mode,
-                &hook_snapshot(kind),
+                // The program fixture falls back to Generic for Muse and
+                // custom agents. Use the actual kind to exercise policy.
+                &IntegrationSnapshot {
+                    kind,
+                    ..hook_snapshot(kind)
+                },
                 hooks,
                 AgentInstructions::On,
                 Some("/opt/farhelm"),
@@ -36069,17 +36348,102 @@ exit 1
             .3
         };
         let start = |harness| FarhelmArgsMode::Expand(LaunchPhase::Start, Some(harness));
-        let pi = start(LaunchHarness::Pi);
+        let opted_out = HookSkips {
+            tracking: Some(TrackingSkip::HostPolicy),
+            notice: None,
+        };
+        for (harness, program) in [(LaunchHarness::Pi, "pi"), (LaunchHarness::Omp, "omp")] {
+            for phase in [LaunchPhase::Start, LaunchPhase::Resume] {
+                let mode = FarhelmArgsMode::Expand(phase, Some(harness));
+                assert_eq!(
+                    skip(
+                        harness.agent_kind(),
+                        mode,
+                        &AgentHooks::All,
+                        None,
+                        argv(program)
+                    ),
+                    HookSkips {
+                        tracking: Some(TrackingSkip::ReporterUnavailable),
+                        notice: Some(HookSkip::ReporterUnavailable)
+                    },
+                    "{program} {phase:?}"
+                );
+                assert_eq!(
+                    skip(
+                        harness.agent_kind(),
+                        mode,
+                        &AgentHooks::All,
+                        Some("/opt/extension.ts"),
+                        argv(program)
+                    ),
+                    HookSkips::default(),
+                    "a successful injection clears both for {program} {phase:?}"
+                );
+            }
+            let legacy = skip(
+                harness.agent_kind(),
+                FarhelmArgsMode::Legacy,
+                &AgentHooks::All,
+                None,
+                vec![program.into()],
+            );
+            assert_eq!(legacy.tracking, Some(TrackingSkip::ReporterUnavailable));
+            assert!(matches!(legacy.notice, Some(HookSkip::Legacy(_))));
+        }
+        for harness in [
+            LaunchHarness::Claude,
+            LaunchHarness::Codex,
+            LaunchHarness::Goose,
+            LaunchHarness::Pi,
+            LaunchHarness::Omp,
+            LaunchHarness::Muse,
+        ] {
+            for phase in [LaunchPhase::Start, LaunchPhase::Resume] {
+                let mode = FarhelmArgsMode::Expand(phase, Some(harness));
+                assert_eq!(
+                    skip(
+                        harness.agent_kind(),
+                        mode,
+                        &AgentHooks::None,
+                        None,
+                        argv("agent")
+                    ),
+                    opted_out,
+                    "{harness:?} {phase:?}"
+                );
+            }
+        }
         assert_eq!(
-            skip(AgentKind::Pi, pi, &AgentHooks::All, None, argv("pi")),
-            Some(HookSkip::ReporterUnavailable),
-            "a reporter that could not be set up notifies"
+            skip(
+                AgentKind::Codex,
+                start(LaunchHarness::Codex),
+                &AgentHooks::Only(vec![AgentKind::Claude]),
+                None,
+                argv("codex")
+            ),
+            opted_out
         );
-        assert_eq!(
-            skip(AgentKind::Pi, pi, &AgentHooks::None, None, argv("pi")),
-            None,
-            "the user's FARHELM_AGENT_HOOKS opt-out never notifies"
-        );
+        for kind in [
+            AgentKind::Antigravity,
+            AgentKind::Grok,
+            AgentKind::Custom,
+            AgentKind::CodexDirect,
+            AgentKind::AntigravityAcp,
+            AgentKind::Generic,
+        ] {
+            assert_eq!(
+                skip(
+                    kind,
+                    FarhelmArgsMode::Expand(LaunchPhase::Start, None),
+                    &AgentHooks::None,
+                    None,
+                    vec!["agent".into()]
+                ),
+                HookSkips::default(),
+                "{kind:?}"
+            );
+        }
         assert_eq!(
             skip(
                 AgentKind::Claude,
@@ -36088,7 +36452,7 @@ exit 1
                 Some("/opt/extension.ts"),
                 argv("claude")
             ),
-            None,
+            HookSkips::default(),
             "an injected launch has nothing to report"
         );
         let legacy = skip(
@@ -36098,12 +36462,14 @@ exit 1
             None,
             vec!["claude".to_string(), "--".to_string(), "prompt".to_string()],
         );
+        assert_eq!(legacy.tracking, None);
         assert_eq!(
-            legacy,
+            legacy.notice,
             Some(HookSkip::Legacy("invocation contains a bare --"))
         );
         assert!(
             legacy
+                .notice
                 .expect("a legacy skip")
                 .text()
                 .contains("invocation contains a bare --"),
@@ -36117,9 +36483,18 @@ exit 1
                 None,
                 vec!["claude".to_string(), "--".to_string()],
             ),
-            None,
+            opted_out,
             "the opt-out never notifies for a legacy session either"
         );
+        let legacy = skip(
+            AgentKind::Claude,
+            FarhelmArgsMode::Legacy,
+            &AgentHooks::All,
+            None,
+            vec!["claude".into(), "--settings=rules".into()],
+        );
+        assert_eq!(legacy.tracking, Some(TrackingSkip::UserSettingsFlag));
+        assert!(matches!(legacy.notice, Some(HookSkip::Legacy(_))));
     }
 
     /// Spec: for a new launch, `{farhelm_args}` is replaced IN PLACE by the
@@ -36272,7 +36647,8 @@ exit 1
             .to_vec();
             assert_eq!(expanded, around("codex", args.clone()), "Codex {phase:?}");
             assert_eq!(shell_arguments, args);
-            assert!(env.is_empty() && hooked && skip.is_none());
+            assert!(env.is_empty() && hooked);
+            assert_eq!(skip, HookSkips::default());
             let (profile, recipe) = profile.expect("a hooked Codex launch names a profile");
             assert!(
                 recipe.is_some(),
@@ -36282,9 +36658,13 @@ exit 1
             assert!(profile.contents.contains("hooks.SessionStart = "));
             assert!(profile.contents.contains("hooks.Stop = "));
 
-            for (hooks, exe) in [
-                (AgentHooks::None, Some("/opt/farhelm")),
-                (AgentHooks::All, None),
+            for (hooks, exe, expected_skip) in [
+                (
+                    AgentHooks::None,
+                    Some("/opt/farhelm"),
+                    Some(farhelm_proto::TrackingSkip::HostPolicy),
+                ),
+                (AgentHooks::All, None, None),
             ] {
                 let (expanded, env, hooked, skip, shell_arguments, profile) =
                     codex(&hooks, exe, phase);
@@ -36292,9 +36672,10 @@ exit 1
                 assert_eq!(shell_arguments, ["--no-daemon"]);
                 assert!(env.is_empty() && !hooked && profile.is_none());
                 assert!(
-                    skip.is_none(),
+                    skip.notice.is_none(),
                     "neither the opt-out nor the unreachable path notifies"
                 );
+                assert_eq!(skip.tracking, expected_skip);
             }
         }
 
@@ -36459,10 +36840,8 @@ exit 1
                     );
                 assert_eq!(expanded, expected, "{launch:?}");
                 assert_eq!(shell_arguments, shell, "{launch:?}");
-                assert!(
-                    env.is_empty() && !hooked && skip.is_none() && profile.is_none(),
-                    "{launch:?}"
-                );
+                assert!(env.is_empty() && !hooked && profile.is_none(), "{launch:?}");
+                assert_eq!(skip, HookSkips::default(), "{launch:?}");
             }
         }
     }
@@ -36505,6 +36884,7 @@ exit 1
     fn claude_settings_win_on_command_start_and_resume() {
         use crate::agent_kind::{AgentHooks, LaunchPhase};
         use crate::service::notifications::HookSkip;
+        use farhelm_proto::TrackingSkip;
         let launch = declared_command(
             "claude '--settings' 'my rules' {farhelm_args}",
             LaunchHarness::Claude,
@@ -36524,9 +36904,11 @@ exit 1
                 assert_eq!(argv, expected);
                 assert!(env.is_empty() && !hooked && shell.is_empty() && profile.is_none());
                 if notify {
-                    assert_eq!(skip, Some(HookSkip::UserSettingsFlag));
+                    assert_eq!(skip.notice, Some(HookSkip::UserSettingsFlag));
+                    assert_eq!(skip.tracking, Some(TrackingSkip::UserSettingsFlag));
                 } else {
-                    assert_eq!(skip, None);
+                    assert_eq!(skip.notice, None);
+                    assert_eq!(skip.tracking, Some(TrackingSkip::HostPolicy));
                 }
             }
         }
@@ -36539,7 +36921,25 @@ exit 1
         let (_, _, hooked, skip, _, _) =
             expand_hook_slot(&no_resume, LaunchPhase::Start, &AgentHooks::All);
         assert!(!hooked);
-        assert_eq!(skip, Some(HookSkip::UserSettingsFlag));
+        assert_eq!(skip.notice, Some(HookSkip::UserSettingsFlag));
+        assert_eq!(skip.tracking, Some(TrackingSkip::UserSettingsFlag));
+
+        // A clean start says nothing about what the resume command will
+        // inject. The two phases share the stored launch.
+        let resume_only = declared_command(
+            "claude {farhelm_args}",
+            LaunchHarness::Claude,
+            Some("claude --settings=rules {farhelm_args} --resume {conversation}"),
+        );
+        resume_only.validate_new().unwrap();
+        let (_, _, hooked, skip, _, _) =
+            expand_hook_slot(&resume_only, LaunchPhase::Start, &AgentHooks::All);
+        assert!(hooked);
+        assert_eq!(skip, HookSkips::default());
+        let (_, _, hooked, skip, _, _) =
+            expand_hook_slot(&resume_only, LaunchPhase::Resume, &AgentHooks::All);
+        assert!(!hooked);
+        assert_eq!(skip.tracking, Some(TrackingSkip::UserSettingsFlag));
     }
 
     /// A structured wrapper can pass its own settings or end its own
@@ -36581,11 +36981,16 @@ exit 1
             assert_eq!(&argv[..4], ["env", "--", "claude", "--settings=rules"]);
             assert_eq!(&argv[4..], suffix);
             assert!(!hooked && shell.is_empty());
-            assert_eq!(skip, Some(HookSkip::UserSettingsFlag));
+            assert_eq!(skip.notice, Some(HookSkip::UserSettingsFlag));
+            assert_eq!(
+                skip.tracking,
+                Some(farhelm_proto::TrackingSkip::UserSettingsFlag)
+            );
 
             let (argv, _, hooked, skip, shell, _) =
                 expand_hook_slot(&wrapper_flag, phase, &AgentHooks::All);
-            assert!(hooked && skip.is_none());
+            assert!(hooked);
+            assert_eq!(skip, HookSkips::default());
             assert_eq!(
                 &argv[..4],
                 ["wrapper", "--settings=wrapper", "claude", "--verbose"]
@@ -36618,7 +37023,8 @@ exit 1
             launch.validate_new().unwrap();
             let (_, _, hooked, skip, shell, _) =
                 expand_hook_slot(&launch, LaunchPhase::Start, &AgentHooks::All);
-            assert!(hooked && skip.is_none() && !shell.is_empty(), "{command}");
+            assert!(hooked && !shell.is_empty(), "{command}");
+            assert_eq!(skip, HookSkips::default(), "{command}");
         }
     }
 

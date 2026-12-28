@@ -526,11 +526,13 @@ fn restart_with_menu_reason(words: &str) -> HostSentence {
     HostSentence::new("restart-with-menu-reason").text(words.trim_end_matches('.').to_owned())
 }
 
-/// Restart with's reason for an uncaptured conversation: the Restart control's per-agent fact in a short form, since
-/// Restart with waits on the same conversation, ending with the same feedback invitation (the old
-/// `not_captured_with_reason`).
+/// A command needs the same capture for both Restart choices. Use the same launch
+/// explanation before falling back to ordinary timing or the ended-session reason.
 fn not_captured_reason(info: &SessionInfo) -> HostSentence {
     let sentence = HostSentence::new("restart-with-menu-reason");
+    if let Some(reason) = restart::tracking_skip_reason(info) {
+        return sentence.text(reason);
+    }
     let ended = info.status.has_ended();
     // Even with automatic setup off, a previously installed hook can report. Restart with needs the same
     // verification as plain Restart before it can use that report for a command launch.

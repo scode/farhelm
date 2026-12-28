@@ -211,7 +211,7 @@ pub(crate) fn offer_clause(
                 &row.info,
                 ended,
                 if legacy {
-                    "Replace with opens the launcher with its command to start it over"
+                    "Replace with… opens this session's command in the session launcher"
                 } else {
                     "Replace starts the session over"
                 },
@@ -244,6 +244,15 @@ pub(crate) fn offer_clause(
     }
 }
 
+/// Use the listed explanation (R-F9K19). `NotCaptured` alone leaves open the possibility of a later report.
+pub(crate) fn tracking_skip_reason(info: &SessionInfo) -> Option<String> {
+    if info.restart_offer != RestartOffer::NotCaptured {
+        return None;
+    }
+    info.tracking_skip?
+        .restart_blocker(info.agent_kind, ReadinessWording::ToTheUser)
+}
+
 /// What an uncaptured conversation means for this session, ending in `start_over`, the way the surface offers to
 /// start the session over (Replace with for a legacy launch). While
 /// the agent may still report, it says, naming the agent, when Restart normally becomes available (the agent kind's own
@@ -270,6 +279,9 @@ fn not_captured_clause(
     capitalize: bool,
 ) -> HostSentence {
     let kind = info.agent_kind;
+    if let Some(reason) = tracking_skip_reason(info) {
+        return sentence.text(format!("{reason}. {start_over}"));
+    }
     if let Some(blocker) = info
         .persistent_hook_setup
         .restart_blocker_parts(kind, ReadinessWording::ToTheUser)
@@ -368,7 +380,7 @@ fn not_captured_clause(
 /// Decided by stream kind, the one answer to whether an agent is directly integrated (the `agent_kind` map in
 /// `farhelm-supervisor`, R-48XTJ), so no harness is named here and a new kind must answer there.
 ///
-/// Its `Some` is also the one test of whether a session's uncaptured reason states no timing: [`not_captured_clause`]
+/// Its `Some` also determines which feedback invitation to use when one applies. [`not_captured_clause`]
 /// takes its directly integrated wording on it, and [`feedback_note`] picks its invitation by it. Keep both on this
 /// one answer, so the invitation never asks about a timing the reason did not state.
 fn restart_with_pointer(kind: AgentKind) -> Option<&'static str> {
@@ -392,14 +404,16 @@ pub(crate) fn append_restart_blocker(
     }
 }
 
-/// The invitation to send feedback when an uncaptured conversation's Restart never arrives, after the explanation's own
-/// period; empty for every other offer. The app cannot tell a report still coming from one that never will, so it says
-/// what normally happens and asks to hear about it when that is wrong (R-1DHJ0).
+/// Append a feedback invitation only for an unexplained missing capture (R-1DHJ0).
+/// Without evidence of a skip the app cannot distinguish a late report from a missing one.
 ///
 /// A directly integrated agent's reason claims nothing about Restart becoming available ([`not_captured_clause`]), so
 /// even while it runs it gets the invitation that asks to hear when Restart was expected, not the one about Restart
 /// failing to arrive.
 pub(crate) fn feedback_note(info: &SessionInfo, ended: bool) -> &'static str {
+    if tracking_skip_reason(info).is_some() {
+        return "";
+    }
     if info.agent_kind.offers_persistent_hooks()
         && info.persistent_hook_setup != farhelm_proto::PersistentHookSetup::Installed
     {
