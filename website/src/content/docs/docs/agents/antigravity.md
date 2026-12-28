@@ -57,7 +57,7 @@ Unlike agents where Farhelm attaches per-launch hooks without touching your conf
 folder of its own. Because installing them changes Antigravity's configuration on the host, Farhelm keeps this off by
 default until you opt in.
 
-Antigravity still launches and runs without hooks enabled; you just cannot use **Restart** to resume its conversation
+Terminal Antigravity runs without the plugin. For **Restart**, Farhelm needs a hook that reports the conversation ID
 (see [Stop, restart, and resume](/docs/using/stop-restart-resume/)). You can still use **Replace** to start fresh in the
 same folder or open a conversation explicitly by ID.
 
@@ -74,8 +74,10 @@ each Antigravity launch on every host. Keep two things in mind:
 - The files stay on each machine and also run in `agy` sessions you start outside Farhelm, where the hook does nothing
   except return an empty response so Antigravity continues normally (and hooks installed by an updated supervisor return
   cleanly if `farhelm` is uninstalled).
-- Turning the setting off — or uninstalling Farhelm — stops Farhelm from installing or updating the plugin on future
-  launches, but leaves existing files in place. To remove them, delete `~/.gemini/config/plugins/farhelm/`.
+- Turning off setup stops future installations and updates. An installed plugin can still report the conversation ID
+  inside Farhelm, so **Restart** may still become available. To stop those reports, delete the entire
+  `~/.gemini/config/plugins/farhelm/` folder on every host where you started terminal Antigravity while setup was on.
+  Uninstalling Farhelm also leaves the folder in place.
 
 Farhelm owns `~/.gemini/config/plugins/farhelm/` and may overwrite it on future starts; any manual hooks you keep
 elsewhere in your Antigravity configuration are left alone.

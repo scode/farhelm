@@ -78,25 +78,29 @@ Two environment variables on the supervisor control hook behavior on a host. Bot
 starts, so restart the supervisor on that host after changing them:
 
 - **`FARHELM_AGENT_HOOKS`** controls conversation hooks:
-  - Unset, empty, or `all` — enable hooks for every supported agent (the default).
-  - `none` — disable hooks for all agents.
+  - Unset, empty, or `all` — allow hook setup for every supported agent (the default).
+  - `none` — skip hook setup for all agents.
   - A comma-separated list of agent names (`claude`, `codex`, `goose`, `pi`, `omp`, `muse`, `grok`, `antigravity`) —
-    enable hooks _only_ for the listed agents, for example `FARHELM_AGENT_HOOKS=claude,codex`. An unrecognized value
+    allow hook setup _only_ for the listed agents, for example `FARHELM_AGENT_HOOKS=claude,codex`. An unrecognized value
     logs a warning and falls back to `all`.
 
-  With hooks disabled for an agent, sessions still launch normally, but Farhelm stops passing hook flags (and stops
-  installing Grok or Antigravity hook files before launch; files already on disk still run until you remove them).
-  Farhelm will not capture conversations for those agents, so **Restart** will be unavailable, and the `farhelm agent`
-  instructions pointer is omitted too. (Codex still receives `--no-daemon` and OpenCode still receives `--standalone` so
-  their child processes remain under session ownership.)
+  For agents with per-launch hooks, skipping setup leaves out the hook flags and the `farhelm agent` instructions
+  pointer. Sessions still launch, but Farhelm can't track new conversations for **Restart**. Codex still receives
+  `--no-daemon` and OpenCode still receives `--standalone` so their child processes stay with the session.
+
+  For Grok and terminal Antigravity, excluding the agent stops installation and updates on this host. Hooks already on
+  disk can still report conversation IDs inside Farhelm.
 
 - **`FARHELM_AGENT_INSTRUCTIONS=off`** removes the one-line `farhelm agent` pointer and the blocked-agent instruction
   from every agent — including [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) and **Codex
   (Farhelm)** (for Codex (Farhelm), this applies to new conversations and future compactions rather than erasing earlier
   thread history) — while keeping conversation tracking and **Restart** enabled.
 
-For Grok and Antigravity (terminal mode), you can also turn off hook installation in **Settings → Agents** and remove
-the hook file path shown there.
+For Grok and terminal Antigravity, you can turn off setup across all hosts in **Settings → Agents**. As with
+`FARHELM_AGENT_HOOKS`, installed hooks can still report conversation IDs and **Restart** can become available once
+Farhelm has checked the saved conversation. To stop those reports, remove the [Grok hook file](/docs/agents/grok/#setup)
+or the entire [Antigravity plugin folder](/docs/agents/antigravity/#set-up-restart) on each affected host. Leave any
+hooks you installed elsewhere alone.
 
 ## When something goes wrong
 
@@ -110,10 +114,12 @@ If `XDG_STATE_HOME` is set on the host, the folder is `$XDG_STATE_HOME/farhelm/h
 own log file showing whether hooks were added, skipped, or failed to report, and why. Check that log first if
 **Restart** stays unavailable after you have sent a prompt, or if **Restart** does not follow a `/clear` or `/new`.
 
-A few common reasons **Restart** is unavailable even when hooks are healthy:
+A few common reasons **Restart** is unavailable:
 
 - You have not sent a first prompt yet in Codex, **Codex (Farhelm)**, Muse, or Antigravity.
-- Opt-in hook setup is still turned off for Grok or Antigravity.
+- The [Grok hook file](/docs/agents/grok/#setup) or
+  [terminal Antigravity plugin](/docs/agents/antigravity/#set-up-restart) is missing on this host. If the host allows
+  it, turn on setup and start the agent again.
 - A custom command declared as Claude Code passed its own `--settings` flag before `--`, causing Farhelm to skip its
   tracking hooks.
 - The conversation file on disk was removed, moved, or compressed after the hook reported it — Farhelm refuses to guess

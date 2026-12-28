@@ -51,9 +51,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Explain what turning off hook setup leaves behind.** In the Grok and terminal Antigravity guides explain that
-  installed hooks may still report conversation IDs for Restart until removed on each host. From plan
-  `agent-command-guidance`. Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/explain-installed-hooks.md`.
 - **Find out why typing during Codex output costs more in long chats.** Measure typing and scrolling with and without
   streaming output across history sizes. Separate the work of displaying output from the cost of input. Compare grouping
   updates, including effects on how promptly corrections and approval requests appear. Use automated measurements with
