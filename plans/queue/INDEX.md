@@ -4,3 +4,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [complete] `duplicate-host-refusal-lookup.md` — Look up current Farhelm ID holder and render visibly-escaped IDs on Uninstall, session/checkout-cache, and container refusals
 - [in-flight 1b91e9] `context-after-compact.md` — Show fresh context after manual compaction in direct Claude Code and Codex sessions.
+- [pending] `codex-child-names.md` — Show Codex task names and let people read assignments on hover. (after `context-after-compact.md`)

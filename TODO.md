@@ -90,6 +90,10 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   turn. Follow [Context after compaction](efforts/direct-agent-experience.md#context-after-compaction). Effort:
   `efforts/direct-agent-experience.md`. Plan: `plans/queue/context-after-compact.md`.
 
+- **Show Codex task names above the prompt.** Prefer the name the parent chose, keep nested names and show the
+  assignment on hover when available. Effort: `efforts/direct-agent-experience.md`. Plan:
+  `plans/queue/codex-child-names.md`.
+
 ## Plan follow-ups
 
 - **Check current Farhelm ID holder on Uninstall, session/checkout-cache refusals, and container duplicate-ID checks.**
