@@ -1214,6 +1214,18 @@ impl Attachments {
             let _ = self
                 .owner
                 .update(cx, |owner, _| owner.uploads.0.remove(&self.target));
+            // A failed upload can leave no view or draft to retire the filtered
+            // session's name. Let any successful Uploaded event reach its editor
+            // first, and never prune a new UI session's copy after a reset.
+            if self.kind == StreamKind::DirectAgent && self.target.tab.is_none() {
+                let owner = self.owner.entity_id();
+                let key = self.target.session.clone();
+                cx.defer(move |cx| {
+                    if session::current_ui_session(cx) == Some(owner) {
+                        crate::drafts::prune_exit_label(&key, cx);
+                    }
+                });
+            }
         }
     }
 

@@ -56,10 +56,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- Identify filtered sessions at Quit and let users copy local drafts and interrupted or unconfirmed messages with
-  delivery status from Session unavailable. From plan `visible-quit-warnings`. Effort:
-  `efforts/direct-agent-experience.md`. Plan: `plans/queue/copy-unavailable-drafts.md`.
-
 - Explain why Browse omitted folders whose names aren't valid UTF-8. Show a count, examples and rename advice without
   hiding usable folders. Stop for reassessment if this needs more than a compatible addition to the listing and a
   warning. From plan `browse-launch-folders`. Effort: `efforts/user-experience-tweaks.md`. Plan:

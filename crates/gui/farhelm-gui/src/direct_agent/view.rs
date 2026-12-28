@@ -1261,7 +1261,7 @@ pub(crate) fn needs_disclosure(text: &str) -> bool {
 
 /// A draft can include words supplied by the agent. Keep each line in its own bidi isolate,
 /// with one layout element for the whole draft since an edit can split or move any line.
-fn draft_body(id: &'static str, text: &str) -> HostSentence {
+pub(crate) fn draft_body(id: impl Into<ElementId>, text: &str) -> HostSentence {
     let mut body = HostSentence::new(id);
     for (index, line) in layout_lines(text).into_iter().enumerate() {
         if index != 0 {
@@ -1553,7 +1553,138 @@ pub(crate) struct SessionOutbox {
     actions: Rc<RefCell<Actions>>,
 }
 
+/// The status travels with the exact text the unavailable card will copy.
+/// A draft can have changed since a prompt was put back into the editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Delivery {
+    Draft,
+    NotSent,
+    Uncertain,
+}
+
+/// One read-only row. The ID is local to the session. An empty string with
+/// files gives the user a count but nothing to put on the clipboard.
+pub(crate) struct UnavailableMessage {
+    pub(crate) id: String,
+    pub(crate) text: String,
+    pub(crate) files: usize,
+    pub(crate) delivery: Delivery,
+    pub(crate) first: bool,
+}
+
+/// A put-back note can outlive an edit replacing every word. Only the
+/// unchanged payload identifies the draft as that return (R-A70GF).
+fn is_returned_draft(outbox: &Outbox<Message>, draft: &PromptDraft) -> bool {
+    outbox.entries.iter().any(|entry| {
+        entry.payload.place == Some(Place::Editor)
+            && entry.known_not_sent()
+            && &entry.payload.history_draft() == draft
+    })
+}
+
+/// Read the same copies that survive a session switch, even if the editor is
+/// parked or was never mounted. A launch copy has the user's original spelling.
+/// An outbox entry can have a newer answer than the last queue listing.
+/// Match those sources by prompt ID only. Two identical sends count twice.
+pub(crate) fn unavailable_messages(
+    key: &str,
+    row: &SessionRow,
+    cx: &App,
+) -> Vec<UnavailableMessage> {
+    let outbox = drafts::existing_outbox(key, cx).map(|session| session.outbox.borrow());
+    let mut messages = Vec::new();
+    let slot = drafts::last_queue(key, cx);
+    let queue = slot.as_ref().map(|slot| slot.borrow());
+    let initial_id = outbox.as_ref().map(|outbox| outbox.initial_id());
+    let first = queue
+        .as_ref()
+        .and_then(|queue| queue.initial())
+        .filter(|_| drafts::offers_first_message(row));
+    if let Some(prompt) = drafts::prompt(key, cx).filter(|prompt| !prompt.is_empty()) {
+        let returned = outbox
+            .as_ref()
+            .is_some_and(|outbox| is_returned_draft(outbox, &prompt));
+        messages.push(UnavailableMessage {
+            id: "draft".into(),
+            text: prompt.draft.text,
+            files: prompt.attachments.len(),
+            delivery: if returned {
+                Delivery::NotSent
+            } else {
+                Delivery::Draft
+            },
+            first: false,
+        });
+    }
+
+    let mut seen = HashSet::new();
+    if let Some((text, not_sent)) = first {
+        if let Some(id) = initial_id.as_deref() {
+            seen.insert(id);
+        }
+        messages.push(UnavailableMessage {
+            id: "first".into(),
+            text: text.to_owned(),
+            files: 0,
+            delivery: if not_sent {
+                Delivery::NotSent
+            } else {
+                Delivery::Uncertain
+            },
+            first: true,
+        });
+    }
+    if let Some(outbox) = &outbox {
+        for entry in &outbox.entries {
+            // Once a return lands in the editor, only its current draft belongs here.
+            if !entry.needs_local_copy()
+                || !seen.insert(entry.id.as_str())
+                || entry.payload.place == Some(Place::Editor)
+            {
+                continue;
+            }
+            messages.push(UnavailableMessage {
+                id: format!("prompt-{}", entry.id),
+                text: entry.payload.text.clone(),
+                files: entry.payload.attachments.len(),
+                delivery: if entry.known_not_sent() {
+                    Delivery::NotSent
+                } else {
+                    Delivery::Uncertain
+                },
+                first: false,
+            });
+        }
+    }
+    if drafts::offers_queue(row)
+        && let Some(queue) = &queue
+    {
+        for prompt in &queue.messages {
+            if seen.insert(prompt.prompt_id.as_str()) {
+                messages.push(UnavailableMessage {
+                    id: format!("prompt-{}", prompt.prompt_id),
+                    text: prompt.text.clone(),
+                    files: prompt.attachments.len(),
+                    delivery: Delivery::Uncertain,
+                    first: false,
+                });
+            }
+        }
+    }
+    messages
+}
+
 impl SessionOutbox {
+    /// A saved queue entry can leave the queue before the agent accepts it.
+    /// Keep the name for a possible refusal without warning about a saved send.
+    pub(crate) fn awaits_answer(&self) -> bool {
+        self.outbox
+            .borrow()
+            .entries
+            .iter()
+            .any(|entry| entry.unsettled())
+    }
+
     /// Exit can race the first draw after a refusal. Leave the return without
     /// an editor or history slot so the desktop tests exercise that gap.
     #[cfg(test)]
@@ -3752,6 +3883,12 @@ impl DirectAgentView {
             }
         }
         self.settle_sending();
+        if self.attachments.read(cx).draft_uploads() == 0 {
+            drafts::settled_input(&self.target.session, &self.waiting, cx);
+        }
+        if self.hidden || self.inert {
+            drafts::refresh_unavailable(&self.target.session, cx);
+        }
         cx.notify();
         self.handle.is_some()
     }
@@ -3910,6 +4047,9 @@ impl DirectAgentView {
                     outbox.queued(&prompt.prompt_id);
                 }
                 if let Some(id) = retracted {
+                    if *id == outbox.initial_id() {
+                        self.waiting.borrow_mut().initial_taken_back(cx);
+                    }
                     recall.forget(id);
                     outbox.retracted(id);
                 }
@@ -7008,6 +7148,9 @@ impl DirectAgentView {
                 recordings::not_sent(id, Undelivered::Switched, cx);
                 return;
             }
+        }
+        if uploaded.history.is_none() && (self.hidden || self.inert) {
+            drafts::refresh_unavailable(&self.target.session, cx);
         }
         if uploaded.history.is_some() || self.history.is_some() {
             let shown = uploaded.history.is_some_and(|index| {

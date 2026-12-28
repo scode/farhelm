@@ -75,6 +75,7 @@ use gpui::{
 use super::details::{self, Status};
 use crate::assets::Icon;
 use crate::components::{self, Button, HoverHelp, Ring, Tier, spinner_icon};
+use crate::direct_agent::view::{self, Delivery, UnavailableMessage};
 use crate::environment_ui::ProviderUi;
 use crate::host_text::{HostSentence, HostText};
 use crate::hosts::{
@@ -535,6 +536,15 @@ pub(crate) fn draw(drawn: Drawn, window: &mut Window, cx: &mut App) -> AnyElemen
                 .px(px(0.))
                 .mt(px(DETAIL_GAP))
         });
+    // A session opened offline has no surface to ask. The store key also works for a selected
+    // session outside the list filter. Leave the host's remedy first even for a long draft.
+    let messages = session::current_store(cx)
+        .and_then(|store| {
+            let row = store.read(cx).collections().get::<SessionRow>(key)?;
+            Some(view::unavailable_messages(key, row, cx))
+        })
+        .unwrap_or_default();
+    let mut number = 0;
     let card = div()
         .id(INNER_CARD_ID)
         .debug_selector(|| INNER_CARD_ID.into())
@@ -585,6 +595,14 @@ pub(crate) fn draw(drawn: Drawn, window: &mut Window, cx: &mut App) -> AnyElemen
                 .text_size(px(DETAIL_SIZE))
                 .text_color(theme::color(palette.fg_2))
                 .child(detail)
+        }))
+        .children(messages.into_iter().map(|message| {
+            // A returned message can occupy the draft slot. Its ID keeps
+            // focus stable, while its delivery status determines the label.
+            if !message.first && message.delivery != Delivery::Draft {
+                number += 1;
+            }
+            local_message(key, number, message, palette)
         }));
     let scroller = div()
         .id("session-unavailable-scroller")
@@ -600,7 +618,10 @@ pub(crate) fn draw(drawn: Drawn, window: &mut Window, cx: &mut App) -> AnyElemen
         .id(CARD_ID)
         .debug_selector(|| CARD_ID.into())
         .size_full()
-        .child(focus::scroll_region(scroller, scroll));
+        .child(focus::scroll_region(
+            components::scroll_from_controls(scroller, scroll),
+            scroll,
+        ));
     // A two-pixel ring along the region's own edge, drawn inside it, as the old region's outline was.
     let ring = Ring {
         ink: None,
@@ -640,6 +661,83 @@ pub(crate) fn draw(drawn: Drawn, window: &mut Window, cx: &mut App) -> AnyElemen
         })
         .child(stop)
         .into_any_element()
+}
+
+/// Keep a long message readable without pushing every later Copy out of reach. The number is
+/// for the reader only. Focus and scrolling follow the message even when an earlier one settles.
+fn local_message(key: &str, number: usize, message: UnavailableMessage, palette: &Palette) -> Div {
+    let id = format!(
+        "offline-{}-{key}-{}-{}",
+        key.len(),
+        message.id.len(),
+        message.id
+    );
+    let (name, copy) = if message.first {
+        (
+            "Your first message".to_owned(),
+            "Copy first message".to_owned(),
+        )
+    } else if message.delivery == Delivery::Draft {
+        ("Unsent draft".to_owned(), "Copy draft".to_owned())
+    } else {
+        (
+            format!("Message {number}"),
+            format!("Copy message {number}"),
+        )
+    };
+    let mut status = match message.delivery {
+        Delivery::Draft => name,
+        Delivery::NotSent => format!("{name} wasn't delivered."),
+        Delivery::Uncertain => {
+            format!("{name} may have been delivered. Check before sending it again.")
+        }
+    };
+    if message.files > 0 && message.delivery == Delivery::Draft {
+        status.push('.');
+    }
+    match message.files {
+        0 => {}
+        1 => status.push_str(" 1 attached file isn't available offline."),
+        n => status.push_str(&format!(" {n} attached files aren't available offline.")),
+    }
+    let row = div()
+        .w_full()
+        .min_w_0()
+        .mt(px(EXPLANATION_GAP))
+        .text_size(metrics::TEXT_SM)
+        .text_color(theme::color(palette.fg_1))
+        .child(HostSentence::new(SharedString::from(format!("{id}-status"))).text(status));
+    if message.text.is_empty() {
+        return row;
+    }
+    let body = view::draft_body(SharedString::from(format!("{id}-text")), &message.text);
+    let hidden = view::needs_disclosure(&message.text);
+    let region = components::ScrollBox::new(
+        id.clone(),
+        HostSentence::name_for_all("Message text", &[body.accessible_name()]),
+        HoverHelp::tooltip(if hidden {
+            "Hidden characters are spelled out here. Copy keeps the original text."
+        } else {
+            "Read the full text"
+        }),
+        Role::Region,
+        body.named_by_parent(),
+    )
+    .max_height(px(96.));
+    let button = components::copy_button(
+        format!("{id}-copy"),
+        copy,
+        HoverHelp::tooltip(if hidden {
+            "Copy the original text, including hidden characters"
+        } else {
+            "Copy the full text"
+        }),
+        message.text,
+    )
+    .compact()
+    .help_below();
+    row.child(div().mt(px(DETAIL_GAP)).child(region))
+        .child(div().mt(px(DETAIL_GAP)).flex().child(button))
 }
 
 /// The card's Resume for `key`'s session, as `offer` says: "Resume" in the primary tier for its own environment, with

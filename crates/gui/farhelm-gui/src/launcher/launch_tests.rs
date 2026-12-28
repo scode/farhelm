@@ -531,7 +531,11 @@ fn an_accepted_launch_keeps_the_first_message_on_the_failure_card(cx: &mut gpui:
             &[],
         ));
         settle(cx);
-        name_of(cx, "first-message-status")
+        // The unavailable card takes over from the strip until the host returns.
+        let strip = name_of(cx, "first-message-status");
+        let card = name_of(cx, "offline-1-b-5-first-status");
+        assert!(strip.is_none() || card.is_none());
+        strip.or(card)
     };
     assert!(
         update(

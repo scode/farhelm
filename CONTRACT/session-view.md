@@ -37,9 +37,11 @@ filters in the session-list part, and the terminal's own behavior in the termina
   suspend** wherever offered. They explain that the host is offline unless a more specific environment state or an
   unresolved host lookup explains why. Other lifecycle actions and plain bulk Stop keep R-5Z5D9's rules.
 - R-08DR0: A session on an unreachable host shows one calm card with cause, remedy and diagnostics. Its title, directory
-  and last-known status stay available. When the provider confirms a sandbox or container is gone during ordinary
-  connection attempts or probes, the card and even the folded Hosts row lead with deleting that host, without a spinner
-  or reconnect promise. Keep confirmation and the existing priority of other remedies (detail).
+  and last-known status stay available. Show the delivery status of each recoverable interrupted or unconfirmed message.
+  Offer read-only Copy for the text held locally in those messages and in unsent drafts. When the provider confirms a
+  sandbox or container is gone during ordinary connection attempts or probes, the card and even the folded Hosts row
+  lead with deleting that host, without a spinner or reconnect promise. Keep confirmation and the existing priority of
+  other remedies (detail).
 - R-WHJ9X: An already-open terminal keeps its last screen and tabs dimmed and inert under the unreachable card; a
   session opened while unreachable has no terminal.
 - R-58N4A: When the host returns, the open session's retained terminals retry promptly and automatically, and a session
@@ -249,7 +251,9 @@ enforced_by: test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::
 
 A session on an unreachable host shows one calm accent card naming the cause, with the applicable remedy and smaller
 diagnostics beneath it. Its metadata (title, directory, last-known status) remains available, with the last-known status
-and age in exactly one band.
+and age in exactly one band. Use the text still held for that session on this desktop. Distinguish an unsent draft and
+known non-delivery from uncertain delivery. Copy only the text. Never resend, fetch files or infer delivery from the
+outage. Leave out history alone and partial answers.
 
 As soon as the provider confirms the sandbox or container is gone on the ordinary connection ladder, name what's missing
 and lead with how to delete that host in **Hosts**. Show this on the session card and on the Hosts row even when folded.
@@ -261,6 +265,8 @@ absence. Keep the ordinary retries and, in those uncertain cases, the ordinary r
 access remedy. Identity, ownership, sign-in, setup work and lifecycle states keep their existing precedence.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::offline_copy_follows_the_session_without_an_editor,
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::offline_first_message_tracks_delivery_evidence,
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::the_card_follows_missing_evidence_within_a_connection_phase,
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_missing_machine_points_to_confirmed_deletion_with_details_closed,
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::the_cards_words_name_the_cause_the_remedy_and_the_evidence,

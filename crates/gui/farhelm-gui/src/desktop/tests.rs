@@ -2221,8 +2221,8 @@ fn exit_draft(session: &str, text: &str, cx: &mut gpui::App) {
     crate::drafts::keep_prompt(session, draft, cx);
 }
 
-/// With no listing in this window the dialog names sessions by key. Check what
-/// the question actually offers to discard, independently of the loss predicate.
+/// Check what the question actually offers to discard, independently of the loss
+/// predicate. A session without a known title or host has just its key.
 fn exit_sessions(cx: &mut gpui::VisualTestContext) -> Vec<String> {
     test_support::frame(cx)
         .iter()
@@ -2233,6 +2233,137 @@ fn exit_sessions(cx: &mut gpui::VisualTestContext) -> Vec<String> {
         })
         .map(|node| test_support::spoken(node).expect("session name").to_owned())
         .collect()
+}
+
+/// Feed the exit warning real store updates without a sidebar selecting a
+/// session or asking the helm to carry it outside the filter.
+fn exit_listing(
+    cx: &mut gpui::VisualTestContext,
+    snapshot: Vec<farhelm_proto::ui_channel::CollectionState>,
+) -> farhelm_helm_client::fake::FakeHelm {
+    let (mut helm, handle, events) = farhelm_helm_client::fake::FakeHelm::new();
+    cx.update(|_, cx| crate::session::start(handle, events, None, cx));
+    helm.connect(snapshot);
+    test_support::settle(cx);
+    helm
+}
+
+/// Two entries can have the same bare id. Hide both before opening Quit, then
+/// change one host alias and one session title independently. Both names must
+/// follow their own entry without displacing the full, escaped id or moving focus.
+#[gpui::test]
+fn quit_names_filtered_sessions_and_follows_renames(cx: &mut TestAppContext) {
+    use crate::hosts::tests::{aliased, connected, host, hosts};
+    use crate::session_list::tests::{carrying, change, listing, listing_meta, session};
+    use farhelm_proto::ui_channel::CollectionChanges;
+    use test_support::{focused_id, settle};
+
+    let first = "a:s 1";
+    let second = "b:s 1";
+    let registry = |alias| hosts(&[aliased(host(1, "ssh", connected()), alias, "one.invalid")]);
+    let rows = listing(
+        &[first, second],
+        &[
+            session(first).title("old").host(1).host_name("one"),
+            session(second)
+                .title("two\u{202e}")
+                .host(2)
+                .host_name("build\u{200b}"),
+        ],
+    );
+    let (cx, quits, _feed, _seen) = exit_window(cx, true);
+    let mut helm = exit_listing(cx, vec![rows, registry("one")]);
+    cx.update(|_, cx| {
+        exit_draft(first, "private", cx);
+        exit_draft(second, "private", cx);
+        assert_eq!(crate::drafts::unfinished(cx), [first, second]);
+    });
+    let mut filtered = listing_meta(&[], 2, false);
+    filtered.counts.as_mut().unwrap().matching = Some(0);
+    helm.push(change(filtered.clone(), &[], &[first, second]));
+    settle(cx);
+    cx.dispatch_action(Quit);
+    settle(cx);
+    let other = "two<U+202E> · build<U+200B> · b:s<U+0020>1";
+    assert_eq!(exit_sessions(cx), ["old · one · a:s<U+0020>1", other]);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+
+    let renamed = registry("new");
+    helm.push(CollectionChanges {
+        collection: renamed.collection,
+        meta: renamed.meta,
+        upsert: renamed.entries,
+        remove: vec![],
+    });
+    settle(cx);
+    assert_eq!(exit_sessions(cx), ["old · new · a:s<U+0020>1", other]);
+    helm.push(CollectionChanges {
+        collection: renamed.collection,
+        meta: hosts(&[]).meta,
+        upsert: vec![],
+        remove: vec!["1".into()],
+    });
+    settle(cx);
+    assert_eq!(exit_sessions(cx), ["old · new · a:s<U+0020>1", other]);
+    helm.push(change(
+        carrying(filtered.clone(), first),
+        &[session(first).title("renamed").host(1).host_name("new")],
+        &[],
+    ));
+    settle(cx);
+    assert_eq!(exit_sessions(cx), ["renamed · new · a:s<U+0020>1", other]);
+    helm.push(change(filtered.clone(), &[], &[first]));
+    settle(cx);
+    assert_eq!(exit_sessions(cx), ["renamed · new · a:s<U+0020>1", other]);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+
+    cx.update(|_, cx| {
+        exit_draft(second, "", cx);
+        assert!(crate::drafts::hidden_label(second, cx).is_none());
+        assert!(crate::drafts::hidden_label(first, cx).is_some());
+    });
+
+    // Only a complete listing can settle both absences here. A later filter
+    // mustn't revive the names, even though this UI session still has the first draft.
+    helm.push(change(listing_meta(&[], 0, false), &[], &[]));
+    helm.push(change(filtered, &[], &[]));
+    settle(cx);
+    assert!(exit_sessions(cx).is_empty());
+    assert!(cx.update(|_, cx| crate::drafts::hidden_label(first, cx).is_none()));
+    assert_eq!(quits.get(), 0);
+}
+
+/// Unknown names stay absent. A new UI session can have the same key as a
+/// filtered draft from the old one and mustn't inherit either of its labels.
+#[gpui::test]
+fn a_reset_forgets_filtered_exit_labels(cx: &mut TestAppContext) {
+    use crate::session_list::tests::{change, listing, listing_meta, session};
+    use test_support::settle;
+
+    let rows = listing(&["a"], &[session("a").title("old").host_name("build")]);
+    let (cx, _quits, _feed, _seen) = exit_window(cx, true);
+    let mut helm = exit_listing(cx, vec![rows]);
+    cx.update(|_, cx| exit_draft("a", "before", cx));
+    let cut = listing_meta(&[], 1, true);
+    helm.push(change(cut.clone(), &[], &["a"]));
+    settle(cx);
+    cx.dispatch_action(Quit);
+    settle(cx);
+    assert_eq!(exit_sessions(cx), ["old · build · a"]);
+    helm.break_channel();
+    settle(cx);
+    let mut empty = listing(&[], &[]);
+    empty.meta = cut;
+    helm.connect(vec![empty]);
+    settle(cx);
+    assert!(exit_sessions(cx).is_empty());
+    cx.update(|_, cx| {
+        assert!(crate::drafts::unfinished(cx).is_empty());
+        exit_draft("a", "after", cx);
+    });
+    cx.dispatch_action(Quit);
+    settle(cx);
+    assert_eq!(exit_sessions(cx), ["a"]);
 }
 
 /// Each exit must protect a lone file, minimized answer or pending return.
