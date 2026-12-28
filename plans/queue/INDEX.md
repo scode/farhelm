@@ -9,7 +9,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight d5f746] `refresh-before-launcher-wake.md` — Require a fresh press when a host falls asleep before New or Clone can launch.
 - [complete] `check-container-base-readiness.md` — Show incompatible recipe bases before promising a container build or reporting image history.
 - [in-flight 28a6c5] `keep-refused-stop-questions.md` — Keep centered Stop and Suspend questions open when the action cannot start and explain deletion even on filtered rows.
-- [in-flight ef29c2] `show-full-launcher-permission-help.md` — Show the full permission warning in launcher help.
+- [complete] `show-full-launcher-permission-help.md` — Show the full permission warning in launcher help.
 - [in-flight f83dff] `isolate-automatic-host-checks.md` — Keep all four interactive host checks available during automatic updates.
 - [pending] `keep-modal-window-controls.md` — Keep the window title bar usable over dialogs.
 - [pending] `route-capture-admission.md` — Expose conversation report admission rules to agent checks.
