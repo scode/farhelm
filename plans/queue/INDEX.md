@@ -5,7 +5,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 65d846] `prompt-setting-help.md` — Choose Model, Effort and Permissions in the prompt strip and by command.
 - [in-flight 815d66] `modal-restart-save.md` — Keep the launcher still during Restart setup.
 - [in-flight c6a23e] `prompt-edit-position.md` — Keep your place in a prompt.
-- [pending] `explain-stop-permissions.md` — Explain Stop and session permissions.
+- [in-flight 61579b] `explain-stop-permissions.md` — Explain Stop and session permissions.
 - [pending] `copy-unavailable-drafts.md` — Copy unfinished messages while a host is offline.
 - [pending] `session-jump-visibility.md` — Check scrolling and explain how to reach the next session.
 - [pending] `safe-session-focus.md` — Return safely to unfinished answers.
