@@ -51,11 +51,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Find out why typing during Codex output costs more in long chats.** Measure typing and scrolling with and without
-  streaming output across history sizes. Separate the work of displaying output from the cost of input. Compare grouping
-  updates, including effects on how promptly corrections and approval requests appear. Use automated measurements with
-  reasonable effort and record findings in the brief before proposing a fix. From plan `direct-agent-codex`. Effort:
-  `efforts/direct-agent-experience.md`. Plan: `plans/queue/measure-codex-input.md`.
 - **Keep Enter from discarding edits after an approval request.** When you leave a request with Escape or it disappears,
   skip Cancel and Back in credential editing and any other controls that immediately erase writing. Return to a field or
   neutral control where Enter neither submits nor discards. Keep safe cancellation available. Test each existing Discard
