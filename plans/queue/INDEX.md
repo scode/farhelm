@@ -7,7 +7,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight f21a9a] `remember-skipped-tracking.md` — Explain skipped conversation tracking after reopening a session.
 - [complete] `reveal-composing-line.md` — Keep the active composition line visible without disrupting manual scrolling.
 - [complete] `retire-adopted-host-warnings.md` — Clear the previous machine’s setup and Update warnings on Adopt.
-- [in-flight 96c3ff] `report-ssh-output-before-exit.md` — Explain early host output on direct and container SSH session failures.
+- [complete] `report-ssh-output-before-exit.md` — Explain early host output on direct and container SSH session failures.
 - [in-flight b5ef7b] `explain-ssh-probe-output.md` — Show early SSH output in Setup, Update and Uninstall reports.
 - [complete] `respect-container-probe-answers.md` — Withhold Forget after an unrecorded container host acknowledges a command, even if SSH then stalls or drops.
 - [in-flight 141c0d] `test-session-greeting-timeout.md` — Test greeting timeout and diagnostic privacy through the full SSH session connection.
