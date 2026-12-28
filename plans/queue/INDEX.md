@@ -6,7 +6,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `reopen-bare-command-choices.md` — Let Enter reopen /model and /effort choices after Escape.
 - [in-flight f21a9a] `remember-skipped-tracking.md` — Explain skipped conversation tracking after reopening a session.
 - [landing 04166d] `reveal-composing-line.md` — Keep the active composition line visible without disrupting manual scrolling.
-- [complete] `retire-adopted-host-warnings.md` — Clear the previous machine’s setup and Update warnings on Adopt.
+- [landing b3643d] `retire-adopted-host-warnings.md` — Clear the previous machine’s setup and Update warnings on Adopt.
 - [complete] `report-ssh-output-before-exit.md` — Explain early host output on direct and container SSH session failures.
 - [complete] `explain-ssh-probe-output.md` — Show early SSH output in Setup, Update and Uninstall reports.
 - [complete] `respect-container-probe-answers.md` — Withhold Forget after an unrecorded container host acknowledges a command, even if SSH then stalls or drops.
