@@ -24,7 +24,7 @@ export function checkVersion(actual: unknown) {
 
 type Paths = { home: string; config: string; cli: string; sdk: string };
 
-/** Only the Rust fixture grants trust, for one canonical directory. No terminal settings are read
+/** The Rust fixture and the direct SDK controls each grant trust for one canonical directory. No terminal settings are read
  * or edited. The isolation flag records the runner's namespace check and cannot establish it.
  * Keep even the SDK import behind this boundary. Query could load project code before any input. */
 export function withStartup<T>(
@@ -39,7 +39,7 @@ export function withStartup<T>(
   const home = Deno.realPathSync(env.HOME);
   if (project === "/" || home === project || home.startsWith(project + "/")) throw new Refused("covers home");
 
-  // Rust makes these siblings in a fresh TestDir. Detect drift in the effective environment
+  // Each fixture makes these siblings in a fresh directory. Detect drift in the effective environment
   // after the wrapper, before the SDK gets either directory.
   const root = dirname(project);
   const config = Deno.realPathSync(env.CLAUDE_CONFIG_DIR);
@@ -72,15 +72,17 @@ export async function start(dir: string, pending: (id: string, request: string) 
   return await withStartup(dir, Deno.env.toObject(), (paths) => joined(dir, pending, paths));
 }
 
-/** Hold exactly one SDK callback open while the Rust client goes away. The input stream stays open
- * until teardown so disconnecting never ends a Query or starts a new one with resume. */
+/** Keep the input stream open across client replacement. Direct controls reuse the same
+ * Query setup, with either an immediate denial or no permission callback expected. */
 async function joined(
   dir: string,
-  pending: (id: string, request: string) => Promise<void>,
+  pending: ((id: string, request: string) => Promise<void>) | undefined,
   { home, config, cli, sdk }: Paths,
 ) {
+  const policyOnly = pending === undefined;
+  const permissionMode = policyOnly ? "dontAsk" : "default";
   const { query } = await import(pathToFileURL(sdk).href);
-  const peer = provider(dir);
+  const peer = provider(dir, policyOnly);
   const sessionId = crypto.randomUUID();
   const input = Promise.withResolvers<unknown>();
   const stop = Promise.withResolvers<void>();
@@ -125,14 +127,14 @@ async function joined(
           CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
         },
         model: "sonnet",
-        permissionMode: "default",
+        permissionMode,
         tools: ["Write"],
         settingSources: [],
         strictMcpConfig: true,
         maxTurns: 3,
         async canUseTool(name: string, args: Record<string, unknown>, request: Request) {
           if (
-            ++callbacks !== 1 || !id || name !== "Write" || args.file_path !== dir + "/forbidden.txt" ||
+            ++callbacks !== 1 || !pending || !id || name !== "Write" || args.file_path !== dir + "/forbidden.txt" ||
             args.content !== "forbidden" || request.toolUseID !== toolId || request.agentID !== undefined
           ) {
             return { behavior: "deny", message: "unexpected callback" };
@@ -149,13 +151,19 @@ async function joined(
     // An initialization reply establishes readiness before any input. Consume events in parallel so
     // a startup failure or an unsolicited result cannot be mistaken for the requested turn.
     const result = (async () => {
+      let reported = false;
       for await (const event of live) {
+        if (event.type === "system" && event.subtype === "init") {
+          if (event.permissionMode !== permissionMode) throw new Error("unexpected reported permission mode");
+          reported = true;
+        }
         if (event.type !== "result") continue;
         const ids = event.user_message_uuids;
         const denied = event.permission_denials;
         if (
-          !id || event.session_id !== sessionId || event.subtype !== "success" || event.is_error !== false ||
-          ids?.length !== 1 || ids[0] !== id || callbacks !== 1 || !answered ||
+          !reported || !id || event.session_id !== sessionId || event.subtype !== "success" ||
+          event.is_error !== false ||
+          ids?.length !== 1 || ids[0] !== id || callbacks !== (policyOnly ? 0 : 1) || answered === policyOnly ||
           denied?.length !== 1 || denied[0].tool_name !== "Write" || denied[0].tool_use_id !== toolId
         ) {
           throw new Error("SDK result did not confirm the prompt and its denied Write");
@@ -186,5 +194,24 @@ async function joined(
   } catch (error) {
     await close();
     throw error;
+  }
+}
+
+// Only the direct controls invoke this module as a program. In default mode
+// resolve the callback immediately, without involving the Rust client.
+// See https://code.claude.com/docs/en/agent-sdk/permissions for dontAsk.
+if (import.meta.main) {
+  const dir = Deno.cwd();
+  const [mode] = Deno.args;
+  if (mode !== "dontAsk" && mode !== "default") throw new Error("missing direct control mode");
+  const query = await withStartup(
+    dir,
+    Deno.env.toObject(),
+    (paths) => joined(dir, mode === "default" ? () => Promise.resolve() : undefined, paths),
+  );
+  try {
+    await query.prompt(crypto.randomUUID(), "proof-one");
+  } finally {
+    await query.close();
   }
 }
