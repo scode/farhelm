@@ -18,7 +18,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `recall-prompt-attachments.md` — Recall sent and returned chat messages with their own files and recordings while keeping draft attachments separate.
 - [pending] `accurate-recall-hints.md` — Show the Up hint for returned messages only when the editor can browse history.
 - [in-flight 7ac5c4] `invalidate-checkout-name-checks.md` — Reject stale checkout previews after a numbering reset, even on returning to the original destination.
-- [pending] `warn-on-command-tab-escalation.md` — Warn and offer Undo when a search pick from Command loosens the retained Agent permission.
+- [in-flight 184d59] `warn-on-command-tab-escalation.md` — Warn and offer Undo when a search pick from Command loosens the retained Agent permission.
 - [pending] `guard-recording-send.md` — Keep a double-click on Continue from sending or cancelling a recording.
 - [pending] `tab-through-approval-requests.md` — Let Tab and Shift+Tab reach approval controls on a Mac with Keyboard navigation off.
 - [pending] `skip-discard-on-card-return.md` — Skip immediate Discard actions when focus returns from an approval card.
