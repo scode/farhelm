@@ -12,7 +12,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight f83dff] `isolate-automatic-host-checks.md` — Keep all four interactive host checks available during automatic updates.
 - [in-flight 6d4b24] `keep-modal-window-controls.md` — Keep the window title bar usable over dialogs.
 - [complete] `route-capture-admission.md` — Expose conversation report admission rules to agent checks.
-- [in-flight 0781b0] `route-conversation-pins.md` — Expose conversation pin rules to the supervisor store.
+- [complete] `route-conversation-pins.md` — Expose conversation pin rules to the supervisor store.
 - [in-flight 4e252a] `route-launcher-search.md` — Expose search rules to the launcher view.
 - [in-flight 1f76f9] `contain-modal-input-focus.md` — Keep input-method text inside the active dialog, question or menu.
 - [pending] `scroll-dialog-messages.md` — Make long dialog messages scrollable from the keyboard by default.
