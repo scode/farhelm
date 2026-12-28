@@ -18,10 +18,8 @@ separately before proceeding.
 
 ## Where to start
 
-A first pass could cover the [tunnel settings](user-experience-tweaks/INDEX.md#tunnels) form. Keeping the field labels
-visible, pointing out which port failed validation and explaining why Add is disabled all concern the same task. Check
-those reports against the current UI and spec together. They can be decided independently of changes to how tunnels
-work.
+The first seven plans covered wording and guidance. The next three tasks are independent. Plan them together, then
+reassess before picking more. See the decision under “Review of agent-command-guidance” below.
 
 After each pass, revisit what's still worth doing. Did the change address other reports in the same area? Does the same
 problem recur elsewhere often enough to fix in a shared control? Keep the index and the individual reports in step as
@@ -89,4 +87,12 @@ requested a new checkout. Keep that behavior, test both ways of supplying the fo
 Explain in the guides that turning off conversation tracking setup leaves existing hooks installed. They can still
 report conversation IDs. Neither choice changes permissions or removes files.
 
-The effort stays open. The choice of which usability fixes to take on next is separate.
+The maintainer chose all three of the council's proposed next steps on 2026-12-28. Keep the effort open and plan these
+separately in Plan follow-ups. The tunnel work includes the two Host settings fixes from the narrower proposal.
+
+- Reach the session list from the terminal and return by keyboard. Mark and unmark sessions without opening them. Add
+  Settings to the Mac menu with Command-comma.
+- In New, show progress, errors and folder contents beside Folder. Browse parent and child folders until Use confirms
+  the choice. List hidden folders last and return focus to the form. Leave completion while typing for later.
+- In Host settings and recipes, keep tunnel direction and field labels visible. Identify and reveal the row and field
+  that failed validation. Focus new rows and explain the 32-tunnel limit beside Add in recipes. Leave routing alone.
