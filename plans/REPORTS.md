@@ -21,7 +21,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`qualify-uninstall-link-removal`](reports/qualify-uninstall-link-removal.report.md) landed 2026-12-27 in #7055: Protect unrelated Terminal commands in Mac removal advice.
 - [`codex-model-confirm-and-notices`](reports/codex-model-confirm-and-notices.report.md) landed 2026-12-28 in #7058, #7061, #7062: Show the selected Codex model immediately, confirm switches for Restart, and handle startup notices
 - [`rank-usable-launcher-results`](reports/rank-usable-launcher-results.report.md) landed 2026-12-28 in #7081: Rank matching agents above unavailable folder choices in launcher search.
-- [`respect-container-probe-answers`](reports/respect-container-probe-answers.report.md) landed 2026-12-28 in #7092: Withhold Forget after an unrecorded container host acknowledges a command, even if SSH then stalls or drops.
 - [`bind-held-prompts-to-clear`](reports/bind-held-prompts-to-clear.report.md) landed 2026-12-28 in #7088: Return held messages when a reconnect skips the conversation opened by /clear.
 - [`reopen-bare-command-choices`](reports/reopen-bare-command-choices.report.md) landed 2026-12-28 in #7087: Let Enter reopen /model and /effort choices after Escape.
 - [`report-ssh-output-before-exit`](reports/report-ssh-output-before-exit.report.md) landed 2026-12-28 in #7089: Explain early host output on direct and container SSH session failures.
