@@ -2,7 +2,7 @@
 
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
-- [pending] `retain-refused-checkout-edits.md` — Keep refused checkout edits available for correction and show conflicting saved values before overwrite.
+- [in-flight afdd77] `retain-refused-checkout-edits.md` — Keep refused checkout edits available for correction and show conflicting saved values before overwrite.
 - [pending] `derive-screenshot-scenes.md` — Derive screenshot comparisons from the golden catalog and repair three app scenes.
 - [pending] `retire-host-launch-refusals.md` — Clear seen host refusals when launching ends and keep unseen ones with retry advice.
 - [pending] `distinguish-cancelled-host-signin.md` — End cancelled Uninstall, Update and Re-run sign-ins quietly only after confirmed disconnection before confirmation or start.
@@ -22,4 +22,3 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `explain-queued-turn-waits.md` — Explain why messages are still queued and show when a take-back is pending.
 - [pending] `retire-clear-refusals.md` — Remove an obsolete /clear refusal without dismissing other warnings.
 - [pending] `require-visible-escape-target.md` — Require an uncovered permission question before Escape can refuse it.
-
