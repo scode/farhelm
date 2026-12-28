@@ -3,7 +3,9 @@
 //! The peer never opens paths it receives in protocol messages.
 
 use super::*;
-use crate::direct_agent::checkpoint::tests::{codex_switch, codex_switch_start};
+use crate::direct_agent::checkpoint::tests::{
+    codex_switch, codex_switch_start, codex_turn, codex_usage,
+};
 use serde_json::{Value, json};
 
 /// The peer logs each whole request before replying. At either refusal it
@@ -88,7 +90,7 @@ pub(crate) async fn peer(scenario: &str) -> Host {
     peer_from(11, scenario).await
 }
 
-/// Let both writers' launch blobs exercise the same peer and checks.
+/// Exercise each writer's launch blob against the same peer and checks.
 async fn peer_from(format: u16, scenario: &str) -> Host {
     let mut host = host(
         &format!("scenario={scenario}\n{PEER}"),
@@ -852,7 +854,12 @@ async fn a_candidate_and_its_first_prompt_survive_both_commit_boundaries() {
 /// with network access must fail Guarded before a prompt can reach it.
 #[tokio::test]
 async fn codex_refuses_a_failed_gateway_or_an_unguarded_opening() {
-    for (format, scenario) in [(11, "gateway"), (11, "network"), (12, "gateway")] {
+    for (format, scenario) in [
+        (11, "gateway"),
+        (11, "network"),
+        (12, "gateway"),
+        (13, "gateway"),
+    ] {
         let host = peer_from(format, scenario).await;
         let handle = DirectAgentHandle::start(host.config.clone());
         until(&handle, scenario, |s| {
@@ -884,8 +891,39 @@ async fn codex_refuses_a_failed_gateway_or_an_unguarded_opening() {
 /// An unrelated MCP failure must stay recorded across that timeout.
 #[tokio::test]
 async fn format_twelve_adopts_a_switch_read() {
+    adopts_switch_read(12).await;
+}
+
+/// Format 13 keeps the previous switch states and can resume a
+/// reading without a fresh report. A peer that neither answers nor
+/// writes anything rules out reinitialization as its source.
+#[tokio::test]
+async fn format_thirteen_codex_golden_checkpoints_are_adopted() {
+    adopts_switch_read(13).await;
+    let blob = golden_blob(13, "codex-context");
+    let mut host = host("exec cat >/dev/null", blob).await;
+    host.config.kind = AgentKind::CodexDirect;
+    let handle = DirectAgentHandle::start(host.config.clone());
+    until(&handle, "the saved Codex turn", |s| {
+        session(s) == SessionStatus::Running
+    })
+    .await;
+    let (snapshot, _, _, _) = handle.attach().expect("attach to the adopted turn");
+    let DirectAgentOutput::Snapshot(state) = snapshot else {
+        panic!("expected the attachment snapshot");
+    };
+    assert_eq!(state.meta.context, ContextUsage::new(42_000, 100_000));
+    assert_eq!(state.queued_prompts[0].prompt_id, "held");
+    let info = close_runtime(&host, &handle).await;
+    assert_eq!(info.input_accepted, 0);
+    assert_eq!(info.end, 0);
+}
+
+/// A saved switch must time out exactly as it would without the
+/// supervisor restart, with or without an unrelated MCP warning.
+async fn adopts_switch_read(format: u16) {
     for name in ["codex-switch", "codex-mcp"] {
-        let blob = golden_blob(12, name);
+        let blob = golden_blob(format, name);
         let saved = checkpoint::decode(&blob).unwrap();
         assert_eq!(saved.driver["mcp_failures"].is_array(), name == "codex-mcp");
         assert_eq!(saved.driver["pending"][0]["call"], "SwitchRead");
@@ -909,6 +947,128 @@ async fn format_twelve_adopts_a_switch_read() {
         let info = close_runtime(&host, &handle).await;
         assert_eq!(info.input_accepted, 0);
     }
+}
+
+/// Format 12 lists steers and starting prompts together. On a named
+/// resume this first turn could be an early goal with a missed reroute
+/// even though a prompt is already recorded. A fresh launch with the
+/// same turn is covered by codex_context_follows_the_retained_tail.
+#[test]
+fn a_prompt_does_not_prove_the_model_of_a_legacy_resumed_goal() {
+    let mut source = codex_turn();
+    let mut body = source.checkpoint_body();
+    body.plan.conversation = Some(OLD.into());
+    let mut blob = checkpoint::encode(body);
+    blob[4..6].copy_from_slice(&checkpoint::FORMAT_V12.to_be_bytes());
+    let mut replay = restored_codex_blob(&blob, source.offset());
+    let sample = codex_usage(42_000);
+    let info = adoption_info(source.offset() + sample.len() as u64, None);
+    replay.reconcile(&info);
+    stdout(&mut replay, &sample, 1200);
+    assert!(replay.caught_up_with(&info));
+    assert_eq!(replay.driver.view().meta.context, None);
+}
+
+/// A legacy writer could observe the next goal, lose its reroute and
+/// then publish it with a fresh clock once the previous steer settled.
+/// Reconstruct the saved counters before and after the gap. A clear
+/// keeps the item counter but starts a new answer namespace.
+#[test]
+fn a_dated_legacy_successor_can_still_have_lost_its_reroute() {
+    let skip = 1_u64 << 32;
+    for (next, revision, visible) in [(0, 0, true), (skip, skip, false), (skip, 0, true)] {
+        let mut source = codex_turn();
+        let mut body = source.checkpoint_body();
+        body.driver["input"]["last_turn"] = json!(2);
+        body.driver["input"]["turn"]["number"] = json!(2);
+        body.driver["projection"] = json!({
+            "next":next,"items":[],"plan":[],"unknown_item":false,
+            "answers":{"thread":1,"revision":revision,"withheld":[],"saturated":false}
+        });
+        let mut blob = checkpoint::encode(body);
+        blob[4..6].copy_from_slice(&checkpoint::FORMAT_V12.to_be_bytes());
+        let mut replay = restored_codex_blob(&blob, source.offset());
+        let sample = codex_usage(42_000);
+        let info = adoption_info(source.offset() + sample.len() as u64, None);
+        replay.reconcile(&info);
+        stdout(&mut replay, &sample, 1200);
+        assert!(replay.caught_up_with(&info));
+        assert_eq!(replay.driver.view().meta.context.is_some(), visible);
+    }
+}
+
+/// The saved reading can be stale by the time a supervisor adopts the
+/// host. Replay can supply a first reading, replace one or invalidate
+/// it entirely. Restart carries the conversation into a different run.
+#[test]
+fn codex_context_follows_the_retained_tail() {
+    let mut source = codex_turn();
+    let offset = source.offset();
+    let mut old = checkpoint::encode(source.checkpoint_body());
+    // With no switch, MCP failure or reading this turn fits format 12.
+    old[4..6].copy_from_slice(&checkpoint::FORMAT_V12.to_be_bytes());
+    let mut replay = restored_codex_blob(&old, offset);
+    assert_eq!(replay.driver.view().meta.context, None);
+    let first = codex_usage(42_000);
+    let end = offset + first.len() as u64;
+    let info = adoption_info(end, None);
+    replay.reconcile(&info);
+    assert!(!replay.caught_up_with(&info));
+    stdout(&mut replay, &first, 1200);
+    assert!(replay.caught_up_with(&info));
+    assert_eq!(
+        replay.driver.view().meta.context,
+        ContextUsage::new(42_000, 100_000)
+    );
+    let blob = checkpoint::encode(replay.checkpoint_body());
+    let mut adopted = restored_codex_blob(&blob, end);
+    assert_eq!(
+        adopted.driver.view().meta.context,
+        ContextUsage::new(42_000, 100_000)
+    );
+    let tail = [codex_usage(51_000), codex_usage(20_000)].concat();
+    let info = adoption_info(end + tail.len() as u64, None);
+    adopted.reconcile(&info);
+    assert!(!adopted.caught_up_with(&info));
+    stdout(&mut adopted, &tail, 1300);
+    assert!(adopted.caught_up_with(&info));
+    assert_eq!(
+        adopted.driver.view().meta.context,
+        ContextUsage::new(20_000, 100_000)
+    );
+    assert_eq!(adopted.transcript_events(), source.transcript_events());
+    assert!(adopted.driver.queued("held"));
+    assert!(adopted.intents.is_empty());
+
+    let mut lost = restored_codex_blob(&blob, end);
+    lost.reconcile(&info);
+    lost.on_gap(end, info.end, 1300);
+    assert!(lost.caught_up_with(&info));
+    assert_eq!(lost.driver.view().meta.context, None);
+
+    // Restart passes the settled record and any new warnings along
+    // with the visible history. None of them may re-create the meter.
+    let carry = adopted.carried_run();
+    assert_eq!(carry.conversation.as_deref(), Some(OLD));
+    assert!(!carry.transcript.is_empty());
+    let restart = initial_checkpoint(
+        AgentKind::CodexDirect,
+        LaunchPlan {
+            restart: true,
+            conversation: carry.conversation.clone(),
+            ..adopted.plan.clone()
+        },
+        carry,
+        crate::direct_agent::TEST_RUN_TAG + 1,
+    )
+    .unwrap();
+    let restarted = restored_codex_blob(&restart, 0);
+    assert_eq!(restarted.driver.view().meta.context, None);
+    assert!(
+        restarted
+            .transcript_events()
+            .starts_with(&adopted.transcript_events())
+    );
 }
 
 /// End the original local turn without reporting its effective settings.

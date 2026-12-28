@@ -48,8 +48,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 - Only warn about unfinished messages on Quit, main-window close, Restart to update or Replace when opening the session
   would show unfinished input that the action would lose. Keep Up history usable without counting history alone as
   unfinished work. Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/visible-quit-warnings.md`.
-- Show the existing context meter in Codex (Farhelm) when Codex reports both the latest call’s token count and the
-  window size. Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/codex-context-meter.md`.
 
 ## Plan follow-ups
 

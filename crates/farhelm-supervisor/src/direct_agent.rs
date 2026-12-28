@@ -203,7 +203,8 @@ impl CheckpointProtocol {
 fn omit_driver_context(protocol: &str, saved: &mut serde_json::Value) -> bool {
     match CheckpointProtocol::named(protocol) {
         Some(CheckpointProtocol::Acp) => acp::omit_context(saved),
-        Some(CheckpointProtocol::Codex) | None => false,
+        Some(CheckpointProtocol::Codex) => codex::omit_context(saved),
+        None => false,
     }
 }
 

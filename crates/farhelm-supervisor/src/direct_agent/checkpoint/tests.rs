@@ -800,6 +800,13 @@ fn written_fixtures() -> Vec<(&'static str, Vec<u8>)> {
         1200,
     );
     fixtures.push(("codex-mcp", encode(core.checkpoint_body())));
+    let mut core = codex_turn();
+    stdout(&mut core, &codex_usage(42_000), 1200);
+    assert_eq!(
+        snapshot_of(&core).meta.context,
+        ContextUsage::new(42_000, 100_000)
+    );
+    fixtures.push(("codex-context", encode(core.checkpoint_body())));
     fixtures
 }
 
@@ -826,6 +833,37 @@ fn codex_initial() -> Vec<u8> {
 /// outgoing start and the queued prompt through the normal input path so
 /// the checkpoint includes their real ledger and delivery state.
 pub(crate) fn codex_switch_start() -> Core {
+    codex_start(Some(json!({"model":"second","effort":"high"})))
+}
+
+/// A normal turn with known settings and no switch read in flight.
+/// A silent peer can keep it running across adoption indefinitely.
+pub(crate) fn codex_turn() -> Core {
+    let mut core = codex_start(None);
+    stdout(
+        &mut core,
+        &line(json!({"id":7,"result":{"turn":{"id":"first"}}})),
+        1100,
+    );
+    assert!(core.checkpoint_body().runtime.intents.is_empty());
+    core
+}
+
+/// A latest call with one output token and at least one input token.
+/// The cumulative count exceeds the window so
+/// confusing the two also breaks the saved reading.
+pub(crate) fn codex_usage(used: u64) -> Vec<u8> {
+    assert!(used >= 2);
+    line(json!({"method":"thread/tokenUsage/updated","params":{
+        "threadId":"019435b7-ae5c-7be2-b081-dc2e37731aa7","turnId":"first",
+        "tokenUsage":{"last":{"totalTokens":used,"inputTokens":used-1,"outputTokens":1},
+            "total":{"totalTokens":300000},"modelContextWindow":100000}
+    }}))
+}
+
+/// Hold the same second prompt in both fixtures. This gives adoption
+/// something to preserve even when the driver has no outstanding RPC.
+fn codex_start(pick: Option<Value>) -> Core {
     use farhelm_proto::direct_agent::PromptIntent;
 
     let mut saved = decode(&codex_initial()).unwrap();
@@ -836,7 +874,7 @@ pub(crate) fn codex_switch_start() -> Core {
     saved.driver["settings"] = json!({
         "models":[],"pages":1,"cursor":null,"guarded":true,
         "active":{"model":"first","effort":"low"},"reroute":null,
-        "pending":{"model":"second","effort":"high"},
+        "pending":pick,
         "sent":null,"saved":null,"accepted_at":0
     });
     let (driver, protocol) = restore_driver(
@@ -867,7 +905,9 @@ pub(crate) fn codex_switch_start() -> Core {
     let request = write_one(&mut core);
     assert_eq!(request["method"], "turn/start");
     assert_eq!(request["id"], 7);
-    assert_eq!(request["params"]["model"], "second");
+    if pick.is_some() {
+        assert_eq!(request["params"]["model"], "second");
+    }
     core
 }
 
@@ -1086,10 +1126,12 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
         let expected: DirectAgentOutput = serde_json::from_value(expected)
             .unwrap_or_else(|error| panic!("{name}'s view holds a snapshot: {error}"));
         assert_eq!(snapshot, expected, "{name} restores differently");
-        assert!(
-            matches!(snapshot, DirectAgentOutput::Snapshot(ref state) if state.meta.context.is_none()),
-            "{name}: no golden writer reported context"
-        );
+        if name != "codex-context" {
+            assert!(
+                matches!(snapshot, DirectAgentOutput::Snapshot(ref state) if state.meta.context.is_none()),
+                "{name}: no reading until the agent reports usage"
+            );
+        }
         // Only fallback has a restarted run in Starting, waiting on a
         // config reply. Views through format 10 predate this field.
         let mut expected = view["status"].as_str().unwrap().to_owned();
@@ -1132,7 +1174,7 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
 /// never written again.
 ///
 /// Despite its name, which R-AE47K cites, this test no longer compares
-/// what this build writes with the goldens (only format 12's test does):
+/// what this build writes with the goldens (only format 13's test does):
 /// it checks adoption alone.
 ///
 /// Specified: [`check_adopted`] for format 1's fixtures in `v1/`.
@@ -1250,7 +1292,7 @@ fn format_five_blobs_match_the_golden_fixtures() {
 }
 
 /// A format 6 host still returns the recordings of its waiting and sent
-/// prompts after an upgrade (R-AE47K), though this build writes format 12.
+/// prompts after an upgrade (R-AE47K), though this build writes format 13.
 #[test]
 fn format_six_blobs_match_the_golden_fixtures() {
     let mut names = V2_NAMES.to_vec();
@@ -1260,7 +1302,7 @@ fn format_six_blobs_match_the_golden_fixtures() {
 
 /// A format 7 host still knows after an upgrade that its agent's output was
 /// lost, and which prompts are waiting (R-AE47K), though this build writes
-/// format 12. [`PROMPT_IDS`] was written after the other goldens, once
+/// format 13. [`PROMPT_IDS`] was written after the other goldens, once
 /// waiting prompts kept the ID they were sent with.
 #[test]
 fn format_seven_blobs_match_the_golden_fixtures() {
@@ -1336,20 +1378,40 @@ fn format_eleven_blobs_match_the_golden_fixtures() {
     check_adopted(FORMAT_V11, &names);
 }
 
-/// Pin both protocols' frozen fields and verify each saved launch
-/// restores with the same visible state. Stream fields may evolve.
+/// Format 12 saved switch checks and MCP failures before usage was
+/// available. Neither implies a reading on adoption.
 #[test]
 fn format_twelve_blobs_match_the_golden_fixtures() {
+    let mut names = V2_NAMES.to_vec();
+    names.extend([
+        "switched",
+        "pending",
+        "fallback",
+        "after-gap",
+        "questions",
+        "question-answer",
+        "split",
+        "codex-initial",
+        "codex-switch",
+        "codex-mcp",
+    ]);
+    check_adopted(FORMAT_V12, &names);
+}
+
+/// Pin both protocols' frozen fields including Codex's optional pair.
+/// Changes to the stream encoding must preserve each saved view.
+#[test]
+fn format_thirteen_blobs_match_the_golden_fixtures() {
     let written = written_fixtures();
     let names = written.iter().map(|(name, _)| *name).collect::<Vec<_>>();
-    let goldens = check_adopted(FORMAT_V12, &names);
+    let goldens = check_adopted(FORMAT_V13, &names);
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
         let (written_header, written_body) = frozen_part(&blob);
         let (_, golden_body) = frozen_part(&golden);
         assert_eq!(
             written_header,
-            header(FORMAT_V12),
-            "this build writes format 12"
+            header(FORMAT_V13),
+            "this build writes format 13"
         );
         assert_eq!(
             written_body, golden_body,
@@ -1358,7 +1420,7 @@ fn format_twelve_blobs_match_the_golden_fixtures() {
     }
 }
 
-/// Writes format 12's golden fixtures that do not exist yet. Run by hand
+/// Writes format 13's golden fixtures that do not exist yet. Run by hand
 /// when adding a fixture or a format; never to make a failing comparison
 /// pass. It only creates files: an existing fixture is the record of bytes
 /// that running hosts hold. It never writes an older format's directory:
@@ -1368,7 +1430,7 @@ fn format_twelve_blobs_match_the_golden_fixtures() {
 #[ignore = "writes tests/fixtures/direct-agent-checkpoint; run by hand only when adding fixtures"]
 fn write_golden_fixtures() {
     use std::io::Write as _;
-    let dir = golden_dir(FORMAT_V12);
+    let dir = golden_dir(FORMAT_V13);
     std::fs::create_dir_all(&dir).expect("fixture directory");
     for (name, blob) in written_fixtures() {
         let mut view = serde_json::to_vec_pretty(&restored_view(name, &blob)).expect("encodes");
@@ -1482,12 +1544,39 @@ fn reconciliation_settles_each_message_against_the_hosts_positions() {
 /// that a transcript comparison alone wouldn't see.
 #[test]
 fn a_full_checkpoint_omits_only_context() {
-    let mut body = mid_turn_core().checkpoint_body();
+    let body = mid_turn_core().checkpoint_body();
     assert!(body.driver["meta"].is_object());
     assert!(!body.runtime.transcript.is_empty());
     assert!(!body.runtime.intents.is_empty());
-    // Simulate a budget overrun in the set-aside history, which the
-    // fallback would normally discard in its entirety.
+    check_context_omission(body, "meta", json!({"used": u64::MAX, "size": u64::MAX}));
+}
+
+/// A reading in Codex's settings has the same priority as one in ACP
+/// metadata. Even at the byte limit the prompt record must survive.
+#[test]
+fn a_full_codex_checkpoint_omits_only_context() {
+    let mut core = codex_turn();
+    stdout(&mut core, &codex_usage(42_000), 1200);
+    let mut body = core.checkpoint_body();
+    let pair = body.driver["settings"]
+        .as_object_mut()
+        .unwrap()
+        .remove("context")
+        .unwrap();
+    assert_eq!(pair, json!({"used":42000, "size":100000}));
+    assert!(!body.runtime.transcript.is_empty());
+    check_context_omission(body, "settings", pair);
+    assert_eq!(
+        snapshot_of(&core).meta.context,
+        ContextUsage::new(42_000, 100_000)
+    );
+}
+
+/// Make the serialized body fill the budget before adding the pair.
+/// Losing even one event would be visible in the byte comparison.
+fn check_context_omission(mut body: CheckpointV1Out, section: &str, pair: Value) {
+    // Use the set-aside slot as padding even for Codex. The fallback
+    // would discard this history in its entirety.
     let delta = |n| DirectAgentOutput::ThoughtDelta {
         item_id: "prior".into(),
         revision: 1,
@@ -1499,7 +1588,7 @@ fn a_full_checkpoint_omits_only_context() {
     body.runtime.set_aside = Some(vec![delta(padding)]);
     let expected = serde_json::to_vec(&body).expect("encodes");
     assert_eq!(expected.len() + 6, CHECKPOINT_BUDGET);
-    body.driver["meta"]["context"] = json!({"used": u64::MAX, "size": u64::MAX});
+    body.driver[section]["context"] = pair;
     let blob = encode(body);
     assert!(
         blob[6..] == expected,
@@ -1566,7 +1655,7 @@ fn an_oversized_body_sheds_its_oldest_transcript() {
 fn a_clear_in_flight_restores_to_the_same_checkpoint() {
     let mut core = clearing_core(true);
     let blob = encode(core.checkpoint_body());
-    assert_eq!(blob[..6], header(FORMAT_V12)[..], "written in format 12");
+    assert_eq!(blob[..6], header(FORMAT_V13)[..], "written in format 13");
     let restored = decode(&blob).expect("decodes");
     let (driver, protocol) = restore_driver(
         AgentKind::AntigravityAcp,
@@ -2116,10 +2205,12 @@ fn switch_checks_require_format_twelve() {
     assert!(sent.remove("before").is_some());
     assert!(sent.remove("check").is_some());
     assert!(decode(&blob_in(FORMAT_V11, &body)).is_ok());
-    assert!(
-        decode(&blob_of(&body)).is_err(),
-        "format 12 must name the check"
-    );
+    for format in [FORMAT_V12, FORMAT_V13] {
+        assert!(
+            decode(&blob_in(format, &body)).is_err(),
+            "format {format} must name the check"
+        );
+    }
     for (path, key) in [
         ("/driver/settings", "unverified"),
         ("/driver/settings", "retry_model"),
@@ -2137,6 +2228,47 @@ fn switch_checks_require_format_twelve() {
         body["driver"]["pending"][0]["call"] = call;
         assert!(decode(&blob_in(FORMAT_V11, &body)).is_err());
     }
+}
+
+/// An old header cannot name even a null reading. With a new header a
+/// broken reading must cost only the display, preserving the turn and
+/// queued prompt without making the rest of Settings permissive.
+#[test]
+fn codex_context_requires_format_thirteen() {
+    let original = encode(codex_turn().checkpoint_body());
+    let mut body = body_of(&original);
+    assert!(body["driver"]["settings"].get("context").is_none());
+    let expected = restored("codex-context", &original);
+    assert!(matches!(&expected.0, DirectAgentOutput::Snapshot(s) if s.meta.context.is_none()));
+    for format in [FORMAT_V11, FORMAT_V12] {
+        assert_eq!(restored("codex-context", &blob_in(format, &body)), expected);
+        for flag in [Value::Null, json!(false), json!(true)] {
+            let mut changed = body.clone();
+            changed["driver"]["settings"]["context_interrupted"] = flag;
+            assert!(decode(&blob_in(format, &changed)).is_err());
+        }
+        for pair in [Value::Null, json!({"used":42000,"size":100000})] {
+            let mut changed = body.clone();
+            changed["driver"]["settings"]["context"] = pair;
+            assert!(decode(&blob_in(format, &changed)).is_err());
+        }
+    }
+    for pair in [
+        Value::Null,
+        json!([]),
+        json!("42%"),
+        json!({"used":1}),
+        json!({"used":-1,"size":100}),
+        json!({"used":42.5,"size":100}),
+        json!({"used":1,"size":0}),
+        json!({"used":101,"size":100}),
+        json!({"used":42,"size":100,"unknown":true}),
+    ] {
+        body["driver"]["settings"]["context"] = pair;
+        assert_eq!(restored("codex-context", &blob_of(&body)), expected);
+    }
+    body["driver"]["settings"]["unknown"] = Value::Null;
+    assert!(restore_driver(AgentKind::CodexDirect, "codex", body["driver"].take()).is_err());
 }
 
 /// A read with no owner can block the queue forever. A read owned by
@@ -2295,7 +2427,7 @@ fn body_of(blob: &[u8]) -> serde_json::Value {
 
 /// `body` under the header of the format this build writes.
 fn blob_of(body: &serde_json::Value) -> Vec<u8> {
-    blob_in(FORMAT_V12, body)
+    blob_in(FORMAT_V13, body)
 }
 
 /// `body` under format `format`'s header, whatever the body holds.
@@ -2412,7 +2544,7 @@ type Break = Box<dyn Fn(&mut serde_json::Value)>;
 ///
 /// Specified: short, foreign, newer-format, non-object, unknown-field,
 /// over-bound, overlapping and non-base64 blobs are each `Unreadable`; only
-/// a format past 12 counts as a newer Farhelm's (format 0 is corruption).
+/// a format past 13 counts as a newer Farhelm's (format 0 is corruption).
 #[test]
 fn malformed_blobs_are_unreadable() {
     let good = encode(mid_turn_core().checkpoint_body());
@@ -2420,12 +2552,12 @@ fn malformed_blobs_are_unreadable() {
     assert!(matches!(decode(b"FHD"), Err(Unreadable::Short(3))));
     assert!(matches!(decode(b"FHTS\x00\x01{}"), Err(Unreadable::Magic)));
     let mut newer = good.clone();
-    newer[5] = 13;
+    newer[5] = 14;
     let Err(refusal) = decode(&newer) else {
-        panic!("format 13 is unknown");
+        panic!("format 14 is unknown");
     };
-    assert_eq!(refusal, Unreadable::Format(13));
-    assert!(refusal.is_newer_format(), "format 13 is a newer writer's");
+    assert_eq!(refusal, Unreadable::Format(14));
+    assert!(refusal.is_newer_format(), "format 14 is a newer writer's");
     let mut ancient = good.clone();
     ancient[5] = 0;
     let Err(refusal) = decode(&ancient) else {
@@ -3309,7 +3441,7 @@ fn transcript_recordings_require_format_six_and_valid_metadata() {
         recordings,
         prompt_id: None,
     };
-    for format in FORMAT_V1..=FORMAT_V12 {
+    for format in FORMAT_V1..=FORMAT_V13 {
         let golden = std::fs::read(golden_dir(format).join("mid-turn.blob")).expect("golden");
         let mut body = body_of(&golden);
         let mut check = |list: Value, expected| {
@@ -3378,7 +3510,7 @@ fn a_failed_load_restores_only_known_finish_times() {
     // Give the two histories different turn IDs so the replacement
     // stays observable even when both timestamps disappear.
     body["runtime"]["transcript"] = json!([finish(2, Some(61))]);
-    for format in FORMAT_V1..=FORMAT_V12 {
+    for format in FORMAT_V1..=FORMAT_V13 {
         let mut body = body.clone();
         if format < FORMAT_V10 {
             remove_prompt_record(&mut body);
@@ -3461,7 +3593,7 @@ fn an_exact_fit_pair_survives_adoption() {
     let mut core = adopted(&blob_of(&body));
     assert_eq!(snapshot_of(&core).pending_permissions, expected);
     let next = encode(core.checkpoint_body());
-    assert_eq!(next[..6], header(FORMAT_V12)[..]);
+    assert_eq!(next[..6], header(FORMAT_V13)[..]);
     assert_eq!(snapshot_of(&adopted(&next)).pending_permissions, expected);
 }
 
@@ -3683,7 +3815,7 @@ fn a_driver_state_must_fit_its_headers_format() {
 /// running and a permission request pending about it, restores with the
 /// request still naming `call-1`; the agent's update completing `call-1`
 /// then finishes it under `call-1`; and the checkpoint this build writes
-/// next is in format 12 and remembers `call-1` under its own ID, ended.
+/// next is in format 13 and remembers `call-1` under its own ID, ended.
 #[test]
 fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
     let golden = std::fs::read(golden_dir(FORMAT_V2).join("mid-turn.blob")).expect("golden");
@@ -3727,7 +3859,7 @@ fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
         )]
     );
     let written = encode(core.checkpoint_body());
-    assert_eq!(written[..6], header(FORMAT_V12)[..]);
+    assert_eq!(written[..6], header(FORMAT_V13)[..]);
     assert_eq!(
         body_of(&written)["driver"]["calls"],
         json!([{ "key": "call-1", "id": "call-1", "running": false }])
@@ -4804,7 +4936,7 @@ fn an_older_certain_turn_keeps_its_calls_without_their_saved_actions() {
 ///
 /// Spec: the golden mid-turn checkpoint of format 9 with a reading added is
 /// adopted with that reading and its one sent prompt still unread, and both
-/// survive a second adoption, now from format 12.
+/// survive a second adoption, now from format 13.
 #[test]
 fn a_format_9_context_reading_survives_beside_an_open_prompt() {
     let mut body = golden_mid_turn(FORMAT_V9, false);

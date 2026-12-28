@@ -931,3 +931,302 @@ fn a_gap_invalidates_both_stages_of_a_check() {
         );
     }
 }
+
+/// A thread settings update after a gap confirms the defaults. It
+/// cannot rule out a turn-only reroute lost in the gap. Wait until the
+/// next turn before showing a reading against those defaults.
+#[test]
+fn context_waits_out_a_turn_with_missing_output() {
+    let mut driver = running();
+    expect_context(&mut driver, usage("one"), Some((42_000, 100_000)));
+    let scan = start_scan(&mut driver);
+    let last = history(&mut driver, scan, "inProgress", json!([]));
+    activity(&mut driver, last, json!({"type":"active","activeFlags":[]}));
+    step(&mut driver, report("example", None));
+    assert!(driver.recovery.is_none());
+    assert!(step(&mut driver, usage("one")).is_empty());
+    step(&mut driver, finish());
+    assert!(driver.view().meta.context.is_none());
+    step(
+        &mut driver,
+        json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":"next"}}}),
+    );
+    expect_context(&mut driver, usage("next"), Some((42_000, 100_000)));
+}
+
+/// Replaying an intact journal lacks live timestamps, but the model
+/// evidence survives. A later call must replace the previous reading.
+#[test]
+fn context_accepts_an_undated_turn_in_an_intact_journal() {
+    let mut driver = running();
+    expect_context(&mut driver, usage("one"), Some((42_000, 100_000)));
+    step(&mut driver, finish());
+    let start = json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":"next"}}});
+    driver.on_line(
+        &serde_json::to_vec(&start).unwrap(),
+        Some(&[]),
+        &plan(),
+        100,
+        &mut Effects::default(),
+        300,
+    );
+    assert!(driver.input.active().unwrap().uncertain);
+    let mut next = usage("next");
+    next["params"]["tokenUsage"]["modelContextWindow"] = json!(200_000);
+    expect_context(&mut driver, next, Some((42_000, 200_000)));
+}
+
+/// A queued goal may begin while the previous turn still owns a
+/// steer's reply. Its model evidence starts with its own notification,
+/// even if the preceding turn missed a reroute.
+#[test]
+fn a_held_successor_does_not_inherit_missing_model_evidence() {
+    let mut driver = running();
+    driver.settings.context_interrupted = true;
+    let steer = only(
+        &send(&mut driver, "steer", PromptIntent::Default, Some(1)),
+        "turn/steer",
+    );
+    step(&mut driver, finish());
+    step(
+        &mut driver,
+        json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":"next"}}}),
+    );
+    // A second loss after observing the successor changes the answer.
+    // A late reroute of the predecessor can't resolve it.
+    let mut interrupted = CodexDriver::restore(driver.save()).unwrap();
+    interrupted.settings.context_interrupted = true;
+    step(
+        &mut interrupted,
+        json!({"method":"model/rerouted","params":{"threadId":"root","turnId":"one","toModel":"other"}}),
+    );
+    let reply = json!({"id":steer["id"],"result":{"turnId":"one"}});
+    step(&mut interrupted, reply.clone());
+    assert!(step(&mut interrupted, usage("next")).is_empty());
+    step(&mut driver, reply);
+    expect_context(&mut driver, usage("next"), Some((42_000, 100_000)));
+}
+
+/// A run can end without a pending pick to trigger a settings update.
+/// Both attached viewers and later snapshots must lose the reading.
+#[test]
+fn closing_withdraws_context_even_without_a_pick() {
+    for failed in [false, true] {
+        let mut driver = running();
+        expect_context(&mut driver, usage("one"), Some((42_000, 100_000)));
+        let mut restored = CodexDriver::restore(driver.save()).unwrap();
+        restored.on_restored(
+            crate::direct_agent::checkpoint::FORMAT_V13,
+            false,
+            true,
+            &mut Effects::default(),
+        );
+        assert!(restored.view().meta.context.is_none());
+        let mut out = Effects::default();
+        if failed {
+            driver.fail("lost the connection".into(), &mut out);
+        } else {
+            driver.on_end(SessionEnd::AgentEnded, 200, &mut out);
+        }
+        let snapshot = driver.view().meta;
+        assert!(snapshot.context.is_none());
+        let last = out.events.iter().rev().find_map(|event| match event {
+            Event::SessionMetaUpdated(meta) => Some(meta),
+            _ => None,
+        });
+        assert_eq!(last, Some(&snapshot));
+    }
+}
+
+/// A choice for the next start leaves the current model alone. Once the
+/// request is out, neither a late sample nor a failed confirmation can
+/// identify the model. Only new evidence can restore the meter.
+#[test]
+fn context_waits_for_the_effective_model() {
+    for confirmed in [false, true] {
+        let mut driver = ready();
+        let first = only(
+            &send(&mut driver, "first", PromptIntent::Default, None),
+            "turn/start",
+        );
+        step(&mut driver, accept(&first));
+        expect_context(&mut driver, usage("one"), Some((42_000, 100_000)));
+        let original = driver.view().meta.context;
+        step(&mut driver, report("voice", Some("high")));
+        assert_eq!(driver.view().meta.context, original);
+        step(&mut driver, finish());
+        assert_eq!(driver.view().meta.context, original);
+        pick(&mut driver, "model", "text").unwrap();
+        assert_eq!(driver.view().meta.context, original);
+        let start = only(
+            &send(&mut driver, "next", PromptIntent::Default, None),
+            "turn/start",
+        );
+        assert!(driver.view().meta.context.is_none());
+        let id = read_id(&step(
+            &mut driver,
+            json!({"id":start["id"],"result":{"turn":{"id":"two"}}}),
+        ));
+        assert!(step(&mut driver, usage("two")).is_empty());
+        if confirmed {
+            step(&mut driver, reply(&id, "text", None));
+        } else {
+            step(
+                &mut driver,
+                json!({"id":id,"error":{"code":-32601,"message":"unsupported"}}),
+            );
+            assert!(driver.view().meta.unverified.is_some());
+            assert!(step(&mut driver, usage("two")).is_empty());
+            step(&mut driver, report("text", None));
+        }
+        assert!(driver.view().meta.context.is_none());
+        expect_context(&mut driver, usage("two"), Some((42_000, 100_000)));
+        step(&mut driver, report("voice", Some("low")));
+        assert!(driver.view().meta.context.is_none());
+    }
+}
+
+/// An effort change keeps the model, so the user shouldn't lose the meter
+/// while Codex confirms it. A viewer can also join or Farhelm can restart
+/// in that gap. A failed confirmation still withdraws the reading, and so
+/// does a report that names another model after all.
+#[test]
+fn an_effort_change_keeps_context() {
+    for confirmed in [true, false] {
+        let mut driver = ready();
+        let first = only(
+            &send(&mut driver, "first", PromptIntent::Default, None),
+            "turn/start",
+        );
+        step(&mut driver, accept(&first));
+        expect_context(&mut driver, usage("one"), Some((42_000, 100_000)));
+        let original = driver.view().meta.context;
+        step(&mut driver, finish());
+        pick(&mut driver, "effort", "high").unwrap();
+        let start = only(
+            &send(&mut driver, "next", PromptIntent::Default, None),
+            "turn/start",
+        );
+        assert_eq!(start["params"]["model"], "voice");
+        assert_eq!(driver.view().meta.context, original);
+        let id = read_id(&step(
+            &mut driver,
+            json!({"id":start["id"],"result":{"turn":{"id":"two"}}}),
+        ));
+        let mut later = usage("two");
+        let sample = &mut later["params"]["tokenUsage"]["last"];
+        sample["totalTokens"] = json!(43_000);
+        sample["inputTokens"] = json!(41_000);
+        expect_context(&mut driver, later, Some((43_000, 100_000)));
+        let latest = driver.view().meta.context;
+
+        let mut restored = CodexDriver::restore(driver.save()).unwrap();
+        restored.on_restored(
+            crate::direct_agent::checkpoint::FORMAT_V13,
+            false,
+            false,
+            &mut Effects::default(),
+        );
+        assert_eq!(restored.view().meta.context, latest);
+        step(&mut restored, report("text", None));
+        assert!(restored.view().meta.context.is_none());
+
+        if confirmed {
+            step(&mut driver, reply(&id, "voice", Some("high")));
+            assert_eq!(driver.view().meta.context, latest);
+        } else {
+            step(
+                &mut driver,
+                json!({"id":id,"error":{"code":-32601,"message":"unsupported"}}),
+            );
+            assert!(driver.view().meta.unverified.is_some());
+            assert!(driver.view().meta.context.is_none());
+        }
+    }
+}
+
+/// Ordinary turns share a window. A turn-only reroute can change it twice,
+/// once on the way out and once on return. Neither old reading may reappear.
+#[test]
+fn context_survives_idle_but_not_a_reroute_or_return() {
+    let mut driver = running();
+    expect_context(&mut driver, usage("one"), Some((42_000, 100_000)));
+    let original = driver.view().meta.context;
+    step(&mut driver, finish());
+    let mut late = usage("one");
+    late["params"]["tokenUsage"]["modelContextWindow"] = json!(200_000);
+    assert!(step(&mut driver, late).is_empty());
+    step(
+        &mut driver,
+        json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":"two"}}}),
+    );
+    assert_eq!(driver.view().meta.context, original);
+    let route = json!({"method":"model/rerouted","params":{"threadId":"root","turnId":"two","toModel":"other"}});
+    step(&mut driver, route.clone());
+    assert!(driver.view().meta.context.is_none());
+    expect_context(&mut driver, usage("two"), Some((42_000, 100_000)));
+    step(&mut driver, route);
+    assert_eq!(driver.view().meta.context, original);
+    let mut done = finish();
+    done["params"]["turn"]["id"] = json!("two");
+    step(&mut driver, done);
+    assert!(driver.view().meta.context.is_none());
+}
+
+/// A goal can finish before the pending start gets its ID. That reply
+/// may identify a different turn even if both used the same model.
+#[test]
+fn context_cannot_follow_a_replaced_turn_id() {
+    let mut driver = running();
+    step(&mut driver, finish());
+    let start = only(
+        &send(&mut driver, "next", PromptIntent::Default, None),
+        "turn/start",
+    );
+    step(
+        &mut driver,
+        json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":"goal"}}}),
+    );
+    expect_context(&mut driver, usage("goal"), Some((42_000, 100_000)));
+    step(
+        &mut driver,
+        json!({"method":"turn/completed","params":{"threadId":"root","turn":{"id":"goal","status":"completed"}}}),
+    );
+    let mut late = usage("goal");
+    late["params"]["tokenUsage"]["modelContextWindow"] = json!(200_000);
+    assert!(step(&mut driver, late).is_empty());
+    step(
+        &mut driver,
+        json!({"id":start["id"],"result":{"turn":{"id":"mine"}}}),
+    );
+    assert_eq!(driver.active_turn.as_deref(), Some("mine"));
+    assert!(driver.view().meta.context.is_none());
+}
+
+/// The old conversation still owns the reading when a clear is refused.
+/// A fresh root on the same model must wait for its own report.
+#[test]
+fn context_follows_only_a_committed_clear() {
+    let mut driver = running();
+    expect_context(&mut driver, usage("one"), Some((42_000, 100_000)));
+    step(&mut driver, finish());
+    for root in ["root", "new"] {
+        let mut out = Effects::observed(100);
+        driver
+            .on_input(DirectAgentInput::NewConversation, &plan(), 100, &mut out)
+            .unwrap();
+        let config = only(&out, "config/read");
+        let start = only(
+            &step(
+                &mut driver,
+                json!({"id":config["id"],"result":{"config":{"model_provider":"openai"},"layers":[]}}),
+            ),
+            "thread/start",
+        );
+        let mut candidate = opened();
+        candidate["thread"]["id"] = json!(root);
+        let out = step(&mut driver, json!({"id":start["id"],"result":candidate}));
+        assert_eq!(out.fresh_transcript, root == "new");
+        assert_eq!(driver.view().meta.context.is_some(), root == "root");
+    }
+}

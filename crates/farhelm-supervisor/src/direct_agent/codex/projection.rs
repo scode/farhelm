@@ -145,6 +145,17 @@ fn valid_key(key: &str) -> bool {
 }
 
 impl Projection {
+    /// Formats 11 and 12 could publish a held successor after a gap
+    /// with its original start time but no indication of the gap on
+    /// that turn. Every writer that could recover skipped at least
+    /// this many item IDs and answer revisions in end(). A committed
+    /// clear resets the answer counter. Neither counter dates the loss,
+    /// so this can rule a gap out, never prove which turn it affected.
+    pub(super) fn legacy_gap_possible(&self) -> bool {
+        const SKIP: u64 = 1 << 32;
+        self.next >= SKIP && self.answers.revision >= SKIP
+    }
+
     /// A fresh format 11 checkpoint predates the first item. Keep its
     /// original encoding, but never elide an eviction or a withdrawal.
     pub(super) fn is_default(&self) -> bool {

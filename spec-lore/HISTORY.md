@@ -20,6 +20,17 @@ where a later entry describes one of those decisions at more length, it repeats 
   The Mac loopback protections of 2026-12-22 still apply, including the refusal explanation even when that click reveals
   the address. See the maintainer's answers in plan `direct-agent-web-labels`.
 
+- 2026-12-27 (R-K9N6P, R-3VV6W, R-GB1W8, R-AE47K) In planning `codex-context-meter` the maintainer approved one
+  exception for display. The [app-server event](https://developers.openai.com/codex/app-server/#turn-events) doesn't
+  promise a measure of context occupancy.
+  [Codex's accounting](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/protocol/src/protocol.rs#L2655-L2697)
+  lets us use the latest call's total as a proxy. The maintainer wants instructions counted, so use the whole reported
+  window without subtracting the terminal's 12,000-token allowance. The reading can lag. A
+  [synthetic fill](https://github.com/openai/symphony/blob/main/elixir/docs/token_accounting.md#context-window) can give
+  just the increment, so clear the reading when the breakdown can't establish a normal call. Keep a valid reading
+  through supervisor updates when it fits. Never use it for permissions, billing, selection, dispatch or any automated
+  decision.
+
 - 2026-12-28 (R-3J7J9, R-6V6DF) The maintainer's TODO in `guard-recording-send` supersedes the exception accepted on
   2026-12-26. Either Send or Cancel can appear under the pointer after Continue. The second click must leave the
   recording running even if the microphone is still opening.
