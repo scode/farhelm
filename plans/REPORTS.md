@@ -3,6 +3,5 @@
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
 - [`order-configuration-transfer-results`](reports/order-configuration-transfer-results.report.md) landed 2026-12-28 in #7097: Keep import results through picker cancellation and record transfer failures before a waiting close resumes.
-- [`warn-on-command-tab-escalation`](reports/warn-on-command-tab-escalation.report.md) landed 2026-12-28 in #7105: Warn and offer Undo when a search pick from Command loosens the retained Agent permission.
 - [`skip-discard-on-card-return`](reports/skip-discard-on-card-return.report.md) landed 2026-12-28 in #7108: Skip immediate Discard actions when focus returns from an approval card.
 - [`retain-covered-download-results`](reports/retain-covered-download-results.report.md) landed 2026-12-28 in #7111: Keep covered saves and undismissed failures in Downloads when the session view disappears.
