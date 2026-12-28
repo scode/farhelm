@@ -51,6 +51,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 - 2026-12-28 (R-2D97P) A host can keep an old image for cleanup after a recipe switches to a base that cannot run in a
   container. The maintainer asked that the launcher show the current incompatibility before the image's history.
 
+- 2026-12-28 (R-EYQVX) The maintainer refined the December 24 and 27 decisions in `launcher-choices-and-undo`. Typing
+  `farhelm` could select an unrelated recent project solely because the agent’s name ended in “(Farhelm)”. Require a
+  usable match beyond that suffix for recent setups to win, and highlight the first such setup in the existing order. A
+  matching folder can still change the destination.
+
 - 2026-12-27 (R-EYQVX, R-PZ31S) The exception to the December 24 ranking decision is a fixed folder. Typing `farhelm`
   and pressing Enter could pick a folder the launcher would immediately refuse. A recent setup can still fill a draft
   for a new sandbox or container because it brings its own destination. In Replace with and Restart with, the original

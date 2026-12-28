@@ -1438,9 +1438,9 @@ fn a_bare_label_lists_its_whole_kind() {
 }
 
 /// Direct agents say who draws their interface in parentheses, and people keep Farhelm's own checkouts in folders
-/// named after it (R-EYQVX). With an editable folder, `helm` preselects a matching saved folder, or a setup if no
-/// folder matches, and lists both agents last. `h` lists them last too, even though Bash and Zsh match by name in their
-/// own group. Without a folder or setup, `farhelm` picks the first direct agent, as `harness:farhelm` always does.
+/// named after it (R-EYQVX). With an editable folder, `helm` preselects a matching saved folder or, failing that,
+/// a setup in a matching folder. Both agents come last, even for `h` which also matches Bash and Zsh in their own
+/// group. Without a folder or setup, `farhelm` picks the first direct agent, as `harness:farhelm` always does.
 #[test]
 fn an_agent_found_only_in_parentheses_ranks_below_folders_and_setups() {
     let agent = Row::Harness(LaunchHarness::CodexDirect);
@@ -1507,6 +1507,69 @@ fn retired_setup() -> LaunchHistoryEntry {
     let mut entry = launch("/farhelm-old", LaunchHarness::Codex, None);
     entry.selection = super::recents_view_tests::retired_container(entry.selection);
     entry
+}
+
+/// Typing `farhelm` shouldn't change projects just because a previous session used a direct agent.
+/// Even a retired project match can't promote those setups. Explicit searches still offer them in order.
+#[test]
+fn suffix_only_setups_yield_to_agents_with_either_folder_policy() {
+    let weak = launch("/other", LaunchHarness::CodexDirect, None);
+    let another = launch("/elsewhere", LaunchHarness::AntigravityAcp, None);
+    for folder_fixed in [false, true] {
+        for launches in [
+            vec![weak.clone(), another.clone()],
+            vec![retired_setup(), weak.clone()],
+        ] {
+            let setups: Vec<_> = launches.iter().cloned().map(recent).collect();
+            let draft = Draft {
+                folder_fixed,
+                ..with_history(None, launches, &[])
+            };
+            let scoped = draft.search("recent:farhelm");
+            assert_eq!(scoped.rows, setups);
+            assert_eq!(scoped.default, 0);
+            let agents = draft.rows("harness:farhelm");
+            assert_eq!(agents[0], Row::Harness(LaunchHarness::CodexDirect));
+            let result = draft.search("FaRhElM");
+            assert_eq!(result.rows[result.default], agents[0]);
+            assert_eq!(result.rows, [agents, setups].concat());
+        }
+    }
+}
+
+/// A direct agent's suffix mustn't mask a second hit in the destination or model. Scope model
+/// suggestions to another agent so the setup competes with agents without a separate past-model row.
+#[test]
+fn the_first_usable_match_beyond_the_suffix_wins_without_reordering_history() {
+    let weak = launch("/other", LaunchHarness::CodexDirect, None);
+    let retired = retired_setup();
+    let last = launch("/farhelm-last", LaunchHarness::Claude, None);
+    for folder_fixed in [false, true] {
+        for first in [
+            launch("/Farhelm", LaunchHarness::CodexDirect, None),
+            launch(
+                "/work",
+                LaunchHarness::CodexDirect,
+                Some("my-Farhelm-model"),
+            ),
+        ] {
+            let launches = vec![weak.clone(), retired.clone(), first.clone(), last.clone()];
+            let setups: Vec<_> = launches.iter().cloned().map(recent).collect();
+            let draft = Draft {
+                folder_fixed,
+                ..with_history(Some(LaunchHarness::Claude), launches, &[])
+            };
+            let scoped = draft.search("recent:farhelm");
+            assert_eq!(scoped.rows, setups);
+            assert_eq!(scoped.default, 0);
+            let result = draft.search("farhelm");
+            assert_eq!(result.rows[result.default], recent(first));
+            assert_eq!(
+                result.rows,
+                [setups, draft.rows("harness:farhelm")].concat()
+            );
+        }
+    }
 }
 
 /// A new environment fixes its folder but a whole setup can take the draft elsewhere. Skip the retired container
