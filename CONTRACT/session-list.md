@@ -109,7 +109,8 @@ sessions-lifecycle, and the main pane in session-view.
   restarting or being replaced, and leaves out with a line saying so a session whose environment is busy.
 - R-T6SEX: Restart/Replace is unavailable with a reason while no marked session could start, and waits during a host
   change. A row reached while the host change is in flight is not sent, and a row that by then shows another run or
-  would get a different action is skipped with a line saying why.
+  would get a different action is skipped with a line saying why. If the row of a failed session isn't listed by then,
+  its Restart goes ahead without that check (accepted, R-4B1FS).
 - R-E517W: Restart/Replace rows show the ordinary progress and refusals, a Replace's YOLO question asks on its row (the
   open session's moves as R-1QBY8 says while that row is not listed), and a keyboard press that asks nothing moves focus
   to the marked count (focus after a question: R-0Q647, R-WDCMN).
@@ -668,6 +669,10 @@ A session waiting for its turn after the press or the answer is not sent either 
 different action (R-T6SEX), it would lose an unsent draft or recovery text the user wasn't warned about, or it is no
 longer one Restart/Replace is offered for (R-3V5KZ).
 
+Accepted gap: if the list no longer holds the row at its turn (a filter hides it, say), a Restart of a failed session
+goes ahead even if the session was restarted and failed again meanwhile. Why: it is still failed, and its conversation
+continues.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::retry_after_a_refused_restart_asks_before_replacing,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::retry_after_a_refused_restart_respects_skip,
@@ -719,7 +724,8 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_session_in_a
 
 While no marked session could start, the button is unavailable and says why. While a host change is in flight the button
 waits, with that reason as its help, and a row reached in that state is not sent; nor is a row whose state changed while
-it waited so that it now shows another run or would get something else, which says so instead.
+it waited so that it now shows another run or would get something else, which says so instead. R-4B1FS says what happens
+to a session whose row isn't listed at its turn.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::the_button_is_unavailable_while_no_marked_session_could_start,

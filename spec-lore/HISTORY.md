@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-4B1FS, R-T6SEX) The maintainer chose to keep restarting a waiting failed session whose row isn't listed,
+  even if it was restarted and failed again meanwhile. Source: triage outcome
+  `trailing-filtered-restart-forgets-run-change.md`.
+
 - 2026-12-28 (R-7KJS4) The maintainer chose to keep closing a further tab that opens while a session in a confirmed
   batch waits for its turn. Skipping the session instead was turned down. Source: triage outcome
   `trailing-queued-replace-closes-late-tab.md`.

@@ -690,9 +690,10 @@ impl Target {
     /// guard, or stands for another run ([`Start::same_run`]: a Restart's request is the same for both). This also
     /// checks the first row, whose offer may have changed since the bar drew.
     ///
-    /// A filter or a failed listing can hide an admitted row (R-7VQSH). Send its original host-qualified key and
-    /// require the same live check as for a visible row. Even a visible row may still be missing a conversation
-    /// report that's waiting at the supervisor.
+    /// A filter or a failed listing can hide an admitted row (R-7VQSH). There is then nothing to compare, so only the
+    /// draft check applies here. The supervisor still checks that the session qualifies (R-M429Y), but a Restart doesn't
+    /// tell it which failed run was shown, so a newer one is restarted too (accepted, R-4B1FS). Even a visible row may
+    /// still be missing a conversation report that's waiting at the supervisor.
     fn changed_since_press(&self, cx: &App) -> bool {
         let Guard::Start(start) = self.guard else {
             return false;

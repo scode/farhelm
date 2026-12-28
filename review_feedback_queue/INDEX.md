@@ -24,10 +24,6 @@ consequences.
   containing an in-progress export can leave a partial file behind even on normal quit. It may contain the credentials
   the user chose to include.
 
-- [`trailing-filtered-restart-forgets-run-change.md`](trailing-filtered-restart-forgets-run-change.md) — Likely, based
-  on source inspection. A marked Restart waiting behind another session can stop a newer failed agent if its row leaves
-  the list before its turn, even when the app already saw the change.
-
 - [`trailing-bulk-replace-warning-below-fold.md`](trailing-bulk-replace-warning-below-fold.md) — After reviewing the
   list and returning to its top, a user can confirm the same-looking batch while a session further down has gained its
   first shell. That shell can be ended without a visible update.
