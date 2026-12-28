@@ -6,7 +6,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [landing 8ee32f] `reopen-bare-command-choices.md` — Let Enter reopen /model and /effort choices after Escape.
 - [complete] `remember-skipped-tracking.md` — Explain skipped conversation tracking after reopening a session.
 - [landing 2338d1] `report-ssh-output-before-exit.md` — Explain early host output on direct and container SSH session failures.
-- [complete] `explain-ssh-probe-output.md` — Show early SSH output in Setup, Update and Uninstall reports.
+- [landing e57a9c] `explain-ssh-probe-output.md` — Show early SSH output in Setup, Update and Uninstall reports.
 - [complete] `test-session-greeting-timeout.md` — Test greeting timeout and diagnostic privacy through the full SSH session connection.
 - [complete] `order-configuration-transfer-results.md` — Keep import results through picker cancellation and record transfer failures before a waiting close resumes.
 - [complete] `absorb-upload-dismiss-clicks.md` — Keep repeated upload Dismiss clicks out of terminal and chat while accepting the next independent click.
