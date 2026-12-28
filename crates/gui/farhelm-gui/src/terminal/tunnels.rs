@@ -265,7 +265,7 @@ pub(crate) fn opened_elsewhere(session: &str, cx: &mut App) {
 /// plain click does; Cmd with Shift, Control, Option or fn has other meanings or none.
 ///
 /// It says nothing about whether the link was offered a tunnel, or whether its display was in view at the press:
-/// [`Destination::admit`] decides those, for every surface.
+/// [`Destination::admit_route`] decides those, for every surface.
 pub(crate) fn is_open_gesture(modifiers: Modifiers, platform: Platform) -> bool {
     platform == Platform::Mac
         && modifiers.platform
@@ -300,7 +300,7 @@ pub(crate) enum Destination {
     },
 }
 
-/// Where an admitted click on a web link goes ([`Destination::admit`]).
+/// Where an admitted click on a web link goes ([`Destination::admit_route`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Route {
     /// Open the parsed address in this Mac's browser.
@@ -320,6 +320,16 @@ pub(crate) const DESTINATION_CHANGED: &str =
     "The link destination changed. Move the pointer away and hover again.";
 
 impl Destination {
+    /// Cmd alone asks for a tunnel only where locality makes the distinction. Keep that choice even if no
+    /// tunnel can carry the link, so admission can refuse it without falling back to this Mac's browser.
+    pub(crate) fn click_route(&self, modifiers: Modifiers, platform: Platform) -> Route {
+        if matches!(self, Self::Remote { .. }) && is_open_gesture(modifiers, platform) {
+            Route::Tunnel
+        } else {
+            Route::Browser
+        }
+    }
+
     /// The line to add to the hover. A program hyperlink can already have a panel while the read is outstanding.
     pub(crate) fn hint(self) -> Option<HostSentence> {
         match self {
@@ -328,18 +338,28 @@ impl Destination {
         }
     }
 
-    /// Decide a completed click on a web link, or say why it is refused. `self` and `visibility` are what the press saw,
+    /// Translate a terminal click into a route. `self` and `visibility` are what the press saw,
     /// `current` what is true at the release: a reply after mouse down can invalidate a click, never supply the
     /// disclosure it lacked at the press.
-    ///
-    /// Terminals and directly integrated agents' transcripts both open links only by this answer, so neither can send a
-    /// Cmd-click on a remote loopback link to this Mac's browser (R-47Y29).
     pub(crate) fn admit(
         &self,
         current: Self,
         visibility: Result<(), super::disclosure::Hidden>,
         modifiers: Modifiers,
         platform: Platform,
+    ) -> Result<Route, &'static str> {
+        self.admit_route(current, visibility, self.click_route(modifiers, platform))
+    }
+
+    /// Check the route the user chose against both the disclosure and the live destination. An explicit
+    /// tunnel request stays a tunnel request even if the offer disappears before activation.
+    /// Terminals and chat transcripts share this decision so neither can send a Cmd-click
+    /// on a remote loopback link to this Mac's browser (R-47Y29).
+    pub(crate) fn admit_route(
+        &self,
+        current: Self,
+        visibility: Result<(), super::disclosure::Hidden>,
+        route: Route,
     ) -> Result<Route, &'static str> {
         if *self == Self::Unknown {
             return Err(
@@ -350,11 +370,15 @@ impl Destination {
             return Err(DESTINATION_CHANGED);
         }
         visibility.map_err(super::disclosure::Hidden::link_words)?;
-        match self {
-            Self::Remote { tunnelable, .. } if is_open_gesture(modifiers, platform) => {
-                tunnelable.then_some(Route::Tunnel).ok_or(NO_TUNNEL)
-            }
-            _ => Ok(Route::Browser),
+        match (route, self) {
+            (Route::Browser, _)
+            | (
+                Route::Tunnel,
+                Self::Remote {
+                    tunnelable: true, ..
+                },
+            ) => Ok(route),
+            (Route::Tunnel, _) => Err(NO_TUNNEL),
         }
     }
 }

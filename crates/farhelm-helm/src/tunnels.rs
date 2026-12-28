@@ -1144,6 +1144,42 @@ mod tests {
         serde_json::from_slice(&to_bytes(response.into_body(), 16 * 1024).await.unwrap()).unwrap()
     }
 
+    /// One Cmd-click must reach the native opener exactly once, at the listener's address.
+    /// A second open can consume a single-use link. The approval card exercises a different
+    /// entry point, so send the same request as the transcript and observe the callback.
+    #[farhelm_testtrace::test]
+    async fn a_tunnel_click_opens_only_the_rewritten_url_once() {
+        let openings = Arc::new(Mutex::new(Vec::new()));
+        let observed = Arc::clone(&openings);
+        let opener: crate::LinkOpener = Arc::new(move |url| {
+            observed.lock().unwrap().push(url.to_string());
+            Ok(())
+        });
+        let (harness, _) = remote(opener, Some("installation".into())).await;
+        consent(&harness, json!(true)).await;
+        let session = reference(&harness, &remote_key(&harness));
+        let response = harness
+            .router()
+            .oneshot(request(
+                Method::POST,
+                &format!("/api/sessions/{session}/tunnels/open"),
+                json!({"url": "http://127.0.0.1:5173/example/"}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let listing = list(&harness).await;
+        let tunnels = listing["tunnels"].as_array().unwrap();
+        assert_eq!(tunnels.len(), 1);
+        assert_eq!(tunnels[0]["remote_port"], 5173);
+        let port = tunnels[0]["local_port"].as_u64().unwrap();
+        assert_ne!(port, 5173);
+        assert_eq!(
+            *openings.lock().unwrap(),
+            [format!("http://127.0.0.1:{port}/example/")]
+        );
+    }
+
     /// Disabled consent and invalid/local/native-ineligible requests must not publish or open.
     #[farhelm_testtrace::test]
     async fn create_refusals_precede_listener_and_opener() {

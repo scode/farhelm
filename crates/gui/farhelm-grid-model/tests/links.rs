@@ -1763,7 +1763,8 @@ fn an_explicit_label_over_the_row_budget_is_incomplete_from_every_row() {
 
 /// The text budget applies independently of the row count. One extra UTF-16 unit makes the whole label unreadable
 /// from either end, so moving the pointer cannot trade an incomplete warning for a partial label. Only the
-/// hovered stretch remains underlined, including when the last cell holds more than one UTF-16 unit.
+/// hovered stretch remains underlined. The same text supplied directly must cross the budget at exactly
+/// the same point, even when the last cell holds more than one UTF-16 unit.
 #[test]
 fn an_explicit_label_over_the_text_budget_is_incomplete_from_every_row() {
     let text = "a".repeat(128);
@@ -1773,6 +1774,9 @@ fn an_explicit_label_over_the_text_budget_is_incomplete_from_every_row() {
         // Both last cells hold two scalars. The supplementary variation selector takes an extra UTF-16 unit.
         rows.push(json!({"w":false,"r":[[0,126,prefix,[0,-1,-1],0],[126,1,last,[0,-1,-1],0]]}));
         let grid = model(128, rows, vec![json!(["tag", "https://example.test/"])]);
+        let label = format!("{}{prefix}{last}", text.repeat(63));
+        let shown = LinkDisclosure::labelled(&label, "https://example.test/").unwrap();
+        assert_eq!(shown.warning, expected, "last cell {last:?}");
         for line in [0, 32, 63] {
             let link = grid.link_at(Position { line, col: 0 }).unwrap();
             if expected.is_some() {
@@ -1888,6 +1892,7 @@ fn stretches_of_a_one_row_label_are_judged_on_their_own() {
 /// mismatch, `https://ｅxample.com/x` (a fullwidth letter) is disguised and `example.com@evil.test/x` is credentials,
 /// each quoting its address as written and its parsed form; `https://exa<U+FEFF>mple.com/x` is disguised, and the
 /// invisible character stays in the quoted address for the display to escape, though the URL parser drops it.
+/// Passing the same label directly must preserve that evidence, including the character that needs escaping.
 #[test]
 fn each_address_reason_reaches_the_hover() {
     // Wire runs: printable ASCII flows one byte per cell; any other character is a cell of its own, with a zero-width
@@ -1937,6 +1942,8 @@ fn each_address_reason_reaches_the_hover() {
         assert_eq!(shown.address.as_deref(), Some(label), "{label}");
         assert_eq!(shown.address_parsed.as_deref(), parsed, "{label}");
         assert_eq!(shown.more, 0);
+        let direct = LinkDisclosure::labelled(label, "https://example.com/x").unwrap();
+        assert_eq!(direct.warning.as_ref(), Some(&shown));
     }
 }
 
@@ -1944,12 +1951,18 @@ fn each_address_reason_reaches_the_hover() {
 /// omitted middle included: shortening it, as the old client did past 300 characters, let a spoof put the real place
 /// where nobody could read it. Spec: a hyperlink to a destination of almost 2,000 characters discloses all of it, and
 /// its host whole, both in the ordinary display (labelled `click here`) and in a warning (labelled with another site).
+/// Both surfaces shorten a 419-unit quote by omitting its middle 139 units but leave the destination alone.
 #[test]
 fn the_hover_discloses_a_long_destination_in_full() {
     let target = format!("https://example.test/{}", "a".repeat(1900));
-    for (label, warns) in [("click here", false), ("https://other.test/", true)] {
+    let long = format!("https://other.test/{}", "b".repeat(400));
+    for (label, warns) in [
+        ("click here", false),
+        ("https://other.test/", true),
+        (long.as_str(), true),
+    ] {
         let grid = model(
-            40,
+            450,
             vec![ascii(label, false, Some(0))],
             vec![json!(["tag", target])],
         );
@@ -1958,7 +1971,33 @@ fn the_hover_discloses_a_long_destination_in_full() {
         assert_eq!(disclosure.target, target, "{label}");
         assert_eq!(disclosure.host, "example.test", "{label}");
         assert_eq!(disclosure.warning.is_some(), warns, "{label}");
+        assert_eq!(
+            LinkDisclosure::labelled(label, &target).unwrap(),
+            disclosure
+        );
+        if label == long {
+            let warning = disclosure.warning.unwrap();
+            assert!(warning.label.contains("…[139 characters]…"));
+            assert_eq!(warning.address.as_deref(), Some(warning.label.as_str()));
+        }
     }
+}
+
+/// A browser parser can erase a tab or supply missing slashes. The transcript must reject such raw
+/// targets before normalization and must never disclose just the prefix of an oversized address.
+#[test]
+fn labelled_disclosures_require_a_bounded_strict_destination() {
+    for raw in [
+        "https://exa\tmple.test/",
+        "https:example.test",
+        "file:///tmp",
+    ] {
+        assert!(LinkDisclosure::labelled("read", raw).is_none(), "{raw:?}");
+    }
+    let prefix = "https://example.test/";
+    let raw = format!("{prefix}{}", "x".repeat(8192 - prefix.len()));
+    assert_eq!(LinkDisclosure::labelled("read", &raw).unwrap().target, raw);
+    assert!(LinkDisclosure::labelled("read", &format!("{raw}x")).is_none());
 }
 
 /// The hover marks where the destination differs from the address the text mentions, so the user sees at a glance
@@ -1967,7 +2006,8 @@ fn the_hover_discloses_a_long_destination_in_full() {
 /// doesn't name as its host, so marking those would point at the wrong part. Spec: against its destination, a label
 /// mentioning another host marks that host in the destination; another path marks the path's differing middle; a
 /// disguised address, login details before a host, an address that doesn't parse, an address longer than the
-/// destination by a path, and the ordinary display mark nothing.
+/// destination by a path, and the ordinary display mark nothing. The same label in a transcript must
+/// name and mark exactly the same destination.
 #[test]
 fn only_a_plain_mismatch_marks_where_the_destination_differs() {
     let plain = |label: &str| json!([[0, label.len(), label, [0, -1, -1], 0]]);
@@ -2021,6 +2061,9 @@ fn only_a_plain_mismatch_marks_where_the_destination_differs() {
         );
         let link = grid.link_at(Position { line: 0, col: 0 }).unwrap();
         let disclosure = grid.link_disclosure(&link).unwrap();
+        assert!(matches!(link.kind, LinkKind::Osc { .. }));
+        let direct = LinkDisclosure::labelled(&link.label, target).unwrap();
+        assert_eq!(direct, disclosure);
         assert_eq!(
             reasons(&disclosure.warning),
             Vec::from_iter(reason),

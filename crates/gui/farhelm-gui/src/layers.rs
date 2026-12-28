@@ -1662,9 +1662,9 @@ impl Layer {
     }
 }
 
-/// Close `id` in `window` from inside the stack's own update (a subject going, an anchor's release), once that update
-/// has returned: closing updates the stack, which cannot be updated from inside itself.
-fn close_later(window: AnyWindowHandle, id: LayerId, cx: &mut App) {
+/// Close `id` after the current update releases its borrows, before another frame can
+/// draw a withdrawn subject. Closing updates the stack, which cannot update itself.
+pub(crate) fn close_later(window: AnyWindowHandle, id: LayerId, cx: &mut App) {
     cx.defer(move |cx| {
         // The window may have closed meanwhile; then there is nothing left to close.
         let _ = window.update(cx, |_, window, cx| close_auto(id, window, cx));

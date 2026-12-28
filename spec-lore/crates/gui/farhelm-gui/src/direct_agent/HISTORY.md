@@ -4,6 +4,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-28 (R-99F5K, R-NFHM0) The maintainer chose to open a qualifying Markdown web label after full disclosure and
+  to cancel when the gesture changes route. An early click reveals only that occurrence. The source-text fold from
+  2026-12-21 would expand identical lines too, so these reveals stay separate from it. The Mac loopback rules of
+  2026-12-22 still apply. See the maintainer's answers in plan `direct-agent-web-labels`.
+
 - 2026-12-26 (R-F8PMQ) The maintainer chose to warn before quitting with drafts or partial answers in any session.
   Looking only at open editors would miss drafts kept across session switches and answers on forms the user put away.
   See R-WP6AH in the root history.

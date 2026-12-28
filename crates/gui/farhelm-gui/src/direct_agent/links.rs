@@ -1,10 +1,11 @@
 //! The transcript's clickable web addresses and file paths (R-Z6HX9: "web links and file paths are clickable").
 //!
-//! Nothing here recognizes a link or decides what a file is. Recognition is the terminal's own
+//! Recognition is the terminal's own
 //! ([`farhelm_grid_model::text_links`]: the printed-address and printed-path rules a terminal row is read by), and a
 //! file path goes through the terminal's file links ([`FileLinks`]) with a [`LinkRange::Span`] in place of grid cells,
 //! so its host check, disclosure, click, refusals, download and copy are the ones `CONTRACT/file-links.md` describes
-//! for a terminal. This module only maps the pointer to a link and back, through each row's [`TextProbe`].
+//! for a terminal. This module decides which Markdown labels can use a web address and maps the pointer to a link
+//! and back through each row's [`TextProbe`].
 //!
 //! - **Only unescaped host text links.** [`crate::host_text::HostText::plain_stretches`] checks each uninterrupted host value. Even
 //!   across a style change a link never contains or touches an escape (R-07RYQ), and an address hidden behind a
@@ -12,15 +13,16 @@
 //! - **An ordinary web address opens on click.** The printed address is the target, so it needs no destination
 //!   display (R-2VP7A). The click opens it through the platform opener, as a terminal's intercepted link click does.
 //!   The Terminal settings' link-click choice is about which of Farhelm and a terminal program gets a
-//!   click (R-VSRPH, R-MMYJW), and there is no program here to give it to. A Markdown label with a different
-//!   destination and a shortened path are disclosure controls (R-Z6HX9). No link may contain or touch either.
+//!   click (R-VSRPH, R-MMYJW), and there is no program here to give it to. A differing Markdown label needs a
+//!   destination display before it can open a web address. Other labels and shortened paths only open the line
+//!   (R-Z6HX9). No printed link may contain or touch a label or a shortened path.
 //!   Opening or closing the line holds back a link moved under a stationary pointer, silently.
 //! - **A loopback address in a remote session offers a tunnel, on a Mac, as in a terminal** (R-EAST9, R-Z6HX9,
 //!   R-99F5K). The session's tunnels, which its terminals share ([`Tunnels`]), are read as a terminal reads them
 //!   ([`tunnels::follow_loopback_hover`]), and the hover shows the terminal's destination display ([`DisclosureView`])
 //!   with the terminal's tunnel hint ([`Tunnels::destination`]). It names the host and port, offers ⌘-click to open
 //!   through a tunnel and says a plain click opens the address on this Mac. The terminal's tunnel gesture
-//!   ([`tunnels::Destination::admit`], Cmd alone) goes through [`Tunnels::open`] with its first-tunnel warning.
+//!   ([`tunnels::Destination::admit_route`], Cmd alone) goes through [`Tunnels::open`] with its first-tunnel warning.
 //!   Both clicks require a successful tunnel read and, for a remote session, a hint that has reached the screen and is
 //!   fully visible at the press. An address no tunnel can carry (too long, or on port 0) gets the same wait and display,
 //!   whose hint says so, and its ⌘-click is refused (R-47Y29).
@@ -57,7 +59,7 @@ use farhelm_grid_model::{LinkDisclosure, LinkKind, text_links, text_links_in_exc
 use farhelm_helm_client::Transfers;
 use farhelm_input_mapping::Platform;
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, DispatchPhase, Entity, IntoElement,
+    AnyElement, AnyView, App, AppContext as _, Bounds, Context, DispatchPhase, Entity, IntoElement,
     Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
     Point, SharedString, Styled, Subscription, WeakEntity, Window, div, px,
 };
@@ -100,7 +102,15 @@ pub(super) enum LinkTarget {
     /// The exact text [`web_target`] accepted. The terminal and the helm count these UTF-8 bytes for the
     /// tunnel limit (R-NFHM0). Percent encoding can make a path longer, and resolving `..` can make it shorter.
     Web(String),
-    /// A Markdown label or shortened path. Only its line or drawer can act on the click.
+    /// The label is the claim to check, `raw` the bytes the tunnel limit applies to. The original cell and span
+    /// distinguish even two identical links in a row whose earlier labels have since expanded.
+    Labelled {
+        label: String,
+        raw: String,
+        cell: usize,
+        span: usize,
+    },
+    /// A disclosure control or shortened path. Only its line or drawer can act on the click.
     Label,
     /// A printed path, checked and acted on by the file links.
     File(LinkRange),
@@ -109,8 +119,104 @@ pub(super) enum LinkTarget {
 /// Identify destinations where the sentence is built. A partial match in a destination
 /// must never become a live link, even if the layout of the surrounding prose changes.
 pub(super) enum MarkdownPart<'a> {
-    Prose(&'a [super::transcript::Span]),
+    /// Keep the original index even when revealing an earlier address splits the prose into more host values.
+    Prose(usize, &'a [super::transcript::Span]),
     Destination,
+}
+
+/// The same decisions govern the spelling of a line and what a click on that spelling does. Classify the labels
+/// before inserting any destinations. Otherwise opening a line could split an ambiguous address and make it live.
+#[derive(Default)]
+pub(super) struct Markdown<'a> {
+    pub(super) parts: Vec<MarkdownPart<'a>>,
+    pub(super) web: BTreeMap<usize, LinkTarget>,
+    pub(super) over_limit: bool,
+}
+
+/// Look at the compact, escaped line before any path shortening. A label can itself claim to be a different
+/// address, but that claim must be visible in full and must belong to the label alone.
+pub(super) fn web_labels(
+    compact: &HostSentence,
+    spans: &[super::transcript::Span],
+    column: Option<usize>,
+    limit: usize,
+) -> BTreeMap<usize, LinkTarget> {
+    let mut web = BTreeMap::new();
+    let Some(prose) = compact.host_parts().next() else {
+        return web;
+    };
+    let mut printed = Vec::new();
+    let labels = prose.value.plain_stretches(|text| {
+        printed = text_links(text);
+        prose
+            .styles
+            .iter()
+            .zip(spans)
+            .filter(|((range, _), span)| {
+                span.target.is_some() && (column.is_none() || !beside_pipe(text, range))
+            })
+            .map(|((range, _), _)| range.clone())
+            .collect()
+    });
+    let mut labels = labels.into_iter().peekable();
+    for (span, ((range, _), run)) in prose.styles.iter().zip(spans).enumerate() {
+        let Some(raw) = &run.target else { continue };
+        let Some((_, label)) = labels.next_if(|(found, _)| found == range) else {
+            continue;
+        };
+        // A variation selector can survive escaping next to the preceding span's emoji, then become a
+        // visible escape if a reveal splits the spans. Require this spelling in isolation too.
+        if label != run.text
+            || crate::host_text::HostText::from_host(label.as_str()).is_escaped()
+            || !whole_web_target(raw)
+        {
+            continue;
+        }
+        // Judge the compact spelling even while open. A shortened path keeps its line toggle.
+        let ambiguous = printed.iter().any(|(kind, hit)| {
+            if hit.end <= range.start || range.end <= hit.start {
+                return false;
+            }
+            hit.start < range.start
+                || range.end < hit.end
+                || (matches!(kind, LinkKind::Path)
+                    && hit.len() > limit
+                    && prose.value.path_omission(hit.clone(), limit).is_some())
+        });
+        if !ambiguous {
+            web.insert(
+                span,
+                LinkTarget::Labelled {
+                    label,
+                    raw: raw.clone(),
+                    cell: column.unwrap_or_default(),
+                    span,
+                },
+            );
+        }
+    }
+    // A link must not touch a fold control. Making one neighbour a control
+    // propagates that constraint through the run. Adjacent web links alone
+    // remain independent, including when they point at the same address.
+    let mut start = 0;
+    for run in spans.chunk_by(|a, b| a.target.is_some() && b.target.is_some()) {
+        let end = start + run.len();
+        if run.len() > 1 && (start..end).any(|i| !web.contains_key(&i)) {
+            for i in start..end {
+                web.remove(&i);
+            }
+        }
+        start = end;
+    }
+    web
+}
+
+/// Parsing alone can normalize away characters that the printed recognizer would have rejected. Demand the
+/// very same bytes from both checks. A balanced closing parenthesis stays, trailing prose punctuation doesn't.
+fn whole_web_target(raw: &str) -> bool {
+    !crate::host_text::HostText::from_host(raw).is_escaped()
+        && matches!(text_links(raw).as_slice(), [(LinkKind::Text, range)] if *range == (0..raw.len()))
+        && web_target(raw, true).is_some()
 }
 
 /// The table cell a sentence is.
@@ -118,9 +224,6 @@ pub(super) enum MarkdownPart<'a> {
 pub(super) struct InCell {
     /// Where its text starts in the row's, which tells the same path in two cells apart.
     pub(super) at: usize,
-    /// Whether to look for printed addresses and paths. They are looked for only in lines of a limited length, which a
-    /// long row's cells must not get around one by one. Labels keep their destinations either way.
-    pub(super) links: bool,
 }
 
 /// Which edges of a host value can be trusted as the ends of a link (R-NFHM0).
@@ -158,16 +261,16 @@ pub(super) fn linked(
     mut sentence: HostSentence,
     row: usize,
     cell: Option<InCell>,
-    markdown: Option<&[MarkdownPart<'_>]>,
+    markdown: Option<&Markdown<'_>>,
     limit: Option<usize>,
     source: Source,
 ) -> (HostSentence, Vec<LinkTarget>) {
     let base = cell.map_or(0, |cell| cell.at);
-    let mut whole = markdown.map(|_| {
-        let shown = sentence.shown_text();
-        let links = match cell {
-            Some(InCell { links: false, .. }) => Vec::new(),
-            _ => text_links(&shown),
+    let mut whole = markdown.map(|line| {
+        let links = if line.over_limit {
+            Vec::new()
+        } else {
+            text_links(&sentence.shown_text())
         };
         links.into_iter().peekable()
     });
@@ -175,18 +278,19 @@ pub(super) fn linked(
     let mut label_paths = Vec::new();
     let mut literal_links = Vec::new();
     for (ordinal, part) in sentence.host_parts().enumerate() {
-        let role = markdown.and_then(|parts| parts.get(ordinal));
+        let role = markdown.and_then(|line| line.parts.get(ordinal));
         let target = matches!(role, Some(MarkdownPart::Destination));
-        let labels: Vec<_> = if let Some(MarkdownPart::Prose(spans)) = role {
+        let labels: Vec<_> = if let Some(MarkdownPart::Prose(first, spans)) = role {
             debug_assert_eq!(part.styles.len(), spans.len());
             part.styles
                 .iter()
                 .zip(spans.iter())
-                .filter_map(|((range, _), span)| {
+                .enumerate()
+                .filter_map(|(i, ((range, _), span))| {
                     if span.literal_link && limit.is_some() {
-                        literal_links.push(range.clone());
+                        literal_links.push((part.index, range.clone()));
                     }
-                    span.target.as_ref().map(|_| range.clone())
+                    span.target.as_ref().map(|_| (range.clone(), first + i))
                 })
                 .collect()
         } else {
@@ -240,15 +344,17 @@ pub(super) fn linked(
             // path need not be the one that holds it.
             if labels
                 .iter()
-                .any(|label| label.start <= range.end && range.start <= label.end)
+                .any(|(label, _)| label.start <= range.end && range.start <= label.end)
             {
                 if limit.is_some()
                     && matches!(kind, Some(LinkKind::Path))
-                    && labels
-                        .iter()
-                        .any(|label| label.start <= range.start && range.end <= label.end)
+                    && labels.iter().any(|(label, i)| {
+                        label.start <= range.start
+                            && range.end <= label.end
+                            && !markdown.is_some_and(|line| line.web.contains_key(i))
+                    })
                 {
-                    label_paths.push(range);
+                    label_paths.push((part.index, range));
                 }
                 continue;
             }
@@ -265,45 +371,57 @@ pub(super) fn linked(
                 hits.push((part.index, range, action));
             }
         }
-        hits.extend(
-            labels
-                .into_iter()
-                .map(|range| (part.index, range, LinkTarget::Label)),
-        );
+        hits.extend(labels.into_iter().map(|(range, i)| {
+            let action = markdown
+                .and_then(|line| line.web.get(&i))
+                .cloned()
+                .unwrap_or(LinkTarget::Label);
+            (part.index, range, action)
+        }));
     }
     hits.sort_by_key(|(part, range, _)| (*part, range.start));
     let mut found = Vec::with_capacity(hits.len());
-    // Closed replies, attachments and folded titles have just one host value.
+    // A revealed address splits even a closed reply into several host values. Hit ranges are local to the
+    // value, while file links use offsets into the whole copied row. Earlier cuts shift only the latter.
     // Recognize once, before shortening. Re-scanning could turn a visible tail
     // into a file link, or bring an over-limit line back under the limit.
     let mut shift = 0isize;
+    let mut prior = 0isize;
+    let mut previous = None;
     let mut label_paths = label_paths.into_iter().peekable();
     for (part, mut range, mut action) in hits {
         if let Some(limit) = limit {
+            if previous != Some(part) {
+                prior += shift;
+                shift = 0;
+                previous = Some(part);
+            }
             let original_start = range.start;
             let original_end = range.end;
-            let shifted = |r: &std::ops::Range<usize>| {
-                r.start.saturating_add_signed(shift)..r.end.saturating_add_signed(shift)
-            };
-            range = shifted(&range);
+            range = original_start.saturating_add_signed(shift)
+                ..original_end.saturating_add_signed(shift);
             if let LinkTarget::File(LinkRange::Span { range: shown, .. }) = &mut action {
                 // Literal links keep their spelling, including while streaming.
                 // Compare original offsets, then account for earlier cuts even
                 // when the visible path itself stays whole.
-                let next = literal_links.partition_point(|r| r.end <= original_start);
+                let next = literal_links
+                    .partition_point(|(index, r)| (*index, r.end) <= (part, original_start));
                 if literal_links
                     .get(next)
-                    .is_none_or(|r| r.start >= original_end)
+                    .is_none_or(|(index, r)| *index != part || r.start >= original_end)
                     && let Some(short) = sentence.shorten_path(part, range.clone(), limit)
                 {
                     shift += short.end as isize - range.end as isize;
                     range = short;
                     action = LinkTarget::Label;
                 } else {
-                    *shown = shifted(shown);
+                    *shown = shown.start.saturating_add_signed(prior + shift)
+                        ..shown.end.saturating_add_signed(prior + shift);
                 }
             } else if action == LinkTarget::Label {
-                while let Some(path) = label_paths.next_if(|path| path.end <= original_end) {
+                while let Some((_, path)) =
+                    label_paths.next_if(|(index, path)| *index == part && path.end <= original_end)
+                {
                     let path = path.start.saturating_add_signed(shift)
                         ..path.end.saturating_add_signed(shift);
                     if let Some(short) = sentence.shorten_path(part, path.clone(), limit) {
@@ -352,6 +470,17 @@ pub(super) struct RowLinks {
 }
 
 impl RowLinks {
+    /// The whole painted footprint of a hit, including every continuation of a wrapped label.
+    fn boxes(&self, mut link: usize) -> Option<Vec<Bounds<Pixels>>> {
+        for (probe, count) in &self.texts {
+            if link < *count {
+                return probe.link_boxes(link);
+            }
+            link -= count;
+        }
+        None
+    }
+
     /// The link under `position` by its number in the row, and whether it can act.
     fn at(&self, position: Point<Pixels>) -> Option<(usize, bool)> {
         let mut first = 0;
@@ -372,7 +501,8 @@ struct Hover {
     /// The link's number within its row, in [`linked`] order.
     link: usize,
     target: LinkTarget,
-    /// Where the pointer was when it reached the link, which a file disclosure stays anchored by.
+    /// Where the pointer was when it reached the link, or when a drag that selected text ended on it. The display
+    /// stays anchored by this.
     at: Point<Pixels>,
 }
 
@@ -383,6 +513,25 @@ impl Hover {
     }
 }
 
+/// Only a reveal needs the view to change the row. A handled click has already acted or explained its refusal.
+pub(super) enum Release {
+    Reveal {
+        row: RowIdentity,
+        target: LinkTarget,
+    },
+    Handled,
+    Cancelled,
+}
+
+/// The evidence a Markdown label needs in addition to the checks a printed address gets.
+struct LabelPress {
+    row: RowIdentity,
+    boxes: Vec<Bounds<Pixels>>,
+    route: tunnels::Route,
+    /// A click before presentation or with too little room. Never upgrade it into an open on mouse up.
+    reveal: bool,
+}
+
 /// A primary press on a link, followed to its release (`attached`'s `LinkPress`).
 struct Press {
     row: usize,
@@ -391,10 +540,11 @@ struct Press {
     at: Point<Pixels>,
     /// The web link's destination at mouse down. A later answer cannot authorize an earlier press.
     destination: tunnels::Destination,
+    label: Option<LabelPress>,
     /// The disposition of the disclosure at mouse down, before the layer manager closes it.
     visibility: Result<(), Hidden>,
-    /// The file disclosure the press was about ([`disclosure::file_press_counts`]), by generation; a later disclosure
-    /// cannot borrow it.
+    /// The file disclosure the press was about ([`disclosure::file_press_counts`]), or the label's presented
+    /// disclosure. A later display cannot borrow either press.
     disclosure: Option<u64>,
     /// Why this link, a downloadable file's, was held back at the press ([`TranscriptLinks::held_back_file`]): it can
     /// explain a refusal but cannot transfer.
@@ -405,20 +555,23 @@ struct Press {
 type Held = (usize, usize, LinkTarget);
 
 /// The destination display beside the pointer (`attached`'s `Disclosure`): a file path's whose check found a
-/// downloadable file or one over the download limit, or a remote loopback address's carrying its host-and-port line. An
-/// address with no such line gets none, as a printed address in a terminal does.
+/// downloadable file or one over the download limit, a remote loopback address's carrying its host-and-port line,
+/// or a Markdown web label's on any platform.
 ///
 /// A display belongs to one occurrence of its link, by row and number in the row as a [`Hover`] is (R-NFHM0), not to
-/// its target alone. A web target is only the printed address, so two copies of one address in a reply are the same
+/// its target alone. For a printed address, two copies of one address in a reply are the same
 /// target, and a display keyed by target would carry over from one copy to the other when the pointer moves straight
 /// between them: anchored by the first copy, or, if the first copy's display was put away with Escape, not shown at
 /// all, so a click on the second copy would be refused for want of a display. A terminal avoids this by keying its
 /// display by cells.
 struct Disclosure {
+    window: gpui::AnyWindowHandle,
+    /// A withdrawn occurrence cannot lend its panel to a later row, even if the row index and text match.
+    retired: bool,
     /// The link's row and its number within the row, in [`linked`] order: which copy of the target this display is for.
     occurrence: (usize, usize),
     link: LinkTarget,
-    /// The host-and-port line a remote loopback address's display carries; `None` for a file's.
+    /// Only a remote loopback link gets the extra host-and-port line.
     hint: Option<HostSentence>,
     at: Point<Pixels>,
     /// Which display this is, counting every one the transcript opened: its anchor's key.
@@ -436,8 +589,16 @@ impl Disclosure {
     /// Whether this display is for link `link` of row `row`, pointing at `target`: the occurrence a hover or a press
     /// is on, not merely the same address printed elsewhere.
     fn shows(&self, row: usize, link: usize, target: &LinkTarget) -> bool {
-        self.occurrence == (row, link) && self.link == *target
+        !self.retired && self.occurrence == (row, link) && self.link == *target
     }
+}
+
+/// A correction can leave part of a frame usable. A tab switch or a new
+/// snapshot retires the entire frame, even if corrections arrive afterward.
+enum TranscriptFrame {
+    Hidden,
+    Drawn,
+    Edited,
 }
 
 /// The transcript's link state: the file links it checks through, each row's links as last drawn, and the hover,
@@ -448,20 +609,21 @@ pub(super) struct TranscriptLinks {
     /// index later. A row that is left out has none here, so nothing goes on being hovered, pressed or held on it.
     /// Replaced on every draw and emptied when a shell tab hides the transcript.
     rows: BTreeMap<usize, (RowIdentity, RowLinks)>,
-    /// The transcript was drawn and no shell tab has hidden it since ([`TranscriptLinks::is_drawn`]).
-    drawn: bool,
+    frame: TranscriptFrame,
     hover: Option<Hover>,
     /// A fold can move a link under a stationary pointer. Capture that link on the next paint,
     /// separately from a refusal (which row rebuilds invalidate). A different link brought
     /// there later by scrolling or following new output gets its usual hover.
     folded_at: Option<(Point<Pixels>, Option<Hover>)>,
     press: Option<Press>,
-    /// Whether text moved under the pointer since the primary button was last pressed, by a table
-    /// ([`TranscriptLinks::table_moved`]) or by the space above a short transcript ([`TranscriptLinks::rows_moved`]).
-    /// The release then isn't a click on what the user pressed, whatever it lands on ([`TranscriptLinks::disturbed`]).
-    moved_since_press: bool,
-    /// The press's disclosure disposition, taken in the capture phase, before the layer manager can close the display.
-    press_visibility: Option<Result<(), Hidden>>,
+    /// A label took the primary press or text moved under it. GPUI can still send the enclosing row a click
+    /// after mouse up, but it mustn't toggle a fold ([`TranscriptLinks::disturbed`]).
+    suppress_row_click: bool,
+    /// A reveal can move the original label away from the next press in the series.
+    /// Keep that press from erasing a refusal or activating whatever took its place.
+    label_series: bool,
+    /// Capture precedes layer dismissal. Only the row that also gets the bubble event can start this press.
+    captured: Option<Press>,
     disclosure: Option<Disclosure>,
     disclosure_anchor: Option<Anchor>,
     disclosures: u64,
@@ -542,11 +704,12 @@ impl TranscriptLinks {
         cx: &mut Context<DirectAgentView>,
     ) -> Self {
         let view = cx.weak_entity();
-        // Under the veil the overlay that holds the file status line isn't drawn either.
+        // A correction or snapshot retires row listeners without hiding
+        // the status line. Only leaving the chat or dimming it hides both.
         let on_screen = move |cx: &App| {
             view.upgrade().is_some_and(|view| {
                 let view = view.read(cx);
-                view.links.is_drawn() && !view.is_inert()
+                !view.is_hidden() && !view.is_inert()
             })
         };
         let files = cx.new(|_| FileLinks::new(session, transfers, on_screen));
@@ -558,12 +721,13 @@ impl TranscriptLinks {
         TranscriptLinks {
             files,
             rows: BTreeMap::new(),
-            drawn: false,
+            frame: TranscriptFrame::Hidden,
             hover: None,
             folded_at: None,
             press: None,
-            moved_since_press: false,
-            press_visibility: None,
+            suppress_row_click: false,
+            label_series: false,
+            captured: None,
             disclosure: None,
             disclosure_anchor: None,
             disclosures: 0,
@@ -592,10 +756,10 @@ impl TranscriptLinks {
 
     /// The session's shared destination for a web link, or `Direct` for a path whose click uses the file check.
     /// A transcript has no program to own a click, so the terminal's link-click choice never withholds an offer
-    /// here (R-VSRPH). Every web address in one is printed text, so all are held to that strict spelling.
-    fn destination(&self, target: &LinkTarget, cx: &App) -> tunnels::Destination {
+    /// here (R-VSRPH). Labels and printed links both require the strict printed-address spelling.
+    pub(super) fn destination(&self, target: &LinkTarget, cx: &App) -> tunnels::Destination {
         match target {
-            LinkTarget::Web(url) => self
+            LinkTarget::Web(url) | LinkTarget::Labelled { raw: url, .. } => self
                 .tunnels
                 .read(cx)
                 .destination(url, true, self.platform, cx),
@@ -614,14 +778,63 @@ impl TranscriptLinks {
         rows: BTreeMap<usize, (RowIdentity, RowLinks)>,
         cx: &mut Context<DirectAgentView>,
     ) {
-        self.drawn = true;
+        self.frame = TranscriptFrame::Drawn;
         let was = std::mem::replace(&mut self.rows, rows);
+        self.retire_missing(
+            |row, now| was.get(&row).is_some_and(|(before, _)| *before == now),
+            cx,
+        );
+    }
+
+    /// An edited frame still has row listeners. A plain press can start
+    /// a drag there if the row cache vouches for the anchor.
+    pub(super) fn has_frame(&self) -> bool {
+        !matches!(self.frame, TranscriptFrame::Hidden)
+    }
+
+    /// A replacement can arrive before another draw. Keep the last painted probes
+    /// only for rows whose source and text are unchanged. A later paint still checks
+    /// whether a surviving label moved away from the press.
+    pub(super) fn retain_rows(
+        &mut self,
+        keep: impl Fn(usize, RowIdentity) -> bool,
+        cx: &mut Context<DirectAgentView>,
+    ) {
+        self.frame = TranscriptFrame::Edited;
+        let before = self.rows.len();
+        self.rows.retain(|&row, (identity, _)| keep(row, *identity));
+        if self.rows.len() != before {
+            self.retire_missing(|_, _| true, cx);
+            // An answer can arrive before follow_hover runs on the next frame.
+            // Drop the outgoing check now, even if the pointer already left.
+            if self.files.read(cx).tracking() != self.hovered_file() {
+                self.files
+                    .update(cx, |files, cx| files.follow(None, self.platform, cx));
+            }
+            if self.disclosure.as_ref().is_some_and(|shown| shown.retired) {
+                self.close_disclosure(cx);
+            }
+        }
+    }
+
+    /// Observe cancellation before another render can reconcile the hover.
+    #[cfg(test)]
+    pub(super) fn tracking_file(&self, cx: &App) -> bool {
+        self.files.read(cx).tracking().is_some()
+    }
+
+    /// A row number can survive even when the reply that supplied it is gone.
+    fn retire_missing(
+        &mut self,
+        same: impl Fn(usize, RowIdentity) -> bool,
+        cx: &mut Context<DirectAgentView>,
+    ) {
         let rows = &self.rows;
         let holds = |row: usize, link: usize, target: &LinkTarget| {
-            let (Some((before, _)), Some((now, links))) = (was.get(&row), rows.get(&row)) else {
+            let Some((now, links)) = rows.get(&row) else {
                 return false;
             };
-            before == now && links.targets.get(link) == Some(target)
+            same(row, *now) && links.targets.get(link) == Some(target)
         };
         let ended = |place: Option<(usize, usize, &LinkTarget)>| {
             place.is_some_and(|(row, link, target)| !holds(row, link, target))
@@ -632,6 +845,12 @@ impl TranscriptLinks {
         let refused = ended(refused.map(|(row, link, target)| (*row, *link, target)));
         let hover = ended(hover.map(|hover| (hover.row, hover.link, &hover.target)));
         let press = ended(press.map(|press| (press.row, press.link, &press.target)));
+        if let Some(shown) = &mut self.disclosure
+            && !holds(shown.occurrence.0, shown.occurrence.1, &shown.link)
+        {
+            shown.retired = true;
+        }
+        self.captured = None;
         if refused {
             self.end_hold();
             cx.notify();
@@ -648,18 +867,27 @@ impl TranscriptLinks {
     /// be no next frame to notice the empty hover. A save or copy already started belongs to the user
     /// and outlives the hover, just as it does when the pointer moves away.
     pub(super) fn hidden(&mut self, cx: &mut Context<DirectAgentView>) {
+        self.close_disclosure(cx);
         self.drawn(BTreeMap::new(), cx);
-        self.drawn = false;
+        self.frame = TranscriptFrame::Hidden;
         self.files
             .update(cx, |files, cx| files.follow(None, self.platform, cx));
     }
 
-    /// Whether the transcript is on screen. A hidden tab has nothing to press, even while GPUI still dispatches to the
-    /// previous frame's listeners, so every one of them has to ask.
-    ///
-    /// A row's own listener needs to know no more than this. It was drawn in the last frame, or it wouldn't be there.
+    /// A replacement can withdraw a Codex preview. The popover owns a
+    /// second copy and would otherwise paint once after its anchor went.
+    fn close_disclosure(&mut self, cx: &mut Context<DirectAgentView>) {
+        if let Some(shown) = self.disclosure.take()
+            && let Some(layer) = shown.layer
+        {
+            layers::close_later(shown.window, layer, cx);
+        }
+    }
+
+    /// Whether the last frame can still start a gesture without checking its
+    /// particular row. A hidden tab has no surviving probes either.
     pub(super) fn is_drawn(&self) -> bool {
-        self.drawn
+        matches!(self.frame, TranscriptFrame::Drawn)
     }
 
     /// Web links underline immediately, even while a loopback address awaits the helm's answer. Paths underline
@@ -681,7 +909,7 @@ impl TranscriptLinks {
     /// Hover feedback identifies web links before click admission. A path needs a ready file at that very place.
     fn acts(&self, target: &LinkTarget, cx: &App) -> bool {
         match target {
-            LinkTarget::Web(_) | LinkTarget::Label => true,
+            LinkTarget::Web(_) | LinkTarget::Labelled { .. } | LinkTarget::Label => true,
             LinkTarget::File(link) => self.file_ready(link, cx),
         }
     }
@@ -705,9 +933,15 @@ impl TranscriptLinks {
     /// Ask the file links about the hovered path, after this frame, and the session's tunnels about a hovered loopback
     /// address ([`tunnels::follow_loopback_hover`]). Leaving a path drops its check.
     pub(super) fn follow_hover(&self, cx: &mut Context<DirectAgentView>) {
-        let loopback = self.hover.as_ref().is_some_and(
-            |hover| matches!(&hover.target, LinkTarget::Web(url) if tunnels::loopback_link(url, true).is_some()),
-        );
+        let loopback = self
+            .hover
+            .as_ref()
+            .is_some_and(|hover| match &hover.target {
+                LinkTarget::Web(raw) | LinkTarget::Labelled { raw, .. } => {
+                    tunnels::loopback_link(raw, true).is_some()
+                }
+                LinkTarget::File(_) | LinkTarget::Label => false,
+            });
         tunnels::follow_loopback_hover(&self.tunnels, loopback, self.platform, cx);
         if self.files.read(cx).tracking() != self.hovered_file() {
             // A tab switch can happen between drawing the link and starting its check. Read the
@@ -730,19 +964,25 @@ impl TranscriptLinks {
             .filter(|_| self.refused.is_none())
             .and_then(|hover| match &hover.target {
                 LinkTarget::File(link) => Some(link),
-                LinkTarget::Web(_) | LinkTarget::Label => None,
+                LinkTarget::Web(_) | LinkTarget::Labelled { .. } | LinkTarget::Label => None,
             })
     }
 
     /// Keep the destination display in step with the hover, as `attached`'s `place_disclosure` does, and return its
-    /// anchor to draw in the transcript area. A disclosed path ([`TranscriptLinks::file_disclosed`]) or a remote
-    /// loopback address under the pointer gets a display, opened after this frame once its anchor is drawn; another
+    /// anchor to draw in the transcript area. A disclosed path ([`TranscriptLinks::file_disclosed`]), Markdown
+    /// web label or remote loopback address gets a display, opened after this frame once its anchor is drawn. Another
     /// link (another copy of the same address included, [`Disclosure`]), none, or a display a press closed, once the
     /// press ended, gets a fresh one or none. One closed with no press (Escape) stays closed while the pointer rests on
     /// the same occurrence, and a held-back link ([`TranscriptLinks::refused`]) gets none.
+    ///
+    /// While `selecting`, with a drag that is already selecting text under way, no display opens and one that opened
+    /// under the held button closes. It would lie beside the pointer and take the drag's next move. The selection
+    /// would then stop short, and only that part would be copied. The link the drag ends on gets its display once the
+    /// button is up ([`TranscriptLinks::drag_ended`]).
     pub(super) fn place_disclosure(
         &mut self,
         pressing: bool,
+        selecting: bool,
         window: &mut Window,
         cx: &mut Context<DirectAgentView>,
     ) -> Option<AnyElement> {
@@ -756,6 +996,9 @@ impl TranscriptLinks {
             .and_then(|hover| match &hover.target {
                 LinkTarget::File(link) if self.file_disclosed(link, cx) => Some((hover, None)),
                 LinkTarget::File(_) | LinkTarget::Label => None,
+                LinkTarget::Labelled { .. } => {
+                    Some((hover, self.destination(&hover.target, cx).hint()))
+                }
                 LinkTarget::Web(_) => self
                     .destination(&hover.target, cx)
                     .hint()
@@ -776,21 +1019,28 @@ impl TranscriptLinks {
         //
         // The hint counts too, as in a terminal: a display drawn before its hint's words changed (the tunnels read again,
         // or the host renamed in the pushed registry, which the hint reads as it is drawn: `tunnels::Tunnels::host`)
-        // opens again with the new words rather than keeping the old ones (R-99F5K, R-SD8RV).
+        // opens again with the new words rather than keeping the old ones (R-99F5K, R-SD8RV). If the user
+        // dismissed a label's preview while locality was pending, the reply mustn't bring it back.
         let current = self.disclosure.as_ref().is_some_and(|shown| {
             wanted.as_ref().is_some_and(|(hover, hint)| {
-                shown.shows(hover.row, hover.link, &hover.target) && *hint == shown.hint
-            }) && (pressing
-                || shown.dismissed
-                || shown
-                    .layer
-                    .is_none_or(|layer| layers::is_open(layer, window, cx)))
+                shown.shows(hover.row, hover.link, &hover.target)
+                    && (*hint == shown.hint
+                        || shown.dismissed && matches!(shown.link, LinkTarget::Labelled { .. }))
+            }) && (shown.dismissed
+                || match shown.layer {
+                    // Its own press closed this one. It stays remembered as closed until the button is up.
+                    Some(layer) if selecting => !layers::is_open(layer, window, cx),
+                    Some(layer) => pressing || layers::is_open(layer, window, cx),
+                    None => !selecting,
+                })
         });
         if !current {
             let old = self.disclosure.take().and_then(|shown| shown.layer);
-            if let Some((hover, hint)) = wanted {
+            if let Some((hover, hint)) = wanted.filter(|_| !selecting) {
                 self.disclosures += 1;
                 self.disclosure = Some(Disclosure {
+                    window: window.window_handle(),
+                    retired: false,
                     occurrence: (hover.row, hover.link),
                     link: hover.target.clone(),
                     hint,
@@ -852,10 +1102,9 @@ impl TranscriptLinks {
         window: &mut Window,
         cx: &mut Context<DirectAgentView>,
     ) {
-        let pending = self
-            .disclosure
-            .as_ref()
-            .is_some_and(|shown| shown.generation == generation && shown.layer.is_none());
+        let pending = self.disclosure.as_ref().is_some_and(|shown| {
+            !shown.retired && shown.generation == generation && shown.layer.is_none()
+        });
         if !pending {
             return;
         }
@@ -870,7 +1119,7 @@ impl TranscriptLinks {
     }
 
     /// The pending display's layer, opened now: the terminal's file disclosure view for a path, or its destination
-    /// display with the host-and-port line for a remote loopback address, on a popover that takes no focus. `None`
+    /// display for a web label or remote loopback address, on a popover that takes no focus. `None`
     /// while a dialog or menu holds the keyboard.
     fn open_layer(
         &self,
@@ -898,6 +1147,11 @@ impl TranscriptLinks {
             }
             LinkTarget::Web(url) => {
                 let text = LinkDisclosure::printed(url)?;
+                let hint = shown.hint.clone();
+                cx.new(|_| DisclosureView::new(&text, hint, drawn)).into()
+            }
+            LinkTarget::Labelled { label, raw, .. } => {
+                let text = LinkDisclosure::labelled(label, raw)?;
                 let hint = shown.hint.clone();
                 cx.new(|_| DisclosureView::new(&text, hint, drawn)).into()
             }
@@ -995,7 +1249,10 @@ impl TranscriptLinks {
     /// the veil.
     pub(super) fn went_inert(&mut self, cx: &mut Context<DirectAgentView>) {
         self.press = None;
-        self.press_visibility = None;
+        self.captured = None;
+        if let Some(shown) = &mut self.disclosure {
+            shown.retired = true;
+        }
         self.hover = None;
         self.end_hold();
         self.files.update(cx, |files, cx| files.dimmed(cx));
@@ -1024,6 +1281,30 @@ impl TranscriptLinks {
         Some((link, links.targets.get(link)?.clone()))
     }
 
+    /// Capture can beat the first pointer move. Both events need the same painted hit.
+    fn hover_at(&self, row: usize, at: Point<Pixels>) -> Option<Hover> {
+        let (link, target) = self.link_at(row, at)?;
+        Some(Hover {
+            row,
+            link,
+            target,
+            at,
+        })
+    }
+
+    /// The Markdown hit as drawn. The view can compare it with the live reply even between an update and
+    /// the next frame. A clipped table label never counts, even if its first character is still on screen.
+    pub(super) fn labelled_at(
+        &self,
+        index: usize,
+        at: Point<Pixels>,
+    ) -> Option<(RowIdentity, LinkTarget)> {
+        let (_, target @ LinkTarget::Labelled { .. }) = self.link_at(index, at)? else {
+            return None;
+        };
+        Some((self.rows.get(&index)?.0, target))
+    }
+
     /// Whether `position` is on an address or path of row `row` that can't act because part of it is cut off.
     fn on_cut_link(&self, row: usize, position: Point<Pixels>) -> bool {
         self.rows.get(&row).is_some_and(|(_, links)| {
@@ -1047,7 +1328,7 @@ impl TranscriptLinks {
     ) {
         if over {
             self.dropped();
-            self.moved_since_press = true;
+            self.suppress_row_click = true;
             self.hover_to(None, cx);
         }
         self.folded_at = Some((pointer, None));
@@ -1062,17 +1343,16 @@ impl TranscriptLinks {
     /// link it brings under a resting pointer gets its usual hover, as one brought there by scrolling does (R-NFHM0).
     pub(super) fn rows_moved(&mut self, pointer: Point<Pixels>, cx: &mut Context<DirectAgentView>) {
         self.dropped();
-        self.moved_since_press = true;
+        self.suppress_row_click = true;
         if !self.still_hovered(pointer) {
             self.hover_to(None, cx);
         }
     }
 
-    /// Whether the text moved under the pointer while the button was down, by a table or by the space above a short
-    /// transcript. A link's press is dropped then. A line, a drawer or a group opens and closes on GPUI's click instead,
-    /// which knows nothing of that, so each has to ask.
+    /// Whether a line, drawer or group must ignore GPUI's click. The row moved or the press belonged to
+    /// a web label, even if a drag or a modifier change later cancelled that gesture.
     pub(super) fn disturbed(&self) -> bool {
-        self.moved_since_press
+        self.suppress_row_click
     }
 
     /// Suppress only the link reached by reflow. A label itself must still close the line,
@@ -1082,8 +1362,8 @@ impl TranscriptLinks {
         position: Point<Pixels>,
         cx: &mut Context<DirectAgentView>,
     ) {
-        self.hover_to(None, cx);
         self.folded_at = Some((position, None));
+        self.hover_to(None, cx);
     }
 
     /// Row help belongs to disclosure controls and the plain parts of an open line
@@ -1127,12 +1407,7 @@ impl TranscriptLinks {
         if self.folded_at.take().is_some() {
             cx.notify();
         }
-        let hover = self.link_at(row, position).map(|(link, target)| Hover {
-            row,
-            link,
-            target,
-            at: position,
-        });
+        let hover = self.hover_at(row, position);
         self.hover_to(hover, cx);
     }
 
@@ -1143,6 +1418,15 @@ impl TranscriptLinks {
         self.pointer = Some(position);
         if !self.still_hovered(position) {
             self.hover_to(None, cx);
+        }
+    }
+
+    /// A drag that selected text ended. If it ended on a link, the display waited for this ([`Self::place_disclosure`])
+    /// and opens by the pointer. Where the drag reached the link can be lines further up a wrapped label, and a display
+    /// placed there could cover the pointer and be held back at once ([`Self::left`]).
+    pub(super) fn drag_ended(&mut self) {
+        if let (Some(hover), Some(pointer)) = (&mut self.hover, self.pointer) {
+            hover.at = pointer;
         }
     }
 
@@ -1199,7 +1483,7 @@ impl TranscriptLinks {
                             Hidden::Absent
                         })
                 }
-                LinkTarget::Web(_) | LinkTarget::Label => None,
+                LinkTarget::Web(_) | LinkTarget::Labelled { .. } | LinkTarget::Label => None,
             };
             self.refused = Some((hover.row, hover.link, hover.target.clone()));
             cx.notify();
@@ -1221,6 +1505,16 @@ impl TranscriptLinks {
         dragging: bool,
         cx: &mut Context<DirectAgentView>,
     ) {
+        // Check every intervening frame. Scrolling away and back before mouse up would otherwise pass
+        // the release check, even though the label left the pointer while the button was down.
+        if self
+            .press
+            .as_ref()
+            .is_some_and(|press| !self.label_still_drawn(press))
+        {
+            self.press = None;
+            cx.notify();
+        }
         if !self.over || dragging || self.press.is_some() {
             return;
         }
@@ -1232,12 +1526,7 @@ impl TranscriptLinks {
         }
         let found = self.rows.keys().find_map(|&row| {
             tally::count(Stage::LinkRowsScanned, 1);
-            self.link_at(row, pointer).map(|(link, target)| Hover {
-                row,
-                link,
-                target,
-                at: pointer,
-            })
+            self.hover_at(row, pointer)
         });
         if let Some((at, landed)) = &mut self.folded_at
             && *at == pointer
@@ -1267,7 +1556,18 @@ impl TranscriptLinks {
                 hover.row == *row && hover.link == *link && hover.target == *target
             })
         };
-        if self.refused.as_ref().is_some_and(|held| !held_here(held)) {
+        // A web reveal deliberately suppresses the hover at the press point. Keep a Mac loopback refusal
+        // raised there until the pointer or the label moves, as for a refusal without a reveal.
+        let revealing = if hover.is_none()
+            && let Some((at, _)) = self.folded_at.as_ref()
+            && let Some((row, link, target @ LinkTarget::Labelled { .. })) = self.refused.as_ref()
+        {
+            self.link_at(*row, *at)
+                .is_some_and(|(index, hit)| index == *link && hit == *target)
+        } else {
+            false
+        };
+        if !revealing && self.refused.as_ref().is_some_and(|held| !held_here(held)) {
             self.end_hold();
             cx.notify();
         }
@@ -1278,6 +1578,13 @@ impl TranscriptLinks {
         };
         if same {
             return;
+        }
+        // The pointer can leave and return before the next paint. A label needs a fresh presentation
+        // then too, even if the layer manager hasn't closed the old panel yet.
+        if let Some(shown) = &mut self.disclosure
+            && matches!(shown.link, LinkTarget::Labelled { .. })
+        {
+            shown.retired = true;
         }
         self.hover = hover;
         cx.notify();
@@ -1315,33 +1622,135 @@ impl TranscriptLinks {
     /// pointer reaching another link ends it.
     pub(super) fn capture_press(
         &mut self,
-        button: MouseButton,
-        position: Point<Pixels>,
+        event: &MouseDownEvent,
         window: &mut Window,
         cx: &mut Context<DirectAgentView>,
     ) {
         // GPUI keeps the primary button's press while another button is pressed, and can end it in a click on that one's
         // release.
-        if button == MouseButton::Left {
-            self.moved_since_press = false;
-        }
-        self.press_visibility = (button == MouseButton::Left)
-            .then_some(self.hover.as_ref())
-            .flatten()
-            .filter(|hover| {
-                self.link_at(hover.row, position)
-                    .is_some_and(|(link, _)| link == hover.link)
-            })
-            .map(|hover| self.click_visibility(hover, window, cx));
-        self.clear_refusal(window, cx);
-        self.files.update(cx, |files, cx| files.pressed(cx));
         if let Some(shown) = &mut self.disclosure {
+            // Even an ignored press can close the floating layer. Only Escape
+            // should count as dismissing the preview for this hover.
             shown.pressed = true;
         }
+        if event.button == MouseButton::Left {
+            self.suppress_row_click = false;
+            if event.click_count <= 1 {
+                self.label_series = false;
+            }
+            // A double-click belongs to the first press. Ignoring the second only at
+            // release would already have erased the first click's refusal (R-GJ3JZ).
+            if event.click_count > 1
+                && (self.label_series
+                    || self
+                        .rows
+                        .keys()
+                        .any(|&row| self.labelled_at(row, event.position).is_some()))
+            {
+                self.suppress_row_click = true;
+                self.captured = None;
+                return;
+            }
+        }
+        self.captured = self.capture_link(event, window, cx);
+        self.clear_refusal(window, cx);
+        self.files.update(cx, |files, cx| files.pressed(cx));
+    }
+
+    /// A press may beat even the first hover event. Read the painted hit in capture, including the exact
+    /// disclosure generation and route the press saw. The row's own listener still has to receive the event.
+    fn capture_link(&self, event: &MouseDownEvent, window: &Window, cx: &App) -> Option<Press> {
+        let at = event.position;
+        if event.button != MouseButton::Left
+            || self.folded_at.as_ref().is_some_and(|(p, _)| *p == at)
+        {
+            return None;
+        }
+        let hit = |row| self.hover_at(row, at);
+        let hover = self
+            .hover
+            .as_ref()
+            .and_then(|old| hit(old.row))
+            .or_else(|| self.rows.keys().copied().find_map(hit))?;
+        let Hover {
+            row,
+            link,
+            ref target,
+            ..
+        } = hover;
+        if *target == LinkTarget::Label {
+            return None;
+        }
+        let destination = self.destination(target, cx);
+        let visibility = self.click_visibility(&hover, window, cx);
+        let shown = self
+            .disclosure
+            .as_ref()
+            .filter(|shown| shown.shows(row, link, target));
+        let held = self
+            .refused
+            .as_ref()
+            .is_some_and(|(r, n, t)| (*r, *n, t) == (row, link, target));
+        let label = if matches!(target, LinkTarget::Labelled { .. }) {
+            if event.first_mouse || (self.platform == Platform::Mac && event.modifiers.control) {
+                return None;
+            }
+            let (identity, links) = self.rows.get(&row)?;
+            // A missing panel can also mean Escape, a cover or a refusal. None of those is a request to
+            // reveal. A pending locality read still counts as early even with the address already visible.
+            let dismissed = shown.is_some_and(|shown| {
+                shown.dismissed
+                    || shown
+                        .layer
+                        .is_some_and(|layer| !layers::is_open(layer, window, cx))
+            });
+            let unknown = destination == tunnels::Destination::Unknown;
+            let failed = unknown && self.tunnels.read(cx).retry_wanted();
+            let reveal = !dismissed
+                && !failed
+                && match visibility {
+                    Err(Hidden::Covered) => false,
+                    Err(Hidden::NotVisible) => true,
+                    Err(Hidden::Unpresented) => !held,
+                    Err(Hidden::Absent) => {
+                        !held && shown.is_none_or(|shown| shown.drawn.get().is_none())
+                    }
+                    Ok(()) => unknown,
+                };
+            Some(LabelPress {
+                row: *identity,
+                boxes: links.boxes(link)?,
+                route: destination.click_route(event.modifiers, self.platform),
+                reveal,
+            })
+        } else {
+            None
+        };
+        let disclosure = shown
+            .filter(|shown| match target {
+                LinkTarget::File(file) => {
+                    disclosure::file_press_counts(&shown.drawn, window, cx)
+                        && self.file_ready(file, cx)
+                }
+                LinkTarget::Labelled { .. } => visibility.is_ok(),
+                LinkTarget::Web(_) | LinkTarget::Label => false,
+            })
+            .map(|shown| shown.generation);
+        Some(Press {
+            row,
+            link,
+            target: hover.target,
+            at,
+            destination,
+            label,
+            visibility,
+            disclosure,
+            file_held_back: self.held_back_file.filter(|_| held),
+        })
     }
 
     /// A panel for the right address can still name the wrong host if the tunnel read beat the next paint.
-    /// Only a matching, open, uncovered panel can vouch for a file or remote loopback click, and only for the
+    /// Only a matching, open, uncovered panel can vouch for a file, web label or remote loopback click, and only for the
     /// occurrence `hover` is on: another copy's panel, open or dismissed, says nothing about this one ([`Disclosure`]).
     /// A link held back because its panel was too large has no panel open either, but still counts as not visible
     /// (R-7RPY1).
@@ -1375,60 +1784,50 @@ impl TranscriptLinks {
         disclosure::visibility(&shown.drawn, window, cx)
     }
 
-    /// A primary press on row `row`: remember the link under it, if any, for its release.
-    pub(super) fn pressed(
-        &mut self,
-        row: usize,
-        position: Point<Pixels>,
-        window: &Window,
-        cx: &App,
-    ) {
-        let visibility = self.press_visibility.take();
-        let Some((link, target)) = self.link_at(row, position) else {
-            self.press = None;
-            return;
-        };
-        if target == LinkTarget::Label
-            || self
-                .folded_at
-                .as_ref()
-                .is_some_and(|(at, _)| *at == position)
+    /// The row must agree with the capture hit. A label owns the ensuing GPUI click even if the user
+    /// changes modifiers, starts a drag or the row moves before release. It can never also toggle a line.
+    pub(super) fn pressed(&mut self, row: usize, position: Point<Pixels>) {
+        self.press = self
+            .captured
+            .take()
+            .filter(|press| press.row == row && press.at == position);
+        if self
+            .press
+            .as_ref()
+            .is_some_and(|press| press.label.is_some())
         {
-            self.press = None;
-            return;
+            self.label_series = true;
+            self.suppress_row_click = true;
         }
-        let destination = self.destination(&target, cx);
-        // Ordinary printed addresses can open without a preceding hover. Every required panel must have
-        // passed the capture-phase check before this press closed it.
-        let visibility = visibility.unwrap_or(match &target {
-            LinkTarget::Web(_) if destination == tunnels::Destination::Direct => Ok(()),
-            _ => Err(Hidden::Absent),
-        });
-        self.press = Some(Press {
-            destination,
-            visibility,
-            file_held_back: self.held_back_file.filter(|_| {
-                self.refused
-                    .as_ref()
-                    .is_some_and(|held| *held == (row, link, target.clone()))
-            }),
-            disclosure: match &target {
-                LinkTarget::File(file) => self
-                    .disclosure
-                    .as_ref()
-                    .filter(|shown| {
-                        shown.shows(row, link, &target)
-                            && disclosure::file_press_counts(&shown.drawn, window, cx)
-                            && self.file_ready(file, cx)
-                    })
-                    .map(|shown| shown.generation),
-                LinkTarget::Web(_) | LinkTarget::Label => None,
-            },
-            row,
-            link,
-            target,
-            at: position,
-        });
+    }
+
+    /// A surviving row index and the same link text aren't enough if a redraw moved a wrapped line.
+    fn label_still_drawn(&self, press: &Press) -> bool {
+        let Some(label) = &press.label else {
+            return true;
+        };
+        self.rows.get(&press.row).is_some_and(|(row, links)| {
+            *row == label.row
+                && links.at(press.at) == Some((press.link, true))
+                && links.targets.get(press.link) == Some(&press.target)
+                && links.boxes(press.link).as_ref() == Some(&label.boxes)
+        })
+    }
+
+    /// Once the click would take a different route, putting Cmd back where it was can't revive it.
+    pub(super) fn modifiers_changed(
+        &mut self,
+        modifiers: Modifiers,
+        cx: &mut Context<DirectAgentView>,
+    ) {
+        if self.press.as_ref().is_some_and(|press| {
+            press.label.as_ref().is_some_and(|label| {
+                press.destination.click_route(modifiers, self.platform) != label.route
+            })
+        }) {
+            self.press = None;
+            cx.notify();
+        }
     }
 
     /// The pointer moved, anywhere in the window, during a press on a link: once it is farther than
@@ -1491,22 +1890,20 @@ impl TranscriptLinks {
         .size_0()
     }
 
-    /// Whether a press on a link is pending: its release would open the link if it comes close enough by.
+    /// A link gesture is still pending. Hold table columns steady for a reveal as for an open.
     pub(super) fn pressing(&self) -> bool {
         self.press.is_some()
     }
 
     /// Cancel any pending click. Return whether there was one, since dropping it can let a display
-    /// closed by the press come back on the next draw. Leave `press_visibility` alone. Capture may
+    /// closed by the press come back on the next draw. Leave `captured` alone. Capture may
     /// already have recorded the display for the new press that interrupted this one.
     pub(super) fn dropped(&mut self) -> bool {
         self.press.take().is_some()
     }
 
-    /// The primary button came up over row `row`. A release on the pressed link, near the press, is a click: a web
-    /// address opens as printed, except that the tunnel gesture on a remote loopback address opens it through a tunnel,
-    /// or is refused when no tunnel can carry it (either click only once its display was in full view at the press), and
-    /// a path goes to the file links' judgement ([`FileLinks::clicked`]); any refusal shows over the transcript.
+    /// Only a matching primary release can spend the captured press. A late presentation can never
+    /// turn a reveal into an open, nor can a newly painted occurrence borrow a press from its predecessor.
     pub(super) fn released(
         &mut self,
         row: usize,
@@ -1514,46 +1911,70 @@ impl TranscriptLinks {
         modifiers: Modifiers,
         window: &mut Window,
         cx: &mut Context<DirectAgentView>,
-    ) {
+    ) -> Release {
         let Some(press) = self.press.take() else {
-            return;
+            return Release::Cancelled;
         };
         let moved = position - press.at;
-        if f32::from(moved.x).hypot(f32::from(moved.y)) > CLICK_JITTER {
-            return;
-        }
-        let still = self.link_at(row, position);
-        if press.row != row || still != Some((press.link, press.target.clone())) {
-            return;
+        if f32::from(moved.x).hypot(f32::from(moved.y)) > CLICK_JITTER
+            || press.row != row
+            || self.link_at(row, position) != Some((press.link, press.target.clone()))
+            || !self.label_still_drawn(&press)
+        {
+            return Release::Cancelled;
         }
         let current = self.destination(&press.target, cx);
         let held = (press.row, press.link, press.target.clone());
         match press.target {
-            LinkTarget::Label => {}
-            LinkTarget::Web(url) => {
-                let route =
-                    press
-                        .destination
-                        .admit(current, press.visibility, modifiers, self.platform);
-                match route {
-                    // Give the helm the same printed bytes that qualified for the tunnel offer (R-EAST9).
-                    Ok(tunnels::Route::Tunnel) => {
-                        let mark = Mark::take(cx);
-                        self.tunnels
-                            .update(cx, |tunnels, cx| tunnels.open(url, &mark, window, cx));
+            LinkTarget::Label => return Release::Cancelled,
+            LinkTarget::Web(url) | LinkTarget::Labelled { raw: url, .. } => {
+                let route = press.destination.click_route(modifiers, self.platform);
+                if let Some(label) = &press.label {
+                    if label.route != route || (self.platform == Platform::Mac && modifiers.control)
+                    {
+                        return Release::Cancelled;
                     }
-                    // Every other click opens the parsed serialization, also shown in full when there's a display.
-                    // This always parses because `linked` keeps only text the same strict check accepted.
-                    Ok(tunnels::Route::Browser) => {
-                        if let Some(target) = web_target(&url, true) {
-                            cx.open_url(target.as_str());
+                    if label.reveal {
+                        // Pending locality and remote loopback still owe the user the terminal's explanation.
+                        // No route is ever executed on this branch, even if a lookup finished meanwhile.
+                        if press.destination != tunnels::Destination::Direct
+                            && let Err(reason) =
+                                press
+                                    .destination
+                                    .admit_route(current, press.visibility, route)
+                        {
+                            self.web_refusal(reason, held.clone(), press.visibility, cx);
+                        }
+                        return Release::Reveal {
+                            row: label.row,
+                            target: held.2,
+                        };
+                    }
+                    // Mouse down normally dismisses the popover. Its generation still has to match,
+                    // and if the panel remains open it must still be clear.
+                    if press.visibility.is_ok() && press.destination == current {
+                        let Some(shown) = self.disclosure.as_ref().filter(|shown| {
+                            shown.shows(row, press.link, &held.2)
+                                && Some(shown.generation) == press.disclosure
+                        }) else {
+                            return Release::Cancelled;
+                        };
+                        if shown
+                            .layer
+                            .is_some_and(|layer| layers::is_open(layer, window, cx))
+                            && let Err(reason) = disclosure::visibility(&shown.drawn, window, cx)
+                        {
+                            self.web_refusal(reason.link_words(), held, Err(reason), cx);
+                            return Release::Handled;
                         }
                     }
-                    Err(reason) => {
-                        self.refuse(reason, held, press.visibility, cx);
-                        // The refusal takes the file status line's place, as in a terminal: the newer of the two shows.
-                        self.files.update(cx, |files, cx| files.clear_status(cx));
-                    }
+                }
+                match press
+                    .destination
+                    .admit_route(current, press.visibility, route)
+                {
+                    Ok(route) => self.open_web(url, route, window, cx),
+                    Err(reason) => self.web_refusal(reason, held, press.visibility, cx),
                 }
             }
             LinkTarget::File(link) => {
@@ -1568,7 +1989,7 @@ impl TranscriptLinks {
                         .as_ref()
                         .filter(|shown| Some(shown.generation) == press.disclosure)
                     else {
-                        return;
+                        return Release::Cancelled;
                     };
                     let released = disclosure::visibility(&shown.drawn, window, cx);
                     self.files.update(cx, |files, cx| {
@@ -1591,6 +2012,42 @@ impl TranscriptLinks {
                 }
             }
         }
+        Release::Handled
+    }
+
+    /// Execute only a route admitted by the session's tunnels. The helm checks the original bytes again,
+    /// while the local browser gets the same parsed spelling the disclosure showed.
+    pub(super) fn open_web(
+        &self,
+        raw: String,
+        route: tunnels::Route,
+        window: &mut Window,
+        cx: &mut Context<DirectAgentView>,
+    ) {
+        match route {
+            tunnels::Route::Tunnel => {
+                let mark = Mark::take(cx);
+                self.tunnels
+                    .update(cx, |tunnels, cx| tunnels.open(raw, &mark, window, cx));
+            }
+            tunnels::Route::Browser => {
+                if let Some(target) = web_target(&raw, true) {
+                    cx.open_url(target.as_str());
+                }
+            }
+        }
+    }
+
+    /// A refusal and the file status share a line. As in a terminal the newer message wins.
+    fn web_refusal(
+        &mut self,
+        reason: &'static str,
+        held: Held,
+        visibility: Result<(), Hidden>,
+        cx: &mut Context<DirectAgentView>,
+    ) {
+        self.refuse(reason, held, visibility, cx);
+        self.files.update(cx, |files, cx| files.clear_status(cx));
     }
 
     /// Refuse the click on link `held` with `words`: show them, raised above the approval cards while the link stays

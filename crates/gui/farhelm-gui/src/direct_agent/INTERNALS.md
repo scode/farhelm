@@ -155,10 +155,13 @@ links are found and followed.
 - R-NFHM0: Beyond R-Z6HX9/R-99F5K, match links across styled host text (excluding recording headers, escapes, ambiguous
   fragments, anything that may continue past a cut in a shortened diff or patch line, anything touching a shortened path
   or a label that opens a line and every link in a cut folded row) via painted `TextProbe` layout. Require a whole
-  attachment path and a whole disclosed target except for a Markdown path's `:line` suffix. A link moved under the
-  pointer by toggling a line, any drawer, or a work/exploration group header gets no hover, check or click until the
-  pointer moves. Clicks require one undisturbed primary press/release on the same link, with its disclosure visible when
-  it has one. A clamped self-covering display is held back like a terminal's (R-8CCXS), and a refused click's
+  attachment path and a whole disclosed target except for a Markdown path's `:line` suffix. A differing Markdown label
+  qualifies only with one entire strict printed HTTP(S) destination in the original bounded row, both label and target
+  unshortened, unambiguous and clear of escapes. Only a first undisturbed primary click on that same occurrence acts
+  under R-99F5K. A reveal belongs to that occurrence alone, separate from line folds. A link moved under the pointer by
+  revealing an address or toggling a line, any drawer or a work/exploration group header gets no hover, check or click
+  until the pointer moves. Opening requires an undisturbed primary press/release on the same link with any required
+  disclosure presented. A clamped self-covering display is held back like a terminal's (R-8CCXS), and a refused click's
   explanation is raised above approval cards while its link is held back (cancellation, hold and tunnel rules in
   detail). Within tables recognize across styles only inside one cell, applying length limits to the original line.
   Never link an altered target or fragment. Use clipped painted probes, only for rows and cells with a link, and require
@@ -1489,17 +1492,29 @@ altered target or fragment. Use clipped painted probes and require the whole tar
 and presses on pan or reflow. Apply the toggle hold to links moved under the pointer by table layout or pan, keeping
 ordinary vertical scroll hover refresh.
 
-A shortened path and a label that differs from its target are controls that reveal the line. No link may contain or
-touch either one. Never check or link a shortened path, even if its visible tail looks like a path on its own. A target
-spelled out in an opened line is a link only if the recognizer accepts all of it, apart from a `:line` suffix on a
-Markdown target. An attachment links only as one recognized path, with no suffix exception. Opening or closing a line,
+For a differing Markdown label to qualify, check the original target before normalization. Require one printed web match
+spanning all of it and `web_target(raw, true)`. Count each hidden target once toward the row's 8192 UTF-16 units
+(R-1A6GH). The label must fit without shortening. Neither label nor target may contain or touch an escape. Reject
+competing URL or path matches across a label boundary. Never join spans into a destination, extract a smaller link from
+a refused target or offer another action within the label. A label identical to its target follows the printed rules.
+
+A shortened path and any other differing label are controls that reveal the line. No link may contain or touch either
+one. Never check or link a shortened path, even if its visible tail looks like a path on its own. A target spelled out
+in an opened line is a link only if the recognizer accepts all of it, apart from a `:line` suffix on a Markdown path. An
+attachment links only as one recognized path, with no suffix exception. Revealing an address, opening or closing a line,
 any drawer or its `… N more lines` (with or without a `shortened` or `partial` label), or a group of either level, and a
 table's layout or pan, hold back whatever link lands under the pointer until the pointer moves. It gets no hover or
 check, and a click there does nothing, without a refusal. Neither a rebuild that draws the same link there nor a key
 press ends this hold. A different link that scrolling or new output brings there later responds as usual. This keeps the
 second click of a double-click from following a link the first click just moved into place. Otherwise, in an opened
-line, a click on a live link belongs to the link, a click on a table's address or path that is cut off does nothing, and
-a click anywhere else closes the line.
+line, a click on a live link belongs to the link. A click on a table's cut-off address, qualifying web label or path
+does nothing. A click elsewhere, including a cut-off toggle label, closes the line.
+
+Keep a web reveal in the view, separate from the source-text folds (R-W4Y0S). Identify the full session, reply item,
+logical line or table row and cell, and source span. Check the spelling and original target on refresh. Drop the reveal
+on replacement, withdrawal, eviction or reset. Update the sentence, measurements, table layout, selection and hits
+together, keeping the scroll anchor (R-Q76YA). Measure, hit-test and copy the visible spelling. Keep the full target in
+the accessible name exactly once, including when visible.
 
 The pointer is mapped to a link by the row's drawn text itself (`TextProbe`: the GPUI text layout of the last painted
 frame), never by measuring the monospace face, so wrapping and emphasis cannot shift a link from where it is drawn. A
@@ -1513,14 +1528,15 @@ puts it away, belong to that hovered copy, so another copy of the same address g
 following new output and rows rebuilt in place move text under a pointer that has not moved, so after every paint, while
 the pointer rests over the transcript with no press or selection drag under way, the hover is looked up again where the
 pointer is: a link that moved away loses its hover and its display, and one that moved under the pointer gains them
-unless opening or closing a line, a drawer or a group, or a table's layout or pan, put it there (R-Q76YA's scrolling is
-untouched). A change of the gap above a short transcript (R-Q76YA) moves its rows too: new output, a fold, a resize. It
-drops a link press under way and keeps the release from opening or closing a line, a drawer or a group, since what the
-user pressed is elsewhere now, and a hover ends if its link left the pointer. It doesn't arm the hold: a link that new
-output brings under a resting pointer this way gets its usual hover. A fraction of a pixel, as a fractional display
-scale can produce with nothing changed, is no move. The same link found again keeps its hover, its check and any hold,
-except that all three go when the table under the pointer is panned, also by a wider pane that pulls its view back, or
-its columns or indentation change, or when the rows move because a pinned heading comes, goes or changes its height.
+unless revealing an address, opening or closing a line, a drawer or a group, or a table's layout or pan, put it there
+(R-Q76YA's scrolling is untouched). A change of the gap above a short transcript (R-Q76YA) moves its rows too: new
+output, a fold, a resize. It drops a link press under way and keeps the release from opening or closing a line, a drawer
+or a group, since what the user pressed is elsewhere now, and a hover ends if its link left the pointer. It doesn't arm
+the hold: a link that new output brings under a resting pointer this way gets its usual hover. A fraction of a pixel, as
+a fractional display scale can produce with nothing changed, is no move. The same link found again keeps its hover, its
+check and any hold, except that all three go when the table under the pointer is panned, also by a wider pane that pulls
+its view back, or its columns or indentation change, or when the rows move because a pinned heading comes, goes or
+changes its height.
 
 A link click needs one primary press and its matching release on the same link. The press also starts a row selection.
 Another press or a release of a different button anywhere in the window cancels both the pending click and the
@@ -1533,6 +1549,22 @@ either while its rows stay the same. A drag past the selection threshold, moveme
 window or going inert cancels the click. Going inert also ends the selection and the link's hover, which closes its
 display and withdraws its check; while inert, a press or move that reaches the rows of the frame drawn before the veil
 starts no click, selection or hover, and a repaint looks no hover up.
+
+On hover over a qualifying web label, judge the displayed label with the grid model's bounded warning checks (R-QFVNG,
+R-B0RDQ). Only a warning quote may be shortened (R-MFT3Y). Capture the first primary press before layer dismissal.
+Opening needs the last fully presented, uncovered disclosure for this occurrence (R-99F5K). A scheduled paint doesn't
+count. Recheck the session, occurrence, displayed claim, raw URL, painted geometry, route and disclosure generation at
+release. A press can dismiss its own display. Cover, replacement or a stale hit cannot authorize opening.
+
+A valid press before presentation, including while Mac locality is pending, reveals on matching release even if the
+panel or locality arrives meanwhile. A panel that cannot fit also permits a deliberate reveal. Neither case permits
+opening. Respect Escape, cover, refusal holds and a failed locality read. A cancelled click reveals nothing. Consume the
+gesture once so the row cannot toggle on the same click. Ignore Mac activation clicks and later clicks of a series on a
+qualifying web label. File clicks remain independent (R-M5XPE).
+
+A drag that is selecting text opens no display for the links it crosses and closes one that opened after its press. The
+display would take the drag's moves, and the selection would stop short. The link it ends on gets its display after the
+release, beside the pointer.
 
 The terminal's file links take the row, byte range in the row's shown text and path as printed. They handle the check,
 display, click, refusals, save, copy and status line. The display opens by the pointer.
@@ -1562,12 +1594,18 @@ owns a transcript's clicks (R-VSRPH). A changed hint after a fresh read reopens 
 the same link. Refuse either click with the terminal's explanation unless the display had been presented, fully visible
 and uncovered, at the press. The terminal's click decision (R-SZ05K) sends a click with Cmd alone through the session's
 tunnel, subject to consent, or refuses it when no tunnel can carry the address. The tunnel offer's length check and the
-tunnel request both use the address as printed, the UTF-8 bytes a shell tab and the helm count, never its parsed
-serialization, so encoding cannot move a link across the limit. Other clicks open the parsed serialization (R-MFT3Y)
-through the app's browser opener. Other web addresses have no display. The tunnel notice sits under the links' message
-line in the transcript's top overlay, hidden while the surface is inert.
+tunnel request both use the original UTF-8 bytes of the printed address or Markdown destination, never its parsed
+serialization, so encoding cannot move a link across the limit. Other admitted primary clicks open the parsed
+serialization (R-MFT3Y) through the app's browser opener. Other printed web addresses have no display. The tunnel notice
+sits under the links' message line in the transcript's top overlay, hidden while the surface is inert.
 
 enforced_by: test:tests.rs::a_printed_web_address_opens_on_click,
+test:tests.rs::a_selection_drag_across_a_web_label_opens_no_display,
+test:tests.rs::a_selection_drag_along_a_web_label_shows_its_address_afterwards,
+test:tests.rs::web_label_pending_locality_reveals_only_the_pressed_occurrence,
+test:tests.rs::web_label_changed_route_cancels_the_click,
+test:view.rs::only_a_whole_plain_address_acts_through_its_label, test:view.rs::a_web_reveal_belongs_to_one_span,
+test:view.rs::hidden_destinations_count_once_toward_the_line_limit,
 test:tests/tables.rs::a_replacement_retires_link_presses_and_copy_ranges,
 test:tests.rs::a_file_preview_held_back_over_a_moved_pointer_still_fits,
 test:tests.rs::a_click_after_escape_closed_the_file_preview_says_to_hover_again,

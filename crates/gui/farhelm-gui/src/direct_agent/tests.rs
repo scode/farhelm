@@ -4,8 +4,8 @@
 //! that never resends (R-PXT0D), sticky folds (R-P2FZ3), the ended state (R-0HQSX), and the catch-up's shape, whose
 //! breach restarts the stream as a terminal's protocol fault does. Part B's keys and extras follow: the ask's answer
 //! keys and their guard, the post-dialog Escape guard, the prompt history and kept draft, attachment admission and
-//! chips, markdown and row selection with its copy. Then the transcript's clickable web addresses and file paths, which
-//! go through the terminal's own link rules and file links.
+//! chips, markdown and row selection with its copy. The transcript's links use the terminal's rules for addresses and
+//! files. Markdown web labels also need to show the address or reveal it inline before the user can open it.
 //!
 //! The fake stream (`farhelm_helm_client::fake::terminal::FakeDirectAgent`) lets a test pause delivery between
 //! any two messages from the supervisor. The view is drawn in a fixed pane inside a window from the shared harness
@@ -14197,7 +14197,7 @@ fn only_whole_disclosed_targets_link(cx: &mut TestAppContext) {
     assert_eq!(h.cx.opened_url().as_deref(), Some("https://one.example/"));
 }
 
-/// Opening inserts the first destination under the second label. Closing moves the last
+/// Opening inserts the first file path under the second label. Closing moves the last
 /// web address under it. Check the painted probes in both directions so a missed link can't
 /// masquerade as a held click. Movement must restore ordinary activation.
 #[test]
@@ -14210,7 +14210,7 @@ fn opening_and_closing_a_line_hold_back_the_link_under_the_pointer() {
                 revision: crate::direct_agent::tests::next_revision(),
                 replace: false,
                 observed_at_ms: None,
-                text: "[one](https://one.example)   [second label](x) https://last.example".into(),
+                text: "[one](docs/overview.md)   [second label](x) https://last.example".into(),
             }],
             None,
             vec![],
@@ -14258,8 +14258,8 @@ fn opening_and_closing_a_line_hold_back_the_link_under_the_pointer() {
 /// the pointer never left the line, so nothing told the line that the pointer was on it once it had help again.
 ///
 /// Spec: the click that opens a line brings no help up under the resting pointer. In the opened line, coming back to
-/// its plain text shows how to close it; on an address in it that help is not shown; and back on the plain text it
-/// shows again.
+/// its plain text shows how to close it. The web label stays compact and live, with its own preview in place of
+/// the line's help. Back on the plain text the help shows again.
 #[gpui::test]
 fn a_lines_help_comes_back_after_the_pointer_crossed_a_link_in_it(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -14269,7 +14269,7 @@ fn a_lines_help_comes_back_after_the_pointer_crossed_a_link_in_it(cx: &mut TestA
             revision: crate::direct_agent::tests::next_revision(),
             replace: false,
             observed_at_ms: None,
-            text: "plain words [label](https://one.example)".into(),
+            text: "plain words [label](docs/overview.md) [site](https://one.example)".into(),
         }],
         None,
         vec![],
@@ -14287,14 +14287,11 @@ fn a_lines_help_comes_back_after_the_pointer_crossed_a_link_in_it(cx: &mut TestA
             .is_none(),
         "the click is no reason to show help"
     );
-    let link = (0..4)
-        .find_map(|link| {
-            h.read(|view, _| {
-                let at = view.links.link_point(0, link)?;
-                view.links.on_link(0, at).then_some(at)
-            })
-        })
-        .expect("the premise: the opened line spells its address out");
+    let link = h.link_point(0, 2);
+    assert!(h.read(|view, _| view.links.on_link(0, link)));
+    let ink = h.transcript_ink();
+    assert!(ink.contains("docs/overview.md"));
+    assert!(!ink.contains("one.example"));
     let transcript = test_support::bounds(h.cx, super::view::TRANSCRIPT_ID);
     let plain = gpui::point(transcript.left() + px(30.), link.y);
     assert!(
@@ -14314,6 +14311,10 @@ fn a_lines_help_comes_back_after_the_pointer_crossed_a_link_in_it(cx: &mut TestA
             h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx));
         assert_eq!(shown.map(|shown| shown.text.to_string()).as_deref(), help);
     }
+    h.disclose_web_label(link, "https://one.example/");
+    h.click_at(link);
+    assert_eq!(h.cx.opened_url().as_deref(), Some("https://one.example/"));
+    assert!(h.rows()[0].line.as_ref().unwrap().1, "the line stayed open");
 }
 
 /// Why: R-Z6HX9 makes the transcript's web links clickable, and a printed address is what it opens (R-2VP7A), so the
@@ -17216,6 +17217,996 @@ fn a_file_past_the_bound_is_refused_by_the_count(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("look"));
 }
 
+// ---- Web labels in replies
+
+const PICKER: &str = "[Open the picker](http://127.0.0.1:5173/example/)";
+const PICKER_URL: &str = "http://127.0.0.1:5173/example/";
+
+impl Harness<'_> {
+    /// Read the ink in the transcript alone. The full address is always in the accessible
+    /// name and may also be painted in the floating panel, even when the row is compact.
+    fn transcript_ink(&mut self) -> String {
+        crate::session_list::tests::texts_within(
+            &test_support::frame(self.cx),
+            super::view::TRANSCRIPT_ID,
+        )
+        .into_iter()
+        .map(|line| crate::host_text::tests::painted_words(&line.text))
+        .collect()
+    }
+
+    /// Present a label whose locality is already known or irrelevant. Check the actual
+    /// display so a test can't mistake a printed URL's exemption for successful disclosure.
+    fn disclose_web_label(&mut self, on: gpui::Point<gpui::Pixels>, serialized: &str) {
+        self.rest_on(on);
+        test_support::show_next_frame(self.cx);
+        self.assert_displayed_url(serialized);
+        assert_eq!(self.hover_visibility(), Ok(()));
+    }
+
+    /// The transcript may wrap behind the display or repeat the destination in a
+    /// label. Check only the panel's own target, joining its painted lines.
+    fn assert_displayed_url(&mut self, serialized: &str) {
+        let target = test_support::bounds(self.cx, "terminal-link-disclosure-target");
+        let painted: String =
+            crate::session_list::tests::texts_within(&test_support::frame(self.cx), WEB_DISCLOSURE)
+                .into_iter()
+                .filter(|line| target.contains(&line.bounds.center()))
+                .map(|line| line.text.to_string())
+                .collect();
+        assert_eq!(painted, serialized);
+    }
+
+    /// After answering any expected reads, rule out all three effects of an accidental click.
+    /// With consent off the only evidence of a tunnel attempt may be the warning itself.
+    fn assert_no_navigation(&mut self) {
+        assert_eq!(self.cx.opened_url(), None);
+        assert_eq!(self.helm.commands(), []);
+        assert!(self.cx.debug_bounds("prompt").is_none());
+    }
+
+    /// Hover the picker in the Mac app on a remote session. Comparing the row before and during
+    /// hover catches inline expansion even when the extra words would fit on one line.
+    fn disclosed_picker(&mut self) -> gpui::Point<gpui::Pixels> {
+        self.on_a_mac();
+        let on = self.reply_printing(&[PICKER])[0];
+        let row = format!("serving Open the picker ({PICKER_URL})");
+        let before = self.row_bounds(&row);
+        let ink = self.transcript_ink();
+        assert!(ink.contains("Open the picker") && !ink.contains(PICKER_URL));
+        self.assert_no_navigation();
+        self.rest_on(on);
+        assert!(self.points_at(0));
+        assert_eq!(self.hovered_link(), Some(0));
+        self.answer_tunnel_read(true);
+        self.disclose_web_label(on, PICKER_URL);
+        assert_eq!(self.hint().as_deref(), Some(LOOPBACK_HINT));
+        assert_eq!(self.row_bounds(&row), before);
+        assert_eq!(self.transcript_ink(), ink);
+        self.assert_no_navigation();
+        on
+    }
+}
+
+/// A picker may be single-use. Hover and even Allow before its save completes
+/// must leave it alone. Only the helm gets the original address, exactly once.
+#[gpui::test]
+fn web_label_tunnels_only_after_consent(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let on = h.disclosed_picker();
+    let save = h.allow_tunnels(on);
+    assert_eq!(h.cx.opened_url(), None);
+    let open = h.store_consent(save);
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].method, farhelm_helm_client::Method::Post);
+    assert_eq!(open[0].path, "/api/sessions/s1/tunnels/open");
+    assert_eq!(open[0].body, Some(serde_json::json!({"url": PICKER_URL})));
+    h.helm.reply(
+        open[0].id,
+        200,
+        Some(serde_json::json!({
+            "tunnel": { "id": "t1", "local_port": 54321, "remote_port": 5173 },
+            "url": "http://127.0.0.1:54321/example/",
+        })),
+    );
+    settle(h.cx);
+    h.answer_tunnel_read(true);
+    assert!(!h.transcript_ink().contains(PICKER_URL));
+    h.assert_no_navigation();
+}
+
+/// Declining a tunnel is never permission to visit the Mac's own loopback address.
+#[gpui::test]
+fn web_label_cancelled_consent_opens_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let on = h.disclosed_picker();
+    h.click_with(on, cmd());
+    assert!(test_support::drawn(h.cx, "prompt"));
+    click(h.cx, "prompt-cancel");
+    h.present();
+    h.assert_no_navigation();
+}
+
+/// A changed modifier could otherwise open a different machine's port. Changing
+/// the route in either direction cancels even when consent would allow both.
+#[gpui::test]
+fn web_label_changed_route_cancels_the_click(cx: &mut TestAppContext) {
+    for restore in [false, true] {
+        for (press, release) in [(cmd(), Modifiers::none()), (Modifiers::none(), cmd())] {
+            let mut app = cx.new_app();
+            let mut h = harness(&mut app);
+            h.tunnel_consent(true);
+            let on = h.disclosed_picker();
+            h.cx.simulate_mouse_down(on, MouseButton::Left, press);
+            assert!(h.read(|view, _| view.links.pressing()));
+            let release = if restore {
+                // Release alone can't see a round trip. The first change must retire the press.
+                h.cx.simulate_modifiers_change(release);
+                assert!(!h.read(|view, _| view.links.pressing()));
+                h.cx.simulate_modifiers_change(press);
+                press
+            } else {
+                release
+            };
+            h.cx.simulate_mouse_up(on, MouseButton::Left, release);
+            settle(h.cx);
+            assert!(!h.transcript_ink().contains(PICKER_URL));
+            h.assert_no_navigation();
+            app.quit();
+        }
+    }
+}
+
+/// Shift has no special meaning in chat. The Mac hint's local alternative also
+/// applies to Cmd with another modifier, even after consent to tunnel.
+#[gpui::test]
+fn web_label_only_cmd_alone_tunnels(cx: &mut TestAppContext) {
+    for modifiers in [
+        Modifiers::none(),
+        Modifiers {
+            shift: true,
+            ..Modifiers::none()
+        },
+        Modifiers {
+            shift: true,
+            ..cmd()
+        },
+    ] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.tunnel_consent(true);
+        let on = h.disclosed_picker();
+        h.click_with(on, modifiers);
+        assert_eq!(h.cx.opened_url().as_deref(), Some(PICKER_URL));
+        assert_eq!(h.helm.commands(), []);
+        assert!(!h.transcript_ink().contains(PICKER_URL));
+        app.quit();
+    }
+}
+
+/// Local loopback still hides its address behind a label. Both platforms must
+/// disclose it, but only the Mac needs the helm's locality answer.
+#[gpui::test]
+fn web_label_local_loopback_shows_the_url_without_a_tunnel_offer(cx: &mut TestAppContext) {
+    use farhelm_input_mapping::Platform;
+    for platform in [Platform::Mac, Platform::Linux] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.on(platform);
+        let on = h.reply_printing(&[PICKER])[0];
+        h.rest_on(on);
+        if platform == Platform::Mac {
+            h.answer_tunnel_read(false);
+        }
+        h.disclose_web_label(on, PICKER_URL);
+        assert_eq!(h.hint(), None);
+        h.assert_no_navigation();
+        h.click_with(on, cmd());
+        assert_eq!(h.cx.opened_url().as_deref(), Some(PICKER_URL));
+        assert_eq!(h.helm.commands(), []);
+        app.quit();
+    }
+}
+
+/// The locality answer may change what a fresh click would do. Even if it arrives
+/// before release, the early click may only reveal the pressed copy. Both rows
+/// deliberately have identical source text, so a line fold would open both.
+#[gpui::test]
+fn web_label_pending_locality_reveals_only_the_pressed_occurrence(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on_a_mac();
+    h.tunnel_consent(true);
+    let line = format!("{PICKER} or {PICKER}");
+    h.attach(snapshot(
+        vec![web_reply(format!("{line}\n{line}"), false)],
+        None,
+        vec![],
+    ));
+    let on = h.link_point(1, 1);
+    h.rest_on(on);
+    assert!(h.points_at(1));
+    assert_eq!(h.hint(), None);
+    assert!(!h.transcript_ink().contains(PICKER_URL));
+    h.cx.simulate_mouse_down(on, MouseButton::Left, cmd());
+    assert!(h.read(|view, _| view.links.pressing()));
+    h.answer_tunnel_read(true);
+    test_support::show_next_frame(h.cx);
+    h.cx.simulate_mouse_up(on, MouseButton::Left, cmd());
+    settle(h.cx);
+    h.present();
+    assert!(
+        h.refusal()
+            .unwrap()
+            .contains("whether the session is on this Mac")
+    );
+    h.assert_no_navigation();
+
+    // Read the two rows through ordinary selection, independently of their accessible names.
+    let first = h.link_point(0, 0);
+    h.rest_on(first);
+    drag_rows(&mut h, first, on);
+    let short = "Open the picker or Open the picker";
+    assert_eq!(
+        h.clipboard_text(),
+        Some(format!("{short}\n{short} ({PICKER_URL})"))
+    );
+    let full = format!("Open the picker ({PICKER_URL}) or Open the picker ({PICKER_URL})");
+    assert_eq!(
+        h.painted().1.iter().filter(|name| **name == full).count(),
+        2
+    );
+    h.assert_no_navigation();
+}
+
+/// Keep the reply ID stable so a new revision can replace only the hidden URL
+/// without changing the text under the pointer or moving it to another row.
+fn web_reply(text: String, replace: bool) -> DirectAgentOutput {
+    DirectAgentOutput::AssistantTextDelta {
+        item_id: "reply".into(),
+        revision: next_revision(),
+        replace,
+        observed_at_ms: None,
+        text,
+    }
+}
+
+/// The local browser path could bypass the tunnel checks. Press an ordinary
+/// external label before presentation and show the preview during the click.
+/// Only a fresh click on the revealed address may visit it.
+#[gpui::test]
+fn web_label_needs_a_presented_disclosure(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let url = "https://example.org/docs";
+    let on = h.reply_printing(&[&format!("[Docs]({url})")])[0];
+    h.rest_on(on);
+    assert!(h.points_at(0));
+    assert_eq!(
+        h.hover_visibility(),
+        Err(crate::terminal::disclosure::Hidden::Unpresented)
+    );
+    h.cx.simulate_mouse_down(on, MouseButton::Left, Modifiers::none());
+    assert!(h.read(|view, _| view.links.pressing()));
+    test_support::show_next_frame(h.cx);
+    h.cx.simulate_mouse_up(on, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    h.present();
+    assert!(h.transcript_ink().contains(&format!("Docs ({url})")));
+    assert_eq!(h.refusal(), None, "the address stands in for a refusal");
+    test_support::click_again(h.cx, on);
+    assert_eq!(h.transcript_ink().matches(url).count(), 1);
+    h.assert_no_navigation();
+    let printed = h.link_point(0, 1);
+    h.rest_on(printed);
+    h.click_at(printed);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(url));
+}
+
+/// A press can arrive before any hover or preview. The revealed address
+/// must not follow a replacement that happens to reuse the same label,
+/// even if a second replacement restores the original destination.
+#[gpui::test]
+fn web_label_without_hover_reveals_until_replacement(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let on = h.reply_printing(&["[Read](https://example.org/a)"])[0];
+    assert!(h.read(|view, _| view.links.on_link(0, on)));
+    assert!(!test_support::drawn(h.cx, WEB_DISCLOSURE));
+    h.click_at(on);
+    assert!(h.transcript_ink().contains("Read (https://example.org/a)"));
+    for page in ["b", "a"] {
+        h.send(web_reply(
+            format!("serving [Read](https://example.org/{page})"),
+            true,
+        ));
+        h.present();
+        assert_eq!(h.link_point(0, 0), on);
+        assert!(!h.transcript_ink().contains("example.org"));
+        h.row_bounds(&format!("serving Read (https://example.org/{page})"));
+    }
+    h.assert_no_navigation();
+}
+
+/// A dismissed or covered panel isn't an invitation to expand the line. A
+/// press must see the whole warning even when the target is a public site.
+#[gpui::test]
+fn web_label_blocked_disclosure_neither_opens_nor_reveals(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::{push, stop, waiting};
+    for covered in [true, false] {
+        let mut app = cx.new_app();
+        let mut h = harness_with(&mut app, vec![waiting(&[])]);
+        h.cx.update(crate::approvals::region::install);
+        let on = h.reply_at_the_top("[https://example.org](https://example.net/docs)");
+        h.disclose_web_label(on, "https://example.net/docs");
+        assert!(test_support::drawn(
+            h.cx,
+            "terminal-link-disclosure-warning"
+        ));
+        if covered {
+            push(&mut h.helm, &[stop("cover-fixture", "build-box")], &[]);
+            settle(h.cx);
+            h.present();
+            assert_eq!(
+                h.hover_visibility(),
+                Err(crate::terminal::disclosure::Hidden::Covered)
+            );
+        } else {
+            h.cx.update(|window, cx| assert!(crate::layers::dismiss_top(window, cx)));
+            settle(h.cx);
+            h.present();
+            assert!(!test_support::drawn(h.cx, WEB_DISCLOSURE));
+        }
+        assert!(h.points_at(0));
+        h.click_at(on);
+        let reason = if covered {
+            "covered by another panel"
+        } else {
+            "wasn't fully shown"
+        };
+        assert!(
+            h.refusal().is_some_and(|why| why.contains(reason)),
+            "{reason}"
+        );
+        assert!(!h.transcript_ink().contains("example.net"));
+        h.assert_no_navigation();
+        app.quit();
+    }
+}
+
+/// Keep the real layout and a short label. A very long URL can force its own
+/// disclosure over the pointer. The user can still ask to see it inline.
+#[test]
+fn web_label_oversized_disclosure_reveals_without_opening() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.cx.simulate_resize(gpui::size(px(960.), px(600.)));
+        h.on_a_mac();
+        let url = format!("http://localhost:5173/{}", "€".repeat(1350));
+        let on = h.reply_printing(&[&format!("[Docs]({url})")])[0];
+        h.rest_on(on);
+        h.answer_tunnel_read(true);
+        test_support::show_next_frame(h.cx);
+        assert_eq!(
+            h.hover_visibility(),
+            Err(crate::terminal::disclosure::Hidden::NotVisible)
+        );
+        h.click_with(on, cmd());
+        assert_eq!(h.refusal().as_deref(), Some(NOT_VISIBLE));
+        assert!(
+            h.read(|view, _| view.links.link_point(0, 1)).is_some(),
+            "the printed address is now a separate hit"
+        );
+        h.assert_no_navigation();
+    });
+}
+
+/// A stale press must not borrow the next link's disclosure. Here all the
+/// visible words and their positions stay the same across the replacement.
+#[gpui::test]
+fn web_label_replacement_and_reconnect_cancel_the_press(cx: &mut TestAppContext) {
+    for reconnect in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let on = h.reply_printing(&["[Read](https://example.org/a)"])[0];
+        h.disclose_web_label(on, "https://example.org/a");
+        h.cx.simulate_mouse_down(on, MouseButton::Left, Modifiers::none());
+        assert!(h.read(|view, _| view.links.pressing()));
+        let replacement = web_reply("serving [Read](https://example.org/b)".into(), !reconnect);
+        if reconnect {
+            reattach_undrawn(&mut h, snapshot(vec![replacement], None, vec![]));
+        } else {
+            h.send(replacement);
+        }
+        h.present();
+        assert_eq!(h.link_point(0, 0), on);
+        h.cx.simulate_mouse_up(on, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        assert!(!h.transcript_ink().contains("example.org"));
+        h.assert_no_navigation();
+        h.rest_on(gpui::point(px(10.), px(10.)));
+        h.disclose_web_label(on, "https://example.org/b");
+        h.click_at(on);
+        assert_eq!(h.cx.opened_url().as_deref(), Some("https://example.org/b"));
+        app.quit();
+    }
+}
+
+/// A label can wrap without the URL wrapping or even being drawn in the row.
+/// Point on a continuation line, then scroll away and back without moving
+/// the mouse. Only the fresh hover may authorize opening the full URL.
+#[test]
+fn web_label_wrapped_hit_returns_with_the_scroll() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.pane_width(320.);
+        let label = "Read the setup instructions for the remote development environment";
+        let url = "https://example.org/docs?lang=en#setup";
+        let first = h.reply_at_the_top(&format!("[{label}]({url})"));
+        let row = h.row_bounds(&format!("serving {label} ({url})"));
+        let next = points_across(row)
+            .into_iter()
+            .find(|&at| at.y > first.y + px(16.) && h.read(|view, _| view.links.on_link(0, at)))
+            .expect("a painted hit on a continuation line");
+        h.disclose_web_label(next, url);
+        assert_eq!(h.row_bounds(&format!("serving {label} ({url})")), row);
+        h.cx.simulate_event(wheel_at(next, -180.));
+        settle(h.cx);
+        h.present();
+        assert!(!h.points_at(0));
+        assert!(!test_support::drawn(h.cx, WEB_DISCLOSURE));
+        h.cx.simulate_event(wheel_at(next, 180.));
+        settle(h.cx);
+        h.present();
+        assert!(h.points_at(0));
+        assert!(test_support::drawn(h.cx, WEB_DISCLOSURE));
+        test_support::show_next_frame(h.cx);
+        assert_eq!(h.hover_visibility(), Ok(()));
+        h.assert_no_navigation();
+        h.click_at(next);
+        assert_eq!(h.cx.opened_url().as_deref(), Some(url));
+    });
+}
+
+/// A drag stays on the same label so only movement distinguishes it from a
+/// click. Selection must omit the URL even though the hover has disclosed it.
+#[gpui::test]
+fn web_label_drag_copies_only_the_label(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let on = h.disclosed_picker();
+    let along = on + gpui::point(px(40.), px(0.));
+    assert!(h.read(|view, _| view.links.on_link(0, along)));
+    drag_rows(&mut h, on, along);
+    assert_eq!(
+        h.clipboard_text().as_deref(),
+        Some("serving Open the picker")
+    );
+    assert!(!h.transcript_ink().contains(PICKER_URL));
+    h.assert_no_navigation();
+}
+
+/// A drag that starts on plain text can cross a label on its way. A display
+/// opened there would take the rest of the drag, so the selection would stop
+/// at the label and only that part would reach the clipboard. Resting on the
+/// same label afterwards must still show its address.
+#[gpui::test]
+fn a_selection_drag_across_a_web_label_opens_no_display(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let url = "https://example.org/a";
+    h.attach(snapshot(
+        vec![web_reply(format!("first\n[Read]({url})\nthird"), false)],
+        None,
+        vec![],
+    ));
+    h.choose();
+    let (from, to) = (
+        h.row_bounds("first").center(),
+        h.row_bounds("third").center(),
+    );
+    let label = h.link_point(1, 0);
+    h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    h.cx.simulate_mouse_move(label, Some(MouseButton::Left), Modifiers::none());
+    settle(h.cx);
+    h.present();
+    test_support::show_next_frame(h.cx);
+    assert!(h.points_at(1), "the premise: the drag is over the label");
+    assert!(!test_support::drawn(h.cx, WEB_DISCLOSURE));
+    h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert_eq!(h.clipboard_text().as_deref(), Some("first\nRead\nthird"));
+    h.assert_no_navigation();
+    h.disclose_web_label(label, url);
+}
+
+/// The address can appear under a held button before the pointer has moved far
+/// enough to select. Once it has, the display must go, or the drag can run into
+/// it and copy too little. After the release it comes back by the pointer, not
+/// where the drag began, since there it could cover the pointer.
+#[gpui::test]
+fn a_selection_drag_along_a_web_label_shows_its_address_afterwards(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let url = "https://example.org/a";
+    h.attach(snapshot(
+        vec![web_reply(format!("[Read all of the notes]({url})"), false)],
+        None,
+        vec![],
+    ));
+    h.choose();
+    let from = h.link_point(0, 0);
+    let to = from + gpui::point(px(40.), px(0.));
+    assert!(
+        h.read(|view, _| view.links.on_link(0, to)),
+        "the premise: the drag stays on the label"
+    );
+    h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    h.cx.simulate_mouse_move(
+        from + gpui::point(px(1.), px(0.)),
+        Some(MouseButton::Left),
+        Modifiers::none(),
+    );
+    settle(h.cx);
+    h.present();
+    test_support::show_next_frame(h.cx);
+    assert!(
+        test_support::drawn(h.cx, WEB_DISCLOSURE),
+        "the premise: the address opened under the held button"
+    );
+    h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    settle(h.cx);
+    h.present();
+    test_support::show_next_frame(h.cx);
+    assert!(h.points_at(0));
+    assert!(!test_support::drawn(h.cx, WEB_DISCLOSURE));
+    h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    h.present();
+    test_support::show_next_frame(h.cx);
+    assert_eq!(h.clipboard_text().as_deref(), Some("Read all of the notes"));
+    h.assert_no_navigation();
+    h.assert_displayed_url(url);
+    assert_eq!(h.hover_visibility(), Ok(()));
+    assert!(test_support::bounds(h.cx, WEB_DISCLOSURE).left() > to.x);
+}
+
+/// Even the same path at the same offset in a replacement needs its own
+/// check. The old check must be gone before another frame follows the hover.
+#[gpui::test]
+fn replacing_a_file_row_retires_its_check_before_paint(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![reply_with_links()], None, vec![]));
+    let on = h.link_point(0, 1);
+    h.rest_on(on);
+    let (_, pending) = h.file_check();
+    assert!(!pending.abandoned());
+    h.view.update(h.cx, |view, cx| {
+        assert!(view.links.tracking_file(cx));
+        view.output_now(
+            web_reply(
+                "See https://example.com/docs and notes/plan.md again".into(),
+                true,
+            ),
+            cx,
+        );
+        assert!(!view.links.tracking_file(cx));
+    });
+}
+
+/// A drag from a surviving label can reach an old listener after its row
+/// changed. The release must neither copy unseen text nor follow the link.
+#[gpui::test]
+fn web_label_drag_cannot_copy_a_replacement_before_paint(cx: &mut TestAppContext) {
+    drag_during_correction(cx, true, false);
+}
+
+/// Correcting another answer does not change the selected label. Even a
+/// move between delivery and paint must leave that drag free to finish.
+#[gpui::test]
+fn web_label_drag_survives_an_unrelated_correction(cx: &mut TestAppContext) {
+    drag_during_correction(cx, false, false);
+}
+
+/// A repeated revision carries a replace flag but changes no text.
+/// Its delivery must not interrupt an ordinary drag across both rows.
+#[gpui::test]
+fn web_label_drag_survives_a_replayed_correction(cx: &mut TestAppContext) {
+    drag_during_correction(cx, true, true);
+}
+
+/// Replaying a correction before the press must leave even plain text
+/// available as a selection anchor. A drag back across a label copies both rows.
+#[gpui::test]
+fn replay_before_a_plain_press_allows_dragging_across_a_web_label(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let second = web_reply("second".into(), true);
+    h.attach(snapshot(
+        vec![other_reply("one", false), second.clone()],
+        None,
+        vec![],
+    ));
+    h.choose();
+    let from = h.row_bounds("second").center();
+    let to = h.link_point(0, 0);
+    let before = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
+    let view = h.view.clone();
+    h.cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.output_now(second, cx));
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: MouseButton::Left,
+                position: from,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        assert!(view.read(cx).pending_gestures().1);
+    });
+    h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert_eq!(
+        h.cx.update(|_, cx| crate::components::clipboard_writes(cx)),
+        before + 1
+    );
+    assert_eq!(h.clipboard_text().as_deref(), Some("Read\nsecond"));
+    h.assert_no_navigation();
+}
+
+/// Dispatch the final move and release together so the old row listeners
+/// handle both, before layout can reconcile the correction.
+fn drag_during_correction(cx: &mut TestAppContext, across: bool, replay: bool) {
+    let mut h = harness(cx);
+    let second = web_reply("second".into(), true);
+    let update = if replay {
+        second.clone()
+    } else {
+        web_reply("changed".into(), true)
+    };
+    h.attach(snapshot(
+        vec![other_reply("one", false), second],
+        None,
+        vec![],
+    ));
+    h.choose();
+    let from = h.link_point(0, 0);
+    let to = if across {
+        h.row_bounds("second").center()
+    } else {
+        from + gpui::point(px(14.), px(0.))
+    };
+    let before = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
+    h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    h.cx.simulate_mouse_move(
+        from + gpui::point(px(8.), px(0.)),
+        Some(MouseButton::Left),
+        Modifiers::none(),
+    );
+    let view = h.view.clone();
+    h.cx.update(|window, cx| {
+        assert!(view.read(cx).selected_rows().is_some());
+        view.update(cx, |view, cx| view.output_now(update, cx));
+        window.dispatch_event(
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position: to,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::none(),
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position: to,
+                modifiers: Modifiers::none(),
+                button: MouseButton::Left,
+                click_count: 1,
+            }),
+            cx,
+        );
+    });
+    settle(h.cx);
+    let writes = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
+    if across && !replay {
+        assert_eq!(writes, before);
+    } else {
+        assert_eq!(writes, before + 1);
+        assert_eq!(
+            h.clipboard_text().as_deref(),
+            Some(if across { "Read\nsecond" } else { "Read" })
+        );
+    }
+    h.assert_no_navigation();
+}
+
+/// A replacement of the second answer invalidates only its own hits. An
+/// unchanged first answer keeps both an Escape dismissal and a later press.
+#[gpui::test]
+fn web_label_survives_an_unrelated_replacement(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let url = "https://example.org/a";
+    h.attach(snapshot(
+        vec![other_reply("one", false), web_reply("second".into(), false)],
+        None,
+        vec![],
+    ));
+    let on = h.link_point(0, 0);
+    h.disclose_web_label(on, url);
+    h.cx.update(|window, cx| assert!(crate::layers::dismiss_top(window, cx)));
+    h.present();
+    h.send(web_reply("changed".into(), true));
+    h.present();
+    assert_eq!(on, h.link_point(0, 0));
+    assert!(!test_support::drawn(h.cx, WEB_DISCLOSURE));
+    h.rest_on(gpui::point(px(10.), px(10.)));
+    h.disclose_web_label(on, url);
+    h.cx.simulate_mouse_down(on, MouseButton::Left, Modifiers::none());
+    assert!(h.read(|view, _| view.links.pressing()));
+    h.send(web_reply("again".into(), true));
+    h.present();
+    assert_eq!(on, h.link_point(0, 0));
+    h.cx.simulate_mouse_up(on, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(url));
+}
+
+/// A separate reply lets a test change the usual "reply" without replacing
+/// the item that supplied the link under the pointer.
+fn other_reply(id: &str, replace: bool) -> DirectAgentOutput {
+    DirectAgentOutput::AssistantTextDelta {
+        item_id: id.into(),
+        revision: next_revision(),
+        replace,
+        observed_at_ms: None,
+        text: "[Read](https://example.org/a)".into(),
+    }
+}
+
+/// An independent hover could draw a withdrawn preview for one more frame.
+/// Check the window's layers at delivery, before settling or requesting a draw.
+#[gpui::test]
+fn web_label_withdrawal_retires_hover_before_redraw(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let on = h.reply_printing(&["[Read](https://example.org/private)"])[0];
+    h.disclose_web_label(on, "https://example.org/private");
+    assert!(h.cx.update(|window, cx| crate::layers::any_open(window, cx)));
+    h.view.update(h.cx, |view, cx| {
+        view.output_now(web_reply(String::new(), true), cx)
+    });
+    assert!(
+        !h.cx
+            .update(|window, cx| crate::layers::any_open(window, cx))
+    );
+    h.present();
+    assert!(!test_support::drawn(h.cx, WEB_DISCLOSURE));
+}
+
+/// A second press can land on a fully disclosed label. A repeated click
+/// must not consume a single-use URL just because the mouse stayed still.
+#[gpui::test]
+fn web_label_second_press_cannot_navigate(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let on = h.disclosed_picker();
+    test_support::click_again(h.cx, on);
+    assert!(!h.transcript_ink().contains(PICKER_URL));
+    h.assert_no_navigation();
+    h.present();
+    h.assert_displayed_url(PICKER_URL);
+    h.click_at(on);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(PICKER_URL));
+}
+
+/// A long early reveal lifts a short reply away from the pointer. The next
+/// press in that series still belongs to the label and must leave its refusal.
+#[test]
+fn web_label_repeat_after_wrapping_keeps_the_refusal() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.pane_width(360.);
+        h.on_a_mac();
+        let url = format!("http://localhost:5173/{}", "long/".repeat(24));
+        let on = h.reply_printing(&[&format!("[Read]({url})")])[0];
+        h.click_at(on);
+        h.present();
+        assert!(h.link_point(0, 0).y < on.y);
+        let reason = h.refusal().expect("locality unknown at the first press");
+        assert!(reason.contains("whether the session is on this Mac"));
+        test_support::click_again(h.cx, on);
+        assert_eq!(h.refusal(), Some(reason));
+        assert_eq!(h.cx.opened_url(), None);
+    });
+}
+
+/// An earlier hover cannot choose where to send a click after a new host
+/// listing. In particular, losing the tunnel route can't turn Cmd into a
+/// visit to localhost on this Mac.
+#[gpui::test]
+fn web_label_changed_locality_cancels_an_offered_tunnel(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let on = h.disclosed_picker();
+    h.cx.simulate_mouse_down(on, MouseButton::Left, cmd());
+    assert!(h.read(|view, _| view.links.pressing()));
+    h.tunnel_consent(true);
+    h.answer_tunnel_read(false);
+    h.cx.simulate_mouse_up(on, MouseButton::Left, cmd());
+    settle(h.cx);
+    h.present();
+    h.assert_no_navigation();
+    assert!(!h.transcript_ink().contains(PICKER_URL));
+}
+
+/// Losing the tunnel list must leave the user both a failure notice and
+/// an explanation of why clicking the label couldn't open the link.
+#[gpui::test]
+fn web_label_failed_locality_read_never_opens_locally(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on_a_mac();
+    let on = h.reply_printing(&[PICKER])[0];
+    h.rest_on(on);
+    let (id, _) = test_support::one_command(
+        &mut h.helm,
+        farhelm_helm_client::Method::Get,
+        "/api/sessions/s1/tunnels",
+    );
+    h.helm
+        .reply(id, 404, Some(serde_json::json!("no such session")));
+    settle(h.cx);
+    assert_eq!(h.notice_label().as_deref(), Some("no such session"));
+    assert!(h.points_at(0));
+    h.click_at(on);
+    assert!(!h.transcript_ink().contains(PICKER_URL));
+    assert!(
+        h.refusal()
+            .unwrap()
+            .contains("whether the session is on this Mac")
+    );
+    h.assert_no_navigation();
+}
+
+/// Escape belongs to the hovered label. A late answer about its host must neither
+/// reopen the display nor turn a click on the dismissed label into an inline reveal.
+#[gpui::test]
+fn web_label_escape_survives_the_locality_reply(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on_a_mac();
+    let on = h.reply_printing(&[PICKER])[0];
+    h.disclose_web_label(on, PICKER_URL);
+    h.cx.update(|window, cx| assert!(crate::layers::dismiss_top(window, cx)));
+    settle(h.cx);
+    h.answer_tunnel_read(true);
+    h.present();
+    assert!(h.points_at(0));
+    assert!(!test_support::drawn(h.cx, WEB_DISCLOSURE));
+    h.click_at(on);
+    assert!(!h.transcript_ink().contains(PICKER_URL));
+    h.assert_no_navigation();
+}
+
+/// Bringing the window forward is not a request to follow a link or expand a reply.
+#[gpui::test]
+fn web_label_activation_leaves_the_reply_compact(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on_a_mac();
+    let on = h.reply_printing(&["[Read](https://example.org/a)"])[0];
+    assert!(h.read(|view, _| view.links.on_link(0, on)));
+    test_support::activation_click(h.cx, on, on);
+    h.present();
+    assert!(!h.transcript_ink().contains("example.org"));
+    h.assert_no_navigation();
+}
+
+/// A reveal can add wrapped lines without a new reply. Recalculate that row's
+/// height while leaving the first visible row where the reader put it.
+#[test]
+fn web_label_reflow_keeps_the_readers_place() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.pane_width(320.);
+        let url = format!("https://example.org/{}", "long/".repeat(24));
+        let on = h.reply_at_the_top(&format!("[Read]({url})"));
+        let name = format!("serving Read ({url})");
+        let before = h.row_bounds(&name);
+        let was = h.read(|view, _| view.geometry().height(0)).unwrap();
+        h.click_at(on);
+        h.present();
+        let after = h.row_bounds(&name);
+        assert_eq!(before.top(), after.top());
+        assert!(after.size.height > before.size.height);
+        let now = h.read(|view, _| view.geometry().height(0)).unwrap();
+        assert!(((now - was) - (after.size.height - before.size.height)).abs() < px(1.));
+        h.assert_no_navigation();
+    });
+}
+
+/// Tunnel eligibility uses the raw spelling, even if the browser would erase
+/// enough of it to pass the byte limit. Neither that refusal nor one for
+/// port zero may fall back locally. The second press of a double-click
+/// must leave the explanation where the reader can see it.
+#[gpui::test]
+fn web_label_untunnelable_target_refuses_cmd(cx: &mut TestAppContext) {
+    let long = format!("http://localhost:5173/{}/../end", "x".repeat(4096));
+    for (raw, serialized) in [
+        (long.as_str(), "http://localhost:5173/end"),
+        ("http://localhost:0/", "http://localhost:0/"),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.on_a_mac();
+        h.tunnel_consent(true);
+        let on = h.reply_printing(&[&format!("[Docs]({raw})")])[0];
+        h.rest_on(on);
+        h.answer_tunnel_read(true);
+        h.disclose_web_label(on, serialized);
+        assert!(h.hint().unwrap().contains("⌘-click won't open it"));
+        h.click_with(on, cmd());
+        assert_eq!(
+            h.refusal().as_deref(),
+            Some(crate::terminal::tunnels::NO_TUNNEL)
+        );
+        test_support::click_again(h.cx, on);
+        assert_eq!(
+            h.refusal().as_deref(),
+            Some(crate::terminal::tunnels::NO_TUNNEL)
+        );
+        h.assert_no_navigation();
+        app.quit();
+    }
+}
+
+/// Even with an existing tunnel, the helm still has to open the page.
+/// A refused open must leave both the rewritten and original URLs unopened here.
+#[gpui::test]
+fn web_label_existing_tunnel_failure_has_no_browser_fallback(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on_a_mac();
+    h.tunnel_consent(true);
+    let on = h.reply_printing(&[PICKER])[0];
+    h.rest_on(on);
+    let (id, _) = test_support::one_command(
+        &mut h.helm,
+        farhelm_helm_client::Method::Get,
+        "/api/sessions/s1/tunnels",
+    );
+    h.helm.reply(
+        id,
+        200,
+        Some(serde_json::json!({
+            "available": true,
+            "host_name": "build-box",
+            "consent": true,
+            "tunnels": [{"id":"t1","local_port":54321,"remote_port":5173}]
+        })),
+    );
+    settle(h.cx);
+    h.disclose_web_label(on, PICKER_URL);
+    assert_eq!(h.hint().as_deref(), Some(LOOPBACK_HINT));
+    h.refused_tunnel(on);
+    assert_eq!(
+        h.notice_label().as_deref(),
+        Some("the helm is shutting down")
+    );
+    h.assert_no_navigation();
+}
+
+/// A session may disappear while its label is pressed. Returning to a
+/// visually identical transcript must not complete the earlier gesture.
+#[gpui::test]
+fn web_label_session_switch_cancels_the_press(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let on = h.disclosed_picker();
+    h.cx.simulate_mouse_down(on, MouseButton::Left, cmd());
+    assert!(h.read(|view, _| view.links.pressing()));
+    h.show_other_session("s2");
+    h.remount();
+    h.on_a_mac();
+    let back = h.reply_printing(&[PICKER])[0];
+    assert_eq!(on, back);
+    h.rest_on(back);
+    h.answer_tunnel_read(true);
+    h.present();
+    h.cx.simulate_mouse_up(on, MouseButton::Left, cmd());
+    settle(h.cx);
+    assert!(!h.transcript_ink().contains(PICKER_URL));
+    h.assert_no_navigation();
+}
+
 // ---- A loopback address in a remote session ------------------------------------------------------------------------
 
 /// A reply printing a loopback address, as a dev server's output does.
@@ -17252,7 +18243,7 @@ impl Harness<'_> {
         self.reply_printing(&[LOOPBACK_URL]).remove(0)
     }
 
-    /// A reply printing each of `urls`, space apart in one row, attached and live; the point on each address, in order.
+    /// A live reply with one space between each address or Markdown link. Return points on the painted hits in order.
     /// The test platform keeps only the last address opened, so a test that clicks several times gives each click an
     /// address of its own, and a click that opened nothing cannot pass on an earlier click's address.
     fn reply_printing(&mut self, urls: &[&str]) -> Vec<gpui::Point<gpui::Pixels>> {
@@ -17678,17 +18669,7 @@ fn a_tunnel_at_the_printed_byte_limit_needs_the_whole_encoded_display() {
             });
             assert_eq!(visibility, Ok(()), "{panel:?} in {area:?}");
             assert_eq!(h.hint().as_deref(), Some(LOOPBACK_HINT));
-            // Some of the transcript itself can wrap behind the display. Count only the display's own text.
-            let target = test_support::bounds(h.cx, "terminal-link-disclosure-target");
-            let painted: String = crate::session_list::tests::texts_within(
-                &test_support::frame(h.cx),
-                "terminal-link-disclosure",
-            )
-            .into_iter()
-            .filter(|line| target.contains(&line.bounds.center()))
-            .map(|line| line.text.to_string())
-            .collect();
-            assert_eq!(painted, encoded);
+            h.assert_displayed_url(&encoded);
             h.click_with(on, modifiers);
             assert_eq!(h.cx.opened_url(), None);
             let (_, body) = test_support::one_command(
@@ -19026,6 +20007,29 @@ fn fails_around_the_card(cx: &mut TestAppContext, dimmed_first: bool) {
         test_support::label(h.cx, "terminal-file-message-line"),
         None,
         "the chat says neither that the file is downloading nor, a second time, why it failed"
+    );
+}
+
+/// Correcting the reply retires the file hit, but the chat is still on
+/// screen. A failed save belongs on its status line without a second notice.
+#[gpui::test]
+fn a_save_ending_during_a_reply_correction_stays_in_chat(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let answer = h.start_a_save();
+    h.view.update(h.cx, |view, cx| {
+        view.output_now(web_reply("corrected".into(), true), cx);
+        assert!(!view.links.is_drawn());
+        answer.answer(Err(TransferError::Refused {
+            status: 502,
+            message: "the host went away".into(),
+        }));
+    });
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert!(h.posted().is_empty());
+    assert_eq!(
+        h.file_status().as_deref(),
+        Some("Download failed: the host went away, File: plan.md")
     );
 }
 

@@ -283,7 +283,11 @@ impl Sizes {
                     })
                     .collect()
             };
-            let values = if row.line.as_ref().is_some_and(|(_, open)| *open) {
+            // A single revealed address can be wider than the whole table. It wraps in the
+            // label's column, including when a zoom change makes us measure again.
+            let values = if sentences[index].has_reveal
+                || row.line.as_ref().is_some_and(|(_, open)| *open)
+            {
                 let mut closed = row.clone();
                 if let Some((_, open)) = &mut closed.line {
                     *open = false;

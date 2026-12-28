@@ -9,6 +9,12 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-Z6HX9, R-47Y29) To open a remote picker, the user had to expand the line, find the address and Cmd-click
+  it. The maintainer chose to allow the click on the label once its destination has appeared in full. This supersedes
+  the 2026-12-21 line toggle only for qualifying Markdown web labels. An early click reveals only the clicked address.
+  The Mac loopback protections of 2026-12-22 still apply, including the refusal explanation even when that click reveals
+  the address. See the maintainer's answers in plan `direct-agent-web-labels`.
+
 - 2026-12-28 (R-3J7J9, R-6V6DF) The maintainer's TODO in `guard-recording-send` supersedes the exception accepted on
   2026-12-26. Either Send or Cancel can appear under the pointer after Continue. The second click must leave the
   recording running even if the microphone is still opening.

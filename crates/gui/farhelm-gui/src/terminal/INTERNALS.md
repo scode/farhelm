@@ -68,11 +68,11 @@ displays and clicks, file copy, what the terminal carries across a UI-session re
 - R-HVC9C: `TerminalView::underlined_rows` gives every nonempty visible range of the hovered web link on each shown
   non-notice row, excluding wide-wrap padding. The view refreshes on changes to any row of the link, including history.
 - R-H88KA: A file click reopens the disclosed canonical path independently.
-- R-E8249: When a clickable link has a display (OSC 8 hyperlink, remote loopback disclosure, or file disclosure), a
-  click is blocked before any open or transfer unless the display lies inside the content area, is uncovered by any
-  other Farhelm surface (a surface that blocks the pointer, or the sequence pill, the launch pill or a tooltip,
-  R-PKRA3), and has been presented on screen in a frame where both held (R-TS3VJ; painting clipped or covered re-arms
-  the wait).
+- R-E8249: When a clickable link has a display (OSC 8 hyperlink, a qualifying chat web label's destination, remote
+  loopback disclosure, or file disclosure), a click is blocked before any open or transfer unless the display lies
+  inside the content area, is uncovered by any other Farhelm surface (a surface that blocks the pointer, or the sequence
+  pill, the launch pill or a tooltip, R-PKRA3), and has been presented on screen in a frame where both held (R-TS3VJ;
+  painting clipped or covered re-arms the wait).
 - R-5MHWF: Cover checks use the display panel's hitbox in the rendered frame, captured at mouse down before popovers
   close; a cover found at press still refuses the release, and a press that ends an armed quick-launch sequence still
   finds the sequence pill it hides (details in detail).
@@ -351,12 +351,13 @@ wait only if the last frame drawn shows the display inside the content area and 
 over it. The callback alone would miss a covered frame that another draw replaces before it runs, so each paint asks
 too, which finds a pointer-blocking cover in the frame before and a display-only one in the frame being painted.
 
-A blocked web link click is refused with an explanation whichever of these it was (R-7RPY1). A downloadable file gets
-one when its display was clipped or covered (presented or not), closed after presentation or held back (R-FAJVX,
-R-8CCXS). Advise enlarging the window only when the display didn't fit inside it or was too tall beside the pointer. A
-file click before paint or while only waiting for presentation stays silent (R-M5XPE). A file over the download limit
-has no click to refuse (R-HS80C). A printed web link can open without a display (R-2VP7A), except a loopback one in a
-remote session on macOS, tunnelable or not (R-SZ05K).
+A blocked web link click is refused with an explanation whichever of these it was (R-7RPY1), except that an early click
+on a qualifying chat label, or on one whose display cannot fit, reveals its address instead (R-Z6HX9). A Mac loopback
+link still explains why it did not open (R-47Y29). A downloadable file gets one when its display was clipped or covered
+(presented or not), closed after presentation or held back (R-FAJVX, R-8CCXS). Advise enlarging the window only when the
+display didn't fit inside it or was too tall beside the pointer. A file click before paint or while only waiting for
+presentation stays silent (R-M5XPE). A file over the download limit has no click to refuse (R-HS80C). A printed web link
+can open without a display (R-2VP7A), except a loopback one in a remote session on macOS, tunnelable or not (R-SZ05K).
 
 enforced_by: test:attached/tests.rs::a_click_whose_destination_is_not_fully_visible_is_refused,
 test:attached/tests.rs::a_real_approval_card_covering_the_link_panel_refuses_the_click,

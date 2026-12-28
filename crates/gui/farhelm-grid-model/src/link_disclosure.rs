@@ -1,4 +1,4 @@
-//! What a program hyperlink's hover says before a click opens it: the real destination, and a warning when the link's
+//! A program hyperlink and a Markdown link in a transcript both disclose the real destination and warn when the
 //! visible text gives a reason to doubt it.
 //!
 //! Target disclosure is data, not browser authorization: native geometry and gesture state must still establish that
@@ -15,7 +15,8 @@
 //! - the whole text couldn't be read, so an address could hide in what wasn't (incomplete);
 //! - part of the text is drawn where the user can't see it (hidden).
 //!
-//! The work splits in two. The **label reader** ([`GridModel::resolve_osc`]) walks out from the hovered row over every
+//! A transcript supplies one continuous label to [`LinkDisclosure::labelled`]. A program hyperlink needs a
+//! **label reader** ([`GridModel::resolve_osc`]) that walks out from the hovered row over every
 //! row the same hyperlink continues on, collects each row's visible stretches and the seam before it, and notes unseen
 //! text with the same destination. The **verdict** ([`verdict`]) turns that into the warning. Unseen text never reaches
 //! the label: identity already leaves it out ([`crate::links`]'s `visible_link`), exactly as conceal always did.
@@ -103,8 +104,27 @@ impl LinkDisclosure {
         web_target(text, true).map(|target| LinkDisclosure::of(&target, None))
     }
 
-    /// The display of `target`, with `warning`: the one place a disclosure's host and destination are spelled from the
-    /// parsed address, so a terminal's link and a transcript's printed one read the same.
+    /// Judge the displayed Markdown label against the original destination as for one visible OSC 8 stretch.
+    /// A label past the reading budget warns without quoting a prefix. A destination past the printed line
+    /// limit or refused by strict [`web_target`] gets no disclosure at all.
+    ///
+    /// The transcript checks the whole row's budget, escapes and exact printed match before offering the hit.
+    /// Defer this comparison until a disclosure is needed. Computing it for every label while laying
+    /// out the row would run the address scanner on labels the user never inspects.
+    pub fn labelled(label: &str, raw: &str) -> Option<LinkDisclosure> {
+        if !crate::within_link_limit(raw) {
+            return None;
+        }
+        let target = web_target(raw, true)?;
+        let warning = if label.encode_utf16().nth(MAX_UNITS).is_some() {
+            Some(incomplete("", false))
+        } else {
+            judge_complete(&[(label, None)], &target, false)
+        };
+        Some(Self::of(&target, warning))
+    }
+
+    /// Spell the parsed host and destination the same way for terminal and transcript links.
     fn of(target: &Url, warning: Option<LinkWarning>) -> LinkDisclosure {
         LinkDisclosure {
             host: target[url::Position::BeforeHost..url::Position::AfterPort].into(),
@@ -465,25 +485,15 @@ impl LabelRow {
 /// Every in-budget label adds hidden when unseen text with its destination is on one of its rows.
 fn verdict(label: &OscLabel, target: &Url) -> Option<LinkWarning> {
     let Some(rows) = &label.0 else {
-        return Some(LinkWarning {
-            reasons: vec![WarningReason::Incomplete],
-            label: String::new(),
-            address: None,
-            address_parsed: None,
-            more: 0,
-        });
+        return Some(incomplete("", false));
     };
     let hidden = rows.iter().any(|row| !row.hidden.is_empty());
-    let mut reasons = Vec::new();
-    let mut address = None;
-    let mut address_parsed = None;
-    let mut more = 0;
-    let shown = if rows.len() > 1 && rows.iter().any(|row| row.stretches.len() > 1) {
+    if rows.len() > 1 && rows.iter().any(|row| row.stretches.len() > 1) {
         let mentions = rows.iter().flat_map(|row| &row.stretches).any(|stretch| {
             !link_claims::addresses(&[RowText::first(&stretch.text)], &[]).is_empty()
         });
-        if mentions || hidden {
-            reasons.push(WarningReason::Incomplete);
+        if !mentions && !hidden {
+            return None;
         }
         // For display only: each row's stretches spaced apart, its seams read as for a complete label.
         let texts: Vec<String> = rows
@@ -502,48 +512,30 @@ fn verdict(label: &OscLabel, target: &Url) -> Option<LinkWarning> {
             .zip(rows)
             .map(|(text, row)| (text.as_str(), row.seam_before))
             .collect();
-        read_seams(&pieces).label
+        Some(incomplete(&read_seams(&pieces).label, hidden))
     } else {
         let pieces: Vec<_> = rows
             .iter()
             .map(|row| (row.stretches[0].text.as_str(), row.seam_before))
             .collect();
-        let complete = judge_complete(&pieces, target);
-        if let Some(found) = complete.mismatch {
-            reasons.push(found.kind.into());
-            address = Some(shortened(&found.text));
-            address_parsed = found.parsed;
-            more = found.more;
-        }
-        complete.label
-    };
+        judge_complete(&pieces, target, hidden)
+    }
+}
+
+/// Ambiguous stretches can still be quoted. Over budget, both readers pass an empty label because a
+/// prefix could leave out the address that matters.
+fn incomplete(shown: &str, hidden: bool) -> LinkWarning {
+    let mut reasons = vec![WarningReason::Incomplete];
     if hidden {
         reasons.push(WarningReason::Hidden);
     }
-    (!reasons.is_empty()).then(|| LinkWarning {
+    LinkWarning {
         reasons,
         label: shortened(shown.trim_matches(is_js_space)),
-        address,
-        address_parsed,
-        more,
-    })
-}
-
-/// The first mismatching address of a complete label, ready for the hover.
-struct Found {
-    kind: MismatchKind,
-    /// The address's reported form, as written.
-    text: String,
-    parsed: Option<String>,
-    more: usize,
-}
-
-/// A complete label's judgment and the text the hover shows for it.
-struct Complete {
-    /// `Some` when the label mismatches in both readings.
-    mismatch: Option<Found>,
-    /// The label with each separating seam as a space and each joining one as nothing.
-    label: String,
+        address: None,
+        address_parsed: None,
+        more: 0,
+    }
 }
 
 /// A label's rows with the two readings of their hard seams, and the text the hover shows for it.
@@ -595,8 +587,13 @@ fn read_seams<'a>(pieces: &[(&'a str, Option<RowSeam>)]) -> Seams<'a> {
     }
 }
 
-/// Judge a complete label, one piece per row with the seam before it.
-fn judge_complete(pieces: &[(&str, Option<RowSeam>)], target: &Url) -> Complete {
+/// A Markdown label has just one piece. A terminal label can have several, with a seam before each
+/// continuation. Both quote the first mismatch and count the rest only if both readings disagree with the target.
+fn judge_complete(
+    pieces: &[(&str, Option<RowSeam>)],
+    target: &Url,
+    hidden: bool,
+) -> Option<LinkWarning> {
     let Seams {
         rows,
         separate,
@@ -604,29 +601,39 @@ fn judge_complete(pieces: &[(&str, Option<RowSeam>)], target: &Url) -> Complete 
         label,
     } = read_seams(pieces);
     let judgement = link_claims::judge(&rows, &separate, target);
-    let mismatch = judgement.first_mismatch.and_then(|(index, kind)| {
+    let mut reasons = Vec::new();
+    let mismatch = judgement.first_mismatch.filter(|_| {
         // Joining every hard seam can only turn a mismatch into a match when some seam separated.
-        if separate != joined
-            && link_claims::judge(&rows, &joined, target)
+        separate == joined
+            || link_claims::judge(&rows, &joined, target)
                 .first_mismatch
-                .is_none()
-        {
-            return None;
-        }
-        let address = &judgement.addresses[index];
-        let range = if address.trimmed.is_empty() {
-            address.span.clone()
-        } else {
-            address.trimmed.clone()
-        };
-        Some(Found {
-            kind,
-            text: link_claims::label_text(&rows)[range].to_owned(),
-            parsed: judgement.first_mismatch_url.clone(),
-            more: judgement.mismatches - 1,
-        })
+                .is_some()
     });
-    Complete { mismatch, label }
+    let mut address = None;
+    let mut address_parsed = None;
+    let mut more = 0;
+    if let Some((index, kind)) = mismatch {
+        let claim = &judgement.addresses[index];
+        let range = if claim.trimmed.is_empty() {
+            claim.span.clone()
+        } else {
+            claim.trimmed.clone()
+        };
+        reasons.push(kind.into());
+        address = Some(shortened(&link_claims::label_text(&rows)[range]));
+        address_parsed = judgement.first_mismatch_url;
+        more = judgement.mismatches - 1;
+    }
+    if hidden {
+        reasons.push(WarningReason::Hidden);
+    }
+    (!reasons.is_empty()).then(|| LinkWarning {
+        reasons,
+        label: shortened(label.trim_matches(is_js_space)),
+        address,
+        address_parsed,
+        more,
+    })
 }
 
 /// Whether the hard seam before `rows[0]` separates like whitespace: the segment after it (its rows up to the next hard

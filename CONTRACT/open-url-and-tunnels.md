@@ -60,11 +60,12 @@ terminal is in the terminal-links part.
   names host and port, says a plain click opens on the Mac, and keeps any mismatch warning (non-tunnelable loopback
   links: R-47Y29).
 - R-47Y29: In the Mac app, for every actionable link whose parsed host is loopback (R-RN9SB) in a terminal or directly
-  integrated agent's transcript, clicks and Cmd-clicks are refused with an explanation until Farhelm knows whether the
-  session runs on this Mac; in a remote session either click also needs the remote-host hover presented fully visible
-  and uncovered on screen at mouse down and unchanged at release, and Cmd-click on a loopback link that cannot be
-  tunneled is refused with an explanation rather than opening on this Mac. Off a Mac, a remote session's loopback link
-  opens on the user's own computer without a warning (accepted gap, detail).
+  integrated agent's transcript, clicks and Cmd-clicks cannot open the link and must explain why until Farhelm knows
+  whether the session runs on this Mac, even when an early click on a qualifying transcript label also reveals its
+  address (R-Z6HX9). In a remote session either click also needs the remote-host hover presented fully visible and
+  uncovered on screen at mouse down and unchanged at release, and Cmd-click on a loopback link that cannot be tunneled
+  is refused with an explanation rather than opening on this Mac. Off a Mac, a remote session's loopback link opens on
+  the user's own computer without a warning (accepted gap, detail).
 - R-RN9SB: The tunnel offer covers `localhost` and its subdomains, `127.0.0.0/8`, `::1`, `0.0.0.0` and `::`, not LAN
   addresses or other single-label names; sessions on the local host get no offer.
 - R-34JY5: In the Mac app, a link card for a remote session's loopback URL offers Tunnel and open first, naming host and
@@ -250,7 +251,7 @@ program (R-VSRPH).
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm,
-review
+test:crates/farhelm-helm/src/tunnels.rs::a_tunnel_click_opens_only_the_rewritten_url_once, review
 
 ### R-EAST9: The Cmd-click tunnel offer
 
@@ -275,14 +276,15 @@ rule covers every link a click would open whose parsed destination host is in R-
 cannot be tunneled (R-EAST9): over 4096 bytes, on port 0, or a program's hyperlink written in a way a browser accepts
 but the tunnel check does not (`http:localhost:5173`, or with a space in front).
 
-In the Mac app, until Farhelm knows whether a session runs on this Mac, both plain clicks and Cmd-clicks on such links
-in a terminal (when Farhelm handles its link clicks, R-VSRPH) or directly integrated agent's transcript are refused with
-an explanation, and an answer that arrives after mouse down cannot authorize that press. In a remote session, either
-click also requires the remote-host hover to have been presented on screen, fully visible and uncovered, at mouse down
-and to be unchanged at release (module mechanics in R-SZ05K). The hover names the host and port and says a plain click
-opens the link on this Mac. It also carries the tunnel offer (R-EAST9), or, for a link that cannot be tunneled, says
-that no tunnel can open it and Cmd-click won't. Cmd-click on such a link is then refused with an explanation: it opens
-nothing on this Mac and sends the helm nothing.
+An early click on a qualifying transcript label under R-Z6HX9 only reveals its address. Keep the refusal explanation
+even then, including while locality is unknown. In the Mac app, until Farhelm knows whether a session runs on this Mac,
+both plain clicks and Cmd-clicks on such links in a terminal (when Farhelm handles its link clicks, R-VSRPH) or directly
+integrated agent's transcript are refused with an explanation, and an answer that arrives after mouse down cannot
+authorize that press. In a remote session, either click also requires the remote-host hover to have been presented on
+screen, fully visible and uncovered, at mouse down and to be unchanged at release (module mechanics in R-SZ05K). The
+hover names the host and port and says a plain click opens the link on this Mac. It also carries the tunnel offer
+(R-EAST9), or, for a link that cannot be tunneled, says that no tunnel can open it and Cmd-click won't. Cmd-click on
+such a link is then refused with an explanation: it opens nothing on this Mac and sends the helm nothing.
 
 Accepted gap: the Linux desktop app has none of this protection. A click on a loopback link of a remote session opens
 that address on the user's own computer, the wrong machine, and nothing says so. It is accepted until tunnels from
@@ -292,6 +294,7 @@ build (R-8QWNH).
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_loopback_click_needs_a_successful_tunnel_read,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_loopback_click_needs_a_successful_tunnel_read,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::web_label_pending_locality_reveals_only_the_pressed_occurrence,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_tunnel_offer_arriving_mid_click_does_not_turn_it_into_a_tunnel,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_tunnel_reply_after_a_transcript_press_cannot_authorize_the_click,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_loopback_link_no_tunnel_can_carry_warns_and_refuses_a_cmd_click,

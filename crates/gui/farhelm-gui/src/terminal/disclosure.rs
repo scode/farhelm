@@ -110,7 +110,8 @@ pub(crate) enum Hidden {
     Covered,
     /// The panel fits and nothing covers it, but the user hasn't seen it like that yet: it is new, or it was clipped or
     /// covered until a frame that has yet to be shown. Kept apart from `Absent` for file links: such a click on one
-    /// does nothing at all (R-M5XPE). A web link still explains its refusal (R-7RPY1).
+    /// does nothing at all (R-M5XPE). A web link still explains its refusal (R-7RPY1), except where a transcript label
+    /// reveals its address instead (R-Z6HX9).
     Unpresented,
     /// No current panel was open for the link: none has been drawn yet, it was put away (by Escape or an earlier press),
     /// it lacks the tunnel hint it needs now, or its link is held back for a reason other than the panel's size.

@@ -281,7 +281,7 @@
 //! A draft with hidden characters adds a stop after the editor for the full escaped copy.
 //! The view's own focus handle is no tab stop (see "Focus"). A press on the transcript still sends focus to the
 //! editor, since the innermost focus target under a press wins and the transcript's own is the view's handle.
-//! Group headings, drawer heads, body previews, link labels and shortened paths toggle by click only.
+//! Group headings, drawer heads, body previews, label disclosures and shortened paths toggle by click only.
 //! None adds a tab stop between the editor and transcript.
 //!
 //! Tables do have tab stops: a wide one itself, where Left and Right pan it and the other scroll keys scroll the
@@ -294,8 +294,9 @@
 //!
 //! ## Links
 //!
-//! Printed web addresses and file paths in the agent's text are clickable (R-Z6HX9), found by the terminal's own rules
-//! and followed through the terminal's file links; [`links`] has the rules. Each row's sentence carries its links and, if
+//! Printed web addresses, eligible Markdown web labels and file paths use the terminal's recognition rules
+//! (R-Z6HX9). A web label stays compact through line folds. Only a reveal of that occurrence inserts its address
+//! into the row's visible and copied spelling. Each row's sentence carries its links and, if
 //! it has any, a probe of its drawn text. The row's pointer handlers ask the probe which link is under the pointer, and
 //! the transcript draws the file display's anchor and the refusal or status line over its top. A press on a link still
 //! starts a row selection; a click on a link in a drawer's head is the link's, not a fold.
@@ -1876,6 +1877,13 @@ impl Closed {
 /// The transcript's rows as last laid out, with each row's sentence and link targets, valid while the model's
 /// generation is `generation` (see "The row cache" in the module docs).
 struct RowCache {
+    /// Input still reaches the last frame while corrections update the cache.
+    /// Remember their effect on selection until the new listeners take over.
+    edits: SelectionEdits,
+    /// Addresses the reader exposed with an early click. A view belongs to one session, and
+    /// the transcript issues new row identities on replacement and replay. Within a row the
+    /// target includes the original cell, span, label and address, even after a line fold.
+    revealed: BTreeMap<RowIdentity, Vec<LinkTarget>>,
     /// The tables among `rows`.
     tables: Vec<TableRows>,
     /// The times beside `rows`.
@@ -1890,6 +1898,8 @@ struct RowCache {
 
 /// What a row draws and copies, with its links found.
 pub(super) struct RowSentence {
+    /// Adaptive column sizing always reads compact cells, even when a label has its own address showing.
+    pub(super) has_reveal: bool,
     /// Its texts in reading order, each with how many of the links are in it. Only a table row has more than one.
     pub(super) texts: Vec<(HostSentence, usize)>,
     /// What each link does, numbered through all the texts.
@@ -1899,6 +1909,7 @@ pub(super) struct RowSentence {
 impl RowSentence {
     fn one((sentence, targets): (HostSentence, Vec<LinkTarget>)) -> Self {
         Self {
+            has_reveal: false,
             texts: vec![(sentence, targets.len())],
             targets,
         }
@@ -1913,6 +1924,23 @@ impl RowSentence {
             .map(|(text, _)| text.shown_text())
             .collect();
         texts.join("\t")
+    }
+}
+
+/// Changes since the last draw that an old row listener must respect (R-NZ6AQ).
+/// A correction can shift every row after it. A work summary only invalidates
+/// ranges that include the heading itself, so a single cutoff wouldn't suffice.
+#[derive(Default)]
+struct SelectionEdits {
+    unchanged_until: usize,
+    reworded: Vec<usize>,
+}
+
+impl SelectionEdits {
+    /// Use the same test for the rows already selected and for the range
+    /// a move on the old frame would select next.
+    fn permits(&self, range: std::ops::RangeInclusive<usize>) -> bool {
+        *range.end() < self.unchanged_until && !self.reworded.iter().any(|i| range.contains(i))
     }
 }
 
@@ -3882,15 +3910,14 @@ impl DirectAgentView {
         }
         let was_open = self.closed().is_none();
         // A handler on the outgoing frame can fire before the new rows are drawn.
-        // Retire its press and hit targets now. Refreshing the rows checks the selection
-        // against the new sources before either painting or copying it.
-        if snapshot
-            || matches!(
-                &output,
-                DirectAgentOutput::AssistantTextDelta { replace: true, .. }
-                    | DirectAgentOutput::ThoughtDelta { replace: true, .. }
-            )
-        {
+        // A snapshot replaces every occurrence. A text correction retires only
+        // the affected rows, leaving a press in a different answer alone.
+        let replaced = matches!(
+            &output,
+            DirectAgentOutput::AssistantTextDelta { replace: true, .. }
+                | DirectAgentOutput::ThoughtDelta { replace: true, .. }
+        );
+        if snapshot {
             self.cancel_gesture(cx);
             self.tables.let_go();
             self.table_wake = None;
@@ -3918,6 +3945,27 @@ impl DirectAgentView {
             self.recall
                 .borrow_mut()
                 .reconcile(&self.transcript, &self.outbox.borrow(), false);
+        }
+        if replaced && self.links.has_frame() {
+            let before = self.cache.as_ref().map(|cache| cache.rows.len());
+            self.refresh_rows();
+            // A replay still carries the replace flag. If every painted row
+            // survived, leave all its listeners alone, including plain text.
+            if let Some(cache) = &self.cache
+                && (before != Some(cache.rows.len())
+                    || cache.edits.unchanged_until < cache.rows.len()
+                    || !cache.edits.reworded.is_empty())
+            {
+                self.links.retain_rows(
+                    |index, identity| {
+                        cache
+                            .rows
+                            .get(index)
+                            .is_some_and(|row| RowIdentity::of(row) == identity)
+                    },
+                    cx,
+                );
+            }
         }
         if !snapshot {
             self.actions.borrow_mut().settle(self.chat(), between_turns);
@@ -7522,6 +7570,22 @@ impl DirectAgentView {
         let moved = selection.moved
             || f32::from(travel.x).abs() > DRAG_SLOP
             || f32::from(travel.y).abs() > DRAG_SLOP;
+        // A surviving link can still receive its click, but the rows between
+        // it and this old listener may now contain text nobody has seen.
+        let proposed = Selection {
+            head: index,
+            ..*selection
+        };
+        if !self
+            .cache
+            .as_ref()
+            .is_some_and(|cache| cache.edits.permits(proposed.rows()))
+        {
+            if moved {
+                self.cancel_gesture(cx);
+            }
+            return;
+        }
         if moved != selection.moved || index != selection.head {
             if moved {
                 self.links.dropped();
@@ -7541,6 +7605,7 @@ impl DirectAgentView {
             return;
         }
         if selection.moved {
+            self.links.drag_ended();
             self.copy_selection(cx);
         } else {
             self.selection = None;
@@ -7641,22 +7706,15 @@ impl DirectAgentView {
                 }
             }
         }
-        if let (Some(selection), Some(old)) = (self.selection, &self.cache) {
-            let (first, last) = selection.rows().into_inner();
-            let unmoved = old.rows.len().min(rows.len()) > last
-                && old.rows[first..=last] == rows[first..=last]
-                && old.rows[..first]
-                    .iter()
-                    .zip(&rows)
-                    .all(|(before, after)| before == after || only_reworded(before, after));
-            if !unmoved {
-                self.selection = None;
-            }
-        }
-        let (old_rows, old_sentences) =
-            self.cache.take().map_or((Vec::new(), Vec::new()), |cache| {
-                (cache.rows, cache.sentences)
+        let (old_rows, old_sentences, mut previous, mut edits) =
+            self.cache.take().map_or_else(Default::default, |cache| {
+                (cache.rows, cache.sentences, cache.revealed, cache.edits)
             });
+        // A withdrawal need not leave a row for the comparison below.
+        edits.unchanged_until = edits.unchanged_until.min(rows.len());
+        // Move only surviving occurrences across. A trim can move an unchanged line to a new
+        // index, and a streaming edit can leave its source in place but change the target.
+        let mut revealed = BTreeMap::new();
         let clocks = Clocks::new(&rows, self.drawn_at, self.is_live());
         let unchanged = self.geometry.follow(&old_rows, &rows, &clocks);
         let mut old_sentences = old_sentences.into_iter().map(Some).collect::<Vec<_>>();
@@ -7668,16 +7726,38 @@ impl DirectAgentView {
                     tally::count(Stage::RowsCompared, 1);
                     old_rows.get(index) == Some(row)
                 };
+                if !same && index < edits.unchanged_until {
+                    if old_rows
+                        .get(index)
+                        .is_some_and(|before| only_reworded(before, row))
+                    {
+                        edits.reworded.push(index);
+                    } else {
+                        edits.unchanged_until = index;
+                    }
+                }
                 let kept = same
                     .then(|| old_sentences.get_mut(index).and_then(Option::take))
                     .flatten();
-                kept.unwrap_or_else(|| {
+                let identity = RowIdentity::of(row);
+                let mut shown = previous.remove(&identity).unwrap_or_default();
+                let sentence = kept.unwrap_or_else(|| {
                     tally::count(Stage::SentencesMade, 1);
-                    row_sentence(index, row)
-                })
+                    row_sentence_revealed(index, row, &shown)
+                });
+                shown.retain(|target| sentence.targets.contains(target));
+                if !shown.is_empty() {
+                    revealed.insert(identity, shown);
+                }
+                sentence
             })
             .collect();
+        self.selection = self
+            .selection
+            .filter(|selection| edits.permits(selection.rows()));
         self.cache = Some(RowCache {
+            edits,
+            revealed,
             generation,
             rows,
             positions,
@@ -8036,9 +8116,27 @@ const CODE_SPAN: theme::Token = theme::TERMINAL.ansi[11];
 
 /// Everything transcript row `index` says ([`sentence`]), cell by cell for a table row.
 pub(super) fn row_sentence(index: usize, row: &Row) -> RowSentence {
+    row_sentence_revealed(index, row, &[])
+}
+
+/// Only addresses revealed on this row may join its visible (and copied) text. Match the complete label,
+/// destination and source position before inserting one. Two links with the same text can be in one cell.
+pub(super) fn row_sentence_revealed(
+    index: usize,
+    row: &Row,
+    revealed: &[LinkTarget],
+) -> RowSentence {
     let id = row_id(ROW_ID, row);
+    let has_reveal = |targets: &[LinkTarget]| {
+        targets.iter().any(|target| {
+            matches!(target, LinkTarget::Labelled { .. }) && revealed.contains(target)
+        })
+    };
     let RowText::Cells { cells, links } = &row.text else {
-        return RowSentence::one(sentence(ElementId::Name(id), index, row));
+        let mut result =
+            RowSentence::one(sentence_revealed(ElementId::Name(id), index, row, revealed));
+        result.has_reveal = has_reveal(&result.targets);
+        return result;
     };
     let open = row.line.as_ref().is_some_and(|(_, open)| *open);
     let heading = row.block == Block::TableHead;
@@ -8048,8 +8146,9 @@ pub(super) fn row_sentence(index: usize, row: &Row) -> RowSentence {
     let mut at = 0;
     for (column, spans) in cells.iter().enumerate() {
         let cell = HostSentence::new(ElementId::Name(format!("{id}-{column}").into()));
-        let (cell, parts) = markdown_sentence(cell, spans, heading, open);
-        let place = links::InCell { at, links: *links };
+        let (cell, parts) =
+            markdown_sentence(cell, spans, heading, open, Some((column, *links)), revealed);
+        let place = links::InCell { at };
         let (cell, found) = links::linked(
             cell,
             index,
@@ -8062,7 +8161,11 @@ pub(super) fn row_sentence(index: usize, row: &Row) -> RowSentence {
         texts.push((cell, found.len()));
         targets.extend(found);
     }
-    RowSentence { texts, targets }
+    RowSentence {
+        has_reveal: has_reveal(&targets),
+        texts,
+        targets,
+    }
 }
 
 /// How long a path may be, in characters, before a row that wraps shortens it. Most repository paths stay whole. It
@@ -8077,6 +8180,16 @@ const WRAPPING: usize = 38;
 /// Names include full paths and expanded destinations even when the drawn and copied line only shows labels.
 /// In either form, contiguous Markdown runs share escaping and link recognition across style boundaries.
 fn sentence(id: ElementId, index: usize, row: &Row) -> (HostSentence, Vec<LinkTarget>) {
+    sentence_revealed(id, index, row, &[])
+}
+
+/// A view's transient web reveals never change the line fold shared by identical source lines.
+fn sentence_revealed(
+    id: ElementId,
+    index: usize,
+    row: &Row,
+    revealed: &[LinkTarget],
+) -> (HostSentence, Vec<LinkTarget>) {
     let mut sentence = HostSentence::new(id);
     if !row.prefix.is_empty() {
         sentence = sentence.text(row.prefix);
@@ -8096,7 +8209,7 @@ fn sentence(id: ElementId, index: usize, row: &Row) -> (HostSentence, Vec<LinkTa
         }
         RowText::Markdown(spans) => {
             let heading = row.block == Block::Heading;
-            let (drawn, parts) = markdown_sentence(sentence, spans, heading, open);
+            let (drawn, parts) = markdown_sentence(sentence, spans, heading, open, None, revealed);
             markdown = Some(parts);
             drawn
         }
@@ -8143,7 +8256,7 @@ fn sentence(id: ElementId, index: usize, row: &Row) -> (HostSentence, Vec<LinkTa
         sentence,
         index,
         None,
-        markdown.as_deref(),
+        markdown.as_ref(),
         limit,
         if attachment {
             links::Source::Attachment
@@ -8155,29 +8268,55 @@ fn sentence(id: ElementId, index: usize, row: &Row) -> (HostSentence, Vec<LinkTa
     )
 }
 
-/// [`markdown_line`], and the name of a closed line that hides a destination. Assistive technology gets the whole
-/// address either way.
-fn markdown_sentence(
+/// The fully expanded spelling serves two purposes independent of the view's folds. It names every target
+/// exactly once for assistive technology and charges each destination once against the recognizer's budget,
+/// including those that stay hidden. A cell must also fit the budget shared by its original table line.
+fn markdown_sentence<'a>(
     mut sentence: HostSentence,
-    spans: &[Span],
+    spans: &'a [Span],
     heading: bool,
     open: bool,
-) -> (HostSentence, Vec<links::MarkdownPart<'_>>) {
-    if !open && super::transcript::hides_target(spans) {
-        let (expanded, _) = markdown_line(sentence.clone(), spans, heading, true);
-        sentence = sentence.named_by_expansion(&expanded);
+    cell: Option<(usize, bool)>,
+    revealed: &[LinkTarget],
+) -> (HostSentence, links::Markdown<'a>) {
+    let mut line = links::Markdown {
+        over_limit: cell.is_some_and(|(_, links)| !links),
+        ..Default::default()
+    };
+    if !super::transcript::hides_target(spans) {
+        let (compact, parts) = markdown_line(sentence, spans, heading, |_| false);
+        line.parts = parts;
+        return (compact, line);
     }
-    markdown_line(sentence, spans, heading, open)
+    let (expanded, _) = markdown_line(sentence.clone(), spans, heading, |_| true);
+    line.over_limit |= !farhelm_grid_model::within_link_limit(&expanded.shown_text());
+    sentence = sentence.named_by_expansion(&expanded);
+    let (compact, parts) = markdown_line(sentence.clone(), spans, heading, |_| false);
+    if !line.over_limit {
+        line.web = links::web_labels(&compact, spans, cell.map(|(column, _)| column), WRAPPING);
+    }
+    let show = |i| line.web.get(&i).map_or(open, |hit| revealed.contains(hit));
+    let (drawn, parts) = if spans
+        .iter()
+        .enumerate()
+        .any(|(i, span)| span.target.is_some() && show(i))
+    {
+        markdown_line(sentence, spans, heading, show)
+    } else {
+        (compact, parts)
+    };
+    line.parts = parts;
+    (drawn, line)
 }
 
-/// Only app punctuation separates host values. In an open line each prose part ends with a
+/// Only app punctuation separates host values. For each visible destination a prose part ends with a
 /// label and the next part is its complete destination, so even RTL text stays within the
 /// parentheses. Keep one style entry per span for the hit regions in `links::linked`.
 fn markdown_line(
     mut sentence: HostSentence,
     spans: &[Span],
     heading: bool,
-    open: bool,
+    show: impl Fn(usize) -> bool,
 ) -> (HostSentence, Vec<links::MarkdownPart<'_>>) {
     let dim = theme::TERMINAL.ansi[7];
     let mut parts = Vec::new();
@@ -8196,8 +8335,10 @@ fn markdown_line(
         };
         line.push_str(&span.text);
         styles.push((span.text.chars().count(), Some(style)));
-        if open && let Some(target) = &span.target {
-            parts.push(links::MarkdownPart::Prose(&spans[first..=i]));
+        if let Some(target) = &span.target
+            && show(i)
+        {
+            parts.push(links::MarkdownPart::Prose(first, &spans[first..=i]));
             parts.push(links::MarkdownPart::Destination);
             first = i + 1;
             sentence = sentence
@@ -8211,7 +8352,7 @@ fn markdown_line(
         }
     }
     if !line.is_empty() {
-        parts.push(links::MarkdownPart::Prose(&spans[first..]));
+        parts.push(links::MarkdownPart::Prose(first, &spans[first..]));
         sentence = sentence.emphasized(&HostText::from_host(line), styles);
     }
     (sentence, parts)
@@ -8591,6 +8732,46 @@ impl DirectAgentView {
         cx.notify();
     }
 
+    /// Only the painted label can authorize an action. Output may have trimmed or rewritten its
+    /// row since paint, even when the old hit is still under the pointer. Recheck the source
+    /// and original spelling without cancelling a press for output elsewhere in the chat.
+    fn current_label(&mut self, index: usize, identity: RowIdentity, target: &LinkTarget) -> bool {
+        self.refresh_rows();
+        self.cache.as_ref().is_some_and(|cache| {
+            cache
+                .rows
+                .get(index)
+                .is_some_and(|row| RowIdentity::of(row) == identity)
+                && cache.sentences[index].targets.contains(target)
+        })
+    }
+
+    /// Reveal a single address without changing the source-based fold shared by duplicate
+    /// lines. The sentence is also the copy source. Replacing it here keeps copy and painting
+    /// together and lets normal layout anchor the reader using the previous frame's positions.
+    fn reveal_address(
+        &mut self,
+        index: usize,
+        identity: RowIdentity,
+        target: LinkTarget,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(cache) = &mut self.cache else { return };
+        let shown = cache.revealed.entry(identity).or_default();
+        if !shown.contains(&target) {
+            shown.push(target);
+            cache.sentences[index] = row_sentence_revealed(index, &cache.rows[index], shown);
+            // A second drag can still reach the compact row before the
+            // expanded sentence is visible. It must not copy the hidden URL.
+            cache.edits.unchanged_until = cache.edits.unchanged_until.min(index);
+            self.geometry.reflow(index);
+        }
+        self.selection = None;
+        self.links.line_toggled(at, cx);
+        cx.notify();
+    }
+
     /// One transcript row: the gutter mark, the row's sentence ([`sentence`]), and its stat and time right-aligned, on
     /// the selection's tint when selected and a faint well inside a code block, with the row's links as drawn. A press
     /// starts a row selection; a drawer's head folds or opens its drawer on a click, but not at the end of a drag and
@@ -8602,7 +8783,7 @@ impl DirectAgentView {
         &self,
         index: usize,
         row: &Row,
-        RowSentence { texts, targets }: &RowSentence,
+        RowSentence { texts, targets, .. }: &RowSentence,
         timing: Option<(Pixels, AnyElement)>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -8888,14 +9069,25 @@ impl DirectAgentView {
             })
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                cx.listener(move |view, event: &MouseDownEvent, _, cx| {
                     // The last frame drawn before the scrim can still take a press. An inert surface starts no
                     // selection and no link press from it, so neither comes back after `set_inert` ended them.
-                    if view.inert || !view.links.is_drawn() {
+                    if view.inert || !view.links.has_frame() {
+                        return;
+                    }
+                    // A link has its own surviving probe. Plain text needs
+                    // the same range check as an extension of the drag.
+                    if !view.links.is_drawn()
+                        && !view.links.on_link(index, event.position)
+                        && !view
+                            .cache
+                            .as_ref()
+                            .is_some_and(|cache| cache.edits.permits(index..=index))
+                    {
                         return;
                     }
                     view.select_start(index, event, cx);
-                    view.links.pressed(index, event.position, window, cx);
+                    view.links.pressed(index, event.position);
                 }),
             )
             .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
@@ -8909,8 +9101,18 @@ impl DirectAgentView {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(move |view, event: &MouseUpEvent, window, cx| {
-                    view.links
-                        .released(index, event.position, event.modifiers, window, cx)
+                    if let Some((identity, target)) = view.links.labelled_at(index, event.position)
+                        && !view.current_label(index, identity, &target)
+                    {
+                        view.links.dropped();
+                        return;
+                    }
+                    if let links::Release::Reveal { row, target } =
+                        view.links
+                            .released(index, event.position, event.modifiers, window, cx)
+                    {
+                        view.reveal_address(index, row, target, event.position, cx);
+                    }
                 }),
             );
         if !row.nested && !matches!(row.text, RowText::Work(_)) {
@@ -9303,7 +9505,7 @@ impl DirectAgentView {
         cx: &mut Context<Self>,
     ) -> (AnyElement, Option<RowLinks>) {
         let row = &cache.rows[index];
-        let RowSentence { texts, targets } = &cache.sentences[index];
+        let RowSentence { texts, targets, .. } = &cache.sentences[index];
         tally::count(Stage::RowsVisited, 1);
         tally::count(Stage::RowsBuilt, 1);
         tally::count(Stage::CellsBuilt, texts.len());
@@ -12074,12 +12276,21 @@ impl Render for DirectAgentView {
             });
         }
         self.links.drawn(row_links, cx);
+        if let Some(cache) = &mut self.cache {
+            cache.edits.unchanged_until = cache.rows.len();
+            cache.edits.reworded.clear();
+        }
         // Under the veil there is no hover to follow or display to place: going inert dropped the hover, and the
         // scrim keeps the pointer from finding another (see `set_inert`). These calls then only close a display and
         // withdraw a file check left from before the veil, which is why they are not skipped while inert.
         self.links.follow_hover(cx);
         let pressing = self.selection.is_some_and(|selection| selection.dragging);
-        let disclosure_anchor = self.links.place_disclosure(pressing, window, cx);
+        // A press that hasn't moved yet is still a click, judged by the display it began on (R-NFHM0). Keep that one
+        // until the release. Only a drag that is selecting text holds displays back.
+        let selecting = self
+            .selection
+            .is_some_and(|selection| selection.dragging && selection.moved);
+        let disclosure_anchor = self.links.place_disclosure(pressing, selecting, window, cx);
         // A refused link click's explanation or the file links' status line, and under it the session's tunnel notice
         // (a failed tunnel read, open or close, R-14Z7Z), over the top of the transcript, stacked as a terminal
         // stacks them over the top of its grid so neither hides the other; they take no room. Neither is drawn under
@@ -12182,8 +12393,7 @@ impl Render for DirectAgentView {
                     view.links.press_absorbed();
                     return;
                 }
-                view.links
-                    .capture_press(event.button, event.position, window, cx)
+                view.links.capture_press(event, window, cx)
             }))
             .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, _, cx| {
                 if view.pointer.replace(event.position) != Some(event.position) {
@@ -12606,6 +12816,13 @@ impl Render for DirectAgentView {
             .when(!self.inert, |root| {
                 root.key_context(actions::DIRECT_AGENT_CONTEXT)
                     .capture_key_down(cx.listener(Self::key_down))
+                    // Compare at release too. The user can press and release Cmd while
+                    // holding the mouse, visiting the other route in between.
+                    .on_modifiers_changed(cx.listener(
+                        |view, event: &gpui::ModifiersChangedEvent, _, cx| {
+                            view.links.modifiers_changed(event.modifiers, cx);
+                        },
+                    ))
                     .capture_action(cx.listener(
                         |view, _: &gpui_component::input::MovePageUp, window, cx| {
                             view.page_menu(true, window, cx);
@@ -13319,10 +13536,199 @@ mod path_tests {
         }
     }
 
-    /// Hidden destinations open for the whole row at once, and copying a closed one must not add what it hides.
-    /// Specified: a closed row shows labels and shortened paths, each a control for the row, and names every destination
-    /// for assistive technology. An open one shows and links them in their cells. A line that was too long to look for
-    /// printed links in has none, however short its cells are, but its labels still open and close it.
+    /// A browser can normalize away evidence. The hit must carry the complete original address, even when its
+    /// spelling would change on opening. A label that claims another address owns its whole hit. A claim running
+    /// into the next word, an escape or a refused destination must never grant a browser action.
+    #[test]
+    fn only_a_whole_plain_address_acts_through_its_label() {
+        let raw = "https://EXAMPLE.com/a/../b(c)?q=é#here";
+        let source = format!("[**https://other.example**]({raw})");
+        let row = row_sentence(0, &table_row(&[&source], false));
+        assert_eq!(row.shown_text(), "https://other.example");
+        assert!(matches!(row.targets.as_slice(),
+            [LinkTarget::Labelled { label, raw: url, .. }] if label == "https://other.example" && url == raw));
+        assert_eq!(
+            farhelm_grid_model::web_target(raw, true).unwrap().as_str(),
+            "https://example.com/b(c)?q=%C3%A9#here"
+        );
+        for source in [
+            "[https://example.org](https://example.net).invalid/path",
+            "src/[main.rs](https://example.net)",
+            "[bad](https://example.com/a,)",
+            "[bad](https://example.com:bad/x)",
+            "[bad](custom:https://example.com/a)",
+            "[bad](file:///tmp/demo.txt)",
+            "[bad](https://example.com/a\u{202e}b)",
+            "[b\u{202e}ad](https://example.com/a)",
+            "\u{202e}[bad](https://example.com/a)",
+            "[bad](https://example.com/a)\u{202e}",
+        ] {
+            let row = row_sentence(0, &table_row(&[source], false));
+            assert_eq!(row.targets, [LinkTarget::Label], "{source}");
+        }
+        for source in [
+            "[https://example.com/a](https://example.com/a)",
+            "`[notes](https://example.com/a)`",
+            "[notes](https://example.com/a",
+        ] {
+            let row = row_sentence(0, &table_row(&[source], false));
+            assert_eq!(
+                row.targets,
+                [LinkTarget::Web("https://example.com/a".into())],
+                "{source}"
+            );
+        }
+    }
+
+    /// A long path needs its usual toggle even when used as the label for a web address. Once the path is in
+    /// full the label must still close the line. The address alongside it is then an ordinary printed link.
+    #[test]
+    fn a_shortened_web_label_stays_a_toggle_when_open() {
+        let source = "[/workspace/inbox/recordings/voice-1.wav](https://example.com/a)";
+        let closed = row_sentence(0, &table_row(&[source], false));
+        assert_eq!(closed.shown_text(), "/workspace/inbox/…/voice-1.wav");
+        assert_eq!(closed.targets, [LinkTarget::Label]);
+        let open = row_sentence(0, &table_row(&[source], true));
+        assert_eq!(
+            open.shown_text(),
+            "/workspace/inbox/recordings/voice-1.wav (https://example.com/a)"
+        );
+        assert_eq!(
+            open.targets,
+            [
+                LinkTarget::Label,
+                LinkTarget::Web("https://example.com/a".into())
+            ]
+        );
+    }
+
+    /// A touching fold control would leave no boundary between revealing and
+    /// navigating. A space restores that boundary in either order.
+    #[test]
+    fn a_web_label_cannot_touch_a_toggle() {
+        let toggle = "[details](docs/help.md)";
+        let web = "[site](https://example.org)";
+        for source in [format!("{toggle}{web}{web}"), format!("{web}{web}{toggle}")] {
+            let row = row_sentence(0, &table_row(&[&source], false));
+            assert_eq!(row.targets, vec![LinkTarget::Label; 3]);
+        }
+        for source in [format!("{toggle} {web}"), format!("{web} {toggle}")] {
+            let row = row_sentence(0, &table_row(&[&source], false));
+            assert_eq!(
+                row.targets
+                    .iter()
+                    .filter(|target| matches!(target, LinkTarget::Labelled { .. }))
+                    .count(),
+                1
+            );
+        }
+    }
+
+    /// A reveal splits the prose into several host values. Addresses inserted between identical labels must
+    /// neither change their source indices nor shift later file hits away from the paths the user can copy.
+    #[test]
+    fn a_web_reveal_belongs_to_one_span() {
+        let path = "/workspace/inbox/recordings/voice-1.wav";
+        let short = "/workspace/inbox/…/voice-1.wav";
+        let link = "[read](https://example.com/a)";
+        let source = format!("{path} {link}{link} {path} /tmp/notes.txt [details](docs/help.md)");
+        let mut transcript = Transcript::default();
+        transcript.apply(DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
+            observed_at_ms: None,
+            text: source,
+        });
+        let mut row = transcript.rows().remove(0);
+        let compact = row_sentence(0, &row);
+        assert_eq!(
+            compact.shown_text(),
+            format!("{short} readread {short} /tmp/notes.txt details")
+        );
+        assert!(matches!(
+            compact.targets.as_slice(),
+            [
+                LinkTarget::Label,
+                LinkTarget::Labelled { span: 1, .. },
+                LinkTarget::Labelled { span: 2, .. },
+                LinkTarget::Label,
+                LinkTarget::File(_),
+                LinkTarget::Label
+            ]
+        ));
+        let revealed = &compact.targets[1..2];
+        let one = row_sentence_revealed(0, &row, revealed);
+        assert!(one.has_reveal);
+        assert_eq!(
+            one.shown_text(),
+            format!("{short} read (https://example.com/a)read {short} /tmp/notes.txt details")
+        );
+        assert_eq!(one.targets[1], compact.targets[1]);
+        assert_eq!(
+            one.targets[2],
+            LinkTarget::Web("https://example.com/a".into())
+        );
+        assert_eq!(one.targets[3], compact.targets[2]);
+        assert_eq!(files(&one), [("/tmp/notes.txt", "/tmp/notes.txt".into())]);
+        row.line.as_mut().unwrap().1 = true;
+        let open = row_sentence_revealed(0, &row, revealed);
+        assert_eq!(
+            open.shown_text(),
+            format!(
+                "{path} read (https://example.com/a)read {path} /tmp/notes.txt details (docs/help.md)"
+            )
+        );
+        for line in [&compact, &one, &open] {
+            assert_eq!(
+                line.texts[0].0.accessible_name().to_string(),
+                format!(
+                    "{path} read (https://example.com/a)read (https://example.com/a) {path} /tmp/notes.txt details (docs/help.md)"
+                )
+            );
+        }
+    }
+
+    /// Count both destinations, including the one still hidden, before looking for links or shortening paths.
+    /// Revealing one at the exact UTF-16 boundary must charge it only once.
+    #[test]
+    fn hidden_destinations_count_once_toward_the_line_limit() {
+        let link = "[a](https://example.com)";
+        let compact = format!("{link} {link} ");
+        let expanded = "a (https://example.com) a (https://example.com) ";
+        let padding = "🎙".repeat((8192 - expanded.len()) / 2);
+        assert_eq!(expanded.len() + padding.encode_utf16().count(), 8192);
+        let mut transcript = Transcript::default();
+        transcript.apply(DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: crate::direct_agent::tests::next_revision(),
+            replace: false,
+            observed_at_ms: None,
+            text: format!("{compact}{padding}\n{compact}{padding}x"),
+        });
+        let rows = transcript.rows();
+        let fits = row_sentence(0, &rows[0]);
+        assert!(matches!(
+            fits.targets.as_slice(),
+            [LinkTarget::Labelled { .. }, LinkTarget::Labelled { .. }]
+        ));
+        let one = row_sentence_revealed(0, &rows[0], &fits.targets[..1]);
+        assert!(matches!(
+            one.targets.as_slice(),
+            [
+                LinkTarget::Labelled { .. },
+                LinkTarget::Web(_),
+                LinkTarget::Labelled { .. }
+            ]
+        ));
+        assert_eq!(
+            row_sentence(1, &rows[1]).targets,
+            [LinkTarget::Label, LinkTarget::Label]
+        );
+    }
+
+    /// Opening a shortened path must leave web labels compact and live. Revealing one puts its address in
+    /// just that cell. An overlong original row has no live addresses even when each cell would fit alone.
     #[test]
     fn a_table_row_discloses_in_its_cells() {
         let cells = [
@@ -13331,12 +13737,28 @@ mod path_tests {
         ];
         let closed = row_sentence(0, &table_row(&cells, false));
         assert_eq!(closed.shown_text(), "#421\t/workspace/inbox/…/voice-1.wav");
-        assert_eq!(closed.targets, [LinkTarget::Label, LinkTarget::Label]);
+        assert!(matches!(
+            closed.targets.as_slice(),
+            [
+                LinkTarget::Labelled {
+                    cell: 0,
+                    span: 0,
+                    ..
+                },
+                LinkTarget::Label
+            ]
+        ));
         let name = closed.texts[0].0.accessible_name();
         assert!(name.contains("https://example.com/421"), "{name}");
         assert!(closed.texts[1].0.accessible_name().contains(cells[1]));
         let mut row = table_row(&cells, true);
         let open = row_sentence(0, &row);
+        assert_eq!(
+            open.shown_text(),
+            "#421\t/workspace/inbox/recordings/voice-1.wav"
+        );
+        assert_eq!(open.targets[0], closed.targets[0]);
+        let open = row_sentence_revealed(0, &row, &closed.targets[..1]);
         assert_eq!(
             open.shown_text(),
             "#421 (https://example.com/421)\t/workspace/inbox/recordings/voice-1.wav"

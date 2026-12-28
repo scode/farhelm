@@ -228,6 +228,14 @@ impl Geometry {
         head
     }
 
+    /// A revealed URL can wrap a row without changing its source or the table's columns.
+    /// Keep the previous positions until the reader's anchor has been chosen.
+    pub(super) fn reflow(&self, row: usize) {
+        let mut index = self.0.borrow_mut();
+        index.heights[row] = None;
+        index.settled = false;
+    }
+
     /// Start a frame of `window` that draws the tables `grids` in the text size of `metrics`. The times beside the rows
     /// `changed` have another number of characters in `clocks` than in the last one. Heights that no longer hold are
     /// forgotten.
