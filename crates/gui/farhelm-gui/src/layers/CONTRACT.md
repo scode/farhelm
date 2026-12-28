@@ -163,9 +163,9 @@ bell, the host rail's notices and downloads panels, status sounds).
 - R-8JN3P: The region's view occludes what it draws and draws nothing with a size or listener when empty.
 - R-EN4P4: Approval cards over a dialog keep their presses and any focus already on them. A press on a card leaves focus
   where it was. Over a dialog or menu, Tab from a card stays in the approval region or goes into a raised tunnel
-  warning. When Escape leaves the cards or a focused card control goes away without focus moving to another card
-  (R-613A0), focus returns to the topmost open dialog or menu, or with none open to where the user came from or home,
-  never to a destructive control (detail).
+  warning. When Escape leaves the cards, a focused card control goes away without focus moving to another card
+  (R-613A0), or a layer opened from a focused card control closes after that card has gone, focus returns to the topmost
+  open dialog or menu, or with none open to where the user came from or home, never to a destructive control (detail).
 - R-P1QYF: Escape on an approval card returns focus to where the user came from, or to a safe control or home when that
   is gone or destructive (R-EN4P4), without answering a card or closing a layer behind it. Without a focus-taking layer,
   active dictation still takes Escape first (R-X7RG1).
@@ -710,11 +710,11 @@ While focus is on a card over a dialog or menu, Tab and Shift+Tab stay inside th
 never reaches it. With a raised tunnel warning open (R-4PRNS), Tab from a card goes into the warning instead.
 
 When Escape leaves the cards (R-P1QYF), a focused card control goes away without focus moving to another card (R-613A0),
-or a layer opened from one closes after that card has gone, focus returns to the topmost focus-taking layer. Only
-controls still drawn inside it and not marked destructive (R-XY93X) qualify. Try the last control that had focus there
-(never the container itself), then a replacement named for a vanished control (R-RW94D), then the layer's safe-return
-control (Cancel for a question, R-BTVHC), then the closest qualifying control. Only if none qualifies does focus go to
-the container.
+or a layer opened from a focused card control closes after that card has gone, focus returns to the topmost focus-taking
+layer. Only controls still drawn inside it and not marked destructive (R-XY93X) qualify. Try the last control that had
+focus there (never the container itself), then a replacement named for a vanished control (R-RW94D), then the layer's
+safe-return control (Cancel for a question, R-BTVHC), then the closest qualifying control. Only if none qualifies does
+focus go to the container.
 
 With no such layer, focus returns to the page control the user came from, or home when that control is gone or
 destructive.

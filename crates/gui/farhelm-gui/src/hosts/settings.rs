@@ -1627,6 +1627,7 @@ impl HostSettingsDialog {
                     HoverHelp::tooltip("Restore this host's saved checkout folder"),
                     Role::Button,
                 )
+                .discards(true)
                 .tier(Tier::Ghost)
                 .on_click(move |_, _, cx| {
                     let Some(&shown) = action.shown_before_press(cx) else {

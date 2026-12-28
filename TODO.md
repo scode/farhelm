@@ -75,11 +75,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   prompt whose text remains in history. From plan `returned-prompt-missing-file-row`. Plan:
   `plans/queue/accurate-recall-hints.md`.
 
-- **Keep approval focus return off immediate Discard actions.** Mark kept recording Discard in the bar and banners and
-  unsaved-changes Discard buttons by effect independent of color. Align the internal Settings example in R-XY93X. Limit
-  this to existing safe returns under R-EN4P4. From plan `approval-card-focus-and-shortcut`. Plan:
-  `plans/queue/skip-discard-on-card-return.md`.
-
 - **Keep unseen download results when the session view disappears.** Keep a fading save covered by involuntary
   disconnection, including final name and open error, without a banner. Carry undismissed terminal and chat failures on
   sidebar departure until Downloads opens and closes. Never recreate cleared failures, duplicate retained hidden tabs or

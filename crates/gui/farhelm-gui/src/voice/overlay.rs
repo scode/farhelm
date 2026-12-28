@@ -661,6 +661,7 @@ pub(crate) fn kept_bar(
                 Tier::Neutral,
                 &Ok(()),
             )
+            .discards(true)
             .on_click(move |_, _, cx| {
                 recordings::discard(id, cx);
             }),

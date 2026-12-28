@@ -401,6 +401,9 @@ pub struct Button {
     first_click_only: bool,
     /// Answers to a destructive question keep their place in the restricted Mac Tab order.
     always_tab: bool,
+    /// A press throws away a recording or unsaved edits. The tier alone loses this information
+    /// when a banner restyles its actions (R-XY93X).
+    discards: bool,
     /// What the button shows in place of its label's text, when it shows more than words.
     content: Option<AnyElement>,
     /// A mark drawn over the button's corner, placed by its caller ([`Button::badge`]).
@@ -484,6 +487,7 @@ impl Button {
             keeps_focus: false,
             first_click_only: false,
             always_tab: false,
+            discards: false,
             content: None,
             badge: None,
             side: None,
@@ -508,6 +512,13 @@ impl Button {
     /// The button's own tier still decides whether returning from an approval card is safe.
     pub(crate) fn destructive_question(mut self, destructive: bool) -> Self {
         self.always_tab = destructive;
+        self
+    }
+
+    /// Exclude immediate Discard from approval focus return even in a neutral tier (R-XY93X).
+    /// Tab still reaches it on the same terms as before.
+    pub(crate) fn discards(mut self, discards: bool) -> Self {
+        self.discards = discards;
         self
     }
 
@@ -1559,7 +1570,7 @@ impl RenderOnce for Button {
                 button,
                 &focus,
                 on_press,
-                self.tier.is_destructive(),
+                self.discards || self.tier.is_destructive(),
                 self.always_tab,
             );
             // Registered before the activation below, so the owner's handler sees each key first.

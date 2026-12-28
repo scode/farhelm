@@ -7175,6 +7175,59 @@ mod voice {
         assert_eq!(one_upload(&mut transfers).0, "a");
     }
 
+    /// A banner restyles its actions. Discard must still be unsafe for a card return there
+    /// and on the original bar. Continue, by contrast, should keep its place (R-XY93X).
+    #[gpui::test]
+    fn a_card_skips_discard_on_the_recording_bar_and_notice(cx: &mut TestAppContext) {
+        use crate::approvals::region_tests::{push, stop};
+        let (mut fleet, mic, mut transfers) = live(cx);
+        fleet.cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        let folder = save_recordings(fleet.cx);
+        lose_the_microphone(&mut fleet, &mic, 0);
+        let id = kept(&mut fleet).unwrap().id;
+        push(&mut fleet.helm, &[stop("r", "box")], &[]);
+        settle(fleet.cx);
+
+        // Release outside the button to focus it without sending, continuing or discarding.
+        let visit = |cx: &mut VisualTestContext, button: &str| {
+            let at = frame(cx)
+                .iter()
+                .find(|node| node.element_id.as_deref() == Some(button))
+                .expect("recording action")
+                .bounds
+                .center();
+            cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+            cx.simulate_mouse_up(
+                gpui::point(px(1.), px(1.)),
+                gpui::MouseButton::Left,
+                gpui::Modifiers::none(),
+            );
+            settle(cx);
+            assert!(test_support::focus_in(cx, button), "{button}");
+            keys(cx, crate::actions::FOCUS_APPROVAL_CHORD);
+            assert!(test_support::focus_in(cx, "approval-r-from-copy"));
+        };
+        visit(fleet.cx, "voice-continue");
+        keys(fleet.cx, "escape");
+        assert!(test_support::focus_in(fleet.cx, "voice-continue"));
+        visit(fleet.cx, "voice-discard");
+        keys(fleet.cx, "escape");
+        assert!(terminal_focused(fleet.cx));
+        assert_eq!(kept(&mut fleet).unwrap().id, id);
+
+        click(fleet.cx, "session-row-b");
+        settle(fleet.cx);
+        fleet.go_live(1);
+        visit(fleet.cx, &format!("voice-notice-discard-{id}"));
+        push(&mut fleet.helm, &[], &["r"]);
+        settle(fleet.cx);
+        assert!(terminal_focused(fleet.cx));
+        assert_eq!(saved_audio(&folder, id), [1, 0, 2, 0]);
+        press_notice(fleet.cx, "discard");
+        assert!(fleet.cx.update(|_, cx| recordings::waiting(cx).is_empty()));
+        assert!(transfers.take().is_empty());
+    }
+
     /// Both kinds of notice can slide another recording under the pointer. Discard acts at once on either,
     /// and Send on a deleted session's notice must move only the first recording to the open session.
     #[gpui::test]

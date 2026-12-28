@@ -5343,13 +5343,13 @@ fn ask_delete(cx: &mut VisualTestContext, question: prompt::Question<String>) ->
 
 impl Installed {
     /// A screen reader can reach Allow over a dialog even though the dialog's Tab walk never gets there.
-    fn take_focus(&self, cx: &mut VisualTestContext) {
+    pub(crate) fn take_focus(&self, cx: &mut VisualTestContext) {
         request_focus(cx, &self.allow);
         assert!(focused(cx, &self.allow), "premise: Allow holds focus");
     }
 
     /// The test keeps Allow's handle alive. Its absence from the frame has to suffice for recovery.
-    fn disappear(&self, cx: &mut VisualTestContext) {
+    pub(crate) fn disappear(&self, cx: &mut VisualTestContext) {
         assert!(focused(cx, &self.allow), "premise: Allow still holds focus");
         self.shown.set(false);
         redraw(cx);

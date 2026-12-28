@@ -378,6 +378,7 @@ impl HostCredentialsSection {
                     HoverHelp::tooltip("Restore this host's saved credential choices"),
                     Role::Button,
                 )
+                .discards(true)
                 .tier(Tier::Ghost)
                 .on_click(move |_, window, cx| {
                     let Some(shown) = action.shown().filter(|_| still_shown(cx)) else {
