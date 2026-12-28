@@ -37,6 +37,11 @@ at the host. After journal eviction only a complete, current snapshot can restor
 incomplete. A stale answer cannot settle a withdrawn callback. A separate case kills the helper and checks that the
 session owner still has to stop a surviving descendant after host exit.
 
+On a disposable Linux worker with the repository's self-SSH bootstrap, run
+`python3 -B scripts/claude-host-proof/run.py --scripted-only --ssh-localhost`. One SSH session starts the host,
+checkpoints the question and logs out. A second session must find the same host and finish the denial. The worker owns
+the temporary directory across both sessions. This tests logout with a known checkpoint, not network failure mid-write.
+
 The runner removes its temporary directory and container on exit and keeps the recorder's evidence. If interrupted use
 the exact names it printed with `podman rm --force --ignore <container>` and `rm -r -- <staging-directory>`. The pinned
 Ubuntu image stays in the shared Podman cache for the environment tests.

@@ -45,7 +45,7 @@ def record(label: str, command: list[str], env: dict[str, str] | None = None) ->
     ], cwd=ROOT, env=env).returncode
 
 
-def scripted(client: Path, home: Path) -> int:
+def scripted(client: Path, home: Path, ssh: bool) -> int:
     """Run without Podman or any vendor code. Pass absolute paths before entering the empty home."""
     runtime = shutil.which("deno")
     if not runtime:
@@ -53,6 +53,15 @@ def scripted(client: Path, home: Path) -> int:
         return 77
     # libtest returns success for an empty selection too.
     cases = ["joined_denial", "scripted_recovery", "scripted_limits", "scripted_gap", "scripted_lifetime"]
+    if ssh:
+        # Once this succeeds, losing the next connection is a test failure.
+        probe = ["/usr/bin/ssh", "-4", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
+                 "-oControlMaster=no", "-oControlPath=none", "-oConnectTimeout=10", "localhost", "true"]
+        if (platform.system() != "Linux" or not Path(probe[0]).is_file()
+                or subprocess.run(probe, stdin=subprocess.DEVNULL).returncode):
+            print("COULD NOT RUN: requires a Linux worker with self-SSH", file=sys.stderr)
+            return 77
+        cases.append("scripted_ssh")
     listed = subprocess.check_output([client, "--list", "--ignored"], text=True)
     for case in cases:
         if f"{case}: test" not in listed.splitlines():
@@ -118,7 +127,10 @@ def main() -> int:
     """Keep all setup artifacts disposable, including partial downloads."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scripted-only", action="store_true")
+    parser.add_argument("--ssh-localhost", action="store_true", help="also check logout on a disposable Linux worker")
     args = parser.parse_args()
+    if args.ssh_localhost and not args.scripted_only:
+        parser.error("--ssh-localhost requires --scripted-only")
     client, farhelm = build()
     parent = Path(tempfile.gettempdir()) / "farhelm-tmp"
     parent.mkdir(exist_ok=True)
@@ -126,7 +138,7 @@ def main() -> int:
         scratch = Path(temporary)
         print("staging directory", scratch, flush=True)
         if args.scripted_only:
-            return scripted(client, scratch)
+            return scripted(client, scratch, args.ssh_localhost)
         return isolated(client, farhelm, scratch)
 
 

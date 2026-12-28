@@ -1368,7 +1368,8 @@ systemd or SSH substrate ran.
   checks trust and executable refusals before loading the SDK. Opt in separately. Requires Linux x86_64, rootless
   Podman, Python 3.11+, Rust and setup access to npm and the pinned Ubuntu image. The recorder captures both peers in a
   network-disabled container. No login or paid prompts. `--scripted-only` uses a local Deno 2.x and no SDK for recovery,
-  eviction, bounds and helper death. Run
+  eviction, bounds and helper death. Add `--ssh-localhost` to that command only on a disposable Linux worker with
+  self-SSH to test client replacement across logout. Run
   `deno check --no-config --no-lock --no-npm --cached-only scripts/claude-host-proof/*.ts` after fixture changes. See
   `scripts/claude-host-proof/README.md` for limits.
 - `python3 -B scripts/run-harness-drift.py` — manual, opt-in Linux checks. The default `base` category checks agent

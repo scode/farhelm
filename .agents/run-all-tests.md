@@ -337,7 +337,8 @@ rerunning the check.
 The isolated Claude host experiment has its own opt-in. Leave it out of this sweep. With separate authorization run
 `python3 -B scripts/claude-host-proof/run.py` on Linux x86_64 with Python 3.11+, rootless Podman and setup access to npm
 and the pinned Ubuntu image. It checks fixture trust before importing the SDK. The scripted recovery, journal loss,
-input limits and helper death tests also run with `--scripted-only` and Deno 2.x.
+input limits and helper death tests also run with `--scripted-only` and Deno 2.x. Add `--ssh-localhost` only for logout
+and adoption on a disposable Linux worker with self-SSH.
 
 The `acp_mid_turn_prompt` category uses two Antigravity (Farhelm) YOLO sessions with two prompts each. It checks that a
 background command survives the second prompt and that cancelling the new turn stops it.
