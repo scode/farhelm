@@ -88,10 +88,6 @@ consequences.
 - [`trailing-import-overtakes-recipe-deletion.md`](trailing-import-overtakes-recipe-deletion.md) — A delayed Delete can
   erase a different recipe of the same name just imported into Settings.
 
-- [`trailing-delayed-cancel-new-recording.md`](trailing-delayed-cancel-new-recording.md) — A click intended to cancel or
-  send one recording can act on the recording that replaced it. Cancel during a continuation can still lose the new
-  audio.
-
 - [`trailing-recovery-blocks-new-recording-saves.md`](trailing-recovery-blocks-new-recording-saves.md) — Quitting while
   Farhelm is loading old recordings can lose everything dictated since launch, even when the bar says it was saved.
 

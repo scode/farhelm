@@ -80,18 +80,6 @@
   failed launch the notice showed when the press began. Tests cover both.
 - Execution: pending
 
-## trailing-delayed-cancel-new-recording.md
-
-- Outcome: `discard`
-- Assessment: A live recording fails at the instant an earlier one reopens in its place, while the mouse is already down
-  on Send, and the earlier one is sent unasked. Partly correct: the loss of earlier speech on Cancel was fixed by #6840.
-  Only one route remains, and it needs several events within one frame. Checked on main (`18aa078e2`) by reading the
-  code (`voice/overlay.rs`, `voice/controller.rs`), not reproduced. Bucket: `other` suggested.
-- Decision: One question settled 9 findings: "Which remaining stray clicks and key presses should Farhelm ignore?" The
-  maintainer chose "Fix items 1-5, drop 6-9" on 2026-12-28. For this finding that means `discard`.
-- Completion criteria: Remove the queue item without a spec or code change.
-- Execution: pending
-
 ## trailing-replace-reveal-before-presentation.md
 
 - Outcome: `discard`
