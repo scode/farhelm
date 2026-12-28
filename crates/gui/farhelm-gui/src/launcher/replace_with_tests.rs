@@ -121,13 +121,13 @@ fn assert_conversation_warning(cx: &mut VisualTestContext) {
     assert_eq!(
         name_of(cx, "launcher-source-warning").as_deref(),
         Some(
-            "If you replace this session, you can't use Restart to resume this conversation in Farhelm."
+            "Replacing deletes this session. You won't be able to use Restart on it to reopen this conversation."
         )
     );
 }
 
 /// The launcher must drop the live warning when the agent exits and its last tab closes, even beside an inline
-/// question. Keep the fixture's Resume offer so the conversation is still at risk.
+/// question. Keep the fixture's Resume offer so replacing still costs the user a way back to the conversation.
 fn a_exits(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
     let exited = session("a")
         .host(9)
@@ -470,7 +470,23 @@ fn replace_with_follows_the_source_and_sends_the_guard_it_shows(cx: &mut TestApp
     assert_eq!(body["only_if_nothing_alive"], json!(true));
 }
 
-/// A late Resume offer can make an interrupted session's conversation the only thing left to lose. Both listings
+/// Warn about losing Restart on the source even if the user enters its conversation ID. The listing
+/// carries only the Resume offer, so the launcher can't tell this ID from one for a different conversation.
+#[gpui::test]
+fn replace_with_keeps_the_warning_when_a_conversation_id_is_supplied(cx: &mut TestAppContext) {
+    const CONVERSATION: &str = "01923a94-8d70-7a50-8000-000000000001";
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    a_exits(&mut helm, cx);
+    edit_draft(cx, |d| d.edit_conversation(CONVERSATION.into()));
+    assert_eq!(draft(cx).active_conversation(), Some(CONVERSATION));
+    assert_conversation_warning(cx);
+    let body = pressed(&mut helm, cx).body.expect("a body");
+    assert_eq!(body["with"]["conversation"], CONVERSATION);
+    assert_eq!(body["only_if_nothing_alive"], true);
+}
+
+/// A late Resume offer can make Restart on an interrupted session the only thing left to lose. Both listings
 /// require the same Delete guard, so that guard alone cannot establish that the warning was on screen for Enter.
 #[gpui::test]
 fn replace_with_waits_for_the_conversation_warning_after_a_late_resume_offer(
@@ -509,8 +525,8 @@ fn replace_with_waits_for_the_conversation_warning_after_a_late_resume_offer(
     assert_eq!(only_replace(&mut helm, cx)["only_if_nothing_alive"], true);
 }
 
-/// Open Replace with under Skip for an exited direct agent that can still resume. Losing its
-/// conversation already warrants a warning, so a draft changes the words without adding a line.
+/// Open Replace with under Skip for an exited direct agent that can still resume. Losing Restart
+/// already warrants a warning, so a draft changes the words without adding a line.
 fn replace_ended_agent(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
     let source = session("a")
         .host(9)
@@ -551,7 +567,7 @@ fn add_draft(cx: &mut VisualTestContext) {
     assert_eq!(
         name_of(cx, "launcher-source-warning").as_deref(),
         Some(
-            "If you replace this session, you can't use Restart to resume this conversation in Farhelm. \
+            "Replacing deletes this session. You won't be able to use Restart on it to reopen this conversation. \
              You'll lose any unsent draft or copies of failed or unconfirmed messages."
         )
     );
@@ -601,7 +617,7 @@ fn assert_waits_for_loss(cx: &mut TestAppContext, add_text: impl FnOnce(&mut Vis
     add_text(cx);
     let warning = name_of(cx, "launcher-source-warning").unwrap();
     assert!(
-        warning.contains("can't use Restart") && warning.contains("failed or unconfirmed messages")
+        warning.contains("use Restart on it") && warning.contains("failed or unconfirmed messages")
     );
     assert!(!warning.contains("private words"));
     assert_eq!(focused_id(cx).as_deref(), Some("launcher-launch"));

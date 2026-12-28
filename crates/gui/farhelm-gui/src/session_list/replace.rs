@@ -150,12 +150,13 @@ pub(super) fn bulk_consequence(row: &SessionRow) -> BulkStatement {
 }
 
 /// Replace with warns about what the source stands to lose and sends the Delete guard of that same row (R-2PHC8).
-/// Even with nothing left to stop, Restart may still offer the old conversation. Losing that link says nothing about
-/// the agent's own records and gives no permission to stop a program that starts after the press.
+/// Even with nothing left to stop, warn if deleting the source takes away a working Restart action. The
+/// replacement might reopen the same conversation if the user supplies its ID. Agreeing to lose Restart on
+/// the source gives no permission to stop a program that starts after the press.
 pub(crate) fn launcher_warning(row: &SessionRow) -> (Option<String>, DeleteGuard) {
     if delete::shows_nothing_alive(row) {
         let warning = super::restart::offered(row).then(|| {
-            "If you replace this session, you can't use Restart to resume this conversation in Farhelm.".to_owned()
+            "Replacing deletes this session. You won't be able to use Restart on it to reopen this conversation.".to_owned()
         });
         return (warning, DeleteGuard::NothingAlive);
     }
