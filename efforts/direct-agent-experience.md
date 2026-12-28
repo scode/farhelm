@@ -4046,3 +4046,134 @@ width changes, stream switches and rollback.
 How much CPU goes to copying, comparing and finding the reader's place? Would any of it matter for input on a real
 display? This experiment can't separate those costs. It also leaves a single very large growing reply expensive. Stop
 here unless a trace of a slow interaction gives a reason to pursue one of those costs.
+
+## Investigation for `claude-host-proof`
+
+**Direct Claude remains unavailable.** The experiment used dummy credentials and an artificial local endpoint. A launch
+on a subscription would have to reject both overrides. Even a successful denial cannot establish the destination of a
+later request, subscription eligibility, billing or classifier behavior. In an earlier isolated run, synthetic prompts
+reached a second local endpoint. No real account or external service received them. Treat this as a failed profile. The
+published denial fixture does not reproduce the routing observation. The narrowed study stopped further routing
+experiments. The plan's log names two profiles that did this. One had a redirect in the project and the other wrapped
+only the Claude executable. The exact settings and steps weren't published, although the study's decision asked for
+them. Treat the observation as unverified until a separately authorized assessment reproduces it.
+
+### What ran on Linux
+
+Run `python3 -B scripts/run-harness-drift.py --claude-host-proof` with the
+[isolated setup and cleanup instructions](../scripts/claude-host-proof/README.md). Setup verifies the npm archives, the
+SDK manifest and the executable. In the rootless container only loopback was reachable. The files had these SHA-256
+digests.
+
+| File                 | Version | SHA-256                                                            |
+| -------------------- | ------- | ------------------------------------------------------------------ |
+| TypeScript Agent SDK | 0.3.354 | `e1f3a9832157c94257509189f7948c1a63b5c716eb316c9fecf69f7b93730f21` |
+| Claude Code          | 2.1.354 | `90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5` |
+| Deno                 | 2.9.10  | `33a65bff89cc744cdd766078f37b5076e0b1f3b1b3b0c18d1ef1c0025c0638c2` |
+
+**Real SDK.** With empty setting sources, default permissions and only Write available, the launched helper initialized
+without a prompt. One human input led to one pending Write. After the host client disconnected, a new client read the
+checkpoint and denied the same request. The local provider saw one prompt and one tool error. No file appeared. The SDK
+result listed that prompt's UUID and one denied tool. This was a live callback, not cold resume. Neither a child agent
+nor a second turn was involved.
+
+Two direct SDK controls ran without the host or wrapper. Both reported the requested mode and denied one Write. In
+`default` the client answered one callback immediately. In `dontAsk` it saw no callback. Only the first tool error
+carried the client's denial marker. Neither created a file. This establishes the observed difference for this pair,
+without identifying every policy decision behind it.
+
+The [TypeScript reference](https://code.claude.com/docs/en/agent-sdk/typescript) distinguishes the input UUID, the
+callback request ID and the tool use ID. The answered UUID list can contain up to 64 entries. A hook can drop an input
+without a result. Keep uncertainty explicit when an ID is absent. The
+[approval callback](https://code.claude.com/docs/en/agent-sdk/user-input) alone cannot account for decisions made
+earlier by [permission rules](https://code.claude.com/docs/en/agent-sdk/permissions).
+
+**Fixture policy.** The untrusted helper exited before readiness without creating the provider record. Separate gate
+checks rejected missing or disabled trust, home and its ancestor, unexpected profile paths and missing or misplaced
+executables before an inert project module could run. A trusted control loaded it. A synthetic wrong version exercised
+the same comparison as SDK initialization. Only the pinned binary ran. The initialization version arrives too late to
+protect launch. These checks say nothing about Claude's own trust policy.
+
+**Scripted peer.** Add `--scripted-only` to run locally with Rust and Deno. The real host kept a pending child decision
+through client replacement, including a checkpoint inside a line with stderr between the halves. Two equal texts had
+different IDs. The peer applied one denial across disconnects while bytes waited, after parsing and after application
+before the receipt. Explicit repeats, conflicts, stale generations and a wrong child produced no extra effect. The
+fixture never retries an uncertain write automatically. After four retained receipts an older outcome becomes unknown.
+An interrupt works at the correction limit but cannot overtake bytes already queued at the host. The helper's 8192-byte
+lines fit the existing runtime's 4 MiB stdout limit. The real host accepts at most 1 MiB per input. The fixture caps
+four corrections at 4096 bytes total and snapshot state at 434 bytes.
+
+After real journal eviction, the client retained a missing-history flag. Only a fresh complete snapshot could restore
+the question. A withdrawal overtook a delayed sample and the stale answer had no effect. After helper death the old
+checkpoint conferred no authority. The host discarded the late answer. The session owner had to stop a surviving
+stand-in sleeper even after the host and socket were gone. On a disposable Linux worker,
+`python3 -B scripts/claude-host-proof/run.py --scripted-only --ssh-localhost` started the host and checkpointed in one
+SSH connection. After that client exited a second connection completed the denial on the same host. This checks
+connection replacement, without waiting for server login cleanup.
+
+### What remains open
+
+The designated Mac closed SSH before prerequisites could be confirmed. It remains unverified and ineligible for rollout.
+When reachable, use a disposable checkout with existing Rust, Python 3.13+ and Deno and run the scripted-only command
+there. No remote installation or alternate host was used.
+
+The decision stopped further routing attempts. No new two-endpoint comparison, settings redirect, credential change
+between turns, provider conflict or wrapper override test ran. Each would need a separate authorized assessment with
+offline isolation and dummy data. A supported way to constrain the destination through startup, later turns and resume
+needs independent evidence before planning a conversation slice. Keep the account-risk decision before any subscription
+launch or resume, including unattended use. Real accounts, paid prompts and shipping changes were outside this study.
+
+The narrowed study kept the SDK to one Write per fresh query. The following questions remain open.
+
+- Cold resume, follow-up turns, slash and mention handling, composed input and instruction replacement need a
+  conversation fixture with more than one input. They cannot establish the missing route guarantee.
+- The gate deliberately admits one staged executable and an empty settings profile. It doesn't exercise noisy shell
+  startup with Claude, wrapping the executable alone, bare startup, user or managed settings, hooks, MCP or missing
+  login. Comparing those profiles requires a separately specified trusted profile and positive controls for each source.
+  The existing noisy-shell controls use a fake agent.
+- Only Write was enabled. An actual child denial needs a separate agent tool and child attribution. Real SDK withdrawal
+  and CLI survival after helper death need an SDK lifecycle case. The scripted peer controls those timings and
+  descendants here. Automatic permissions and model changes need independent policy evidence. Earlier unpublished
+  observations included an automatic Write without a callback and a rejected model change. Neither establishes why it
+  happened or what protection a user would get.
+
+Neither this experiment nor the existing supervisor controls prove a Claude driver's checkpoint restoration.
+
+### What carries over from Codex and Antigravity
+
+The experiment replaces the client of a running agent host. The existing tests in
+`crates/farhelm/tests/e2e/direct_agents.rs` replace the actual supervisor while a fake ACP agent runs. They check a
+pending permission and a form across restart, login shell and scope wrapper noise and a visible gap followed by more
+output. The gap test has no pending decision. The five selected controls passed separately on Linux. They covered a
+permission across viewer disconnect and supervisor restart, queued prompts across both, the launch scope wrapper and the
+gap. Four host entry tests passed too. The form and noisy login shell cases were read only. The host tests already cover
+accepted input surviving disconnect, control traffic under load, checkpoint replay and eviction
+(`crates/agent-host/tests/host_lifecycle.rs`, 125, 594, 685, 764). None exercises a Claude supervisor driver.
+
+Reuse the supervisor's queue, prompt record, transcript and write-ahead delivery. On adoption it asks for `Info`, reads
+from the checkpoint offset and sends only writes the host never accepted. A completed pipe write still leaves two
+questions open. Did the helper apply the command? Which inputs did Claude pick up? Keep receipts by live generation and
+command sequence, and link each Farhelm prompt ID to its own SDK UUID. One result can name both identical prompts or
+neither. Codex targets a specific turn when steering and supplies a separate client message ID. Antigravity splits turns
+and can infer earlier reads from a later RPC reply. Neither rule transfers to Claude. See
+`crates/farhelm-supervisor/src/direct_agent/`, `runtime.rs` (16–54, 2946), `prompts.rs`, `codex/input.rs` (493–499) and
+`acp.rs` (3820–3884). The checkpoint reader currently allows a second message ID only for Codex (`checkpoint.rs`, 681).
+A sibling driver needs its own creation and restore paths (`direct_agent.rs`, 95, 144), a new checkpoint format and a
+distinct identity from terminal Claude. Cold resume must verify the saved session and starts with no live callbacks.
+
+Reuse the viewer's question handles. ACP keeps the original property names and values, Codex the question IDs and
+labels. Claude needs the original input and answers keyed by unambiguous question text. Keep a live callback by
+generation and request ID, the tool ID for the transcript and the agent ID for origin. Codex verifies a child through a
+parent spawn. ACP has no equivalent roster here. Claude needs task and run IDs so an old completion can't retire a
+resumed child. See `acp/elicitation.rs`, `codex/requests/forms.rs` and `codex/children.rs`.
+
+After journal loss ACP withdraws pending questions and permissions. Codex can repair text and prove some reads from
+history but retires old requests too (`acp.rs`, 6055–6079, `codex/recovery.rs` and `codex/requests.rs`, 527). Only the
+same live helper could attest that an exact callback still waits. Making it actionable after a gap would require
+revisiting R-2G0T3. Keep the omission visible even then.
+
+Codex saves a switch after an accepted start and a matching settings report. ACP checks reported options after each
+change, including effort after a model change (`codex/settings.rs`, `acp.rs`, 2746–2870). Keep Claude's requested model,
+effort and mode separate from what it reports. A silent tool call can't establish Guarded. The prompt settings proposal
+(`prompt-setting-help`, “PR 2”) separates native choices from Farhelm's risk assessment and leaves Claude's choices,
+timing and evidence open. This comparison assumes none of that work lands.
