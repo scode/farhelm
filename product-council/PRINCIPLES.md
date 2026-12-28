@@ -44,14 +44,22 @@ it until too late.
    `.agents/spec-compliance-review.md`, "Short UI operations". Only the maintainer can grant an exception.
 8. **Don't invest in rare problems with small consequences** unless the fix is extremely simple. The question is how
    likely it is and how bad it is. A problem that needs two unlikely things at once is rare. So is a slightly rough
-   upgrade from a version several months old.
+   upgrade from a version several months old. Apply this to the problem itself before designing a fix, not only to what
+   the fix leaves behind. When something has just landed, "leave it" is the normal answer to its leftovers. Recommend
+   more work only if people would plausibly run into the problem and care. Otherwise wait until real users report it.
 9. **Rarity doesn't excuse serious harm.** Broken security boundaries, a corrupted helm, one host affecting another, and
-   lost user work always get real scrutiny.
+   lost user work always get real scrutiny. Scrutiny doesn't mean building a fix at any cost. Keep unsent text where
+   that's simple, but don't add storage, recovery lists or other machinery for rare interruptions.
 10. **Don't protect users from sabotaging their own setup.** Agents invent scenarios where someone hand-edits Farhelm's
     internal files or breaks their own environment. If a reasonable user wouldn't do it, it isn't our problem to solve.
     This is a different question from how rare or how bad a problem is, and bad consequences don't rescue a scenario
     that fails it: someone who hand-edits an internal file and loses their session list did that to themselves. The
     exception is a scenario that crosses a security boundary.
+
+    Nor is it our job to protect things outside a session that the user has made depend on its files. For example,
+    Farhelm deletes a managed checkout when its session is deleted. If the user linked another Git worktree or a symlink
+    to that checkout, or left a background process using it, that will break. Farhelm should say plainly how long the
+    checkout lasts, but it shouldn't check for such uses, warn about them or refuse to delete.
 11. **Be sensible about security, not zealous.** Follow good practice when it's cheap, and skip elaborate defenses
     against unlikely setups.
 12. **Fix the pattern, not the instance.** When a problem will recur, set one standard and reuse it.
@@ -59,6 +67,11 @@ it until too late.
     something would work in one case and fail in a similar one, for a reason the user could never guess, the fix is
     probably in the wrong place. Accept a limit only when something fundamental requires it, never just because of how
     the code works today. Information belongs with the part of Farhelm that is responsible for it.
+
+    Don't assume the current behavior was a sensible choice. An agent may have added it by mistake. If it makes no sense
+    to a user, or only exists because of needless complexity, say so and recommend removing it before weighing ways to
+    patch around it. A symptom that makes no sense, such as typing slowing down as history grows, is worth understanding
+    even when it's still tolerable.
 14. **Experimental means unfinished, not poorly made.** Missing pieces and rough edges are fine in a feature marked
     experimental. Careless work and weak security boundaries aren't.
 15. **Don't recommend manual tests.** Only suggest a manual verification pass when a change is extraordinarily risky and
