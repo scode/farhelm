@@ -8,7 +8,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight d5f746] `refresh-before-launcher-wake.md` — Require a fresh press when a host falls asleep before New or Clone can launch.
 - [complete] `keep-refused-stop-questions.md` — Keep centered Stop and Suspend questions open when the action cannot start and explain deletion even on filtered rows.
 - [complete] `isolate-automatic-host-checks.md` — Keep all four interactive host checks available during automatic updates.
-- [in-flight 6d4b24] `keep-modal-window-controls.md` — Keep the window title bar usable over dialogs.
+- [complete] `keep-modal-window-controls.md` — Keep the window title bar usable over dialogs.
 - [complete] `route-capture-admission.md` — Expose conversation report admission rules to agent checks.
 - [complete] `route-conversation-pins.md` — Expose conversation pin rules to the supervisor store.
 - [complete] `route-launcher-search.md` — Expose search rules to the launcher view.
