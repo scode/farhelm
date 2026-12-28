@@ -23,3 +23,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`measure-codex-input`](reports/measure-codex-input.report.md) landed 2026-12-28 in #7159: Measure typing and scrolling in long Codex chats.
 - [`preserve-download-errors`](reports/preserve-download-errors.report.md) landed 2026-12-28 in #7158: Keep download errors available.
 - [`visible-quit-warnings`](reports/visible-quit-warnings.report.md) landed 2026-12-28 in #7151: Warn only about unfinished input the user can find and would lose on exit or replacement.
+- [`session-list-keys`](reports/session-list-keys.report.md) landed 2026-12-28 in #7160: Use the session list from the keyboard.

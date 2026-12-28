@@ -76,3 +76,103 @@ out of view. Both fixes passed independent delta review at `ecaba8d70632`.
 
 Neon suggested shortening the M hint to “the focused session in the list”. I kept “when its open button has focus”
 because the row's menu can also have focus and M does nothing there.
+
+### Landing
+
+You can now reach the session list from a terminal and mark sessions without a mouse, and open Settings from the Mac
+menu.
+
+This landed together with the plan that narrows the warning about unfinished messages (#7151). Since this work was
+built, main had gained the ten plans of the previous round (#7146 to #7150 and #7152 to #7159), the five plans before
+those (#7122, #7125, #7128, #7129, #7130 and #7131) and planning text. An independent reviewer compared both plans with
+each other and with all of that and found no conflict with this one. The only conflict in the text was in the TODO list,
+where I removed only this plan's entry.
+
+I fixed two problems with the shortcut (Command+B on Mac, Ctrl+Shift+B on Linux):
+
+- It did nothing when the keyboard was on the sidebar's divider or on the version number at the top. After you resized
+  the sidebar, for example, you couldn't get back to typing with it. It now works from everywhere in the sidebar.
+- In a long list, it could stop scrolling before it reached the open session. The keyboard then stayed in the terminal,
+  and the next M was typed into the program. This happened when you jumped back to a session past others that hadn't
+  been drawn yet. When the open session was out of view, the list now jumps straight to it and also shows the session
+  above it, so it usually ends up second from the top. Shift+Tab from there now goes to the session above it. Before, it
+  could leave the list, because the list hadn't drawn that session yet.
+
+I added a test for each, and the second one also covers Shift+Tab. The version number and the divider share the same
+fix, but only the divider has a test. In a narrow Mac window the header with the version number is drawn in another
+place, and nothing tested the shortcut there, because the test machines run Linux.
+
+The executor had already had the whole change reviewed against the rules. Three independent reviewers together read all
+of it again here and found these two problems. Four fresh reviewers then checked my fixes over three rounds. They found
+the Shift+Tab problem, and that my first fix for it might not take effect in a window where nothing else was changing. I
+fixed both, and the last one found nothing to fix.
+
+The executor left these things, and none has a TODO entry:
+
+- The website doesn't cover the new shortcuts and marking yet. Code plans leave those pages for the next docs refresh.
+- The menu suggestions for About, Check for Updates and Help were outside this request.
+- An internal description of which rows are drawn leaves out a focused row that has scrolled out of view. Changing that
+  behavior would need a decision.
+
+Two older problems of the same kind may remain. A reviewer found them by reading the code, and nobody has reproduced
+them. Both need a window where nothing else is changing. On a host that asks before YOLO launches, Replace shows its
+question in the session's row, and the lower part can stay out of view until something redraws the window. When you open
+a host from the sidebar's attention list, moving to that host's row can wait for a redraw in the same way. I left both
+because main already had them and this plan doesn't touch either place. Neither has a TODO entry, so they need one if
+you want them fixed.
+
+On the test worker (arm64 Linux) I ran the unit tests of the desktop interface, the terminal grid, the helm, the
+supervisor, the protocol and the command line program with both plans in place. All 14,155 that ran passed
+(`11faa427-9d6b-4ae9-97f4-d9b6ef2d1c96`). It skipped 34 tests that are marked to be run separately, mostly benchmarks
+and helpers that other tests start.
+
+After that I made the fixes in both PRs. They changed code only in the desktop interface. Its tests and the terminal
+grid tests then ran again on the worker with the final code, and all 7,544 passed
+(`f824e0eb-c95b-4dc3-a80c-faaa4b7fa41f`).
+
+While I worked on the fixes to #7160, I ran the 1,868 tests for the session list, session panes, sidebar, main view and
+menu actions three times on an x86-64 Linux machine, and all passed (`ed4c4b1e-06c7-4e1c-b349-53aed1721a57`,
+`3d35631a-335f-487e-8519-3686d50e36d6` and `982ba955-7c44-4b80-ae9f-c26f1056e8c4`). I also took out four parts of those
+fixes in turn, and a test failed each time (`2851acd4-77ca-4a95-8830-9ae3b786cd32`). The remaining part, for the header
+of a narrow Mac window, has no test.
+
+The command line and end-to-end tests that I selected passed (`3631e4c6-9ff0-4004-90de-ca879dc5b996`). They ran with my
+first fixes in place. The later ones changed only the desktop interface, which these tests don't use, and rule text.
+
+The first comparison of the reference screenshots failed on the four outdated Settings pictures (#7151), which I then
+replaced. All 828 match on the final code (`383c652c-3e92-4f4a-aefd-b920197f5033`).
+
+The Rust linter passed for the whole project on the final code. I allowed three style warnings that were already on
+main: a type with one much larger case (`large_enum_variant`), a roundabout error check in a test (`err_expect`) and a
+needless copy in tests (`cloned_ref_to_slice_refs`). I left them because they are unrelated to this work. They have no
+TODO entry, so they need one if you want them fixed. The linter also printed a few older warnings about unused
+dependencies and package details, which don't make it fail.
+
+I skipped the remaining end-to-end tests and the installer tests because neither plan touches what they cover. I used no
+live hosts and ran nothing on a Mac because this round's test machines run Linux.
+
+The spec check reported no errors and 369 warnings, all older. The formatting, whitespace, changelog, TODO, instruction
+and test delay checks passed. While I was testing, main gained only planning text and #7151, which is part of this
+round.
+
+```sh
+cargo nextest run --locked -p farhelm-gui -p farhelm-grid-model -p farhelm-helm \
+  -p farhelm-supervisor -p farhelm-proto -p farhelm --lib --bins
+cargo nextest run --locked -p farhelm-gui -p farhelm-grid-model --lib
+cargo nextest run --locked -p farhelm-gui --lib -E 'test(session_pane::) | test(session_list::) |
+  test(sidebar::) | test(desktop::) | test(main_view) | test(focus) | test(actions::)'
+cargo nextest run --locked -p farhelm --bins --test spawn_cli --test e2e \
+  -E 'not binary(e2e) | test(direct_agents::) | test(host_creates::) | test(host_tabs::)'
+python3 scripts/check-gui-goldens.py
+cargo clippy --locked --workspace --all-targets -- -D warnings \
+  -A clippy::large-enum-variant -A clippy::err-expect -A clippy::cloned-ref-to-slice-refs
+python3 -B scripts/spec-for check
+python3 -B scripts/todo-picker.py check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python -B scripts/check-test-sleeps.py
+python -B scripts/test-check-test-sleeps.py
+dprint check <changed Markdown files>
+cargo fmt --check
+git diff --check <base> <tip>
+```
