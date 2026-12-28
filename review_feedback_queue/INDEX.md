@@ -36,9 +36,6 @@ consequences.
   dies during delivery, later clearing the credential on the host can leave an extra copy on the machine running
   Farhelm.
 
-- [`trailing-sandbox-delete-late-base-change.md`](trailing-sandbox-delete-late-base-change.md) — If sandbox deletion
-  times out and you change a recipe while cleanup continues, the snapshot protected at confirmation can be deleted.
-
 - [`trailing-wayland-double-close-delay.md`](trailing-wayland-double-close-delay.md) — A second click made within the
   double-click interval can close a second shell or answer the question that just appeared if the event loop processes
   it late.
