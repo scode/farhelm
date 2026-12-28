@@ -92,8 +92,9 @@ bell, the host rail's notices and downloads panels, status sounds).
   layer included.
 - R-B73XR: GPUI Kit Input's built-in right-click menu is disabled, so text fields have no context menu.
 - R-MRDFC: An overlay placed against page content (popover, menu, anchored question, cue, tooltip, pill) is anchored to
-  an element, never to coordinates alone (pointer-opened context menus stay at their opening point while anchored to
-  their row's button, detail); dialogs and the launch pill are placed against the window.
+  an element, never to coordinates alone. Pointer menus stay at their opening point, anchored to the row's ⋯ button for
+  sidebar menus and to the live link occurrence for a transcript web menu. Dialogs and the launch pill are placed
+  against the window.
 - R-X7RG1: Armed keyboard capture takes Escape first. An Escape caught by R-XBPQ5 after a rejected or stray move closes
   nothing. Otherwise, while a focus-taking layer is open, Escape closes only the topmost layer (a never-focus popover
   over it closes alone first, R-RWZ0K), unless the topmost layer's dismissal hook prevents it or focus is on an approval
@@ -270,14 +271,14 @@ enforced_by: review
 
 ### R-MRDFC: Overlays are anchored to elements
 
-The one menu the product places at the pointer (a session row's, marked selection's, or group header's context menu
-opened by a right press) is still anchored to its row's ⋯ button so it closes if the row disappears, while placed at its
-opening coordinates (`Anchor::at_point`), staying at that point when the list shifts rather than moving with the row.
-Dialogs are centered or placed near the window's top (R-9VHNH), and the launch pill sits against the window's bottom
-edge (R-T05PQ).
+Pointer menus stay at their opening point (`Anchor::at_point`), anchored to the row's ⋯ button for sidebar menus
+(session row, marked selection or group header) and to the live link occurrence for a transcript web menu (R-NFHM0).
+Moving the row or link leaves the menu in place. Losing the anchor closes it (R-SH3DN, R-7W585). Dialogs are centered or
+placed near the window's top (R-9VHNH), and the launch pill sits against the window's bottom edge (R-T05PQ).
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/layers_tests.rs::a_menu_at_a_press_opens_there_and_stays_inside_the_content_area
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_menu_at_a_press_opens_there_and_stays_inside_the_content_area,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/web_menu.rs::menu_stays_at_opening_point
 
 ### R-X7RG1: What Escape closes
 
@@ -385,14 +386,15 @@ test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popover_follows_its_anchor_an
 
 ### R-7W585: Menus that close themselves over a session
 
-The session, group, marked-session and host menus opt in, however they were opened. Every other `Popover::menu` caller
-stays ordinary when its anchor or subject goes, the session header's Restart and Replace menus and the all-tabs list
-included (as are sign-in, tunnels, notices and pickers), and so do dialogs and anchored questions. A reset of the
-connection to the helm is an ordinary close too. A submenu closes with its parent (R-9B0KF).
+The session, group, marked-session, host and transcript web link menus opt in, however they were opened. Every other
+`Popover::menu` caller stays ordinary when its anchor or subject goes, the session header's Restart and Replace menus
+and the all-tabs list included (as are sign-in, tunnels, notices and pickers), and so do dialogs and anchored questions.
+A reset of the connection to the helm is an ordinary close too. A submenu closes with its parent (R-9B0KF).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_second_escape_after_the_last_layer_closed_reaches_nothing_within_the_interval,
 test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::auto_close_on_linux_click_focus_rule,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/web_menu.rs::lost_menu_protects_draft,
 test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::auto_close_on_macos_click_focus_rule,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::a_changed_attention_list_guards_the_session_below,
 test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::a_host_menu_guards_the_session_on_either_click_focus_rule,
@@ -507,7 +509,8 @@ Whether a terminal or direct-agent link disclosure is covered checks both later-
 to the covering hitbox's content mask) and the boxes that display-only surfaces drawn above floating popovers visibly
 paint: the quick-launch sequence pill's capsule and candidate list, the launch pill, and a tooltip's card and notch.
 Those surfaces remain display-only with no mouse-blocking hitboxes (R-FQ0R9). Their shadows and halo, the transparent
-clearance around a pill, and a focus help's 1-pixel ring do not count. Pass-through popovers contribute no blocker of
+clearance around a pill, and a focus help's 1-pixel ring do not count. Nor does anything over the outer 2 pixels of a
+transcript web link's menu, which hold no words or commands (R-NFHM0). Pass-through popovers contribute no blocker of
 their own, and the raised refusal line stays off the disclosure (R-2B4KQ).
 
 enforced_by:

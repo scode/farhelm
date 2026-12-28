@@ -410,6 +410,7 @@
 pub(crate) mod prompt_strip;
 pub(crate) mod question_dock;
 mod subagents;
+mod web_menu;
 
 use super::action_notes::{Action, Actions, Chat, PromptLabel};
 pub(crate) use super::outbox::HandedBack;
@@ -1896,6 +1897,31 @@ struct RowCache {
     sentences: Vec<RowSentence>,
 }
 
+impl RowCache {
+    /// A replacement above the menu can change the row number before another
+    /// paint supplies fresh hit boxes. Only the same occurrence keeps its commands.
+    fn has_menu_target(&self, menu: &WebMenu) -> bool {
+        self.rows
+            .iter()
+            .zip(&self.sentences)
+            .any(|(row, sentence)| {
+                RowIdentity::of(row) == menu.row && sentence.targets.contains(&menu.target)
+            })
+    }
+}
+
+/// A menu belongs to a particular label in this session's live transcript. The row can move,
+/// so keep its source identity rather than its old index or a pointer coordinate. Drop the
+/// subject with the menu to avoid retaining an address in the view after dismissal.
+struct WebMenu {
+    window: AnyWindowHandle,
+    layer: crate::layers::LayerId,
+    row: RowIdentity,
+    target: LinkTarget,
+    destination: tunnels::Destination,
+    _closed: Option<gpui::Subscription>,
+}
+
 /// What a row draws and copies, with its links found.
 pub(super) struct RowSentence {
     /// Adaptive column sizing always reads compact cells, even when a label has its own address showing.
@@ -2647,6 +2673,7 @@ pub struct DirectAgentView {
     /// The transcript's web addresses and file paths, and the hover, press, display and refusal they drive
     /// ([`links`]).
     pub(super) links: TranscriptLinks,
+    web_menu: Option<WebMenu>,
     /// Why the view refused /clear or a withdrawn pick. A line of its own,
     /// because a refused command must leave an existing upload warning visible.
     clear_refusal: Option<ClearRefusal>,
@@ -2888,6 +2915,7 @@ impl DirectAgentView {
             paste_window: None,
             late_paste: false,
             selection: None,
+            web_menu: None,
             links,
             clear_refusal: None,
             hand_over: HandOver::None,
@@ -3965,6 +3993,20 @@ impl DirectAgentView {
                     },
                     cx,
                 );
+            }
+        }
+        // A Codex withdrawal must also remove the menu's copy before the
+        // next draw. Replacing a different answer can leave this one intact.
+        if (snapshot || replaced) && self.web_menu.is_some() {
+            self.refresh_rows();
+            if let Some(menu) = self.web_menu.take_if(|menu| {
+                snapshot
+                    || !self
+                        .cache
+                        .as_ref()
+                        .is_some_and(|cache| cache.has_menu_target(menu))
+            }) {
+                crate::layers::close_later(menu.window, menu.layer, cx);
             }
         }
         if !snapshot {
@@ -7481,7 +7523,19 @@ impl DirectAgentView {
     ///
     /// Rows that moved because the space above a short transcript changed end the gesture too, but hold nothing back
     /// ([`TranscriptLinks::rows_moved`]).
-    pub(super) fn transcript_painted(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
+    pub(super) fn transcript_painted(
+        &mut self,
+        pointer: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A surviving row can lose the label itself, for example when a table pans past it.
+        // Only the new paint knows which glyphs still fit.
+        if let Some(menu) = &self.web_menu
+            && !self.web_menu_current(menu, cx)
+        {
+            crate::layers::close_auto(menu.layer, window, cx);
+        }
         let shifted = self.tables.shown.take_shifted();
         let moved = self.geometry.take_moved();
         // Under the veil the scrim covers the transcript, so a repaint under a still pointer must not find a link again
@@ -7498,7 +7552,9 @@ impl DirectAgentView {
             self.links.rows_moved(pointer, cx);
         }
         let dragging = self.selection.is_some_and(|selection| selection.dragging);
-        self.links.repainted(pointer, dragging, cx);
+        if self.web_menu.is_none() {
+            self.links.repainted(pointer, dragging, cx);
+        }
         // Text that moves takes a press away without an event of its own.
         if !self.holds_on() && self.tables.dragged.is_none() {
             self.redraw_held_tables(cx);
@@ -8772,6 +8828,171 @@ impl DirectAgentView {
         cx.notify();
     }
 
+    /// Unknown locality freezes a menu at Copy, even if the answer arrives while it is
+    /// open. An offered route, in contrast, depends on exactly the hint the reader saw.
+    fn web_menu_current(&self, menu: &WebMenu, cx: &App) -> bool {
+        if self.inert
+            || self.hidden
+            || self.retired
+            || (menu.destination != tunnels::Destination::Unknown
+                && self.links.destination(&menu.target, cx) != menu.destination)
+        {
+            return false;
+        }
+        // The open menu already passed the last paint's visibility check.
+        // A replacement prunes index-bound probes before the next paint.
+        // During that gap both delivery and activation check the live target.
+        !self.links.is_drawn() || self.links.menu_hit(menu.row, &menu.target).is_some()
+    }
+
+    /// The menu supplies its own disclosure. A secondary press needs a live label,
+    /// but needn't have moved the pointer or shown a hover beforehand.
+    fn open_web_menu(
+        &mut self,
+        index: usize,
+        at: Point<Pixels>,
+        anchor: crate::layers::Anchor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((row, target)) = self.links.labelled_at(index, at) else {
+            return;
+        };
+        if !self.links.take_menu_press(at, cx)
+            || self.inert
+            || self.hidden
+            || self.retired
+            || !self.current_label(index, row, &target)
+        {
+            return;
+        }
+        let LinkTarget::Labelled { label, raw, .. } = &target else {
+            return;
+        };
+        let Some(disclosure) = farhelm_grid_model::LinkDisclosure::labelled(label, raw) else {
+            return;
+        };
+        let destination = self.links.destination(&target, cx);
+        if destination == tunnels::Destination::Unknown {
+            self.tunnels.update(cx, |tunnels, cx| tunnels.request(cx));
+        }
+        let owner = cx.weak_entity();
+        let Some(layer) = web_menu::open(
+            anchor.at_point(at).consuming_outside_press(),
+            &disclosure,
+            &destination,
+            focus::Mark::take(cx),
+            move |layer, choice, window, cx| {
+                let _ = owner.update(cx, |view, cx| {
+                    view.choose_web_action(layer, choice, window, cx)
+                });
+            },
+            window,
+            cx,
+        ) else {
+            return;
+        };
+        let owner = cx.weak_entity();
+        let closed = crate::layers::when_closed(layer, window, cx, move |_, cx| {
+            let _ = owner.update(cx, |view, cx| {
+                if view.web_menu.take_if(|menu| menu.layer == layer).is_some() {
+                    cx.notify();
+                }
+            });
+        });
+        self.web_menu = Some(WebMenu {
+            window: window.window_handle(),
+            layer,
+            row,
+            target,
+            destination,
+            _closed: closed,
+        });
+        cx.notify();
+    }
+
+    /// The menu checked presentation. Check the subject against both the paint and any
+    /// newer output, including on Copy. Closing first lets consent take a fresh return mark.
+    fn choose_web_action(
+        &mut self,
+        layer: crate::layers::LayerId,
+        choice: web_menu::Choice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use web_menu::Choice;
+        if !crate::layers::is_open(layer, window, cx) {
+            return;
+        }
+        let Some(menu) = self.web_menu.take_if(|menu| menu.layer == layer) else {
+            return;
+        };
+        cx.notify();
+        self.refresh_rows();
+        if !self.web_menu_current(&menu, cx)
+            || !self
+                .cache
+                .as_ref()
+                .is_some_and(|cache| cache.has_menu_target(&menu))
+        {
+            crate::layers::close_auto(layer, window, cx);
+            return;
+        }
+        let current = self.links.destination(&menu.target, cx);
+        crate::layers::close(layer, window, cx);
+        let LinkTarget::Labelled { raw, .. } = menu.target else {
+            return;
+        };
+        let route = match choice {
+            Choice::Copy => {
+                if let Some(url) = farhelm_grid_model::web_target(&raw, true) {
+                    write_clipboard(ClipboardItem::new_string(url.to_string()), cx);
+                }
+                return;
+            }
+            Choice::Local => tunnels::Route::Browser,
+            Choice::Tunnel => tunnels::Route::Tunnel,
+        };
+        if let Ok(route) = menu.destination.admit_route(current, Ok(()), route) {
+            self.links.open_web(raw, route, window, cx);
+        }
+    }
+
+    /// Only rows with web labels need a menu anchor. Key it like the row so it survives
+    /// movement. The menu additionally checks the individual cell and span after painting.
+    fn with_web_menu(
+        &self,
+        index: usize,
+        row: &Row,
+        targets: &[LinkTarget],
+        line: gpui::Stateful<gpui::Div>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        if !targets
+            .iter()
+            .any(|hit| matches!(hit, LinkTarget::Labelled { .. }))
+        {
+            return line;
+        }
+        let anchor = crate::layers::Anchor::for_element(row_id("web-menu-anchor", row), window, cx);
+        line.relative()
+            .child(anchor.track())
+            .on_any_mouse_down(
+                cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                    if view.links.context_press(event)
+                        && view.links.labelled_at(index, event.position).is_some()
+                    {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        if !event.first_mouse {
+                            view.open_web_menu(index, event.position, anchor.clone(), window, cx);
+                        }
+                    }
+                }),
+            )
+    }
+
     /// One transcript row: the gutter mark, the row's sentence ([`sentence`]), and its stat and time right-aligned, on
     /// the selection's tint when selected and a faint well inside a code block, with the row's links as drawn. A press
     /// starts a row selection; a drawer's head folds or opens its drawer on a click, but not at the end of a drag and
@@ -8951,6 +9172,7 @@ impl DirectAgentView {
             });
         let name = disclosure.map(|_| sentence.accessible_name());
         let line = self.pressable(index, row, row_gap(row), line, cx);
+        let line = self.with_web_menu(index, row, targets, line, window, cx);
         let element = if let Some((control, name)) = disclosure.cloned().zip(name) {
             self.line_control(index, row, control, name, line, window, cx)
         } else {
@@ -9599,6 +9821,7 @@ impl DirectAgentView {
             .child(self.table_lead(grid, row, false))
             .child(content);
         let line = self.pressable(index, row, px(0.), line, cx);
+        let line = self.with_web_menu(index, row, targets, line, window, cx);
         let line = match control {
             Some(control) => {
                 let name = HostSentence::name_for_all("", &names);

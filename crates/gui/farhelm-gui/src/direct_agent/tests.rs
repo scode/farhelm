@@ -75,6 +75,7 @@ mod stopping;
 pub(crate) mod strip;
 mod tables;
 mod undelivered;
+mod web_menu;
 pub(crate) mod work;
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------

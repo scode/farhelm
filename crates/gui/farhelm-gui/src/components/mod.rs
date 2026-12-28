@@ -212,9 +212,10 @@ pub struct HoverHelp {
     clearance: Option<Rc<HelpClearance>>,
 }
 
-/// One area ordinary pointer help should leave uncovered in this frame. Draw the control with help first, so
-/// only a waiting or showing tooltip pays for the extra tracker (R-V54WN). The protected area must prepaint
-/// before the control, whose tracker reads these bounds.
+/// One area a control's help should leave uncovered in this frame, wherever that help is placed. Draw the control
+/// with help first, so only a waiting or showing tooltip pays for the extra tracker (R-V54WN). The protected area
+/// must prepaint before the control, whose tracker reads these bounds. When the area holds the control and so can't
+/// be drawn after it, start with [`HelpClearance::always`].
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct HelpClearance {
     tracking: Cell<bool>,
@@ -222,6 +223,15 @@ pub(crate) struct HelpClearance {
 }
 
 impl HelpClearance {
+    /// Track from the first frame, for a short-lived surface that contains its own controls. It is drawn before
+    /// those controls can say that their help is waiting.
+    pub(crate) fn always() -> Self {
+        Self {
+            tracking: Cell::new(true),
+            bounds: Cell::default(),
+        }
+    }
+
     /// An absolute child of the protected area, so measuring the area costs it no space.
     pub(crate) fn track(self: &Rc<Self>) -> Option<impl gpui::IntoElement + use<>> {
         self.tracking.get().then(|| {
@@ -257,7 +267,7 @@ impl HoverHelp {
         HoverHelp::of(Help::Line(Line::App(text.into())))
     }
 
-    /// Withhold the card only in frames in which ordinary placement would obscure this area.
+    /// Withhold the card only in frames in which its placement would obscure this area.
     pub(crate) fn avoiding(mut self, area: Option<Rc<HelpClearance>>) -> Self {
         self.clearance = area;
         self

@@ -4,6 +4,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-28 (R-99F5K, R-NFHM0) The maintainer accepted the menu's own disclosure and chose to honor an early Enter on
+  first presentation. Adding a command when a host answers could change what a sequence of arrow keys chooses. A menu
+  opened while checking locality therefore stays copy-only. See the maintainer's answers in plan
+  `direct-agent-web-labels`.
+
 - 2026-12-28 (R-99F5K, R-NFHM0) The maintainer chose to open a qualifying Markdown web label after full disclosure and
   to cancel when the gesture changes route. An early click reveals only that occurrence. The source-text fold from
   2026-12-21 would expand identical lines too, so these reveals stay separate from it. The Mac loopback rules of

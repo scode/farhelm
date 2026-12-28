@@ -119,7 +119,7 @@ test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::sidebar_help_leaves_
 
 If both sides fail, use ordinary placement against the control: centered above with 6 pixels of clearance, else below
 with 28, else on the roomier side clamped within the content area. If that fallback covers an open higher panel, the
-menu help is hidden for that frame.
+menu help is hidden for that frame. Help in a transcript web link's menu also gives way to that menu (R-3Q60E).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::the_fallback_is_the_old_ordinary_placement_against_the_control
@@ -138,12 +138,14 @@ test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::below_first_help_respect
 
 An open popover keeps its space. If the preferred card would cover it, help beside a surface tries its fallback
 (R-73T0V), and below-first help tries above; the card is hidden for that frame if the popover still needs the space. The
-fallback of help for a control inside a popover gives way only to the popovers above that one. Rail help that would
-cover an open popover is hidden at once (R-CXNA1). An answer inside an anchored question can use space in that
-question's panel.
+fallback of help for a control inside a popover gives way only to the popovers above that one, except in a transcript
+web link's menu. There it gives way to its own menu too, since a cover over the menu would refuse every command
+(R-NFHM0). Rail help that would cover an open popover is hidden at once (R-CXNA1). An answer inside an anchored question
+can use space in that question's panel.
 
 enforced_by: test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::tall_help_gives_an_open_menu_its_space,
-test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::sidebar_help_leaves_an_open_row_menu_clear, review
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::sidebar_help_leaves_an_open_row_menu_clear,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/web_menu.rs::command_help_never_covers_the_menu, review
 
 ### R-2VKQY: List help
 

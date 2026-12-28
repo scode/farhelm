@@ -131,10 +131,12 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   After a host reboot the app keeps the last queue it saw in memory for copying, with delivery marked unknown when the
   host cannot settle it.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
-  escape, R-TVR0D), subject to hover disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the terminals'
-  web link choice. Of labels that differ from their targets, only qualifying Markdown web labels (R-NFHM0) open directly
-  after full hover disclosure. A valid early click or one whose panel cannot fit reveals just that occurrence's address
-  and never opens it. Other differing labels and shortened paths toggle the full line (the drawer for a tool title),
+  escape, R-TVR0D), subject to destination disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the
+  terminals' web link choice. Of labels that differ from their targets, only qualifying Markdown web labels (R-NFHM0)
+  open directly after full hover disclosure. A valid early click or one whose panel cannot fit reveals just that
+  occurrence's address and never opens it. Right-click offers the same disclosure and eligible routes in a menu. Only
+  Copy link copies the serialized URL independently of visible row text, including with a visible warning when the
+  destination cannot fit. Other differing labels and shortened paths toggle the full line (the drawer for a tool title),
   leaving qualifying labels alone. Name the full path or target to assistive technology even when closed. A link moved
   under the pointer by a reveal or toggle, or by opening or closing any other drawer, a work group or an inner
   exploration group, waits for pointer movement (whole-target and fold rules in detail). Keep an unfinished or
@@ -971,6 +973,13 @@ takes the same primary click as the address. A valid click before the disclosure
 the address once after that label alone, even among identical links. It opens nothing, even if the disclosure appears
 before release. The label stays live. The displayed address takes a separate click under the printed address rules.
 
+Right-clicking a qualifying web label (including Control-click on a Mac) opens its menu without requiring prior hover.
+Neither the press nor its release opens the address, copies it or toggles the line. The menu shows the same disclosure
+and offers **Copy link** first. Include **Open in browser** and **Tunnel and open** only for eligible routes (R-99F5K).
+Copy link copies only the complete serialized browser URL, without Markdown or a tunnel rewrite. If the destination
+cannot fit, allow only Copy link, with a visible warning that the full URL isn't shown. If even the warning and command
+cannot fit, allow no action. Neither the hover nor the menu changes selection or what a row or table copies.
+
 Clicking any other differing label with or without modifiers opens the line, showing each such target after its label.
 This leaves qualifying web labels and any addresses already revealed beside them alone. Clicking the line again anywhere
 but on a live link closes it, subject to the clipping rules below. The line stays open through updates and reattachment.
@@ -1025,6 +1034,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_drawer_copies_its_w
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_printed_web_address_opens_on_click,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::web_label_pending_locality_reveals_only_the_pressed_occurrence,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::web_label_tunnels_only_after_consent,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/web_menu.rs::warned_copy_supersedes_file_copy,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/web_menu.rs::early_enter_opens_once,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_hovered_path_shows_the_file_display_once_the_host_vouches_for_it,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_click_on_a_checked_path_saves_the_disclosed_file,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_link_inside_escaped_text_stays_escaped_and_plain,

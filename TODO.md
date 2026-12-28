@@ -50,10 +50,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   unfinished work. Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/visible-quit-warnings.md`.
 - Show the existing context meter in Codex (Farhelm) when Codex reports both the latest call’s token count and the
   window size. Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/codex-context-meter.md`.
-- **Open Markdown web links directly from the label in the Farhelm interface.** Show the actual destination on hover.
-  Let me Cmd-click a remote picker through a tunnel without expanding the line first. Include right-click actions and
-  preserve drag selection. Follow “Open a web link from its label”. Effort: `efforts/direct-agent-experience.md`. Plan:
-  `plans/queue/direct-agent-web-labels.md`.
 
 ## Plan follow-ups
 

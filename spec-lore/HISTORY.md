@@ -9,6 +9,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-Z6HX9, R-47Y29) The maintainer confirmed that the menu itself can disclose the destination of a
+  transcript web label. An early Enter acts once as soon as that choice and its disclosure appear. The Mac still needs
+  known locality to offer loopback navigation. When the full address cannot fit, the maintainer allowed explicit Copy
+  link with a warning. Ordinary copy still takes the displayed text. See plan `direct-agent-web-labels`.
+
 - 2026-12-28 (R-Z6HX9, R-47Y29) To open a remote picker, the user had to expand the line, find the address and Cmd-click
   it. The maintainer chose to allow the click on the label once its destination has appeared in full. This supersedes
   the 2026-12-21 line toggle only for qualifying Markdown web labels. An early click reveals only the clicked address.
