@@ -21,6 +21,8 @@ pub(crate) enum HandedBack {
     Retracted,
     Refused,
     CutOff,
+    /// The intended conversation opened and was replaced before this local prompt could go out.
+    SkippedConversation,
     Possible,
 }
 
@@ -199,6 +201,9 @@ pub(crate) struct Outbox<T> {
     /// Remember indices so a later send can retire the warning without keeping a second copy.
     pub(super) recovery_in_history: Vec<usize>,
     opening: bool,
+    /// A locally requested clear has no ID until the host reports it. A different ID
+    /// proves replacement, but equal IDs alone cannot authorize a send after a rebuild.
+    opening_id: Option<u64>,
     pub(super) run: Option<FailedRun>,
     conversation: u64,
     ledger: String,
@@ -211,6 +216,7 @@ impl<T> Default for Outbox<T> {
             entries: Vec::new(),
             recovery_in_history: Vec::new(),
             opening: false,
+            opening_id: None,
             run: None,
             conversation: 0,
             ledger: String::new(),
@@ -302,9 +308,21 @@ impl<T> Outbox<T> {
         self.opening
     }
 
+    /// Bind an opening observed live or in a complete snapshot. At the same conversation
+    /// number another viewer may have given up on one clear and started the next while
+    /// we were away. Return the old batch before accepting input for the replacement.
+    pub(crate) fn observe_opening(&mut self, id: u64) {
+        if self.opening_id.is_some_and(|previous| previous != id) {
+            self.clearing(false);
+        }
+        self.clearing(true);
+        self.opening_id = Some(id);
+    }
+
     /// A clear that ends without a snapshot never got as far as a new conversation.
     pub(crate) fn clearing(&mut self, opening: bool) {
         self.opening = opening;
+        self.opening_id = None;
         for entry in &mut self.entries {
             // A new clear overtakes a prompt still waiting for the veil to lift. Finishing
             // setup of the intended conversation, on the other hand, leaves it ready.
@@ -320,6 +338,7 @@ impl<T> Outbox<T> {
     /// A closed run cannot take a local prompt. Only actual sends need a later answer.
     pub(crate) fn close(&mut self) {
         self.opening = false;
+        self.opening_id = None;
         for entry in &mut self.entries {
             if entry.held() {
                 entry.state = State::Returned(HandedBack::CutOff);
@@ -435,15 +454,23 @@ impl<T> Outbox<T> {
                         .any(|item| item.prompt_id == entry.id && item.text.is_none());
                 }
                 State::Held => {
-                    if same && conversation > self.conversation && !clearing {
+                    // Another viewer can clear again while we're disconnected. Only the immediate
+                    // successor of the pre-snapshot baseline belongs to this batch (R-A70GF).
+                    let target = self.conversation.checked_add(1);
+                    if same && target == Some(conversation) && !clearing {
                         entry.state = State::Ready;
+                    } else if same && target.is_some_and(|number| conversation > number) {
+                        entry.state = State::Returned(HandedBack::SkippedConversation);
                     } else if !same || conversation != self.conversation || !clearing {
                         entry.state = State::Returned(HandedBack::CutOff);
                     }
                     return true;
                 }
                 State::Ready => {
-                    if !same || conversation != self.conversation || clearing {
+                    // Once ready, the baseline is the target itself, even behind the reconnect veil.
+                    if same && conversation > self.conversation {
+                        entry.state = State::Returned(HandedBack::SkippedConversation);
+                    } else if !same || conversation != self.conversation || clearing {
                         entry.state = State::Returned(HandedBack::CutOff);
                     }
                     return true;
@@ -489,7 +516,12 @@ impl<T> Outbox<T> {
         });
         self.run = Some(run);
         self.conversation = conversation;
+        // An unnamed clear can still be the one we observed earlier. Keep that ID
+        // for observe_opening to compare before this attachment can go live.
         self.opening = clearing;
+        if !clearing {
+            self.opening_id = None;
+        }
         ledger.clone_into(&mut self.ledger);
         self.accepted = accepted;
     }
@@ -640,6 +672,31 @@ mod tests {
         assert!(outbox.release().is_empty());
         outbox.snapshot(RUN, 2, false, "host", 164, &[], &[]);
         assert_eq!(outbox.entries[0].returned(), Some(HandedBack::CutOff));
+    }
+
+    /// A wrapped counter cannot prove which conversation opened. Even an apparent
+    /// successor must not release a prompt unless both snapshots identify the run.
+    #[test]
+    fn a_hold_needs_a_known_run_and_a_representable_successor() {
+        for (before, after, from, to) in [
+            (RUN, RUN, u64::MAX, 0),
+            (FailedRun::Unknown, RUN, 1, 2),
+            (FailedRun::Unknown, FailedRun::Unknown, 1, 2),
+            (RUN, FailedRun::Unknown, 1, 2),
+        ] {
+            let mut outbox = Outbox::default();
+            outbox.snapshot(before, from, true, "host", 0, &[], &[]);
+            assert!(!outbox.send(
+                "mine".into(),
+                "message",
+                PromptIntent::Default,
+                None,
+                MidTurnBehavior::Wait
+            ));
+            outbox.snapshot(after, to, false, "host", 0, &[], &[]);
+            assert!(outbox.release().is_empty());
+            assert_eq!(outbox.entries[0].returned(), Some(HandedBack::CutOff));
+        }
     }
 
     /// While the app waits to send, the run can end or another clear can take over.
