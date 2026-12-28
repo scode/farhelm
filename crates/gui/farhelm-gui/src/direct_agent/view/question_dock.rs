@@ -710,7 +710,8 @@ impl DirectAgentView {
         if changed {
             // An input method can change the escaped copy without a change event, even on cancellation when
             // there's no marked text left to check for. A difference here is an edit. The dock only calls
-            // set_text to seed a new field from this very answer. Ordinary edits already requested the same reveal.
+            // set_text to seed a new field from this very answer. Growing fields and ordinary edits
+            // share this request. A single-line field still needs it when only its escaped copy wraps.
             if needs_disclosure(before) || needs_disclosure(&text) {
                 input.state.request_edit_reveal();
             }
