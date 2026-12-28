@@ -4,3 +4,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 
 - [`recall-prompt-attachments`](reports/recall-prompt-attachments.report.md) landed 2026-12-28 in #7119: Recall sent and returned chat messages with their own files and recordings while keeping draft attachments separate.
 - [`name-interrupted-uploads`](reports/name-interrupted-uploads.report.md) landed 2026-12-28 in #7114: Show every interrupted upload by name and distinguish uncertain delivery from files never sent.
+- [`agent-stop-card-live-tabs`](reports/agent-stop-card-live-tabs.report.md) landed 2026-12-28 in #7123: Show live status and open terminal tab counts on agent Stop cards. Refuse Stop if the card showed zero at approval and a tab is open at the check.
