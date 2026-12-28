@@ -166,6 +166,10 @@ request identifies entries in bulk ("all the items in the near term bucket"). Wh
 related, you may propose merging them into one plan, but planning each entry alone is the default and merging needs the
 maintainer's agreement. A merged plan references every entry it covers, and each of those entries references the plan.
 
+For a landed-plan review (`plans/.agents/reviewing.md`, "Handling follow-ups in this session"), the agreed follow-ups
+are the selection. A new entry starts as draft text in scratch. Include it with its assignment in the planning PR so the
+work enters TODO.md and the queue together. Apply the same checks and approval as for an existing entry.
+
 Apply the clean-main boundary first, then work from the latest `main@origin`. Check the board per `plans/AGENTS.md`,
 "Layout". An entry with a current `Plan:` assignment is skipped and reported, not planned again; a request to revise an
 existing plan updates that plan's file in place, which is allowed only while the plan is `pending`, `held` or `blocked`.
