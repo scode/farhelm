@@ -15,3 +15,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`accurate-recall-hints`](reports/accurate-recall-hints.report.md) landed 2026-12-28 in #7152: Show the Up hint for returned messages only when the editor can browse history.
 - [`settings-switch-clicks`](reports/settings-switch-clicks.report.md) landed 2026-12-28 in #7146: Let people copy switch explanations without changing Settings or Host settings.
 - [`modal-configuration-transfers`](reports/modal-configuration-transfers.report.md) landed 2026-12-28 in #7147: Keep Settings modal during import and export and delete obsolete handling of simultaneous edits.
+- [`launcher-choices-and-undo`](reports/launcher-choices-and-undo.report.md) landed 2026-12-28 in #7153, #7154, #7155, #7156: Guard launcher tab changes, rank matching setups, explain replacement and restore unanswered setup questions on Undo.
