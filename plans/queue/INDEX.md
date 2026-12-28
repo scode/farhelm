@@ -8,5 +8,5 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 85bc52] `copy-unavailable-drafts.md` — Copy unfinished messages while a host is offline.
 - [in-flight 10d126] `session-jump-visibility.md` — Check scrolling and explain how to reach the next session.
 - [in-flight ee205a] `safe-session-focus.md` — Return safely to unfinished answers.
-- [in-flight f66aaf] `reuse-chat-formatting.md` — Measure long chats while a reply is growing.
+- [complete] `reuse-chat-formatting.md` — Measure long chats while a reply is growing.
 - [in-flight 7027fc] `claude-host-proof.md` — Test direct Claude launch and recovery without a real account.
