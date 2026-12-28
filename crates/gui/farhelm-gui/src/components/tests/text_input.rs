@@ -2268,6 +2268,13 @@ fn replacing_a_short_prompt_reveals_the_active_end() {
             redraw(cx);
             cx.update(|_, cx| {
                 assert!(state.caret_visual_row(cx).1 > 12);
+                assert_eq!(state.selections(cx), [selection.clone()]);
+                state.check_prompt_caret_for_test(cx);
+            });
+            // An upload for the same prompt must not scroll to the other end either.
+            cx.update(|window, cx| state.append_to_prompt(format!("{draft}\nListen"), window, cx));
+            redraw(cx);
+            cx.update(|_, cx| {
                 assert_eq!(state.selections(cx), [selection]);
                 state.check_prompt_caret_for_test(cx);
             });
