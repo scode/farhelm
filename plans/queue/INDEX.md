@@ -7,7 +7,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `distinguish-cancelled-host-signin.md` — End cancelled Uninstall, Update and Re-run sign-ins quietly only after confirmed disconnection before confirmation or start.
 - [in-flight d5f746] `refresh-before-launcher-wake.md` — Require a fresh press when a host falls asleep before New or Clone can launch.
 - [complete] `keep-refused-stop-questions.md` — Keep centered Stop and Suspend questions open when the action cannot start and explain deletion even on filtered rows.
-- [landing 7b3210] `show-full-launcher-permission-help.md` — Show the full permission warning in launcher help.
 - [complete] `isolate-automatic-host-checks.md` — Keep all four interactive host checks available during automatic updates.
 - [in-flight 6d4b24] `keep-modal-window-controls.md` — Keep the window title bar usable over dialogs.
 - [complete] `route-capture-admission.md` — Expose conversation report admission rules to agent checks.
