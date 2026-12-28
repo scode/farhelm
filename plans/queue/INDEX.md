@@ -4,7 +4,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [landing 20154a] `remember-skipped-tracking.md` — Explain skipped conversation tracking after reopening a session.
 - [landing 34235b] `absorb-upload-dismiss-clicks.md` — Keep repeated upload Dismiss clicks out of terminal and chat while accepting the next independent click.
-- [complete] `guard-implied-template-kind.md` — Reject commands added to implicit agent templates and explain when to recreate the template.
+- [landing dbdffd] `guard-implied-template-kind.md` — Reject commands added to implicit agent templates and explain when to recreate the template.
 - [complete] `recheck-retained-resume-consent.md` — Require the YOLO answer to cover a retained resume command when Resume is restored.
 - [complete] `recall-prompt-attachments.md` — Recall sent and returned chat messages with their own files and recordings while keeping draft attachments separate.
 - [pending] `accurate-recall-hints.md` — Show the Up hint for returned messages only when the editor can browse history.
