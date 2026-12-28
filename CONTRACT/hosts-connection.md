@@ -186,9 +186,11 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   container commands that time out keep their ordinary timeout error. Farhelm never quotes its own marker or status
   lines as host output or calls a supported operating system unsupported because of a greeting. Hosts, setup, Update and
   uninstall of ordinary SSH hosts, and container host checks except reads of the user manager's environment also quote a
-  short excerpt. Other failures explain without quoting. Secret-bearing uploads keep their fixed error. Logs and agent
-  replies never contain the excerpt (R-H3RQE). A login forced to run a fixed command cannot connect (accepted gap in
-  detail).
+  short excerpt. When checking for a supervisor during Setup, Update or Uninstall on an ordinary SSH host, including
+  Tailscale, report startup text before command start even on an otherwise unexplained SSH exit 255. Specific SSH
+  failures take precedence. Other failures explain without quoting. Secret-bearing uploads keep their fixed error. Logs
+  and agent replies never contain the excerpt (R-H3RQE). A login forced to run a fixed command cannot connect (accepted
+  gap in detail).
 - R-72Z0W: Hosts replaces the session content with the complete host management surface; each host row and its rail
   avatar share one actions menu.
 - R-Q9DND: Leaving or hiding Hosts never stops a running host operation or hides its confirmation dialog.
@@ -878,12 +880,14 @@ enforced_by: review
 
 ### R-XTWEW: Remote shell startup output
 
-A connection or login failure and a container host's SSH session limit take precedence. Text printed after Farhelm's
-command starts is reported as unexpected text. Setup inside environments, container commands other than host checks
-(such as Delete, start and the leftovers list) and session refusals leave out the excerpt because agents and logs can
-receive their errors. A setup, Update, uninstall or container command that times out keeps its ordinary timeout error
-even after a greeting. A session connection that times out reports the greeting instead (R-WAPH7). Settings and the
-launcher explain unexpected text in a `uname -m` reply without quoting it.
+A specific connection or login failure and a container host's SSH session limit take precedence. During an ordinary SSH
+or Tailscale provisioning probe, exit 255 alone after early text does not establish that login failed. Keep the status
+and error text and show the short stdout excerpt only in the app. Text printed after Farhelm's command starts is
+reported as unexpected text. Setup inside environments, container commands other than host checks (such as Delete, start
+and the leftovers list) and session refusals leave out the excerpt because agents and logs can receive their errors. A
+setup, Update, uninstall or container command that times out keeps its ordinary timeout error even after a greeting. A
+session connection that times out reports the greeting instead (R-WAPH7). Settings and the launcher explain unexpected
+text in a `uname -m` reply without quoting it.
 
 Successfully skipped text never appears in a later failure's report. A cut excerpt is marked as cut. Hosts shows the
 actual command, including its marker.
@@ -893,6 +897,7 @@ connect even to a login set up by hand to run its proxy (R-HNJRC). On receiving 
 says the host didn't run its command (R-EF0DR) without advising changes to shell startup files.
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::startup_output_without_a_marker_belongs_to_the_shell,
+test:crates/farhelm-helm/src/provisioning.rs::tailscale_probe_quotes_only_startup_text_on_ssh_failure,
 test:crates/farhelm-helm/src/manager.rs::a_forced_proxy_without_the_start_marker_cannot_connect,
 test:crates/farhelm-helm/src/manager.rs::an_overlong_greeting_has_two_bounded_private_excerpts,
 test:crates/farhelm-helm/src/transport.rs::direct_and_nested_ssh_skip_a_greeting_before_the_first_frame,

@@ -324,6 +324,14 @@ pub enum ActionOutcome {
     Degraded(String),
 }
 
+/// Usually startup output explains the failure. When SSH itself failed, its
+/// diagnostic comes first and the shell advice follows as a separate observation.
+#[derive(Debug)]
+enum StartupDiagnosis {
+    Primary,
+    AfterSsh(StartupBannerError),
+}
+
 /// Keep host output separate from the explanation. REST progress needs to
 /// escape stderr, and only the app can quote startup text from stdout.
 #[derive(Debug)]
@@ -341,7 +349,7 @@ pub struct BackendFailure {
     safe_refusal: Option<crate::transport::SessionLimitRefusal>,
     /// A disconnected uninstall retry needs to distinguish a broken login
     /// shell from an unreachable host even when there's no printable excerpt.
-    startup_reason: Option<StartupBannerError>,
+    startup_reason: Option<StartupDiagnosis>,
     /// Only for the app. Neither the public reason nor any error formatter
     /// can contain this because automatic Update logs planning refusals.
     startup_excerpt: Option<Box<PreNulExcerpt>>,
@@ -516,12 +524,26 @@ impl BackendFailure {
         status: &str,
         stderr: String,
     ) -> Self {
-        let mut failure = Self::new(format!("{reason} ({status})"), stderr);
-        failure.startup_reason = Some(reason);
+        Self::new(format!("{reason} ({status})"), stderr).with_startup(
+            route,
+            StartupDiagnosis::Primary,
+            excerpt,
+        )
+    }
+
+    /// The same disclosure rule applies whether startup output is the
+    /// primary diagnosis or accompanies an SSH failure (R-7WGKD).
+    fn with_startup(
+        mut self,
+        route: &RemoteRoute,
+        diagnosis: StartupDiagnosis,
+        excerpt: PreNulExcerpt,
+    ) -> Self {
+        self.startup_reason = Some(diagnosis);
         if route.may_show_setup_stdout() && !excerpt.bytes().is_empty() {
-            failure.startup_excerpt = Some(Box::new(excerpt));
+            self.startup_excerpt = Some(Box::new(excerpt));
         }
-        failure
+        self
     }
 
     /// The startup diagnosis survives wrapping and withholding the excerpt.
@@ -530,7 +552,7 @@ impl BackendFailure {
     }
 
     /// The setup dialog and progress in Hosts can show what the shell printed.
-    /// Quote it once here, before any longer stderr that might crowd it out.
+    /// Quote it once here, keeping SSH's own failure ahead of shell advice.
     pub(super) fn rendered_for_app(&self) -> String {
         let Some(excerpt) = &self.startup_excerpt else {
             return self.rendered();
@@ -544,7 +566,14 @@ impl BackendFailure {
         } else {
             ""
         };
-        self.render_with(&format!("; host stdout: {quote}{cut}"))
+        // When SSH failed, stdout follows the status or the quoted stderr.
+        // Other failures put the excerpt before any stderr.
+        let label = match self.startup_reason {
+            Some(StartupDiagnosis::AfterSsh(_)) if self.stderr.is_empty() => ": host stdout",
+            Some(StartupDiagnosis::AfterSsh(_)) => "; host stdout",
+            _ => "; host stdout:",
+        };
+        self.render_with(&format!("{label} {quote}{cut}"))
     }
 
     /// Bound and escape host stderr for logs and delivery warnings, and
@@ -559,6 +588,14 @@ impl BackendFailure {
     /// Both surfaces quote stderr identically. Only the app renderer
     /// supplies an already escaped excerpt here.
     fn render_with(&self, excerpt: &str) -> String {
+        if let Some(StartupDiagnosis::AfterSsh(reason)) = &self.startup_reason {
+            return format!("{}{excerpt}. {reason}", self.render_diagnostic(""));
+        }
+        self.render_diagnostic(excerpt)
+    }
+
+    /// Format the primary error, keeping any host diagnostic bounded and quoted.
+    fn render_diagnostic(&self, excerpt: &str) -> String {
         let status = if self.safe_refusal.is_some() {
             " (SSH exit status 255)"
         } else {
@@ -2165,14 +2202,32 @@ impl SystemBackend {
                     stderr.diagnostic(),
                 ));
             }
-            let mut detail =
-                "SSH could not connect or log in to the host (exit status 255)".to_owned();
+            // A greeting proves neither a successful login nor why SSH exited.
+            // Keep even unfamiliar stderr first without trying to parse it.
+            // Overflow by itself says nothing about the bytes. A binary
+            // reply from a forced command isn't a shell greeting.
+            let banner = startup
+                .failure(false)
+                .filter(|_| route.may_show_setup_stdout() && startup.has_startup_text());
+            let mut detail = if banner.is_some() {
+                "SSH failed (exit status 255)".to_owned()
+            } else {
+                "SSH could not connect or log in to the host (exit status 255)".to_owned()
+            };
             // Setup's socket can exceed the limit by one byte while the sessions socket still fits.
             if let Some(reason) = self.probe_sign_in_unavailable(target) {
-                detail.push_str(". ");
-                detail.push_str(reason.trim_end_matches('.'));
+                // Keep the host's words attached to the SSH failure, clear of the local socket warning.
+                detail = format!("{reason} {detail}");
             }
-            return Some(BackendFailure::new(detail, stderr.diagnostic()));
+            let failure = BackendFailure::new(detail, stderr.diagnostic());
+            if let Some(reason) = banner {
+                return Some(failure.with_startup(
+                    route,
+                    StartupDiagnosis::AfterSsh(reason),
+                    startup.excerpt(),
+                ));
+            }
+            return Some(failure);
         }
         let (reason, text) = if let Some(reason) = startup.failure(false) {
             (reason, startup.excerpt())
@@ -5783,12 +5838,17 @@ mod tests {
                     &format!("echo '{REMOTE_PROBE_MARKER}' >&2; echo diagnostic >&2"),
                 );
                 let mut remote = tokio::process::Command::new("sh");
-                remote.args(["-c", "sh -c \"$1\"; exit 255", "dropped-ssh", &script]);
+                remote.args([
+                    "-c",
+                    "printf skipped; sh -c \"$1\"; exit 255",
+                    "dropped-ssh",
+                    &script,
+                ]);
                 super::super::ssh_stand_in::spawn_remote(command, remote)
             }
         }
         let root = control_root();
-        // Both attempts use a socket path too long for interactive sign-in.
+        // All attempts use a socket path too long for interactive sign-in.
         let mut backend = SystemBackend::new(root.path().join("a".repeat(120)));
         backend.launcher = Arc::new(DropAfterLogin);
         let target = ProbeTarget {
@@ -5801,6 +5861,7 @@ mod tests {
             message.contains("closed before hello completion with exit status 255"),
             "{message}"
         );
+        assert!(!message.contains("skipped"), "{message}");
         assert!(
             message.contains("diagnostic")
                 && !message.contains("log in")
@@ -5809,6 +5870,22 @@ mod tests {
         );
         assert!(
             !message.contains(".:") && !message.contains(REMOTE_PROBE_MARKER),
+            "{message}"
+        );
+
+        // A greeting doesn't displace the socket warning or the actual SSH diagnostic.
+        backend.launcher = Arc::new(LoginShell(
+            "printf welcome; echo 'Permission denied (publickey).' >&2; exit 255",
+        ));
+        let message = backend.probe(&target).await.unwrap_err().rendered_for_app();
+        let (first, _) = message.split_once("The host printed text").unwrap();
+        assert!(
+            first.contains("SSH socket needs") && first.contains("Permission denied (publickey)"),
+            "{message}"
+        );
+        assert!(
+            first.contains("connection. SSH failed (exit status 255): host stderr")
+                && first.contains("; host stdout \"welcome\""),
             "{message}"
         );
 
@@ -5822,6 +5899,69 @@ mod tests {
             message.contains(": host stderr \"diagnostic") && !message.contains(".: host stderr"),
             "{message}"
         );
+    }
+
+    /// Feed the scanner an overflow and supply an already observed SSH exit.
+    /// Racing a real child's exit against the probe's kill would only sometimes
+    /// exercise this case. A binary stream over the same limit gets no shell advice.
+    #[farhelm_testtrace::test]
+    async fn probe_overflow_keeps_an_observed_ssh_failure_first() {
+        use std::os::unix::process::ExitStatusExt;
+        let root = control_root();
+        let backend = SystemBackend::new(root.path().to_owned());
+        let stderr = ProbeStderr {
+            prefix: b"diagnostic".to_vec(),
+            ..Default::default()
+        };
+        for (byte, padding) in [(b'x', 0), (b'x', PreNulExcerpt::LIMIT), (0, 0)] {
+            let mut bytes = vec![byte; 65537];
+            bytes[..padding].fill(b' ');
+            let (mut reader, startup) =
+                StartupStdoutReader::new(bytes.as_slice(), Some(&StdoutStartMarker::new()));
+            reader.read_to_end(&mut Vec::new()).await.unwrap_err();
+            assert_eq!(startup.failure(false), Some(StartupBannerError::Overflow));
+            let diagnose = |target: &ProvisioningTarget| {
+                backend
+                    .probe_ssh_failure(
+                        target,
+                        Some(std::process::ExitStatus::from_raw(255 << 8)),
+                        &stderr,
+                        &startup,
+                        PreNulExcerpt::default(),
+                        false,
+                    )
+                    .unwrap()
+            };
+            let error = diagnose(&ProvisioningTarget::ssh("fixture.example"));
+            let app = error.rendered_for_app();
+            assert!(
+                app.contains("exit status 255") && app.contains("diagnostic"),
+                "{app}"
+            );
+            assert_eq!(app.contains("shell startup"), byte != 0, "{app}");
+            assert_eq!(app.contains("(truncated)"), byte != 0, "{app}");
+            assert!(!error.to_string().contains("xxxx"));
+
+            // An environment's failure can reach an agent. Even printable
+            // output must leave its original SSH diagnosis alone.
+            for route in [
+                nested_route(),
+                RemoteRoute::Ssh {
+                    destination: "sandbox.example".into(),
+                    access: crate::ssh::SshAccessKind::Tensorlake,
+                },
+            ] {
+                let failure = diagnose(&ProvisioningTarget::remote(route));
+                let report = failure.rendered_for_app();
+                assert!(!failure.is_startup_failure());
+                assert!(
+                    report.contains("could not connect or log in")
+                        && !report.contains("shell startup")
+                        && !report.contains("xxxx"),
+                    "{report}"
+                );
+            }
+        }
     }
 
     /// Without a separator, an unterminated stderr greeting would swallow
