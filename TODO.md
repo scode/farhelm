@@ -46,16 +46,143 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   10,000 lines of up to 200 columns always stay. The alternative was to keep the old allowance until the program prints
   something new, which can take much more memory and could bring back output that was already gone. From plan
   `resize-history`.
-- **Revisit the Copy button on a path whose upload finished while you were elsewhere.** Decided on the maintainer's
-  behalf on 2026-12-26 because the plan blocked. When a file finishes uploading while you are on another session or tab,
-  its path is shown in the terminal's upload strip with the same **Copy** and **Dismiss** buttons as any other path that
-  wasn't typed. The plan had said that there would be no Copy button, but the strip has gained one since. The
-  alternative was to leave Copy out for these paths only, so you would have to copy them by hand. From plan
-  `background-file-uploads`.
 
 ## Immediate
 
 ## Plan follow-ups
+
+- **Keep messages held during /clear out of later conversations.** A reconnect after another window cleared again must
+  return the message with an explanation. Identify the opening clear across reconnects or require exactly one advance in
+  the same run and return on uncertainty. Coordinate with direct-agent-codex. From plan `keep-typed-messages`. Plan:
+  `plans/queue/bind-held-prompts-to-clear.md`.
+
+- **Let Enter reopen /model and /effort after Escape.** Accept either bare command with trailing spaces too. Explain
+  missing choices, a waiting form or insufficient space. Keep Escape suppression for incomplete commands and recalled
+  text. From plan `slash-menu-keeps-the-pick`. Plan: `plans/queue/reopen-bare-command-choices.md`.
+
+- **Remember why a session launched without tracking hooks.** Persist and refresh the per-launch reason for Claude, Pi,
+  OMP and host opt-outs. Use it after reopen in Restart, Restart with and agent refusals. Preserve captured
+  conversations and distinguish commands lacking resume configuration. Cover
+  disabled-hooks-restart-promises-availability.md. From plan `claude-settings-flag-clash`. Plan:
+  `plans/queue/remember-skipped-tracking.md`.
+
+- **Keep the active composition line visible in growing text boxes.** Scroll the surrounding form minimally on
+  input-method composition, revision and cancellation as on edits. Allow manual scrolling between edits. Leave
+  cursor-only navigation alone. From plan `question-box-scroll-cursor`. Plan: `plans/queue/reveal-composing-line.md`.
+
+- **Remove the old machine's failed-run warnings on Adopt.** Clear obsolete step advice from failed setup and Update
+  runs too. Keep the failure explanation and any newer run that began before Adopt completed. From plan
+  `host-setup-update-and-uninstall-follow-ups`. Plan: `plans/queue/retire-adopted-host-warnings.md`.
+
+- **Report early output before SSH exits on session connections.** For direct and container connections keep specific
+  SSH failures first. On generic status 255 distinguish host output before command start. Keep output out of logs and
+  agent replies. From plan `ignore-remote-shell-startup-banners`. Plan: `plans/queue/report-ssh-output-before-exit.md`.
+
+- **Show early host output in provisioning reports.** For Setup, Update and Uninstall on SSH and Tailscale, distinguish
+  status 255 after output before command start. Prefer specific SSH failures, retain ordinary timeouts and confine a
+  short stdout excerpt to the in-app report. From plan `ignore-remote-shell-startup-banners`. Plan:
+  `plans/queue/explain-ssh-probe-output.md`.
+
+- **Withhold Forget when an unrecorded container host answered.** At offer and confirmation a command start
+  acknowledgment remains an answer after timeout or disconnect (R-S6JK2). On a broken greeting, session limit or drop,
+  advise repairing SSH or the remote shell before cleanup. Preserve recorded identity checks. From plan
+  `ignore-remote-shell-startup-banners`. Plan: `plans/queue/respect-container-probe-answers.md`.
+
+- **Test a session connection that times out after a greeting.** Exercise the full session connection path. Assert
+  timeout independently of shell exit and verify that host output stays private outside the in-app report. From plan
+  `ignore-remote-shell-startup-banners`. Plan: `plans/queue/test-session-greeting-timeout.md`.
+
+- **Keep configuration transfer failures visible through cancellation and close.** Cancelling the file picker keeps the
+  previous result until another file check starts. Use the page's events for completion. Test that Settings records an
+  export or import-check failure before resuming a waiting close. Earlier finished failures must not block a later
+  close. From plan `config-transfer-follow-ups`. Plan: `plans/queue/order-configuration-transfer-results.md`.
+
+- **Keep repeated Dismiss clicks out of the session underneath.** Absorb follow-on clicks after the strip collapses in
+  terminal and chat so a double-click cannot select text or overwrite the clipboard. Accept the next independent click
+  immediately. From plan `file-transfer-errors-and-banners`. Plan: `plans/queue/absorb-upload-dismiss-clicks.md`.
+
+- **Reject command edits to implicit agent templates.** Enforce the launch-kind check in R-4BFBR regardless of field
+  order or age. When the saved choices imply an agent, tell the caller to delete and recreate the template to add start
+  or resume commands. Align the refusal advice in the rule and agent instructions. Leave application unchanged, allow
+  host or folder alone to take either kind and keep mixed legacy commands repairable. From plan
+  `template-validation-and-stacking`. Plan: `plans/queue/guard-implied-template-kind.md`.
+
+- **Require the YOLO answer to cover the retained resume command.** After Resume was off and a start-only template
+  replaced the answer, restoring Resume must restore the earlier warning or require a fresh answer covering both. Keep
+  command text and honor a manual answer already covering both (R-TFMRJ). From plan `template-validation-and-stacking`.
+  Plan: `plans/queue/recheck-retained-resume-consent.md`.
+
+- **Recall each message with its own attachments.** Keep uploads and voice recordings for returned and sent prompts,
+  including file-only entries. Up must restore the right files, preserve draft attachments separately and name any
+  unavailable file. Resolve returned-prompt-loses-its-files.md and up-swaps-prompt-attachments.md together. From plan
+  `returned-prompt-missing-file-row`. Plan: `plans/queue/recall-prompt-attachments.md`.
+
+- **Offer Up only when it can recall the returned message.** When a waiting permission over an empty editor or the slash
+  menu owns Up, say the message is in history. Restore the key hint when available. Include a single disconnected unsent
+  prompt whose text remains in history. From plan `returned-prompt-missing-file-row`. Plan:
+  `plans/queue/accurate-recall-hints.md`.
+
+- **Invalidate folder checks when checkout numbering resets.** Reject an old reply even after a round trip through
+  another host, container or sandbox. Keep numbering for the same already-numbered base, host and repository (R-ZN25R
+  and R-SAH4H). From plan `launcher-and-template-form-polish`. Plan: `plans/queue/invalidate-checkout-name-checks.md`.
+
+- **Warn when launcher search loosens the retained Agent permission.** Compare agent and model picks from Command with
+  the kept Agent choice. Show the red banner and Undo on escalation under R-2456G. Cover Guarded Codex to YOLO OpenCode
+  and update the no-banner tests. From plan `launcher-and-template-form-polish`. Plan:
+  `plans/queue/warn-on-command-tab-escalation.md`.
+
+- **Keep a double-click on Continue from sending unfinished speech.** Ignore the second click on live Send while opening
+  the microphone or listening, including when layout moves it under Continue. Accept a deliberate first click
+  immediately. Apply the same guard to adjacent Cancel if it can bounce back. From plan
+  `dictation-kept-recording-follow-ups`. Plan: `plans/queue/guard-recording-send.md`.
+
+- **Let Tab reach all approval controls on a default Mac.** Once focus enters the card, let Tab and Shift+Tab reach its
+  buttons and waiting request headers regardless of Keyboard navigation. Preserve the raised warning's focus order. From
+  plan `approval-card-focus-and-shortcut`. Plan: `plans/queue/tab-through-approval-requests.md`.
+
+- **Keep approval focus return off immediate Discard actions.** Mark kept recording Discard in the bar and banners and
+  unsaved-changes Discard buttons by effect independent of color. Align the internal Settings example in R-XY93X. Limit
+  this to existing safe returns under R-EN4P4. From plan `approval-card-focus-and-shortcut`. Plan:
+  `plans/queue/skip-discard-on-card-return.md`.
+
+- **Keep unseen download results when the session view disappears.** Keep a fading save covered by involuntary
+  disconnection, including final name and open error, without a banner. Carry undismissed terminal and chat failures on
+  sidebar departure until Downloads opens and closes. Never recreate cleared failures, duplicate retained hidden tabs or
+  retain successes on voluntary switches. From plan `active-downloads-list`. Plan:
+  `plans/queue/retain-covered-download-results.md`.
+
+- **Name every interrupted upload in grouped banners.** Remove the three-name cutoff. Lead with count and outcome
+  separately for files already sending and files never started. Keep arrival uncertain for the former and preserve the
+  scroll limit. From plan `background-file-uploads`. Plan: `plans/queue/name-interrupted-uploads.md`.
+
+- **Reveal looser permissions before a template sequence launches.** Open New before dispatch when the sequence loosens
+  an earlier template's permission. Visibly report dropped model, effort or approval choices even on a direct launch.
+  Preserve explicit field precedence and built-in starting defaults. From plan `launcher-and-template-form-polish`.
+  Plan: `plans/queue/surface-sequence-choice-loss.md`.
+
+- **Explain remote localhost links on Linux approval cards and omit Always allow.** On Linux, when an agent on a remote
+  host asks to open a loopback URL (`R-RN9SB`, excluding port 0), update the approval card to name the remote host and
+  port, explain that opening directly reaches this computer instead, and replace Allow and Always allow with Open and
+  Deny (waiting for the card's ordinary pause and granting no continuing permission), matching macOS's direct-open
+  buttons while Linux has no tunnel support. Keep existing saved local-network permissions working as today and leave
+  ordinary Linux terminal clicks (`R-47Y29`) separate. Update `R-HEH9R` in `CONTRACT/open-url-and-tunnels.md`. From plan
+  `rules-terminal-and-agents`. Plan: `plans/queue/linux-remote-localhost-link-card.md`.
+
+- **Avoid destructive controls when a dialog opened from an approval card closes.** When any dialog or warning opened
+  from an approval card (such as the SSH tunnel warning or Add host) closes over an open confirmation dialog or menu —
+  whether opened by mouse or keyboard, and whether closed by deliberate dismissal, expiry, or completion of a background
+  save — follow `R-EN4P4` so focus returns to the prior control only if it is still available and safe, and otherwise
+  falls back to Cancel (in a confirmation) or a safe item (in a menu), never a destructive control like Delete. Add this
+  exception to `R-DK175` in `CONTRACT/keyboard-focus.md`. From plan `approval-card-focus-and-shortcut`. Plan:
+  `plans/queue/card-dialog-safe-focus-return.md`.
+
+- **Show live status and open terminal tabs on agent Stop approval cards.** Update the agent Stop approval dialog to
+  show the target session's current status and live open terminal tab count, update both while waiting, clearly state
+  when state is stale or unavailable, and briefly pause the answer buttons when either changes. Refuse the stop if the
+  card showed zero tabs and any terminal tab has opened and is still open when Stop is checked. Keep session-wide
+  consent wording clear and update `R-1K60C` in `CONTRACT/agent-cli-core.md` (keeping `R-C5WEG` and `R-YART0` intact).
+  Close `review_feedback_queue/agent-stop-card-omits-running-work.md` when fixed. Leave the separate agent Restart
+  dialog alone. From plan `accept-six-edge-cases`. Plan: `plans/queue/agent-stop-card-live-tabs.md`.
 
 ## Near term
 

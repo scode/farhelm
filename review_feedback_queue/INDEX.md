@@ -2320,10 +2320,6 @@ consequences.
   start in their home folder' and similar refusals stay under the command box after the user changes the form, because
   form edits do not clear them (`launcher/view.rs:1116`).
 
-- [`command-tab-switch-raises-yolo-unwarned.md`](command-tab-switch-raises-yolo-unwarned.md) — With Guarded chosen for
-  Codex, typing `opencode` while the Command tab is open lands on the Agent tab with YOLO and no red 'Permissions
-  changed' banner (`launcher/draft.rs:1093`).
-
 - [`command-pane-blank-with-leftover-text.md`](command-pane-blank-with-leftover-text.md) — After typing in the launcher
   and clicking into the form, the side column shows neither matches nor recent setups, and clicking the box again does
   not bring them back (`launcher/view/search/start.rs:213`).
@@ -2893,10 +2889,6 @@ consequences.
 - [`template-list-advertises-ignored-keys.md`](template-list-advertises-ignored-keys.md) — The Cmd+J template list shows
   each template's shortcut and says "quick launch ⌘P" and "number keys ⌘1 … ⌘0", but pressing them while the list is
   open does nothing.
-
-- [`stacked-template-drops-choice-unsaid.md`](stacked-template-drops-choice-unsaid.md) — When a later template in a
-  sequence is incompatible with an earlier one's effort, model or permissions, the session starts without them and
-  nothing says so; New shows a message for the same change.
 
 - [`cut-without-selection-starts-sequence.md`](cut-without-selection-starts-sequence.md) — On a Mac, Cut (Cmd+X or the
   Edit menu) with nothing selected in a launcher field starts a template sequence, so the prompt text typed next goes

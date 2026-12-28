@@ -2,3 +2,29 @@
 
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
+- [pending] `bind-held-prompts-to-clear.md` — Return held messages when a reconnect skips the conversation opened by /clear.
+- [pending] `reopen-bare-command-choices.md` — Let Enter reopen /model and /effort choices after Escape.
+- [pending] `remember-skipped-tracking.md` — Explain skipped conversation tracking after reopening a session.
+- [pending] `reveal-composing-line.md` — Keep the active composition line visible without disrupting manual scrolling.
+- [pending] `retire-adopted-host-warnings.md` — Clear the previous machine’s setup and Update warnings on Adopt.
+- [pending] `report-ssh-output-before-exit.md` — Explain early host output on direct and container SSH session failures.
+- [pending] `explain-ssh-probe-output.md` — Show early SSH output in Setup, Update and Uninstall reports.
+- [pending] `respect-container-probe-answers.md` — Withhold Forget after an unrecorded container host acknowledges a command, even if SSH then stalls or drops.
+- [pending] `test-session-greeting-timeout.md` — Test greeting timeout and diagnostic privacy through the full SSH session connection.
+- [pending] `order-configuration-transfer-results.md` — Keep import results through picker cancellation and record transfer failures before a waiting close resumes.
+- [pending] `absorb-upload-dismiss-clicks.md` — Keep repeated upload Dismiss clicks out of terminal and chat while accepting the next independent click.
+- [pending] `guard-implied-template-kind.md` — Reject commands added to implicit agent templates and explain when to recreate the template.
+- [pending] `recheck-retained-resume-consent.md` — Require the YOLO answer to cover a retained resume command when Resume is restored.
+- [pending] `recall-prompt-attachments.md` — Recall sent and returned chat messages with their own files and recordings while keeping draft attachments separate.
+- [pending] `accurate-recall-hints.md` — Show the Up hint for returned messages only when the editor can browse history.
+- [pending] `invalidate-checkout-name-checks.md` — Reject stale checkout previews after a numbering reset, even on returning to the original destination.
+- [pending] `warn-on-command-tab-escalation.md` — Warn and offer Undo when a search pick from Command loosens the retained Agent permission.
+- [pending] `guard-recording-send.md` — Keep a double-click on Continue from sending or cancelling a recording.
+- [pending] `tab-through-approval-requests.md` — Let Tab and Shift+Tab reach approval controls on a Mac with Keyboard navigation off.
+- [pending] `skip-discard-on-card-return.md` — Skip immediate Discard actions when focus returns from an approval card.
+- [pending] `retain-covered-download-results.md` — Keep covered saves and undismissed failures in Downloads when the session view disappears.
+- [pending] `name-interrupted-uploads.md` — Show every interrupted upload by name and distinguish uncertain delivery from files never sent.
+- [pending] `surface-sequence-choice-loss.md` — Reveal looser permissions before a template sequence launches and visibly report dropped model, effort or approval choices.
+- [pending] `linux-remote-localhost-link-card.md` — Explain where remote localhost links open on Linux approval cards and offer only Open and Deny.
+- [pending] `card-dialog-safe-focus-return.md` — Return focus to a safe control when a dialog or warning opened from an approval card closes over a confirmation or menu. (after `skip-discard-on-card-return.md`)
+- [pending] `agent-stop-card-live-tabs.md` — Show live status and open terminal tab counts on agent Stop cards. Refuse Stop if the card showed zero at approval and a tab is open at the check.
