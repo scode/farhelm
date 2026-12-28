@@ -56,6 +56,16 @@ use crate::theme::{self, metrics};
 /// to a native `<select>` past five.
 const MAX_EFFORT_SEGMENTS: usize = 5;
 
+/// Draw permission help in paragraphs so the short card's line limit can't hide the final warning.
+/// As on a session row, only a blank line starts a paragraph. The heading stays with its explanation.
+/// The optional flags would shift later paragraphs, so each id uses the paragraph's own words.
+/// Pass only the app's own wording here. Host values need their original structured sentences.
+pub(super) fn permission_paragraphs(control: &str, words: &str) -> HoverHelp {
+    HoverHelp::paragraphs(words.split("\n\n").map(|paragraph| {
+        HostSentence::new(format!("{control}-help-{paragraph}")).text(paragraph.to_owned())
+    }))
+}
+
 /// Align the free-text model input and the help button with the small segments' 28px control and its well's edge
 /// and padding. The effort select keeps its usual size when there are too many choices for segments.
 pub(super) const MODEL_ROW_CONTROL_HEIGHT: Pixels = px(34.);
@@ -638,7 +648,10 @@ impl Launcher {
         if harness.is_none_or(|harness| harness.offers_permission(LaunchPermission::Guarded)) {
             group = group.option(RadioOption::new(
                 permission_display(Some(LaunchPermission::Guarded)),
-                HoverHelp::tooltip(guarded_permission_help(harness)),
+                permission_paragraphs(
+                    "launcher-permissions-Guarded",
+                    &guarded_permission_help(harness),
+                ),
                 Some(LaunchPermission::Guarded),
             ));
         }
@@ -693,10 +706,10 @@ impl Launcher {
                 Button::new(
                     "launcher-permission-help",
                     "About permission modes",
-                    HoverHelp::tooltip(permission_help(
-                        harness,
-                        harness.request_permission(permissions),
-                    )),
+                    permission_paragraphs(
+                        "launcher-permission-help",
+                        &permission_help(harness, harness.request_permission(permissions)),
+                    ),
                     Role::Button,
                 )
                 .content("?")
