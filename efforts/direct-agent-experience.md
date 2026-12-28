@@ -3768,3 +3768,36 @@ to the maintainer before planning it.
   `plans/queue/direct-agent-codex.md`.
 - **Decision (2026-12-26):** **Continue** (`Status: open`), the same consolidated effort decision as for
   `direct-agent-compact-prompt` above, with no new effort-linked TODOs.
+
+## Review of direct-agent-codex
+
+[#6988](https://github.com/scode/farhelm/pull/6988/changes),
+[#6990](https://github.com/scode/farhelm/pull/6990/changes),
+[#6995](https://github.com/scode/farhelm/pull/6995/changes),
+[#6996](https://github.com/scode/farhelm/pull/6996/changes),
+[#6998](https://github.com/scode/farhelm/pull/6998/changes),
+[#7000](https://github.com/scode/farhelm/pull/7000/changes), [#7002](https://github.com/scode/farhelm/pull/7002/changes)
+
+Codex can use the destination host’s sign-in in the conversation view. Enter steers the active turn and Ctrl+Enter
+queues a separate prompt. Terminal Codex remains the default.
+
+Approved 2026-12-28. The approval covers the landed plan. The effort stays open, with no new work requested.
+
+## Review of remove-prompt-strip-exp
+
+[#7052](https://github.com/scode/farhelm/pull/7052/changes)
+
+Removing the experimental label from the prompt strip leaves more room for settings. The launcher still identifies
+experimental interfaces.
+
+Approved 2026-12-28. The effort stays open under the same decision.
+
+## Review of codex-model-confirm-and-notices
+
+[#7058](https://github.com/scode/farhelm/pull/7058/changes),
+[#7061](https://github.com/scode/farhelm/pull/7061/changes), [#7062](https://github.com/scode/farhelm/pull/7062/changes)
+
+The accepted model and effort can appear immediately. During an active turn, “Next turn” distinguishes that choice from
+the model running now. Confirmation for Restart comes when a turn starts.
+
+Approved 2026-12-28. The effort stays open under the same decision.

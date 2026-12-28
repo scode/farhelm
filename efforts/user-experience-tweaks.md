@@ -26,3 +26,55 @@ work.
 After each pass, revisit what's still worth doing. Did the change address other reports in the same area? Does the same
 problem recur elsewhere often enough to fix in a shared control? Keep the index and the individual reports in step as
 items are resolved.
+
+## Review of container-sandbox-guidance
+
+[#7008](https://github.com/scode/farhelm/pull/7008/changes)
+
+The recovery advice depends on whether the session can still resume. The setup and removal messages now explain that
+distinction.
+
+Approved 2026-12-28. The approval covers the landed plan. The effort stays open, with no new work requested.
+
+## Review of launcher-labels
+
+[#7006](https://github.com/scode/farhelm/pull/7006/changes)
+
+The launcher and template editor now use the same names for controls in the interface, help and spoken labels.
+
+Approved 2026-12-28. The effort stays open under the same decision.
+
+## Review of chat-and-file-guidance
+
+[#7003](https://github.com/scode/farhelm/pull/7003/changes),
+[#7010](https://github.com/scode/farhelm/pull/7010/changes), [#7013](https://github.com/scode/farhelm/pull/7013/changes)
+
+When a command’s result is uncertain, the chat can say so. File and credential errors can point to the failed action.
+
+Approved 2026-12-28. The effort stays open under the same decision.
+
+## Review of host-install-guidance
+
+[#7012](https://github.com/scode/farhelm/pull/7012/changes)
+
+Naming the local machine and the affected services makes it easier to tell what installation or removal will change.
+
+Approved 2026-12-28. The effort stays open under the same decision.
+
+## Review of session-action-wording
+
+[#7011](https://github.com/scode/farhelm/pull/7011/changes)
+
+The session menu can explain what replacement does to the folder at the point of choice. It also distinguishes approval
+choices and phone alerts.
+
+Approved 2026-12-28. The effort stays open under the same decision.
+
+## Review of settings-terminal-guidance
+
+[#7019](https://github.com/scode/farhelm/pull/7019/changes)
+
+The Add button now explains the 32-tunnel limit. Take that into account when considering the older tunnel reports. The
+settings and terminal messages also explain agent choices, file handling and stalls.
+
+Approved 2026-12-28. The effort stays open under the same decision.
