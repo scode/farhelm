@@ -130,3 +130,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`bind-held-prompts-to-clear`](reports/bind-held-prompts-to-clear.report.md) landed 2026-12-28 in #7088: Return held messages when a reconnect skips the conversation opened by /clear.
 - [`reopen-bare-command-choices`](reports/reopen-bare-command-choices.report.md) landed 2026-12-28 in #7087: Let Enter reopen /model and /effort choices after Escape.
 - [`report-ssh-output-before-exit`](reports/report-ssh-output-before-exit.report.md) landed 2026-12-28 in #7089: Explain early host output on direct and container SSH session failures.
+- [`explain-ssh-probe-output`](reports/explain-ssh-probe-output.report.md) landed 2026-12-28 in #7094: Show early SSH output in Setup, Update and Uninstall reports.
