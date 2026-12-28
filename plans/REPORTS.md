@@ -18,3 +18,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`launcher-choices-and-undo`](reports/launcher-choices-and-undo.report.md) landed 2026-12-28 in #7153, #7154, #7155, #7156: Guard launcher tab changes, rank matching setups, explain replacement and restore unanswered setup questions on Undo.
 - [`launcher-draft-exit-warning`](reports/launcher-draft-exit-warning.report.md) landed 2026-12-28 in #7157: Warn before losing a first message.
 - [`mac-uninstall-app-path`](reports/mac-uninstall-app-path.report.md) landed 2026-12-28 in #7150: Point to the right Mac app during uninstall.
+- [`helper-and-hook-guidance`](reports/helper-and-hook-guidance.report.md) landed 2026-12-28 in #7149: Explain which folder a helper will use.
