@@ -5,3 +5,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`prompt-edit-position`](reports/prompt-edit-position.report.md) landed 2026-12-28 in #7172, #7173: Keep your place in a prompt.
 - [`explain-stop-permissions`](reports/explain-stop-permissions.report.md) landed 2026-12-28 in #7174: Explain Stop and session permissions.
 - [`modal-restart-save`](reports/modal-restart-save.report.md) landed 2026-12-28 in #7176: Keep the launcher still during Restart setup.
+- [`session-jump-visibility`](reports/session-jump-visibility.report.md) landed 2026-12-28 in #7179: Check scrolling and explain how to reach the next session.

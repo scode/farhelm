@@ -62,3 +62,52 @@ fixes and found a test selector that could miss a visible row. I corrected it be
 accepted the visual changes. The whole-stack spec review cleared both behaviors. I corrected two comments locally and
 verified their references. The wording review led to naming the focused session by what users see and leading with
 Option+Tab on Mac.
+
+### Landing
+
+Replace's YOLO question and a host's connection failure now scroll into view in a window where nothing else is
+happening.
+
+This landed second of four plans in the round, after modal-restart-save. The other two were safe-session-focus and
+reuse-chat-formatting. Main had also gained the clearer Stop permissions and two fixes for editing prompts since it was
+based. An independent reviewer read the whole change again. Another compared everything landing together and found no
+conflict.
+
+**One specification fix.** The detailed rule about the YOLO question said it always scrolls into view. That was never
+quite true. If you have moved on to another row by the time the question appears, the list stays where you left it. This
+plan's new summary says it scrolls into view when it takes focus, and now the detail does too. The app behaves the same.
+
+I agree with the executor that these two jumps need no more work. The wider effort stays open, as you asked.
+
+**Run at landing, for all four plans together.** All 7,599 unit tests of the desktop app passed on a Linux cloud
+machine, because the test worker couldn't be reached (`a196218a-7884-44ac-818c-998753c11728`). Another 28 are marked to
+run only on request, so this run left them out. The full Linux screenshot comparison matched
+(`d552e738-77b1-4d83-9ec3-30bb57d5eb71`). A lint of the whole project passed on the final code. I turned off three style
+rules that earlier landings found main already breaks. The formatting, whitespace, specification, TODO, changelog,
+instruction and test delay checks passed.
+
+The screenshot comparison ran before the small landing fix in safe-session-focus. I didn't repeat it, because the fix
+changes one condition about where the keyboard goes and nothing that is drawn. The unit tests ran with the fix. I then
+corrected its new test and ran the tests for closing a warning opened from an approval again. They passed
+(`061c73c1-61f6-4e7f-995a-0d0ebfc9cdef`). Without the fix, and with the check of where focus lands set aside, only the
+new test failed, because Enter had sent the answer (`47eceeee-3f05-4136-9848-28922a1ccbb8`).
+
+**Skipped.** End-to-end, helm and supervisor tests, because these plans change only the desktop app. The chat benchmarks
+weren't repeated. I ran nothing on a Mac.
+
+```sh
+cargo nextest run --locked -p farhelm-gui --lib
+cargo nextest run --locked -p farhelm-gui --lib -E 'test(card_warning)'
+python3 scripts/check-gui-goldens.py
+cargo clippy --locked --workspace --all-targets -- -D warnings \
+  -A clippy::large-enum-variant -A clippy::err-expect -A clippy::cloned-ref-to-slice-refs
+python3 -B scripts/spec-for check
+python3 -B scripts/todo-picker.py check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python -B scripts/check-test-sleeps.py
+python -B scripts/test-check-test-sleeps.py
+dprint check <changed Markdown files>
+cargo fmt --check
+git diff --check <base> <tip>
+```
