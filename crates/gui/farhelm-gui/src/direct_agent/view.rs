@@ -1552,34 +1552,37 @@ pub(crate) struct SessionOutbox {
 }
 
 impl SessionOutbox {
-    /// A late upload can be the first recoverable part of a displaced draft,
-    /// or arrive after the user sent the rest. Keep it in the exit check.
-    pub(crate) fn history_upload(&self, index: usize) {
+    /// Exit can race the first draw after a refusal. Leave the return without
+    /// an editor or history slot so the desktop tests exercise that gap.
+    #[cfg(test)]
+    pub(crate) fn refuse_before_draw(&self) {
         let mut outbox = self.outbox.borrow_mut();
-        if !outbox.recovery_in_history.contains(&index) {
-            outbox.recovery_in_history.push(index);
-        }
+        outbox.send(
+            "pending".into(),
+            Message {
+                text: "private return".into(),
+                attachments: vec![],
+                recordings: vec![],
+                names: vec![],
+                place: None,
+            },
+            PromptIntent::Default,
+            None,
+            MidTurnBehavior::Wait,
+        );
+        outbox.refused("pending");
     }
 
-    /// A prompt put back in the editor follows the editor's rules from then on.
-    /// Its note can outlive an edit, and carries no additional recoverable text.
-    /// Pass `include_files` for the exit check (R-WP6AH). For replacement, check the
-    /// saved text even after the draft moves into history (R-CR7XB).
-    pub(crate) fn has_recovery(&self, history: &[PromptDraft], include_files: bool) -> bool {
-        let outbox = self.outbox.borrow();
-        let recall = self.recall.borrow();
-        recall.needs_local_text
-            || (include_files && recall.needs_local_copy)
-            || outbox
-                .recovery_in_history
-                .iter()
-                .any(|&index| include_files || !history[index].draft.text.trim().is_empty())
-            || outbox.entries.iter().any(|entry| {
-                entry.payload.place != Some(Place::Editor)
-                    && entry.needs_local_copy()
-                    && (!entry.payload.text.trim().is_empty()
-                        || (include_files && !entry.payload.attachments.is_empty()))
-            })
+    /// Count a return while its note names or counts it, even before the first
+    /// draw can give it a place. A return put in the editor follows that draft
+    /// instead. Retaining a copy for Up alone never protects it (R-WP6AH).
+    pub(crate) fn has_recovery(&self, include_files: bool) -> bool {
+        self.outbox.borrow().entries.iter().any(|entry| {
+            entry.payload.place != Some(Place::Editor)
+                && entry.needs_local_copy()
+                && (!entry.payload.text.trim().is_empty()
+                    || (include_files && !entry.payload.attachments.is_empty()))
+        })
     }
 
     /// Restart acknowledges the note at admission. The prompt outbox still
@@ -1660,8 +1663,6 @@ struct Recall {
     awaiting_echo: HashSet<String>,
     missing: HashSet<String>,
     dismissed: HashSet<String>,
-    needs_local_copy: bool,
-    needs_local_text: bool,
 }
 
 impl Recall {
@@ -1752,19 +1753,15 @@ impl Recall {
         }
         let mut present = HashSet::new();
         self.missing.clear();
-        self.needs_local_copy = false;
-        self.needs_local_text = false;
         for prompt in transcript.recall_prompts() {
             let Some(id) = prompt.id else { continue };
             present.insert(id);
             self.observe(prompt, outbox, false);
-            if prompt.text.is_none() {
-                if let Some(copy) = self.copies.get(id) {
-                    self.needs_local_copy = true;
-                    self.needs_local_text |= !copy.text.trim().is_empty();
-                } else if prompt.missing_files != 0 || !prompt.attachments.is_empty() {
-                    self.missing.insert(id.to_owned());
-                }
+            if prompt.text.is_none()
+                && !self.copies.contains_key(id)
+                && (prompt.missing_files != 0 || !prompt.attachments.is_empty())
+            {
+                self.missing.insert(id.to_owned());
             }
         }
         self.copies
@@ -2457,20 +2454,8 @@ impl HistoryExit {
         empty: bool,
     ) -> Option<usize> {
         let walked = history.is_some();
-        let sent = matches!(self, Self::Sent);
         let retire = match self {
             Self::Interrupt(shown) => {
-                // A deliberate clear normally retires the draft. A failed send put back in
-                // the editor can still be recovered with Up after its notice disappears.
-                if !walked
-                    && shown.recallable()
-                    && outbox
-                        .entries
-                        .iter()
-                        .any(|entry| entry.payload.place == Some(Place::Editor))
-                {
-                    outbox.recovery_in_history.push(kept.len());
-                }
                 kept.push(*shown);
                 slash.draft = Kept::default();
                 empty || walked
@@ -2485,7 +2470,6 @@ impl HistoryExit {
                     if entry.payload.place != Some(Place::Editor) {
                         let draft = entry.payload.history_draft();
                         if draft.recallable() {
-                            outbox.recovery_in_history.push(kept.len());
                             kept.push(draft);
                         }
                     }
@@ -2505,25 +2489,7 @@ impl HistoryExit {
             && (!walk.draft.is_empty() || pending)
         {
             displaced = Some(kept.len());
-            if walk.draft.recallable() {
-                outbox.recovery_in_history.push(kept.len());
-            }
             kept.push(walk.draft);
-        }
-        // Sent runs just after appending the submission. The new outbox entry now protects
-        // these words until the host accounts for them, even if the connection drops.
-        if sent && let Some(sent) = outbox.entries.last().filter(|entry| entry.sending()) {
-            let submitted = sent.payload.history_draft();
-            outbox.recovery_in_history.retain(|&index| {
-                let saved = &kept[index];
-                // A typed slash word can contain invisible characters that recall spells out.
-                // Compare each spelling with its own instruction offsets.
-                let raw = saved.draft.text == sent.payload.text
-                    && saved.recordings == sent.payload.recordings;
-                let recalled = saved.draft.text == submitted.draft.text
-                    && saved.recordings == submitted.recordings;
-                saved.attachments != submitted.attachments || !(raw || recalled)
-            });
         }
         if retire {
             put_back_gone(outbox);
@@ -4123,7 +4089,7 @@ impl DirectAgentView {
     /// the host actually sends the message. A queue listing, including an empty one, supersedes the lot.
     fn remember_queue(&self, prompts: &[QueuedPrompt]) {
         let mut waiting = self.waiting.borrow_mut();
-        waiting.messages = prompts.to_vec();
+        waiting.replace_messages(prompts);
         self.forget_returned(&mut waiting);
     }
 
@@ -13387,7 +13353,6 @@ mod recall_tests {
         };
         assert!(transcript.remember(vec![lost.clone()]));
         recall.reconcile(&transcript, &outbox, false);
-        assert!(recall.needs_local_copy);
         assert!(recall.missing.is_empty());
         assert_eq!(
             recall
@@ -13397,7 +13362,6 @@ mod recall_tests {
             message.history_draft()
         );
         recall.reconcile(&Transcript::default(), &outbox, true);
-        assert!(!recall.needs_local_copy);
         assert!(recall.message((&lost).into(), &outbox).is_none());
     }
 }
@@ -13567,7 +13531,6 @@ mod history_exit_tests {
                 );
                 assert!(history.is_none());
                 assert_eq!(kept.last(), Some(&walk().draft));
-                assert_eq!(note.recovery_in_history, [kept.len() - 1]);
                 assert_eq!(note.entries.len(), 1);
                 assert_eq!(note.entries[0].id, "second");
                 assert_eq!(note.entries[0].payload.place, Some(Place::Count));
@@ -13620,7 +13583,6 @@ mod history_exit_tests {
                 true,
             );
             assert!(note.entries.is_empty());
-            assert_eq!(note.recovery_in_history.is_empty(), text.is_empty());
             if text.is_empty() {
                 assert!(kept.is_empty());
             } else {

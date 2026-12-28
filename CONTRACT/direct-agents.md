@@ -215,7 +215,7 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
 - R-VVYHG: The host keeps a bounded transcript in memory only; output lost past its bound shows as an output-gap notice.
 - R-0HQSX: After the agent exits, is stopped, or fails to open or keep its protocol session, its transcript stays
   viewable in the session and a calm status line replaces the prompt editor. Keep unsent draft text copyable in memory
-  on that session, retain the draft on Restart and warn before Replace strands it.
+  on that session, retain the draft on Restart and warn before Replace strands text covered by R-WP6AH.
 
 ## Rules
 

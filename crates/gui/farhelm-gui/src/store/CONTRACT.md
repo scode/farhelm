@@ -312,10 +312,21 @@ A direct agent's surface may return before its session row does. While the row i
 listed launch's agent type and mark for that full session key alone. A listed row always takes precedence, even when its
 launch names no agent. Discard the remembered identity with the surface.
 
+For the loss check alone (R-WP6AH), `drafts::PromptDrafts` may keep whether a session's last known status offered a
+message to copy and whether a complete listing proved the session gone. That status comes from its last listed row or,
+for a new session, from the create reply or host lookup that identified it. While a launch with a first message is
+pending, the new session isn't known yet, so the same facts may be kept for every row listed in that time. Which of
+those answers counts is documented at `drafts::observe_launch` and `drafts::begin_launch_lookup`. A row in the store
+always takes precedence over anything kept. A UI reset discards it all.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::waiting_forms_follow_the_source_title_until_it_disappears,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_recent_agent_returns_before_its_filtered_row_and_goes_on_proven_removal,
-review
+test:crates/gui/farhelm-gui/src/direct_agent/tests/undelivered.rs::hidden_recovery_expires_with_the_queue_or_session,
+test:crates/gui/farhelm-gui/src/launcher/environment_launch_tests.rs::a_failed_launch_can_be_known_only_from_the_environment_read,
+test:crates/gui/farhelm-gui/src/launcher/environment_launch_tests.rs::filtering_an_older_row_does_not_override_the_environment_read,
+test:crates/gui/farhelm-gui/src/launcher/environment_launch_tests.rs::a_complete_list_settles_an_older_filtered_launch,
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_filtered_launch_failure_precedes_the_create_reply, review
 
 ### R-51HMW: Values held ahead of the store
 

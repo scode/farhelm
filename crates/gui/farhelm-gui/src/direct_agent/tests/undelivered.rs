@@ -127,7 +127,8 @@ fn up_recalls_undelivered_prompts_in_place_until_clear(cx: &mut TestAppContext) 
 /// Reaching the list doesn't prove the host has saved it. Up still shows
 /// one copy per ID on both sides of the save. If the host omitted text the
 /// outbox fills in the same slot instead of appending a second copy.
-/// That local text needs a warning on Quit or Replace until the ID goes away.
+/// Before save the local send is still outstanding. Afterwards only Up
+/// points to that text, so the retained copy cannot trigger a warning.
 #[gpui::test]
 fn a_live_list_uses_local_text_only_while_its_id_survives(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -147,14 +148,18 @@ fn a_live_list_uses_local_text_only_while_its_id_survives(cx: &mut TestAppContex
     ));
     assert!(h.read(|v, _| v.holds_submitted_work()));
     assert_eq!(h.history(), ["local", "saved"]);
+    assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
+    assert!(h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
     h.send(DirectAgentOutput::PromptsSaved {
         prompt_ids: vec![local, saved],
         accepted: 2,
     });
     assert!(!h.read(|v, _| v.holds_submitted_work()));
     assert_eq!(h.history(), ["local", "saved"]);
-    assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
-    assert!(h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
+    h.present();
+    assert!(!h.has_element(NOTE_ID));
+    assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
+    assert!(!h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
     h.fake().drop_proven_link();
     settle(h.cx);
     let DirectAgentOutput::Snapshot(mut opened) = snapshot(vec![], None, vec![]) else {
@@ -169,31 +174,50 @@ fn a_live_list_uses_local_text_only_while_its_id_survives(cx: &mut TestAppContex
 }
 
 /// A later send dismisses the refusal notice, leaving Up as the only way
-/// back to that text. The loss warning has to outlive the notice.
+/// back to that text. History alone must not keep the loss warning alive,
+/// even when the failed prompt has no other copy.
 #[gpui::test]
-fn a_return_in_history_still_needs_a_warning(cx: &mut TestAppContext) {
+fn a_return_in_history_stops_warning_after_the_notice_retires(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(vec![], turn_one(), vec![]));
     h.choose();
     assert!(h.editor_focused());
     h.submit("first");
     assert_eq!(h.sent(), [send_prompt("first")]);
-    h.type_in("second");
+    h.type_in("s");
     h.refuse("first");
-    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("second"));
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("s"));
+    // Isolate the refusal. Otherwise the next draft alone would make both
+    // checks pass even if the loss check ignored every recovery notice.
+    keys(h.cx, "backspace");
+    h.present();
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some(""));
+    assert!(h.has_element(NOTE_ID));
+    assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
+    assert!(h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
+    h.type_in("second");
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [send_prompt("second")]);
     h.send_ours(queue_updated(&["second"], 1));
     h.present();
     assert_eq!(h.history(), ["first", "second"]);
     assert!(h.read(|_, cx| crate::drafts::prompt_text("s1", cx).is_none()));
-    assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
-    assert!(h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
+    assert!(!h.has_element(NOTE_ID));
+    h.show_other_session("s2");
+    h.remount_advertising(settings());
+    assert!(h.editor_focused());
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some(""));
+    assert!(!h.has_element(NOTE_ID));
+    assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
+    assert!(!h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
+    keys(h.cx, "up");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("first"));
+    assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
 }
 
-/// A failed launch scan can hide an interruption. Warn before losing the
-/// saved queue or first message in that case, even with no editor open.
-/// An ordinary wait for a first status does not invalidate delivery.
+/// An unreliable status offers Copy first message. Only an interruption
+/// offers the saved queue for copying. Waiting for the first status offers
+/// neither, so it mustn't turn an ordinary saved queue into unfinished work.
 #[gpui::test]
 fn recovery_protects_messages_while_the_last_status_is_unreliable(cx: &mut TestAppContext) {
     use crate::drafts;
@@ -216,8 +240,8 @@ fn recovery_protects_messages_while_the_last_status_is_unreliable(cx: &mut TestA
         for key in ["b:s", "c:s"] {
             drafts::keep_initial(key, "first".into(), cx);
         }
-        assert_eq!(drafts::unfinished(cx), ["a:s", "b:s"]);
-        assert!(drafts::replacement_loss("a:s", cx));
+        assert_eq!(drafts::unfinished(cx), ["b:s"]);
+        assert!(!drafts::replacement_loss("a:s", cx));
         assert!(drafts::replacement_loss("b:s", cx));
         assert!(!drafts::replacement_loss("c:s", cx));
     });
@@ -609,7 +633,8 @@ fn an_upload_finishing_on_the_recalled_draft_goes_out_with_it(cx: &mut TestAppCo
 
 /// An upload can make an empty entry recallable just behind the one on
 /// screen. Up must reach that new file in one step, and Down must come
-/// back to the same words. Only the late chip would be lost on Quit.
+/// back to the same words. The late chip belongs only to history, so
+/// it cannot bring up the unfinished-input question.
 #[gpui::test]
 fn a_late_file_only_entry_does_not_move_the_walk(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -637,7 +662,7 @@ fn a_late_file_only_entry_does_not_move_the_walk(cx: &mut TestAppContext) {
     keys(h.cx, "down");
     assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some(""));
     assert!(h.read(|v, _| v.chips()).is_empty());
-    assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
+    assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
     assert!(h.sent().is_empty());
 }
 
@@ -753,4 +778,179 @@ fn a_closed_run_folds_missing_files_into_the_note(cx: &mut TestAppContext) {
         test_support::label(h.cx, NOTE_ID).as_deref(),
         Some("Missing from prompt history: 1 file.")
     );
+}
+
+/// The session list can hide a row between the host reporting an interruption and
+/// Quit first checking for unfinished work. Neither the filter nor a missing view
+/// should create or erase a recovery offer. Only the next status can resolve it.
+#[gpui::test]
+fn filtering_preserves_the_last_queue_and_launch_recovery_offer(cx: &mut TestAppContext) {
+    use crate::drafts;
+    use farhelm_proto::ui_channel::{Collection, CollectionChanges, ListCounts};
+
+    let (mut helm, connection) = test_support::started(cx);
+    let keys = ["a:s", "b:s", "c:s", "d:s"];
+    let mut ordinary = test_support::sessions(&keys);
+    for entry in &mut ordinary.entries {
+        entry.value["status"] = serde_json::json!({"state": "idle"});
+    }
+    helm.connect(vec![ordinary.clone()]);
+    cx.run_until_parked();
+    assert!(test_support::current(&connection, cx).is_some());
+    cx.update(|cx| {
+        for key in ["a:s", "b:s"] {
+            drafts::waiting(key, cx).borrow_mut().messages = queue(&["waiting"], 1);
+        }
+        for key in ["c:s", "d:s"] {
+            drafts::keep_initial(key, "first".into(), cx);
+        }
+        assert!(drafts::unfinished(cx).is_empty());
+    });
+
+    let hide = || {
+        let mut meta = test_support::meta(&[]);
+        meta.counts = Some(ListCounts {
+            total: 4,
+            matching: Some(0),
+            truncated: false,
+        });
+        CollectionChanges {
+            collection: Collection::Sessions,
+            meta,
+            upsert: vec![],
+            remove: keys.iter().map(|key| (*key).to_owned()).collect(),
+        }
+    };
+    let show = |rows: CollectionState| CollectionChanges {
+        collection: rows.collection,
+        meta: rows.meta,
+        upsert: rows.entries,
+        remove: vec![],
+    };
+
+    // No view or exit check observes these statuses before the filter takes effect.
+    let mut interrupted = ordinary.clone();
+    for index in [0, 2] {
+        interrupted.entries[index].value["status"] = serde_json::json!({"state": "interrupted"});
+    }
+    helm.push(show(interrupted));
+    helm.push(hide());
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        assert!(
+            store
+                .read(cx)
+                .collections()
+                .get::<farhelm_proto::ui_channel::SessionRow>("a:s")
+                .is_none()
+        );
+        assert_eq!(drafts::unfinished(cx), ["a:s", "c:s"]);
+        for key in keys {
+            assert_eq!(
+                drafts::replacement_loss(key, cx),
+                matches!(key, "a:s" | "c:s"),
+                "{key}"
+            );
+        }
+    });
+    helm.push(show(ordinary));
+    helm.push(hide());
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(drafts::unfinished(cx).is_empty());
+        assert!(keys.iter().all(|key| !drafts::replacement_loss(key, cx)));
+        assert_eq!(
+            drafts::last_queue("a:s", cx).unwrap().borrow().messages[0].text,
+            "waiting"
+        );
+        assert_eq!(
+            drafts::last_queue("c:s", cx).unwrap().borrow().initial(),
+            Some(("first", false))
+        );
+    });
+}
+
+/// A new queue can contain the same words as the interrupted one. Only a
+/// reattachment to the old prompts inherits the warning. A complete listing
+/// that proves deletion must also silence an offscreen draft through the next
+/// filter. If the same session returns, its draft is still there.
+#[gpui::test]
+fn hidden_recovery_expires_with_the_queue_or_session(cx: &mut TestAppContext) {
+    use crate::drafts;
+    use farhelm_proto::ui_channel::{Collection, CollectionChanges, ListCounts};
+
+    let (mut helm, connection) = test_support::started(cx);
+    let mut rows = test_support::sessions(&["a:s", "b:s"]);
+    for row in &mut rows.entries {
+        row.value["status"] = serde_json::json!({"state": "interrupted"});
+    }
+    helm.connect(vec![rows]);
+    cx.run_until_parked();
+    assert!(test_support::current(&connection, cx).is_some());
+    cx.update(|cx| {
+        drafts::waiting("a:s", cx)
+            .borrow_mut()
+            .replace_messages(&queue(&["waiting"], 1));
+        drafts::keep_initial("b:s", "first".into(), cx);
+    });
+    let empty = |total, remove| {
+        let mut meta = test_support::meta(&[]);
+        meta.counts = Some(ListCounts {
+            total,
+            matching: Some(0),
+            truncated: false,
+        });
+        CollectionChanges {
+            collection: Collection::Sessions,
+            meta,
+            upsert: vec![],
+            remove,
+        }
+    };
+    helm.push(empty(2, vec!["a:s".into(), "b:s".into()]));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let remounted = drafts::waiting("a:s", cx);
+        remounted
+            .borrow_mut()
+            .replace_messages(&queue(&["waiting"], 1));
+        assert_eq!(drafts::unfinished(cx), ["a:s", "b:s"]);
+        remounted
+            .borrow_mut()
+            .replace_messages(&queue(&["waiting"], 2));
+        assert_eq!(drafts::unfinished(cx), ["b:s"]);
+        assert!(!drafts::replacement_loss("a:s", cx));
+    });
+    cx.update(|cx| {
+        let mut draft = drafts::PromptDraft::default();
+        draft.draft.text = "still here".into();
+        drafts::keep_prompt("a:s", draft, cx);
+        assert_eq!(drafts::unfinished(cx), ["a:s", "b:s"]);
+    });
+    // Nothing changes in the empty list except the scope it covers.
+    helm.push(CollectionChanges {
+        meta: test_support::meta(&[]),
+        ..empty(0, vec![])
+    });
+    helm.push(empty(0, vec![]));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(!crate::session::proven_gone("b:s", cx));
+        assert!(drafts::unfinished(cx).is_empty());
+        assert!(!drafts::replacement_loss("b:s", cx));
+        assert!(!drafts::replacement_loss("a:s", cx));
+        assert_eq!(drafts::prompt_text("a:s", cx), Some("still here"));
+    });
+    helm.push(CollectionChanges {
+        upsert: test_support::sessions(&["a:s"]).entries,
+        meta: test_support::meta(&["a:s"]),
+        ..empty(1, vec![])
+    });
+    helm.push(empty(1, vec!["a:s".into()]));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(drafts::unfinished(cx), ["a:s"]);
+        assert!(drafts::replacement_loss("a:s", cx));
+    });
 }

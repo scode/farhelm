@@ -727,7 +727,7 @@ pub(crate) fn draw(
                 .child(text.named_by_parent()),
         )
         .children(
-            (row.info.status == SessionStatus::Interrupted)
+            crate::drafts::offers_queue(row)
                 .then(|| waiting_messages(key, restart::offered(row), cx))
                 .flatten(),
         )

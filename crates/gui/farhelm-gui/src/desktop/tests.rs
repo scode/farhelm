@@ -2155,25 +2155,65 @@ fn count_exits(
     (quits, feed, seen)
 }
 
-/// Every route has to stop before destroying a view or starting the helper, even when the only
-/// input is a partial answer in another session. Repeating Quit cannot stack a second dialog.
+/// Seed the same session draft that opening chat would restore. A retained first
+/// message on its own would say nothing about whether that launch failed.
+fn exit_draft(session: &str, text: &str, cx: &mut gpui::App) {
+    let mut draft = crate::drafts::PromptDraft::default();
+    draft.draft.text = text.into();
+    crate::drafts::keep_prompt(session, draft, cx);
+}
+
+/// With no listing in this window the dialog names sessions by key. Check what
+/// the question actually offers to discard, independently of the loss predicate.
+fn exit_sessions(cx: &mut gpui::VisualTestContext) -> Vec<String> {
+    test_support::frame(cx)
+        .iter()
+        .filter(|node| {
+            node.element_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("unfinished-session-"))
+        })
+        .map(|node| test_support::spoken(node).expect("session name").to_owned())
+        .collect()
+}
+
+/// Each exit must protect a lone file, minimized answer or pending return.
+/// A session with only whitespace and an old message under Up stays off the list.
+/// Repeating Quit cannot stack a second dialog.
 #[gpui::test]
 fn unfinished_input_guards_each_user_exit(cx: &mut TestAppContext) {
     use crate::drafts::{self, PromptDraft, QuestionDraft};
     use test_support::{click, drawn, focused_id, settle};
     let (cx, quits, _feed, seen) = exit_window(cx, true);
     assert!(cx.update(|_, cx| drafts::unfinished(cx).is_empty()));
-    assert!(cx.simulate_close(), "an empty window can close");
+    cx.update(|_, cx| {
+        exit_draft("clean", " \t\n", cx);
+        let mut old = PromptDraft::default();
+        old.draft.text = "old message".into();
+        drafts::prompt_history_mut("clean", cx).push(old);
+        assert_eq!(drafts::prompt_text("clean", cx), Some(" \t\n"));
+        assert_eq!(
+            drafts::prompt_history("clean", cx)[0].draft.text,
+            "old message"
+        );
+    });
+    assert!(
+        cx.simulate_close(),
+        "whitespace and history alone allow closing"
+    );
     cx.dispatch_action(Quit);
     settle(cx);
     assert_eq!(quits.get(), 1);
     cx.update(super::updates::restart_to_update);
     assert_eq!((seen.restarts.get(), quits.get()), (1, 2));
 
-    for form in [false, true] {
+    for input in ["text", "file", "form", "return"] {
         cx.update(|_, cx| {
             drafts::keep_prompt("one", PromptDraft::default(), cx);
-            if form {
+            drafts::retain_questions("one", &[], cx);
+            if input == "return" {
+                drafts::outbox("one", cx).refuse_before_draw();
+            } else if input == "form" {
                 drafts::keep_question(
                     "one",
                     QuestionDraft {
@@ -2183,12 +2223,16 @@ fn unfinished_input_guards_each_user_exit(cx: &mut TestAppContext) {
                     },
                     cx,
                 );
-            } else {
+            } else if input == "file" {
                 let mut draft = PromptDraft::default();
-                draft.draft.text = "private draft".into();
+                draft.attachments.push((
+                    crate::host_text::HostText::from_host("photo"),
+                    "/srv/photo".into(),
+                ));
                 drafts::keep_prompt("one", draft, cx);
+            } else {
+                exit_draft("one", "private draft", cx);
             }
-            assert_eq!(drafts::unfinished(cx), ["one"]);
         });
         for route in ["menu", "close", "update"] {
             let before = (seen.restarts.get(), quits.get());
@@ -2201,6 +2245,7 @@ fn unfinished_input_guards_each_user_exit(cx: &mut TestAppContext) {
                 settle(cx);
                 assert!(drawn(cx, "prompt-confirm"));
                 assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+                assert_eq!(exit_sessions(cx), ["one"], "{route} with {input}");
             };
             request(cx);
             assert!(!cx.simulate_close());
@@ -2438,11 +2483,7 @@ fn restart_needs_fresh_consent_after_a_launch_refusal(cx: &mut TestAppContext) {
 fn a_failed_restart_keeps_the_warning_and_draft(cx: &mut TestAppContext) {
     use test_support::{click, drawn, frame, settle};
     let (cx, quits, _feed, seen) = exit_window(cx, false);
-    cx.update(|_, cx| {
-        let mut draft = crate::drafts::PromptDraft::default();
-        draft.draft.text = "keep this".into();
-        crate::drafts::keep_prompt("one", draft, cx);
-    });
+    cx.update(|_, cx| exit_draft("one", "keep this", cx));
     cx.update(super::updates::restart_to_update);
     settle(cx);
     click(cx, "prompt-confirm");
@@ -2466,14 +2507,19 @@ fn a_failed_restart_keeps_the_warning_and_draft(cx: &mut TestAppContext) {
 fn restart_rechecks_sessions_and_update_before_relaunch(cx: &mut TestAppContext) {
     use test_support::{click, drawn, frame, settle};
     let (cx, quits, feed, seen) = exit_window(cx, true);
-    cx.update(|_, cx| crate::drafts::keep_initial("host-one", "private message".into(), cx));
+    cx.update(|_, cx| {
+        exit_draft("host-one", "private message", cx);
+        exit_draft("host-two", "  ", cx);
+    });
     cx.update(super::updates::restart_to_update);
     settle(cx);
     assert!(drawn(cx, "prompt-confirm"));
-    cx.update(|_, cx| crate::drafts::keep_initial("host-two", "private message".into(), cx));
+    assert_eq!(exit_sessions(cx), ["host-one"]);
+    cx.update(|_, cx| exit_draft("host-two", "private message", cx));
     click(cx, "prompt-confirm");
     settle(cx);
     assert_eq!((seen.restarts.get(), quits.get()), (0, 0));
+    assert_eq!(exit_sessions(cx), ["host-one", "host-two"]);
     let words = crate::session_list::tests::painted(&frame(cx)).join(" ");
     assert!(
         words.contains("host-one") && words.contains("host-two"),
@@ -2495,7 +2541,7 @@ fn restart_rechecks_sessions_and_update_before_relaunch(cx: &mut TestAppContext)
 #[gpui::test]
 fn quit_from_another_window_asks_in_the_main_window(cx: &mut TestAppContext) {
     let (main, quits, _, _) = exit_window(cx, true);
-    main.update(|_, cx| crate::drafts::keep_initial("one", "private message".into(), cx));
+    main.update(|_, cx| exit_draft("one", "private message", cx));
     let (_, mut other) = test_support::another_window(main, |_, _| Blank);
     assert!(other.update(|window, _| window.is_window_active()));
     other.dispatch_action(Quit);

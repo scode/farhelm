@@ -554,6 +554,19 @@ fn replace_ended_agent(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestCon
     (helm, cx)
 }
 
+/// A blank prompt and an old message under Up should leave the conversation
+/// warning intact. They add no draft warning or reason to refuse the launch.
+#[gpui::test]
+fn replace_with_keeps_only_the_conversation_warning_for_history(cx: &mut TestAppContext) {
+    let (mut helm, cx) = replace_ended_agent(cx);
+    cx.update(|_, cx| crate::session_list::lifecycle_tests::keep_history_and_whitespace("a", cx));
+    settle(cx);
+    test_support::show_next_frame(cx);
+    assert_conversation_warning(cx);
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(only_replace(&mut helm, cx)["only_if_nothing_alive"], true);
+}
+
 /// Stage a late draft independently of the listing. Draw its warning but leave presentation to
 /// the caller so a test can press a key before the user has seen the change.
 fn add_draft(cx: &mut VisualTestContext) {

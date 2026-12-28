@@ -480,7 +480,7 @@ pub(crate) struct Kept {
 pub(crate) struct PromptDrafts {
     ui: Option<EntityId>,
     drafts: HashMap<String, PromptDraft>,
-    /// Append only. Both the outbox and uploads for displaced drafts keep indices here.
+    /// Append only. Uploads for displaced drafts keep indices here.
     /// Filtering and collapsing adjacent choices must happen on a copy.
     history: HashMap<String, Vec<PromptDraft>>,
     /// A submitted message and the outcome of an interrupted action can both outlive the view.
@@ -488,6 +488,9 @@ pub(crate) struct PromptDrafts {
     /// A host reboot can destroy even a saved queue. Keep the last observation apart from the outbox,
     /// which is allowed to forget a saved send and has the authority to dispatch a held one.
     waiting: HashMap<String, Waiting>,
+    /// Only until the one pending launch identifies its session. A filter can
+    /// hide the new row before its key is known. Keep no rows or message text.
+    launching: Option<HashMap<String, Option<RecoveryOffer>>>,
     /// Bounded by the session's pending forms. Only the first of each priority can have been edited.
     questions: HashMap<String, Vec<QuestionDraft>>,
 }
@@ -537,6 +540,8 @@ pub(crate) struct LastQueue {
     /// launcher gets the reply, so keep evidence even while we don't have the submitted text yet.
     initial: Option<String>,
     delivery: InitialDelivery,
+    /// Used only while the listing has no row. A fresh row always takes precedence.
+    hidden: RecoveryOffer,
     /// Original messages in queue order, including the IDs used to exclude returned prompts.
     pub(crate) messages: Vec<farhelm_proto::direct_agent::QueuedPrompt>,
 }
@@ -550,6 +555,43 @@ enum InitialDelivery {
     Open,
     NotSent,
     Read,
+}
+
+/// The launch slot serializes submissions. Track keys through provisioning
+/// so a complete listing can settle even an earlier filtered removal.
+/// Release and UI reset drop all keys.
+pub(crate) fn track_launch(active: bool, cx: &mut App) {
+    current(cx).launching = active.then(HashMap::new);
+}
+
+/// Only the keys are useful across provisioning. A pushed status before
+/// the host lookup cannot supersede what the lookup reports.
+pub(crate) fn begin_launch_lookup(cx: &mut App) {
+    if let Some(launching) = &mut current(cx).launching {
+        for offer in launching.values_mut() {
+            *offer = None;
+        }
+    }
+}
+
+/// The host lookup can be the only evidence of failure for a filtered
+/// environment. A pushed row can already have superseded that reply, even
+/// if the row itself has since disappeared. Never infer a queue from a create.
+pub(crate) fn keep_launch_message(info: &farhelm_proto::SessionInfo, text: String, cx: &mut App) {
+    let drafts = current(cx);
+    let observed = drafts
+        .launching
+        .as_ref()
+        .and_then(|rows| rows.get(&info.id))
+        .copied()
+        .flatten();
+    let slot = drafts.waiting.entry(info.id.clone()).or_default();
+    {
+        let mut queue = slot.borrow_mut();
+        queue.hidden.first = observed.map_or_else(|| first_offer(info), |offer| offer.first);
+        queue.hidden.gone = observed.is_some_and(|offer| offer.gone);
+    }
+    keep_initial(&info.id, text, cx);
 }
 
 /// Only an accepted create contributes text. Nothing here feeds the editor, history or dispatch.
@@ -571,6 +613,27 @@ pub(crate) fn keep_initial(session: &str, text: String, cx: &mut App) {
 }
 
 impl LastQueue {
+    /// A reattach can show the same queue again while a filter hides its session.
+    /// Even a complete replay can predate the interruption. Keep the offer for
+    /// those IDs until the listing settles it, even if the host recovered sooner.
+    /// Once none of the old IDs remain, an earlier interruption says nothing
+    /// about the new messages, even if someone queued the same text again.
+    pub(crate) fn replace_messages(
+        &mut self,
+        prompts: &[farhelm_proto::direct_agent::QueuedPrompt],
+    ) {
+        if self.hidden.queued
+            && !prompts.iter().any(|new| {
+                self.messages
+                    .iter()
+                    .any(|old| old.prompt_id == new.prompt_id)
+            })
+        {
+            self.hidden.queued = false;
+        }
+        self.messages = prompts.to_vec();
+    }
+
     /// A live loss can fall out of recall even in the batch that brings it. Look for the supervisor's
     /// launch ID (PromptRecord::initial_id) before trimming, then apply the answer only if validation passes.
     pub(crate) fn initial_loss(
@@ -752,9 +815,6 @@ pub(crate) fn append_attachment<'a>(
     set_aside: Option<&'a mut PromptDraft>,
     cx: &'a mut App,
 ) -> Option<&'a mut PromptDraft> {
-    // Take the shared handle before borrowing a draft from the same store.
-    // Only a successful append can make a blank placeholder worth protecting.
-    let recovery = uploaded.history.map(|index| (index, outbox(session, cx)));
     let draft = match (uploaded.history, set_aside) {
         (Some(index), _) => &mut prompt_history_mut(session, cx)[index],
         (None, Some(draft)) => draft,
@@ -766,9 +826,6 @@ pub(crate) fn append_attachment<'a>(
     draft
         .attachments
         .push((uploaded.name().clone(), uploaded.path().to_owned()));
-    if let Some((index, outbox)) = recovery {
-        outbox.history_upload(index);
-    }
     Some(draft)
 }
 
@@ -801,38 +858,175 @@ pub(crate) const DRAFT_LOSS_WARNING: &str =
 /// Recovery can hide a failed launch or an interruption until the supervisor
 /// can read its records. An ordinary first status still pending says nothing
 /// new about the delivery of messages already saved on the host.
-fn delivery_uncertain(row: &SessionRow) -> bool {
-    row.info.status == SessionStatus::Interrupted
-        || (row.info.status == SessionStatus::Unknown && !row.info.has_provisional_unknown_status())
+fn delivery_uncertain(info: &farhelm_proto::SessionInfo) -> bool {
+    info.status == SessionStatus::Interrupted
+        || (info.status == SessionStatus::Unknown && !info.has_provisional_unknown_status())
 }
 
 /// Use the same evidence for the first-message Copy button and the loss warning.
 /// Capturing a terminal agent's conversation shows that it started. Keep the copy
 /// in case a later listing reports failure, but don't offer it on an ordinary exit.
 pub(crate) fn offers_first_message(row: &SessionRow) -> bool {
-    if row.info.agent_kind.stream_kind() == farhelm_proto::StreamKind::Grid
-        && row.info.restart_offer == farhelm_proto::RestartOffer::Resume
-        && matches!(row.info.status, SessionStatus::Exited { .. })
+    first_offer(&row.info)
+}
+
+/// The same session information arrives in a create reply without a list row.
+fn first_offer(info: &farhelm_proto::SessionInfo) -> bool {
+    if info.agent_kind.stream_kind() == farhelm_proto::StreamKind::Grid
+        && info.restart_offer == farhelm_proto::RestartOffer::Resume
+        && matches!(info.status, SessionStatus::Exited { .. })
     {
         return false;
     }
-    row.info.terminal_missing
-        || delivery_uncertain(row)
+    info.terminal_missing
+        || delivery_uncertain(info)
         || matches!(
-            row.info.status,
+            info.status,
             SessionStatus::Error { .. } | SessionStatus::Exited { .. }
         )
 }
 
+/// Only the interruption card offers the last saved queue for copying.
+/// An unreliable status alone can offer the first message, but not the queue.
+pub(crate) fn offers_queue(row: &SessionRow) -> bool {
+    row.info.status == SessionStatus::Interrupted
+}
+
+/// A complete list can settle absence even when no rows change. Remember that
+/// verdict separately from a session with neither Copy offer and a real draft.
+#[derive(Clone, Copy, Default)]
+struct RecoveryOffer {
+    gone: bool,
+    first: bool,
+    queued: bool,
+}
+
+impl RecoveryOffer {
+    fn for_row(row: &SessionRow) -> Self {
+        Self {
+            gone: false,
+            first: offers_first_message(row),
+            queued: offers_queue(row),
+        }
+    }
+}
+
+/// Capture the last status just before the store drops a row. An interruption and
+/// a filter can arrive in consecutive pushes without a view or Quit seeing either
+/// in between. A launch can also finish before its reply tells us which
+/// session owns the first message, even with no chat view to hold a slot.
+pub(crate) fn remember_hidden(
+    removed: &[String],
+    rows: &farhelm_helm_client::Collections,
+    next_is_complete: bool,
+    cx: &mut App,
+) {
+    let drafts = current(cx);
+    if next_is_complete {
+        // A live row always wins. Before a filter can hide it again the loop
+        // below replaces this fallback with that row's actual offers. Until
+        // then any absent owner is gone, even after a metadata-only change.
+        for key in drafts
+            .drafts
+            .keys()
+            .chain(drafts.questions.keys())
+            .chain(drafts.outboxes.keys())
+        {
+            if !drafts.waiting.contains_key(key) {
+                drafts.waiting.entry(key.clone()).or_default();
+            }
+        }
+        let gone = RecoveryOffer {
+            gone: true,
+            ..Default::default()
+        };
+        for queue in drafts.waiting.values() {
+            queue.borrow_mut().hidden = gone;
+        }
+        return;
+    }
+    for key in removed {
+        let Some(row) = rows.get::<SessionRow>(key) else {
+            continue;
+        };
+        let offer = RecoveryOffer::for_row(row);
+        if let Some(queue) = drafts.waiting.get(key) {
+            queue.borrow_mut().hidden = offer;
+        }
+    }
+}
+
+/// A filter can remove a row that predates the launcher's host lookup. Only
+/// an actual update or a proven absence can supersede that lookup. The two
+/// replies share no revision, so prefer a pushed status during the request.
+/// Read the resulting collection so a complete but unrelated change doesn't
+/// retire an offer for a session that's still listed.
+pub(crate) fn observe_launch(
+    changes: &farhelm_helm_client::PushedChanges,
+    rows: &farhelm_helm_client::Collections,
+    cx: &mut App,
+) {
+    let Some(launching) = &mut current(cx).launching else {
+        return;
+    };
+    for (key, _) in &changes.upsert {
+        if let Some(row) = rows.get::<SessionRow>(key) {
+            launching.insert(key.clone(), Some(RecoveryOffer::for_row(row)));
+        }
+    }
+    let gone = RecoveryOffer {
+        gone: true,
+        ..Default::default()
+    };
+    // A filter gives us the identity but no new status. A later complete
+    // listing can prove deletion without removing the same key twice.
+    // Never infer deletion of an unseen launch from an earlier list that
+    // may predate the new host's first refresh.
+    for key in &changes.remove {
+        launching.entry(key.clone()).or_default();
+    }
+    for (key, offer) in launching {
+        if session::listing_proves_gone(rows, key) {
+            *offer = Some(gone);
+        }
+    }
+}
+
 impl PromptDrafts {
+    /// A later filter can't bring back a deleted session. Keep its inputs
+    /// intact in case the same row really does return.
+    fn gone(&self, key: &str, cx: &App) -> bool {
+        session::proven_gone(key, cx)
+            || (self
+                .waiting
+                .get(key)
+                .is_some_and(|q| q.borrow().hidden.gone)
+                && session::current_store(cx).is_some_and(|store| {
+                    store
+                        .read(cx)
+                        .collections()
+                        .get::<SessionRow>(key)
+                        .is_none()
+                }))
+    }
+
+    /// The retained draft is the one restored on return, even during a history
+    /// walk. Copy still needs its exact whitespace. Only the loss check trims it.
+    /// Replace exempts files alone, while app exit loses the whole draft (R-WP6AH).
+    fn loss(&self, key: &str, include_files: bool, cx: &App) -> bool {
+        self.drafts.get(key).is_some_and(|draft| {
+            !draft.draft.text.trim().is_empty() || (include_files && !draft.attachments.is_empty())
+        }) || self.recovery(key, include_files, cx)
+    }
+
     /// A reboot makes even a saved queue uncertain. A running session's ordinary
-    /// queue and launch arguments aren't recovery messages. If a filter or failed
-    /// listing hides the row, we can't rule out losing the only copy.
+    /// queue and launch arguments aren't recovery messages. A filter or failed
+    /// listing changes neither conclusion.
     fn recovery(&self, key: &str, include_files: bool, cx: &App) -> bool {
         if self
             .outboxes
             .get(key)
-            .is_some_and(|outbox| outbox.has_recovery(prompt_history(key, cx), include_files))
+            .is_some_and(|outbox| outbox.has_recovery(include_files))
         {
             return true;
         }
@@ -844,12 +1038,16 @@ impl PromptDrafts {
         let row = store
             .as_ref()
             .and_then(|store| store.read(cx).collections().get::<SessionRow>(key));
-        (queue.initial().is_some() && row.is_none_or(offers_first_message))
-            || (row.is_none_or(delivery_uncertain)
+        let offer = row.map_or(queue.hidden, RecoveryOffer::for_row);
+        (offer.first
+            && queue
+                .initial()
+                .is_some_and(|(text, _)| !text.trim().is_empty()))
+            || (offer.queued
                 && queue
                     .messages
                     .iter()
-                    .any(|message| !message.text.is_empty()))
+                    .any(|message| !message.text.trim().is_empty()))
     }
 }
 
@@ -874,15 +1072,14 @@ pub(crate) fn unfinished(cx: &App) -> Vec<String> {
     keys.dedup();
     keys.into_iter()
         .filter(|key| {
-            !session::proven_gone(key, cx)
-                && (drafts.drafts.contains_key(*key)
+            !drafts.gone(key, cx)
+                && (drafts.loss(key, true, cx)
                     // The listing can still describe the previous run after Restart. Only the
                     // conversation can retire its answers on withdrawal or exit (retain_questions).
                     || drafts
                         .questions
                         .get(*key)
-                        .is_some_and(|forms| forms.iter().any(|draft| draft.form.has_input()))
-                    || drafts.recovery(key, true, cx))
+                        .is_some_and(|forms| forms.iter().any(|draft| draft.form.has_input())))
         })
         .cloned()
         .collect()
@@ -891,11 +1088,9 @@ pub(crate) fn unfinished(cx: &App) -> Vec<String> {
 /// Replace strands text under the old session key. Attachments alone are exempt
 /// (R-MSEN9), and an ended agent no longer has a form to answer.
 pub(crate) fn replacement_loss(session: &str, cx: &App) -> bool {
-    prompt_text(session, cx).is_some()
-        || cx
-            .try_global::<PromptDrafts>()
-            .filter(|drafts| drafts.ui == session::current_ui_session(cx))
-            .is_some_and(|drafts| drafts.recovery(session, false, cx))
+    cx.try_global::<PromptDrafts>()
+        .filter(|drafts| drafts.ui == session::current_ui_session(cx))
+        .is_some_and(|drafts| !drafts.gone(session, cx) && drafts.loss(session, false, cx))
 }
 
 #[cfg(test)]

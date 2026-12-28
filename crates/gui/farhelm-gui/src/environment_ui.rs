@@ -2343,8 +2343,9 @@ pub(crate) fn skip_session_confirmations_help() -> &'static str {
             "Stop, delete, replace, restart, and close terminal tabs on the first click. \
              Restart still asks if a goal is active or Farhelm can't tell whether it is. Deleting or replacing a \
              session with open terminal tabs or a session whose last known status is no longer reliable still asks to \
-             confirm. So does deleting any sandbox or container session. Replace still asks if you'd lose an \
-             unsent draft or the only copy of a failed or unconfirmed message. \
+             confirm. So does deleting any sandbox or container session. Replace still asks if you'd lose \
+             draft text or the text of a failed or unconfirmed message shown in the session. \
+             Messages only in prompt history don't count. \
              Farhelm still warns before deleting a stuck session when it can't \
              verify what's running or read a saved launch record. \
              On a Mac, ⌘W still asks before deleting the session right after a tab closes. \

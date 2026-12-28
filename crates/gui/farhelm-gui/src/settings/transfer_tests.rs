@@ -1979,7 +1979,9 @@ fn the_skip_confirmations_help_names_configuration_import(cx: &mut TestAppContex
             help.contains(
                 "Deleting or replacing a session with open terminal tabs or a session whose last known status is \
                  no longer reliable still asks to confirm. So does deleting any sandbox or container session. \
-                 Replace still asks if you'd lose an unsent draft or the only copy of a failed or unconfirmed message."
+                 Replace still asks if you'd lose \
+                 draft text or the text of a failed or unconfirmed message shown in the session. \
+                 Messages only in prompt history don't count."
             ),
             "help with the switch {on}: {help}"
         );

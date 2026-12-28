@@ -57,3 +57,5 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   a store keyed for one request at a time doesn't give. See plan `background-file-uploads`.
 - 2026-12-26 (R-H800G): a waiting form may outlive the session it names, so it keeps the title at open for that case.
   Source: the TODO to name the original session, plan `menu-escape-focus-and-waiting-forms`.
+- 2026-12-28 (R-H800G): the loss check may keep whether a session last offered a message to copy, since a filter can
+  hide the row before Quit or Replace checks it. Source: plan `visible-quit-warnings`.

@@ -1908,7 +1908,7 @@ impl Launcher {
     /// What Replace with says beside its main action about its source as the store shows it now, and the Delete guard a
     /// press sends ([`replace::launcher_warning`]): the warning follows the source's state while the launcher stays open,
     /// and the guard is the one matching what is drawn. A missing row supplies no warning and the
-    /// strictest guard. The local draft warning is independent of the listing. `None` outside Replace with.
+    /// strictest guard. A filtered row can still have a separate draft warning. `None` outside Replace with.
     fn replace_warning(&self, cx: &App) -> Option<(Option<String>, DeleteGuard)> {
         let Mode::ReplaceWith { source } = &self.draft.mode else {
             return None;

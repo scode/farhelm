@@ -68,10 +68,12 @@ includes the one at startup. This applies only to the app installed at `~/Applic
 never updates itself. If you move the app out of `~/Applications` while it runs, a check you ask for fails and says that
 this copy can't be updated.
 
-Farhelm keeps drafts in its prompt box and partial answers to agents' questions in memory only. If **Restart to
-update**, the app menu’s **Quit Farhelm** (Cmd+Q) or closing the main window would discard any of them, Farhelm lists
-the affected sessions and lets you cancel. It also asks if the app holds the only copy of a message that failed or might
-not have reached the agent, even if the prompt box is empty. Cancel and copy anything you want to keep before you quit.
+Farhelm keeps drafts in its prompt box, first messages you edit in the launcher and partial answers to agents' questions
+in memory only. If **Restart to update**, the app menu’s **Quit Farhelm** (Cmd+Q) or closing the main window would
+discard any of them, Farhelm lists the affected sessions, says how many first messages the launcher holds and lets you
+cancel. It also asks if a session shows a message that failed or might not have reached the agent and the app holds the
+only copy, even if the prompt box is empty. It doesn't ask about messages you can reach only through prompt history
+(Up). Cancel and copy anything you want to keep before you quit.
 
 If another install or uninstall is running, or the installation changed during an automatic check, Farhelm tries again
 every minute while automatic updates are on, even if the clock moves backwards. If you ask for a check while that check
