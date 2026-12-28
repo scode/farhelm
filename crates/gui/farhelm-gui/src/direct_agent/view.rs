@@ -2401,7 +2401,8 @@ struct Browse {
     draft: PromptDraft,
     /// Only this walk can put the original selections back. A draft saved to history is recalled like any other.
     selections: PromptSelections,
-    /// Where the last step left the caret, until the user moves it.
+    /// Where the last step left the caret, until the user moves it. An audio upload can
+    /// lengthen the entry without moving the caret, so the current end won't do.
     recall_caret: Option<usize>,
     /// In attachment order. These ids belong to the view and never enter history.
     chip_ids: Vec<usize>,
@@ -7061,7 +7062,7 @@ impl DirectAgentView {
                         append_instruction(&mut self.slash.draft, preamble, &mut record);
                         composer
                             .state
-                            .set_text(self.slash.draft.text.clone(), window, cx);
+                            .append_to_prompt(self.slash.draft.text.clone(), window, cx);
                     }
                     self.recordings.push(record);
                 }
@@ -7177,7 +7178,7 @@ impl DirectAgentView {
             && self.attachments.read(cx).outstanding() == 0
             && self.transcript.ask().is_none()
             && !self.blocking_question();
-        state.set_text_at_end(self.slash.draft.text.clone(), window, cx);
+        state.append_to_prompt(self.slash.draft.text.clone(), window, cx);
         self.follow_slash(false, window, cx);
         if send {
             self.keep_current_ranges(cx);

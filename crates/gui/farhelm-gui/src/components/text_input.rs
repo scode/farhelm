@@ -1002,6 +1002,27 @@ impl TextInputState {
         self.restore_selections(selections, cx);
     }
 
+    /// Show a suffix as one undoable edit while the user keeps working elsewhere in the
+    /// prompt. Restoring the byte ranges alone would scroll to the anchor, which may be
+    /// many rows away from the active end. Restore both before observers see the edit.
+    pub(crate) fn append_to_prompt(
+        &self,
+        text: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let selections = self.selections(cx);
+        let scroll = match &self.0 {
+            Field::Composer(area) => Some((area, area.read(cx).scroll_y_f64())),
+            _ => None,
+        };
+        self.set_text_at_end(text, window, cx);
+        self.restore_selections(selections, cx);
+        if let Some((area, y)) = scroll {
+            area.update(cx, |state, cx| state.set_scroll_y_f64(y, cx));
+        }
+    }
+
     /// Replace a prompt and its Undo history together. Kit scrolls to the selection's anchor
     /// against the previous prompt's height. Instead, give the next layout the active row
     /// and let it clamp the scroll against the new content, which may be much taller.

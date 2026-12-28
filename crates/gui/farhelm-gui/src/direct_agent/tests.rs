@@ -12902,6 +12902,11 @@ fn voice_during_an_ask_only_prepares_the_draft(cx: &mut TestAppContext) {
     assert!(h.sent().is_empty());
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
+    // An empty draft had its caret at zero when the recording arrived.
+    assert_eq!(
+        h.read(|v, cx| v.composer_state().unwrap().selected_range(cx)),
+        0..0
+    );
     keys(h.cx, "enter");
     assert_eq!(
         h.sent(),
@@ -12909,8 +12914,8 @@ fn voice_during_an_ask_only_prepares_the_draft(cx: &mut TestAppContext) {
     );
 }
 
-/// Typing during upload cannot authorize sending that text. The user gets both parts and can remove the WAV
-/// without losing either.
+/// Typing during upload cannot authorize sending that text. Leave the caret after the user's last
+/// letter, and let the user remove the WAV without losing either part of the text.
 #[gpui::test]
 fn voice_appends_to_a_late_draft(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -12918,9 +12923,12 @@ fn voice_appends_to_a_late_draft(cx: &mut TestAppContext) {
     h.choose();
     let upload = h.voice_upload("Listen");
     h.type_in("mine");
+    let editor = h.read(|view, _| view.composer_state()).unwrap();
+    assert_eq!(h.read(|_, cx| editor.selected_range(cx)), 4..4);
     upload.answer(Ok("/srv/one.wav".into()));
     h.present();
     assert!(h.sent().is_empty());
+    assert_eq!(h.read(|_, cx| editor.selected_range(cx)), 4..4);
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
     click(h.cx, "direct-agent-chip-0");
     assert!(h.read(|view, _| view.chips()).is_empty());
@@ -12932,8 +12940,85 @@ fn voice_appends_to_a_late_draft(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), [send_prompt("mine\nListen")]);
 }
 
-/// A history walk shows an old prompt, not the draft. The preamble belongs with the draft Down restores, never with the
-/// prompt on show, and nothing may go out while the walk is under way.
+/// An upload can land while its draft is back on screen under Up. Both there and in the ordinary
+/// editor, the user's latest backwards selection must survive the append. Undo removes only the
+/// suffix, so the recording still goes with the prompt.
+#[gpui::test]
+fn voice_preserves_the_selection_at_completion(cx: &mut TestAppContext) {
+    for (recalled, select) in [(false, true), (true, true), (true, false)] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(snapshot(vec![user_prompt("earlier")], None, vec![]));
+        h.choose();
+        h.type_in("éme");
+        let upload = h.voice_upload("Listen");
+        if recalled {
+            keys(h.cx, "up");
+            assert_eq!(h.draft_text(), "earlier");
+            h.type_in("!");
+            assert_eq!(h.history(), ["earlier", "éme"]);
+            keys(h.cx, "up");
+        }
+        assert_eq!(h.draft_text(), "éme");
+        assert!(h.editor_focused());
+        if select {
+            keys(h.cx, "end shift-left shift-left");
+        }
+        let editor = h.read(|view, _| view.composer_state()).unwrap();
+        let expected = if select {
+            [(2..4, true)]
+        } else {
+            [(4..4, false)]
+        };
+        assert_eq!(h.read(|_, cx| editor.selections(cx)), expected);
+        upload.answer(Ok("/srv/one.wav".into()));
+        h.present();
+        assert_eq!(h.draft_text(), "éme\nListen");
+        assert_eq!(h.read(|_, cx| editor.selections(cx)), expected);
+        assert!(h.sent().is_empty());
+        assert!(h.editor_focused());
+        if !select {
+            // The upload left the caret on the first row. Down can only restore the draft
+            // in one step if the append didn't count as moving the caret.
+            keys(h.cx, "down");
+            assert_eq!(h.draft_text(), "earlier!");
+            app.quit();
+            continue;
+        }
+        h.undo();
+        assert_eq!(h.draft_text(), "éme");
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [recorded_prompt("éme", "/srv/one.wav", None)]);
+        app.quit();
+    }
+}
+
+/// Replacing the editor's text would discard an unfinished composition. Attach the WAV alone,
+/// keep the marked text and explain why the instruction is missing.
+#[gpui::test]
+fn voice_leaves_marked_text_alone(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![], None, vec![]));
+    h.choose();
+    let upload = h.voice_upload("Listen");
+    let editor = h.read(|view, _| view.composer_state()).unwrap();
+    h.cx.update(|window, cx| editor.compose_for_test(Some("日"), window, cx));
+    settle(h.cx);
+    assert!(h.cx.update(|window, cx| editor.is_composing(window, cx)));
+    upload.answer(Ok("/srv/one.wav".into()));
+    h.present();
+    assert!(h.cx.update(|window, cx| editor.is_composing(window, cx)));
+    assert_eq!(h.draft_text(), "日");
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/one.wav"]);
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        Some("Audio attached without a preamble. Finish typing.")
+    );
+    assert!(h.sent().is_empty());
+}
+
+/// Down must restore the draft with its original backwards selection even if an upload
+/// lengthened it in the meantime. The shown prompt gets no attachment and nothing goes out.
 #[gpui::test]
 fn voice_preserves_the_draft_set_aside_during_a_walk(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -12941,6 +13026,10 @@ fn voice_preserves_the_draft_set_aside_during_a_walk(cx: &mut TestAppContext) {
     h.choose();
     let upload = h.voice_upload("Listen");
     h.type_in("mine");
+    assert!(h.editor_focused());
+    keys(h.cx, "shift-left shift-left");
+    let editor = h.read(|view, _| view.composer_state()).unwrap();
+    assert_eq!(h.read(|_, cx| editor.selections(cx)), [(2..4, true)]);
     keys(h.cx, "up");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
@@ -12955,6 +13044,7 @@ fn voice_preserves_the_draft_set_aside_during_a_walk(cx: &mut TestAppContext) {
     );
     assert!(h.read(|v, _| v.chips()).is_empty());
     keys(h.cx, "down");
+    assert_eq!(h.read(|_, cx| editor.selections(cx)), [(2..4, true)]);
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
         Some("mine\nListen")
@@ -12986,6 +13076,12 @@ fn recording_ranges_follow_edits_and_chip_removal(cx: &mut TestAppContext) {
     assert_eq!(kept.draft.text, "é\nRead\nRead");
     assert_eq!(kept.recordings[0].instruction, Some(3..7));
     assert_eq!(kept.recordings[1].instruction, Some(8..12));
+    // Both appends left the caret after é. Target the second instruction explicitly.
+    assert!(h.editor_focused());
+    test_support::select_all_text(h.cx);
+    keys(h.cx, "right");
+    let editor = h.read(|view, _| view.composer_state()).unwrap();
+    assert_eq!(h.read(|_, cx| editor.selected_range(cx)), 12..12);
     keys(h.cx, "backspace");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
