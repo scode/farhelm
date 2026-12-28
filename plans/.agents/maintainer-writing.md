@@ -11,7 +11,8 @@ The maintainer reads Blocked questions and reports without opening the code, wit
 for, and without remembering the review finding or triage decision behind the plan. A report is read after its work has
 landed, so it is the maintainer's only account of what reached main and what they should know about it. Every decision a
 report records and every question it asks must be one the maintainer can take a position on straight away. In product
-terms, per `AGENTS.md`, "Talking to the user", state:
+terms, follow `AGENTS.md`, "Talking to the user", and `plans/AGENTS.md`, "Making a product decision from the question
+alone". Cold readers flag any missing step or consequence they had to guess. Cover the following:
 
 - the feature or operation involved and the original problem: what went wrong for a user, under what trigger, and what
   they saw or lost;
