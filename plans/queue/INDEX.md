@@ -6,7 +6,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `retire-host-launch-refusals.md` — Clear seen host refusals when launching ends and keep unseen ones with retry advice.
 - [complete] `distinguish-cancelled-host-signin.md` — End cancelled Uninstall, Update and Re-run sign-ins quietly only after confirmed disconnection before confirmation or start.
 - [in-flight d5f746] `refresh-before-launcher-wake.md` — Require a fresh press when a host falls asleep before New or Clone can launch.
-- [landing 2eb5e0] `check-container-base-readiness.md` — Show incompatible recipe bases before promising a container build or reporting image history.
 - [complete] `keep-refused-stop-questions.md` — Keep centered Stop and Suspend questions open when the action cannot start and explain deletion even on filtered rows.
 - [landing 7b3210] `show-full-launcher-permission-help.md` — Show the full permission warning in launcher help.
 - [complete] `isolate-automatic-host-checks.md` — Keep all four interactive host checks available during automatic updates.
