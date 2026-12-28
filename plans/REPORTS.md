@@ -133,3 +133,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`order-configuration-transfer-results`](reports/order-configuration-transfer-results.report.md) landed 2026-12-28 in #7097: Keep import results through picker cancellation and record transfer failures before a waiting close resumes.
 - [`invalidate-checkout-name-checks`](reports/invalidate-checkout-name-checks.report.md) landed 2026-12-28 in #7102: Reject stale checkout previews after a numbering reset, even on returning to the original destination.
 - [`guard-recording-send`](reports/guard-recording-send.report.md) landed 2026-12-28 in #7103: Keep a double-click on Continue from sending or cancelling a recording.
+- [`remember-skipped-tracking`](reports/remember-skipped-tracking.report.md) landed 2026-12-28 in #7098: Explain skipped conversation tracking after reopening a session.
