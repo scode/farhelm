@@ -43,7 +43,10 @@ terminal is in the terminal-links part.
   on the user's machine or network without a click (accepted).
 - R-SFYZQ: Always allow on a link card grants only that link's category, and only while the host keeps the installation
   identity that asked.
-- R-HEH9R: Without the matching permission, Allow and Always allow open the link after the card's ordinary pause.
+- R-HEH9R: Without the matching permission, Allow and Always allow open the link after the card's ordinary pause. On
+  Linux, when a remote session requests a loopback URL, the card instead names the remote host and port, explains that
+  opening directly reaches this computer and offers only Open and Deny. Open waits for the same pause and grants no
+  continuing permission. This Linux exception applies only to R-RN9SB addresses with a nonzero effective port.
 - R-CQK03: With the matching permission on, the link opens at once without a card.
 - R-3WMPV: Dismiss on a link card refuses the request.
 - R-6D18Q: Link approval cards and tunneled loopback clicks never open a link from the window; the embedded helm opens
@@ -219,9 +222,12 @@ test:crates/farhelm-helm/src/approvals.rs::browser_web_cards_keep_category_grant
 
 ### R-HEH9R: Allow opens after the pause
 
-The pause is the approval cards' (R-6DGH0).
+The pause is the approval cards' (R-6DGH0). For this card, loopback means the addresses in R-RN9SB with a nonzero
+effective port. Port zero keeps the ordinary local-network card. For the Mac offer see R-34JY5.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::link_cards_offer_the_answers_their_kind_and_platform_allow,
+review
 
 ### R-CQK03: A permitted link opens without a card
 

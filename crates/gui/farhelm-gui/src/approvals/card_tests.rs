@@ -415,6 +415,32 @@ fn the_command_box_shows_a_carriage_return_before_a_newline(cx: &mut TestAppCont
     );
 }
 
+/// A remote host must not be able to reorder the Linux warning with a direction control.
+/// The spoken text must identify the same host, port and destination as the painted note.
+#[gpui::test]
+fn remote_loopback_warning_names_the_host_in_the_card_and_accessible_text(cx: &mut TestAppContext) {
+    let host = "remote\u{202e}box";
+    let mut approval = launch(host);
+    approval.own_host_session_action = false;
+    approval.action = ApprovalAction::OpenUrl {
+        url: "https://localhost/preview".into(),
+        local_network: true,
+        preapproved: false,
+        tunnel_available: true,
+    };
+    let nodes = drawn_nodes(cx, approval);
+    let id = "approval-req-1-loopback-note";
+    let host = escaped(host);
+    let warning = node(&nodes, id);
+    let spoken = warning.value.as_deref().expect("accessible warning");
+    assert!(spoken.contains(&format!("port 443 on {host}")), "{spoken}");
+    assert!(spoken.contains("this computer"), "{spoken}");
+    let drawn = painted(&nodes, id).join("");
+    assert!(paints_isolated(&drawn, &host), "{drawn}");
+    assert_eq!(painted_words(&drawn), spoken);
+    assert_eq!(answer_names(&nodes), ["Open", "Deny"]);
+}
+
 /// Host names in answer labels and the From line are host text: escaped where shown and in the button's accessible
 /// name, so a host named with direction controls cannot reorder the app's words around it.
 #[gpui::test]

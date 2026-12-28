@@ -800,10 +800,6 @@ consequences.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
-- [`trailing-linux-remote-loopback-link-unwarned.md`](trailing-linux-remote-loopback-link-unwarned.md) — In the Linux
-  app, the approval card for a remote agent's localhost link says that the link points to the user's own machine, and
-  Allow opens whatever runs there.
-
 - [`two-long-paths-joined-as-one.md`](two-long-paths-joined-as-one.md) — `path_links`
   (`farhelm-grid-model/src/paths.rs`) counts several absolute paths that each take two lines as a chain of cuts, so none
   of them links (`R-1TGWM`).

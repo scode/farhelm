@@ -1966,10 +1966,10 @@ fn a_link_card_names_the_site_it_opens() {
     );
 }
 
-/// A link card's answers follow R-KWAT6 and R-34JY5: Allow, Always allow (for that category only) and Deny; Open and
-/// Dismiss for a preapproved link; and on an eligible loopback card in the Mac app, Tunnel and open first, with its
-/// note naming the port and host, and no Always allow. A local-network link explains its separate permission unless
-/// the tunnel is offered. Where the app cannot offer the tunnel, the same card falls back to its ordinary answers.
+/// A remote preview can point at an unrelated local program. Both platforms identify the remote
+/// destination and offer only one-time answers. Only the Mac offers a tunnel. An identical URL
+/// without the helm's remote flag must keep its ordinary permission choices (R-HEH9R, R-34JY5).
+/// Public and other local-network links retain separate grants. Preapproved links offer Open and Dismiss (R-KWAT6).
 #[test]
 fn link_cards_offer_the_answers_their_kind_and_platform_allow() {
     let link = |url: &str, local_network, preapproved, tunnel_available| {
@@ -2049,33 +2049,77 @@ fn link_cards_offer_the_answers_their_kind_and_platform_allow() {
     );
     assert_eq!(
         tunnel.lead_note,
-        Some(LeadNote::Tunnel {
+        Some(LeadNote::RemoteLoopback {
             port: 8123,
+            tunnel: TunnelOffer::Offered,
             host: HostText::from_host("remote\u{202e}")
         })
     );
+    assert_eq!(tunnel.answers[2].label, AnswerLabel::Words("Deny"));
     let default_port = Card::of(
         &link("http://localhost/", true, false, true),
         TunnelOffer::Offered,
     );
     assert_eq!(
         default_port.lead_note,
-        Some(LeadNote::Tunnel {
+        Some(LeadNote::RemoteLoopback {
             port: 80,
+            tunnel: TunnelOffer::Offered,
             host: HostText::from_host("remote\u{202e}")
         })
     );
 
-    let no_tunnel = Card::of(&loopback, TunnelOffer::NotOffered);
-    assert_eq!(
-        offered(&no_tunnel),
-        vec![
-            ApprovalAnswer::Allow,
-            ApprovalAnswer::AlwaysAllow,
-            ApprovalAnswer::Deny
-        ]
-    );
-    assert_eq!(no_tunnel.lead_note, Some(LeadNote::LocalNetwork));
+    for (url, port) in [
+        ("http://localhost:8123/app", 8123),
+        ("http://localhost/", 80),
+        ("https://[::1]/", 443),
+    ] {
+        let linux = Card::of(&link(url, true, false, true), TunnelOffer::NotOffered);
+        assert_eq!(
+            linux.lead_note,
+            Some(LeadNote::RemoteLoopback {
+                port,
+                host: HostText::from_host("remote\u{202e}"),
+                tunnel: TunnelOffer::NotOffered,
+            }),
+            "{url}"
+        );
+        assert_eq!(
+            offered(&linux),
+            vec![ApprovalAnswer::Allow, ApprovalAnswer::Deny],
+            "{url}"
+        );
+        assert_eq!(linux.answers[0].label, AnswerLabel::Words("Open"), "{url}");
+        assert!(linux.answers[0].primary, "{url}");
+        assert_eq!(linux.answers[1].label, AnswerLabel::Words("Deny"), "{url}");
+        assert!(
+            linux
+                .answers
+                .iter()
+                .all(|answer| answer.grant_note().is_none()),
+            "{url}"
+        );
+    }
+
+    for platform in [TunnelOffer::Offered, TunnelOffer::NotOffered] {
+        for url in ["http://localhost:8123/app", "http://localhost:0/"] {
+            let ordinary = Card::of(&link(url, true, false, false), platform);
+            assert_eq!(
+                ordinary.lead_note,
+                Some(LeadNote::LocalNetwork),
+                "{platform:?} {url}"
+            );
+            assert_eq!(
+                offered(&ordinary),
+                vec![
+                    ApprovalAnswer::Allow,
+                    ApprovalAnswer::AlwaysAllow,
+                    ApprovalAnswer::Deny
+                ],
+                "{platform:?} {url}"
+            );
+        }
+    }
 }
 
 // ---- Answers on session cards ---------------------------------------------------------------------------------------
@@ -2685,10 +2729,16 @@ fn the_wording_around_host_values_is_the_old_apps() {
         "Let agents on <host> start, stop, restart, rename, and delete sessions on <host> \
          without asking. This doesn't cover other hosts or launch templates. Some session actions still need approval."
     );
-    let (before, after) = LeadNote::tunnel_words(8123);
+    let (before, after) = LeadNote::loopback_words(8123, TunnelOffer::Offered);
     assert_eq!(
         format!("{before}<host>{after}"),
         "This is port 8123 on <host>. Opening it directly would reach this Mac instead."
+    );
+    let (before, after) = LeadNote::loopback_words(443, TunnelOffer::NotOffered);
+    assert_eq!(
+        format!("{before}<host>{after}"),
+        "This is port 443 on <host>. Opening this link would reach this computer instead. \
+         Allowing public links doesn't cover local-network links."
     );
     assert_eq!(
         (FROM_ID_LABEL, FROM_COPY_NAME),
