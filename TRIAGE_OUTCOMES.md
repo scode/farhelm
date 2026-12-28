@@ -80,18 +80,6 @@
   failed launch the notice showed when the press began. Tests cover both.
 - Execution: pending
 
-## trailing-skipped-frame-clear-click.md
-
-- Outcome: `discard`
-- Assessment: The slash menu skips its 400 ms pause if it moves and returns within one frame. The harm the finding
-  feared is gone: rows are frozen while the menu is open (#6821), and `/clear` is refused while work runs or messages
-  wait (#6723). A mismatch with the wording of R-51AQN remains, without a known harmful result. Checked on main
-  (`18aa078e2`) by reading the code (`direct_agent/slash.rs`), not reproduced. Bucket: `other`.
-- Decision: One question settled 9 findings: "Which remaining stray clicks and key presses should Farhelm ignore?" The
-  maintainer chose "Fix items 1-5, drop 6-9" on 2026-12-28. For this finding that means `discard`.
-- Completion criteria: Remove the queue item without a spec or code change.
-- Execution: pending
-
 ## trailing-saved-take-hides-quit-warning.md
 
 - Outcome: `fix code`
