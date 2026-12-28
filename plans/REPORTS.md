@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`fresh-template-base`](reports/fresh-template-base.report.md) landed 2026-12-26 in #6884: Start direct template launches from built-in defaults.
 - [`grant-reach`](reports/grant-reach.report.md) landed 2026-12-26 in #6893: Explain where Always allow applies.
 - [`settings-consent`](reports/settings-consent.report.md) landed 2026-12-26 in #6888: Keep explanations separate from consent.
 - [`interrupt-jobs`](reports/interrupt-jobs.report.md) landed 2026-12-26 in #6895: Explain which commands Stop can end.
