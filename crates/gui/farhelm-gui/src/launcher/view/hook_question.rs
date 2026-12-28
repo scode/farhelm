@@ -131,7 +131,7 @@ impl HookQuestion {
 }
 
 /// Each tab retains its own agent choice while another tab is active.
-pub(super) fn offer_slot(tab: Tab) -> usize {
+fn offer_slot(tab: Tab) -> usize {
     match tab {
         Tab::Agent => 0,
         Tab::Command => 1,
@@ -197,10 +197,11 @@ impl Launcher {
         }
     }
 
-    fn hook_agent(&self) -> Option<HookAgent> {
-        let harness = match self.draft.tab {
-            Tab::Agent => self.draft.agent.harness,
-            Tab::Command => self.draft.command.agent,
+    /// An edit can replace either tab's choice, including the one hidden behind the active tab.
+    fn hook_agent(draft: &LaunchDraft, tab: Tab) -> Option<HookAgent> {
+        let harness = match tab {
+            Tab::Agent => draft.agent.harness,
+            Tab::Command => draft.command.agent,
         };
         harness.and_then(HookAgent::for_harness)
     }
@@ -221,20 +222,22 @@ impl Launcher {
         self.changed(cx);
         // Model text kept while the Command tab was shown was not tried there.
         self.retry_typed_model(RetryAfter::UserAction, window, cx);
-        self.recheck_hook_on_return(previous, window, cx);
+        if self.draft.tab != previous {
+            self.recheck_hook_on_return(Mark::take(cx), window, cx);
+        }
     }
 
-    /// Undo can restore a tab without a tab click. After the edit retires
-    /// stale answers, ask again only for the surviving unanswered offer.
+    /// Undo can restore a choice on the already visible tab. A hidden choice
+    /// waits here until its tab returns. Neither can reuse the old read.
     pub(super) fn recheck_hook_on_return(
         &mut self,
-        previous: Tab,
+        mark: Mark,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let tab = self.draft.tab;
-        if tab != previous && self.hook_offer_on_return[offer_slot(tab)].is_some() {
-            self.check_hook_question(window, cx);
+        if self.hook_offer_on_return[offer_slot(tab)].is_some() {
+            self.check_hook_question_since(mark, window, cx);
         }
     }
 
@@ -256,18 +259,36 @@ impl Launcher {
     /// ([`Launcher::cancel_changed_press`]), so the read out is the one for this choice, and starting another would lose
     /// the press.
     pub(super) fn check_hook_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.check_hook_question_since(Mark::take(cx), window, cx);
+    }
+
+    /// A template can wait for the catalog before revealing a parked choice.
+    /// Respect input since the user chose it when the question asks for focus.
+    fn check_hook_question_since(
+        &mut self,
+        mark: Mark,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.checkout_launch_waits() || self.press_waits_for_read() {
             return;
         }
         let tab = self.draft.tab;
         self.hook_offer_on_return[offer_slot(tab)] = None;
         self.hook_question = None;
-        let Some(agent) = self
-            .hook_agent()
-            .filter(|agent| !self.hook_hint_dismissed(*agent, cx))
-        else {
+        let Some(agent) = Self::hook_agent(&self.draft, tab) else {
             return;
         };
+        // Picking the same agent again hands the decision back to the live
+        // question. Undo must respect a subsequent Cancel or a settled read.
+        if let Some(banner) = &mut self.escalation
+            && banner.displaced_offers[offer_slot(tab)] == Some(agent)
+        {
+            banner.displaced_offers[offer_slot(tab)] = None;
+        }
+        if self.hook_hint_dismissed(agent, cx) {
+            return;
+        }
         self.hook_pick += 1;
         let pick = self.hook_pick;
         self.hook_question = Some(HookQuestion {
@@ -278,7 +299,6 @@ impl Launcher {
             failed_run: FailedRunPin::default(),
             press: None,
         });
-        let mark = Mark::take(cx);
         let handle = window.window_handle();
         let launcher = cx.weak_entity();
         crate::settings::read_hook_setup(agent, cx, move |reply, cx| {
@@ -435,27 +455,44 @@ impl Launcher {
         }
     }
 
+    /// A pending read counts as unanswered. Cancel closes the inline question. A save
+    /// leaves it open, but the user has already answered it.
+    fn unanswered_hook_offer(&self, cx: &App) -> Option<(Tab, HookAgent)> {
+        let question = self.hook_question.as_ref()?;
+        (self.hook_setting_unread()
+            || self
+                .hook_inline(cx)
+                .is_some_and(|inline| !inline.in_flight(cx)))
+        .then_some((question.tab, question.agent))
+    }
+
     /// Keep a question with its original tab and agent. A tab change can preserve an unanswered offer, including
     /// when search changes tabs. An edit retires an answered question's launch continuation during its write.
     pub(super) fn retire_hook_answer(&mut self, cx: &App) {
-        let agent = self.hook_agent();
-        let parked = &mut self.hook_offer_on_return[offer_slot(self.draft.tab)];
-        // Restoring a different agent from recents replaces the choice that owned the parked offer.
-        if *parked != agent {
-            *parked = None;
+        let mut keep_visible = false;
+        if let Some((tab, agent)) = self.unanswered_hook_offer(cx) {
+            keep_visible =
+                tab == self.draft.tab && Some(agent) == Self::hook_agent(&self.draft, tab);
+            if !keep_visible {
+                self.hook_offer_on_return[offer_slot(tab)] = Some(agent);
+            }
         }
-        let Some(question) = self.hook_question.as_ref() else {
-            return;
-        };
-        let writing = self.hook_write_in_flight(cx);
-        let same_tab = question.tab == self.draft.tab;
-        if same_tab && Some(question.agent) == agent && !writing {
-            return;
+        // A batch can replace both choices. Later edits can replace them again
+        // while Undo still restores the same original draft. Give Undo only
+        // the unanswered offers that can no longer follow their own tab.
+        for tab in [Tab::Agent, Tab::Command] {
+            let parked = &mut self.hook_offer_on_return[offer_slot(tab)];
+            let current = Self::hook_agent(&self.draft, tab);
+            if let Some(agent) = parked.take_if(|agent| Some(*agent) != current)
+                && let Some(banner) = &mut self.escalation
+                && Self::hook_agent(&banner.escalation.undo, tab) == Some(agent)
+            {
+                banner.displaced_offers[offer_slot(tab)] = Some(agent);
+            }
         }
-        if !same_tab && !writing && (self.hook_setting_unread() || self.hook_inline(cx).is_some()) {
-            self.hook_offer_on_return[offer_slot(question.tab)] = Some(question.agent);
+        if !keep_visible {
+            self.hook_question = None;
         }
-        self.hook_question = None;
     }
 
     pub(super) fn hook_inline(&self, cx: &App) -> Option<&Inline<HookAnswer>> {

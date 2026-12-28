@@ -16,12 +16,12 @@ use gpui::{
     Window, accesskit::Live, div, px,
 };
 
-use super::{Launcher, hook_question::offer_slot, on_launcher, search::SetupSource};
+use super::{Launcher, on_launcher, search::SetupSource};
 use crate::components::{Button, HoverHelp, Role, Tier, outline_fade, slide_down};
 use crate::focus::{self, Mark};
 use crate::hook_setup::HookAgent;
 use crate::host_text::HostSentence;
-use crate::launcher::draft::{Edit, Escalation, LaunchDraft, Tab};
+use crate::launcher::draft::{Edit, Escalation, LaunchDraft};
 use crate::theme::{self, metrics};
 use crate::ticker;
 
@@ -39,13 +39,12 @@ pub(super) struct EscalationBanner {
     /// Identifies the banner drawn for this frame. The transitions use it to
     /// start afresh and the buttons use it to ignore clicks after replacement.
     generation: u64,
-    escalation: Escalation,
+    pub(super) escalation: Escalation,
     /// Undo puts this note back with the draft, even if the batch cleared it.
     notice_before: Option<String>,
-    /// A search from Command replaces the Agent choice and clears its
-    /// unanswered setup offer. Keep only the identity for a fresh check
-    /// on return, never the old reply or a waiting launch.
-    parked_agent: Option<HookAgent>,
+    /// Only offers displaced while Undo is available. A later Command edit can
+    /// displace an offer or bring it back for the user to answer.
+    pub(super) displaced_offers: [Option<HookAgent>; 2],
     /// The source that filled the draft Undo restores. A template can change both the agent and the source at once.
     source_before: Option<SetupSource>,
     /// The time left to show, as of the last time the count stopped or started.
@@ -61,7 +60,7 @@ pub(super) struct EscalationBanner {
 
 impl Launcher {
     /// A switch retires the previous banner. A reset alone replaces it only on escalation.
-    /// Call before replacing the source mark. Undo puts it back with the old draft and `notice_before`.
+    /// Call after editing the draft but before retiring setup offers or replacing the source mark.
     pub(super) fn follow_escalation(
         &mut self,
         switched_agent: bool,
@@ -78,7 +77,7 @@ impl Launcher {
         self.escalation_generation += 1;
         self.escalation = Some(EscalationBanner {
             generation: self.escalation_generation,
-            parked_agent: None,
+            displaced_offers: [None; 2],
             escalation,
             notice_before,
             source_before: self.search_box.source.clone(),
@@ -100,13 +99,6 @@ impl Launcher {
             self.notice.clone(),
             cx,
         );
-        // Hand edits reach here before changed() retires the old choice.
-        if edit.escalation.is_some()
-            && let Some(banner) = &mut self.escalation
-            && banner.escalation.undo.tab == Tab::Command
-        {
-            banner.parked_agent = self.hook_offer_on_return[offer_slot(Tab::Agent)];
-        }
     }
 
     /// Start counting the banner's remaining time down, if it is not counting already.
@@ -181,7 +173,6 @@ impl Launcher {
         let before = folders(&self.draft);
         // A pending listing belongs to the discarded draft even if the folder stays the same.
         self.browse.forget_pending();
-        let previous = self.draft.tab;
         self.draft = *banner.escalation.undo;
         self.invalidate_preview_after_undo();
         if folders(&self.draft) != before {
@@ -194,10 +185,18 @@ impl Launcher {
         self.drop_typed_model(window, cx);
         self.sync_fields(window, cx);
         self.changed(cx);
-        if let Some(agent) = banner.parked_agent {
-            self.hook_offer_on_return[offer_slot(Tab::Agent)] = Some(agent);
+        // changed() may just have parked the other tab's unanswered offer.
+        // Merge the displaced choices into those slots so both can come back.
+        for (parked, restored) in self
+            .hook_offer_on_return
+            .iter_mut()
+            .zip(banner.displaced_offers)
+        {
+            if restored.is_some() {
+                *parked = restored;
+            }
         }
-        self.recheck_hook_on_return(previous, window, cx);
+        self.recheck_hook_on_return(mark, window, cx);
         focus::focus_in_layer(&self.search.focus_handle(cx), &mark, window, cx);
     }
 

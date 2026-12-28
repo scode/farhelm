@@ -51,21 +51,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Switch launcher tabs before launching.** Enter on an inactive Agent or Command tab selects it. Wait until the user
-  can see it and require a fresh launch press, even when the host normally skips YOLO confirmation. Leave other ways of
-  choosing agents alone. From plan `visible-yolo`. Plan: `plans/queue/launcher-choices-and-undo.md`.
-- **Prefer real launcher matches.** In New and Replace with…, prefer the agent over a recent setup matching only the
-  “(Farhelm)” suffix. Keep stronger matches, explicit recent searches and history order. When history wins, highlight
-  the first usable genuine match. From plan `rank-usable-launcher-results`. Plan:
-  `plans/queue/launcher-choices-and-undo.md`.
-- **Explain which session Replace deletes.** Keep the existing warning conditions. Say that replacing deletes this
-  session, so you can’t use Restart on it to reopen the conversation. Keep the warning even with an ID. From plan
-  `replace-history`. Plan: `plans/queue/launcher-choices-and-undo.md`.
-- **Restore unanswered setup questions after Undo.** When Undo restores Grok or Antigravity after choosing another agent
-  directly, through search or with a template, restore its unanswered Restart setup question. Check again when the tab
-  becomes visible, including if the answer was still loading. Never repeat a cancelled or answered question. Leave how
-  Undo treats later edits alone. From plan `warn-on-command-tab-escalation`. Plan:
-  `plans/queue/launcher-choices-and-undo.md`.
 - **Protect first messages in the launcher.** Include edited first messages in the existing exit and update warnings,
   including while waiting for a launch result and after failure, even when hidden behind a notice. Count once, allow
   cancellation and leave unchanged template text alone. From plan `quit-drafts`. Plan:

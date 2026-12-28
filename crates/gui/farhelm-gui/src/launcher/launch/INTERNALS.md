@@ -120,8 +120,8 @@ test:crates/gui/farhelm-gui/src/launcher/browse_tests.rs::undo_keeps_a_completed
 
 ### R-188T6: Notice generations
 
-Undo also checks the live launcher opening generation, so a mounted Clone or Replace reseed cannot receive another
-source's saved draft.
+A queued Undo belongs to the launcher opening that showed the notice. It cannot restore one source’s draft into another
+Clone or Replace with form.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::a_later_switch_clears_the_banner,
 test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::old_banner_buttons_leave_a_newer_reset_alone, review

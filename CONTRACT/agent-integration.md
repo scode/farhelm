@@ -64,7 +64,9 @@ conversations are captured and resumed is the sessions-restart part.
   not executable (older commands in detail). Grok gets no output and Antigravity gets an empty JSON object and newline.
   Both agents launch without hooks.
 - R-XCQ5R: Explicitly selecting Grok or Antigravity (TUI) offers Set up and launch, Launch without, Don't ask again,
-  once settings confirm setup off and the offer on.
+  once settings confirm setup off and the offer on. Picking another agent's model from the full Model list counts.
+  Recheck an unanswered offer, including a pending setup check, when its tab returns with the same agent or permission
+  Undo restores that choice. Wait until its tab is visible. Undo never repeats a cancelled or answered offer.
 - R-P8CTX: A launch pressed while Farhelm still reads whether to offer setup waits for that read: if there is nothing to
   ask it goes out with the destination set at the press (including by the same key) and any stop or replace permission
   shown then, or the launcher says why it cannot; it gives way to the offer if there is one. Closing the launcher or a
@@ -328,10 +330,21 @@ test:crates/farhelm-supervisor/src/agent_kind/persistent_hooks.rs::persistent_ho
 ### R-XCQ5R: The launcher's setup offer
 
 Picking another agent's model from the full Model list counts as an explicit selection. Returning to a tab that restores
-the same agent rechecks its unanswered offer.
+the same agent rechecks its unanswered offer. Undo after an agent choice, search pick or template does the same,
+immediately if the restored tab is already visible.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::choosing_an_antigravity_model_offers_hook_setup,
-test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::an_unanswered_hook_offer_survives_tab_round_trips
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::an_unanswered_hook_offer_survives_tab_round_trips,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::undo_after_a_chip_switch_rechecks_setup_without_restoring_launch,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::a_recent_setup_reveals_only_the_matching_parked_offer,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::a_delayed_tab_return_respects_input_since_the_template_pick,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::undo_to_command_rechecks_unanswered_setup,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::undo_restores_the_offer_parked_on_agent,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::undo_respects_later_command_choices,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::undo_after_setup_save_does_not_repeat_the_offer,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::undo_after_search_rechecks_an_open_antigravity_offer,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::undo_after_a_template_rechecks_only_displaced_offers,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::undo_never_turns_a_prefill_or_settled_offer_into_a_pick
 
 ### R-P8CTX: A launch pressed while the setup setting is read
 

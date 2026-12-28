@@ -1539,6 +1539,9 @@ impl Launcher {
                 folder_set,
                 model_set,
             }) => {
+                // A model retry can itself call changed(). Give Undo the displaced setup offers
+                // while they still belong to the choices from before the whole batch.
+                self.follow_escalation(switched_agent, escalation, notice_before, cx);
                 // An uncounted batch would leave an older button free to send these edits.
                 self.launch_revision += 1;
                 self.template_awaits_draw = true;
@@ -1573,12 +1576,14 @@ impl Launcher {
                 let unchanged = asked.is_some() && asked == self.request(false, source, cx);
                 let kept = if unchanged { self.yolo.take() } else { None };
                 self.changed(cx);
+                if self.draft.tab != agent_before.0 {
+                    self.recheck_hook_on_return(chosen, window, cx);
+                }
                 // During a preview there is no request to compare. In that case
                 // changed already kept the question if the draft stayed the same.
                 if kept.is_some() {
                     self.yolo = kept;
                 }
-                self.follow_escalation(switched_agent, escalation, notice_before, cx);
                 if let Some(name) = template {
                     self.search_box.source = Some(search::SetupSource::Template(name));
                 }
