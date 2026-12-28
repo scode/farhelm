@@ -435,7 +435,7 @@ use farhelm_proto::direct_agent::{
     DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentInput,
     DirectAgentOutput, DirectAgentPhase, IfWaiting, MidTurnBehavior, NoticeKind, PendingChange,
     PendingKind, PermissionOption, PermissionOptionKind, PermissionRequest, PromptIntent,
-    PromptRecording, QueuedPrompt, StopTarget, clear_refused, diff_common_lines,
+    PromptRecording, QueuedPrompt, StopReason, StopTarget, clear_refused, diff_common_lines,
     queued_prompt_bytes_with_intent,
 };
 use farhelm_proto::host_appearance::HostColor;
@@ -1321,6 +1321,30 @@ pub(crate) fn ended_draft(session: &str, on_dark: bool, cx: &App) -> Option<AnyE
 /// The editor's refusal in the app's own words alone, as a host sentence with no host part.
 fn refusal_sentence(words: impl Into<SharedString>) -> HostSentence {
     HostSentence::new(REFUSAL_ID).text(words)
+}
+
+/// An obstacle explains one attempt at `/clear` (R-QHC43). Readiness, reconnection and the list
+/// of offered commands each retire their own static note. Host refusals live in the transcript.
+#[derive(PartialEq, Eq)]
+enum ClearRefusal {
+    Static(&'static str),
+    Obstacle {
+        obstacle: ClearObstacle,
+        request: Option<String>,
+    },
+}
+
+/// The moment between two turns, when nothing runs or waits although the agent never went idle. The host
+/// ends one turn and starts the next in a single step but sends every event of that step on its own, so
+/// a viewer can stop to look anywhere in between ([`DirectAgentView::follow_hand_over`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HandOver {
+    None,
+    /// The host just listed a waiting message it could not deliver. If the queue empties next, that's
+    /// the message being dropped. No turn follows.
+    Lost,
+    /// A message left for the agent, and the start of its turn is still on its way here.
+    Due,
 }
 
 /// Why the editor refused the last submission or command, kept as its cause rather than as drawn text so that a later
@@ -2397,7 +2421,9 @@ pub struct DirectAgentView {
     pub(super) links: TranscriptLinks,
     /// Why the view refused /clear or a withdrawn pick. A line of its own,
     /// because a refused command must leave an existing upload warning visible.
-    clear_refusal: Option<SharedString>,
+    clear_refusal: Option<ClearRefusal>,
+    /// Whether the host has said it's starting the next message but not yet that the turn began.
+    hand_over: HandOver,
     /// The supervisor refused a `/clear`, which had emptied the editor as it went out. The next draw of the editor
     /// gives the command back ([`Self::put_clear_back`]).
     clear_back: bool,
@@ -2626,6 +2652,7 @@ impl DirectAgentView {
             selection: None,
             links,
             clear_refusal: None,
+            hand_over: HandOver::None,
             clear_back: false,
             clear_kind: DraftKind::Typed,
             cache: None,
@@ -3360,7 +3387,10 @@ impl DirectAgentView {
                 break;
             }
             match event {
-                StreamEvent::Output(output) => self.output(output, cx),
+                StreamEvent::Output(output) => {
+                    self.follow_hand_over(&output);
+                    self.output(output, cx);
+                }
                 StreamEvent::ReplayComplete => self.replay_ended(true, cx),
                 StreamEvent::ReplayIdle => self.replay_ended(false, cx),
                 StreamEvent::State(state) => self.stream_changed(state, cx),
@@ -3368,7 +3398,21 @@ impl DirectAgentView {
                 // counts a breach of the catch-up's shape (R-48NJ4, R-6TMK4).
                 StreamEvent::ProtocolFault => self.fail(chrome::UNDECODABLE, cx),
             }
+            // An agent can also begin another turn by itself right after one ends, with nothing to
+            // announce it. When both are here already, don't take the gap for the end of the work. Any
+            // other obstacle can end and return in one batch, and the second occurrence never refused
+            // a command.
+            if !matches!(
+                self.clear_refusal,
+                Some(ClearRefusal::Obstacle {
+                    obstacle: ClearObstacle::Working,
+                    ..
+                })
+            ) {
+                self.retire_clear_obstacle();
+            }
         }
+        self.retire_clear_obstacle();
         if self.closed().is_some() {
             let mut outbox = self.outbox.borrow_mut();
             put_back_gone(&mut outbox);
@@ -3623,12 +3667,12 @@ impl DirectAgentView {
         }
         // The still-starting refusal is stale once the agent is ready or the pane has closed (it exited, or its setup
         // failed or lost its session), by a live change or a reattach's snapshot: left up, it would contradict the
-        // activity line and the failure line beside it. Every other refusal still says what is wrong.
+        // activity line and the failure line beside it.
         if self.ready() || self.closed().is_some() {
             if self.refusal == Some(ViewRefusal::Static(NOT_READY_TEXT)) {
                 self.refusal = None;
             }
-            if self.clear_refusal.as_deref() == Some(NOT_READY_TEXT) {
+            if self.clear_refusal == Some(ClearRefusal::Static(NOT_READY_TEXT)) {
                 self.clear_refusal = None;
             }
         }
@@ -3927,7 +3971,7 @@ impl DirectAgentView {
         if self.refusal == Some(ViewRefusal::Static(NOT_CONNECTED_TEXT)) {
             self.refusal = None;
         }
-        if self.clear_refusal.as_deref() == Some(NOT_CONNECTED_TEXT) {
+        if self.clear_refusal == Some(ClearRefusal::Static(NOT_CONNECTED_TEXT)) {
             self.clear_refusal = None;
         }
         if self.faults > 0 {
@@ -4609,6 +4653,8 @@ impl DirectAgentView {
                 Some(cx.background_executor().now()),
                 || unreachable!("checked sending ID"),
             );
+            // Escape immediately takes this send out of the local clear check, before any host reply.
+            self.retire_clear_obstacle();
             if dispatch {
                 self.stop(
                     StopTarget::Prompt {
@@ -5852,7 +5898,7 @@ impl DirectAgentView {
                 written: false,
             };
         }
-        if self.clear_refusal.as_deref() == Some(PICK_WITHDRAWN_TEXT) {
+        if self.clear_refusal == Some(ClearRefusal::Static(PICK_WITHDRAWN_TEXT)) {
             self.clear_refusal = None;
         }
         self.keep_draft(cx);
@@ -5887,7 +5933,7 @@ impl DirectAgentView {
             Target::Draft | Target::Unhighlighted => self.slash.draft.kind.pick(),
         };
         if row.is_some_and(|row| !row.offered(self.transcript.meta())) {
-            self.clear_refusal = Some(PICK_WITHDRAWN_TEXT.into());
+            self.clear_refusal = Some(ClearRefusal::Static(PICK_WITHDRAWN_TEXT));
             cx.notify();
             return None;
         }
@@ -5971,7 +6017,7 @@ impl DirectAgentView {
         let clear = input == Some(DirectAgentInput::NewConversation);
         let refuse = |view: &mut Self, reason: &'static str, cx: &mut Context<Self>| {
             if clear {
-                view.clear_refusal = Some(reason.into());
+                view.clear_refusal = Some(ClearRefusal::Static(reason));
             } else {
                 view.refusal = Some(ViewRefusal::Static(reason));
             }
@@ -5995,7 +6041,10 @@ impl DirectAgentView {
             return refuse(self, NOT_SHOWN_TEXT, cx);
         }
         if clear && let Some(obstacle) = self.clear_obstacle() {
-            self.clear_refusal = Some(clear_refused(obstacle.reason()).into());
+            self.clear_refusal = Some(ClearRefusal::Obstacle {
+                obstacle,
+                request: self.clear_request(obstacle).map(str::to_owned),
+            });
             cx.notify();
             return;
         }
@@ -6046,6 +6095,75 @@ impl DirectAgentView {
         );
         self.follow_slash(false, window, cx);
         cx.notify();
+    }
+
+    /// Several requests can wait at once. The first one that blocks the command owns the
+    /// explanation, even when answering it leaves another request with identical wording.
+    fn clear_request(&self, obstacle: ClearObstacle) -> Option<&str> {
+        match obstacle {
+            ClearObstacle::Permission => self.transcript.ask().map(|q| q.request_id.as_str()),
+            ClearObstacle::Question => self
+                .transcript
+                .questions()
+                .iter()
+                .find(|q| q.blocking)
+                .map(|q| q.request_id.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Note a message on its way from the queue to the agent, before `output` is applied. The queue empties
+    /// just before the message's turn starts (R-6A50T), and a turn that a newer message replaces ends just
+    /// before that one's. Some hosts send a remark about the message in between.
+    ///
+    /// The queue also empties when a message is taken back or dropped. Then the agent is idle and nothing
+    /// may follow for a long time. A take-back names its message. A dropped one is listed as undelivered
+    /// right before the queue changes, while it still waits there.
+    fn follow_hand_over(&mut self, output: &DirectAgentOutput) {
+        self.hand_over = match output {
+            // A message the agent refused after taking it left the queue earlier. If the queue empties
+            // next, the one behind it is on its way.
+            DirectAgentOutput::Prompts { undelivered, .. }
+                if self.catch_up.is_none()
+                    && undelivered.iter().any(|lost| {
+                        self.transcript
+                            .held()
+                            .iter()
+                            .any(|held| held.prompt_id == lost.prompt_id)
+                    }) =>
+            {
+                HandOver::Lost
+            }
+            DirectAgentOutput::QueueUpdated {
+                prompts,
+                retracted: None,
+            } if prompts.is_empty() && self.hand_over != HandOver::Lost => HandOver::Due,
+            DirectAgentOutput::TurnFinished {
+                stop_reason: StopReason::Superseded,
+                ..
+            } => HandOver::Due,
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::Info,
+                ..
+            } => return,
+            _ => HandOver::None,
+        };
+    }
+
+    /// Forget advice that no longer applies, even if a different obstacle would refuse a new attempt.
+    /// During catch-up the snapshot can disagree with the still-unreconciled outbox. Only a live
+    /// attachment can settle the old explanation. Nothing here retries the command (R-QHC43).
+    ///
+    /// Work goes on while the host hands over the next message, so wait for the event after it.
+    fn retire_clear_obstacle(&mut self) {
+        if let Some(ClearRefusal::Obstacle { obstacle, request }) = &self.clear_refusal
+            && self.is_live()
+            && !(*obstacle == ClearObstacle::Working && self.hand_over == HandOver::Due)
+            && (self.clear_obstacle() != Some(*obstacle)
+                || self.clear_request(*obstacle) != request.as_deref())
+        {
+            self.clear_refusal = None;
+        }
     }
 
     /// What this view can see in the way of a `/clear`, in the supervisor's order and words, so that the user never has
@@ -7174,6 +7292,8 @@ impl DirectAgentView {
             self.experimental = experimental;
             self.agent = agent;
             self.exit = exit;
+            // Guarded setup advice depends on whether Restart is available.
+            self.retire_clear_obstacle();
             cx.notify();
         }
         let approvals_open = approval_card_open(cx);
@@ -10407,8 +10527,16 @@ impl DirectAgentView {
                 .text_color(tone_color(Tone::Warning))
         };
         self.clear_refusal
-            .clone()
-            .map(|reason| line().child(HostSentence::new(CLEAR_REFUSAL_ID).text(reason)))
+            .as_ref()
+            .map(|refusal| {
+                let reason: SharedString = match refusal {
+                    ClearRefusal::Static(words) => (*words).into(),
+                    ClearRefusal::Obstacle { obstacle, .. } => {
+                        clear_refused(obstacle.reason()).into()
+                    }
+                };
+                line().child(HostSentence::new(CLEAR_REFUSAL_ID).text(reason))
+            })
             .into_iter()
     }
 
@@ -11664,7 +11792,7 @@ impl Render for DirectAgentView {
         // A withdrawn default stays selected without becoming a pick. Its
         // note can go when the list returns or the menu goes away. A pick
         // still needs the note after a close.
-        if self.clear_refusal.as_deref() == Some(PICK_WITHDRAWN_TEXT)
+        if self.clear_refusal == Some(ClearRefusal::Static(PICK_WITHDRAWN_TEXT))
             && self
                 .slash
                 .shown()

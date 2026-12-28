@@ -21740,7 +21740,8 @@ fn clear_asks_for_a_new_conversation_and_keeps_the_attachments(cx: &mut TestAppC
 /// its own refusals the same way.
 ///
 /// Spec: for each thing that can stand in the way, `/clear` and Enter send nothing. The draft and its chip stay, what
-/// waits still waits, and the note beside the editor gives the reason. The next edit retires it.
+/// waits still waits, and the note beside the editor gives the reason. An edit dismisses it. On a second
+/// attempt a live change of reason must do the same without an edit or a retry.
 #[gpui::test]
 fn a_clear_with_something_in_the_way_keeps_the_draft(cx: &mut TestAppContext) {
     let idle = || snapshot(Vec::new(), None, Vec::new());
@@ -21810,6 +21811,7 @@ fn a_clear_with_something_in_the_way_keeps_the_draft(cx: &mut TestAppContext) {
         ),
     ];
     for (case, snapshot, obstacle) in cases {
+        let running = matches!(&snapshot, DirectAgentOutput::Snapshot(s) if s.turn.is_some());
         let mut app = cx.new_app();
         let mut h = harness(&mut app);
         h.attach(snapshot);
@@ -21836,8 +21838,336 @@ fn a_clear_with_something_in_the_way_keeps_the_draft(cx: &mut TestAppContext) {
         );
         keys(h.cx, "backspace");
         assert!(!h.has_element(CLEAR_REFUSAL_ID), "{case}");
+        assert!(h.editor_focused(), "{case}");
+        h.submit("r");
+        assert_eq!(
+            test_support::label(h.cx, CLEAR_REFUSAL_ID),
+            Some(clear_refused(obstacle.reason())),
+            "{case}"
+        );
+        match obstacle {
+            ClearObstacle::Working => {
+                if !held.is_empty() {
+                    // Taken back rather than sent. A message on its way to the agent is still work.
+                    h.send(retracted(&[], 1, 1));
+                    if running {
+                        // Removing the queue alone doesn't change the advice while work continues.
+                        assert!(h.has_element(CLEAR_REFUSAL_ID));
+                    }
+                }
+                if running {
+                    h.send(turn_one_done());
+                }
+            }
+            ClearObstacle::Permission => h.send(resolved("r1", "o-once")),
+            ClearObstacle::SettingUp { waiting: true, .. } => h.send(queue_updated(&[], 1)),
+            ClearObstacle::SettingUp { restart: true, .. } => h.offer_restart("no_resume_command"),
+            ClearObstacle::SettingUp { .. } | ClearObstacle::Setting | ClearObstacle::Clearing => {
+                h.send(DirectAgentOutput::PendingChanged { pending: None });
+            }
+            ClearObstacle::ConfirmingSetting | ClearObstacle::Question => unreachable!(),
+        }
+        assert!(!h.has_element(CLEAR_REFUSAL_ID), "{case}");
+        assert_eq!(h.draft_text(), "/clear", "{case}");
+        assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"], "{case}");
+        assert!(h.sent().is_empty(), "{case}");
         app.quit();
     }
+}
+
+/// Two permissions can look like a single wait at draw time. Resolving the first must retire
+/// its clear refusal even when the next arrives in the same batch. The upload failure still
+/// matters, and neither the command nor an answer should go out (R-QHC43).
+#[gpui::test]
+fn a_clear_refusal_does_not_carry_over_to_the_next_permission(cx: &mut TestAppContext) {
+    use crate::terminal::attachments::STRIP_ID;
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    h.fail_upload();
+    let upload = test_support::label(h.cx, STRIP_ID).unwrap();
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r1", None,
+    )));
+    assert!(h.editor_focused());
+    h.submit("/clear");
+    assert_eq!(
+        test_support::label(h.cx, CLEAR_REFUSAL_ID),
+        Some(clear_refused(ClearObstacle::Permission.reason()))
+    );
+    let view = h.view.clone();
+    h.cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.deliver_batch_now(
+                vec![
+                    resolved("r1", "o-once"),
+                    DirectAgentOutput::PermissionRequested(three_way_ask("r2", None)),
+                ],
+                cx,
+            );
+        });
+    });
+    settle(h.cx);
+    assert!(!h.has_element(CLEAR_REFUSAL_ID));
+    assert_eq!(test_support::label(h.cx, STRIP_ID), Some(upload));
+    assert!(h.editor_focused());
+    assert_eq!(h.draft_text(), "/clear");
+    assert!(h.sent().is_empty());
+}
+
+/// The host starts the next message in the same step that ends the previous turn. For a moment nothing
+/// runs and nothing waits. The agent never went idle, so the draft must keep its explanation until
+/// the work really ends (R-QHC43).
+///
+/// The events of that step can reach the app together or apart. Break them up at every point, for a
+/// queued message, for Codex (which starts the turn before it echoes the message and can remark on it
+/// first), for a message that replaces the running turn, and for one queued behind a message that Codex
+/// took and then refused.
+#[gpui::test]
+fn a_clear_refusal_survives_the_step_between_two_turns(cx: &mut TestAppContext) {
+    use farhelm_proto::direct_agent::{After, Undelivered};
+    let started = || DirectAgentOutput::TurnStarted {
+        turn: 2,
+        started_at_ms: 1,
+    };
+    let steps: [fn() -> Vec<DirectAgentOutput>; 4] = [
+        || {
+            vec![
+                turn_one_done(),
+                DirectAgentOutput::Prompts {
+                    ledger: "test-ledger".into(),
+                    accepted: 2,
+                    record: Vec::new(),
+                    undelivered: vec![Undelivered {
+                        prompt_id: "refused".into(),
+                        text: Some("refused".into()),
+                        attachments: Vec::new(),
+                        missing_files: 0,
+                        uncertain: false,
+                        after: After::First,
+                    }],
+                    last: true,
+                },
+                queue_updated(&[], 1),
+            ]
+        },
+        || {
+            vec![
+                turn_one_done(),
+                queue_updated(&[], 1),
+                echo("next", Some("1".into())),
+            ]
+        },
+        || {
+            vec![
+                turn_one_done(),
+                queue_updated(&[], 1),
+                DirectAgentOutput::Notice {
+                    kind: NoticeKind::Info,
+                    text: "about the message".into(),
+                },
+            ]
+        },
+        || {
+            vec![
+                queue_updated(&[], 1),
+                DirectAgentOutput::TurnFinished {
+                    turn: 1,
+                    stop_reason: StopReason::Superseded,
+                    finished_at_ms: None,
+                },
+                echo("next", Some("1".into())),
+            ]
+        },
+    ];
+    for (index, step) in steps.into_iter().enumerate() {
+        for first in 1..=4 {
+            let case = format!("step {index}, first {first} together");
+            let mut app = cx.new_app();
+            let mut h = harness(&mut app);
+            h.attach(holding(
+                snapshot(Vec::new(), turn_one(), Vec::new()),
+                &["next"],
+            ));
+            h.choose();
+            assert!(h.editor_focused());
+            h.submit("/clear");
+            let refused = Some(clear_refused(ClearObstacle::Working.reason()));
+            assert_eq!(test_support::label(h.cx, CLEAR_REFUSAL_ID), refused);
+            let mut events = step();
+            events.push(started());
+            let rest = events.split_off(first);
+            for batch in [events, rest] {
+                let view = h.view.clone();
+                h.cx.update(|_, cx| {
+                    view.update(cx, |view, cx| view.deliver_batch_now(batch, cx));
+                });
+                settle(h.cx);
+                assert_eq!(
+                    test_support::label(h.cx, CLEAR_REFUSAL_ID),
+                    refused,
+                    "{case}"
+                );
+            }
+            assert_eq!(
+                h.read(|v, _| v.transcript().turn().map(|turn| turn.turn)),
+                Some(2)
+            );
+            assert!(h.held().is_empty());
+            h.send(DirectAgentOutput::TurnFinished {
+                turn: 2,
+                stop_reason: StopReason::EndTurn,
+                finished_at_ms: Some(2),
+            });
+            assert!(!h.has_element(CLEAR_REFUSAL_ID), "{case}");
+            assert_eq!(h.draft_text(), "/clear");
+            assert!(h.sent().is_empty());
+            app.quit();
+        }
+    }
+}
+
+/// The last waiting message can leave the queue without going to the agent. Nothing more may come from
+/// an idle agent, so its clear refusal must go at once rather than wait for a turn (R-QHC43).
+#[gpui::test]
+fn a_clear_refusal_ends_with_a_message_that_never_went(cx: &mut TestAppContext) {
+    use farhelm_proto::direct_agent::{After, Undelivered};
+    let dropped = DirectAgentOutput::Prompts {
+        ledger: "test-ledger".into(),
+        accepted: 1,
+        record: Vec::new(),
+        undelivered: vec![Undelivered {
+            prompt_id: "1".into(),
+            text: Some("next".into()),
+            attachments: Vec::new(),
+            missing_files: 0,
+            uncertain: false,
+            after: After::First,
+        }],
+        last: true,
+    };
+    for events in [
+        vec![retracted(&[], 1, 1)],
+        vec![dropped, queue_updated(&[], 1)],
+    ] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(holding(snapshot(Vec::new(), None, Vec::new()), &["next"]));
+        h.choose();
+        h.submit("/clear");
+        assert!(h.has_element(CLEAR_REFUSAL_ID));
+        for event in events {
+            h.send(event);
+        }
+        assert!(h.held().is_empty());
+        assert!(!h.has_element(CLEAR_REFUSAL_ID));
+        assert_eq!(h.draft_text(), "/clear");
+        assert!(h.sent().is_empty());
+        app.quit();
+    }
+}
+
+/// When two permissions overlap, there's no gap in the wait to tell us the first one ended.
+/// Its advice must disappear whether we see the answer live or reconnect to the second request.
+#[gpui::test]
+fn a_clear_refusal_tracks_the_first_of_two_permissions(cx: &mut TestAppContext) {
+    for reconnect in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        h.choose();
+        h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+            "r1", None,
+        )));
+        assert!(h.editor_focused());
+        h.submit("/clear");
+        assert_eq!(
+            test_support::label(h.cx, CLEAR_REFUSAL_ID),
+            Some(clear_refused(ClearObstacle::Permission.reason()))
+        );
+        h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+            "r2", None,
+        )));
+        assert!(h.has_element(CLEAR_REFUSAL_ID));
+        if reconnect {
+            h.fake().drop_proven_link();
+            settle(h.cx);
+            h.attach(snapshot(
+                Vec::new(),
+                turn_one(),
+                vec![three_way_ask("r2", None)],
+            ));
+        } else {
+            h.send(resolved("r1", "o-once"));
+        }
+        assert_eq!(
+            h.read(|v, _| v.transcript().ask().unwrap().request_id.clone()),
+            "r2"
+        );
+        assert!(!h.has_element(CLEAR_REFUSAL_ID));
+        assert_eq!(h.draft_text(), "/clear");
+        assert!(h.sent().is_empty());
+        app.quit();
+    }
+}
+
+/// A successful clear takes effect on a new attachment. That conversation must start without
+/// the second attempt's stale advice and without silently acting on the retained draft.
+#[gpui::test]
+fn a_new_conversation_retires_the_second_clear_refusal(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    assert!(h.editor_focused());
+    h.submit("/clear");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    h.submit("/clear");
+    assert_eq!(
+        test_support::label(h.cx, CLEAR_REFUSAL_ID),
+        Some(clear_refused(ClearObstacle::Clearing.reason()))
+    );
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    let DirectAgentOutput::Snapshot(mut next) = snapshot(Vec::new(), None, Vec::new()) else {
+        unreachable!()
+    };
+    next.conversation = 1;
+    h.attach(DirectAgentOutput::Snapshot(next));
+    assert!(h.read(|view, _| view.is_live()));
+    assert!(!h.has_element(CLEAR_REFUSAL_ID));
+    assert_eq!(h.draft_text(), "/clear");
+    assert!(h.sent().is_empty());
+}
+
+/// Reconnecting to the same work must keep the explanation. On an idle reconnect even the
+/// snapshot and prompt record together are provisional until replay ends (R-48NJ4). Only then
+/// should the explanation disappear, leaving the draft for a deliberate retry.
+#[gpui::test]
+fn a_clear_refusal_waits_for_complete_catch_up(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    assert!(h.editor_focused());
+    h.submit("/clear");
+    assert!(h.has_element(CLEAR_REFUSAL_ID));
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    assert!(h.read(|view, _| view.is_live()));
+    assert!(h.has_element(CLEAR_REFUSAL_ID));
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.fake().attach();
+    deliver(&mut h.fake(), snapshot(Vec::new(), None, Vec::new()));
+    h.present();
+    assert!(!h.read(|view, _| view.is_live()));
+    assert!(h.has_element(CLEAR_REFUSAL_ID));
+    h.fake().replay_complete();
+    h.present();
+    assert!(h.read(|view, _| view.is_live()));
+    assert!(!h.has_element(CLEAR_REFUSAL_ID));
+    assert_eq!(h.draft_text(), "/clear");
+    assert!(h.sent().is_empty());
 }
 
 /// A second clear must stay in the editor even before the host reports the first one pending.
@@ -21911,8 +22241,9 @@ fn a_full_queue_after_clear_explains_why_the_app_never_sent_the_prompt(cx: &mut 
 /// Why: R-QHC43. A stop can still be on its way when the user asks to clear.
 /// The host decides whether the work has stopped by the time it gets the command.
 ///
-/// Spec: right after `mine` goes to an idle agent, `/clear` is refused as busy. Escape asks to stop `mine`, and with
-/// nothing heard of it `/clear` goes out.
+/// Spec: right after `mine` goes to an idle agent, `/clear` is refused as busy. Closing the menu keeps that
+/// explanation. The next Escape asks to stop `mine` and retires the explanation before the host replies.
+/// Only a fresh Enter sends the command.
 #[gpui::test]
 fn a_clear_steps_over_a_prompt_already_asked_to_stop(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -21926,10 +22257,19 @@ fn a_clear_steps_over_a_prompt_already_asked_to_stop(cx: &mut TestAppContext) {
         test_support::label(h.cx, CLEAR_REFUSAL_ID),
         Some(clear_refused(ClearObstacle::Working.reason()))
     );
-    keys(h.cx, "ctrl-c");
+    assert!(h.menu_open());
+    keys(h.cx, "escape");
+    assert!(!h.menu_open());
+    assert!(h.has_element(CLEAR_REFUSAL_ID));
+    assert!(h.sent().is_empty());
+    assert!(h.editor_focused());
+    // Get past the menu's Escape guard (R-REG31) so the next press targets the send.
+    advance(h.cx, Duration::from_millis(501));
     h.stop_newest();
+    assert!(!h.has_element(CLEAR_REFUSAL_ID));
+    assert_eq!(h.draft_text(), "/clear");
     assert_eq!(h.in_flight(), ["mine"], "the premise: nothing heard of it");
-    h.submit("/clear");
+    keys(h.cx, "enter");
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
 }
 
