@@ -45,6 +45,11 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- **Prove whether direct Claude can start and survive reconnects.** Exercise the official SDK with a local scripted
+  provider and a waiting permission request behind the real agent host. Record what works and what prevents a safe
+  launch. Keep terminal Claude unchanged and direct launches unavailable. Effort: `efforts/direct-agent-experience.md`.
+  Plan: `plans/queue/claude-host-proof.md`.
+
 - **Choose Model, Effort and Permissions above the agent prompt.** Match the reviewed menus, share permission choices
   with `/permission` and distinguish native settings from Farhelm's risk assessment. Effort:
   `efforts/direct-agent-experience.md`. Plan: `plans/queue/prompt-setting-help.md`.
