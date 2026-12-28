@@ -1290,12 +1290,12 @@ fn a_save_refused_while_the_file_is_checked_does_not_hide_the_answer(cx: &mut Te
         if accepted {
             super::tests::type_a_checkout_draft(&mut helm, cx);
         } else {
-            // The refusal dropped the first round's draft and read the command again, so answer that and retype.
+            // The first round left a draft. Its reload must unlock it for the second Save.
             let read = super::tests::sent_reads(&mut helm);
             assert_eq!(read.len(), 1, "the premise: one read-back: {read:?}");
             helm.reply(read[0].0, 200, Some(serde_json::json!({ "command": null })));
             click_section(cx, Section::Checkouts);
-            super::tests::fill(cx, "checkout-post-clone", "make setup");
+            assert_eq!(super::tests::text(cx, Field::PostClone), "make setup");
         }
         click(cx, super::tests::CHECKOUTS_SAVE);
         let saves = sent(&mut helm);
@@ -3159,15 +3159,19 @@ fn a_closing_save_leaves_an_export_failure_for_later_after_moving_on(cx: &mut Te
     }
 }
 
-/// A refused command leaves no dirty draft once the field reloads. Only the unseen refusal can then prevent
-/// Close from skipping the error.
+/// Another writer saved the same command. With no edit left after reload, only the unseen
+/// refusal can prevent Close from skipping the error.
 fn refuse_closing_command(helm: &mut FakeHelm, cx: &mut VisualTestContext, save: u64) {
-    helm.reply(save, 400, Some(serde_json::json!("command refused")));
+    helm.reply(save, 503, Some(serde_json::json!("command refused")));
     settle(cx);
     let reads = super::tests::sent_reads(helm);
     assert_eq!(reads.len(), 1, "{reads:?}");
     assert_eq!(reads[0].1, "/api/checkout-post-clone");
-    helm.reply(reads[0].0, 200, Some(serde_json::json!({"command": null})));
+    helm.reply(
+        reads[0].0,
+        200,
+        Some(serde_json::json!({"command": "make setup"})),
+    );
     settle(cx);
 }
 
@@ -3198,7 +3202,7 @@ fn close_reveals_a_hidden_closing_save_refusal_before_the_export_failure(cx: &mu
     close_after_failure(cx);
 }
 
-/// A refused folder save drops the draft, so neither that failure nor the export failure has a remaining edit to
+/// The reloaded folder matches the draft, so neither that failure nor the export failure has a remaining edit to
 /// keep Settings open. Each needs a turn of its own before Close can work.
 #[gpui::test]
 fn close_shows_a_refused_save_and_a_failed_export_in_turn(cx: &mut TestAppContext) {

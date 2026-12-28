@@ -1995,6 +1995,40 @@ fn a_checkout_create_too_large_to_send_shows_the_helms_words_alone(cx: &mut Test
     assert!(to(&after, "/api/sessions").is_empty(), "nothing sent again");
 }
 
+/// A CLI path can end in a space. If it matches the draft, even an apparently redundant
+/// Save would trim it and replace the newly discovered folder without a choice.
+#[gpui::test]
+fn a_matching_inline_reload_cannot_trim_the_saved_folder(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_on(cx, command_draft(1));
+    show_inline_setup(&mut helm, cx);
+    test_support::click(cx, "checkout-folder");
+    cx.simulate_input("/work ");
+    test_support::click(cx, "checkout-folder-save");
+    let writes = sent(&mut helm, cx);
+    assert_eq!(writes.len(), 1);
+    assert_eq!(
+        writes[0].body,
+        Some(json!({"root": "/work", "expected": null}))
+    );
+    helm.reply(writes[0].id, 409, Some(json!("Changed elsewhere")));
+    settle(cx);
+    let reads = sent(&mut helm, cx);
+    assert_eq!(reads.len(), 1);
+    helm.reply(
+        reads[0].id,
+        200,
+        Some(json!({"root": "/work ", "compare_on_save": true})),
+    );
+    settle(cx);
+    let history = sent(&mut helm, cx);
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].path, "/api/launch-history?host=1");
+    assert!(name_of(cx, "checkout-folder-comparison").is_some());
+    test_support::show_next_frame(cx);
+    click_in_body(cx, "checkout-folder-save");
+    assert!(sent(&mut helm, cx).is_empty());
+}
+
 /// Submit the inline setup with a repository already chosen and its preview refused for lack of a folder.
 /// This is the state the launcher has to recover from after either a save or a CLI change.
 fn submit_inline_setup(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext, u64) {
@@ -2009,6 +2043,9 @@ fn submit_inline_setup_in(
 ) -> (FakeHelm, &mut VisualTestContext, u64) {
     show_inline_setup(&mut helm, cx);
     test_support::click(cx, "checkout-folder");
+    assert!(read(cx, |launcher, window, cx| launcher
+        .checkout_default_field()
+        .is_some_and(|field| field.read(cx).focused(window, cx))));
     test_support::keys(cx, "~ / c h e c k o u t s");
     test_support::click(cx, "checkout-folder-save");
     let put = sent(&mut helm, cx);
@@ -2108,7 +2145,7 @@ fn assert_single_refreshed_preview(helm: &mut FakeHelm, cx: &mut VisualTestConte
     helm.reply(preview.id, 200, Some(preview_reply(cwd, "bar-1", 4)));
     settle(cx);
     assert_eq!(checkout_folder(cx), cwd);
-    assert!(to(&sent(helm, cx), PREVIEW).is_empty());
+    assert!(sent(helm, cx).is_empty(), "a preview alone starts nothing");
 }
 
 /// This one launcher must be usable as soon as its setup succeeds. Saving must check the preview and
@@ -2542,13 +2579,15 @@ fn new_sandbox_uses_global_repositories_without_the_source_hosts_checkout_folder
     );
 }
 
-/// A CLI change can resolve a failed preview while the launcher is open. The stale save must be refused,
-/// but the folder discovered by the refetch still lets the launcher refresh that preview and dismiss setup.
+/// A CLI change can end setup without resolving the user's edit. The preview follows the saved default and then
+/// the next host's override. The refused edit stays available separately, and only an explicit Save after review
+/// can replace the default. Neither the refusal nor the correction should launch the session.
 #[gpui::test]
 fn a_stale_inline_checkout_save_refreshes_the_preview_and_keeps_the_refusal(
     cx: &mut TestAppContext,
 ) {
-    let (mut helm, cx, save) = submit_inline_setup(cx);
+    let (helm, cx) = launcher_with_hosts(cx, command_draft(1), fixture_hosts(&[0, 9]));
+    let (mut helm, cx, save) = submit_inline_setup_in(helm, cx);
     let reason = "This checkout setting changed elsewhere.";
     helm.reply(save, 409, Some(json!(reason)));
     settle(cx);
@@ -2557,6 +2596,7 @@ fn a_stale_inline_checkout_save_refreshes_the_preview_and_keeps_the_refusal(
         panic!("one refetch should follow the refusal: {reads:?}");
     };
     assert_eq!(get.path, "/api/checkout-root");
+    assert_eq!(get.method, farhelm_helm_client::Method::Get);
     helm.reply(
         get.id,
         200,
@@ -2573,9 +2613,117 @@ fn a_stale_inline_checkout_save_refreshes_the_preview_and_keeps_the_refusal(
     assert_single_refreshed_preview(&mut helm, cx, "/home/user/cli/bar-1");
     assert!(cx.debug_bounds("launcher-checkout-setup").is_none());
     assert_eq!(
-        test_support::label(cx, "launcher-checkout-setup-refused").as_deref(),
+        test_support::label(cx, "checkout-folder-error").as_deref(),
         Some(reason)
     );
+    assert!(name_of(cx, "launcher-checkout-default-note").is_some());
+    assert!(name_of(cx, "checkout-folder-comparison").is_some_and(|words| words.contains("~/cli")));
+    let field = read(cx, |launcher, _, _| launcher.checkout_default_field())
+        .expect("the refused edit still has its original field");
+    assert_eq!(cx.update(|_, cx| field.read(cx).text(cx)), "~/checkouts");
+    test_support::show_next_frame(cx);
+    click_in_body(cx, "checkout-folder-save");
+    assert!(
+        sent(&mut helm, cx).is_empty(),
+        "Save cannot accept the change"
+    );
+
+    // Host10 already has its own folder. Its history reports that setup is unnecessary, and its preview
+    // uses that override both before and after the user corrects the default.
+    click_in_body(cx, "launcher-host");
+    test_support::click(cx, "launcher-host-option-10");
+    assert_eq!(draft(cx).host, Some(10));
+    let requests = sent(&mut helm, cx);
+    assert_eq!(to(&requests, "/api/launch-history?host=10").len(), 1);
+    assert_eq!(to(&requests, PREVIEW).len(), 1);
+    let override_path = "/srv/override/bar-1";
+    let override_preview = |revision| {
+        let mut reply = preview_reply(override_path, "bar-1", revision);
+        reply["host"] = json!("10");
+        reply["installation_identity"] = json!("identity10");
+        reply
+    };
+    for request in requests {
+        let body = match request.path.as_str() {
+            "/api/launch-history?host=10" => checkout_host_history(false, 4),
+            PREVIEW => override_preview(4),
+            other => panic!("unexpected command on host change: {other}"),
+        };
+        helm.reply(request.id, 200, Some(body));
+    }
+    settle(cx);
+    assert!(cx.debug_bounds("launcher-checkout-setup").is_none());
+    assert_eq!(checkout_folder(cx), override_path);
+    click_in_body(cx, "checkout-folder");
+    assert!(cx.update(|window, cx| field.read(cx).focused(window, cx)));
+    test_support::keys(cx, "ctrl-e 2");
+    assert_eq!(cx.update(|_, cx| field.read(cx).text(cx)), "~/checkouts2");
+    // click_in_body scrolls and clicks without presenting a frame. Both the edited comparison
+    // and the newly available Save need their own presentation before a press can authorize them.
+    test_support::show_next_frame(cx);
+    // Keep my edit goes away once pressed. Focus has to land in the kept text. Recovery to the closest control
+    // took it to the Host picker instead, where a second Enter would act on something else.
+    for _ in 0..5 {
+        if test_support::focus_in(cx, "checkout-folder-keep") {
+            break;
+        }
+        test_support::keys(cx, "tab");
+    }
+    assert!(test_support::focus_in(cx, "checkout-folder-keep"));
+    test_support::keys(cx, "enter");
+    test_support::show_next_frame(cx);
+    assert!(
+        cx.update(|window, cx| field.read(cx).focused(window, cx)),
+        "focus went to {:?}",
+        test_support::focused_id(cx)
+    );
+    test_support::keys(cx, "enter");
+    test_support::show_next_frame(cx);
+    assert_eq!(cx.update(|_, cx| field.read(cx).text(cx)), "~/checkouts2");
+    assert!(name_of(cx, "checkout-folder-comparison").is_none());
+    assert!(
+        sent(&mut helm, cx).is_empty(),
+        "Keep only acknowledges the new base"
+    );
+    assert_eq!(checkout_folder(cx), override_path);
+    click_in_body(cx, "checkout-folder-save");
+    let writes = sent(&mut helm, cx);
+    let [write] = writes.as_slice() else {
+        panic!("one explicit correction: {writes:?}");
+    };
+    assert_eq!(write.method, farhelm_helm_client::Method::Put);
+    assert_eq!(write.path, "/api/checkout-root");
+    assert_eq!(
+        write.body,
+        Some(json!({"root": "~/checkouts2", "expected": "~/cli"}))
+    );
+    helm.reply(write.id, 204, None);
+    settle(cx);
+    let reads = sent(&mut helm, cx);
+    assert_eq!(to(&reads, "/api/launch-history?host=10").len(), 1);
+    assert_eq!(to(&reads, "/api/checkout-root").len(), 1);
+    for request in reads {
+        assert_eq!(request.method, farhelm_helm_client::Method::Get);
+        let body = match request.path.as_str() {
+            "/api/launch-history?host=10" => checkout_host_history(false, 5),
+            "/api/checkout-root" => json!({"root": "~/checkouts2", "compare_on_save": true}),
+            other => panic!("unexpected command before the new revision: {other}"),
+        };
+        helm.reply(request.id, 200, Some(body));
+    }
+    settle(cx);
+    let refreshed = sent(&mut helm, cx);
+    let [preview] = refreshed.as_slice() else {
+        panic!("one preview after the correction: {refreshed:?}");
+    };
+    assert_eq!(preview.path, PREVIEW);
+    assert_eq!(preview.body.as_ref().unwrap()["host"], json!(10));
+    helm.reply(preview.id, 200, Some(override_preview(5)));
+    settle(cx);
+    assert_eq!(checkout_folder(cx), override_path);
+    assert!(cx.debug_bounds("launcher-checkout-setup").is_none());
+    assert!(cx.debug_bounds("checkout-folder").is_none());
+    assert!(sent(&mut helm, cx).is_empty());
 }
 
 /// A Codex launch with YOLO chosen, into a managed checkout of `acme/bar` previewed ready, launched, refused for YOLO by

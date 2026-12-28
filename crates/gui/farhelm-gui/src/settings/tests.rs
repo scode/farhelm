@@ -5015,6 +5015,24 @@ pub(super) fn show_checkouts(
     command: Value,
     spare: bool,
 ) {
+    show_checkout_replies(
+        helm,
+        cx,
+        json!({"root": root}),
+        json!({"command": command}),
+        spare,
+    );
+}
+
+/// Supply each GET body as a whole so the fixture can distinguish a helm advertising
+/// compare-on-save from one predating it.
+fn show_checkout_replies(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    folder_reply: Value,
+    command_reply: Value,
+    spare: bool,
+) {
     open_settings(cx);
     click_section(cx, Section::Checkouts);
     let reads = sent_reads(helm);
@@ -5023,8 +5041,8 @@ pub(super) fn show_checkouts(
         paths, CHECKOUT_READS,
         "the premise: Checkouts read its routes"
     );
-    helm.reply(reads[0].0, 200, Some(json!({ "root": root })));
-    helm.reply(reads[1].0, 200, Some(json!({ "command": command })));
+    helm.reply(reads[0].0, 200, Some(folder_reply));
+    helm.reply(reads[1].0, 200, Some(command_reply));
     helm.reply(reads[2].0, 200, Some(json!({ "enabled": spare })));
     settle(cx);
 }
@@ -5231,83 +5249,156 @@ fn the_folder_saves_an_edited_draft_trimmed_and_reads_it_back(cx: &mut TestAppCo
     assert_eq!(body, json!({ "root": null }), "an empty folder clears it");
 }
 
-/// Validation failures discard the edit just like a conflict. The alert must survive a fresh read and a section
-/// switch, and an untouched Save must never replay the rejected path.
+/// Unlike the older helm in `show_checkouts`, advertise comparison on both fields so a write
+/// has to carry the exact value the editor last read, including null.
+fn show_guarded_checkouts(helm: &mut FakeHelm, cx: &mut VisualTestContext, command: Value) {
+    show_checkout_replies(
+        helm,
+        cx,
+        json!({"root": null, "compare_on_save": true}),
+        json!({"command": command, "compare_on_save": true}),
+        true,
+    );
+}
+
+/// A relative path needs a correction. Keep it and the helm's reason through reload and a section
+/// switch. With the folder still unset, correcting it and pressing Save suffices.
 #[gpui::test]
-fn a_refused_folder_discards_its_draft_and_keeps_the_reason_across_sections(
-    cx: &mut TestAppContext,
-) {
+fn a_refused_folder_keeps_its_draft_and_reason_across_sections(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
     show_checkouts(&mut helm, cx, Value::Null, Value::Null, true);
     type_into(cx, Field::Folder, "relative-folder");
     click(cx, CHECKOUTS_SAVE);
-    let (id, _) = one_put(&mut helm, Field::Folder.path());
+    let (id, body) = one_put(&mut helm, Field::Folder.path());
+    assert_eq!(body, json!({"root": "relative-folder"}));
     let reason = "fixture: not the relative path 'relative-folder'";
     helm.reply(id, 400, Some(json!(reason)));
     settle(cx);
-    let reads = sent_reads(&mut helm);
-    assert_eq!(reads.len(), 1);
-    assert_eq!(reads[0].1, Field::Folder.path());
-    assert_eq!(
-        text(cx, Field::Folder),
-        "",
-        "the rejected path was discarded"
-    );
-    helm.reply(reads[0].0, 200, Some(json!({ "root": "~/current" })));
-    settle(cx);
-    for _ in 0..2 {
-        assert_eq!(text(cx, Field::Folder), "~/current");
+    let (read, _) = one_command(&mut helm, Method::Get, Field::Folder.path());
+    for reloaded in [false, true] {
+        if reloaded {
+            helm.reply(read, 200, Some(json!({ "root": null })));
+            settle(cx);
+        }
+        click_section(cx, Section::Sessions);
+        assert_eq!(
+            checkouts_row(cx).as_deref(),
+            Some("Checkouts (unsaved changes)")
+        );
+        click_section(cx, Section::Checkouts);
+        assert_eq!(text(cx, Field::Folder), "relative-folder");
         assert_eq!(
             label_of(cx, "checkout-folder-error").as_deref(),
             Some(reason)
         );
-        click(cx, section_button(Section::Sessions));
-        click(cx, section_button(Section::Checkouts));
+        assert!(!drawn(cx, "checkout-folder-saved"));
     }
+    assert_eq!(sent(&mut helm), [], "no automatic retry");
+    fill(cx, Field::Folder.selector(), "~/relative-folder");
+    click(cx, CHECKOUTS_SAVE);
+    let (save, body) = one_put(&mut helm, Field::Folder.path());
+    assert_eq!(body, json!({"root": "~/relative-folder"}));
+    helm.reply(save, 204, None);
+    settle(cx);
+    let (read, _) = one_command(&mut helm, Method::Get, Field::Folder.path());
+    helm.reply(read, 200, Some(json!({"root": "~/relative-folder"})));
+    settle(cx);
+    assert_eq!(text(cx, Field::Folder), "~/relative-folder");
+    assert!(!drawn(cx, "checkout-folder-error"));
+    assert!(drawn(cx, "checkout-folder-saved"));
     assert!(!drawn(cx, CHECKOUTS_SAVE));
+}
+
+/// Keep Save in the tab order during a refusal. A real press must leave the helm idle.
+fn assert_checkout_save_busy(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    assert!(
+        frame(cx)
+            .iter()
+            .any(|node| node.element_id.as_deref() == Some(CHECKOUTS_SAVE) && node.disabled)
+    );
+    click(cx, CHECKOUTS_SAVE);
+    assert_eq!(sent(helm), []);
+}
+
+/// Validation can fail before the helm compares the base. Even a 400 needs a comparison if
+/// the folder changed. Discarding that field must leave the queued command alone.
+#[gpui::test]
+fn a_refused_folder_stops_the_page_save_before_the_command(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    show_guarded_checkouts(&mut helm, cx, Value::Null);
+    fill(cx, Field::Folder.selector(), "relative");
+    fill(cx, Field::PostClone.selector(), "make setup");
+    click(cx, CHECKOUTS_SAVE);
+    let (save, body) = one_put(&mut helm, Field::Folder.path());
+    assert_eq!(body, json!({"root": "relative", "expected": null}));
+    click_section(cx, Section::Sessions);
+    helm.reply(save, 400, Some(json!("absolute path required")));
+    settle(cx);
+    let (read, _) = one_command(&mut helm, Method::Get, Field::Folder.path());
+    helm.reply(
+        read,
+        200,
+        Some(json!({"root": "~/current", "compare_on_save": true})),
+    );
+    settle(cx);
+    assert_eq!(heading(cx).as_deref(), Some("Sessions"));
+    assert_eq!(
+        checkouts_row(cx).as_deref(),
+        Some("Checkouts (unsaved changes)")
+    );
     assert_eq!(
         sent(&mut helm),
         [],
-        "the stored value is an untouched draft"
+        "the command did not follow the refusal"
     );
+
+    ask_to_close_over_a_draft(cx);
+    assert!(painted(cx).contains("Checkout settings"));
+    click(cx, "prompt-confirm");
+    assert!(any_open(cx));
+    assert_eq!(
+        sent(&mut helm),
+        [],
+        "closing Save cannot approve the new base"
+    );
+    assert_eq!(heading(cx).as_deref(), Some("Checkouts"));
+    assert_eq!(text(cx, Field::Folder), "relative");
+    assert_eq!(text(cx, Field::PostClone), "make setup");
+    assert!(
+        label_of(cx, "checkout-folder-comparison")
+            .unwrap()
+            .contains("~/current")
+    );
+    assert_checkout_save_busy(&mut helm, cx);
+    into_view(cx, "checkout-folder-discard");
+    click(cx, "checkout-folder-discard");
+    assert_eq!(text(cx, Field::Folder), "~/current");
+    assert_eq!(text(cx, Field::PostClone), "make setup");
+    assert_eq!(sent(&mut helm), [], "Discard never resumes the sequence");
+    click(cx, CHECKOUTS_SAVE);
+    let (_, body) = one_put(&mut helm, Field::PostClone.path());
+    assert_eq!(body, json!({"command": "make setup", "expected": null}));
 }
 
-/// A rejected command is never replayed while waiting for the new base, even if that read fails. An explicit
-/// disable looks empty, so the first PUT proves the editor sends the raw stored value as its comparison base.
+/// Unset and explicitly disabled both look empty. Each change between them requires a fresh
+/// decision, including after Retry. The PUTs pin the distinction and the exact script bytes.
 #[gpui::test]
 fn a_stale_post_clone_save_waits_for_a_fresh_base_before_editing_again(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
-    open_settings(cx);
-    click(cx, section_button(Section::Checkouts));
-    let reads = sent_reads(&mut helm);
-    assert_eq!(
-        reads
-            .iter()
-            .map(|(_, path)| path.as_str())
-            .collect::<Vec<_>>(),
-        CHECKOUT_READS
-    );
-    helm.reply(
-        reads[0].0,
-        200,
-        Some(json!({ "root": null, "compare_on_save": true })),
-    );
-    helm.reply(
-        reads[1].0,
-        200,
-        Some(json!({ "command": "", "compare_on_save": true })),
-    );
-    helm.reply(reads[2].0, 200, Some(json!({ "enabled": true })));
-    settle(cx);
+    show_guarded_checkouts(&mut helm, cx, json!(""));
     assert_eq!(
         text(cx, Field::PostClone),
         "",
         "explicit disable shows empty"
     );
-    type_into(cx, Field::PostClone, "original edit");
+    let draft = "  echo one\n  echo two  ";
+    type_into(cx, Field::PostClone, "  echo one");
+    keys(cx, "enter");
+    cx.simulate_input("  echo two  ");
+    assert_eq!(text(cx, Field::PostClone), draft);
     click(cx, CHECKOUTS_SAVE);
     let (id, body) = one_put(&mut helm, Field::PostClone.path());
-    assert_eq!(body, json!({ "command": "original edit", "expected": "" }));
+    assert_eq!(body, json!({ "command": draft, "expected": "" }));
     let reason = "This checkout setting changed elsewhere.";
     helm.reply(id, 409, Some(json!(reason)));
     settle(cx);
@@ -5315,8 +5406,12 @@ fn a_stale_post_clone_save_waits_for_a_fresh_base_before_editing_again(cx: &mut 
     assert_eq!(reads.len(), 1);
     assert_eq!(reads[0].1, Field::PostClone.path());
     type_into(cx, Field::PostClone, "typed before the reply");
-    assert_eq!(text(cx, Field::PostClone), "", "discarded and read-only");
-    assert!(!drawn(cx, CHECKOUTS_SAVE));
+    assert_eq!(text(cx, Field::PostClone), draft, "retained and read-only");
+    assert_eq!(
+        label_of(cx, "checkout-post-clone-error").as_deref(),
+        Some(reason)
+    );
+    assert_checkout_save_busy(&mut helm, cx);
     assert_eq!(sent(&mut helm), []);
 
     helm.reply(reads[0].0, 503, Some(json!("fixture: read failed")));
@@ -5325,8 +5420,22 @@ fn a_stale_post_clone_save_waits_for_a_fresh_base_before_editing_again(cx: &mut 
         label_of(cx, "checkout-post-clone-error").as_deref(),
         Some(reason)
     );
-    assert!(drawn(cx, "checkout-post-clone-read-error"));
-    assert!(!drawn(cx, CHECKOUTS_SAVE));
+    assert_eq!(
+        label_of(cx, "checkout-post-clone-read-error").as_deref(),
+        Some("fixture: read failed")
+    );
+    type_into(cx, Field::PostClone, "typed after the failed read");
+    assert_eq!(text(cx, Field::PostClone), draft);
+    ask_to_close_over_a_draft(cx);
+    click(cx, "prompt-confirm");
+    assert!(any_open(cx));
+    assert_eq!(
+        sent(&mut helm),
+        [],
+        "a failed read still blocks closing Save"
+    );
+    assert_checkout_save_busy(&mut helm, cx);
+    into_view(cx, "checkout-post-clone-retry");
     click(cx, "checkout-post-clone-retry");
     let reads = sent_reads(&mut helm);
     assert_eq!(reads.len(), 1);
@@ -5334,30 +5443,120 @@ fn a_stale_post_clone_save_waits_for_a_fresh_base_before_editing_again(cx: &mut 
     helm.reply(
         reads[0].0,
         200,
-        Some(json!({ "command": "cli command", "compare_on_save": true })),
+        Some(json!({ "command": null, "compare_on_save": true })),
     );
     settle(cx);
-    assert_eq!(text(cx, Field::PostClone), "cli command");
+    assert_eq!(text(cx, Field::PostClone), draft);
     assert_eq!(
         label_of(cx, "checkout-post-clone-error").as_deref(),
         Some(reason)
     );
-    assert!(!drawn(cx, CHECKOUTS_SAVE));
+    assert!(!drawn(cx, "checkout-post-clone-read-error"));
+    let comparison = "checkout-post-clone-comparison";
+    let keep = "checkout-post-clone-keep";
     assert_eq!(
-        sent(&mut helm),
-        [],
-        "the refusal never becomes an edit again"
+        label_of(cx, comparison).as_deref(),
+        Some(
+            "Saved command: not set\nChoose Keep my edit to enable Save, or Discard to use the saved value."
+        )
+    );
+    assert_checkout_save_busy(&mut helm, cx);
+    into_view(cx, keep);
+    click(cx, keep);
+    assert_eq!(sent(&mut helm), [], "Keep only acknowledges this base");
+    click(cx, CHECKOUTS_SAVE);
+    let (save, body) = one_put(&mut helm, Field::PostClone.path());
+    assert_eq!(body, json!({ "command": draft, "expected": null }));
+
+    helm.reply(save, 409, Some(json!(reason)));
+    settle(cx);
+    let (read, _) = one_command(&mut helm, Method::Get, Field::PostClone.path());
+    helm.reply(
+        read,
+        200,
+        Some(json!({"command": "", "compare_on_save": true})),
+    );
+    settle(cx);
+    assert_eq!(
+        label_of(cx, comparison).as_deref(),
+        Some(
+            "Saved command: disabled\nChoose Keep my edit to enable Save, or Discard to use the saved value."
+        )
+    );
+    assert_eq!(text(cx, Field::PostClone), draft);
+    assert_checkout_save_busy(&mut helm, cx);
+    click(cx, "settings-footer-discard-checkouts");
+    assert_eq!(text(cx, Field::PostClone), "");
+    assert!(!drawn(cx, keep));
+    assert!(!drawn(cx, CHECKOUTS_SAVE));
+    assert_eq!(sent(&mut helm), []);
+}
+
+/// A write failure can coincide with another writer changing the script. A Keep press for the
+/// previous edit cannot approve a correction, and a queued Discard cannot undo a fresh Keep.
+#[gpui::test]
+fn only_the_shown_comparison_can_resolve_a_refused_command(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    show_guarded_checkouts(&mut helm, cx, Value::Null);
+    fill(cx, Field::PostClone.selector(), "make build");
+    click(cx, CHECKOUTS_SAVE);
+    let (save, body) = one_put(&mut helm, Field::PostClone.path());
+    assert_eq!(body, json!({"command": "make build", "expected": null}));
+    helm.reply(save, 503, Some(json!("write failed")));
+    settle(cx);
+    let (read, _) = one_command(&mut helm, Method::Get, Field::PostClone.path());
+    let stored = "make clean\n  make install";
+    helm.reply(
+        read,
+        200,
+        Some(json!({"command": stored, "compare_on_save": true})),
+    );
+    settle(cx);
+    assert_eq!(text(cx, Field::PostClone), "make build");
+    assert_eq!(
+        label_of(cx, "checkout-post-clone-error").as_deref(),
+        Some("write failed")
+    );
+    let comparison = label_of(cx, "checkout-post-clone-comparison").expect("the new script");
+    assert!(
+        comparison.contains("make clean")
+            && comparison.contains('\n')
+            && comparison.contains("  make install"),
+        "{comparison:?}"
     );
 
-    type_into(cx, Field::PostClone, " # new edit");
-    let edited = text(cx, Field::PostClone);
-    assert_ne!(edited, "cli command", "the new value is editable");
+    // Present the comparison, then replace the draft and deliver Keep before the new frame
+    // is presented. An ordinary click would first present that frame.
+    let keep = "checkout-post-clone-keep";
+    let discard = "checkout-post-clone-discard";
+    into_view(cx, keep);
+    fill(cx, Field::PostClone.selector(), "make check");
+    assert_eq!(text(cx, Field::PostClone), "make check");
+    assert!(shows_whole(cx, keep, DIALOG_BODY));
+    let at = test_support::center(cx, keep);
+    cx.update(|window, cx| test_support::click_before_redraw(at, window, cx));
+    settle(cx);
+    assert!(drawn(cx, keep), "the new edit still needs a choice");
+    assert_checkout_save_busy(&mut helm, cx);
+    assert_eq!(sent(&mut helm), []);
+
+    into_view(cx, discard);
+    test_support::show_next_frame(cx);
+    assert!(shows_whole(cx, keep, DIALOG_BODY));
+    let keep_at = test_support::center(cx, keep);
+    assert!(shows_whole(cx, discard, DIALOG_BODY));
+    let discard_at = test_support::center(cx, discard);
+    cx.update(|window, cx| {
+        test_support::click_before_redraw(keep_at, window, cx);
+        test_support::click_before_redraw(discard_at, window, cx);
+    });
+    settle(cx);
+    assert!(!drawn(cx, keep));
+    assert_eq!(text(cx, Field::PostClone), "make check");
+    assert_eq!(sent(&mut helm), [], "neither action saves");
     click(cx, CHECKOUTS_SAVE);
     let (_, body) = one_put(&mut helm, Field::PostClone.path());
-    assert_eq!(
-        body,
-        json!({ "command": edited, "expected": "cli command" })
-    );
+    assert_eq!(body, json!({"command": "make check", "expected": stored}));
 }
 
 /// R-GG4C8: "The command field keeps all other spacing and newlines", only "an all-whitespace field" clears it, and
@@ -6048,7 +6247,7 @@ fn a_click_without_a_focus_change_still_counts_during_a_closing_save(cx: &mut Te
 }
 
 /// A refusal on the page already showing can be below the fold. A redraw, even after the
-/// automatic read restores the command, must leave the explanation visible without scrolling.
+/// automatic read refreshes the base, must leave the explanation visible without scrolling.
 #[gpui::test]
 fn a_closing_save_reports_a_refusal_below_the_current_field(cx: &mut TestAppContext) {
     let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
@@ -6134,8 +6333,28 @@ fn a_closing_ntfy_refusal_is_visible_during_search(cx: &mut TestAppContext) {
     assert_eq!(heading(cx).as_deref(), Some("Sessions"));
 }
 
-/// Checkouts drops a refused command. The next Close must show the reason before it can close
-/// the now clean dialog, even if search hid both the page and its row when the reply arrived.
+/// A refreshed base changes the save approval while search hides even the unsaved dot. The failure
+/// explanation must survive that refresh, and the retained command must still stop Close.
+#[gpui::test]
+fn search_keeps_the_closing_failure_for_a_retained_command(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    open_settings(cx);
+    let save = start_a_closing_checkout_save(&mut helm, cx);
+    search_for(cx, "idle auto-suspend");
+    helm.reply(save, 503, Some(json!(CHECKOUT_REFUSED)));
+    settle(cx);
+    let (read, _) = one_command(&mut helm, Method::Get, Field::PostClone.path());
+    helm.reply(read, 200, Some(json!({"command": null})));
+    settle(cx);
+    assert_eq!(close_outcome(cx), "Save failed. See Checkouts.");
+    assert_eq!(checkouts_row(cx), None);
+    assert!(test_support::focus_in(cx, "settings-search-field"));
+    ask_to_close_over_a_draft(cx);
+    assert_eq!(sent(&mut helm), []);
+}
+
+/// Another writer saved the same command, leaving no unsaved edit. The next Close must still show
+/// the refusal even if search hid both the page and its row when the reply arrived.
 #[gpui::test]
 fn a_refused_closing_save_leaves_search_hiding_its_page(cx: &mut TestAppContext) {
     let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
@@ -6143,10 +6362,10 @@ fn a_refused_closing_save_leaves_search_hiding_its_page(cx: &mut TestAppContext)
     let save = start_a_closing_checkout_save(&mut helm, cx);
     search_for(cx, "idle auto-suspend");
     assert_eq!(checkouts_row(cx), None);
-    helm.reply(save, 400, Some(json!(CHECKOUT_REFUSED)));
+    helm.reply(save, 503, Some(json!(CHECKOUT_REFUSED)));
     settle(cx);
     let (read, _) = one_command(&mut helm, Method::Get, Field::PostClone.path());
-    helm.reply(read, 200, Some(json!({"command": null})));
+    helm.reply(read, 200, Some(json!({"command": "make setup"})));
     settle(cx);
     assert_eq!(close_outcome(cx), "Save failed. See Checkouts.");
     assert_eq!(checkouts_row(cx), None);
@@ -6384,36 +6603,161 @@ fn a_draft_discarded_during_a_closing_save_is_skipped_and_the_close_goes_on(
 
 // ---- A page Save refused after the user moved on -------------------------------------------------------------------
 
+/// A closing retry can save the command without ever drawing Checkouts. While the second form is still
+/// saving, the first form should have neither an unsaved dot nor a warning about the old failure.
+#[gpui::test]
+fn saving_a_retained_command_off_page_retires_the_unseen_refusal(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail_with_example_code(cx);
+    show_checkouts(&mut helm, cx, Value::Null, Value::Null, true);
+    fill(cx, Field::PostClone.selector(), "make setup");
+    click(cx, CHECKOUTS_SAVE);
+    let (save, _) = one_put(&mut helm, Field::PostClone.path());
+    click_nav(cx, "settings-section-custom-example-code");
+    fill(cx, "custom-agent-command", "~/bin/example-v2");
+    helm.reply(save, 503, Some(json!(CHECKOUT_REFUSED)));
+    settle(cx);
+    let (read, _) = one_command(&mut helm, Method::Get, Field::PostClone.path());
+    helm.reply(read, 200, Some(json!({"command": null})));
+    settle(cx);
+    assert_eq!(
+        checkouts_row(cx).as_deref(),
+        Some("Checkouts (unsaved changes)")
+    );
+    ask_to_close_over_a_draft(cx);
+    click(cx, "prompt-confirm");
+    let (save, body) = one_put(&mut helm, Field::PostClone.path());
+    assert_eq!(body, json!({"command": "make setup"}));
+    helm.reply(save, 204, None);
+    settle(cx);
+    let pending = sent(&mut helm);
+    assert_eq!(pending.len(), 2, "read back and save the other form");
+    assert_eq!(checkouts_row(cx).as_deref(), Some("Checkouts"));
+}
+
+/// The question starts with two drafts. When another writer has already saved the folder,
+/// both answers must settle just Notifications and let the user see the folder refusal.
+#[gpui::test]
+fn a_matching_reload_under_the_close_question_preserves_the_unseen_failure(
+    cx: &mut TestAppContext,
+) {
+    for save in [false, true] {
+        let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+        show_checkouts_with_ntfy_read(&mut helm, cx);
+        fill(cx, Field::Folder.selector(), "~/work");
+        click(cx, CHECKOUTS_SAVE);
+        let (put, _) = one_put(&mut helm, Field::Folder.path());
+        type_a_topic(cx);
+        helm.reply(put, 409, Some(json!(CHECKOUT_REFUSED)));
+        settle(cx);
+        let (read, _) = one_command(&mut helm, Method::Get, Field::Folder.path());
+        ask_to_close_over_a_draft(cx);
+        helm.reply(read, 200, Some(json!({"root": "~/work"})));
+        settle(cx);
+        if save {
+            click(cx, "prompt-confirm");
+            let (alerts, _) = one_put(&mut helm, "/api/ntfy-alerts");
+            helm.reply(
+                alerts,
+                200,
+                Some(ntfy("https://ntfy.sh", "typing", "default", false)),
+            );
+            settle(cx);
+        } else {
+            click(cx, "prompt-alternative-0");
+        }
+        assert_refusal_seen(cx, Field::Folder);
+        click(cx, "settings-close");
+        assert!(!any_open(cx));
+        assert_eq!(sent(&mut helm), []);
+    }
+}
+
+/// The command can fail after the folder has turned clean under the close question. Its unsaved
+/// dot must not hide the folder failure, which the next Close has to reveal before asking again.
+#[gpui::test]
+fn a_dirty_command_refusal_cannot_hide_an_unseen_folder_failure(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    show_checkouts_with_ntfy_read(&mut helm, cx);
+    fill(cx, Field::Folder.selector(), "~/work");
+    fill(cx, Field::PostClone.selector(), "make setup");
+    click(cx, CHECKOUTS_SAVE);
+    let (put, _) = one_put(&mut helm, Field::Folder.path());
+    type_a_topic(cx);
+    helm.reply(put, 409, Some(json!(CHECKOUT_REFUSED)));
+    settle(cx);
+    let (read, _) = one_command(&mut helm, Method::Get, Field::Folder.path());
+    ask_to_close_over_a_draft(cx);
+    helm.reply(read, 200, Some(json!({"root": "~/work"})));
+    settle(cx);
+    click(cx, "prompt-confirm");
+    let (alerts, _) = one_put(&mut helm, "/api/ntfy-alerts");
+    helm.reply(
+        alerts,
+        200,
+        Some(ntfy("https://ntfy.sh", "typing", "default", false)),
+    );
+    settle(cx);
+    let (save, _) = one_put(&mut helm, Field::PostClone.path());
+    click_section(cx, Section::Sessions);
+    helm.reply(save, 503, Some(json!("Command refused")));
+    settle(cx);
+    let (read, _) = one_command(&mut helm, Method::Get, Field::PostClone.path());
+    helm.reply(read, 200, Some(json!({"command": null})));
+    settle(cx);
+    assert_eq!(heading(cx).as_deref(), Some("Sessions"));
+    let row = checkouts_row(cx).unwrap();
+    assert!(
+        row.contains("save failed") && row.contains("unsaved changes"),
+        "{row}"
+    );
+    click(cx, "settings-close");
+    assert!(!drawn(cx, "prompt"));
+    assert_eq!(heading(cx).as_deref(), Some("Checkouts"));
+    assert!(shows_whole(cx, "checkout-folder-error", DIALOG_BODY));
+    assert_eq!(text(cx, Field::PostClone), "make setup");
+    ask_to_close_over_a_draft(cx);
+    assert_eq!(sent(&mut helm), []);
+}
+
 /// The Checkouts row's name while its page holds a refused save nobody has seen.
 pub(super) const CHECKOUTS_FAILED: &str = "Checkouts (save failed)";
 
 /// What the helm says when it refuses the save in these tests.
 const CHECKOUT_REFUSED: &str = "fixture: checkout setting refused";
 
-/// Save an edit of `field` with the Checkouts page's own Save, run `meanwhile` while the save is out, then have the
-/// helm refuse it and answer the read back that follows a refusal. The field drops the refused text (R-8YPQ2), so
-/// Checkouts has no unsaved-changes dot for it. Starts from an open Settings showing Checkouts, already read.
+/// Refuse a page Save while the user moves on, then report the same value the user tried to save.
+/// This leaves no unsaved edit on that field, so only the unseen refusal can keep Settings open.
+/// Some tests do this twice in the same dialog. Each Save needs a fresh change.
 pub(super) fn refuse_after(
     helm: &mut FakeHelm,
     cx: &mut VisualTestContext,
     field: Field,
     meanwhile: impl FnOnce(&mut VisualTestContext),
 ) {
-    let stored = match field {
-        Field::Folder => json!({ "root": null }),
-        Field::PostClone => json!({ "command": null }),
+    let (key, draft) = match field {
+        Field::Folder if text(cx, field) == "~/work" => ("root", "~/other"),
+        Field::Folder => ("root", "~/work"),
+        Field::PostClone => ("command", "make setup"),
     };
-    fill(cx, field.selector(), "refused-text");
+    fill(cx, field.selector(), draft);
+    // On a second visit the saved comparison from the first refusal still guards its base.
+    if drawn(cx, "checkout-folder-keep") {
+        into_view(cx, "checkout-folder-keep");
+        click(cx, "checkout-folder-keep");
+    }
     click(cx, CHECKOUTS_SAVE);
-    let (save, _) = one_put(helm, field.path());
+    let (save, stored) = one_put(helm, field.path());
+    assert_eq!(stored[key], draft);
     meanwhile(cx);
-    helm.reply(save, 400, Some(json!(CHECKOUT_REFUSED)));
+    helm.reply(save, 503, Some(json!(CHECKOUT_REFUSED)));
     settle(cx);
     let reads = sent_reads(helm);
     let paths: Vec<&str> = reads.iter().map(|(_, path)| path.as_str()).collect();
     assert_eq!(paths, [field.path()], "the premise: a read back");
     helm.reply(reads[0].0, 200, Some(stored));
     settle(cx);
+    assert_eq!(sent(helm), [], "a refused Save stops the sequence");
+    assert_eq!(text(cx, field), draft);
 }
 
 /// Open Settings on Checkouts with both its settings and Notifications' read. The helm answers in the order it was
@@ -6465,7 +6809,7 @@ fn assert_refusal_seen(cx: &mut VisualTestContext, field: Field) {
 }
 
 /// R-6EQWQ: a refusal used to switch the page and take focus from whatever the user had moved on to, so the next keys
-/// went into the wrong field. The refused folder is dropped and leaves no unsaved-changes dot, so its row says instead
+/// went into the wrong field. The reloaded folder matches the draft and leaves no unsaved-changes dot, so its row says
 /// that a save failed. Specified: a folder saved with the page's Save, Notifications opened and a topic typed, then the
 /// save refused: the page, focus and typed text stay and typing goes on in the topic; the Checkouts row says "save
 /// failed", also in its hover help; opening Checkouts shows the helm's reason and takes the mark away.

@@ -37,7 +37,8 @@
 //!   directory").
 //! - **No checkout folder.** When the host's launch history reports no effective checkout folder, the shared
 //!   explicit-save field for the default folder shows above the repository field (`settings::checkout_field`); a save
-//!   rechecks the folder and refreshes the preview without reopening the launcher (R-HMS9P).
+//!   rechecks the folder and refreshes the preview without reopening the launcher (R-HMS9P). If somebody else sets
+//!   the default first, the saved folder supplies the preview while the refused edit stays available for correction.
 //! - **Launches that wait for the preview.** The YOLO question's "Start guarded session instead" changes the
 //!   permission, which makes the preview stale, and a quick launch (a launch template's shortcut, started without
 //!   showing the launcher) has not asked for its preview yet. Instead of refusing, either waits for the preview and
@@ -1087,25 +1088,36 @@ impl Launcher {
             .into_any_element()
     }
 
-    /// The root setup precedes the address because the repository on an installed host needs it. The history
-    /// refresh can remove the field after a save, so leave a refusal in that same place even if the field goes away.
+    /// A new default can end setup just as the user needs the field to correct a refused save. Keep the same
+    /// editor in the refusal area on installed hosts, including one with its own folder. Only the host's history
+    /// decides whether it needs setup, and only the preview supplies the Folder line.
     pub(super) fn checkout_setup(
         &mut self,
         palette: &theme::Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let setup = self.setup_field(window, cx);
-        if setup.is_none()
-            && self.draft.target.is_none()
-            && let Some((field, _)) = &self.checkout.setup
-            && let Some(reason) = field.read(cx).refusal()
-        {
-            let id = "launcher-checkout-setup-refused";
-            let message = HostSentence::new(id).host(reason);
-            return Some(super::refusal_alert(id, message, None, palette));
+        if let Some(setup) = self.setup_field(window, cx) {
+            return Some(setup);
         }
-        setup
+        let (field, _) = self.checkout.setup.as_ref()?;
+        if self.draft.target.is_some() || !field.read(cx).retains_refused_edit() {
+            return None;
+        }
+        Some(
+            div()
+                .id("launcher-checkout-setup-refused")
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(super::choices::status_line(
+                    "launcher-checkout-default-note",
+                    "The checkout folder preview uses saved settings while you edit the default.",
+                    palette,
+                ))
+                .child(field.clone())
+                .into_any_element(),
+        )
     }
 
     /// The inline checkout-folder field, while the chosen host needs a checkout folder set up: the shared explicit-save
@@ -1318,6 +1330,11 @@ impl Launcher {
 /// What the tests read of the destination's own state, which nothing outside this module touches otherwise.
 #[cfg(test)]
 impl Launcher {
+    /// The default editor survives a host change, so tests must also check that its input is drawn before typing.
+    pub(crate) fn checkout_default_field(&self) -> Option<Entity<CheckoutField>> {
+        self.checkout.setup.as_ref().map(|(field, _)| field.clone())
+    }
+
     /// The repository field's text.
     pub(crate) fn repository_field_text(&self, cx: &App) -> String {
         self.checkout.repository.text(cx).to_string()

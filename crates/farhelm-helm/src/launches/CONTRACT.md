@@ -3,7 +3,7 @@ summary = "Turning launch intent into a launch: the release-owned model catalog 
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/checkouts"]
 implements = ["launcher-flow","launch-agent-options","templates","templates-quick-launch","session-creation","sessions-lifecycle","sessions-restart","agent-integration","checkouts","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","agent-cli-core","agent-cli-launch","durability-and-upgrades","direct-agents","agent-cli-approvals"]
-implements_rules = ["R-SD8RV","R-3YMM2","R-AHFM9","R-09A25","R-AM9XZ"]
+implements_rules = ["R-SD8RV","R-3YMM2","R-AHFM9","R-09A25","R-AM9XZ","R-C4076"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/agent_hook_setup.rs"
@@ -91,8 +91,8 @@ R-..." adds only what this module promises on top of that product rule.
   disables, nonempty text is stored verbatim.
 - R-EHXBD: The post-clone handler enforces the shared 16 KiB cap before writing and refuses with a visible 400 that does
   not quote the command.
-- R-1WJR2: Folder and command GETs advertise `compare_on_save`; a client then sends `expected`, and the helm returns 409
-  on a mismatch, leaving value and revision intact.
+- R-1WJR2: Folder and command GETs advertise `compare_on_save`; a client then sends `expected`, and the helm validates
+  the proposal first and returns 409 if comparison then fails, leaving value and revision intact.
 - R-84YGE: A PUT without the comparison is the original unconditional write, so older clients and older helms stay
   compatible.
 - R-T3Q5M: The helm compares the exact stored field and writes in one SQLite transaction, so a CLI write cannot land in

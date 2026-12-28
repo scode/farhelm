@@ -299,11 +299,11 @@ Replacing tests, in `crates/gui/farhelm-gui/src/settings/tests.rs` unless named 
   save writes nothing and edited paths are trimmed", "a pending checkout folder save survives closing settings"):
   `checkouts_reads_its_routes_once_and_stays_locked_until_they_answer` (the untouched Save),
   `the_folder_saves_an_edited_draft_trimmed_and_reads_it_back` (trimmed, read back, "Checkout folder saved", an empty
-  field clearing it), `a_refused_folder_discards_its_draft_and_keeps_the_reason_across_sections` (the refusal through a
-  section switch), `a_folder_save_in_flight_holds_settings_open_until_done` (a close waiting for the save), and the
-  failed read with its Retry, which both old fields had: `a_failed_folder_read_shows_its_reason_and_retry_reads_again`.
-  The field is the shared `settings::CheckoutField`; its host scope is pinned in the
-  `tests/host-checkout-folder.spec.ts` section below.
+  field clearing it), `a_refused_folder_keeps_its_draft_and_reason_across_sections` (the refusal through a section
+  switch), `a_folder_save_in_flight_holds_settings_open_until_done` (a close waiting for the save), and the failed read
+  with its Retry, which both old fields had: `a_failed_folder_read_shows_its_reason_and_retry_reads_again`. The field is
+  the shared `settings::CheckoutField`; its host scope is pinned in the `tests/host-checkout-folder.spec.ts` section
+  below.
 - Checkouts' post-clone command ("settings saves and clears the all-hosts post-clone command", "post-clone command stays
   locked until its initial read completes"):
   `the_post_clone_command_keeps_its_spacing_and_only_all_whitespace_clears_it` (verbatim with its spacing and line
@@ -320,7 +320,7 @@ Replacing tests, in `crates/gui/farhelm-gui/src/settings/tests.rs` unless named 
 - Checkouts' drafts across sections ("checkout drafts survive switching sections and are discarded on close"):
   `an_unsaved_draft_survives_a_section_switch_and_goes_with_the_dialog` (an unsaved command kept through a section
   switch with nothing sent, and the stored one shown after closing and opening again), and
-  `a_refused_folder_discards_its_draft_and_keeps_the_reason_across_sections` for a refused folder.
+  `a_refused_folder_keeps_its_draft_and_reason_across_sections` for a refused folder.
 - Checkouts' spare switch ("prepared checkout settings preserve saved choices across reads, refusals and close"):
   `the_spare_switch_saves_through_its_route_and_a_refusal_restores_it` (a failed read leaving it unavailable with the
   reason, the documentation link, a save through its route, a refusal restoring the stored choice). The switch shares
@@ -1057,7 +1057,7 @@ The host settings dialog draws the shared folder field (`settings::CheckoutField
   with "Default: <folder>" as its placeholder and no Use default, the old note's "new checkouts" wording, and the local
   host's dialog with "No default set").
 - Saving, refusing, reading back and clearing: `the_host_folder_saves_under_the_hosts_key_and_use_default_clears_it`
-  (`~another-user/work` refused with the helm's words, wrapped inside the section, and the draft discarded, a folder
+  (`~another-user/work` refused with the helm's words, wrapped inside the section, and the draft retained, a folder
   saved under the host's key and read back with "Checkout folder saved" and Use default, and Use default sending
   `{"root": null}`, then the empty field with the default as placeholder and Use default gone).
 - The old field's lock while other host writes ran, replaced by the host's operation key:
@@ -1647,9 +1647,9 @@ Where the port does not match the old app, and why. Each stays until the work na
   confirmations reports save failure and recovers"). Here every session confirmation reads the helm's stored choice, so
   a refused save leaves them skipped, the switch back on and its failure line shown. The maintainer chose this on
   2026-11-14 (follow the helm), and R-1PRZX says so.
-- **A refused checkout field keeps its reason until the next save starts.** The old folder and post-clone fields cleared
-  the line on the next keystroke. The checkout field discards a refused edit and fetches the current value before
-  editing can resume. The reason stays visible through the refresh and the next edit.
+- **A refused checkout field keeps its reason during correction.** The old folder and post-clone fields cleared the line
+  on the next keystroke. The field keeps the edit and reason through reload and correction (R-C4076). Discard or another
+  save clears the reason.
 - **The checkout folder field shows the trimmed folder only once the helm has saved it.** Save sends the folder trimmed,
   as before. The text stays as typed while the save is in flight. After either a done or a refused save the field reads
   the stored folder.

@@ -35,7 +35,7 @@
 //!   settings it lists). A configuration import that may have replaced a shared choice that saves at once takes its line
 //!   away too (R-YBFYG). Nothing is optimistic,
 //!   queued, retried or read back. Checkouts' folder and post-clone command are the exception: each is a text field the
-//!   user saves explicitly, a [`CheckoutField`] of its own. It discards a refused draft and reads back after either
+//!   user saves explicitly, a [`CheckoutField`] of its own. It retains a refused draft and reads back after either
 //!   a done or refused save ([`checkout_field`]). So are Notifications' ntfy alerts: a form the user saves
 //!   explicitly, a view of its own ([`ntfy`]). So is Terminal's file-types field, which saves its preference only when
 //!   the user presses Save, keeping a refused or malformed draft ([`file_types`]). Voice's preamble works the same
@@ -889,10 +889,9 @@ pub(crate) struct SettingsDialog {
     /// Remember whether the form was showing too. Coming back to a page
     /// acknowledges its report, but repainting the same page does not.
     drawn_close_outcome: Option<(gpui::SharedString, bool)>,
-    /// A Save's refusal that nobody has seen: it came after the user moved on, its form kept no unsaved edit, and
-    /// its page has not been drawn since. The page's row in the section list is marked meanwhile, and a close shows the
-    /// page first (R-6EQWQ, [`SettingsDialog::reveal_loop_failure`]).
-    unseen_refusal: Option<editing::CloseRefusal>,
+    /// One candidate per form until its page is drawn. Either checkout field can turn clean after its
+    /// reload, even while closing Save is working on the other (R-6EQWQ).
+    unseen_refusals: Vec<editing::CloseRefusal>,
     /// Independent of a refused Save. The export line survives an import, and drawing its page alone does
     /// not mean the line was in view (R-6EQWQ).
     unseen_export_failure: bool,
@@ -1045,7 +1044,7 @@ impl SettingsDialog {
             pending_choice: None,
             close_outcome: None,
             drawn_close_outcome: None,
-            unseen_refusal: None,
+            unseen_refusals: Vec::new(),
             unseen_export_failure: false,
             page_frame: crate::prompt::ActionFrame::default(),
             custom_frame: crate::prompt::ActionFrame::default(),
@@ -2215,7 +2214,7 @@ impl SettingsDialog {
         self.refused = Refused::default();
         self.key_conflict = false;
         self.close_outcome = None;
-        self.unseen_refusal = None;
+        self.unseen_refusals.clear();
         self.focus_on = None;
         cx.notify();
     }

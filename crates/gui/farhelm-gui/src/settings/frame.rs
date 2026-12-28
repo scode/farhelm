@@ -374,7 +374,7 @@ impl SettingsDialog {
         let selected = count.is_none() && section == self.shown;
         let edited = self.section_edited(&section, cx);
         let export_failed = section == Section::Transfer && self.unseen_export_failure;
-        let failed = export_failed || self.has_unseen_refusal(&section);
+        let failed = export_failed || self.has_unseen_refusal(&section, cx);
         let display = section.display_label(cx);
         let label = display.accessible_text();
         // The button is named with a custom agent's name, so the name drawn inside is no label of its own.
