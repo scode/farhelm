@@ -10,8 +10,10 @@
 //!
 //! The old app had to classify each press in JavaScript and carry the verdict across Dioxus's event transport. Here the
 //! ordinary press reaches the band's rows through GPUI's own propagation, after everything inside them.
+//! A dialog blocks that path. Its backdrop recognizes the same empty background by the clipped
+//! bounds of the rows and their exclusions, after the window has counted the press as user input.
 //! A press that activates a Mac window stops at [`Activation`] before it can reach any of them (R-RXA7R).
-//! The row, its buttons and its text mark their bounds for that one case. A new control that
+//! The row, its buttons and its text mark their bounds for activation and for dialog backdrops. A new control that
 //! doesn't use Button must mark itself with [`claims_presses`] too. Preventing the default
 //! in a press handler only claims ordinary presses.
 //!
@@ -149,25 +151,78 @@ type Act = std::rc::Rc<dyn Fn(PressAction, &mut Window, &mut App)>;
 
 impl Global for Presses {}
 
-/// Only the bare title bar may act before the window is active. Capture runs before the
-/// normal bubble handlers can claim a press, so consult the same frame's hitboxes instead.
+/// The veil hides the page from GPUI hit testing. Keep each clipped region as well as its live
+/// hitbox so we can recognize a window gesture without delivering the press to the page.
 struct Region {
-    hitbox: gpui::HitboxId,
-    drag: Option<Act>,
+    hitbox: gpui::Hitbox,
+    target: Target,
 }
 
-/// Mark a title row (some drag action) or an exclusion such as its text or a button (none).
-/// Using GPUI hit testing keeps clips and occluding layers in force.
-fn region(drag: Option<Act>, edge: Pixels) -> impl IntoElement {
+/// A veil can pass a gesture to a background, but never through a control or another surface.
+enum Target {
+    Background(Row, Act),
+    Control,
+    Veil,
+}
+
+/// Only look through a veil which itself has the pointer. A dialog, menu or approval card above
+/// it must still win, even when it covers part of a row. The drawn Linux bar sits outside the veil.
+fn veiled_background(regions: &[Region], window: &Window) -> Option<(Row, Act)> {
+    if !regions
+        .iter()
+        .any(|r| matches!(r.target, Target::Veil) && r.hitbox.is_hovered(window))
+    {
+        return None;
+    }
+    let at = window.mouse_position();
+    let mut background = None;
+    for region in regions {
+        if !region.hitbox.bounds.contains(&at) || !region.hitbox.content_mask.bounds.contains(&at) {
+            continue;
+        }
+        match &region.target {
+            Target::Control => return None,
+            Target::Background(Row::LinuxTitleBar, _) | Target::Veil => {}
+            Target::Background(row, act) => background = Some((*row, act.clone())),
+        }
+    }
+    background
+}
+
+/// Paint before the dialog body so the body's occlusion masks this marker too.
+pub(crate) fn veil_region() -> impl IntoElement {
+    region(Target::Veil, px(0.))
+}
+
+/// Use the same frame's clipped hitboxes for activating presses and ordinary window gestures.
+fn region(target: Target, edge: Pixels) -> impl IntoElement {
     canvas(
-        |bounds, window, _| {
-            window
-                .insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
-                .id
-        },
-        move |_, hitbox, _, cx| {
+        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+        move |_, hitbox, window, cx| {
             if let Some(regions) = presses(cx).painting.upgrade() {
-                regions.borrow_mut().push(Region { hitbox, drag });
+                // Wait for the bubble phase. By then the root has counted the press (R-APRGK, R-8E0C9)
+                // and an open menu, question or result list over the dialog has closed for a press
+                // outside it (R-GQ2XD, R-RWZ0K). Stopping the press any earlier would leave
+                // that popover up while the window moves.
+                if matches!(target, Target::Veil) {
+                    let id = hitbox.id;
+                    let frame = regions.clone();
+                    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                        if phase == gpui::DispatchPhase::Bubble
+                            && !window.is_fullscreen()
+                            && id.is_hovered(window)
+                            && let Some((row, act)) = veiled_background(&frame.borrow(), window)
+                        {
+                            // The backdrop listens to every button, including a Mac Control-click.
+                            if event.button == MouseButton::Left {
+                                background_press(row, &act, event, window, cx);
+                            }
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    });
+                }
+                regions.borrow_mut().push(Region { hitbox, target });
             }
         },
     )
@@ -175,9 +230,15 @@ fn region(drag: Option<Act>, edge: Pixels) -> impl IntoElement {
     .inset(edge)
 }
 
+/// A surface below a second veil may obscure the band even when none of its controls
+/// are under the pointer. Its entire footprint is unavailable for window gestures.
+pub(crate) fn exclusion() -> impl IntoElement {
+    region(Target::Control, px(0.))
+}
+
 /// Even disabled buttons own their borders. A drag starting there must leave the window still.
 pub(crate) fn button_region(bordered: bool) -> impl IntoElement {
-    region(None, px(if bordered { -1. } else { 0. }))
+    region(Target::Control, px(if bordered { -1. } else { 0. }))
 }
 
 /// A window retains the activating button through release and remembers the click series
@@ -259,9 +320,14 @@ impl Activation {
                     presses.armed = None;
                     if event.button == MouseButton::Left && !repeat && !window.is_fullscreen() {
                         let regions = regions.borrow();
-                        let mut hits = regions.iter().filter(|r| r.hitbox.is_hovered(window));
-                        if !hits.clone().any(|r| r.drag.is_none())
-                            && let Some(act) = hits.find_map(|r| r.drag.clone())
+                        let hits = regions.iter().filter(|r| r.hitbox.is_hovered(window));
+                        let visible = hits.clone().find_map(|r| match &r.target {
+                            Target::Background(_, act) => Some(act.clone()),
+                            _ => None,
+                        });
+                        if !hits.clone().any(|r| matches!(r.target, Target::Control))
+                            && let Some(act) = visible
+                                .or_else(|| veiled_background(&regions, window).map(|(_, act)| act))
                         {
                             presses.armed = Some((act, event.position));
                         }
@@ -368,7 +434,7 @@ fn drag(event: &MouseMoveEvent, window: &mut Window, cx: &mut App) -> bool {
 /// any other press on the page's empty space.
 pub fn claims_presses<E: InteractiveElement + ParentElement>(element: E) -> E {
     element
-        .child(region(None, px(0.)))
+        .child(region(Target::Control, px(0.)))
         .on_mouse_down(MouseButton::Left, |_, _, cx| presses(cx).claimed = true)
 }
 
@@ -408,27 +474,34 @@ pub(super) fn band<E: InteractiveElement + ParentElement>(
     // is watched window-wide ([`watch_presses`]), not on the row, since the pointer may leave the row with its first move.
     let act: Act = std::rc::Rc::new(act);
     element
-        .child(region(Some(act.clone()), px(0.)))
+        .child(region(Target::Background(row, act.clone()), px(0.)))
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-            let prevented = window.default_prevented();
-            let presses = presses(cx);
-            let background = !prevented && !presses.claimed;
-            let paired = presses.previous == Some(row);
-            if background {
-                presses.current = Some(row);
-            }
-            let action = decide(
-                background,
-                event.click_count,
-                paired,
-                window.is_fullscreen(),
-            );
-            if action == PressAction::Drag {
-                presses.armed = Some((act.clone(), event.position));
+            if window.default_prevented() || presses(cx).claimed {
+                act(PressAction::None, window, cx);
             } else {
-                act(action, window, cx);
+                background_press(row, &act, event, window, cx);
             }
         })
+}
+
+/// Share click pairing and drag arming across direct and veiled presses. In particular, a
+/// double-click cannot start on one row and zoom on the other.
+fn background_press(
+    row: Row,
+    act: &Act,
+    event: &MouseDownEvent,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let presses = presses(cx);
+    let paired = presses.previous == Some(row);
+    presses.current = Some(row);
+    let action = decide(true, event.click_count, paired, window.is_fullscreen());
+    if action == PressAction::Drag {
+        presses.armed = Some((act.clone(), event.position));
+    } else {
+        act(action, window, cx);
+    }
 }
 
 /// A strip of the band with nothing in it, [`HEIGHT`] tall and as wide as its container: what stands in for the

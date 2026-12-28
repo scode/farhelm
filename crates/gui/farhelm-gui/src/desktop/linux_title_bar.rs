@@ -20,10 +20,7 @@
 //! those act on the active window, which headless Mutter never reports, and the notices window's bar must act on the
 //! notices window whichever window has focus. A drag from the bar, and a click on its buttons, leave keyboard focus
 //! where it was, as a compositor's title bar does, though Tab still reaches the buttons. Both were decided with the
-//! coordinator on 2026-11-14; the macOS band instead sends focus home, since a press on its background is a press on the
-//! page. The
-//! bar is inert while a dialog is open, as the band is: the dialog's veil covers it, and the compositor's own keys
-//! still move and close the window.
+//! coordinator on 2026-11-14. The dialog backdrop starts below this bar. See R-FSJA7 for Tab.
 
 use gpui::{
     AnyElement, App, Bounds, Decorations, Edges, InteractiveElement as _, IntoElement,
@@ -87,17 +84,22 @@ pub(crate) fn minimum_allowance() -> Size<Pixels> {
 /// shadow margin or border on its tiled sides (GPUI reports every side tiled for a fullscreen window, and usually for
 /// a maximized one), and a fullscreen one draws no bar ([`bar_height`]).
 pub(crate) fn content_area(window: &Window) -> Bounds<Pixels> {
+    area_below(window, bar_height(window))
+}
+
+/// Keep top placement and its height cap tied to the same bar that the backdrop clears.
+pub(crate) fn area_below(window: &Window, bar: Pixels) -> Bounds<Pixels> {
     content_area_in(
         window.viewport_size(),
         window.window_decorations(),
         window.client_inset(),
-        bar_height(window),
+        bar,
     )
 }
 
 /// The height the bar takes at the top of the root view's box: [`HEIGHT`] where the window draws it ([`shows`]), else
 /// nothing. The root view's box already sits inside Kit's frame, so this is the whole of what a box filling the root
-/// view (the dialog veil) pads by to cover [`content_area`] alone.
+/// view (the dialog veil) moves down by to cover [`content_area`] alone.
 pub(crate) fn bar_height(window: &Window) -> Pixels {
     if shows(window.window_decorations(), window.is_fullscreen()) {
         HEIGHT
@@ -154,6 +156,20 @@ pub(crate) fn content_area_in(
 
 // ---- The bar --------------------------------------------------------------------------------------------------------
 
+/// GPUI's test platform always reports server decorations. Inject the drawn bar and its space
+/// together so a dialog test cannot exercise one without the other.
+pub(super) struct DrawBar;
+impl gpui::Global for DrawBar {}
+
+/// The bar the root draws and the dialog backdrop must clear, including on the test platform.
+pub(crate) fn drawn_height(window: &Window, cx: &App) -> Pixels {
+    if cx.has_global::<DrawBar>() && !window.is_fullscreen() {
+        HEIGHT
+    } else {
+        bar_height(window)
+    }
+}
+
 /// The bar for `window`, titled `title`, its Close button's hover help `close_help`; `None` where the window does not
 /// draw one ([`shows`]).
 pub(crate) fn bar(
@@ -163,7 +179,7 @@ pub(crate) fn bar(
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
-    shows(window.window_decorations(), window.is_fullscreen())
+    (drawn_height(window, cx) > px(0.))
         .then(|| draw(id, title, close_help, window.is_maximized(), cx))
 }
 

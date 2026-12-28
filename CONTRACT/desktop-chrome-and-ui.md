@@ -44,7 +44,8 @@ keyboard-focus part; the session list's own rows and filters are in the session-
   title bar the window may draw above them is R-8DCBW's.
 - R-8DCBW: On Linux, where the compositor draws no title bar, the main window and the notices window draw one of their
   own, except in fullscreen: the title, Minimize, Maximize or Restore, and Close, with dragging and double-clicking on
-  its background, and without a click or drag taking keyboard focus (in detail).
+  its background, and without a click or drag taking keyboard focus. These pointer actions still work during dialogs and
+  do not dismiss them.
 - R-M3ANW: In narrow macOS windows the app-level row stays fixed above both scrolling panes so horizontal scrolling
   cannot move controls under the native window buttons.
 - R-7V291: Startup and authentication error screens keep their content clear of the native window controls.
@@ -142,7 +143,8 @@ keyboard-focus part; the session list's own rows and filters are in the session-
   refused pick or a visible pick leaves them.
 - R-WEFH2: Picking a session that the helm's pushed listing proves gone opens nothing: the quick switcher stays open,
   says "That session is no longer available" and drops the row (accepted gap in detail).
-- R-3Q5QY: Escape, Close (×) or a click outside closes the quick switcher and restores the previous focus.
+- R-3Q5QY: Escape, Close (×) or a click on the backdrop closes the quick switcher and restores the previous focus.
+  Title-bar input leaves the switcher open.
 - R-ZRXNE: The empty quick switcher field shows search and naming examples, and the navigation keys stay visible below
   the results.
 - R-WWYEG: A loading quick switcher says loading (not no matches) and Enter picks nothing until a reply arrives; a
@@ -180,8 +182,8 @@ keyboard-focus part; the session list's own rows and filters are in the session-
   system, those that use Command only on Mac and the macOS-only configurable voice-dictation trigger (list in detail).
 - R-36F9B: The dialog names the current ⚡ template (or says none) and lists assigned number keys, refreshing them once
   per opening; a failed read keeps cached names.
-- R-N66ZJ: Escape, Close or a click outside closes Keyboard shortcuts and restores the opener's focus (such as the
-  terminal or ? button).
+- R-N66ZJ: Escape, Close or a click on the backdrop closes Keyboard shortcuts and restores the opener's focus (such as
+  the terminal or ? button). Title-bar input leaves Keyboard shortcuts open.
 - R-E5T6H: The documentation's Keyboard shortcuts page lists both platform forms of each shortcut.
 
 **Hover help: timing and coverage**
@@ -344,8 +346,9 @@ It holds the window's title and three buttons: Minimize, Maximize (Restore while
 Close closes the bar's own window. Dragging the bar's background or title moves the window, and double-clicking there
 maximizes or restores it.
 
-A click on a button and a drag leave keyboard focus where it was, though Tab still reaches the buttons. The main
-window's bar does nothing while a dialog is open in it.
+A click on a button and a drag leave keyboard focus where it was. Tab reaches the buttons outside a focus trap. While a
+dialog is open, the bar still takes pointer input without dismissing the dialog or taking focus out of it. Close still
+closes its own window.
 
 Why: without it, the window could not be moved, maximized or closed with the pointer there.
 
@@ -356,10 +359,8 @@ test:crates/gui/farhelm-gui/src/desktop/linux_title_bar/tests.rs::a_maximized_wi
 test:crates/gui/farhelm-gui/src/desktop/linux_title_bar/tests.rs::the_bars_buttons_minimize_maximize_and_close_their_window,
 test:crates/gui/farhelm-gui/src/desktop/linux_title_bar/tests.rs::the_bars_background_drags_and_zooms_and_leaves_focus_alone,
 test:crates/gui/farhelm-gui/src/desktop/linux_title_bar/tests.rs::a_click_on_the_bars_buttons_leaves_focus_where_it_was,
+test:crates/gui/farhelm-gui/src/desktop/linux_title_bar/tests.rs::title_bar_input_leaves_the_switcher_and_shortcuts_open,
 review
-
-open-question: whether the bar should keep working while a dialog is open. The sentence about dialogs says what the app
-does today.
 
 ### R-M3ANW: Narrow macOS windows
 

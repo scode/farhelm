@@ -1181,10 +1181,6 @@ consequences.
   screen edge when Farhelm quits, the next launch drops its size as well as its place and opens a centered 1100 by 760
   window.
 
-- [`open-dialog-freezes-window-bar.md`](open-dialog-freezes-window-bar.md) — With any dialog open the window cannot be
-  dragged by its top, so a user cannot uncover what they need for the dialog; where Farhelm draws its own title bar on
-  Linux, Minimize and Close are dead too.
-
 - [`welcome-denies-remote-macs.md`](welcome-denies-remote-macs.md) — Welcome says agents run on your Mac and on any
   Linux box you can SSH to, so a new user with a second Mac concludes it is not supported, although it is.
 

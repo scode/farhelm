@@ -1066,7 +1066,7 @@ fn a_pick_opens_the_session_remembers_it_and_focuses_its_terminal(cx: &mut TestA
     );
 }
 
-/// R-3Q5QY: "Escape, Close (×) or a click outside closes the quick switcher and restores the previous focus"; the Close
+/// R-3Q5QY: "Escape, Close (×) or a click on the backdrop closes the quick switcher and restores the previous focus"; the Close
 /// is the old footer's. Focus going home instead would be wrong whenever the user opened the switcher from somewhere
 /// else. Specified: opened from a's focused terminal, Escape (after moving the selection) closes it with focus back on
 /// the terminal and nothing picked; opened again, a click on Close does the same.
@@ -1094,8 +1094,8 @@ fn escape_and_close_return_focus_to_where_it_was(cx: &mut TestAppContext) {
     assert!(terminal_focused(main.cx), "Close gave focus back");
 }
 
-/// R-3Q5QY: "Escape, Close (×) or a click outside closes the quick switcher and restores the previous focus." A press
-/// outside the card is the pointer's way out, and it must not pass through to what lies under it: the veil takes it, so
+/// R-3Q5QY: "Escape, Close (×) or a click on the backdrop closes the quick switcher and restores the previous focus." A press
+/// on the backdrop is the pointer's way out, and it must not pass through to what lies under it: the veil takes it, so
 /// the session row under the pointer is not opened. Specified: opened from a's focused terminal, a press on b's sidebar
 /// row, outside the card, closes the switcher with focus back on a's terminal and a, not b, still the open session.
 #[gpui::test]
