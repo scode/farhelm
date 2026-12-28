@@ -2292,6 +2292,67 @@ fn search_result<'a>(
     row
 }
 
+/// In either layout Enter must leave the folder alone for a suffix-only match. A real project match
+/// below it can take Enter, even though the newer unrelated setup stays first in history.
+#[gpui::test]
+fn enter_on_farhelm_only_changes_projects_for_a_match_beyond_the_suffix(cx: &mut TestAppContext) {
+    for wide in [true, false] {
+        for project in [false, true] {
+            let mut launches = vec![launched(
+                "/unrelated",
+                &chosen(LaunchHarness::AntigravityAcp, None, None, None),
+            )];
+            if project {
+                launches.push(launched(
+                    "/farhelm-live",
+                    &chosen(LaunchHarness::Claude, None, None, None),
+                ));
+            }
+            let mut app = cx.new_app();
+            let (mut helm, cx) = new_in_tmp(&mut app, &history(launches));
+            if !wide {
+                cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+                settle(cx);
+            }
+            assert_eq!(test_support::drawn(cx, "launcher-command-pane"), wide);
+            assert_eq!(draft(cx).folder.value(), "/tmp");
+            assert!(search_focused(cx));
+            type_in(cx, "farhelm");
+            let nodes = test_support::frame(cx);
+            let weak = search_result(
+                &nodes,
+                if project { 0 } else { 2 },
+                "Recent setup: /unrelated · ",
+            );
+            assert!(!weak.disabled);
+            assert_eq!(weak.selected, Some(false));
+            let (index, label, harness, folder) = if project {
+                (
+                    1,
+                    "Recent setup: /farhelm-live · ",
+                    LaunchHarness::Claude,
+                    "/farhelm-live",
+                )
+            } else {
+                (
+                    0,
+                    "Agent: Codex (Farhelm)",
+                    LaunchHarness::CodexDirect,
+                    "/tmp",
+                )
+            };
+            assert_eq!(search_result(&nodes, index, label).selected, Some(true));
+            keys(cx, "enter");
+            let after = draft(cx);
+            assert_eq!(after.agent.harness, Some(harness));
+            assert_eq!(after.folder.value(), folder);
+            assert_eq!(search_text(cx), "");
+            assert!(search_focused(cx));
+            assert!(creates(&mut helm, cx).is_empty());
+        }
+    }
+}
+
 /// The first usable setup can be the second row under one heading. Moving that row to the top would reorder
 /// history. Taking the first row instead would refuse Enter even though both a setup and an agent match.
 #[gpui::test]

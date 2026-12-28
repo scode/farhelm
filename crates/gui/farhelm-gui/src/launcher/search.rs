@@ -295,8 +295,8 @@ pub(super) fn experimental_template(name: &str, collections: &Collections) -> bo
         })
 }
 
-/// The usual display order, omitting empty groups. Agents found only in parentheses yield to folders and recent
-/// setups except where the draft rules those choices out (R-EYQVX, [`matches_only_in_parentheses`]).
+/// The usual display order, omitting empty groups. Agents found only in parentheses yield to editable folders
+/// and to recent setups with a usable match beyond the agent suffix (R-EYQVX).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Names,
@@ -543,14 +543,13 @@ fn harness_word(harness: LaunchHarness) -> String {
     harness_label(harness).to_ascii_lowercase()
 }
 
-/// Whether `lower`, a lowercased query, finds `harness` only in the parentheses that end its name (`farhelm` in
-/// "Antigravity (Farhelm)"). Those words say who draws the agent's interface, not which agent it is. Many folders and
-/// setups hold the same words, and someone typing them is more likely after one of those.
+/// Whether a lowercased query finds the agent's search word only in the parentheses at the end
+/// (`farhelm` in "Antigravity (Farhelm)"). A setup matching only there tells us just as little
+/// about the intended project as the agent itself.
 ///
 /// Read from the name's shape, so that no agent has to be named here. A query that spans both parts, such as
 /// `gravity (`, matches the name as well.
-fn matches_only_in_parentheses(harness: LaunchHarness, lower: &str) -> bool {
-    let word = harness_word(harness);
+fn matches_only_in_parentheses(word: &str, lower: &str) -> bool {
     word.ends_with(')')
         && word
             .rfind('(')
@@ -652,7 +651,8 @@ pub struct Message {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Results {
     pub rows: Vec<Row>,
-    /// The index into `rows` preselected: the first exact match by the query's priority, else the first row.
+    /// The index into `rows` preselected. Exact words and families have priority. A promoted recent group
+    /// defaults to the setup that earned it that spot, which can be below the first row.
     pub default: usize,
     pub message: Option<Message>,
     /// Why a `tl:` query has no rows when the helm reports its templates unavailable: the old launcher's "Couldn't
@@ -886,6 +886,9 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
         rows.push(Row::UsePath(value.to_owned()));
         rows.push(Row::BrowsePath(value.to_owned()));
     }
+    // The stable sort moves whole groups. An offset within Recent setups survives it without adding
+    // query-dependent information to a row's identity.
+    let mut preferred_setup = None;
     if let Some(history) = inputs.history {
         // Saved folders, matched on the folder as typed (so a visible `<U+…>` never stands for the character it
         // escapes), uncapped, after a typed path's own row.
@@ -904,34 +907,46 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
         // name too, since that is what the user sees in the row.
         if any(Scope::Recent) && !blank_all {
             let unicode = value.to_lowercase();
-            rows.extend(
-                ranked(history, &RecentFilter::default(), None)
-                    .into_iter()
-                    .filter(|entry| {
-                        if entry.selection.custom_agent.as_deref().is_some_and(|id| {
-                            matches(id)
-                                || inputs.custom_agents.iter().any(|agent| {
-                                    agent.id == id
-                                        && agent.display_name.to_lowercase().contains(&unicode)
-                                })
-                        }) {
-                            return true;
-                        }
-                        let words = format!(
-                            "{} {} {}",
-                            destination_label(entry),
-                            harness_label(entry.selection.harness),
-                            entry.selection.model.as_deref().unwrap_or_default()
-                        );
-                        matches(&words.to_ascii_lowercase())
-                    })
-                    .filter_map(|entry| {
-                        Some(Row::Recent {
-                            placement: placement(entry, inputs.host, inputs.hosts)?,
-                            entry: Box::new(entry.clone()),
+            let start = rows.len();
+            for entry in ranked(history, &RecentFilter::default(), None) {
+                let selection = &entry.selection;
+                let custom = selection.custom_agent.as_deref().is_some_and(|id| {
+                    matches(id)
+                        || inputs.custom_agents.iter().any(|agent| {
+                            agent.id == id && agent.display_name.to_lowercase().contains(&unicode)
                         })
-                    }),
-            );
+                });
+                let destination = destination_label(entry).to_ascii_lowercase();
+                let agent = harness_word(selection.harness);
+                let model = selection
+                    .model
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                // Keep phrases spanning fields searchable. A suffix hit counts as weak only when
+                // the same word doesn't also name the destination, model or registration.
+                if !custom && !matches(&format!("{destination} {agent} {model}")) {
+                    continue;
+                }
+                let Some(placement) = placement(entry, inputs.host, inputs.hosts) else {
+                    continue;
+                };
+                if scope == Scope::All
+                    && preferred_setup.is_none()
+                    && !inputs.recents_held
+                    && !retired_setup(selection)
+                    && (custom
+                        || matches(&destination)
+                        || matches(&model)
+                        || !matches_only_in_parentheses(&agent, &lower))
+                {
+                    preferred_setup = Some(rows.len() - start);
+                }
+                rows.push(Row::Recent {
+                    placement,
+                    entry: Box::new(entry.clone()),
+                });
+            }
         }
     }
 
@@ -960,23 +975,16 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
         && rows.iter().any(|row| row.group() == Group::Harnesses)
         && rows.iter().all(|row| match row {
             Row::Harness(harness) if row.group() == Group::Harnesses => {
-                matches_only_in_parentheses(*harness, &lower)
+                matches_only_in_parentheses(&harness_word(*harness), &lower)
             }
             _ => true,
         });
-    // These setups are from the current history. Dispatch checks freshness again in case it has changed.
-    let usable_setup = |row: &Row| {
-        matches!(row, Row::Recent { entry, .. }
-        if !inputs.recents_held && !retired_setup(&entry.selection))
-    };
-    let fixed = parenthetical && inputs.folder_fixed;
-    let prefer_setup = fixed && rows.iter().any(usable_setup);
     rows.sort_by_key(|row| {
         let group = row.group();
         let rank = match group {
             Group::Harnesses if parenthetical => 1,
-            Group::Folders if fixed => 2,
-            Group::RecentSetups if fixed && !prefer_setup => 2,
+            Group::Folders if parenthetical && inputs.folder_fixed => 2,
+            Group::RecentSetups if parenthetical && preferred_setup.is_none() => 2,
             _ => 0,
         };
         (rank, group as u8)
@@ -984,13 +992,13 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
     let family = inputs.catalog.unwrap_or_default().iter().find(|model| {
         harness.is_none_or(|chosen| model.offered_by(chosen)) && model.matches_family_word(value)
     });
-    // Skip retired setups for Enter only when this group won. Keep exact words and model families ahead.
+    // Recent setups have no exact word. If they win, default_index points at their first row.
     let mut default = default_index(scope, &lower, &rows, family, preferred_harness);
-    if prefer_setup
+    if parenthetical
         && matches!(rows.get(default), Some(Row::Recent { .. }))
-        && let Some(index) = rows.iter().position(usable_setup)
+        && let Some(offset) = preferred_setup
     {
-        default = index;
+        default += offset;
     }
     let message = if rows.is_empty() && reason.is_none() {
         if effort_waits {
