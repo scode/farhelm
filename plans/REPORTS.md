@@ -18,7 +18,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`session-action-wording`](reports/session-action-wording.report.md) landed 2026-12-27 in #7011: Explain notifications, prompt limits, approvals and session actions.
 - [`settings-terminal-guidance`](reports/settings-terminal-guidance.report.md) landed 2026-12-27 in #7019: Clarify custom agent and file settings, terminal stalls and tunnel limits.
 - [`quit-drafts`](reports/quit-drafts.report.md) landed 2026-12-27 in #7028: Ask before quitting with unfinished messages.
-- [`permanent-refusals-and-missing-hosts`](reports/permanent-refusals-and-missing-hosts.report.md) landed 2026-12-27 in #7029, #7031: Explain lasting terminal and chat refusals and point to Delete when a sandbox or container is gone.
 - [`clear-imported-update-failures`](reports/clear-imported-update-failures.report.md) landed 2026-12-27 in #7036: Clear stale Always update errors after an import that may have replaced settings.
 - [`close-notices-window`](reports/close-notices-window.report.md) landed 2026-12-27 in #7038: Close Open-Source Notices with Escape or, on Mac, Cmd+W.
 - [`handle-closed-session-output`](reports/handle-closed-session-output.report.md) landed 2026-12-27 in #7040: Exit normally when a reader closes a plain or JSON agent session listing.
