@@ -149,6 +149,15 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   Close `review_feedback_queue/agent-stop-card-omits-running-work.md` when fixed. Leave the separate agent Restart
   dialog alone. From plan `accept-six-edge-cases`. Plan: `plans/queue/agent-stop-card-live-tabs.md`.
 
+- **Explain why Farhelm can't recover a chat.** Distinguish a missing saved conversation, one Farhelm can't read and one
+  that needs a newer version. Keep technical details in logs. Explain what Delete would remove before suggesting it.
+  Include the shared advice about deleting a whole sandbox or container and distinguish a process known to belong
+  elsewhere from one Farhelm can’t identify. From plan `session-activity-and-status-follow-ups`. Plan:
+  `plans/queue/conversation-recovery-messages.md`.
+- **Explain what holds up Delete.** When Farhelm still knows a tab's shell exited, say cleanup couldn't be confirmed.
+  When only the helper is known to be running but won't accept connections, name it and leave the agent's or shell's
+  status open. From plan `close-and-delete-frozen-shell-tabs`. Plan: `plans/queue/delete-refusal-messages.md`.
+
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to
