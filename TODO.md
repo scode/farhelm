@@ -57,6 +57,100 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
+- **Keep refused checkout settings editable.** Keep the folder and post-clone command for correction. Show any newer
+  saved value alongside the draft and prevent a silent overwrite. Align R-8YPQ2, R-V8TGG and R-C4076. Cover
+  refused-checkout-save-erases-typed-text.md. From plan `settings-pages-keep-edits`. Plan:
+  `plans/queue/retain-refused-checkout-edits.md`.
+
+- **Derive screenshot comparisons from the reference catalog.** Include every golden automatically. Keep optional titles
+  and old-interface pairings, reject stale overrides and repair the Notifications, host Permissions bottom and
+  Tensorlake SSH key Command copied scenes. From plans `settings-pages-keep-edits`, `menus-and-help-stay-clear`. Plan:
+  `plans/queue/derive-screenshot-scenes.md`.
+
+- **Retire launch refusals once seen and the launch ends.** For setup, Update and removal, clear the line at launch
+  completion if Hosts showed it or the window notice was dismissed. Otherwise keep both, put the line in past tense with
+  retry advice and clear on dismissal or opening then closing Hosts. Preserve unrelated errors. Check
+  launch-refusal-line-outlives-launch.md for the separate Retry and Adopt cases. From plan `host-setup-questions-hold`.
+  Plan: `plans/queue/retire-host-launch-refusals.md`.
+
+- **Distinguish cancelled SSH sign-in from failed host changes.** For Uninstall, Update and Re-run, suppress failure
+  notices, red lines and warning marks only on deliberate cancellation confirmed disconnected before confirmation or
+  start. Report expiry, uncertainty, failure and cancellation after confirmation. Retain unrelated scope in
+  declined-update-sign-in-reported-failed.md. From plan `host-setup-questions-hold`. Plan:
+  `plans/queue/distinguish-cancelled-host-signin.md`.
+
+- **Require a fresh press before New or Clone wakes a host.** If the last displayed connected host fell asleep, keep the
+  draft and display its state before accepting a new press. Cover held clicks, ordinary clicks and Enter including
+  recent repositories, edited folders and managed checkouts. An awake host still takes one press. From plan
+  `launcher-environments-explain`. Plan: `plans/queue/refresh-before-launcher-wake.md`.
+
+- **Check the current recipe base before promising a container build.** Show the same incompatibility as Launch and
+  Settings before Ready, first-build advice or old failures. Give active builds, checks and unusable hosts precedence.
+  Keep image history for cleanup. From plan `launcher-environments-explain`. Plan:
+  `plans/queue/check-container-base-readiness.md`.
+
+- **Keep centered Stop and Suspend questions open on refusal.** Explain why Suspend or Stop and suspend could not start,
+  including the container Stop alternative. For plain Stop look up the host independently of row filters so ongoing and
+  failed deletions still explain the refusal. Coordinate with confirm-stop-work. From plan
+  `session-pane-cards-offer-help`. Plan: `plans/queue/keep-refused-stop-questions.md`.
+
+- **Show the full permission warning in launcher help.** Use the paragraph presentation for the question mark, Guarded
+  choice and permission search matches. Remove the eight-line cutoff that can hide the warning. Cover
+  launcher-permission-help-cut-before-warning.md. From plan `menus-and-help-stay-clear`. Plan:
+  `plans/queue/show-full-launcher-permission-help.md`.
+
+- **Keep all four interactive host checks available during automatic updates.** Use a separate bounded multi-slot budget
+  for background planning and automatic checks after sign-in. Neither may queue or time out a manual setup, Update or
+  Uninstall behind maintenance. Preserve the run limits and R-5PK8W, R-R4XDT and R-WWEPC. From plan
+  `rules-hosts-and-app`. Plan: `plans/queue/isolate-automatic-host-checks.md`.
+
+- **Keep the window title bar usable over dialogs.** Allow Linux dragging, double-click, Minimize, Maximize and Close
+  and Mac dragging. Keep app controls underneath inert. Title-bar input must leave quick switcher and shortcut popups
+  open. Resolve open-dialog-freezes-window-bar.md. From plan `rules-hosts-and-app`. Plan:
+  `plans/queue/keep-modal-window-controls.md`.
+
+- **Expose conversation report admission rules to agent checks.** Move R-BT97N, R-3ZMF0 and R-E88T9 intact into the
+  capture contract. Verify routing to core and its vendor checks with one definition each. From plan
+  `rules-reach-their-code`. Plan: `plans/queue/route-capture-admission.md`.
+
+- **Expose conversation pin rules to the supervisor store.** Move R-9KS5Z, R-DAA2M, R-ARM0G and R-7YANS intact into the
+  store contract. Keep the migration, atomic update and aborted Restart guarantees visible to both owners. From plan
+  `rules-reach-their-code`. Plan: `plans/queue/route-conversation-pins.md`.
+
+- **Expose search rules to the launcher view.** Move R-RJ347, R-SSYB3, R-N11WK and R-GCKJP intact into the search
+  contract. Verify view routing and close launcher-rules-not-shown-for-view.md with the move. From plan
+  `rules-reach-their-code`. Plan: `plans/queue/route-launcher-search.md`.
+
+- **Keep input-method text inside the active dialog, question or menu.** Reject accessibility focus requests targeting
+  the page behind the active layer before keyboard focus changes. Close the momentary escape on a Linux click of the
+  menu opener. Preserve independent approval controls. From plan `screen-readers-reach-controls`. Plan:
+  `plans/queue/contain-modal-input-focus.md`.
+
+- **Make dialog messages scrollable by keyboard by default.** Include the recipe, credential and custom agent editors in
+  Settings, Add host's recipe editor and Checkout Trash refusals. Keep ordinary focused button activation unchanged.
+  From plan `screen-readers-reach-controls`. Plan: `plans/queue/scroll-dialog-messages.md`.
+
+- **Keep unusable folder picks behind matching agents.** When folders are fixed, rank even parenthetical agent matches
+  above unavailable folders and disabled Replace recents. Dim unusable new-environment folders. Keep usable matching
+  recent setups ahead. Omit path-entry advice on offline and failed reads only when the folder cannot change. From plan
+  `launcher-finds-agents-and-models`. Plan: `plans/queue/rank-usable-launcher-results.md`.
+
+- **Warn when a disconnected chat cannot send Stop.** Explain that Escape or Ctrl+C did not stop the agent when pressed
+  offline. Preserve the separate warning for an already sent stop cut off by reconnect. From plan
+  `stop-first-then-clear`. Plan: `plans/queue/explain-disconnected-stop.md`.
+
+- **Show why queued messages are still waiting.** Keep the reason visible across reconnects while a stopped turn winds
+  down. Show progress on slow take-backs without treating the request as confirmed. From plan `stop-first-then-clear`.
+  Plan: `plans/queue/explain-queued-turn-waits.md`.
+
+- **Clear an obsolete /clear refusal when its cause ends.** Track which obstacle refused the command. Retire that
+  refusal on idle, an answered permission or question, or completion of a setting change or clear. Preserve other
+  warnings. From plan `stop-first-then-clear`. Plan: `plans/queue/retire-clear-refusals.md`.
+
+- **Require a visible permission question before Escape refuses it.** An ask first drawn behind an approval card must
+  appear uncovered before Escape can refuse it. Preserve Escape stopping a running turn and the existing answer guard
+  under R-WSGMQ and R-N40W8. From plan `stop-first-then-clear`. Plan: `plans/queue/require-visible-escape-target.md`.
+
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to
