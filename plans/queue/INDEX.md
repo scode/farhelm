@@ -17,7 +17,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `helper-and-hook-guidance.md` — Explain which folder a helper will use.
 - [complete] `explain-installed-hooks.md` — Correct the conversation tracking guides.
 - [complete] `measure-codex-input.md` — Measure typing and scrolling in long Codex chats.
-- [pending] `safe-approval-return.md` — Return safely from an approval request.
+- [in-flight 068510] `safe-approval-return.md` — Return safely from an approval request.
 - [complete] `preserve-download-errors.md` — Keep download errors available.
 - [in-flight f12f98] `session-list-keys.md` — Use the session list from the keyboard.
 - [pending] `browse-launch-folders.md` — Browse folders in New.
