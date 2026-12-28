@@ -1972,17 +1972,19 @@ impl AnswerGuard {
         self.cell.take().is_some()
     }
 
+    /// Escape can refuse a question as soon as it appears. Only an answer has to wait out the guard.
+    fn shown(&self) -> Option<&AskShown> {
+        self.cell.as_ref().and_then(|cell| cell.get())
+    }
+
     /// Input checks the clock itself even if the redraw hasn't run yet.
     fn elapsed(&self, cx: &App) -> bool {
-        self.cell
-            .as_ref()
-            .and_then(|cell| cell.get())
-            .is_some_and(|shown| {
-                cx.background_executor()
-                    .now()
-                    .saturating_duration_since(shown.at)
-                    >= ASK_GUARD
-            })
+        self.shown().is_some_and(|shown| {
+            cx.background_executor()
+                .now()
+                .saturating_duration_since(shown.at)
+                >= ASK_GUARD
+        })
     }
 }
 
@@ -2014,6 +2016,9 @@ struct RenderedAsk {
     pressed: Option<(usize, Point<Pixels>)>,
     /// Emptying the draft restarts this pause without forgetting which options were in view.
     guard: AnswerGuard,
+    /// Clearing a draft restarts the answer guard while the question stays in sight. Keep its presentation
+    /// for Escape across that reset, until a cover or a new question invalidates it.
+    shown_before_clear: bool,
     /// Whether the editor held a draft ([`DirectAgentView::has_draft`]) when the bar was last drawn. A draw that finds
     /// the draft gone starts the guard again (R-N40W8). [`DirectAgentView::ask_ready`] also asks for it: a key-down draws
     /// a changed window before anything handles it, but a click does not, and one landing in between must wait as well.
@@ -2039,6 +2044,7 @@ impl RenderedAsk {
     /// Preserve scroll positions so the user can continue reading, but require a new choice.
     fn disarm(&mut self) {
         self.pick = None;
+        self.shown_before_clear = false;
         self.guard.disarm();
         for frame in self.visible.borrow_mut().iter_mut() {
             frame.clear();
@@ -4923,7 +4929,14 @@ impl DirectAgentView {
         // A card over the pane covers the request, wherever the card is drawn (R-WSGMQ), so nothing may refuse it on
         // its own. The stop of an open turn goes out all the same (R-ATSYP). The press held back here is still the
         // editor's, so it neither closes a tooltip nor goes on to focus help.
-        if matches!(target, StopTarget::Request { .. }) && approval_card_open(cx) {
+        // The card may already be gone while the last frame still shows it over the request.
+        if let StopTarget::Request { request_id } = &target
+            && (approval_card_open(cx)
+                || !self.current_ask().is_some_and(|ask| {
+                    ask.request.request_id == *request_id
+                        && (ask.shown_before_clear || ask.guard.shown().is_some())
+                }))
+        {
             return true;
         }
         self.stop(target, cx);
@@ -5148,6 +5161,14 @@ impl DirectAgentView {
         }
     }
 
+    /// Both refusal and answering need the same question. IDs can survive a change of choices or a reconnect.
+    /// The caller still checks presentation, since drawing alone doesn't put the question on screen.
+    fn current_ask(&self) -> Option<&RenderedAsk> {
+        let ask = self.rendered_ask.as_ref()?;
+        (ask.connection == self.connection && ask.request.same_ask_content(self.transcript.ask()?))
+            .then_some(ask)
+    }
+
     /// Keys and clicks can answer only the waiting request (R-N40W8, R-K1HWE). The drawing must show the
     /// same action and ordered choices on the current connection. The request ID must be unique since the supervisor
     /// takes the first matching request. The bar must be uncovered now ([`Self::ask_uncovered`]), not only when it was
@@ -5162,15 +5183,10 @@ impl DirectAgentView {
     /// [`Self::answer_rendered`]: here it would dim and refuse the request's good options with it. The look is only as
     /// fresh as the last draw, so every handler still asks for itself.
     fn ask_ready(&self, window: &Window, cx: &App) -> bool {
-        let Some(ask) = &self.rendered_ask else {
+        let Some(ask) = self.current_ask() else {
             return false;
         };
-        ask.connection == self.connection
-            && self
-                .transcript
-                .ask()
-                .is_some_and(|pending| ask.request.same_ask_content(pending))
-            && self.transcript.ask_unique()
+        self.transcript.ask_unique()
             && self.ask_uncovered(window, cx)
             && self.answering.is_none()
             && (!ask.drafted || self.has_draft(cx))
@@ -9718,6 +9734,7 @@ impl DirectAgentView {
                     ask.options.iter().map(|_| ActionFrame::default()).collect(),
                 )),
                 guard: AnswerGuard::default(),
+                shown_before_clear: false,
                 drafted: false,
                 pick: None,
             });
@@ -9730,6 +9747,7 @@ impl DirectAgentView {
             && !draft
         {
             rendered.pick = None;
+            rendered.shown_before_clear |= rendered.guard.shown().is_some();
             rendered.guard.disarm();
             // A click held through the whole pause began before the message went, so it was never aimed at what follows.
             rendered.pressed = None;

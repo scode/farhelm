@@ -360,12 +360,110 @@ fn escape_leaves_a_request_that_was_not_on_screen_yet(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), [refuse_request()], "no guard for a refusal");
 }
 
+/// The frame behind an approval card can name a request the user has never seen (R-WSGMQ, R-N40W8).
+/// Dismissing the last card must leave Escape harmless until the first uncovered presentation, even if
+/// the key repeats across it.
+#[gpui::test]
+fn escape_waits_for_the_first_uncovered_request_frame(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::waiting;
+    let mut h = harness_with(cx, vec![waiting(&[])]);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.approvals(&["first", "second"], &[]);
+    let ask = three_way_ask("r1", None);
+    h.send(Event::PermissionRequested(ask.clone()));
+    h.present();
+    assert!(h.read(|view, _| view.rendered_request() == Some(&ask)));
+    h.approvals(&["second"], &["first"]);
+    keys(h.cx, "escape");
+    assert!(h.sent().is_empty(), "one card still waits");
+    h.approvals(&[], &["second"]);
+    assert!(h.editor_focused());
+    let _tip = h.show_tooltip();
+    assert!(h.tooltip_shown());
+    // Leave the covered frame on screen until after the key goes down.
+    test_support::press(h.cx, "escape", false);
+    assert!(h.sent().is_empty());
+    assert!(h.tooltip_shown(), "the editor consumed the blocked press");
+    assert!(h.read(|view, _| view.transcript().ask() == Some(&ask)));
+    h.present();
+    press_shown(h.cx, "escape", true);
+    assert!(
+        h.sent().is_empty(),
+        "holding Escape cannot refuse the request"
+    );
+    test_support::release(h.cx, "escape");
+    keys(h.cx, "escape");
+    assert_eq!(h.sent(), [refuse_request()]);
+}
+
+/// A request ID alone doesn't say which question the user saw. Both a changed action under that ID and
+/// a new connection with the same action require another presentation before Escape can refuse it.
+#[gpui::test]
+fn escape_needs_a_fresh_frame_for_a_reused_request_id(cx: &mut TestAppContext) {
+    for reconnect in [false, true] {
+        let mut h = harness(cx);
+        let mut ask = three_way_ask("r1", None);
+        h.attach(snapshot(Vec::new(), None, vec![ask.clone()]));
+        h.choose();
+        h.present();
+        assert!(h.read(|view, _| view.rendered_request() == Some(&ask)));
+        if reconnect {
+            reattach_undrawn(&mut h, snapshot(Vec::new(), None, vec![ask.clone()]));
+            h.choose();
+        } else {
+            // No intervening empty frame to invalidate the old stop target.
+            ask.title = "Run make clean".into();
+            let view = h.view.clone();
+            h.cx.update(|_, cx| {
+                view.update(cx, |view, cx| {
+                    view.deliver_batch_now(
+                        vec![withdrawn(), Event::PermissionRequested(ask.clone())],
+                        cx,
+                    );
+                });
+            });
+            settle(h.cx);
+        }
+        assert!(h.editor_focused());
+        assert!(h.read(|view, _| view.is_live() && view.transcript().ask() == Some(&ask)));
+        test_support::press(h.cx, "escape", false);
+        assert!(
+            h.sent().is_empty(),
+            "before presentation, reconnect={reconnect}"
+        );
+        assert!(h.read(|view, _| view.transcript().ask() == Some(&ask)));
+        test_support::release(h.cx, "escape");
+        keys(h.cx, "escape");
+        assert_eq!(h.sent(), [refuse_request()], "reconnect={reconnect}");
+    }
+}
+
+/// Clearing the draft guards answer shortcuts again, but the request never left the screen.
+/// Escape must still refuse it before the next frame.
+#[gpui::test]
+fn clearing_the_draft_keeps_the_visible_escape_target(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, vec![three_way_ask("r1", None)]));
+    h.choose();
+    h.type_in("my draft");
+    h.present();
+    assert!(h.editor_focused());
+    assert!(h.read(|view, _| view.rendered_request().is_some()));
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("my draft".into()));
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    assert!(h.sent().is_empty());
+    test_support::press(h.cx, "escape", false);
+    assert_eq!(h.sent(), [refuse_request()]);
+}
+
 /// Why: R-WSGMQ. While an agent approval card waits, the chat's own request can be behind it, so a key meant for the
 /// card must not refuse a request that the user may not see. Escape needs no guard here, so nothing else would hold it
 /// back.
 ///
-/// Spec: with no turn open and a permission request on screen, an approval card arrives. Escape then sends nothing and
-/// the request still waits. Once the card is gone, a fresh Escape refuses the request. With a turn open behind a card,
+/// Spec: an approval card invalidates even the presentation remembered across a draft clear. Escape sends
+/// nothing until the request reappears. With a turn open behind a card,
 /// Escape still stops the turn, since the user must always be able to stop a running agent (R-ATSYP).
 #[gpui::test]
 fn escape_leaves_a_request_behind_an_approval_card(cx: &mut TestAppContext) {
@@ -374,13 +472,26 @@ fn escape_leaves_a_request_behind_an_approval_card(cx: &mut TestAppContext) {
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
     h.send(Event::PermissionRequested(three_way_ask("r1", None)));
+    h.type_in("my draft");
     h.present();
+    assert!(h.read(|view, _| view.rendered_request().is_some()));
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("my draft".into()));
+    keys(h.cx, "ctrl-c");
+    h.present();
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
     h.approvals(&["card"], &[]);
     h.present();
     keys(h.cx, "escape");
     assert!(h.sent().is_empty(), "a card waits");
     assert!(h.read(|view, _| view.transcript().ask().is_some()));
     h.approvals(&[], &["card"]);
+    assert!(h.editor_focused());
+    test_support::press(h.cx, "escape", false);
+    assert!(
+        h.sent().is_empty(),
+        "the card invalidated the earlier presentation"
+    );
+    test_support::release(h.cx, "escape");
     h.present();
     keys(h.cx, "escape");
     assert_eq!(h.sent(), [refuse_request()]);
