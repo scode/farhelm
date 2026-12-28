@@ -20,8 +20,8 @@
 //!   then empties the box and closes the results, with focus back in the box for the next word; choosing Custom moves
 //!   focus on to its flags, as choosing it by hand does. An agent type or model taken on the Command tab switches to
 //!   the Agent tab, where they belong. A row that would change what this launcher holds fixed (Restart with's agent
-//!   type, host, folder and name; Replace with's host) shows as disabled. A refusal that reaches apply keeps the query
-//!   and closes results so its reason can show below the field.
+//!   type, host, folder and name, Replace with's host and destination, or a new environment's home) shows as disabled.
+//!   A refusal that reaches apply keeps the query and closes results so its reason can show below the field.
 //! - **A `tl:` row** applies its template to the draft through the templates' own application path, as a template
 //!   shortcut's press in the open launcher does (`crate::templates::dispatch::search_row_batch`); a template that
 //!   does not apply changes nothing, and the launcher's refusal note says why below the field.
@@ -34,9 +34,8 @@
 //!   ([`Launcher::take_recent`]) and never launches, from Enter either: the old search row only
 //!   filled, and R-Q6GC6's Enter that launches is the empty pane's highlighted row. A setup carrying a retired
 //!   container choice, a new environment's setup in Replace with, or a folder or setup from a history that is no longer
-//!   the chosen host's, is refused below the field. While a new environment is chosen, every folder row and Browse is
-//!   refused there too, in the old words: the environment's folder is its fixed home (`environment_refusal`). A recent
-//!   setup is still taken, with its own place.
+//!   the chosen host's, is refused below the field. A new environment's folder is its fixed home, so folder rows
+//!   and Browse ignore clicks and explain why on Enter (`environment_refusal`). A setup can bring its own place.
 //!
 //! What the box holds besides the draft (the open results, the highlight, the last refusal) is the launcher's alone;
 //! what is typed is the field's own text, read when the rows are needed, never copied.
@@ -248,7 +247,10 @@ impl Launcher {
         let history = self.recent_history(cx);
         // Empty unless the query is `gh:` (`checkout`).
         let repositories = self.search_repositories(cx);
+        let recents_held = self.draft.holds(Field::Destination);
         search(&Inputs {
+            folder_fixed: recents_held || self.draft.target.is_some(),
+            recents_held,
             query: &query,
             tab: self.draft.tab,
             harness: self.draft.agent.harness,
@@ -486,25 +488,14 @@ impl Launcher {
         cx.notify();
     }
 
-    /// Why taking `row` would change nothing, in the old launcher's words where it had some: a field this launcher
-    /// holds fixed ([`Self::held_by_row`]), a folder row or Browse while a new environment is chosen
-    /// ([`environment_refusal`]), a recent setup carrying a retired container choice, or a host, template or history
-    /// row since withdrawn.
+    /// After [`Self::row_disabled`] checks the current draft, refuse retired setups and rows since withdrawn.
     fn search_row_refusal(&self, row: &Row, cx: &App) -> Option<String> {
-        if let Some(reason) = self.held_row_reason(row) {
-            return Some(reason);
-        }
-        if self.draft.target.is_some()
-            && let Some(words) = environment_refusal(row)
-        {
-            return Some(words.to_owned());
-        }
         let stale = match row {
             Row::Recent { entry, .. } => {
                 match self.recent_refusal(entry, RecentSurface::Search, cx)? {
                     RecentRefusal::Retired => return Some(RETIRED_CONTAINER_REASON.to_owned()),
                     RecentRefusal::Stale => true,
-                    // Not reached: `held_by_row` refused above the destination Replace with and Restart with hold.
+                    // The dispatch check in `row_disabled` already refused a held destination.
                     RecentRefusal::Held => {
                         debug_assert!(
                             false,
@@ -551,6 +542,11 @@ impl Launcher {
         }
         self.held_row_reason(row)
             .map(|words| HostSentence::new("launcher-held-choice").text(words))
+            .or_else(|| {
+                self.draft.target.as_ref()?;
+                environment_refusal(row)
+                    .map(|words| HostSentence::new("launcher-refusal-reason").text(words))
+            })
     }
 
     /// Use the same words in a held row's help and in the refusal if a keyboard pick or an outdated row reaches it.

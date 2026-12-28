@@ -72,9 +72,10 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 - R-T7A0N: Leading search labels (`name:`, `host:`, `harness:`, `model:`, `effort:`, `perms:`, `folder:`, `recent:`,
   `tl:`, `gh:`) filter case-insensitively; unknown labels and colons inside model IDs keep their ordinary meaning.
 - R-EYQVX: Launch-composer search matches harnesses, templates (`tl:`), harness-scoped models and efforts, permission
-  words, host and name actions, folders and recent setups (list in detail); a built-in agent matched only by the words
-  in parentheses after its name ranks below folders and recent setups unless another built-in agent matches by its name
-  (detail).
+  words, host and name actions, folders and recent setups (list in detail). When all matching built-in agents match only
+  in parentheses, folders and recent setups rank ahead of them. With a fixed folder, put folders behind them and rank
+  the recent group ahead of them only if it has a usable match. Keep setup order and prefer the first usable setup for
+  preselection. Show unavailable folder picks disabled.
 - R-6HS4Y: On the Agent tab Guarded and YOLO can be chosen before a harness (an agent no longer offered counts as none,
   but a choice equal to its default is still cleared on the switch, and while its saved Custom words are shown neither
   is offered; detail); other permission actions appear only when the harness can represent them; the Command tab offers
@@ -96,7 +97,7 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 - R-PZ31S: Scoped queries with no results show a live reason (missing name, no match, pending list, folder or setup
   history not read, or repository owner/repo form); on the Agent tab, an unmatched effort or permission query with no
   offered row asks for a harness first when none is chosen, and an effort word waits for a model list its agent still
-  needs (detail).
+  needs (detail). On a failed or offline folder read suggest typing a path only when the folder can change.
 - R-VPVPC: Invalid `gh:` input cannot launch a hidden existing directory.
 - R-ZN25R: Host, installation, destination, title, title auto-numbering state, agent or observed configuration changes
   invalidate an undispatched checkout preview; late responses cannot restore it or steal focus.
@@ -330,16 +331,24 @@ test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::unknown_labels_and_com
 
 The launch-composer search matches harnesses, launch templates (`tl:name`), models scoped by the chosen harness, effort
 words offered by that harness and model plus `effort:default`, bare `yolo` and `guarded` plus the `perms:` choices for
-those modes, custom and supported approval modes, host and name actions, folders and recent setups. A built-in agent
-that matches only through the words in parentheses after its name, such as `farhelm`, is listed after matching folders
-and recent setups when every matching built-in agent matches only that way, so it is not preselected over them.
-Registered custom agents and shells have groups of their own and do not count here. `harness:` queries are unaffected.
+those modes, custom and supported approval modes, host and name actions, folders and recent setups. When every matching
+built-in agent matches only in parentheses, as for `farhelm`, list the built-in group after matching folders and recent
+setups. With a fixed folder, put the folder group after those agents and put the recent group ahead of them only if a
+matching setup can fill the draft. Keep the group’s order and prefer its first usable setup over those agents for the
+default. Show unavailable folder picks disabled. Registered custom agents and shells have groups of their own and do not
+count here. `harness:` queries are unaffected.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::model_rows_follow_the_chosen_agent,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::effort_rows_follow_the_agent_and_its_model,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::templates_are_offered_only_under_tl,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::recent_setups_match_their_place_agent_and_model,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::an_agent_found_only_in_parentheses_ranks_below_folders_and_setups,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::fixed_folder_prefers_the_first_usable_matching_setup,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::unavailable_history_ranks_after_parenthetical_agents,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::fixing_the_folder_keeps_other_search_priorities,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_retired_setup_keeps_its_place_but_never_takes_the_default_in_a_new_environment,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_held_destination_puts_agents_before_folders_and_setups,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::new_environments_disable_folder_results_wide_and_narrow,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::agents_that_match_by_name_keep_the_group_in_its_place, review
 
 ### R-6HS4Y: Permission actions by tab
@@ -419,15 +428,17 @@ test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::custom_from_searc
 The reason shows in the results area: a missing name, no matching choice, a pending model or template list, or the
 owner/repo form a repository needs. A `folder:` or `recent:` query says that nothing matches only when no history it
 searches is still unread: the chosen host's, and for recent setups also the launches into new environments. Otherwise it
-says that the history is loading, could not be loaded, or cannot be searched because the host is not connected. With no
-host chosen, or with a new environment as the destination and the host chosen before not connected, there is no host
-history to wait for. Unknown model ids belong in the model field, which the reason names only where the form shows one.
-On the Agent tab, an unmatched effort or permission word, or an `effort:` or `perms:` query with no offered row, asks
-for a harness first when none is chosen (R-6HS4Y says when an agent no longer offered counts as none). With a built-in
-agent chosen there that offers efforts, an effort word or `effort:` query with no offered row says, until the model list
-is read, that the efforts are loading or could not be loaded. Such a word offers no session name meanwhile (R-CZ78B).
+says that the history is loading, could not be loaded, or cannot be searched because the host is not connected. On a
+failed or offline folder read suggest typing a path only when the folder can change. With no host chosen, or with a new
+environment as the destination and the host chosen before not connected, there is no host history to wait for. Unknown
+model ids belong in the model field, which the reason names only where the form shows one. On the Agent tab, an
+unmatched effort or permission word, or an `effort:` or `perms:` query with no offered row, asks for a harness first
+when none is chosen (R-6HS4Y says when an agent no longer offered counts as none). With a built-in agent chosen there
+that offers efforts, an effort word or `effort:` query with no offered row says, until the model list is read, that the
+efforts are loading or could not be loaded. Such a word offers no session name meanwhile (R-CZ78B).
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::empty_results_say_why_and_warn_only_on_a_miss,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::a_fixed_folder_suppresses_only_the_path_advice,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::choice_words_before_a_harness_say_to_choose_one,
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_scoped_miss_says_why_and_enter_changes_nothing,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::choice_words_treat_a_retired_agent_as_none_but_not_a_shell,

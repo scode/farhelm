@@ -51,7 +51,9 @@ use gpui::{ElementId, SharedString};
 
 use super::draft::{Tab, harness_label, repo_identifier};
 use super::model::OLDER_MODELS;
-use super::recents::{RecentFilter, destination_label, placement, ranked, selection_summary};
+use super::recents::{
+    RecentFilter, destination_label, placement, ranked, retired_setup, selection_summary,
+};
 use super::view::{HostLabel, host_name_with_phase};
 use super::words::{
     EXPERIMENTAL_BADGE, EXPERIMENTAL_HINT, HARNESS_SEARCH_ORDER, guarded_permission_help,
@@ -293,8 +295,8 @@ pub(super) fn experimental_template(name: &str, collections: &Collections) -> bo
         })
 }
 
-/// The groups rows are shown in, in this order; an empty group is left out. One exception: Harnesses follows Recent
-/// setups when its agents match only through the words after their names (R-EYQVX, [`matches_only_in_parentheses`]).
+/// The usual display order, omitting empty groups. Agents found only in parentheses yield to folders and recent
+/// setups except where the draft rules those choices out (R-EYQVX, [`matches_only_in_parentheses`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Names,
@@ -591,6 +593,10 @@ pub struct Inputs<'a> {
     /// helm's launches into new environments; `None` with neither, which offers no saved folders, recent setups or
     /// past models.
     pub history: Option<&'a LaunchHistoryReply>,
+    /// A held destination or a new environment's fixed home rules out even a typed path.
+    pub folder_fixed: bool,
+    /// A whole setup brings its own place, so only a held destination rules it out. Implies `folder_fixed`.
+    pub recents_held: bool,
     /// How much of the chosen host's history `history` holds, which a `folder:` or `recent:` query with no rows says
     /// instead of "no match" while it was not read (R-PZ31S).
     pub host_history: HistoryState,
@@ -948,23 +954,44 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
     // The rows above are already built in group order. The sort is a guard: whatever order a later kind of row is
     // added in, the rows still come out in group order, and the stable sort keeps each group's rows as built.
     //
-    // It moves one group. Agents found only by the words after their names follow folders and recent setups, which are
-    // preselected before them (R-EYQVX). The whole group moves or none of it, or its heading would appear twice.
-    let agents_last = scope == Scope::All
+    // Only move whole groups, or their headings would repeat. Without an agent match even a fixed folder
+    // keeps its usual place relative to setups (R-EYQVX).
+    let parenthetical = scope == Scope::All
+        && rows.iter().any(|row| row.group() == Group::Harnesses)
         && rows.iter().all(|row| match row {
             Row::Harness(harness) if row.group() == Group::Harnesses => {
                 matches_only_in_parentheses(*harness, &lower)
             }
             _ => true,
         });
+    // These setups are from the current history. Dispatch checks freshness again in case it has changed.
+    let usable_setup = |row: &Row| {
+        matches!(row, Row::Recent { entry, .. }
+        if !inputs.recents_held && !retired_setup(&entry.selection))
+    };
+    let fixed = parenthetical && inputs.folder_fixed;
+    let prefer_setup = fixed && rows.iter().any(usable_setup);
     rows.sort_by_key(|row| {
         let group = row.group();
-        (agents_last && group == Group::Harnesses, group as u8)
+        let rank = match group {
+            Group::Harnesses if parenthetical => 1,
+            Group::Folders if fixed => 2,
+            Group::RecentSetups if fixed && !prefer_setup => 2,
+            _ => 0,
+        };
+        (rank, group as u8)
     });
     let family = inputs.catalog.unwrap_or_default().iter().find(|model| {
         harness.is_none_or(|chosen| model.offered_by(chosen)) && model.matches_family_word(value)
     });
-    let default = default_index(scope, &lower, &rows, family, preferred_harness);
+    // Skip retired setups for Enter only when this group won. Keep exact words and model families ahead.
+    let mut default = default_index(scope, &lower, &rows, family, preferred_harness);
+    if prefer_setup
+        && matches!(rows.get(default), Some(Row::Recent { .. }))
+        && let Some(index) = rows.iter().position(usable_setup)
+    {
+        default = index;
+    }
     let message = if rows.is_empty() && reason.is_none() {
         if effort_waits {
             Some(efforts_unread_message(inputs.catalog_pending))
@@ -1088,6 +1115,13 @@ fn empty_message(
             Scope::Perms => ("No permissions match", true),
             Scope::Folder => match inputs.host_history {
                 HistoryState::Read => ("No folder matches", true),
+                HistoryState::NotConnected if inputs.folder_fixed => (
+                    "This host isn't connected, so its recent folders can't be searched.",
+                    true,
+                ),
+                HistoryState::Failed if inputs.folder_fixed => {
+                    ("Couldn't load recent folders.", true)
+                }
                 HistoryState::NotConnected => (
                     "This host isn't connected, so its recent folders can't be searched. Type a path instead.",
                     true,

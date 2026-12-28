@@ -57,11 +57,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Keep unusable folder picks behind matching agents.** When folders are fixed, rank even parenthetical agent matches
-  above unavailable folders and disabled Replace recents. Dim unusable new-environment folders. Keep usable matching
-  recent setups ahead. Omit path-entry advice on offline and failed reads only when the folder cannot change. From plan
-  `launcher-finds-agents-and-models`. Plan: `plans/queue/rank-usable-launcher-results.md`.
-
 - **Warn when a disconnected chat cannot send Stop.** Explain that Escape or Ctrl+C did not stop the agent when pressed
   offline. Preserve the separate warning for an already sent stop cut off by reconnect. From plan
   `stop-first-then-clear`. Plan: `plans/queue/explain-disconnected-stop.md`.

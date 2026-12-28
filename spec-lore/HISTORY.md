@@ -16,6 +16,12 @@ where a later entry describes one of those decisions at more length, it repeats 
 - 2026-12-28 (R-2D97P) A host can keep an old image for cleanup after a recipe switches to a base that cannot run in a
   container. The maintainer asked that the launcher show the current incompatibility before the image's history.
 
+- 2026-12-27 (R-EYQVX, R-PZ31S) The exception to the December 24 ranking decision is a fixed folder. Typing `farhelm`
+  and pressing Enter could pick a folder the launcher would immediately refuse. A recent setup can still fill a draft
+  for a new sandbox or container because it brings its own destination. In Replace with and Restart with, the original
+  destination stays put, so no setup can fill the draft. The advice to type a path when the folder history can't be read
+  also assumes the user can change the folder. See plan `rank-usable-launcher-results`.
+
 - 2026-12-27 (R-99RQA) The maintainer asked that Mac lock refusals distinguish removing the app from removing its
   Terminal command. A different installation's link or a wrapper can occupy the same path.
 
