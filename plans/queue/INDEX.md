@@ -18,7 +18,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `explain-installed-hooks.md` — Correct the conversation tracking guides.
 - [in-flight 033328] `measure-codex-input.md` — Measure typing and scrolling in long Codex chats.
 - [pending] `safe-approval-return.md` — Return safely from an approval request.
-- [pending] `preserve-download-errors.md` — Keep download errors available.
+- [in-flight bfa41d] `preserve-download-errors.md` — Keep download errors available.
 - [in-flight f12f98] `session-list-keys.md` — Use the session list from the keyboard.
 - [pending] `browse-launch-folders.md` — Browse folders in New.
 - [pending] `tunnel-field-labels.md` — Make tunnel settings easier to edit.
