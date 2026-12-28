@@ -233,8 +233,6 @@ fn enter_follows_the_draft_across_edits_and_returns(cx: &mut TestAppContext) {
                     }
                 }
                 EditAfter => {
-                    // A returned message can have its caret at the start. Edit after the name in every case.
-                    keys(h.cx, "end");
                     match start {
                         ChoiceArrow => {
                             h.type_in("2");

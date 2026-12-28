@@ -127,9 +127,11 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   warns about each prompt the agent did not get or may not have got and keeps its text for Up, even across Restart,
   until a new conversation opens or the oldest entries give way with a warning (128 prompts, 1 MiB encoded, exceptions
   in detail). While a sent or returned message remains in history, Up restores its available files and recordings, even
-  files alone. It sets the draft and its files aside and sends nothing. Name each known missing file and count the rest.
-  After a host reboot the app keeps the last queue it saw in memory for copying, with delivery marked unknown when the
-  host cannot settle it.
+  files alone. It sets the draft and its files aside and sends nothing. Recalled and returned messages start with the
+  caret at the end. Up and Down move through wrapped rows before stepping through history, except that consecutive
+  history steps keep browsing until the user edits or moves the caret or selection. Stepping back out restores the
+  draft's caret and selection. Name each known missing file and count the rest. After a host reboot the app keeps the
+  last queue it saw in memory for copying, with delivery marked unknown when the host cannot settle it.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to destination disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the
   terminals' web link choice. Of labels that differ from their targets, only qualifying Markdown web labels (R-NFHM0)
@@ -844,6 +846,11 @@ the prompt history (Up). Name any missing file where known and count the rest. I
 to the agent, the press does nothing and never cancels the turn. A prompt the host refuses comes back the same way at
 once.
 
+Place the caret at the end of the message shown. When the editor has the arrows, Up steps into history from the first
+displayed row. After a history step, either arrow can step again from any row until the user edits or moves the caret or
+selection. Moving alone keeps the walk open. Then Up steps back only from the first displayed row and Down steps forward
+only from the last. Stepping out restores the draft with its original selection, including direction (R-F8PMQ).
+
 Escape names the user's newest prompt still on its way and takes it back if it waits by then. In an empty editor Ctrl+C
 names the prompt on its way to the agent first, ahead of one expected to wait behind it. Either key stops the turn of
 the prompt it names if it runs, including the turn an accepted steer joined. Ctrl+C leaves a waiting prompt alone and
@@ -880,6 +887,8 @@ When Escape or Ctrl+C tries to stop work while disconnected, say this press did 
 never retry it. Keep any separate note about an earlier stop.
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_survives_leaving_the_session,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::wrapped_rows_take_the_arrows_after_moving_or_editing_a_recalled_prompt,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::consecutive_history_steps_restore_the_drafts_directional_selections,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::offline_stop_is_separate_from_a_stop_in_flight,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::queue_is_a_busy_turn_action,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::a_stop_follows_a_steer_past_a_later_send,

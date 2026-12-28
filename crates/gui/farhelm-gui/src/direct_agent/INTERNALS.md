@@ -124,16 +124,17 @@ links are found and followed.
 - R-F8PMQ: The editor's draft, chips and recordings are kept per UI session and session key, with what the draft is
   (R-51AQN), and a view made again opens on them, including after Restart. On exit keep the draft text available to copy
   under the same session key. A history walk skips entries with neither nonblank text nor restorable chips. Each choice
-  carries its own chips and recordings. Editing the shown choice, including adding or removing a chip, ends the walk.
-  The kept draft is the whole draft set aside, never the entry shown, and leaving a walk without restoring it saves a
-  non-empty set-aside draft to the session's prompt history, kept alongside the outbox (R-A70GF) for the UI session.
-  What the user filled into a waiting form (R-YC4WY) is kept beside it, for that form only. Check all sessions for
-  unfinished input under R-WP6AH, excluding history alone. Merge undelivered prompts into history by ID after the prompt
-  last seen when settled. Up collapses adjacent identical recall choices (missing rows, replay and list limits in
-  detail). Actions a reconnect cut off and the note about them (R-A70GF) stay in the same store until the UI session
-  ends, so a view made again shows the note without parking the set (R-CZFGC). Keep a form submission in place until it
-  settles. Otherwise offer the oldest blocking question first, then the oldest optional one. Restore a displaced
-  optional draft minimized.
+  carries its own chips and recordings. Keep the set-aside draft's selections for stepping back out (R-ATSYP). Moving
+  the caret or selecting text alone keeps the walk open. Editing the shown choice, including adding or removing a chip,
+  ends the walk. The kept draft is the whole draft set aside, never the entry shown, and leaving a walk without
+  restoring it saves a non-empty set-aside draft to the session's prompt history, kept alongside the outbox (R-A70GF)
+  for the UI session. What the user filled into a waiting form (R-YC4WY) is kept beside it, for that form only. Check
+  all sessions for unfinished input under R-WP6AH, excluding history alone. Merge undelivered prompts into history by ID
+  after the prompt last seen when settled. Up collapses adjacent identical recall choices (missing rows, replay and list
+  limits in detail). Actions a reconnect cut off and the note about them (R-A70GF) stay in the same store until the UI
+  session ends, so a view made again shows the note without parking the set (R-CZFGC). Keep a form submission in place
+  until it settles. Otherwise offer the oldest blocking question first, then the oldest optional one. Restore a
+  displaced optional draft minimized.
 - R-2TX7X: What a form asks, holds and may send (R-YC4WY) is a model without GPUI (`question.rs`), which guesses nothing
   about how fields relate and tells no answer from an empty one. A write-in replaces the listed option in the same
   field. Consequential requests have no defaults and require an answer to every field. The view alone decides when a key
@@ -1292,15 +1293,16 @@ reports none). Seed a new editor from that copy, including after Restart. A clos
 same text for copying without keeping an editor alive. A reset makes a new UI session, which finds nothing (R-PFA82). A
 history walk shows entries without touching the kept draft, and skips only entries without either nonblank text or
 restorable chips; stepping back out of the walk (Down past the newest entry, or either arrow when the history emptied
-under the walk) restores the set-aside draft with its meaning, chips and recordings without adding it to history.
-Leaving a walk any other way (sending, running a built-in, clearing a non-empty entry with Ctrl+C or editing the entry,
-even pasting the same text) appends a non-empty set-aside draft to history. Keep its meaning, chips and recordings, even
-for chips alone. An ordinary file accepted on the shown choice or a chip removed from it edits that choice. Completion
-of an upload for the set-aside draft leaves the walk alone. `drafts::PromptDrafts` keeps that history, including drafts
-cleared with Ctrl+C and prompts handed back, alongside the outbox (R-A70GF) for the UI session. On Ctrl+C over a
-non-empty shown entry, the shown entry is appended first and the set-aside draft after it, so Up recalls the set-aside
-draft before that entry. Prompts the host holds or that are still on their way come first under Up because the history
-lists them after kept drafts.
+under the walk) restores the set-aside draft with its meaning, chips, recordings and original selections, including
+their direction and which was active, without adding it to history. Moving the caret or selecting text alone changes how
+the next arrow acts (R-ATSYP) but leaves the draft set aside. Leaving a walk any other way (sending, running a built-in,
+clearing a non-empty entry with Ctrl+C or editing the entry, even pasting the same text) appends a non-empty set-aside
+draft to history. Keep its meaning, chips and recordings, even for chips alone. An ordinary file accepted on the shown
+choice or a chip removed from it edits that choice. Completion of an upload for the set-aside draft leaves the walk
+alone. `drafts::PromptDrafts` keeps that history, including drafts cleared with Ctrl+C and prompts handed back,
+alongside the outbox (R-A70GF) for the UI session. On Ctrl+C over a non-empty shown entry, the shown entry is appended
+first and the set-aside draft after it, so Up recalls the set-aside draft before that entry. Prompts the host holds or
+that are still on their way come first under Up because the history lists them after kept drafts.
 
 In the conversation's part of the history, put each undelivered prompt after the prompt that was last when it was
 settled, keeping list order for ties. If there was none, or its row is gone, put it first. When the last prompt had no
@@ -1338,6 +1340,7 @@ test:tests/undelivered.rs::a_live_list_uses_local_text_only_while_its_id_survive
 test:transcript.rs::the_129th_undelivered_prompt_evicts_only_the_oldest,
 test:transcript.rs::recall_eviction_counts_encoded_bytes,
 test:tests.rs::up_and_down_walk_the_prompt_history_back_to_the_draft,
+test:tests.rs::consecutive_history_steps_restore_the_drafts_directional_selections,
 test:tests/draft_kind.rs::adjacent_fragments_keep_the_latest_dismissal,
 test:tests/draft_kind.rs::up_collapses_reworded_picks_but_distinguishes_completions,
 test:tests.rs::a_cut_off_recording_survives_handback_and_remount,

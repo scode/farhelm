@@ -124,9 +124,9 @@
 //! a selection keeps every repeat, as Kit has it.
 //!
 //! A composer's owner can take two more things from Kit. Up and Down ([`TextInput::on_vertical_if`]), each only when it
-//! says so: the owner answers whether it took the arrow (an agent's composer walks its prompt history from the first
-//! and last lines, or moves the choice of a pending question), and an arrow it leaves goes on to move the caret as
-//! usual. Paste ([`TextInput::on_paste`]), always once it asks for it: the owner takes every paste from Kit and reads
+//! says so. The owner answers whether it took the arrow, e.g. to walk prompt history or change the choice of a
+//! pending question. An arrow it leaves goes on to move the caret as usual. Paste ([`TextInput::on_paste`]),
+//! always once it asks for it: the owner takes every paste from Kit and reads
 //! the clipboard itself, asynchronously, so that files or an image (which Kit would drop, inserting at most a path) are
 //! offered first and uploaded; text it leaves goes back to Kit's own Paste, unless the user moved on while the
 //! clipboard was being read ([`PasteTarget::paste_via_kit`], R-DMFXM, R-5W6NH).
@@ -387,22 +387,9 @@ impl BlockCaret {
         {
             return None;
         }
-        let mut line = state.range_to_bounds(&at)?;
-        let text = state.text();
-        let next = text.chars_at(at.start).next();
-        let mut over_text = !matches!(next, None | Some('\n' | '\r'));
-        if let Some(before) = text.chars_at(at.start).reversed().next()
-            && before != '\n'
-        {
-            let start = at.start - before.len_utf8();
-            let before = state.range_to_bounds(&(start..start))?;
-            if before.top() != line.top() {
-                let row = Self::row_at_wrap(state, before, line)?;
-                // What follows the end of the upper row is on the lower one, so the block covers nothing there.
-                over_text &= row == line;
-                line = row;
-            }
-        }
+        let (line, at_wrap_end) = Self::position(state, at.start)?;
+        let next = state.text().chars_at(at.start).next();
+        let over_text = !at_wrap_end && !matches!(next, None | Some('\n' | '\r'));
         // On whole device pixels, or the block's edges blur at a fractional line height.
         let scale = window.scale_factor();
         let snap = |length: Pixels| gpui::px((f32::from(length) * scale).round() / scale);
@@ -417,6 +404,24 @@ impl BlockCaret {
             clip: state.input_bounds(),
             over_text,
         })
+    }
+
+    /// The active caret's bounds and whether it trails the upper row at a wrap. Both the block and
+    /// vertical navigation need the row Kit drew, even where the byte offset alone is ambiguous.
+    /// The next character is on the lower row, so a block on the upper one covers nothing.
+    fn position(state: &TextareaState, at: usize) -> Option<(gpui::Bounds<Pixels>, bool)> {
+        let line = state.range_to_bounds(&(at..at))?;
+        if let Some(before) = state.text().chars_at(at).reversed().next()
+            && before != '\n'
+        {
+            let start = at - before.len_utf8();
+            let before = state.range_to_bounds(&(start..start))?;
+            if before.top() != line.top() {
+                let row = Self::row_at_wrap(state, before, line)?;
+                return Some((row, row != line));
+            }
+        }
+        Some((line, false))
     }
 
     /// Where the caret is when it stands exactly at the point a long line wraps. That one offset has two places: the
@@ -994,6 +999,42 @@ impl TextInputState {
         }
         let selections = self.selections(cx);
         self.set_text(self.text(cx), window, cx);
+        self.restore_selections(selections, cx);
+    }
+
+    /// Replace a prompt and its Undo history together. Kit scrolls to the selection's anchor
+    /// against the previous prompt's height. Instead, give the next layout the active row
+    /// and let it clamp the scroll against the new content, which may be much taller.
+    pub(crate) fn replace_prompt(
+        &self,
+        text: impl Into<SharedString>,
+        selections: Vec<(std::ops::Range<usize>, bool)>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.set_text(text, window, cx);
+        self.restore_selections(selections, cx);
+        if let Field::Composer(area) = &self.0 {
+            area.update(cx, |state, cx| {
+                if let Some(height) = state.line_height() {
+                    let row = state
+                        .display_map()
+                        .offset_to_display_row(state.cursor(), false);
+                    state.set_scroll_y_f64(-(row as f64) * f64::from(f32::from(height)), cx);
+                }
+            });
+        }
+    }
+
+    /// Put back the UTF-8 byte ranges from [`Self::selections`], active one first, with each caret at
+    /// its original end. The caller must already have restored the text those offsets refer to.
+    /// Appending to it is fine. Call only after the input method has finished with any marked text.
+    /// Kit restores a byte offset shared by two wrapped rows at the start of the lower row.
+    pub(crate) fn restore_selections(
+        &self,
+        selections: Vec<(std::ops::Range<usize>, bool)>,
+        cx: &mut App,
+    ) {
         match &self.0 {
             Field::Line(input) => {
                 input.update(cx, |state, cx| state.set_selections(selections, cx))
@@ -1038,9 +1079,8 @@ impl TextInputState {
         }
     }
 
-    /// The caret's line, counted from 0, and how many lines the text has, for an owner that treats the first and last
-    /// lines specially (a composer's prompt history). Lines are the text's own, split at its line breaks, not the
-    /// wrapped rows the box draws. A single-line field is always on its one line.
+    /// The caret's zero-based line and the number of lines, counting only explicit line breaks.
+    /// Use [`Self::caret_visual_row`] for movement through wrapped text.
     pub(crate) fn caret_line(&self, cx: &App) -> (usize, usize) {
         let lines = self.text(cx).split('\n').count();
         let line = match &self.0 {
@@ -1050,6 +1090,26 @@ impl TextInputState {
             }
         };
         (line.min(lines.saturating_sub(1)), lines)
+    }
+
+    /// The active end's zero-based row and the row count across the whole editor, including wraps
+    /// and rows scrolled out of view. Before the first layout only explicit line breaks are known.
+    /// Where a wrap's caret geometry is unavailable, use Kit's default (start of the lower row).
+    pub(crate) fn caret_visual_row(&self, cx: &App) -> (usize, usize) {
+        let state = match &self.0 {
+            Field::Line(_) => return (0, 1),
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => area.read(cx),
+        };
+        if state.line_height().is_none() {
+            return self.caret_line(cx);
+        }
+        let map = state.display_map();
+        let at = state.cursor();
+        let at_wrap_end = BlockCaret::position(state, at).is_some_and(|(_, end)| end);
+        (
+            map.offset_to_display_row(at, at_wrap_end),
+            map.display_row_count(),
+        )
     }
 
     /// The current text.
@@ -1294,6 +1354,22 @@ impl TextInputState {
         }
     }
 
+    /// Check the drawn position, since a valid byte offset may still be outside the viewport.
+    #[cfg(test)]
+    pub(super) fn check_prompt_caret_for_test(&self, cx: &App) {
+        let Field::Composer(area) = &self.0 else {
+            panic!("expected a composer")
+        };
+        let state = area.read(cx);
+        let bounds = state.input_bounds();
+        let at = state.cursor();
+        let caret = state.range_to_bounds(&(at..at)).expect("laid-out caret");
+        assert!(
+            bounds.top() <= caret.top() && caret.top() < bounds.bottom(),
+            "{caret:?} outside {bounds:?}"
+        );
+    }
+
     /// A long paste must scroll the caret into view during layout. Check both that the laid-out
     /// text overflows and that the caret, with Kit's actual horizontal scroll, is in the viewport.
     #[cfg(test)]
@@ -1392,6 +1468,20 @@ impl TextInputState {
                 area.update(cx, |state, cx| state.set_placeholder(text, window, cx))
             }
         }
+    }
+
+    /// Give the composer owner a chance to notice selection changes between history steps, including
+    /// a move away and back in separate updates. Kit also notifies on unrelated changes, so the owner
+    /// must compare selections. Keep the subscription for as long as those moves matter.
+    pub(crate) fn observe_composer<V: 'static>(
+        &self,
+        cx: &mut Context<V>,
+        on_notify: impl Fn(&mut V, &mut Context<V>) + 'static,
+    ) -> Subscription {
+        let Field::Composer(area) = &self.0 else {
+            return Subscription::new(|| {});
+        };
+        cx.observe(area, move |view, _, cx| on_notify(view, cx))
     }
 
     /// Report each user edit to the composer, even a paste of exactly the selected text (R-51AQN).
@@ -1961,7 +2051,7 @@ impl TextInput {
 
     /// Offer Up and Down to `handler` before Kit moves the caret (the module docs, "The composer"): an arrow it answers
     /// `true` for stops there, and one it answers `false` for goes on to Kit as if nothing had looked. For a
-    /// multi-line composer whose owner takes the arrows only in some places (the first or last line, or while a
+    /// multi-line composer whose owner takes the arrows only in some states (while browsing history or while a
     /// question waits), unlike [`TextInput::on_vertical`], which takes every arrow.
     pub(crate) fn on_vertical_if(
         mut self,

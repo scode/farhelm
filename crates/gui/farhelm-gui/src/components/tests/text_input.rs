@@ -2150,7 +2150,8 @@ fn the_block_caret_stands_on_kits_own() {
 /// stands on Kit's own stroke at every step of the left and right arrow keys through a text of several wrapped rows.
 /// Arrow keys reach the start of each lower row, where the block lets the first character through. A click past the end
 /// of a row that wraps puts it at the end of that row, solid, since nothing follows there. From each of those ends Up
-/// and Down keep the block on the stroke.
+/// and Down keep the block on the stroke. History must get the same row the user sees on both sides of
+/// the wrap, or Up can replace the draft while the caret is already on the second row.
 #[test]
 fn the_block_caret_follows_kits_own_over_every_wrap() {
     /// Words that wrap at spaces, then one that has to break in the middle.
@@ -2186,6 +2187,16 @@ fn the_block_caret_follows_kits_own_over_every_wrap() {
                     let caret = one_caret(cx, &step);
                     if caret.stroke.left() == column {
                         assert!(caret.over_text, "{step}: a character follows");
+                        let row = if key == "left" {
+                            rows - 1 - starts
+                        } else {
+                            starts + 1
+                        };
+                        assert_eq!(
+                            cx.update(|_, cx| state.caret_visual_row(cx)),
+                            (row, rows),
+                            "{step}"
+                        );
                         starts += 1;
                     }
                 }
@@ -2219,6 +2230,14 @@ fn the_block_caret_follows_kits_own_over_every_wrap() {
                         "{step}: on the row clicked"
                     );
                     assert!(!caret.over_text, "{step}: nothing follows on the row");
+                    // In the unscrolled field the clicked row is also its row in the draft.
+                    if cap >= rows {
+                        assert_eq!(
+                            cx.update(|_, cx| state.caret_visual_row(cx)),
+                            (row, rows),
+                            "{step}"
+                        );
+                    }
                     press(cx, then);
                     one_caret(cx, &format!("{step}, then {then}"));
                 }
@@ -2228,6 +2247,59 @@ fn the_block_caret_follows_kits_own_over_every_wrap() {
                 press(cx, "down");
             }
             press(cx, "end");
+        }
+    });
+}
+
+/// A short prompt's scroll limits must not hide the end of a long recall. On a backwards
+/// selection it's the start that must be visible, even if the anchor is many rows away.
+#[test]
+fn replacing_a_short_prompt_reveals_the_active_end() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (state, _, cx) = open_prompt(cx, composer);
+        let draft = "wrapped words ".repeat(90);
+        let end = draft.len();
+        for selection in [(end..end, false), (0..end, true)] {
+            cx.update(|window, cx| state.set_text("short", window, cx));
+            redraw(cx);
+            cx.update(|window, cx| {
+                state.replace_prompt(draft.clone(), vec![selection.clone()], window, cx)
+            });
+            redraw(cx);
+            cx.update(|_, cx| {
+                assert!(state.caret_visual_row(cx).1 > 12);
+                assert_eq!(state.selections(cx), [selection]);
+                state.check_prompt_caret_for_test(cx);
+            });
+        }
+    });
+}
+
+/// History uses the active caret even when a backward selection spans several wrapped rows.
+/// The same byte ranges with the opposite direction must put it on the other row. Keep another
+/// selection above it so taking the first range in document order would give a third answer.
+#[test]
+fn the_visual_row_follows_the_active_end_of_a_restored_selection() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (state, _, cx) = open_prompt(cx, composer);
+        let prefix = "one\n";
+        let draft = format!("{prefix}{}wide", "wide ".repeat(19));
+        cx.update(|window, cx| state.set_text(draft.clone(), window, cx));
+        redraw(cx);
+        let rows = (bounds(cx, "prompt-box").size.height / px(22.)).floor() as usize;
+        assert!(
+            (4..12).contains(&rows),
+            "expected a wrapped draft shown in full, got {rows} rows"
+        );
+        for (reversed, row) in [(true, 1), (false, rows - 1)] {
+            let selections = vec![(prefix.len()..draft.len(), reversed), (0..2, true)];
+            cx.update(|_, cx| state.restore_selections(selections.clone(), cx));
+            redraw(cx);
+            cx.update(|_, cx| {
+                assert_eq!(state.selections(cx), selections);
+                assert_eq!(state.caret_line(cx), (1, 2));
+                assert_eq!(state.caret_visual_row(cx), (row, rows));
+            });
         }
     });
 }
