@@ -7,7 +7,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight f21a9a] `remember-skipped-tracking.md` — Explain skipped conversation tracking after reopening a session.
 - [complete] `report-ssh-output-before-exit.md` — Explain early host output on direct and container SSH session failures.
 - [complete] `explain-ssh-probe-output.md` — Show early SSH output in Setup, Update and Uninstall reports.
-- [landing 9758e5] `respect-container-probe-answers.md` — Withhold Forget after an unrecorded container host acknowledges a command, even if SSH then stalls or drops.
 - [complete] `test-session-greeting-timeout.md` — Test greeting timeout and diagnostic privacy through the full SSH session connection.
 - [complete] `order-configuration-transfer-results.md` — Keep import results through picker cancellation and record transfer failures before a waiting close resumes.
 - [in-flight 61ab5b] `absorb-upload-dismiss-clicks.md` — Keep repeated upload Dismiss clicks out of terminal and chat while accepting the next independent click.
