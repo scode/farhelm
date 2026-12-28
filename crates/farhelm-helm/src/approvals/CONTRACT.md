@@ -1,8 +1,8 @@
 +++
 summary = "Consent before acting: the in-memory pending-approval table keyed by arriving connection (resolve, ask, recheck), what a card shows is what approval does, per-host and own-host standing grants with identity binding, the YOLO guard on every create path, browser-request classification, Delete refusing waiting requests."
-depends = ["crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/client","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/ui_channel","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
+depends = ["crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/client","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/ui_channel","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 implements = ["agent-cli-approvals","launch-agent-options","destructive-consent","open-url-and-tunnels","terminal-links","session-identity","agent-cli-launch","agent-cli-core"]
-implements_rules = ["R-HCTK3","R-Z3TQ4","R-NQMYN","R-AM9XZ","R-655AB","R-J2P84","R-4DZPF","R-D5TWK"]
+implements_rules = ["R-HCTK3","R-Z3TQ4","R-NQMYN","R-AM9XZ","R-655AB","R-J2P84","R-4DZPF","R-D5TWK","R-NDD3T","R-AW509","R-A2A3P","R-ZXCRA","R-3N5WK","R-RSKP3","R-ZKTPS"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/approvals.rs"
@@ -44,7 +44,10 @@ per-host grants, the agent YOLO guard (`crates/farhelm-helm/src/yolo_guard.rs`) 
 - R-BYAJ2: Pending approvals live only in a helm in-memory table; a helm restart drops them and the asking CLI gets the
   relay's "helm went away" ending.
 - R-98CDX: The GUI gets pending approvals as the UI channel's pushed collection (re-read on every feed bump) and answers
-  by POST, which returns 410 once the request no longer waits.
+  by POST, which returns 410 once the request no longer waits. Refresh Stop facts independently of the sidebar query.
+  Only an affirmative Stop answer may carry a zero-tab guard. Send and honor it for zero shown at answer time, including
+  either eligible Always allow. Reject misplaced guards before taking the card or granting permission. Never retry
+  unguarded.
 - R-H5JWD: An approval entry leaves exactly once (answer, session deleted, connection gone, or 9-minute expiry), always
   through one drop guard, so no card outlives its request. A pending card inhibits idle suspension on the asking host
   alone and restarts its idle interval on settlement (R-AM9XZ).
@@ -140,10 +143,16 @@ enforced_by: review
 ### R-98CDX: How the GUI sees and answers approvals
 
 The helm re-reads the collection from its own `GET /api/approvals` whenever the fleet invalidation feed is bumped, as
-every insert and removal does. The GUI answers with `POST /api/approvals/{id}` through the same channel.
+every insert and removal does. The GUI answers with `POST /api/approvals/{id}` through the same channel. The served Stop
+facts follow the full target reference without changing the pending request. Absence of the guard makes no zero claim.
+Never drop a supplied guard.
 
 enforced_by:
 test:crates/farhelm-helm/src/ui_channel_tests.rs::approvals_follow_the_seat_through_connect_disconnect_and_takeover,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::stop_approval_follows_its_unselected_target_outside_the_query,
+test:crates/farhelm-helm/src/approvals.rs::misplaced_stop_guards_leave_cards_and_grants_untouched,
+test:crates/farhelm-proto/src/approvals.rs::stop_facts_are_optional_but_a_supplied_guard_cannot_be_ignored,
+test:crates/gui/farhelm-gui/src/approvals/answers_tests.rs::only_affirmative_answers_to_a_displayed_zero_guard_stop,
 test:crates/farhelm-helm/src/approvals.rs::an_ordinary_answer_losing_to_expiry_is_gone
 
 ### R-H5JWD: An entry leaves exactly once

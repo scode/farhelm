@@ -7,7 +7,8 @@
 
 use farhelm_proto::approvals::{
     ApprovalAction, ApprovalAnswer, ApprovalLaunchKind, ApprovalSession, HostFieldChange,
-    LaunchVerb, PendingApproval, QuickLaunchCard, TemplateKeyCard, TemplateShortcutCard,
+    LaunchVerb, PendingApproval, QuickLaunchCard, StopFacts, StopStatus, TemplateKeyCard,
+    TemplateShortcutCard,
 };
 use farhelm_proto::environment::{CreationOwnership, CreationScope};
 use farhelm_proto::host_appearance::{HostColor, HostIcon};
@@ -181,6 +182,7 @@ fn the_oldest_request_opens_until_the_user_chooses_another_while_it_waits() {
             id,
             "host",
             ApprovalAction::Stop {
+                facts: None,
                 target: unknown("t"),
             },
         )
@@ -311,6 +313,7 @@ fn session_references_stay_raw_copyable_identities() {
         };
         for action in [
             ApprovalAction::Stop {
+                facts: None,
                 target: target.clone(),
             },
             ApprovalAction::Rename {
@@ -353,6 +356,7 @@ fn the_from_line_keeps_its_parts_apart_and_the_full_reference_raw() {
         "r",
         "build\u{202e}host",
         ApprovalAction::Stop {
+            facts: None,
             target: unknown("t"),
         },
     );
@@ -1376,7 +1380,8 @@ fn a_restart_that_may_start_fresh_shows_both_commands() {
     assert_eq!(boxes(agent(serde_json::Value::Null)), []);
 }
 
-/// Stop names the program in the heading alone. Delete must distinguish permission to stop the main program
+/// Stop names the program in the heading and explains that a new run is covered, even when the
+/// helm supplied no readings. Delete must distinguish permission to stop the main program
 /// from permission to close tabs, even when the helm couldn't identify the program.
 #[test]
 fn stop_and_delete_cards_describe_the_target_program() {
@@ -1395,6 +1400,7 @@ fn stop_and_delete_cards_describe_the_target_program() {
             ..unknown("t")
         };
         let stop = ApprovalAction::Stop {
+            facts: None,
             target: target.clone(),
         };
         assert_eq!(
@@ -1407,6 +1413,14 @@ fn stop_and_delete_cards_describe_the_target_program() {
                 Fact::Words("session", "title unknown"),
                 Fact::CopyIdentity("session id", "t".into()),
                 Fact::Words("session's host", "unknown"),
+                Fact::Composed("status", "Unavailable".into()),
+                Fact::Composed("open terminal tabs", "Unavailable".into()),
+                Fact::Composed(
+                    "what Stop does",
+                    format!(
+                        "Stops the session's {program}, even if it starts again while you decide, and closes all open terminal tabs."
+                    )
+                ),
             ]
         );
 
@@ -1444,6 +1458,42 @@ fn stop_and_delete_cards_describe_the_target_program() {
             });
             assert_eq!(shown, Some(expected.as_str()));
         }
+    }
+}
+
+/// The helm may know only one reading. Neither an unavailable count nor an unclassified status
+/// should suppress the other, and an Error must never be described as an exit.
+#[test]
+fn stop_keeps_each_known_reading() {
+    for (status, tabs, words, count) in [
+        (Some(StopStatus::Error), None, "Error", "Unavailable"),
+        (None, Some(0), "Unavailable", "0"),
+        (Some(StopStatus::Idle), Some(3), "Idle", "3"),
+        (Some(StopStatus::Interrupted), Some(1), "Interrupted", "1"),
+        (
+            Some(StopStatus::Exited {
+                exit_code: Some(42),
+                annotation: None,
+            }),
+            None,
+            "Exited (code 42)",
+            "Unavailable",
+        ),
+    ] {
+        let rows = facts(&ApprovalAction::Stop {
+            target: unknown("target"),
+            facts: Some(StopFacts {
+                status,
+                open_tabs: tabs,
+                stale: false,
+            }),
+        });
+        assert!(rows.contains(&Fact::Composed("status", words.into())));
+        assert!(rows.contains(&Fact::Composed("open terminal tabs", count.into())));
+        assert_eq!(
+            rows.iter().any(|fact| fact.key() == "tab check"),
+            tabs == Some(0)
+        );
     }
 }
 
@@ -2135,6 +2185,7 @@ fn session_cards_offer_the_own_host_grant_only_when_eligible() {
     for (action, eligible, expected) in [
         (
             ApprovalAction::Stop {
+                facts: None,
                 target: target.clone(),
             },
             true,
@@ -2142,6 +2193,7 @@ fn session_cards_offer_the_own_host_grant_only_when_eligible() {
         ),
         (
             ApprovalAction::Stop {
+                facts: None,
                 target: target.clone(),
             },
             false,
@@ -2244,6 +2296,7 @@ fn a_card_answers_under_its_approval_id_with_the_old_help() {
         "a1b2-random",
         "host",
         ApprovalAction::Stop {
+            facts: None,
             target: unknown(&reference("peer")),
         },
     );
@@ -2301,6 +2354,8 @@ type WholeCard = (
 /// moves are pinned whole by their own test. Named launches have their own test because they add a new card kind.
 /// Two headings deliberately differ from the old app. A launch that carries a first message says that it sends one
 /// (R-2Q33Z), and Restart qualifies the promise to resume when it can start fresh or lacks launch details (R-6CE4M).
+/// Stop also adds the live readings and their consequences. This fixture exercises an older payload
+/// with both readings absent (R-1K60C).
 #[test]
 fn every_kind_shows_exactly_the_old_cards_content() {
     let target = ApprovalSession {
@@ -2442,10 +2497,18 @@ fn every_kind_shows_exactly_the_old_cards_content() {
         ),
         (
             ApprovalAction::Stop {
+                facts: None,
                 target: target.clone(),
             },
             "Stop a session's main program and close its terminal tabs",
-            target_facts(vec![]),
+            target_facts(vec![
+                Fact::Composed("status", "Unavailable".into()),
+                Fact::Composed("open terminal tabs", "Unavailable".into()),
+                Fact::Composed(
+                    "what Stop does",
+                    "Stops the session's main program, even if it starts again while you decide, and closes all open terminal tabs.".into(),
+                ),
+            ]),
             vec![],
             &ORDINARY,
         ),

@@ -25,7 +25,7 @@
 use std::time::Duration;
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
-use farhelm_proto::approvals::{ApprovalAnswer, ApprovalAnswerRequest, HostAddAnswer};
+use farhelm_proto::approvals::{ApprovalAnswer, ApprovalAnswerRequest, StopFacts, StopGuard};
 use gpui::{App, Context, Entity, WeakEntity};
 
 use crate::notices::{self, Notice};
@@ -37,15 +37,19 @@ use crate::ticker::{self, Deadline};
 /// noticed when nothing moved (the old app's `ARM_DELAY_MS`).
 pub const ARM_DELAY: Duration = Duration::from_millis(700);
 
-/// The answer bar's pause. Disarmed from the moment the region shows a different list of requests, expands a different
-/// one ([`Arming::observe`]) or draws the bar somewhere else ([`Arming::moved`]), and armed again [`ARM_DELAY`] later;
-/// the newest change's deadline replaces any earlier one, so an older pause can never arm a newer card (R-4VRJV).
+/// The answer bar's pause. Disarmed from the moment the region changes the list, the expanded request or its
+/// Stop facts ([`Arming::observe_card`]) or draws the bar somewhere else ([`Arming::moved`]). Each pause
+/// replaces the previous deadline, so an older pause can never arm a newer card (R-4VRJV).
 ///
 /// It is the region's own state, not a copy of the store: what it remembers is what the region last showed, which is
 /// only ever compared with what it shows now.
 #[derive(Default)]
 pub struct Arming {
     shown: Option<(Vec<String>, Option<String>)>,
+    stop: Option<StopFacts>,
+    /// A click can span a pause, even two changes that cancel each other out. Its handler must belong
+    /// to the latest pause even when the request id and the facts are back to their old values.
+    revision: u64,
     armed: bool,
     deadline: Option<Deadline>,
 }
@@ -57,6 +61,11 @@ impl Arming {
         self.armed
     }
 
+    /// Which pause the current buttons belong to. This stays fixed when that pause expires.
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// An answer bar already armed, for a screenshot scene, which cannot let the pause run out.
     #[cfg(test)]
     pub fn armed_for_scene() -> Self {
@@ -66,22 +75,35 @@ impl Arming {
         }
     }
 
-    /// The region now shows `waiting` (ids, oldest first) with `expanded` expanded. A change disarms the buttons and
-    /// starts a new pause, except to an empty list, which only disarms; the same presentation again changes nothing.
-    /// Call it from the update that changed what is shown (a store change, a header chosen), never while drawing: a
-    /// notify requested while drawing is dropped.
+    /// Fixtures that exercise only list and selection changes have no Stop readings.
+    #[cfg(test)]
     pub fn observe(
         &mut self,
         waiting: Vec<String>,
         expanded: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.observe_card(waiting, expanded, None, cx);
+    }
+
+    /// The region now shows `waiting` (ids, oldest first) with `expanded` expanded. A change disarms the buttons and
+    /// starts a new pause, except to an empty list, which only disarms; the same presentation again changes nothing.
+    /// Call it from the update that changed what is shown (a store change, a header chosen), never while drawing: a
+    /// notify requested while drawing is dropped.
+    pub(super) fn observe_card(
+        &mut self,
+        waiting: Vec<String>,
+        expanded: Option<String>,
+        stop: Option<StopFacts>,
+        cx: &mut Context<Self>,
+    ) {
         let shown = (waiting, expanded);
-        if self.shown.as_ref() == Some(&shown) {
+        if self.shown.as_ref() == Some(&shown) && self.stop == stop {
             return;
         }
         let empty = shown.0.is_empty();
         self.shown = Some(shown);
+        self.stop = stop;
         if empty {
             // Nothing is shown, so nothing can be pressed: no pause runs and nothing redraws, so a window with no
             // request waiting sees no frame from the answer bar. The next request to show starts its pause, being a
@@ -97,7 +119,7 @@ impl Arming {
     /// of what is shown. Ignored unless `id` is the expanded request, since the call comes after the frame that drew the
     /// bar and the card may have changed since, which started a pause of its own.
     ///
-    /// Like [`Arming::observe`], never call it while drawing.
+    /// Like [`Arming::observe_card`], never call it while drawing.
     pub fn moved(&mut self, id: &str, cx: &mut Context<Self>) {
         let expanded = self.shown.as_ref().and_then(|(_, id)| id.as_deref());
         if expanded == Some(id) {
@@ -107,6 +129,7 @@ impl Arming {
 
     /// Disarm the answers and arm them [`ARM_DELAY`] from now, in place of any pause already running.
     fn pause(&mut self, cx: &mut Context<Self>) {
+        self.revision += 1;
         self.armed = false;
         let arming: WeakEntity<Arming> = cx.weak_entity();
         self.deadline = Some(ticker::after(ARM_DELAY, cx, move |cx| {
@@ -121,15 +144,9 @@ impl Arming {
     }
 }
 
-/// The command for `answer` to the request `id`: `POST /api/approvals/{id}` with the answer, and for a host add's
-/// Allow the destination and Tailscale choice the add dialog holds then (the helm requires them there and refuses them
-/// anywhere else).
-pub fn command(
-    id: &str,
-    answer: ApprovalAnswer,
-    host_add: Option<HostAddAnswer>,
-) -> Result<Command, PathError> {
-    let body = ApprovalAnswerRequest { answer, host_add };
+/// Keep the answer and its guard together in one POST. Retrying without the guard
+/// would change what the user approved (R-98CDX).
+pub fn command(id: &str, body: ApprovalAnswerRequest) -> Result<Command, PathError> {
     Ok(Command::new(
         Work::Answer,
         Method::Post,
@@ -151,8 +168,8 @@ pub enum Sent {
 /// Send `answer` to the request `id` unless the answer bar is paused, and handle its outcome: the helm's 410 posts the
 /// late-answer notice, in its Always-allow form after an Always allow (whose host setting the helm stores before it
 /// looks for the request); any other refusal stays on the request's key for the card to show
-/// ([`crate::operations::Operations::failure`]). `host_add` is the destination and Tailscale choice a host add's Allow
-/// carries from the add dialog.
+/// ([`crate::operations::Operations::failure`]). Pass the Stop facts from the presented card. Looking up the
+/// latest count here could drop a guard the user relied on (R-1K60C).
 ///
 /// Checks the pause when the press arrives, not only when the buttons were drawn: a click already on its way when the
 /// list changed must not reach the next request. Refuses with [`NotStarted::Busy`] when an answer to this request is
@@ -160,7 +177,7 @@ pub enum Sent {
 pub fn send(
     id: &str,
     answer: ApprovalAnswer,
-    host_add: Option<HostAddAnswer>,
+    stop: Option<&StopFacts>,
     arming: &Entity<Arming>,
     cx: &mut App,
 ) -> Result<Sent, NotStarted> {
@@ -168,19 +185,31 @@ pub fn send(
         answer,
         ApprovalAnswer::AlwaysAllow | ApprovalAnswer::AlwaysAllowOwnHost
     );
-    start(id, answer, host_add, arming, cx, move |settled, cx| {
+    let stop_guard = match answer {
+        ApprovalAnswer::Allow
+        | ApprovalAnswer::AlwaysAllow
+        | ApprovalAnswer::AlwaysAllowOwnHost => {
+            (stop.and_then(|facts| facts.open_tabs) == Some(0)).then_some(StopGuard::NoOpenTabs)
+        }
+        ApprovalAnswer::Deny | ApprovalAnswer::TunnelAndOpen => None,
+    };
+    let body = ApprovalAnswerRequest {
+        answer,
+        host_add: None,
+        stop_guard,
+    };
+    start(id, body, arming, cx, move |settled, cx| {
         settle(always, settled, cx);
     })
 }
 
-/// Send `answer` to the request `id` unless the answer bar is paused, under the request's own key, and hand its reply
+/// Send `body` to the request `id` unless the answer bar is paused, under the request's own key, and hand its reply
 /// to `on_settled` alone: what [`send`] does for a card, without the late notice. The Add host dialog answers an agent's
 /// host add through it and decides itself what each reply shows ([`super::host_add`]). Refuses with
 /// [`NotStarted::Busy`] while an answer to the request is in flight, whichever surface sent it.
 pub fn start(
     id: &str,
-    answer: ApprovalAnswer,
-    host_add: Option<HostAddAnswer>,
+    body: ApprovalAnswerRequest,
     arming: &Entity<Arming>,
     cx: &mut App,
     on_settled: impl FnOnce(&Settled, &mut App) + 'static,
@@ -188,7 +217,7 @@ pub fn start(
     if !arming.read(cx).armed() {
         return Ok(Sent::Paused);
     }
-    start_unpaused(id, answer, host_add, cx, on_settled)?;
+    start_unpaused(id, body, cx, on_settled)?;
     Ok(Sent::Sent)
 }
 
@@ -197,12 +226,11 @@ pub fn start(
 /// under the pointer ([`super::tunnel`]).
 pub fn start_unpaused(
     id: &str,
-    answer: ApprovalAnswer,
-    host_add: Option<HostAddAnswer>,
+    body: ApprovalAnswerRequest,
     cx: &mut App,
     on_settled: impl FnOnce(&Settled, &mut App) + 'static,
 ) -> Result<(), NotStarted> {
-    let command = command(id, answer, host_add).map_err(NotStarted::Path)?;
+    let command = command(id, body).map_err(NotStarted::Path)?;
     let Some(operations) = crate::session::current_operations(cx) else {
         return Err(NotStarted::Retired);
     };

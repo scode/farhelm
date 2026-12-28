@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::approvals::{
-    ApprovalAction, ApprovalAnswer, ApprovalSession, HostAddAnswer, PendingApproval,
+    ApprovalAction, ApprovalAnswer, ApprovalAnswerRequest, ApprovalSession, HostAddAnswer,
+    PendingApproval, StopFacts, StopGuard, StopStatus,
 };
 use farhelm_proto::ui_channel::{Collection, CollectionChanges, CollectionState, KeyedEntry};
 use gpui::{AppContext as _, Entity, TestAppContext};
@@ -35,6 +36,7 @@ fn stop(id: &str) -> PendingApproval {
             launch_kind: None,
         },
         action: ApprovalAction::Stop {
+            facts: None,
             target: ApprovalSession {
                 id: "target".to_owned(),
                 title: None,
@@ -123,8 +125,15 @@ fn failure(cx: &mut TestAppContext, id: &str) -> Option<HostText> {
 /// holds encoded. Why: the helm binds an answer to the id it names, and an id must never retarget the request.
 #[test]
 fn an_answer_is_a_post_to_its_request_with_the_answer_word() {
-    let command =
-        answers::command("a b/c", ApprovalAnswer::AlwaysAllowOwnHost, None).expect("a valid id");
+    let command = answers::command(
+        "a b/c",
+        ApprovalAnswerRequest {
+            answer: ApprovalAnswer::AlwaysAllowOwnHost,
+            host_add: None,
+            stop_guard: None,
+        },
+    )
+    .expect("a valid id");
     assert_eq!(command.work(), Work::Answer);
     assert_eq!(command.path().as_str(), "/api/approvals/a%20b%2Fc");
 }
@@ -135,15 +144,19 @@ fn an_answer_is_a_post_to_its_request_with_the_answer_word() {
 fn a_host_add_allow_carries_the_dialogs_destination(cx: &mut TestAppContext) {
     let (mut fake, arming) = connected(cx, &[stop("r")]);
     let pressed = cx.update(|cx| {
-        answers::send(
+        answers::start(
             "r",
-            ApprovalAnswer::Allow,
-            Some(HostAddAnswer {
-                destination: "ops@new.example".into(),
-                tailscale: false,
-            }),
+            ApprovalAnswerRequest {
+                answer: ApprovalAnswer::Allow,
+                host_add: Some(HostAddAnswer {
+                    destination: "ops@new.example".into(),
+                    tailscale: false,
+                }),
+                stop_guard: None,
+            },
             &arming,
             cx,
+            |_, _| {},
         )
     });
     assert_eq!(pressed, Ok(Sent::Sent));
@@ -158,6 +171,46 @@ fn a_host_add_allow_carries_the_dialogs_destination(cx: &mut TestAppContext) {
             json!({ "answer": "allow", "host_add": { "destination": "ops@new.example", "tailscale": false } })
         )]
     );
+}
+
+/// Even a last-known zero is a promise. Verify the actual POST for each answer, since one missing
+/// guard would let an Always allow close a tab that opened while the request was in flight.
+#[gpui::test]
+fn only_affirmative_answers_to_a_displayed_zero_guard_stop(cx: &mut TestAppContext) {
+    let (mut fake, arming) = connected(cx, &[stop("a")]);
+    for tabs in [Some(0), Some(1), None] {
+        let reading = StopFacts {
+            status: Some(StopStatus::Error),
+            open_tabs: tabs,
+            stale: true,
+        };
+        for answer in [
+            ApprovalAnswer::Allow,
+            ApprovalAnswer::AlwaysAllow,
+            ApprovalAnswer::AlwaysAllowOwnHost,
+            ApprovalAnswer::Deny,
+        ] {
+            assert_eq!(
+                cx.update(|cx| answers::send("a", answer, Some(&reading), &arming, cx)),
+                Ok(Sent::Sent)
+            );
+            cx.run_until_parked();
+            let commands = sent(&mut fake);
+            let [(id, path, body)] = commands.as_slice() else {
+                panic!("expected one answer, got {commands:?}")
+            };
+            assert_eq!(path, "/api/approvals/a");
+            let expected = if tabs == Some(0) && answer != ApprovalAnswer::Deny {
+                json!({"answer": answer, "stop_guard": StopGuard::NoOpenTabs})
+            } else {
+                json!({"answer": answer})
+            };
+            assert_eq!(*body, expected);
+            // A refusal leaves the same card available for another answer.
+            fake.reply(*id, 400, Some(json!({"error": "refused"})));
+            cx.run_until_parked();
+        }
+    }
 }
 
 /// R-6DGH0, R-4VRJV: every change of the waiting list or of the expanded request pauses the answers, so a click

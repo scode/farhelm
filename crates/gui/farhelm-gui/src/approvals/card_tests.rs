@@ -13,7 +13,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use farhelm_proto::approvals::{
-    ApprovalAction, ApprovalAnswer, ApprovalSession, LaunchVerb, PendingApproval,
+    ApprovalAction, ApprovalAnswer, ApprovalSession, LaunchVerb, PendingApproval, StopFacts,
+    StopStatus,
 };
 use farhelm_proto::environment::{CreationOwnership, CreationScope};
 use farhelm_proto::launcher::TemplateFields;
@@ -243,6 +244,50 @@ fn escaped(raw: &str) -> String {
 }
 
 // ---- What the card paints -------------------------------------------------------------------------------------------
+
+/// A narrow card still has to tell a screen reader what the user would interrupt. An untrusted
+/// exit annotation stays separate from the tab count and from Farhelm's own explanation.
+#[gpui::test]
+fn stop_exposes_the_target_status_and_tabs(cx: &mut TestAppContext) {
+    let mut approval = launch("box");
+    let note = "stopped by user\u{202e}";
+    approval.action = ApprovalAction::Stop {
+        target: ApprovalSession {
+            id: reference("target"),
+            title: Some("target".into()),
+            host_name: Some("box".into()),
+            launch_kind: None,
+        },
+        facts: Some(StopFacts {
+            status: Some(StopStatus::Exited {
+                exit_code: None,
+                annotation: Some(note.into()),
+            }),
+            open_tabs: Some(0),
+            stale: true,
+        }),
+    };
+    let drawn = Rc::new(RefCell::new(Drawn {
+        approval,
+        width: 320.,
+        busy: false,
+        refusal: None,
+        pressed: Rc::default(),
+    }));
+    let nodes = frame(open(cx, drawn));
+    for label in [
+        "Status: Exited (code unknown) — last known",
+        "Open terminal tabs: 0 — last known",
+        "What Stop does: Stops the session's main program, even if it starts again while you decide.",
+        "Tab check: Farhelm won't stop anything unless it can verify that no terminal tabs are open.",
+    ] {
+        assert_fact_label(&nodes, label);
+    }
+    assert_eq!(
+        painted_as_words(&nodes, "approval-req-1-fact-exit note"),
+        [escaped(note)]
+    );
+}
 
 /// R-FAE6X: the card shows the "Agent request" badge, the action as its heading, the waiting count, the compact From
 /// line, the labelled facts and the answers. Assistive technology gets the full folder name, the Permissions

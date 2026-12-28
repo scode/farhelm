@@ -155,7 +155,7 @@ use anyhow::Context as _;
 use async_trait::async_trait;
 use farhelm_proto::approvals::{
     ApprovalAction, ApprovalLaunchKind, ApprovalSession, HostFieldChange, LaunchVerb,
-    QuickLaunchCard, TemplateKeyCard, TemplateShortcutCard,
+    QuickLaunchCard, StopGuard, TemplateKeyCard, TemplateShortcutCard,
 };
 use farhelm_proto::host_appearance::{HostColor, HostIcon};
 use farhelm_proto::{
@@ -593,7 +593,7 @@ impl AgentRequestHandler for HelmAgentRequests {
                 )
                 .await
                 {
-                    Ok(()) => crate::sessions::do_rename_session(
+                    Ok(_) => crate::sessions::do_rename_session(
                         &state,
                         &target,
                         &title,
@@ -626,6 +626,7 @@ impl AgentRequestHandler for HelmAgentRequests {
                         Err(unroutable) => return outcome_of(Err(unroutable), mutating),
                     };
                 let action = ApprovalAction::Stop {
+                    facts: None,
                     target: describe_stop_target(
                         &state,
                         &target,
@@ -643,13 +644,16 @@ impl AgentRequestHandler for HelmAgentRequests {
                 )
                 .await
                 {
-                    Ok(()) => crate::sessions::do_stop_session(
+                    Ok(answer) => crate::sessions::do_stop_session(
                         &state,
                         &target,
-                        // This card authorizes the program and all tabs.
-                        // It never describes a particular failed run.
+                        // R-1K60C binds the tab check to the winning answer.
+                        // The program can have restarted since the last update.
                         farhelm_proto::SessionStopRequest {
-                            refuse_if_tabs_open: false,
+                            refuse_if_tabs_open: matches!(
+                                answer,
+                                crate::approvals::Allowed::GuardedStop(StopGuard::NoOpenTabs)
+                            ),
                             refuse_if_agent_running: false,
                             refuse_if_working: false,
                             failed_run: None,
@@ -3270,13 +3274,15 @@ fn agent_delete_guard(
 /// on). It is the same check `handle` makes on the way in.
 /// Only covered session verbs may pass a same-host fact; template and host
 /// mutations and the dormant prompt path must always pass false.
+/// Stop needs the conditions from this exact answer even on an Always
+/// allow. A subsequent request using the grant has no such conditions.
 async fn approved(
     state: &AppState,
     origin: AgentOrigin,
     asking_session: &str,
     own_host_session_action: bool,
     action: ApprovalAction,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<crate::approvals::Allowed> {
     approved_until(
         state,
         origin,
@@ -3296,9 +3302,9 @@ async fn approved_until(
     own_host_session_action: bool,
     action: ApprovalAction,
     deadline: crate::approvals::ApprovalDeadline,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<crate::approvals::Allowed> {
     let effect = crate::approvals::refusal_effect(&action);
-    crate::approvals::ask(
+    let answer = crate::approvals::ask(
         state,
         origin,
         asking_session,
@@ -3309,7 +3315,8 @@ async fn approved_until(
     .await?;
     #[cfg(test)]
     state.approvals.hold_at_host_write_gate(origin.host).await;
-    crate::approvals::check_asking_session(state, origin, asking_session, effect)
+    crate::approvals::check_asking_session(state, origin, asking_session, effect)?;
+    Ok(answer)
 }
 
 /// A plain Restart can run only the stored command. It needs no new
@@ -8909,11 +8916,10 @@ mod tests {
         );
     }
 
-    /// An approved agent Stop authorizes all tabs, but cannot claim full
-    /// completion when the supervisor names one it could not close. The
-    /// existing agent error envelope preserves that partial-outcome text.
+    /// A standing grant displays no tab count, even with no cached tabs.
+    /// Stop can close tabs but must report any unresolved cleanup to the agent.
     #[farhelm_testtrace::test]
-    async fn agent_stop_reports_tab_cleanup_notice_and_uses_no_tab_guard() {
+    async fn agent_stop_bypass_reports_tab_cleanup_without_a_guard() {
         use farhelm_proto::ControlMsg;
         use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
         const NOTICE: &str = "The session stopped, but some terminal tabs could not be closed. Terminal 2: Farhelm couldn't confirm that the terminal ended. Farhelm will keep trying.";
@@ -8938,7 +8944,7 @@ mod tests {
                 panic!("expected StopSession");
             };
             assert_eq!(session_id, "asker");
-            assert!(!refuse_if_tabs_open, "the approval authorized closing tabs");
+            assert!(!refuse_if_tabs_open, "no card showed zero tabs");
             assert!(
                 !refuse_if_agent_running,
                 "the approval authorized stopping the agent"
@@ -8965,6 +8971,171 @@ mod tests {
         match outcome {
             AgentOutcome::Err { message, .. } => assert_eq!(message, NOTICE),
             other => panic!("expected the partial Stop notice, got {other:?}"),
+        }
+    }
+
+    /// A second window can answer the same card with a different tab
+    /// count. Only the first answer applies, even if a grant or a listing
+    /// changes before dispatch. Stop covers a replacement run either way.
+    /// A supervisor refusal must reach the agent without recording success
+    /// or retrying with weaker consent (R-1K60C, R-98CDX).
+    #[farhelm_testtrace::test]
+    async fn agent_stop_dispatch_uses_the_winning_answers_tab_guard() {
+        use crate::rest_harness::{FakeSupervisor, within_reply_bound};
+        use axum::http::StatusCode;
+        use farhelm_proto::ControlMsg;
+
+        for (answer, guarded) in [
+            ("allow", true),
+            ("always_allow", true),
+            ("always_allow_own_host", true),
+            ("allow", false),
+        ] {
+            let mut target = session("target", 2);
+            target.status = SessionStatus::Exited { exit_code: Some(0) };
+            if !guarded {
+                target.tabs.push(farhelm_proto::TabInfo {
+                    id: "first".into(),
+                    number: None,
+                });
+            }
+            let (client, peer) = tokio::io::duplex(64 * 1024);
+            let ((h, local), mut supervisor) = tokio::join!(
+                spliced_local_fleet(client, vec![session("asker", 1), target]),
+                FakeSupervisor::accept(peer)
+            );
+            h.store
+                .set_commands_without_asking(local, false)
+                .await
+                .unwrap();
+            let _gui = h.manager.ui_seat().hold();
+            let gate = h.state.approvals.install_host_write_gate(local);
+            let handler = HelmAgentRequests::for_state(&h.state);
+            let origin = origin_of(&h, local);
+            let verb = AgentVerb::Stop {
+                session_id: Some(full_id(&h, local, "target")),
+            };
+            let mut task = tokio::spawn(async move { handler.handle(origin, "asker", verb).await });
+            let card = await_card_or_outcome(&h, &mut task).await;
+            assert!(card.own_host_session_action);
+            // The stored card deliberately has no display facts. Read the
+            // same collection the UI receives before choosing the answer.
+            let (status, body) =
+                crate::approvals::tests::request(&h, "GET", "/api/approvals", None).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let listed: farhelm_proto::approvals::PendingApprovals =
+                serde_json::from_str(&body).unwrap();
+            let shown = &listed.approvals[0];
+            assert_eq!(shown.id, card.id);
+            let ApprovalAction::Stop {
+                target,
+                facts: Some(facts),
+            } = &shown.action
+            else {
+                panic!("expected Stop facts: {shown:?}");
+            };
+            assert_eq!(target.id, full_id(&h, local, "target"));
+            assert!(matches!(
+                &facts.status,
+                Some(farhelm_proto::approvals::StopStatus::Exited { .. })
+            ));
+            assert_eq!(facts.open_tabs, Some(if guarded { 0 } else { 1 }));
+            let post = |choice: &str, zero: bool| {
+                let mut body = serde_json::json!({"answer": choice});
+                if zero {
+                    body["stop_guard"] = serde_json::json!(StopGuard::NoOpenTabs);
+                }
+                post_approval_answer(h.router(), card.id.clone(), body)
+            };
+            assert_eq!(post(answer, guarded).await, StatusCode::NO_CONTENT);
+            within_reply_bound(gate.reached.notified()).await;
+            assert_eq!(post("allow", !guarded).await, StatusCode::GONE);
+
+            // Publish the new run and a new tab while the winning handler
+            // still has to recheck its origin. Even a fresh cache read at
+            // dispatch would now see tabs on every iteration.
+            h.fleet.edit(local, |script| {
+                let target = &mut script.sessions[1];
+                target.status = SessionStatus::Running;
+                target.tabs.push(farhelm_proto::TabInfo {
+                    id: "late".into(),
+                    number: None,
+                });
+            });
+            let mut changes = h.manager.events().subscribe();
+            assert!(h.manager.refresh_now(local));
+            let current = within_reply_bound(async {
+                loop {
+                    let row = h
+                        .store
+                        .cached_session(local, "target")
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    if row.tabs.iter().any(|tab| tab.id == "late") {
+                        break row;
+                    }
+                    changes.changed().await.unwrap();
+                }
+            })
+            .await;
+            assert_eq!(current.status, SessionStatus::Running);
+            assert_eq!(current.tabs.len(), if guarded { 1 } else { 2 });
+            gate.release.notify_one();
+            let ControlMsg::StopSession {
+                req_id,
+                session_id,
+                refuse_if_tabs_open,
+                refuse_if_agent_running: false,
+                refuse_if_working: false,
+                failed_run: None,
+            } = within_reply_bound(supervisor.recv()).await
+            else {
+                panic!("expected a session-wide Stop");
+            };
+            assert_eq!(session_id, "target");
+            assert_eq!(refuse_if_tabs_open, guarded, "{answer}");
+            let reason = "The session has terminal tabs open. Nothing was stopped.";
+            let reply = if guarded {
+                ControlMsg::Error {
+                    req_id,
+                    kind: ErrorKind::Conflict,
+                    message: reason.into(),
+                    create_unaccepted: false,
+                    lasting_refusal: false,
+                }
+            } else {
+                ControlMsg::SessionStopped {
+                    req_id,
+                    notice: None,
+                }
+            };
+            supervisor.send(&reply).await;
+            let outcome = within_reply_bound(task).await.unwrap();
+            if guarded {
+                assert_eq!(refused(outcome), (ErrorKind::Conflict, reason.into()));
+                let kept = h
+                    .store
+                    .cached_session(local, "target")
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(kept.status, current.status);
+                assert_eq!(kept.tabs, current.tabs);
+            } else {
+                assert!(matches!(
+                    outcome,
+                    AgentOutcome::Ok {
+                        reply: AgentReply::Stopped {}
+                    }
+                ));
+            }
+            let row = host_row(&h, local).await.unwrap();
+            assert_eq!(row.commands_without_asking, answer == "always_allow");
+            assert_eq!(
+                row.own_sessions_without_asking,
+                answer == "always_allow_own_host"
+            );
         }
     }
 
@@ -12043,7 +12214,7 @@ mod tests {
         });
         let card = await_card(&h, &task).await;
         assert!(
-            matches!(card.action, ApprovalAction::Stop { target: ref shown } if shown.id == target)
+            matches!(card.action, ApprovalAction::Stop { target: ref shown, .. } if shown.id == target)
         );
         h.store.remove_ssh_host(remote).await.unwrap();
         h.manager.sync_registry().await.unwrap();
@@ -12900,7 +13071,6 @@ mod tests {
 
     /// Answer the one waiting card over the real REST route.
     async fn answer_card(h: &Harness, answer: &str) -> axum::http::StatusCode {
-        use tower::ServiceExt;
         let id = h
             .state
             .approvals
@@ -12909,21 +13079,7 @@ mod tests {
             .next()
             .expect("premise: a card is waiting")
             .id;
-        h.router()
-            .oneshot(
-                axum::http::Request::builder()
-                    .method("POST")
-                    .uri(format!("/api/approvals/{id}"))
-                    .header("host", "127.0.0.1:7433")
-                    .header("content-type", "application/json")
-                    .body(axum::body::Body::from(
-                        serde_json::json!({ "answer": answer }).to_string(),
-                    ))
-                    .unwrap(),
-            )
-            .await
-            .unwrap()
-            .status()
+        post_approval_answer(h.router(), id, serde_json::json!({ "answer": answer })).await
     }
 
     /// Wait (bounded) for a card to be listed while `task` is still waiting,
@@ -15249,7 +15405,7 @@ mod tests {
         });
         let card = await_card(&h, &task).await;
         match card.action {
-            ApprovalAction::Stop { target } => {
+            ApprovalAction::Stop { target, .. } => {
                 assert_eq!(target.id, full_id(&h, local, "local-old"));
                 assert!(target.title.is_some(), "the cache knows the target");
             }
@@ -15333,7 +15489,7 @@ mod tests {
                     .await
             });
             let card = await_card_or_outcome(&h, &mut task).await;
-            assert!(matches!(card.action, ApprovalAction::Stop { target }
+            assert!(matches!(card.action, ApprovalAction::Stop { target, .. }
                 if target.id == full && target.title.as_deref() == Some(title)
                     && target.launch_kind == Some(ApprovalLaunchKind::Shell)));
             assert_eq!(
@@ -20867,8 +21023,8 @@ mod tests {
         );
     }
 
-    /// The registry row for `host`, which these tests read to see what a
-    /// host verb wrote (or did not).
+    /// Read the stored settings to distinguish the effects of a host
+    /// verb or a permission grant from the outcome of a single request.
     async fn host_row(h: &Harness, host: HostId) -> Option<crate::store::HostRow> {
         h.store
             .list_hosts()
@@ -20903,9 +21059,9 @@ mod tests {
         );
     }
 
-    /// Send a complete add answer through the real router. Owning the router
+    /// Send a complete answer through the real router. Owning the router
     /// lets tests park the HTTP task independently of the requesting handler.
-    async fn host_add_answer(
+    async fn post_approval_answer(
         router: axum::Router,
         id: String,
         body: serde_json::Value,
@@ -20969,7 +21125,7 @@ mod tests {
             serde_json::json!({"answer":"allow", "host_add":{"destination":"user@edited", "tailscale":false, "alias":"foreign"}}),
         ] {
             assert!(
-                !host_add_answer(h.router(), card.id.clone(), body)
+                !post_approval_answer(h.router(), card.id.clone(), body)
                     .await
                     .is_success()
             );
@@ -20981,12 +21137,12 @@ mod tests {
             assert!(!task.is_finished(), "invalid payload did not approve");
         }
         let (one, two) = tokio::join!(
-            host_add_answer(
+            post_approval_answer(
                 h.router(),
                 card.id.clone(),
                 serde_json::json!({"answer":"allow", "host_add":{"destination":"user@one", "tailscale":false}})
             ),
-            host_add_answer(
+            post_approval_answer(
                 h.router(),
                 card.id.clone(),
                 serde_json::json!({"answer":"allow", "host_add":{"destination":"user@two", "tailscale":false}})
@@ -21090,7 +21246,7 @@ mod tests {
             }
         );
         assert_eq!(
-            host_add_answer(
+            post_approval_answer(
                 h.router(),
                 card.id.clone(),
                 serde_json::json!({"answer":"allow", "host_add":{"destination":"ssh://user@dev", "tailscale":true}}),
@@ -21104,7 +21260,7 @@ mod tests {
             "the refused edit preserves the card"
         );
         assert_eq!(
-            host_add_answer(
+            post_approval_answer(
                 h.router(),
                 card.id.clone(),
                 serde_json::json!({"answer":"allow", "host_add":{"destination":"ssh://user@dev", "tailscale":false}}),
@@ -21159,7 +21315,7 @@ mod tests {
                 "premise: the card carries the request"
             );
             assert_eq!(
-                host_add_answer(
+                post_approval_answer(
                     h.router(),
                     card.id.clone(),
                     serde_json::json!({"answer":"allow", "host_add":{"destination":answered, "tailscale":true}}),
@@ -21212,7 +21368,7 @@ mod tests {
                 .await
         });
         let card = await_card(&h, &task).await;
-        let answer = tokio::spawn(host_add_answer(
+        let answer = tokio::spawn(post_approval_answer(
             h.router(),
             card.id,
             serde_json::json!({"answer":"allow", "host_add":{"destination":"user@edited", "tailscale":false}}),
@@ -22279,7 +22435,7 @@ mod tests {
                                     assert_eq!(shown.id, target_id, "{case}");
                                     assert_eq!(title, "matrix renamed", "{case}");
                                 }
-                                (Verb::Stop, ApprovalAction::Stop { target: shown })
+                                (Verb::Stop, ApprovalAction::Stop { target: shown, .. })
                                 | (Verb::Delete, ApprovalAction::Delete { target: shown, .. }) => {
                                     assert_eq!(shown.id, target_id, "{case}");
                                 }
@@ -22394,6 +22550,8 @@ mod tests {
                                 },
                             ) => {
                                 assert_eq!(session_id, "target", "{case}");
+                                // Neither the standing grant nor the bare Allow
+                                // above claims a displayed zero (R-98CDX).
                                 assert!(
                                     !*refuse_if_tabs_open && !*refuse_if_agent_running,
                                     "{case}"

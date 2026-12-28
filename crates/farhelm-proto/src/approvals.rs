@@ -152,6 +152,32 @@ pub enum TemplateKeyCard {
     Clear { key: String },
 }
 
+/// A snapshot for the answering window, never the identity of the approved run (R-1K60C).
+/// The row can have a count before its status is known. Missing data mustn't turn into
+/// a claim that no tabs are open, even when the last known row is stale.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopFacts {
+    pub status: Option<StopStatus>,
+    pub open_tabs: Option<u32>,
+    pub stale: bool,
+}
+
+/// Only the classification needed to describe the target belongs on the card.
+/// In particular an Error carries neither the host's diagnostic nor a run identifier.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StopStatus {
+    Running,
+    Waiting,
+    Idle,
+    Exited {
+        exit_code: Option<i32>,
+        annotation: Option<String>,
+    },
+    Interrupted,
+    Error,
+}
+
 /// What a waiting request would do once approved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -300,7 +326,12 @@ pub enum ApprovalAction {
         title: String,
     },
     /// `farhelm agent stop`.
-    Stop { target: ApprovalSession },
+    Stop {
+        target: ApprovalSession,
+        /// Absent on older helms and when the target row is unavailable.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        facts: Option<StopFacts>,
+    },
     /// A message typed into an existing agent. Its own tag keeps an older UI
     /// from approving text it cannot show. Launch and observed bypass are
     /// display evidence for the target's shield, not instructions to relaunch it.
@@ -468,11 +499,23 @@ pub enum LaunchVerb {
 #[serde(deny_unknown_fields)]
 pub struct ApprovalAnswerRequest {
     pub answer: ApprovalAnswer,
+    /// Only the answering window knows what count the user saw. Never infer this
+    /// condition from the helm's latest row or retry without it (R-98CDX).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_guard: Option<StopGuard>,
     /// Required only for HostAdd Allow: the destination and Tailscale choice
     /// actually approved in the editable dialog. Alias stays with the
     /// ordinary add flow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_add: Option<HostAddAnswer>,
+}
+
+/// The one condition a Stop card can put on session-wide consent (R-1K60C).
+/// Omitting the field makes no claim about how many tabs are open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopGuard {
+    NoOpenTabs,
 }
 
 /// Approved destination text, not authority to provision a host. Discovery
@@ -605,8 +648,51 @@ mod tests {
             "target": { "id": "target", "title": null, "host_name": null, "launch_kind": "future_kind" },
         }))
         .unwrap();
-        assert!(matches!(future, super::ApprovalAction::Stop { target }
-            if target.launch_kind == Some(ApprovalLaunchKind::Unknown)));
+        assert!(
+            matches!(future, super::ApprovalAction::Stop { target, facts: None }
+            if target.launch_kind == Some(ApprovalLaunchKind::Unknown))
+        );
+    }
+
+    /// A stale zero still warrants a guard, even if no status was available.
+    /// An older helm must reject the guarded answer instead of closing a newly opened tab.
+    #[test]
+    fn stop_facts_are_optional_but_a_supplied_guard_cannot_be_ignored() {
+        use super::{ApprovalAction, ApprovalAnswerRequest, StopGuard};
+        use serde_json::json;
+
+        let card = json!({
+            "kind": "stop",
+            "target": {"id": "target", "title": null, "host_name": null},
+            "facts": {"status": null, "open_tabs": 0, "stale": true}
+        });
+        let decoded: ApprovalAction = serde_json::from_value(card.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), card);
+
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct OlderAnswer {
+            answer: super::ApprovalAnswer,
+            #[serde(rename = "host_add")]
+            _host_add: Option<super::HostAddAnswer>,
+        }
+
+        let mut wire = json!({"answer": "allow"});
+        let older: OlderAnswer = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(older.answer, super::ApprovalAnswer::Allow);
+        let mut request: ApprovalAnswerRequest = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(request.stop_guard, None);
+        assert_eq!(serde_json::to_value(&request).unwrap(), wire);
+        request.stop_guard = Some(StopGuard::NoOpenTabs);
+        wire["stop_guard"] = json!("no_open_tabs");
+        assert_eq!(serde_json::to_value(&request).unwrap(), wire);
+        assert!(serde_json::from_value::<OlderAnswer>(wire.clone()).is_err());
+        assert_eq!(
+            serde_json::from_value::<ApprovalAnswerRequest>(wire.clone()).unwrap(),
+            request
+        );
+        wire["stop_guard"] = json!("unknown");
+        assert!(serde_json::from_value::<ApprovalAnswerRequest>(wire).is_err());
     }
 
     /// A Delete from a helm that predates the checkout field still decodes,

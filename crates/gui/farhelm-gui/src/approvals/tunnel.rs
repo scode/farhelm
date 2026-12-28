@@ -33,7 +33,7 @@
 //! shapes.
 
 use farhelm_input_mapping::Platform;
-use farhelm_proto::approvals::{ApprovalAnswer, PendingApproval};
+use farhelm_proto::approvals::{ApprovalAnswer, ApprovalAnswerRequest, PendingApproval};
 use gpui::{App, Entity, Window};
 
 use super::answers::{self, Arming};
@@ -150,8 +150,11 @@ pub fn tunnel_and_open(
 fn send(id: &str, session: String, cx: &mut App) -> Result<(), NotStarted> {
     answers::start_unpaused(
         id,
-        ApprovalAnswer::TunnelAndOpen,
-        None,
+        ApprovalAnswerRequest {
+            answer: ApprovalAnswer::TunnelAndOpen,
+            host_add: None,
+            stop_guard: None,
+        },
         cx,
         move |settled, cx| {
             answers::settle(false, settled, cx);

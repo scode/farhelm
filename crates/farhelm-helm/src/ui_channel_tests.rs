@@ -3774,6 +3774,165 @@ async fn set_query(ws: &mut WsTestClient, id: u64, query: Value) -> CollectionCh
     changes
 }
 
+/// A hidden target can change without a sidebar update. The approval must
+/// follow its own entry even when the requester has the same bare ID, and
+/// a cut list is useful only while it actually contains that target.
+#[farhelm_testtrace::test]
+async fn stop_approval_follows_its_unselected_target_outside_the_query() {
+    use crate::approvals::tests::{local_origin, waiting_for_action};
+    use farhelm_proto::approvals::{ApprovalAction, ApprovalSession, StopFacts, StopStatus};
+
+    /// Only the served facts can change. Compare the rest of every
+    /// replacement (including its key and expiry) with the stored request.
+    async fn expect_card(
+        ws: &mut WsTestClient,
+        harness: &rest_harness::Harness,
+        stored: &farhelm_proto::approvals::PendingApproval,
+        facts: Option<StopFacts>,
+    ) {
+        let mut expected = stored.clone();
+        let ApprovalAction::Stop { facts: shown, .. } = &mut expected.action else {
+            panic!("expected a Stop card");
+        };
+        *shown = facts;
+        let changes = loop {
+            if let ServerMessage::Changes(changes) = recv_message(ws).await {
+                assert_ne!(changes.collection, Collection::Sessions, "sidebar changed");
+                if changes.collection == Collection::Approvals {
+                    break changes;
+                }
+            }
+        };
+        assert_eq!(changes.meta.order, std::slice::from_ref(&stored.id));
+        assert!(changes.remove.is_empty());
+        assert_eq!(changes.upsert.len(), 1);
+        assert_eq!(changes.upsert[0].key, stored.id);
+        assert_eq!(changes.upsert[0].value, serde_json::json!(expected));
+        assert_eq!(
+            harness.state.approvals.list().as_slice(),
+            std::slice::from_ref(stored)
+        );
+    }
+
+    for identity in [None, Some("target-install".to_string())] {
+        let cached = identity.is_some();
+        let mut target = rest_harness::session("same", 100);
+        target.agent_kind = farhelm_proto::AgentKind::AntigravityAcp;
+        target.status = SessionStatus::Unknown;
+        let (builder, host) = rest_harness::FleetBuilder::new()
+            .await
+            .local(rest_harness::HostScript {
+                identity: Some("requester-install".into()),
+                sessions: vec![rest_harness::session("same", 200)],
+                ..Default::default()
+            })
+            .await
+            .ssh(
+                "target.example",
+                rest_harness::HostScript {
+                    identity,
+                    sessions: vec![target],
+                    truncated: true,
+                    ..Default::default()
+                },
+            )
+            .await;
+        let mut harness = builder.start().await;
+        let local = rest_harness::local_id(&harness.store).await;
+        harness.await_refreshed(local).await;
+        harness.await_refreshed(host).await;
+        let key = crate::store::SessionKey::new(host, "same");
+        let id = harness.session_ref(host, "same");
+        assert!(
+            harness
+                .store
+                .mark_blocked(&key)
+                .await
+                .unwrap()
+                .newly_blocked
+        );
+        let listing = served(&harness, &selected_session_path(&id)).await;
+        assert_eq!(listing["truncated"], true);
+        assert_eq!(listing["sessions"][0]["id"], id);
+        let mut ws = WsTestClient::connect(harness.serve().await, UI_CHANNEL).await;
+        let _snapshot = recv_message(&mut ws).await;
+        let sidebar = set_query(&mut ws, 1, serde_json::json!({"host": local})).await;
+        assert_eq!(sidebar.remove, std::slice::from_ref(&id));
+        assert_eq!(sidebar.meta.order, [harness.local_session_ref("same")]);
+        assert_eq!(sidebar.meta.selected_outside_query, None);
+
+        let action = ApprovalAction::Stop {
+            target: ApprovalSession {
+                id: id.clone(),
+                title: None,
+                host_name: None,
+                launch_kind: None,
+            },
+            facts: None,
+        };
+        let (asking, approval) =
+            waiting_for_action(&harness, local_origin(&harness).await, "same", action).await;
+        let stored = harness.state.approvals.list().pop().unwrap();
+        assert_eq!(stored.id, approval);
+        let mut facts = StopFacts {
+            status: Some(StopStatus::Waiting),
+            open_tabs: Some(0),
+            stale: false,
+        };
+        expect_card(&mut ws, &harness, &stored, Some(facts.clone())).await;
+
+        // Only fleet invalidations can reach the idle socket from here.
+        crate::attention::clear_blocked(&harness.state, &key).await;
+        facts.status = None;
+        expect_card(&mut ws, &harness, &stored, Some(facts.clone())).await;
+        harness.fleet.edit(host, |script| {
+            script.sessions[0].status = SessionStatus::Error {
+                detail: "private error details".into(),
+                failed_run: Some(farhelm_proto::FailedRun::Id([3; 16])),
+                agent_ended: false,
+            };
+        });
+        assert!(harness.manager.refresh_now(host));
+        facts.status = Some(StopStatus::Error);
+        expect_card(&mut ws, &harness, &stored, Some(facts.clone())).await;
+        harness.fleet.edit(host, |script| {
+            script.sessions[0].status = SessionStatus::Running
+        });
+        assert!(harness.manager.refresh_now(host));
+        facts.status = Some(StopStatus::Running);
+        expect_card(&mut ws, &harness, &stored, Some(facts.clone())).await;
+        harness.fleet.edit(host, |script| {
+            script.sessions[0].tabs.push(farhelm_proto::TabInfo {
+                id: "tab".into(),
+                number: None,
+            });
+        });
+        assert!(harness.manager.refresh_now(host));
+        facts.open_tabs = Some(1);
+        expect_card(&mut ws, &harness, &stored, Some(facts.clone())).await;
+
+        if cached {
+            // A disconnected cache keeps its last-known count and status.
+            harness.fleet.take_down(host);
+            facts.stale = true;
+            expect_card(&mut ws, &harness, &stored, Some(facts)).await;
+        } else {
+            // Keep even the sidebar's total unchanged as the target falls
+            // off this host's list. The requester's row cannot stand in.
+            harness.fleet.edit(host, |script| {
+                script.sessions = vec![rest_harness::session("new", 300)]
+            });
+            assert!(harness.manager.refresh_now(host));
+            expect_card(&mut ws, &harness, &stored, None).await;
+            let listing = served(&harness, &selected_session_path(&id)).await;
+            assert_eq!(listing["truncated"], true);
+            assert_eq!(listing["sessions"], serde_json::json!([]));
+        }
+        asking.abort();
+        assert!(asking.await.unwrap_err().is_cancelled());
+    }
+}
+
 /// The open session's pane, header and Rename read its row from the pushed
 /// session list, so the list must carry that session while a filter leaves it
 /// out (R-KFDYW keeps the selection then), and carry it outside the list: out

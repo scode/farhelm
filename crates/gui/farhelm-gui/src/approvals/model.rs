@@ -20,7 +20,7 @@
 
 use farhelm_proto::approvals::{
     ApprovalAction, ApprovalAnswer, ApprovalLaunchKind, ApprovalSession, LaunchVerb,
-    PendingApproval, QuickLaunchCard, TemplateKeyCard,
+    PendingApproval, QuickLaunchCard, StopFacts, StopStatus, TemplateKeyCard,
 };
 use farhelm_proto::launcher::{TemplateDestination, TemplateFields, TemplateNameKind};
 use farhelm_proto::{DeleteGuard, LaunchPermission, SessionLaunch};
@@ -305,7 +305,7 @@ fn action_words(action: &ApprovalAction) -> &'static str {
             Spawn | SpawnInherited | Create => "Start a session in a new sandbox or container",
         },
         ApprovalAction::Rename { .. } => "Rename a session",
-        ApprovalAction::Stop { target } => match target.launch_kind {
+        ApprovalAction::Stop { target, .. } => match target.launch_kind {
             Some(ApprovalLaunchKind::Shell) => "Stop a session's shell and close its terminal tabs",
             Some(ApprovalLaunchKind::Agent) => "Stop a session's agent and close its terminal tabs",
             _ => "Stop a session's main program and close its terminal tabs",
@@ -358,7 +358,7 @@ pub enum Fact {
     Box(&'static str, HostText),
     /// The app's own words (yes, none, the agent's default), never host text.
     Words(&'static str, &'static str),
-    /// The app's own words around numbers from the request (a machine size), never host text. Anything an agent can
+    /// The app's own words around typed data (a machine size or a Stop reading), never host text. Anything an agent can
     /// write goes in [`Fact::Value`] or [`Fact::Box`] instead, which escape it (R-07RYQ).
     Composed(&'static str, String),
     /// An identity (a link's site, a template's host install), drawn in the strict identity spelling.
@@ -657,8 +657,12 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
             session_facts(Role::Target, target, &mut facts);
             facts.push(value("new title", title));
         }
-        ApprovalAction::Stop { target } => {
+        ApprovalAction::Stop {
+            target,
+            facts: stop,
+        } => {
             session_facts(Role::Target, target, &mut facts);
+            stop_facts(target.launch_kind, stop.as_ref(), &mut facts);
         }
         ApprovalAction::Prompt {
             target,
@@ -895,7 +899,7 @@ fn deletion_scope(guard: DeleteGuard, kind: Option<ApprovalLaunchKind>) -> &'sta
         (NoTabs, Some(Agent)) => "the agent (cancels if any terminal tab is open)",
         (NoTabs, Some(Shell)) => "the shell (cancels if any terminal tab is open)",
         (NoTabs, _) => "the main program (cancels if any terminal tab is open)",
-        // Agent cards don't show Error. Only session controls currently use this guard.
+        // Agent Delete cards don't show Error. Only session controls currently use this guard.
         (DeleteGuard::FailedRun { .. }, _) => {
             if guard.refuse_if_tabs_open() {
                 "the failed agent (cancels if the run changed or any terminal tab is open)"
@@ -906,6 +910,62 @@ fn deletion_scope(guard: DeleteGuard, kind: Option<ApprovalLaunchKind>) -> &'sta
         (Unconditional, Some(Agent)) => "the agent and all terminal tabs",
         (Unconditional, Some(Shell)) => "the shell and all terminal tabs",
         (Unconditional, _) => "the main program and all terminal tabs",
+    }
+}
+
+/// Only the helm's projection describes the target (R-1K60C, R-12H9H). The sidebar can omit it entirely.
+/// Qualify each known value separately so a stale count stays distinguishable from a missing one even
+/// when the status has scrolled out of view.
+fn stop_facts(kind: Option<ApprovalLaunchKind>, stop: Option<&StopFacts>, facts: &mut Vec<Fact>) {
+    use session_list::status::{Ended, Live, exit_words};
+    let reading = |value: String| {
+        if stop.is_some_and(|stop| stop.stale) {
+            format!("{value} — last known")
+        } else {
+            value
+        }
+    };
+    let status = stop.and_then(|stop| stop.status.as_ref());
+    let words = match status {
+        Some(StopStatus::Running) => reading(Live::Running.word().into()),
+        Some(StopStatus::Waiting) => reading(Live::Waiting.word().into()),
+        Some(StopStatus::Idle) => reading(Live::Idle.word().into()),
+        Some(StopStatus::Interrupted) => reading(Ended::Interrupted.word().into()),
+        Some(StopStatus::Error) => reading(Ended::Error.word().into()),
+        Some(StopStatus::Exited { exit_code, .. }) => reading(exit_words(*exit_code, true)),
+        None => "Unavailable".into(),
+    };
+    facts.push(Fact::Composed("status", words));
+    let tabs = stop.and_then(|stop| stop.open_tabs);
+    facts.push(Fact::Composed(
+        "open terminal tabs",
+        tabs.map_or_else(|| "Unavailable".into(), |count| reading(count.to_string())),
+    ));
+    if let Some(StopStatus::Exited {
+        annotation: Some(annotation),
+        ..
+    }) = status
+    {
+        facts.push(value("exit note", annotation));
+    }
+    let program = match kind {
+        Some(ApprovalLaunchKind::Agent) => "agent",
+        Some(ApprovalLaunchKind::Shell) => "shell",
+        _ => "main program",
+    };
+    let scope = if tabs == Some(0) {
+        format!("Stops the session's {program}, even if it starts again while you decide.")
+    } else {
+        format!(
+            "Stops the session's {program}, even if it starts again while you decide, and closes all open terminal tabs."
+        )
+    };
+    facts.push(Fact::Composed("what Stop does", scope));
+    if tabs == Some(0) {
+        facts.push(Fact::Words(
+            "tab check",
+            "Farhelm won't stop anything unless it can verify that no terminal tabs are open.",
+        ));
     }
 }
 

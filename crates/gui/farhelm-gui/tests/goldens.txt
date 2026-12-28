@@ -764,8 +764,8 @@ linux/templates-dialog--dark.png d48fbad2fcec91b72b8febd5b4aaaebd204dfa14
 linux/templates-dialog--light.png b6c29bb43afd7e4b1c2c74f2b698d78a239ef5b2
 linux/tensorlake-cleanup-key-refusal--dark.png d4c54488491cb16010979564da0eee96c0828263
 linux/tensorlake-cleanup-key-refusal--light.png 480fe2e0f71bc7bcd5a94273ffab1b5cbf6efde2
-linux/terminal-covered-link--dark.png a86f057503308be28422659cf5b3c95d217d0195
-linux/terminal-covered-link--light.png 99c04661bddf59d81b0079c2ea490bf7389da730
+linux/terminal-covered-link--dark.png 3ba7e435ac48826ee2b138d6992187aab37eb278
+linux/terminal-covered-link--light.png 2ae0d3beef2b1e6d5d97c796582de38e48f8102b
 linux/terminal-cursors--dark.png 3459e566da4c53c46bf870d97660f696ab9a150d
 linux/terminal-cursors--light.png 132a4374cd6c6d9f0caf116436286f67a99df8e9
 linux/terminal-cut-session-row--dark.png 7a3ceb1aac0f4cd30279176ea1884dfc55a8b93d

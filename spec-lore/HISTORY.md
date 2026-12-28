@@ -493,6 +493,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   `accept-six-edge-cases`.
 - 2026-12-24 (R-1K60C): the maintainer accepted that allowing an agent's Stop request also covers a run started while
   the card waited. Source: triage outcome `agent-stop-approval-ends-newer-run.md`, plan `accept-six-edge-cases`.
+- 2026-12-27 (R-1K60C, R-9BG71) The maintainer kept the December 24 decision and confirmed the new wording in
+  `agent-stop-card-live-tabs`. The user needs to see what Stop could interrupt. Show live status and open tab count,
+  label stale or unavailable information and pause answers again when the display changes. Only a count of zero at the
+  answer requires proof that no tab is open when Stop checks. See Q1 of
+  `product-council/decisions/2026-12-25-accept-six-edge-cases-review.md`.
 - 2026-12-24 (R-S6GA7): the maintainer accepted that a Delete already waiting on the supervisor proceeds after a host
   takeover without warning the new owner. Source: triage outcome `waiting-delete-runs-after-takeover.md`, plan
   `accept-six-edge-cases`.

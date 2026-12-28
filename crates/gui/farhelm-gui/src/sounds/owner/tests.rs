@@ -13,7 +13,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use farhelm_helm_client::fake::FakeHelm;
-use farhelm_proto::approvals::{ApprovalAction, ApprovalSession, PendingApproval};
+use farhelm_proto::approvals::{
+    ApprovalAction, ApprovalSession, PendingApproval, StopFacts, StopStatus,
+};
 use farhelm_proto::ui_channel::{
     Availability, Collection, CollectionChanges, CollectionState, ConnectionStage, HostStateView,
     KeyedEntry, Preferences, RefreshView, SESSION_QUERY_PATH,
@@ -76,6 +78,7 @@ fn ask(id: &str, asker: &str) -> PendingApproval {
             launch_kind: None,
         },
         action: ApprovalAction::Stop {
+            facts: None,
             target: ApprovalSession {
                 id: "target".to_owned(),
                 title: None,
@@ -211,15 +214,27 @@ fn answer_queries(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
 /// R-J5VZS: "Initial session and approval state is silent", whether the window has just started or has reset. A window
 /// that rang for what was already waiting when it opened would ring at every start and every reconnect. Ported from the
 /// old spec's "first read only records existing attention". Specified: a start snapshot holding a waiting session and a
-/// pending approval plays nothing; a new approval then plays the approval sound and a session that starts waiting the
-/// waiting sound; after a reset, a snapshot holding a newly waiting session and a new approval plays nothing, and a
-/// later edge plays again.
+/// pending approval plays nothing. Refreshing that request stays silent. A new approval then plays the approval
+/// sound and a session that starts waiting the waiting sound. After a reset, a snapshot holding a newly waiting
+/// session and a new approval plays nothing, and a later edge plays again.
 #[gpui::test]
 fn the_start_and_a_reset_record_what_is_there_silently(cx: &mut TestAppContext) {
     let rows = [in_state("a", "waiting"), in_state("b", "running")];
     let (mut helm, cx, recorder) =
         open(cx, &rows, &[ask("old", "a")], row(None, None, None), false);
     assert_eq!(recorder.heard(), NOTHING, "the start snapshot");
+
+    let mut refreshed = ask("old", "a");
+    let ApprovalAction::Stop { facts, .. } = &mut refreshed.action else {
+        unreachable!()
+    };
+    *facts = Some(StopFacts {
+        status: Some(StopStatus::Waiting),
+        open_tabs: Some(1),
+        stale: false,
+    });
+    push_approvals(&mut helm, &[refreshed], cx);
+    assert_eq!(recorder.heard(), NOTHING, "same request, new Stop facts");
 
     push_approvals(&mut helm, &[ask("old", "a"), ask("new", "a")], cx);
     assert_eq!(recorder.heard(), [Sound::Approval]);
