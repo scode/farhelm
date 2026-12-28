@@ -53,3 +53,29 @@ then, keep `user_waiting` and set `requested`, so that the worker starts a run f
 Confidence: confirmed from source; not reproduced.
 
 Possible cover: R-BYZY5, read literally, since the joined run's outcome is empty.
+
+## Review through 4ef2ac63
+
+Reviewed commit: 4ef2ac63c64b516487d49fa5fc4c1cd44dff5372
+
+After turning off automatic updates, asking for an update can briefly show Installing and then leave no result or
+update.
+
+### Source from `desktop/l3`
+
+Change under review: e9a52270f2f6ae9f8772fa0dd8e11c35f1bf16ba
+
+Location: `crates/farhelm-desktop/src/updater.rs:1015`
+
+In crates/farhelm-desktop/src/updater.rs:1219-1230 the worker returns Stopped after noticing off. The temporary
+directory cleanup at 1586 and Installed read at 985 precede the status lock. During this interval current is still
+Installing. At 781-792 check_now marks user_waiting without requesting another run. Lines 1015-1028 consume that
+request, mapping Stopped to Idle (881), even clearing a previous retained failure. Trace a join during the final
+Installed read versus the early join in the download test. Under the completion lock requeue user work on Stopped and
+preserve the retained outcome. R-BYZY5, R-A2W40 and R-0HWDW.
+
+Suggested bucket: other, narrow timing and retryable. Confidence: confirmed by source.
+
+possible_cover: none
+
+proposed_drop: none

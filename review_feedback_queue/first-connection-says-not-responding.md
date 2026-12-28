@@ -29,3 +29,28 @@ after a failure. A card test can feed a connecting host on attempt 1 with no err
 card is normally visible was not measured.
 
 This came from the whole-product user-experience review. It was read from source and not reproduced.
+
+## Review through 4ef2ac63
+
+Reviewed commit: 4ef2ac63c64b516487d49fa5fc4c1cd44dff5372
+
+The unavailable card says a host isn’t responding after it has already answered
+
+### Source from `host-status/l3`
+
+Change under review: 9d10aa893ed53a312162ec4014edeb2922a392d6
+
+Location: `crates/gui/farhelm-gui/src/session_pane/unavailable.rs:323`
+
+The older message also called a connecting host unresponsive. #6426 retains that claim in both new branches at 323-331.
+Follow an active reconnect with a cached session through crates/farhelm-helm/src/manager.rs:6639 and 5977-6010. After a
+successful hello, the helm publishes Connecting/SettingUp while waiting for local identity storage.
+crates/gui/farhelm-gui/src/hosts/identity/phase.rs:487,693-705 supplies ‘finishing connection setup’ and no remedy. The
+pane (session_pane.rs:1172-1184) therefore says the host isn’t responding alongside that evidence. Use neutral
+connecting text for pending stages, preserving the sign-in remedy. Check a cached row during SettingUp against R-08DR0.
+
+Suggested bucket: other, diagnostic or test accuracy only. Confidence: confirmed by source, no execution.
+
+possible_cover: none
+
+proposed_drop: none
