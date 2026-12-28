@@ -16,7 +16,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `mac-uninstall-app-path.md` — Point to the right Mac app during uninstall.
 - [complete] `helper-and-hook-guidance.md` — Explain which folder a helper will use.
 - [complete] `explain-installed-hooks.md` — Correct the conversation tracking guides.
-- [in-flight 033328] `measure-codex-input.md` — Measure typing and scrolling in long Codex chats.
+- [complete] `measure-codex-input.md` — Measure typing and scrolling in long Codex chats.
 - [pending] `safe-approval-return.md` — Return safely from an approval request.
 - [complete] `preserve-download-errors.md` — Keep download errors available.
 - [in-flight f12f98] `session-list-keys.md` — Use the session list from the keyboard.
