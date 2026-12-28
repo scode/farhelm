@@ -84894,3 +84894,21 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   more doesn't change that. A session that showed no tab at the click is still skipped. No code change.
 - Execution: change `sprmsmsrrpuwpummzvquplyrrsxwypqu`, bookmark `triage/queued-replace-closes-late-tab`,
   [#7205](https://github.com/scode/farhelm/pull/7205/changes).
+
+## trailing-filtered-restart-forgets-run-change.md
+
+- Outcome: `fix spec`
+- Assessment: The user confirms Restart/Replace for several sessions, one of which had failed, and filters the sidebar
+  so that it isn't listed. While it is pending, an agent or script restarts it and it fails again with its process still
+  alive. Farhelm ends that process and restarts the session in the same conversation. If the session is listed, it is
+  skipped. Confirmed, with little lost. Checked on main (`18aa078e2`) by reading the code (`session_list/bulk.rs`,
+  `changed_since_press`), not reproduced. Bucket: `other` suggested.
+- Decision: Asked on 2026-12-28 as "Restarting several sessions: what if a failed one was already restarted and failed
+  again?" The maintainer chose "Leave it": the session is restarted anyway, and the rules say so and why. They agreed
+  with the council's opinion. Rules to change: R-4B1FS and R-T6SEX (`CONTRACT/session-list.md`).
+- Completion criteria: The rules say that a waiting Restart of a failed session whose row isn't listed goes ahead even
+  if the session was restarted and failed again meanwhile, with the reason: it is still failed and its conversation
+  continues. Correct the comment on `changed_since_press`, which claims the same check for hidden rows. No behavior
+  change.
+- Execution: change `lkyywozytswlqlmvknqypuromptmoylz`, bookmark `triage/filtered-restart-forgets-run-change`,
+  [#7206](https://github.com/scode/farhelm/pull/7206/changes).
