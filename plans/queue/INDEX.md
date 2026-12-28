@@ -8,5 +8,5 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `session-jump-visibility.md` — Check scrolling and explain how to reach the next session.
 - [complete] `safe-session-focus.md` — Return safely to unfinished answers.
 - [complete] `reuse-chat-formatting.md` — Measure long chats while a reply is growing.
-- [in-flight e4ae45] `claude-host-proof.md` — Test direct Claude launch and recovery without a real account.
+- [complete] `claude-host-proof.md` — Test direct Claude launch and recovery without a real account.
 - [in-flight 85d3be] `folder-choice-feedback.md` — Ignore clicks on replaced Folder choices and explain folders skipped by Browse.
