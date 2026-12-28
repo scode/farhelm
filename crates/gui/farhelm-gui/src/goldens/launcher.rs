@@ -1117,6 +1117,10 @@ fn setup(state: &SceneState, scene: LauncherScene, window: &mut Window, cx: &mut
     }
     if let LauncherScene::Container { warns } = scene {
         extra.extend(ready_container_place(warns));
+    } else if scene == LauncherScene::ContainerCheckoutRefusal {
+        // The shared fleet's local host is still being checked, and an active host check takes over the note. Finish it
+        // but send no recipe places, so the note under Container host stays on the first build-status check.
+        extra.push(checked_container_host(false));
     }
     session_list_scene_preferring(state, &rows, preferences_state(preferences), extra, cx);
     state.after.set(Some(open_new_with_claude));
@@ -1156,16 +1160,18 @@ fn unbuilt_recipes() -> [KeyedEntry; 3] {
     ]
 }
 
-/// The fleet's current local host has passed its Podman check and already built Development. Push both records
-/// together because the host's own readiness takes precedence over the recipe's state in the launcher note. With
-/// `warns`, the check also found that the host's account does not linger.
-fn ready_container_place(warns: bool) -> [CollectionState; 2] {
-    const HOST: i64 = 1;
+/// The fleet's local host, which the container scenes select.
+const CONTAINER_HOST: i64 = 1;
+
+/// The scene fleet with its local host's Podman check finished and passed. The shared fleet leaves that check running,
+/// and the launcher then says it is checking the host instead of how the recipe stands there. With `warns`, the check
+/// also found that the host's account does not linger.
+fn checked_container_host(warns: bool) -> CollectionState {
     let mut registry = super::scene_host_registry();
     let local = registry
         .entries
         .iter_mut()
-        .find(|entry| entry.key == HostView::key(HOST))
+        .find(|entry| entry.key == HostView::key(CONTAINER_HOST))
         .expect("the scene fleet includes the default container host");
     local.value["container_check"] = json!(ContainerCheckView {
         checked_at: Some(1_800_000_000),
@@ -1177,17 +1183,25 @@ fn ready_container_place(warns: bool) -> [CollectionState; 2] {
         lingering_target: warns.then(|| "shown".into()),
         lingering_unverified: false,
     });
+    registry
+}
+
+/// The fleet's current local host has passed its Podman check and already built Development. Push both records
+/// together because the host's own readiness takes precedence over the recipe's state in the launcher note. With
+/// `warns`, the check also found that the host's account does not linger.
+fn ready_container_place(warns: bool) -> [CollectionState; 2] {
+    let registry = checked_container_host(warns);
     let build = RecipePlaceView {
         creation: vec![crate::launcher::environment_tests::container_proposal(
             "Development",
-            HOST,
+            CONTAINER_HOST,
             true,
         )],
         details: farhelm_proto::RecipePlaceDetails::Podman {
             changed_since_built: false,
         },
         recipe: "Development".into(),
-        place: Place::PodmanHost(HOST),
+        place: Place::PodmanHost(CONTAINER_HOST),
         ready: true,
         building: false,
         reason: None,

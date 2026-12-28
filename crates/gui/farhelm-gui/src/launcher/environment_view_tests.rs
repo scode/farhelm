@@ -136,9 +136,8 @@ fn new_container_needs_a_usable_container_host(cx: &mut TestAppContext) {
     assert!(name_of(cx, "launcher-host-option-New sandbox").is_some());
 }
 
-/// R-2D97P: New container starts on the last container host used while it is usable, else on the first usable one; "Hosts
-/// with unusable Podman are disabled with their reason, and the note says whether the recipe is ready there or builds
-/// on first launch"; R-GMYWK: "folder destinations use its home without Browse or recents", and R-G5AX6: "the launch
+/// R-2D97P covers the default host, disabled choices and initial build-status check here.
+/// R-GMYWK: "folder destinations use its home without Browse or recents", and R-G5AX6: "the launch
 /// action's accessible name names the new container and its host". Specified: with host2 the last container host but
 /// unusable, New container chooses `web` on host1, the first usable host. The picker names the environment and Folder
 /// shows `~` as text, with no field; host2's option says why and cannot be chosen; the note says the build status is
@@ -153,7 +152,7 @@ fn new_container_shows_its_rows_with_unusable_hosts_disabled(cx: &mut TestAppCon
         last_places: vec![Place::PodmanHost(2)],
         ..Preferences::default()
     };
-    let (mut helm, cx) = window_with(cx, command_draft(), fixture_hosts(&[0, 1, 2]), preferences);
+    let (mut helm, cx) = window_with(cx, command_draft(), hosts_after_check(), preferences);
     answer_except(&mut helm, cx, |_| false);
     pick_host_menu_row(cx, "launcher-host-option-New container");
     assert_eq!(
@@ -460,6 +459,26 @@ fn no_places(availability: Availability) -> CollectionState {
     }
 }
 
+/// The HTTP fixture has a recheck in flight. Let build status speak unless the test deliberately
+/// pushes another check.
+fn hosts_after_check() -> CollectionState {
+    let mut hosts = fixture_hosts(&[0, 1, 2]);
+    hosts.entries[0].value["container_check"]["refreshing"] = json!(false);
+    hosts
+}
+
+/// Both catalog and place read failures use warning ink even though they share the quiet status line.
+fn note_warns(cx: &mut gpui::VisualTestContext) -> bool {
+    super::view_tests::read(cx, |launcher, _, cx| {
+        let palette = crate::theme::palette(cx);
+        let target = launcher.draft.target.as_ref().expect("a new container");
+        let (_, ink) = launcher
+            .place_note_words(target, palette, cx)
+            .expect("a note");
+        ink == palette.warn
+    })
+}
+
 /// New container chosen on host1 in a launcher on host1 to host3, with `more` in the helm's first snapshot.
 fn new_container(
     cx: &mut TestAppContext,
@@ -468,7 +487,7 @@ fn new_container(
     let (mut helm, cx) = window_with_more(
         cx,
         command_draft(),
-        fixture_hosts(&[0, 1, 2]),
+        hosts_after_check(),
         plain_preferences(),
         more,
     );
@@ -530,14 +549,7 @@ fn the_note_gives_the_reason_when_build_status_cannot_be_read(cx: &mut TestAppCo
     };
     let note = |cx: &mut gpui::VisualTestContext| {
         let shown = name_of(cx, "launcher-place-note");
-        let warns = super::view_tests::read(cx, |launcher, _, cx| {
-            let palette = crate::theme::palette(cx);
-            let target = launcher.draft.target.as_ref().expect("a new container");
-            let (_, ink) = launcher
-                .place_note_words(target, palette, cx)
-                .expect("a note");
-            ink == palette.warn
-        });
+        let warns = note_warns(cx);
         assert_eq!(
             warns,
             shown.as_deref() == Some(UNREADABLE),
@@ -568,12 +580,167 @@ fn the_note_gives_the_reason_when_build_status_cannot_be_read(cx: &mut TestAppCo
     );
     fail(cx, &mut helm, &[]);
     assert_eq!(note(cx).as_deref(), Some(UNREADABLE));
+    push_web_base(&mut helm, cx, false);
+    assert_eq!(note(cx).as_deref(), Some(UNREADABLE));
+    push_web_base(&mut helm, cx, true);
+    assert_eq!(note(cx).as_deref(), Some(UNREADABLE));
 
     push_place(&mut helm, cx, web_place(true));
     assert_eq!(note(cx).as_deref(), Some("Ready on host1"));
     let web = RecipePlaceView::key("web", Place::PodmanHost(1));
     fail(cx, &mut helm, &[web.as_str()]);
     assert_eq!(note(cx).as_deref(), Some("Ready on host1"));
+}
+
+/// Change just the catalog under an open launcher. In particular, don't send a fresh place row that
+/// could conceal a stale promise from the previous base.
+fn push_web_base(helm: &mut FakeHelm, cx: &mut gpui::VisualTestContext, supported: bool) {
+    let mut catalog = super::environment_launch_tests::catalog();
+    if !supported {
+        catalog.entries[0].value["base"] = json!({"kind": "image", "image": "ubuntu"});
+    }
+    helm.push(CollectionChanges {
+        collection: catalog.collection,
+        meta: catalog.meta,
+        upsert: catalog.entries,
+        remove: Vec::new(),
+    });
+    settle(cx);
+    assert_eq!(draft(cx).target.expect("still chosen").recipe(), "web");
+}
+
+/// A saved image can outlive the base it was built from. The accessible status must give the same
+/// refusal as Launch for every old outcome, then recover that exact history when the base works again.
+#[gpui::test]
+fn the_current_base_takes_precedence_over_container_history(cx: &mut TestAppContext) {
+    let (mut helm, cx) = new_container(cx, vec![no_places(Availability::Available)]);
+    let note = |cx: &mut gpui::VisualTestContext| name_of(cx, "launcher-place-note").unwrap();
+    let refusal = "This recipe's base cannot run as a container";
+    assert_eq!(note(cx), "This recipe isn't available on host1");
+    push_web_base(&mut helm, cx, false);
+    assert_eq!(note(cx), refusal);
+    push_web_base(&mut helm, cx, true);
+
+    let changed = RecipePlaceView {
+        details: farhelm_proto::RecipePlaceDetails::Podman {
+            changed_since_built: true,
+        },
+        ..web_place(true)
+    };
+    for (row, expected) in [
+        (web_place(true), "Ready on host1"),
+        (
+            web_place(false),
+            "Builds on first launch here (a few minutes)",
+        ),
+        (
+            RecipePlaceView {
+                reason: Some("Rebuild failed".into()),
+                ..web_place(true)
+            },
+            "Rebuild failed",
+        ),
+        (
+            RecipePlaceView {
+                reason: Some("Build interrupted".into()),
+                ..web_place(false)
+            },
+            "Build interrupted",
+        ),
+        (
+            changed,
+            "Ready on host1 · Changed since this image was built; rebuild to apply",
+        ),
+    ] {
+        push_place(&mut helm, cx, row);
+        assert_eq!(note(cx), expected);
+        push_web_base(&mut helm, cx, false);
+        assert_eq!(note(cx), refusal);
+        push_web_base(&mut helm, cx, true);
+        assert_eq!(note(cx), expected);
+    }
+
+    // A failed refresh keeps the changed image above. A host recheck keeps the edit warning only
+    // while the current base still works on the previously usable host.
+    let key = RecipePlaceView::key("web", Place::PodmanHost(1));
+    let mut retained = meta(&[key.as_str()]);
+    retained.availability = Availability::Unavailable {
+        error: "refresh failed".into(),
+    };
+    helm.push(CollectionChanges {
+        collection: Collection::RecipePlaces,
+        meta: retained,
+        upsert: vec![],
+        remove: vec![],
+    });
+    settle(cx);
+    push_web_base(&mut helm, cx, false);
+    assert_eq!(note(cx), refusal);
+    push_host1_check(&mut helm, cx, None, 2, true, false);
+    assert_eq!(note(cx), "Checking container host…");
+    push_web_base(&mut helm, cx, true);
+    assert_eq!(
+        note(cx),
+        "Checking container host… · Changed since this image was built; rebuild to apply"
+    );
+    push_host1_check(&mut helm, cx, None, 3, false, false);
+    assert_eq!(
+        note(cx),
+        "Ready on host1 · Changed since this image was built; rebuild to apply"
+    );
+}
+
+/// A place can arrive before the catalog or survive a failed catalog read. Only an available catalog
+/// listing the selected recipe can make the host's Ready status meaningful.
+#[gpui::test]
+fn a_ready_place_needs_a_current_recipe(cx: &mut TestAppContext) {
+    let (mut helm, cx) = super::environment_launch_tests::window_with_only(
+        cx,
+        container_draft(),
+        hosts_after_check(),
+        plain_preferences(),
+        vec![no_places(Availability::Available)],
+    );
+    answer_except(&mut helm, cx, |_| false);
+    push_place(&mut helm, cx, web_place(true));
+    assert_eq!(
+        name_of(cx, "launcher-place-note").as_deref(),
+        Some("Loading recipes…")
+    );
+
+    let mut other = cx.cx.new_app();
+    let (mut helm, cx) = new_container(&mut other, vec![no_places(Availability::Available)]);
+    push_place(&mut helm, cx, web_place(true));
+    assert_eq!(
+        name_of(cx, "launcher-place-note").as_deref(),
+        Some("Ready on host1")
+    );
+    let mut failed = meta(&["web"]);
+    failed.availability = Availability::Unavailable {
+        error: "read failed".into(),
+    };
+    for (meta, remove, expected, warns) in [
+        (failed, vec![], "Couldn't load recipes: read failed", true),
+        (
+            meta(&[]),
+            vec!["web".into()],
+            "The selected recipe is unavailable",
+            false,
+        ),
+    ] {
+        helm.push(CollectionChanges {
+            collection: Collection::Recipes,
+            meta,
+            upsert: vec![],
+            remove,
+        });
+        settle(cx);
+        assert_eq!(
+            name_of(cx, "launcher-place-note").as_deref(),
+            Some(expected)
+        );
+        assert_eq!(note_warns(cx), warns);
+    }
 }
 
 /// With no recipe there is no build to report, but why the host can't be used still matters (R-CWJ7Q). Specified: with
@@ -613,7 +780,7 @@ fn without_a_recipe_the_note_gives_only_the_hosts_reason(cx: &mut TestAppContext
 /// they wait for is under way, and a launch there will be refused (R-CWJ7Q). Specified: with `web` being prepared on
 /// host1 and its image outdated, the note says only "Preparing…". Once host1's Podman check fails, the note gives the
 /// check's reason after it, once, also when the recipe's place repeats that reason. A place that names a reason its host
-/// does not have gives its own.
+/// does not have gives its own. A change to an incompatible base must not hide work or host refusals.
 #[gpui::test]
 fn the_note_gives_a_running_preparation_before_why_the_host_is_unusable(cx: &mut TestAppContext) {
     const OLD: &str = "Preparation is more than 24 hours old. It runs again at next launch";
@@ -639,6 +806,17 @@ fn the_note_gives_a_running_preparation_before_why_the_host_is_unusable(cx: &mut
         ..web_place(false)
     };
     let note = |cx: &mut gpui::VisualTestContext| name_of(cx, "launcher-place-note");
+    // Even a base that can no longer launch must not hide ongoing work or either host refusal.
+    push_web_base(&mut helm, cx, false);
+    push_place(
+        &mut helm,
+        cx,
+        RecipePlaceView {
+            unavailable_reason: Some("the place's own reason".into()),
+            ..web_place(true)
+        },
+    );
+    assert_eq!(note(cx).as_deref(), Some("the place's own reason"));
     push_place(&mut helm, cx, preparing(None));
     assert_eq!(note(cx).as_deref(), Some("Preparing…"));
 
@@ -659,6 +837,11 @@ fn the_note_gives_a_running_preparation_before_why_the_host_is_unusable(cx: &mut
         remove: Vec::new(),
     });
     test_support::settle(cx);
+    push_place(&mut helm, cx, web_place(true));
+    assert_eq!(note(cx).as_deref(), Some(REFUSAL));
+    push_place(&mut helm, cx, preparing(None));
+    assert_eq!(note(cx), Some(format!("Preparing… · {REFUSAL}")));
+    push_web_base(&mut helm, cx, true);
     for unavailable in [None, Some(REFUSAL), Some("the place's own reason")] {
         push_place(&mut helm, cx, preparing(unavailable));
         assert_eq!(note(cx), Some(format!("Preparing… · {REFUSAL}")));
@@ -680,7 +863,7 @@ fn the_note_says_when_the_recipe_changed_since_its_image_was_built(cx: &mut Test
     let (mut helm, cx) = window_with_more(
         cx,
         command_draft(),
-        fixture_hosts(&[0, 1, 2]),
+        hosts_after_check(),
         plain_preferences(),
         vec![places],
     );

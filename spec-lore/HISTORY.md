@@ -9,6 +9,9 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-2D97P) A host can keep an old image for cleanup after a recipe switches to a base that cannot run in a
+  container. The maintainer asked that the launcher show the current incompatibility before the image's history.
+
 - 2026-12-27 (R-99RQA) The maintainer asked that Mac lock refusals distinguish removing the app from removing its
   Terminal command. A different installation's link or a wrapper can occupy the same path.
 
