@@ -72,3 +72,59 @@ custom model ID. The focused field now restores its normal editing behavior on r
 
 The wording review suggested shortening both wait messages. I applied and verified both changes locally at `2b22220f`.
 They now explain what to finish first without suggesting that Don't ask again changes Restart setup.
+
+### Landing
+
+While Farhelm saves an answer to Restart setup, the launcher now stays as it is until the result is known. The time left
+to undo a permission change waits too.
+
+This landed first of four plans in the round. The others were session-jump-visibility, safe-session-focus and
+reuse-chat-formatting. Main had also gained the clearer Stop permissions and two fixes for editing prompts since this
+plan was based. None of it affects this change. Two independent reviewers checked the whole change again and found
+nothing to fix. A third compared everything landing together and found no conflict. I added four of this plan's new
+tests to the specification, under the rules they check.
+
+**Two leftovers I didn't fix.** Neither has a TODO entry.
+
+- If you have half-typed a model name and moved down to a match, then answer the question through a screen reader's
+  press action, the highlight is lost and the typed text stays. Enter could then use that text as a custom model name. A
+  mouse or the keyboard can't get into this state. A reviewer found it by reading the code. I left it because it is hard
+  to reach and nobody has reproduced it.
+- The Build button for an image still works during the save. It changes no draft and starts no session, so it doesn't
+  break the hold you asked for.
+
+The executor's two caveats still stand. Saving clears typing Undo in the launcher's fields, and on a Mac the keyboard
+can move from a dropdown to a nearby control during the save.
+
+**Run at landing, for all four plans together.** All 7,599 unit tests of the desktop app passed on a Linux cloud
+machine, because the test worker couldn't be reached (`a196218a-7884-44ac-818c-998753c11728`). Another 28 are marked to
+run only on request, so this run left them out. The full Linux screenshot comparison matched
+(`d552e738-77b1-4d83-9ec3-30bb57d5eb71`). A lint of the whole project passed on the final code. I turned off three style
+rules that earlier landings found main already breaks. The formatting, whitespace, specification, TODO, changelog,
+instruction and test delay checks passed.
+
+The screenshot comparison ran before the small landing fix in safe-session-focus. I didn't repeat it, because the fix
+changes one condition about where the keyboard goes and nothing that is drawn. The unit tests ran with the fix. I then
+corrected its new test and ran the tests for closing a warning opened from an approval again. They passed
+(`061c73c1-61f6-4e7f-995a-0d0ebfc9cdef`). Without the fix, and with the check of where focus lands set aside, only the
+new test failed, because Enter had sent the answer (`47eceeee-3f05-4136-9848-28922a1ccbb8`).
+
+**Skipped.** End-to-end, helm and supervisor tests, because these plans change only the desktop app. The chat benchmarks
+weren't repeated. I ran nothing on a Mac.
+
+```sh
+cargo nextest run --locked -p farhelm-gui --lib
+cargo nextest run --locked -p farhelm-gui --lib -E 'test(card_warning)'
+python3 scripts/check-gui-goldens.py
+cargo clippy --locked --workspace --all-targets -- -D warnings \
+  -A clippy::large-enum-variant -A clippy::err-expect -A clippy::cloned-ref-to-slice-refs
+python3 -B scripts/spec-for check
+python3 -B scripts/todo-picker.py check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python -B scripts/check-test-sleeps.py
+python -B scripts/test-check-test-sleeps.py
+dprint check <changed Markdown files>
+cargo fmt --check
+git diff --check <base> <tip>
+```
