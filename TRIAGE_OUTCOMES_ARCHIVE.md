@@ -84844,3 +84844,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Completion criteria: Remove the queue item without a spec or code change.
 - Execution: change `mvmvpuuvwtxlsmwzkplrnwskmpmlttkw`, bookmark `triage/recovery-blocks-new-recording-saves`,
   [#7202](https://github.com/scode/farhelm/pull/7202/changes).
+
+## trailing-replace-trimmed-opening-reply.md
+
+- Outcome: `fix spec`
+- Assessment: While Farhelm is disconnected, a newly started agent writes more than 32 MiB, so its first reply is no
+  longer kept. The session shows an error, and bulk Replace then treats it as having no conversation. Confirmed in the
+  code on main (`18aa078e2`, `crates/farhelm-supervisor/src/direct_agent/runtime.rs`), not reproduced. No real agent is
+  known to write that much before its first prompt. Bucket: `high` suggested.
+- Decision: One question settled 5 findings: "Which very rare failures that can cost a session, an agent or a recipe are
+  worth guarding against?" The maintainer chose "Fix items 22, 24, 26, accept 23 and 25" on 2026-12-28. For this finding
+  that means `fix spec`: accept it and say why. Rule to change: R-M429Y (`crates/farhelm-proto/CONTRACT.md`).
+- Completion criteria: R-M429Y names this as an accepted gap with the reason: no agent is known to write that much
+  before its first prompt, and no message sent through Farhelm had been answered. No code change.
+- Execution: change `olxoznroqlloltykvrpquyytxpoykllq`, bookmark `triage/replace-trimmed-opening-reply`,
+  [#7203](https://github.com/scode/farhelm/pull/7203/changes).

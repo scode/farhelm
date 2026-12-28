@@ -221,6 +221,10 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 
 ## Decisions
 
+- 2026-12-28 (R-M429Y) The maintainer accepted that marked Replace treats a chat session as having no conversation when
+  its opening reply was dropped because the new agent wrote too much while disconnected. Source: triage outcome
+  `trailing-replace-trimmed-opening-reply.md`.
+
 - 2026-12-22 (R-1Z8ZE): the maintainer chose to have the tunnel counts of an inspected or imported configuration cover
   only what the import installs, leaving out an SSH host whose identity matches the importing machine's. The fields and
   their defaults are unchanged; source: triage outcome `trailing-import-colliding-ssh-host-keeps-grants-and-creds.md`

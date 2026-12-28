@@ -674,10 +674,12 @@ Error only for a recorded launch error, while its run is still going and hasn't 
 still name a conversation. It is refused even where the Delete guard allows stopping that run (R-9BG71). So is one whose
 host ended before Farhelm had read the output it knew was there. Accepted gap (R-XJFA6): a chat session whose agent
 opened a conversation and ended unseen while the supervisor was not running has no recorded conversation or unread
-output and is treated as replaceable. Before creation the Delete guard must still match (a run check whose run has since
-ended still matches, R-399SH). After creation the original guard limits what Delete can stop. A tab closing in the
-meantime need not leave two sessions. The hello excludes older peers (R-BHMV9) because one ignoring these fields could
-erase a resumable session.
+output and is treated as replaceable. The same goes for a chat session whose newly started agent wrote more output than
+is kept for it (32 MiB) while the supervisor was disconnected from it, so that its opening reply was dropped. Why: no
+agent is known to write that much before its first prompt, and no message sent through Farhelm had been answered. Before
+creation the Delete guard must still match (a run check whose run has since ended still matches, R-399SH). After
+creation the original guard limits what Delete can stop. A tab closing in the meantime need not leave two sessions. The
+hello excludes older peers (R-BHMV9) because one ignoring these fields could erase a resumable session.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_lost_while_its_output_waits_leaves_it_unread,
