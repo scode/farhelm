@@ -221,10 +221,7 @@ pub(crate) fn driver_state_fits_format(
     };
     match protocol {
         CheckpointProtocol::Acp => acp::state_fits_format(format, saved),
-        CheckpointProtocol::Codex if format < checkpoint::FORMAT_V11 => {
-            Err("Codex requires format 11".into())
-        }
-        CheckpointProtocol::Codex => Ok(()),
+        CheckpointProtocol::Codex => codex::state_fits_format(format, saved),
     }
 }
 

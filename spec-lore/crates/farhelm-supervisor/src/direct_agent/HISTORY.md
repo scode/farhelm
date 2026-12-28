@@ -784,3 +784,11 @@ cited rule; nothing here is a current rule.
   have no way to give consent. Source is the TODO entry “Narrow unreadable past-launches folder failures, recover
   automatically, ask before Restart stops a working recovered chat agent, and tighten the two weak safety tests.” and
   the first default in plan `post-restore-recovery-follow-ups`.
+- 2026-12-27 (R-A6JEC, R-K32D7, R-3CZP5, R-2G0T3) Codex can apply a switch silently. A read after acceptance can confirm
+  the conversation defaults for Restart. It can't establish permissions or identify the settings of a turn that another
+  has overtaken. A gap or successor therefore costs an unresolved switch its chance at confirmation. See “Codex model
+  switches and startup notices” in `efforts/direct-agent-experience.md`.
+- 2026-12-27 (R-AE47K, R-PS4ZX, R-ACCKR, R-BWGME, R-ZE9PQ) The next prompt could change the very settings being checked.
+  Hold new starts briefly and refuse a clear without offering a stop. Format 12 keeps the check across adoption. A
+  format 11 switch already accepted has no read to wait for, so only a report in replay can still settle it before the
+  queue runs. See plan `codex-model-confirm-and-notices`.

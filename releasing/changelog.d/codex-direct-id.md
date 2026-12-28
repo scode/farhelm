@@ -7,3 +7,5 @@ automatic folder trust off.
 
 Guarded sessions use automatic review. Human review isn't available. If you have a custom agent named `codex-direct`,
 you can still launch it from the app, but `--agent codex-direct` now selects Codex (Farhelm).
+
+Restart keeps the last model and effort Codex confirmed. If Farhelm cannot confirm a switch, it warns you.

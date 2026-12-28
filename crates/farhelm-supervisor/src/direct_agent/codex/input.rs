@@ -209,6 +209,18 @@ impl Input {
         Some(&self.turn.as_ref()?.successor.as_ref()?.id)
     }
 
+    /// Identify the last local turn even after its clock has retired.
+    pub(super) fn last_turn(&self) -> u64 {
+        self.last_turn
+    }
+
+    /// Completion can precede the last steer reply. The user prompt
+    /// still needs its row inside this turn, but the settings read can
+    /// already see the final defaults and its shorter wait can begin.
+    pub(super) fn switch_completed(&self) -> bool {
+        self.turn.as_ref().is_none_or(|t| t.finish.is_some())
+    }
+
     pub(super) fn active(&self) -> Option<ActiveTurn> {
         self.turn.as_ref().map(|turn| ActiveTurn {
             turn: turn.number,
@@ -365,6 +377,7 @@ impl CodexDriver {
             return self.dispatch(prompt, now_ms, out);
         }
         self.input.queue.enqueue(prompt)?;
+        self.arm_switch_deadline(now_ms);
         self.input.changed(None, out);
         Ok(())
     }
@@ -384,7 +397,7 @@ impl CodexDriver {
                 Some(t) => {
                     steer == Some(t.number) && !t.stopping && !t.unsteerable && t.finish.is_none()
                 }
-                None => steer.is_none(),
+                None => steer.is_none() && !self.settings.awaiting_confirmation(),
             }
     }
 
@@ -622,7 +635,6 @@ impl CodexDriver {
                     .as_mut()
                     .expect("a start has a turn")
                     .candidate_at = None;
-                self.settings.accepted(out);
                 if self
                     .input
                     .turn
@@ -631,6 +643,9 @@ impl CodexDriver {
                 {
                     self.interrupt(now_ms, out)?;
                 }
+                // A deferred Stop has first claim on the remaining RPC
+                // slots. Confirmation never prevents a live steer.
+                self.accept_switch(now_ms, out);
             }
         } else {
             prompt.rejected(out);
@@ -717,6 +732,11 @@ impl CodexDriver {
                         finish: None,
                         reroute: None,
                     });
+                    // If the start is still outstanding, this could
+                    // itself be the user's turn. Acceptance decides.
+                    if !self.input.starting() {
+                        self.lose_switch(out);
+                    }
                     return Ok(());
                 }
             }
@@ -730,6 +750,7 @@ impl CodexDriver {
                 .expect("a start has a turn")
                 .candidate_at = out.event_time;
         } else {
+            self.lose_switch(out);
             self.begin_turn(None, out.event_time.unwrap_or_default(), None, out);
         }
         Ok(())
@@ -777,9 +798,11 @@ impl CodexDriver {
             // belong to a goal. Only a steer has a known peer turn.
             if !self.input.starting() {
                 self.input.refuse_steers(number, out);
+                self.switch_completed(now_ms, out);
             }
         } else {
             self.end_turn(reason, out.event_time, out);
+            self.switch_completed(now_ms, out);
             self.release(now_ms, out);
         }
         Ok(())

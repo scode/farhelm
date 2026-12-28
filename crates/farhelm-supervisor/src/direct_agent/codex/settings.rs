@@ -1,7 +1,9 @@
 //! Codex has no immediate RPC for the slash menu's model and effort choices.
 //! The next user turn carries them. Its acceptance and the report of the
 //! resulting thread settings can arrive in either order. Only together do
-//! they establish the pair plain Restart should keep.
+//! they establish the pair plain Restart should keep. Stable connections
+//! needn't announce a change, so read the root's metadata on acceptance
+//! unless a settings notification already supplied the answer.
 //!
 //! Model discovery is local to this provider and run. It supplies the slash
 //! menu and attachment capabilities, never the helm's launch catalog.
@@ -12,6 +14,8 @@ use farhelm_proto::direct_agent::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+use super::{Call, CodexDriver, MAX_PENDING, root_id};
 
 use crate::{
     direct_agent::{
@@ -118,6 +122,35 @@ struct Sent {
     requested: Pair,
     accepted: bool,
     report_at: Option<u64>,
+    /// Only this exact answer might reflect the old thread defaults.
+    /// A missing baseline gives no reason to retry a mismatch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    before: Option<Pair>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    check: Option<Check>,
+}
+
+/// Only an accepted local start can own a check. Completion can retire
+/// its turn while the RPC is outstanding. Keep the local turn number
+/// and root until settlement so adoption can check both identities.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+enum Check {
+    Reading {
+        id: u64,
+        root: String,
+        turn: u64,
+        may_retry: bool,
+        /// Once a new start has to wait after completion, cap its wait
+        /// independently of the RPC's ordinary 60 second deadline.
+        deadline_ms: Option<u64>,
+    },
+    /// The first read reported the old pair. No RPC is outstanding
+    /// until this same turn completes.
+    RetryAtCompletion { root: String, turn: u64 },
+    /// A format 11 supervisor waited only for a notification. Replay
+    /// may still deliver it before the first admitted live step.
+    Legacy,
 }
 
 /// A malformed reroute still invalidates the previous model's media
@@ -159,6 +192,14 @@ pub(super) struct Settings {
     reroute: Option<Reroute>,
     pending: Option<Pair>,
     sent: Option<Sent>,
+    /// For display only. In particular, this says nothing about media
+    /// support or what effort to carry to a different model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unverified: Option<Pair>,
+    /// An effort change on a known model can be retried with that
+    /// explicit model ID even after losing confirmation of the pair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retry_model: Option<String>,
     saved: Option<Pair>,
     accepted_at: u64,
 }
@@ -302,6 +343,8 @@ impl Settings {
         self.guarded = Some(plan.guarded);
         self.pending = None;
         self.sent = None;
+        self.unverified = None;
+        self.retry_model = None;
         self.reroute = None;
         if let Some(report) = Pair::reported(result, "reasoningEffort") {
             self.active = report;
@@ -409,14 +452,17 @@ impl Settings {
                 }
             }
             "effort" => {
+                let model = self
+                    .effort_model()
+                    .ok_or("Choose a model with /model before changing the effort.")?;
                 if !self
-                    .model(next.model.as_deref())
+                    .model(Some(model))
                     .is_some_and(|row| row.efforts.iter().any(|id| id == value))
                 {
                     return Err("Codex doesn't offer that effort for the next model. Choose a listed effort.".into());
                 }
                 Pair {
-                    model: next.model.clone(),
+                    model: Some(model.to_owned()),
                     effort: Some(value.into()),
                 }
             }
@@ -426,6 +472,13 @@ impl Settings {
         self.drop_redundant_choice();
         self.publish(steer, out);
         Ok(())
+    }
+
+    /// The effort menu and submission must agree on the model. Keep
+    /// retry eligibility out of next() so a plain prompt still uses
+    /// Codex's own defaults and gets no inferred media capabilities.
+    fn effort_model(&self) -> Option<&str> {
+        self.next().model.as_deref().or(self.retry_model.as_deref())
     }
 
     /// Codex reports effective changes. Sending the active pair again
@@ -450,6 +503,8 @@ impl Settings {
                 requested,
                 accepted: false,
                 report_at: None,
+                before: self.active.model.as_ref().map(|_| self.active.clone()),
+                check: None,
             });
         }
     }
@@ -475,19 +530,28 @@ impl Settings {
         out: &mut Effects,
     ) {
         if let Some(report) = Pair::reported(settings, "effort") {
-            self.active = report;
-            if let Some(sent) = &mut self.sent {
-                sent.report_at = Some(end_offset);
-                self.confirm(out);
-            }
+            self.report(report, end_offset, out);
         } else {
             self.active = Pair::default();
             if let Some(sent) = &mut self.sent {
                 sent.report_at = None;
+            } else {
+                out.notice(NoticeKind::Warning, "Codex didn't confirm the current model and effort. Check the provider on this host.".into());
             }
-            out.notice(NoticeKind::Warning, "Codex didn't confirm the current model and effort. Check the provider on this host.".into());
         }
         self.publish(steer, out);
+    }
+
+    /// Both sources of settings evidence use the same comparison and
+    /// persistence rules. Only the notification can prove permissions.
+    fn report(&mut self, report: Pair, end_offset: u64, out: &mut Effects) {
+        self.active = report;
+        self.unverified = None;
+        self.retry_model = None;
+        if let Some(sent) = &mut self.sent {
+            sent.report_at = Some(end_offset);
+            self.confirm(out);
+        }
     }
 
     /// The output offset belongs to the report even if the acceptance
@@ -520,8 +584,13 @@ impl Settings {
     /// thread already uses it. A settings report alone can't save
     /// the rejected pair for Restart.
     pub(super) fn rejected(&mut self, out: &mut Effects) {
-        if self.sent.take().is_some() {
+        if let Some(sent) = self.sent.take() {
             self.drop_redundant_choice();
+            if sent.before.is_some() && self.active.model.is_none() {
+                // A malformed report left the pair unknown and a
+                // refused turn won't trigger a read to recover it.
+                out.notice(NoticeKind::Warning, "Codex didn't confirm the current model and effort. Check the provider on this host.".into());
+            }
             out.notice(
                 NoticeKind::Warning,
                 "The turn didn't start. Choose the model or effort again to retry the change."
@@ -533,20 +602,33 @@ impl Settings {
         self.publish(false, out);
     }
 
-    /// Don't wait forever for a settings report or attribute the next
-    /// turn's settings to a turn that's already over.
+    /// A reroute expires with the turn. Confirmation of the thread's
+    /// defaults can outlive it, even with no next prompt waiting.
     pub(super) fn ended(&mut self, out: &mut Effects) {
         self.reroute = None;
-        if let Some(sent) = self.sent.take() {
-            // A successful turn with no settings report could have
-            // changed the model. Don't infer audio support for the next
-            // prompt from what the old model advertised.
-            if sent.accepted && sent.requested.model != self.active.model {
-                self.active = Pair::default();
-            }
-            out.notice(NoticeKind::Warning, "Codex didn't confirm the model and effort before the turn ended. Restart keeps the last confirmed choice.".into());
-        }
         self.publish(false, out);
+    }
+
+    /// A failed or ended session cannot retry a switch. Drop its
+    /// correlation without offering a retry or changing Restart.
+    pub(super) fn abandon_switch(&mut self) {
+        self.sent = None;
+    }
+
+    /// Retire both settings as a unit, even for an effort-only change.
+    /// A new pick must go out even if it matches the last known pair.
+    fn unverified(&mut self, steer: bool, out: &mut Effects) {
+        if let Some(sent) = self.sent.take() {
+            let known = sent
+                .before
+                .and_then(|p| p.model)
+                .or(self.retry_model.take());
+            self.retry_model = known.filter(|id| Some(id) == sent.requested.model.as_ref());
+            self.active = Pair::default();
+            self.unverified = Some(sent.requested);
+            out.notice(NoticeKind::Warning, "Codex may have applied the change, but Farhelm couldn't confirm it. Restart keeps the last confirmed choice. Choose the model or effort again to retry.".into());
+            self.publish(steer, out);
+        }
     }
 
     /// Saving only the changed field would lose an effort reset that
@@ -618,7 +700,7 @@ impl Settings {
                 .collect(),
         });
         let efforts = self
-            .model(self.next().model.as_deref())
+            .model(self.effort_model())
             .map(|row| row.efforts.as_slice())
             .unwrap_or_default();
         if self.active.effort.is_some() || !efforts.is_empty() {
@@ -626,11 +708,14 @@ impl Settings {
                 id: "effort".into(),
                 name: "Effort".into(),
                 category: ConfigCategory::Effort,
-                current: self
-                    .active
-                    .effort
-                    .clone()
-                    .unwrap_or_else(|| "Default".into()),
+                current: self.active.effort.clone().unwrap_or_else(|| {
+                    if self.active.model.is_some() {
+                        "Default"
+                    } else {
+                        "Unknown"
+                    }
+                    .into()
+                }),
                 pending: pending.and_then(|choice| choice.effort.clone()),
                 choices: efforts
                     .iter()
@@ -673,13 +758,234 @@ impl Settings {
             || bad_pair(&self.active)
             || self.pending.as_ref().is_some_and(bad_pair)
             || self.saved.as_ref().is_some_and(bad_pair)
+            || self.sent.as_ref().is_some_and(|sent| {
+                bad_pair(&sent.requested)
+                    || sent.requested.model.is_none()
+                    || sent
+                        .before
+                        .as_ref()
+                        .is_some_and(|before| before.model.is_none() || bad_pair(before))
+            })
             || self
-                .sent
+                .unverified
                 .as_ref()
-                .is_some_and(|sent| bad_pair(&sent.requested))
+                .is_some_and(|p| p.model.is_none() || bad_pair(p) || self.active != Pair::default())
+            || self.retry_model.as_ref().is_some_and(|id| {
+                self.unverified.as_ref().and_then(|p| p.model.as_ref()) != Some(id)
+            })
             || (self.saved.is_none() && self.accepted_at != 0)
         {
             return Err("The saved Codex model settings are invalid.".into());
+        }
+        Ok(())
+    }
+}
+
+impl CodexDriver {
+    /// A report can precede acceptance. If it didn't, the only safe
+    /// time to look up this start's defaults is before a successor
+    /// takes over. A gap may have hidden that transition entirely.
+    pub(super) fn accept_switch(&mut self, now_ms: u64, out: &mut Effects) {
+        if !self.settings.awaiting_confirmation() {
+            return;
+        }
+        if self.input.successor_id().is_some() || self.recovery.is_some() {
+            self.lose_switch(out);
+            return;
+        }
+        self.settings.accepted(out);
+        if self.settings.awaiting_confirmation() {
+            self.read_switch(now_ms, out);
+        }
+    }
+
+    /// Keep two slots for input and interruption. Only the first read
+    /// can precede completion. In particular, a first read issued after
+    /// a delayed acceptance is already final if the turn has ended.
+    fn read_switch(&mut self, now_ms: u64, out: &mut Effects) {
+        let id = self.next_id;
+        let params = json!({"threadId": self.root, "includeTurns": false});
+        if self.pending.len() >= MAX_PENDING - 2
+            || self.request(Call::SwitchRead, params, now_ms, out).is_err()
+        {
+            self.lose_switch(out);
+            return;
+        }
+        let deadline_ms = self.switch_deadline();
+        let sent = self.settings.sent.as_mut().expect("accepted switch");
+        sent.check = Some(Check::Reading {
+            id,
+            root: self.root.clone().expect("accepted start has a root"),
+            turn: self.input.last_turn(),
+            may_retry: !self.input.switch_completed(),
+            deadline_ms,
+        });
+        self.arm_switch_deadline(now_ms);
+    }
+
+    /// The RPC table has already matched and consumed the numeric ID.
+    /// Check the root and provider too. This read supplies no evidence
+    /// of permissions, even if the reply contains a sandbox projection.
+    pub(super) fn switch_reply(
+        &mut self,
+        result: Option<&Value>,
+        now_ms: u64,
+        out: &mut Effects,
+        end_offset: u64,
+    ) {
+        let report = result
+            .map(|r| &r["thread"])
+            .filter(|thread| {
+                root_id(thread).is_ok_and(|id| Some(id) == self.root.as_deref())
+                    && thread["modelProvider"] == self.provider.as_str()
+            })
+            .and_then(|thread| Pair::reported(thread, "reasoningEffort"));
+        if let Some(report) = report {
+            let sent = self.settings.sent.as_mut().expect("read owns a switch");
+            if let Some(Check::Reading {
+                root,
+                turn,
+                may_retry: true,
+                ..
+            }) = &sent.check
+                && !sent.requested.confirmed_by(&report)
+                && sent.before.as_ref() == Some(&report)
+            {
+                // A delayed reply can cross completion and its shorter
+                // deadline. Keep that deadline through the retry.
+                if self.input.switch_completed() {
+                    self.read_switch(now_ms, out);
+                } else {
+                    sent.check = Some(Check::RetryAtCompletion {
+                        root: root.clone(),
+                        turn: *turn,
+                    });
+                }
+            } else {
+                self.settings.report(report, end_offset, out);
+                self.settings.publish(self.input.active().is_some(), out);
+            }
+        } else {
+            self.lose_switch(out);
+        }
+        self.release(now_ms, out);
+    }
+
+    /// Retry only an actual stale answer. A slow first read keeps its
+    /// original RPC deadline and remains the only read in flight.
+    pub(super) fn switch_completed(&mut self, now_ms: u64, out: &mut Effects) {
+        if matches!(self.switch_check(), Some(Check::RetryAtCompletion { .. })) {
+            self.read_switch(now_ms, out);
+        } else {
+            self.arm_switch_deadline(now_ms);
+        }
+    }
+
+    /// Whichever comes last, completion or a waiting start, begins the
+    /// two-second limit. Taking back that start never renews the limit.
+    pub(super) fn arm_switch_deadline(&mut self, now_ms: u64) {
+        if self.input.switch_completed()
+            && self.input.queue.iter().any(|p| p.steer_turn.is_none())
+            && let Some(Check::Reading { deadline_ms, .. }) =
+                self.settings.sent.as_mut().and_then(|s| s.check.as_mut())
+        {
+            deadline_ms.get_or_insert(now_ms.saturating_add(2_000));
+        }
+    }
+
+    fn switch_check(&self) -> Option<&Check> {
+        self.settings.sent.as_ref()?.check.as_ref()
+    }
+
+    /// This limit is in addition to the RPC deadline in Pending.
+    pub(super) fn switch_deadline(&self) -> Option<u64> {
+        match self.switch_check() {
+            Some(Check::Reading { deadline_ms, .. }) => *deadline_ms,
+            _ => None,
+        }
+    }
+
+    /// Late answers lose their correlation here. The caller decides
+    /// whether it can release input, e.g. a gap must first enter recovery.
+    pub(super) fn lose_switch(&mut self, out: &mut Effects) {
+        self.pending.retain(|p| p.call != Call::SwitchRead);
+        self.settings.unverified(self.input.active().is_some(), out);
+    }
+
+    /// Old checkpoints have neither a read nor a pre-switch snapshot.
+    /// While no report has arrived, active still holds the old defaults.
+    /// Keep the legacy wait explicit across a checkpoint during replay.
+    pub(super) fn restore_legacy_switch(&mut self) {
+        if let Some(sent) = &mut self.settings.sent {
+            if sent.report_at.is_none() && self.settings.active.model.is_some() {
+                sent.before = Some(self.settings.active.clone());
+            }
+            if sent.accepted {
+                sent.check = Some(Check::Legacy);
+            }
+        }
+    }
+
+    /// Give a journaled notification the same chance it had on the old
+    /// supervisor. After replay there is no RPC that could end this wait.
+    pub(super) fn legacy_switch(&self) -> bool {
+        matches!(self.switch_check(), Some(Check::Legacy))
+    }
+
+    /// An adopted read must own the one matching RPC on this root and
+    /// turn. Between reads only a live predecessor can trigger a retry.
+    /// The format gate admits a missing check on accepted starts only
+    /// in format 11, which on_restored marks for settlement after replay.
+    pub(super) fn validate_switch(&self) -> Result<(), String> {
+        let mut calls = self.pending.iter().filter(|p| p.call == Call::SwitchRead);
+        let call = calls.next();
+        let completed = self.input.switch_completed();
+        let owns = |root: &str, turn| {
+            self.confirmed
+                && self.failed.is_none()
+                && self.recovery.is_none()
+                && self.root.as_deref() == Some(root)
+                && !self.input.starting()
+                && turn != 0
+                && turn == self.input.last_turn()
+                && self.input.successor_id().is_none()
+                && (self.input.active().is_none() || self.active_turn.is_some())
+        };
+        let valid = match self.switch_check() {
+            None | Some(Check::Legacy) => call.is_none(),
+            Some(Check::Reading {
+                id,
+                root,
+                turn,
+                may_retry,
+                deadline_ms,
+            }) => {
+                owns(root, *turn)
+                    && call.is_some_and(|p| p.id == *id)
+                    && (*may_retry || completed)
+                    && deadline_ms.is_none_or(|at| at != 0 && completed)
+                    && (!completed || self.input.queue.is_empty() || deadline_ms.is_some())
+            }
+            Some(Check::RetryAtCompletion { root, turn }) => {
+                owns(root, *turn)
+                    && call.is_none()
+                    && !completed
+                    && self
+                        .settings
+                        .sent
+                        .as_ref()
+                        .is_some_and(|s| s.before.is_some())
+            }
+        };
+        if !valid
+            || calls.next().is_some()
+            || self
+                .settings
+                .sent
+                .as_ref()
+                .is_some_and(|s| s.check.is_some() && (!s.accepted || s.report_at.is_some()))
+        {
+            return Err("Inconsistent Codex settings check.".into());
         }
         Ok(())
     }
@@ -945,6 +1251,8 @@ mod tests {
         settings.start(&mut json!({}));
         settings.accepted(&mut out);
         settings.ended(&mut out);
+        assert!(settings.awaiting_confirmation());
+        settings.unverified(false, &mut out);
         assert!(settings.meta(false).config_options[1].pending.is_none());
         settings.select("effort", "high", false, &mut out).unwrap();
         settings.start(&mut json!({}));
@@ -993,8 +1301,8 @@ mod tests {
         assert_eq!(settings.settled(), Some(prior));
     }
 
-    /// An old audio capability must not survive a model change whose
-    /// acceptance we observed without the corresponding settings report.
+    /// A turn can finish before its metadata read. Once that read
+    /// fails, the old model's audio capability must no longer apply.
     #[test]
     fn missing_confirmation_invalidates_the_old_models_audio() {
         let mut settings = ready();
@@ -1005,6 +1313,8 @@ mod tests {
         settings.start(&mut json!({}));
         settings.accepted(&mut out);
         settings.ended(&mut out);
+        assert!(settings.awaiting_confirmation());
+        settings.unverified(false, &mut out);
         assert!(!settings.supports_audio(false));
         assert!(settings.settled().is_none());
     }

@@ -113,7 +113,12 @@ fn guarded_codex_core() -> Core {
 /// Rebuild from the same bytes a replacement supervisor would read.
 /// The caller supplies the host's input and replay positions separately.
 fn restored_codex_core(body: CheckpointV1Out, offset: u64) -> Core {
-    let saved = checkpoint::decode(&checkpoint::encode(body)).expect("saved");
+    restored_codex_blob(&checkpoint::encode(body), offset)
+}
+
+/// Keep the writer's header intact for adoption across format changes.
+fn restored_codex_blob(blob: &[u8], offset: u64) -> Core {
+    let saved = checkpoint::decode(blob).expect("saved");
     let (driver, protocol) = crate::direct_agent::restore_driver(
         AgentKind::CodexDirect,
         &saved.protocol,
@@ -12638,11 +12643,23 @@ async fn format_ten_golden_checkpoints_are_adopted() {
 /// phase, including a split whose earlier prompt is still unanswered.
 #[tokio::test(flavor = "multi_thread")]
 async fn format_eleven_acp_golden_checkpoints_are_adopted() {
-    adopts_golden_launches_and_clears(11).await;
-    adopts_golden_settings(11).await;
-    adopts_golden_after_gap(11).await;
-    adopts_golden_questions(11).await;
-    let split = host("exec cat >/dev/null", golden_blob(11, "split")).await;
+    adopts_acp_goldens(11).await;
+}
+
+/// Codex's new verification state must leave ACP adoption unchanged,
+/// including transcripts with several requests outstanding.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_twelve_acp_golden_checkpoints_are_adopted() {
+    adopts_acp_goldens(12).await;
+}
+
+/// Exercise every ACP fixture introduced through the split turn.
+async fn adopts_acp_goldens(format: u16) {
+    adopts_golden_launches_and_clears(format).await;
+    adopts_golden_settings(format).await;
+    adopts_golden_after_gap(format).await;
+    adopts_golden_questions(format).await;
+    let split = host("exec cat >/dev/null", golden_blob(format, "split")).await;
     let handle = DirectAgentHandle::start(split.config.clone());
     until_core(&handle, "both outstanding split prompts", |core| {
         core.record.unread() == 2 && core.undelivered.contains("lost")
@@ -12840,14 +12857,14 @@ async fn a_saved_switch_cannot_be_ahead_of_its_checkpoint() {
 async fn an_unreadable_checkpoint_leaves_the_host_alone() {
     let host = host(
         "exec cat >/dev/null",
-        b"FHDA\x00\x0cfrom the future".to_vec(),
+        b"FHDA\x00\x0dfrom the future".to_vec(),
     )
     .await;
     let handle = DirectAgentHandle::start(host.config.clone());
     until(&handle, "the refusal", |status| {
         matches!(
             &status.link,
-            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 12")
+            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 13")
         )
     })
     .await;
@@ -13033,7 +13050,7 @@ async fn a_host_that_becomes_unusable_ends_its_viewers() {
     let stored = takeover
         .checkpoint(
             info.end,
-            b"FHDA\x00\x0cfrom the future".to_vec(),
+            b"FHDA\x00\x0dfrom the future".to_vec(),
             &mut |_| {},
         )
         .await

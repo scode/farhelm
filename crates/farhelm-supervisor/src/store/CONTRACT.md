@@ -2,7 +2,7 @@
 summary = "supervisor.db: schema ladder and downgrade fence, durability policy, host identity, create/checkout reservations and their frozen fingerprint encodings, over the SQLite plumbing in farhelm-common."
 depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/checkouts/trash"]
 implements = ["durability-and-upgrades","session-creation","sessions-lifecycle","agent-cli-core","environments-sandbox-sessions","sessions-restart","notifications-notices","session-status-row","sessions-delete","agent-cli-launch","checkouts","harness-custom","harness-grok","hosts-connection","agent-integration","direct-agents"]
-implements_rules = ["R-9BG71","R-SJSYW"]
+implements_rules = ["R-9BG71","R-SJSYW","R-H7VBZ"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/store.rs"
@@ -82,7 +82,8 @@ durability-and-upgrades and session-creation parts; the rules for changing the s
   check the generation and report order. Plain Restart keeps the pair, Restart with and moving a row to a later running
   launch (R-HQJ57, R-BQ832, R-WQRM7) clear it, and only a definitive abort restores it. Existing rows get SQL `NULL`,
   distinct from a pair with both choices absent. For Codex (Farhelm), a mid-session pick needs both an accepted turn
-  start carrying it and a matching root settings update. Use the update's position even if it came first.
+  start carrying it and confirmation by a root settings update or metadata-only read. Use the confirming report or
+  reply's position even if the update came first.
 - R-N0C8H: Schema 44 records in `sessions.failed_before_host` that a launch failed and left no host. It is set only when
   a refused create is retained, cleared when a relaunch opens a generation or the row moves to a later launch (R-PJ6RK,
   R-HQJ57, R-BQ832, R-WQRM7), and restored only by a definitive abort. Existing rows get 0, which proves nothing.
@@ -321,9 +322,10 @@ only for a strictly later report, even if the IDs are unchanged. Use the host's 
 finishes reading the report that established the pair. A runtime that caught up across a gap may have missed that
 report.
 
-For Codex (Farhelm), a mid-session pick needs both acceptance of the start carrying it and a root settings update
-confirming the choice (R-A6JEC). Use the update's position in either order. A pending pick, an unconfirmed start, a
-rejected choice and a reroute for one turn all leave the stored pair alone.
+For Codex (Farhelm), a mid-session pick needs acceptance of the start carrying it and confirmation by a root settings
+update or the metadata-only `thread/read` for that switch (R-H7VBZ, R-A6JEC). Use the confirming reply's position or
+that of the update, even if it preceded acceptance. Never backfill an older session from stored thread metadata. A
+pending pick, an unconfirmed start, a rejected choice and a reroute for one turn all leave the stored pair alone.
 
 In the transaction that opens the generation, `begin_relaunch_named` keeps and returns the pair for plain Restart,
 resetting its position to zero for the fresh host. A submitted replacement clears the column even if the launch compares

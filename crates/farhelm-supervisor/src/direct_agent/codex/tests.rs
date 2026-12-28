@@ -2,6 +2,8 @@
 //! between lines so a lost correlation field shows up at its first use.
 //! Recovery tests choose the adoption point because it discards pages.
 
+mod switch;
+
 use super::*;
 use crate::direct_agent::checkpoint::tests::fixture_plan;
 use farhelm_proto::direct_agent::{
@@ -30,14 +32,20 @@ fn step(driver: &mut CodexDriver, message: Value) -> Effects {
 /// Continue a single supervisor's stream, keeping any private history
 /// pages in memory until the scan completes.
 fn live_step(driver: &mut CodexDriver, message: Value) -> Effects {
-    let mut out = Effects::observed(100);
+    step_at(driver, message, 100, 200)
+}
+
+/// Vary observation time independently of journal position. Deadlines
+/// use the former and the ordering of switches for Restart uses the latter.
+fn step_at(driver: &mut CodexDriver, message: Value, now: u64, offset: u64) -> Effects {
+    let mut out = Effects::observed(now);
     driver.on_line(
         &serde_json::to_vec(&message).unwrap(),
         Some(&[]),
         &plan(),
-        100,
+        now,
         &mut out,
-        200,
+        offset,
     );
     let bound = driver.step_bound();
     assert!(out.outbound.len() <= bound.messages);
@@ -79,13 +87,18 @@ fn waiting_for_gateway() -> CodexDriver {
 /// Check the RPC order and instruction boundary before making the
 /// root authoritative. Never adopt identity from thread/started.
 fn opening() -> CodexDriver {
+    opening_with_models(json!([]))
+}
+
+/// Keep the handshake identical when a test needs actual menu choices.
+fn opening_with_models(models: Value) -> CodexDriver {
     let mut driver = waiting_for_gateway();
     let gateway = json!({"providerId":"openai","required":false,"status":null,"error":null});
     let out = step(&mut driver, json!({"id":2,"result":gateway}));
     assert_eq!(sent(&out, 0)["method"], "model/list");
     let out = step(
         &mut driver,
-        json!({"id":3,"result":{"data":[],"nextCursor":null}}),
+        json!({"id":3,"result":{"data":models,"nextCursor":null}}),
     );
     assert_eq!(sent(&out, 0)["method"], "configRequirements/read");
     let out = step(&mut driver, json!({"id":4,"result":{"requirements":null}}));

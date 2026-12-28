@@ -1,19 +1,24 @@
-//! Codex's opening and first turn through the same agent host and journal as ACP.
+//! Codex opening, turn delivery and switches through the same host and journal as ACP.
 //! The only files the peer uses are in the host fixture's private directory.
 //! The peer never opens paths it receives in protocol messages.
 
 use super::*;
+use crate::direct_agent::checkpoint::tests::{codex_switch, codex_switch_start};
 use serde_json::{Value, json};
 
 /// The peer logs each whole request before replying. At either refusal it
 /// stays alive and stops logging so the host's input position can detect
 /// *any* extra writes, including a login attempt after the gateway refused.
 ///
-/// For the successful opening, hold the reply inside the thread ID.
+/// For the adoption case, hold the reply inside the thread ID.
 /// Opening the FIFO for reading and writing before printing the
 /// prefix guarantees a reader is present when the test releases the reply.
 /// Accept one turn and leave it running so any replay would duplicate
 /// work that still belongs to the original host.
+///
+/// For the switching case, use wire names different from the display
+/// labels. Keep the peer silent about settings apart from the read
+/// replies, even when it completes a turn.
 const PEER: &str = r#"
 receive() {
     IFS= read -r line || exit 1
@@ -31,13 +36,18 @@ if [ "$scenario" = gateway ]; then
 fi
 reply '{"providerId":"openai","providerName":"OpenAI","required":false,"status":null,"error":null}'
 receive
-reply '{"data":[],"nextCursor":null}'
+if [ "$scenario" = switches ] || [ "$scenario" = restart ]; then
+    reply '{"data":[{"model":"alpha","displayName":"A","hidden":false,"supportedReasoningEfforts":[{"reasoningEffort":"medium"}]},{"model":"beta","displayName":"B","hidden":false,"supportedReasoningEfforts":[{"reasoningEffort":"low"}]}],"nextCursor":null}'
+else
+    reply '{"data":[],"nextCursor":null}'
+fi
 receive
 reply '{"requirements":null}'
 receive
 reply '{"config":{"model_provider":"openai","sandbox_mode":"workspace-write","default_permissions":null,"developer_instructions":"Project instructions"},"layers":[{"name":{"type":"project","dotCodexFolder":"/home/user/project/.codex"},"version":"1","config":{"developer_instructions":"Project instructions"},"disabledReason":null}],"origins":{}}'
 receive
 network=true
+if [ "$scenario" = switches ] || [ "$scenario" = restart ]; then network=false; fi
 if [ "$scenario" = adopt ]; then
     mkfifo go || exit 1
     exec 3<>go
@@ -49,21 +59,40 @@ if [ "$scenario" = adopt ]; then
     exec 3>&-
 fi
 printf '%s' '-ae5c-7be2-b081-dc2e37731aa7","parentThreadId":null,"ephemeral":false,"modelProvider":"openai","cwd":"/home/user/project","source":"appServer","turns":[]},'
-printf '%s' '"model":"gpt-5.4","modelProvider":"openai","reasoningEffort":"high","cwd":"/home/user/project","approvalPolicy":"on-request","approvalsReviewer":"auto_review",'
+model=gpt-5.4
+effort=high
+if [ "$scenario" = restart ]; then model=beta; effort=low; fi
+printf '"model":"%s","modelProvider":"openai","reasoningEffort":"%s","cwd":"/home/user/project","approvalPolicy":"on-request","approvalsReviewer":"auto_review",' "$model" "$effort"
 printf '"sandbox":{"type":"workspaceWrite","writableRoots":[],"networkAccess":%s,"excludeTmpdirEnvVar":false,"excludeSlashTmp":false}}}\n' "$network"
 if [ "$scenario" = adopt ]; then
     receive
     reply '{"turn":{"id":"first","items":[],"status":"inProgress"}}'
 fi
+if [ "$scenario" = switches ]; then
+    root=019435b7-ae5c-7be2-b081-dc2e37731aa7
+    for model in alpha beta; do
+        if [ "$model" = alpha ]; then effort=medium; else effort=low; fi
+        receive
+        printf '{"id":%s,"result":{"turn":{"id":"%s","items":[],"status":"inProgress"}}}\n' "$id" "$model"
+        receive
+        printf '{"id":%s,"result":{"thread":{"id":"%s","parentThreadId":null,"ephemeral":false,"modelProvider":"openai","cwd":"/home/user/project","source":"appServer","model":"%s","reasoningEffort":"%s"}}}\n' "$id" "$root" "$model" "$effort"
+        printf '{"method":"turn/completed","params":{"threadId":"%s","turn":{"id":"%s","status":"completed"}}}\n' "$root" "$model"
+    done
+fi
 exec cat >/dev/null
 "#;
 
-/// Use the same stored launch for every outcome. The two failures differ
-/// from the successful exchange only in what the app server reports.
+/// Use the same stored launch for every outcome. Only the app server's
+/// replies and notifications vary.
 pub(crate) async fn peer(scenario: &str) -> Host {
+    peer_from(11, scenario).await
+}
+
+/// Let both writers' launch blobs exercise the same peer and checks.
+async fn peer_from(format: u16, scenario: &str) -> Host {
     let mut host = host(
         &format!("scenario={scenario}\n{PEER}"),
-        golden_blob(11, "codex-initial"),
+        golden_blob(format, "codex-initial"),
     )
     .await;
     host.config.kind = AgentKind::CodexDirect;
@@ -141,6 +170,119 @@ fn check_exchange(host: &Host, info: &Info, gateway_refused: bool) {
         .expect("composed instructions");
     assert!(instructions.starts_with("Project instructions"));
     assert!(instructions.ends_with("Farhelm instructions pointer"));
+}
+
+/// Stable connections can complete every turn without a settings event.
+/// Each accepted switch must make exactly one metadata read and offer its
+/// own pair to plain Restart, with no warning at either completion.
+#[tokio::test]
+async fn two_switches_without_settings_notifications() {
+    let host = peer("switches").await;
+    let handle = DirectAgentHandle::start(host.config.clone());
+    until_core(&handle, "saved opening with both models", |core| {
+        !core.opening_unsaved()
+            && core
+                .driver
+                .view()
+                .meta
+                .config_options
+                .first()
+                .is_some_and(|option| option.choices.len() == 2)
+    })
+    .await;
+    let requests = host.dir.path().join("requests");
+    let opening = std::fs::read_to_string(&requests).unwrap();
+    let (_, _, seen, _) = handle.attach().unwrap();
+    let switches = [("alpha", "medium"), ("beta", "low")];
+    let mut prior = 0;
+    for (model, effort) in switches {
+        for (key, choice) in [("model", model), ("effort", effort)] {
+            handle
+                .viewer_input(
+                    seen,
+                    DirectAgentInput::SetConfigOption {
+                        option_id: key.into(),
+                        value: choice.into(),
+                    },
+                )
+                .unwrap();
+        }
+        handle.viewer_input(seen, identified(model)).unwrap();
+        until_core(&handle, "completed turn and matching saved pair", |core| {
+            core.driver.view().turn.is_none()
+                && core
+                    .settled_config_overrides()
+                    .is_some_and(|pair| pair.model.as_deref() == Some(model))
+        })
+        .await;
+        let pair = handle.settled_config_overrides().unwrap();
+        assert_eq!(pair.effort.as_deref(), Some(effort));
+        assert!(pair.accepted_at > prior);
+        prior = pair.accepted_at;
+        with_core(&handle, |core| {
+            let options = core.driver.view().meta.config_options;
+            assert_eq!(options[0].current, model);
+            assert_eq!(options[1].current, effort);
+            assert!(options.iter().all(|o| o.pending.is_none()));
+            assert!(!core.transcript_events().iter().any(|event| matches!(
+                event,
+                DirectAgentOutput::Notice {
+                    kind: NoticeKind::Warning,
+                    ..
+                }
+            )));
+        });
+    }
+    let saved = handle.settled_config_overrides().unwrap();
+    let root = handle.restart_decision().conversation.unwrap();
+    // The peer discards any further writes. The host's input position
+    // includes those bytes too, catching extra reads after the last turn.
+    let info = close_runtime(&host, &handle).await;
+    let raw = std::fs::read_to_string(requests).unwrap();
+    assert_eq!(info.input_accepted, raw.len() as u64);
+    let mut lines = raw
+        .strip_prefix(&opening)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap());
+    for (model, effort) in switches {
+        let start = lines.next().unwrap();
+        assert_eq!(start["method"], "turn/start");
+        assert_eq!(start["params"]["model"], model);
+        assert_eq!(start["params"]["effort"], effort);
+        let read = lines.next().unwrap();
+        assert_eq!(read["method"], "thread/read");
+        assert_eq!(read["params"], json!({"threadId":OLD,"includeTurns":false}));
+    }
+    assert!(lines.next().is_none());
+
+    // Cross the runtime boundary plain Restart uses. Supply the saved
+    // overrides in a fresh launch, with no access to the old driver.
+    let mut body = guarded_codex_core().checkpoint_body();
+    body.plan.conversation = Some(root);
+    body.plan.restart = true;
+    body.plan.exact_config_overrides = true;
+    body.plan.model = saved.model;
+    body.plan.effort = saved.effort;
+    let mut restarted = super::host(
+        &format!("scenario=restart\n{PEER}"),
+        checkpoint::encode(body),
+    )
+    .await;
+    restarted.config.kind = AgentKind::CodexDirect;
+    let handle = DirectAgentHandle::start(restarted.config.clone());
+    until_core(&handle, "resumed thread", |core| {
+        core.status().conversation.as_deref() == Some(OLD)
+    })
+    .await;
+    let info = close_runtime(&restarted, &handle).await;
+    let raw = std::fs::read_to_string(restarted.dir.path().join("requests")).unwrap();
+    assert_eq!(info.input_accepted, raw.len() as u64);
+    let resume: Value = serde_json::from_str(raw.lines().next_back().unwrap()).unwrap();
+    assert_eq!(resume["method"], "thread/resume");
+    assert_eq!(resume["params"]["threadId"], OLD);
+    assert_eq!(resume["params"]["model"], "beta");
+    assert_eq!(resume["params"]["config"]["model_reasoning_effort"], "low");
 }
 
 /// A replacement supervisor must continue the pending RPC against the
@@ -656,8 +798,8 @@ async fn a_candidate_and_its_first_prompt_survive_both_commit_boundaries() {
 /// with network access must fail Guarded before a prompt can reach it.
 #[tokio::test]
 async fn codex_refuses_a_failed_gateway_or_an_unguarded_opening() {
-    for scenario in ["gateway", "network"] {
-        let host = peer(scenario).await;
+    for (format, scenario) in [(11, "gateway"), (11, "network"), (12, "gateway")] {
+        let host = peer_from(format, scenario).await;
         let handle = DirectAgentHandle::start(host.config.clone());
         until(&handle, scenario, |s| {
             matches!(session(s), SessionStatus::Error { .. })
@@ -678,4 +820,213 @@ async fn codex_refuses_a_failed_gateway_or_an_unguarded_opening() {
         let info = close_runtime(&host, &handle).await;
         check_exchange(&host, &info, scenario == "gateway");
     }
+}
+
+// ---- Model switches across adoption -------------------------------------
+
+/// The saved read has already reached the app server. A silent peer
+/// leaves just the overdue RPC timer to resolve the switch. The host's
+/// input position catches a duplicate read or a replayed start.
+#[tokio::test]
+async fn format_twelve_adopts_a_switch_read() {
+    let blob = golden_blob(12, "codex-switch");
+    let saved = checkpoint::decode(&blob).unwrap();
+    assert_eq!(saved.driver["pending"][0]["call"], "SwitchRead");
+    assert_eq!(saved.driver["pending"][0]["deadline_ms"], 61100);
+    let mut host = host("exec cat >/dev/null", blob).await;
+    host.config.kind = AgentKind::CodexDirect;
+    let handle = DirectAgentHandle::start(host.config.clone());
+    until_core(&handle, "expiration of the adopted settings read", |core| {
+        core.driver.save()["settings"]["unverified"]["model"] == "second"
+    })
+    .await;
+    with_core(&handle, |core| {
+        assert!(core.driver.queued("held"));
+        assert!(core.driver.open_work().turn.is_some());
+        assert!(core.driver.settled_config_overrides().is_none());
+    });
+    let info = close_runtime(&host, &handle).await;
+    assert_eq!(info.input_accepted, 0);
+}
+
+/// End the original local turn without reporting its effective settings.
+fn completion() -> Vec<u8> {
+    let message = json!({"method":"turn/completed","params":{
+        "threadId":OLD,"turn":{"id":"first","status":"completed"}
+    }});
+    format!("{message}\n").into_bytes()
+}
+
+/// An idle queue alone wouldn't distinguish release from a dropped entry.
+/// Require exactly one start, for the waiting prompt.
+fn check_release(core: &Core) {
+    assert!(!core.driver.queued("held"));
+    assert_eq!(core.intents.len(), 1);
+    assert_eq!(core.intents[0].prompt_id.as_deref(), Some("held"));
+    let request: Value = serde_json::from_slice(&core.intents[0].bytes).unwrap();
+    assert_eq!(request["method"], "turn/start");
+}
+
+/// With a waiting prompt the absolute post-turn deadline is shorter
+/// than the RPC timeout. It must survive adoption, but even an overdue
+/// timer must let a journaled confirmation win. Re-adopt after the reply
+/// to check the saved position and that neither action repeats.
+#[test]
+fn an_adopted_switch_waits_for_replay_before_expiring() {
+    let mut source = codex_switch();
+    assert_eq!(source.driver_deadline_ms(), Some(61100));
+    stdout(&mut source, &completion(), 1500);
+    assert_eq!(source.driver_deadline_ms(), Some(3500));
+    assert!(source.driver.queued("held"));
+    let offset = source.offset();
+    let blob = checkpoint::encode(source.checkpoint_body());
+    let mut silent = restored_codex_blob(&blob, offset);
+    silent.reconcile(&adoption_info(offset, None));
+    assert!(silent.begin(3400));
+    assert_eq!(
+        silent.wake_after(3400, true),
+        Some(Duration::from_millis(100))
+    );
+    silent.settle_driver_deadline(3499);
+    assert!(silent.intents.is_empty());
+    silent.settle_driver_deadline(3500);
+    check_release(&silent);
+    assert!(silent.driver.settled_config_overrides().is_none());
+    assert_eq!(
+        silent.driver.save()["settings"]["unverified"]["model"],
+        "second"
+    );
+
+    let reply = json!({"id":8,"result":{"thread":{
+        "id":OLD,"parentThreadId":null,"ephemeral":false,"source":"appServer",
+        "modelProvider":"openai","cwd":"/home/user/project",
+        "model":"second","reasoningEffort":"high"
+    }}});
+    let bytes = format!("{reply}\n");
+    let end = offset + bytes.len() as u64;
+    let mut replay = restored_codex_blob(&blob, offset);
+    replay.reconcile(&adoption_info(end, None));
+    replay.settle_driver_deadline(70000);
+    assert!(replay.intents.is_empty());
+    stdout(&mut replay, bytes.as_bytes(), 70000);
+    assert!(replay.begin(70000));
+    check_release(&replay);
+    let expected = DirectConfigOverrides {
+        model: Some("second".into()),
+        effort: Some("high".into()),
+        accepted_at: end,
+    };
+    assert_eq!(
+        replay.driver.settled_config_overrides(),
+        Some(expected.clone())
+    );
+    all_written(&mut replay);
+    let mut after = restored_codex_core(replay.checkpoint_body(), end);
+    after.reconcile(&adoption_info(end, None));
+    assert!(after.begin(70001));
+    assert!(after.intents.is_empty());
+    assert_eq!(after.driver.settled_config_overrides(), Some(expected));
+}
+
+/// Recreate the two states a format 11 writer could leave behind.
+/// It never sent a read, even after acceptance, so there is no such
+/// request in the pending list or in the ID sequence.
+fn legacy_switch(accepted: bool) -> Core {
+    let mut core = if accepted {
+        codex_switch()
+    } else {
+        codex_switch_start()
+    };
+    let mut body = core.checkpoint_body();
+    let sent = body.driver["settings"]["sent"].as_object_mut().unwrap();
+    assert_eq!(sent["accepted"], accepted);
+    sent.remove("before");
+    sent.remove("check");
+    if accepted {
+        body.driver["pending"] = json!([]);
+        body.driver["next_id"] = json!(8);
+    }
+    let mut blob = checkpoint::encode(body);
+    blob[4..6].copy_from_slice(&checkpoint::FORMAT_V11.to_be_bytes());
+    restored_codex_blob(&blob, core.offset())
+}
+
+/// A completed legacy start has no read to wake the runtime. If replay
+/// fills the write-ahead record, the adopter must still settle the switch
+/// once space opens, before admitting viewer input. A second adoption
+/// while blocked must preserve that obligation.
+#[test]
+fn a_legacy_switch_waits_for_replay_and_room() {
+    let mut core = legacy_switch(true);
+    let mut journal = completion();
+    journal.extend(flood(
+        "pending",
+        MAX_INTENTS - core.driver.step_bound().messages + 1,
+    ));
+    let end = core.offset() + journal.len() as u64;
+    core.reconcile(&adoption_info(end, None));
+    assert!(core.driver.has_unsettled_restored());
+    stdout(&mut core, &journal, 1500);
+    assert_eq!(core.offset(), end);
+    assert!(core.driver.queued("held"));
+    assert!(!core.step_room());
+    assert!(!core.begin(1501));
+    let mut core = restored_codex_core(core.checkpoint_body(), end);
+    core.reconcile(&adoption_info(end, None));
+    assert!(core.driver.has_unsettled_restored());
+    all_written(&mut core);
+    assert!(core.step_room());
+    assert_eq!(
+        core.on_input(identified("early"), 1502).unwrap_err(),
+        NOT_READING_INPUT
+    );
+    assert!(core.begin(1503));
+    assert!(!core.driver.has_unsettled_restored());
+    assert_eq!(
+        core.driver.save()["settings"]["unverified"]["model"],
+        "second"
+    );
+    assert!(core.driver.settled_config_overrides().is_none());
+    check_release(&core);
+}
+
+/// An acceptance replayed from the journal gets the ordinary read,
+/// whereas a report for an already accepted start can still confirm it
+/// before the adopter declares the setting unknown.
+#[test]
+fn replay_can_accept_or_confirm_a_legacy_switch() {
+    let mut starting = legacy_switch(false);
+    let ack = b"{\"id\":7,\"result\":{\"turn\":{\"id\":\"first\"}}}\n";
+    starting.reconcile(&adoption_info(starting.offset() + ack.len() as u64, None));
+    assert!(!starting.driver.has_unsettled_restored());
+    stdout(&mut starting, ack, 1100);
+    assert!(starting.begin(1100));
+    assert_eq!(starting.intents.len(), 1);
+    let read: Value = serde_json::from_slice(&starting.intents[0].bytes).unwrap();
+    assert_eq!(read["method"], "thread/read");
+    assert_eq!(read["id"], 8);
+
+    let mut accepted = legacy_switch(true);
+    let report = json!({"method":"thread/settings/updated","params":{"threadId":OLD,"threadSettings":{
+        "model":"second","effort":"high","modelProvider":"openai","cwd":"/home/user/project",
+        "approvalPolicy":"on-request","approvalsReviewer":"auto_review","activePermissionProfile":null,
+        "sandboxPolicy":{"type":"workspaceWrite","writableRoots":[],"networkAccess":false,
+        "excludeTmpdirEnvVar":false,"excludeSlashTmp":false}
+    }}});
+    let bytes = format!("{report}\n");
+    let end = accepted.offset() + bytes.len() as u64;
+    accepted.reconcile(&adoption_info(end, None));
+    assert!(accepted.driver.has_unsettled_restored());
+    stdout(&mut accepted, bytes.as_bytes(), 1500);
+    assert!(accepted.begin(1501));
+    assert!(!accepted.driver.has_unsettled_restored());
+    assert!(accepted.intents.is_empty());
+    assert_eq!(
+        accepted
+            .driver
+            .settled_config_overrides()
+            .unwrap()
+            .accepted_at,
+        end
+    );
 }

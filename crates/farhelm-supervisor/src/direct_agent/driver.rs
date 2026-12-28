@@ -656,10 +656,11 @@ pub(crate) trait DirectAgentDriver: Send {
     /// saved state does not account for, since its format could not
     /// (`Restored::unrecorded_loss`).
     fn on_restored(&mut self, format: u16, unrecorded_loss: bool, out: &mut Effects);
-    /// Whether a saved request is hidden from viewers but still needs an
-    /// answer. Until then, only stops confined to the queue are safe (R-PS4ZX).
+    /// Whether replay still has a chance to withdraw a hidden request or
+    /// confirm an older switch. Until settlement only stops confined to
+    /// the queue are safe (R-PS4ZX).
     fn has_unsettled_restored(&self) -> bool;
-    /// Settle hidden requests that survived replay and release any prompts
+    /// Settle requests and switches that survived replay and release prompts
     /// they alone held. Unlike [`Self::on_restored`], this can send messages,
     /// so it needs room for a step and must wait for the journal tail. The
     /// agent may already have withdrawn the request or ended there.

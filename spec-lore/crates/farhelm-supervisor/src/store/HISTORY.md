@@ -143,3 +143,6 @@ retired: R-BB46B
 - 2026-12-27 (R-ZRWZT): Codex can acknowledge a turn without applying its requested settings. Restart keeps the last
   confirmed choice. The settings report supplies the ordering position even when the turn's acceptance arrives later, so
   replay cannot promote an older report over a newer one. Source: plan `direct-agent-codex`.
+- 2026-12-27 (R-ZRWZT) A metadata-only read can confirm a switch even when Codex sends no settings update. Ordering that
+  reply by its own output offset preserves the replay guard without changing schema 43. See plan
+  `codex-model-confirm-and-notices`.

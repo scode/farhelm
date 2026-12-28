@@ -1156,9 +1156,12 @@ another clear is under way, while the app is not connected, or, after each conne
 has been on screen uncovered (`crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md`, R-51AQN), Farhelm's `/clear` is
 refused. Nothing is lost, and a line says what is in the way. Escape ends a turn, takes back a waiting message, refuses
 a request, puts away a form, and gives up on an unanswered setting change or on a clear (except when Antigravity
-(Farhelm) is setting up a new Guarded conversation), as long as the agent honors a stop (R-ATSYP). Otherwise the running
-agent is asked for a fresh conversation. Only once it names a valid new one does Farhelm clear the transcript and update
-the conversation Restart resumes when the agent supports continuing. Opening a new conversation also removes from Up the
+(Farhelm) is setting up a new Guarded conversation), as long as the agent honors a stop (R-ATSYP). In Codex (Farhelm)
+also refuse `/clear` while checking a model or effort switch after a turn. Ask the user to try again shortly. Escape
+cannot cancel that check. It can hold a waiting start for at most two seconds (R-H7VBZ). Without a waiting start,
+`/clear` can remain unavailable until the settings read times out after 60 seconds. Otherwise the running agent is asked
+for a fresh conversation. Only once it names a valid new one does Farhelm clear the transcript and update the
+conversation Restart resumes when the agent supports continuing. Opening a new conversation also removes from Up the
 messages the old conversation's agent didn't get or may not have got (R-ATSYP). A refused or failed clear that opens
 nothing removes none. Farhelm never retries the command on a guess. Uploaded files stay on the host, and chips still in
 the editor stay there. If a reconnect leaves a message's fate unknown, the app says so and keeps its text under Up
