@@ -22,6 +22,18 @@ For the rest of the pane use [the animated turn](https://snippets.scode.org/s/ag
 decisions here take precedence over the demo. Keep pinned children deferred on Antigravity and omit child history. The
 recording, example agents and timings are illustrative.
 
+## Reading a busy session
+
+Keep reply bullets aligned. Inset the work between replies by four terminal cells, including the disclosure and
+everything it opens. Give the space back in narrow panes. This supersedes only horizontal placement in the compact work
+groups mockup. Check whether that alone makes it easy to scan several successive replies before changing the wording,
+colors or spacing.
+
+Codex sends usage updates that Farhelm currently discards. Use the existing meter for the latest call's reported total
+divided by the window in the same report. Include instructions. The percentage estimates context used and doesn't
+predict compaction. Keep it across supervisor updates when it fits. Leave it blank without reliable evidence for this
+conversation and model. Reassess how often ordinary turns supply usable counts before adding another source.
+
 ## What to call the two interfaces
 
 Use **Farhelm interface** when Farhelm draws the conversation and provides the editor. Use **terminal interface** when
