@@ -81,7 +81,8 @@
 //! no text, no chips, no upload under way, and no history walk, since the editor then shows an entry, not the draft the
 //! walk set aside. Otherwise Up recalls the returned message with its own files and recordings, even if it
 //! had no text. A separate row reports files a truncated recovery record cannot restore.
-//! The note counts the returned entries at draw time. Counts and warnings about possible
+//! The note counts the returned entries and checks who has the arrows at draw time (R-A70GF).
+//! Another prompt can sit above the one named, so Up offers browsing. Counts and warnings about possible
 //! delivery come before the quote since the note is cut to two lines ([`before_quote`]).
 //!
 //! The note over a prompt put back in the editor says it is back there, so it goes once that stops being true: when the
@@ -1018,15 +1019,30 @@ pub(crate) const REFUSED_TEXT: &str = "The host rejected this prompt. It's back 
 /// asked for it.
 pub(crate) const RETRACTED_TEXT: &str = "Removed from the queue and restored to the editor.";
 
+/// A note can outlive the menu or question that took the arrows.
+/// Counts name history even without a shortcut. A quoted return needs
+/// an explicit location when a competing control hides the shortcut.
+/// Count eligible submissions, even if identical neighbors collapse
+/// to one step under Up. An editor lead never counts toward history.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HistoryHint {
+    /// The editor can browse these returns now.
+    Browse(usize),
+    /// A menu or permission request takes priority over the shortcut.
+    Location(usize),
+    /// No eligible return, or a form or closed run replaces the editor.
+    Hidden(usize),
+}
+
 /// Said after a put-back prompt's note when more prompts than it came back (`more`): what became of those
 /// ([`came_back_text`]). `lead` is why the prompt put back came back, which its note says. When the others came back for
 /// another reason the words say which. For mixed reasons, single out possible delivery since sending again risks
 /// running the same prompt twice.
 ///
 /// A note that quotes a prompt counts the others before the quote instead ([`before_quote`]).
-pub(crate) fn more_unsent_text(lead: HandedBack, more: Counts, hide_up: bool) -> String {
+pub(crate) fn more_unsent_text(lead: HandedBack, more: Counts, hint: HistoryHint) -> String {
     let reason = more.why.filter(|why| *why != lead);
-    let words = came_back_text(&format!("{} more", more.count), reason, more, hide_up);
+    let words = came_back_text(&format!("{} more", more.count), reason, more, hint);
     format!(" {words}")
 }
 
@@ -1040,12 +1056,12 @@ pub(crate) fn slots_full() -> String {
 /// Count the other prompts that came back once the lead prompt or the editor itself is gone.
 /// Without the original notice, the count itself has to say why they came back.
 /// A form may open or a run may restart while the count stays, so decide whether to offer Up at draw time.
-fn others_unsent_text(more: Counts, closed: bool, dock_open: bool) -> String {
+fn others_unsent_text(more: Counts, closed: bool, hint: HistoryHint) -> String {
     let prompts = match more.count {
         1 => "1 prompt".to_owned(),
         count => format!("{count} prompts"),
     };
-    let mut words = came_back_text(&prompts, more.why, more, closed || dock_open);
+    let mut words = came_back_text(&prompts, more.why, more, hint);
     if closed && more.files > 0 {
         words.pop();
         words.push_str(&format!(" ({}).", files_text(more.files)));
@@ -1053,20 +1069,42 @@ fn others_unsent_text(more: Counts, closed: bool, dock_open: bool) -> String {
     words
 }
 
-/// Count every returned prompt in history, including those with only chips. A form or the closed
-/// status line takes the editor's place, so neither can offer Up.
+/// Keep the delivery warning even when there is nothing to restore.
 fn came_back_text(
     subject: &str,
     reason: Option<HandedBack>,
     more: Counts,
-    hide_up: bool,
+    hint: HistoryHint,
 ) -> String {
+    let (eligible, up) = match hint {
+        HistoryHint::Browse(n) => (n, " (Up)"),
+        HistoryHint::Location(n) | HistoryHint::Hidden(n) => (n, ""),
+    };
+    let possible = if more.possible > 0 {
+        format!(" ({} possibly delivered)", more.possible)
+    } else {
+        String::new()
+    };
+    // Only the delivery outcome applies to the entire group.
+    if eligible < more.count {
+        let outcome = match reason {
+            Some(HandedBack::Possible) => format!("{subject} may have been delivered."),
+            Some(why) => {
+                let verb = if more.count == 1 { "was" } else { "were" };
+                format!("{subject} {verb} {}.", handed_back_text(why))
+            }
+            None => format!("{subject}{possible} came back."),
+        };
+        if eligible == 0 {
+            return outcome;
+        }
+        let verb = if eligible == 1 { "is" } else { "are" };
+        return format!("{outcome} {eligible} {verb} in prompt history{up}.");
+    }
     let reason = match reason {
         Some(why) => format!(", {},", handed_back_text(why)),
-        None if more.possible > 0 => format!(" ({} possibly delivered)", more.possible),
-        None => String::new(),
+        None => possible,
     };
-    let up = if hide_up { "" } else { " (Up)" };
     let place = match (more.why, more.count) {
         (None, _) => "came back to",
         (_, 1) => "is in",
@@ -1123,14 +1161,14 @@ fn before_quote(
     prompt: &Handed,
     more: Counts,
     closed: bool,
-    dock_open: bool,
+    history: HistoryHint,
 ) -> String {
-    let (words, hints_up) = match lead {
-        HandedBack::Retracted => (RETRACTED_NAMED_TEXT, true),
-        HandedBack::Refused if steer => ("Couldn't join the current turn", true),
-        HandedBack::Refused => (REFUSED_NAMED_TEXT, true),
-        HandedBack::CutOff | HandedBack::SkippedConversation => (UNSENT_NAMED_TEXT, false),
-        HandedBack::Possible => (POSSIBLE_TEXT, true),
+    let words = match lead {
+        HandedBack::Retracted => RETRACTED_NAMED_TEXT,
+        HandedBack::Refused if steer => "Couldn't join the current turn",
+        HandedBack::Refused => REFUSED_NAMED_TEXT,
+        HandedBack::CutOff | HandedBack::SkippedConversation => UNSENT_NAMED_TEXT,
+        HandedBack::Possible => POSSIBLE_TEXT,
     };
     let others = more.count;
     let files = prompt.1.len() + more.files;
@@ -1149,19 +1187,25 @@ fn before_quote(
         }
         (_, n, _) => format!("{n} of {others} other prompts may have been delivered. {words}"),
     };
-    // For a prompt alone the other leads say nothing of Up, which leaves more of the quote in view. Beside a count, Up
-    // tells where the others went.
-    let hints_up = hints_up || others > 0;
     let hint = if closed {
         match files {
             0 => String::new(),
             _ if others == 0 => format!(" ({})", files_text(files)),
             _ => format!(" ({} total)", files_text(files)),
         }
-    } else if dock_open || !hints_up {
-        String::new()
     } else {
-        format!(" (Up recalls {})", if others == 0 { "it" } else { "them" })
+        let total = others + 1;
+        match history {
+            HistoryHint::Hidden(_) => String::new(),
+            HistoryHint::Browse(n) if n < total => {
+                format!(" ({n} of {total} in history, Up to browse)")
+            }
+            HistoryHint::Location(n) if n < total => {
+                format!(" ({n} of {total} in prompt history)")
+            }
+            HistoryHint::Browse(_) => " (Up browses history)".to_owned(),
+            HistoryHint::Location(_) => " (in prompt history)".to_owned(),
+        }
     };
     format!("{opening}{hint}: ")
 }
@@ -5901,6 +5945,14 @@ impl DirectAgentView {
         }
     }
 
+    /// An empty editor beside a permission request swallows repeats, but
+    /// a fresh Up can still start a walk. Don't advertise Up during that
+    /// guard. The note draws before the answer bar, so its caller must
+    /// check the current request rather than the previous frame's buttons.
+    fn guards_history_repeats(&self, waiting: bool, cx: &App) -> bool {
+        waiting && self.history.is_none() && !self.has_draft(cx)
+    }
+
     /// The editor offered Up or Down: take up a form that opened over it, move the open slash-command menu's highlight,
     /// or walk prompt history from the first or last line. Only the buttons can take an arrow as a choice.
     fn vertical(
@@ -5932,9 +5984,7 @@ impl DirectAgentView {
         }
         // A repeat crossing from the slash menu into an empty editor must not recall an old prompt
         // while a permission request waits (R-7H6BW).
-        if self.rendered_ask.is_some()
-            && !self.has_draft(cx)
-            && self.history.is_none()
+        if self.guards_history_repeats(self.rendered_ask.is_some(), cx)
             && !state.is_composing(window, cx)
             && crate::focus::key_held(cx)
         {
@@ -11666,7 +11716,7 @@ impl DirectAgentView {
 
     /// One note for the submissions still to account for. Count afresh so a
     /// Restart can resolve any subset of them without leaving a stale count.
-    fn recovery_note(&self, closed: bool) -> Option<RecoveryNote> {
+    fn recovery_note(&self, closed: bool, window: &Window, cx: &App) -> Option<RecoveryNote> {
         let outbox = self.outbox.borrow();
         let entries = outbox.entries.iter().filter_map(|e| {
             Some((
@@ -11692,7 +11742,15 @@ impl DirectAgentView {
         };
         let mut skipped = 0;
         let mut counts = Counts::default();
-        for (why, message, _, _) in entries {
+        let mut recallable = 0;
+        for (why, message, place, _) in entries {
+            // The editor's lead may still be visible after an edit. Only
+            // the other payloads compete for a place in history, including
+            // those represented by a count instead of a quote.
+            recallable += usize::from(
+                place != Place::Editor
+                    && drafts::recallable_prompt(&message.text, !message.attachments.is_empty()),
+            );
             skipped += usize::from(why == HandedBack::SkippedConversation);
             if !lead.is_some_and(|(_, named, _, _)| std::ptr::eq(named, message)) {
                 counts.add(delivery(why), message.attachments.len());
@@ -11729,11 +11787,19 @@ impl DirectAgentView {
                 sentence = sentence.text(" ");
             }
         }
-        let dock_open = self.dock_open();
+        let hint = if recallable == 0 || closed || self.dock_open() {
+            HistoryHint::Hidden(recallable)
+        } else if self.slash_shown_open(window, cx).is_some()
+            || self.guards_history_repeats(self.transcript.ask().is_some(), cx)
+        {
+            HistoryHint::Location(recallable)
+        } else {
+            HistoryHint::Browse(recallable)
+        };
         let Some((why, message, place, steer)) = lead else {
             return (counts.count > 0).then(|| RecoveryNote {
                 skipped,
-                sentence: sentence.text(others_unsent_text(counts, closed, dock_open)),
+                sentence: sentence.text(others_unsent_text(counts, closed, hint)),
                 quoted: false,
             });
         };
@@ -11755,13 +11821,13 @@ impl DirectAgentView {
                 sentence: if counts.count == 0 {
                     sentence
                 } else {
-                    sentence.text(more_unsent_text(delivery(why), counts, closed || dock_open))
+                    sentence.text(more_unsent_text(delivery(why), counts, hint))
                 },
                 quoted: false,
             });
         }
         let prompt = message.handed();
-        let words = before_quote(why, steer, &prompt, counts, closed, dock_open);
+        let words = before_quote(why, steer, &prompt, counts, closed, hint);
         Some(RecoveryNote {
             skipped,
             sentence: named_prompt(sentence.text(words), &prompt),
@@ -11964,7 +12030,7 @@ impl DirectAgentView {
         };
         let mut rows = Vec::new();
         let closed = self.closed().is_some();
-        if let Some(note) = self.recovery_note(closed) {
+        if let Some(note) = self.recovery_note(closed, window, cx) {
             if let Some(reason) = note.skipped {
                 rows.push(warning(SKIPPED_ROW_ID, reason).into_any_element());
             }
@@ -12891,6 +12957,13 @@ impl Render for DirectAgentView {
         } else {
             0.
         };
+        // The hint and the editor's arrows use the last measured anchor.
+        // This frame can move it across the menu's minimum height even
+        // when the editor's own size stays the same.
+        let menu_lacked_room = self
+            .slash
+            .is_open(window, cx)
+            .then(|| self.slash.lacks_room(window));
         let warnings = self.prompt_warnings(window, cx);
         // When a long call can take up the whole pane, leave room above the prompt area for one menu row (R-51AQN)
         // even before the first warning. Growing a short transcript when the menu opens or an offer is refused can
@@ -13020,6 +13093,13 @@ impl Render for DirectAgentView {
                                 - px(voice_room + spelling_room + steering_room)
                                 - pin_room;
                             view.fit_composer(bounds.size.width, height, window, cx);
+                            // By now the anchor has its new bounds. Refresh
+                            // the shortcut without waiting for another key.
+                            if menu_lacked_room
+                                .is_some_and(|before| before != view.slash.lacks_room(window))
+                            {
+                                cx.notify();
+                            }
                             cx.emit(measured);
                         }
                     });

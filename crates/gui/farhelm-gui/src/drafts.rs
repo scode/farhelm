@@ -433,11 +433,18 @@ pub(crate) struct PromptDraft {
     pub(crate) recordings: Vec<farhelm_proto::direct_agent::PromptRecording>,
 }
 
+/// The history walk and the returned-prompt note must agree on which
+/// messages have something to show. Check the submitted text and paths
+/// directly so drawing a note never has to rebuild the draft.
+pub(crate) fn recallable_prompt(text: &str, has_files: bool) -> bool {
+    !text.trim().is_empty() || has_files
+}
+
 impl PromptDraft {
     /// A blank choice is indistinguishable from the empty editor unless it has a chip.
     /// An upload alone can hold a place in history until its first chip arrives.
     pub(crate) fn recallable(&self) -> bool {
-        !self.draft.text.trim().is_empty() || !self.attachments.is_empty()
+        recallable_prompt(&self.draft.text, !self.attachments.is_empty())
     }
 
     /// Nothing typed and nothing attached: a draft not worth keeping.

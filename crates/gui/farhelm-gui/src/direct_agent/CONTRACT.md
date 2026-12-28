@@ -54,16 +54,18 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   undelivered list (table in detail). A prompt that never arrived goes back into an empty editor of an open surface,
   otherwise to history. One that may have arrived goes to history as possibly delivered. One note names the first and
   counts the others. Give missing files their own unclamped reminder directly below it, even under an open form. While
-  closed, count them in the note instead. Hide the Up hint while a form replaces the editor and restore it when the
-  editor returns. A put-back note retires when the editor empties (no text or chips), when the closed status line
-  replaces the editor, on `/clear`, or when leaving a walk displaces that draft into history (keep the count of the
-  others). Refused setting changes and ones leaving that draft's chips keep it. Setting changes leave every other note
-  about prompts intact. Give any count of others before the quote. While closed offer neither Up nor re-attaching. Up
-  can recall files alone while their paths survive. Keep available labels and recordings with the matching prompt even
-  after settlement. Name known missing files and count the rest (closed case above). Unsaved copies go with the UI
-  session (replay and editing gaps in detail). After a reconnect, use one separate note for unresolved stops, setting
-  changes, `/clear` and take-backs. Quote refusals the reconnect would erase without guessing what they answered. Never
-  retry. See detail for pending changes, delivery, dismissal and run changes.
+  closed, count them in the note instead. Offer Up for recallable returns in history, even for one unsent message after
+  a disconnect. While a slash menu takes the arrows or a permission request waits over an empty editor, name history
+  without Up. Hide Up while a form replaces the editor (R-YC4WY). Restore the hint when available. A put-back note
+  retires when the editor empties (no text or chips), when the closed status line replaces the editor, on `/clear`, or
+  when leaving a walk displaces that draft into history (keep the count of the others). Refused setting changes and ones
+  leaving that draft's chips keep it. Setting changes leave every other note about prompts intact. Give any count of
+  others before the quote. While closed offer neither Up nor re-attaching. Up can recall files alone while their paths
+  survive. Keep available labels and recordings with the matching prompt even after settlement. Name known missing files
+  and count the rest (closed case above). Unsaved copies go with the UI session (replay and editing gaps in detail).
+  After a reconnect, use one separate note for unresolved stops, setting changes, `/clear` and take-backs. Quote
+  refusals the reconnect would erase without guessing what they answered. Never retry. See detail for pending changes,
+  delivery, dismissal and run changes.
 - R-48NJ4: An undecodable binary frame, a repeated ID in the undelivered list or a catch-up shape breach (one snapshot,
   then the complete prompt record and list before any live event or replay marker) is a protocol fault the surface
   restarts on the terminal's fault ladder, ending on a red "Agent stream error" band. If no snapshot arrives within 60 s
@@ -278,10 +280,11 @@ time. A message with only files counts and Up can recall its chips. Give the cou
 prompt cannot hide it in the two lines shown. In a narrow pane the quote itself may then fit only in the accessible
 name. For files that cannot be restored, name each known file and count any unnamed ones in a separate unclamped
 reminder row directly below the note, even when there is no quote. Show every name while the pane has room. Otherwise
-the row scrolls and shows that there is more (R-7Q1B1). Keep both below an open form (R-P2FZ3). Hide the Up hint while
-the form replaces the editor (R-YC4WY) and restore it when the editor returns. While closed, count the missing files in
-the note instead, with no reminder row or Up hint. A later refusal and the note stay independently readable beside the
-editor even with the transcript scrolled away.
+the row scrolls and shows that there is more (R-7Q1B1). Keep both below an open form (R-P2FZ3). Offer Up for recallable
+returns in history, even for one unsent message after a disconnect. While a slash menu takes the arrows or a permission
+request waits over an empty editor, name history without Up. Hide Up while a form replaces the editor (R-YC4WY). Restore
+the hint when available. While closed, count the missing files in the note instead, with no reminder row or Up hint. A
+later refusal and the note stay independently readable beside the editor even with the transcript scrolled away.
 
 The note saying a prompt is back in the editor (cut off, refused, or retracted alongside other returned prompts) retires
 once the editor holds neither text nor attachment chips (by editing, Ctrl+C, removing the last chip, or dispatching
@@ -329,6 +332,9 @@ editor empties, a prompt or command clears the note, or the closed status line r
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_follows_reconnect_and_an_empty_update,
 test:tests.rs::a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent,
+test:tests.rs::a_cut_off_prompt_offers_up_except_while_the_menu_takes_it,
+test:tests.rs::a_returned_prompts_hint_follows_the_request_and_the_draft,
+test:tests.rs::a_blank_return_does_not_offer_up_for_unrelated_history,
 test:tests/action_notes.rs::stops_follow_the_target_across_both_kinds_of_break,
 test:tests/action_notes.rs::a_take_back_reports_delivery_without_stopping_again,
 test:tests/action_notes.rs::prompt_stops_use_the_newest_sent_record,
