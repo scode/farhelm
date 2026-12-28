@@ -13,9 +13,9 @@ optionally let Farhelm install Grok hooks so **Restart** can resume your convers
 Install Grok Build 2.x (`grok`) on each host where you want to run it and sign in there as usual. Grok Build 1.x is not
 supported.
 
-Grok reads its hooks from a file in its own configuration folder rather than from a per-launch flag, so Farhelm never
-writes that file unless you opt in. The first time you pick **Grok Build 2.x** in the
-[session launcher](/docs/using/start-a-session/), Farhelm offers three choices:
+Grok reads its [hooks](/docs/how-it-works/agent-hook-injection/) from a file in its own configuration folder rather than
+from a per-launch flag, so Farhelm never writes that file unless you opt in. The first time you pick **Grok Build 2.x**
+in the [session launcher](/docs/using/start-a-session/), Farhelm offers three choices:
 
 - **Set up and launch**: turns on hook setup for all hosts and launches the session.
 - **Launch without**: launches without changing Grok's configuration, and asks again next time.
@@ -29,15 +29,17 @@ supervisor has `GROK_HOME` set) before each Grok launch. Any manual hooks you ha
 
 :::note
 
-The hook file persists on each host and runs in Grok sessions started outside Farhelm too (outside Farhelm — or after
-uninstalling Farhelm with hooks installed by an updated supervisor — it only answers Grok silently). Turning the setting
-off or uninstalling Farhelm leaves the file in place (uninstall names the path and how to remove it); to remove it,
-delete `~/.grok/hooks/farhelm.json` (or `$GROK_HOME/hooks/farhelm.json`).
+Turning off setup stops future installations and updates. An installed hook can still report the conversation ID to
+Farhelm, so **Restart** may still become available. To stop those reports, delete `~/.grok/hooks/farhelm.json` (or
+`$GROK_HOME/hooks/farhelm.json`) on every host where you started Grok while setup was on.
+
+Uninstalling Farhelm also leaves the file in place. Outside Farhelm, the hook answers Grok silently. Hooks installed by
+an updated supervisor do the same after you uninstall Farhelm.
 
 :::
 
-If you launch without hook setup, Grok works normally — **Restart** is unavailable, and Farhelm shows a dismissible hint
-above the terminal until hooks are set up.
+If you launch without setup, Grok runs normally. Farhelm shows a dismissible hint above the terminal until it can resume
+the conversation. Without an installed hook, Farhelm can't track the conversation for **Restart**.
 
 ## Launching
 
@@ -67,10 +69,9 @@ Current limits to keep in mind:
 
 ## Restarting a conversation
 
-With hook setup enabled (see [how agent hooks work](/docs/how-it-works/agent-hook-injection/)), Farhelm captures the
-conversation UUID reported by Grok and verifies the saved conversation files before offering
-[Restart](/docs/using/stop-restart-resume/). **Restart** relaunches Grok with your permission flags and
-`--resume <uuid>`.
+When an [installed hook](/docs/agents/grok/#setup) reports a conversation UUID, Farhelm verifies the saved conversation
+files before offering [Restart](/docs/using/stop-restart-resume/). **Restart** relaunches Grok with your permission
+flags and `--resume <uuid>`.
 
 Before resuming, Farhelm checks that the saved conversation files still exist and match that UUID. If they are missing
 or mismatched, **Restart** becomes unavailable rather than silently opening a different conversation.
