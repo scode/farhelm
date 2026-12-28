@@ -68,6 +68,12 @@ tag = "permanent"
 reason = "stays in ."
 
 [[trigger]]
+name = "template-checkout-preview"
+question = "Do template edits still invalidate pending checkout previews just like hand edits?"
+content = ["preview_generation", "reset_checkout_numbering"]
+open = ["crates/gui/farhelm-gui/src/templates/INTERNALS.md"]
+
+[[trigger]]
 name = "launcher-template-presentation"
 question = "Does a launch press still require a frame showing the last applied template batch?"
 paths = [

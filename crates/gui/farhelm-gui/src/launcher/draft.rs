@@ -452,7 +452,7 @@ pub struct LaunchDraft {
     pub folder: Draft<String>,
     /// The managed checkout chosen instead of the folder, or `None` for a folder destination. See [`Checkout`].
     pub checkout: Option<Checkout>,
-    /// Repository picks and changes to the checkout title or its numbering base start a fresh preview. Keep the
+    /// Repository picks, name edits and moves between hosts or environments start a fresh preview. Keep the
     /// generation here because a template batch can drop the checkout and choose the same repository again before
     /// the next draw. Automatic suffix advances stay in the same generation so a hidden launch can follow them.
     pub preview_generation: u64,
@@ -1340,9 +1340,7 @@ impl LaunchDraft {
             self.folder_default = FolderDefault::Pending;
         }
         // What was taken on the old host says nothing about this one.
-        if let Some(checkout) = &mut self.checkout {
-            checkout.naming = CheckoutNameSequence::default();
-        }
+        self.reset_checkout_numbering();
     }
 
     /// The folder New seeds for the chosen host, which replaces the folder only while the user has not typed or
@@ -1627,9 +1625,16 @@ impl LaunchDraft {
         self.name_kind = kind;
 
         // Clone's untouched default has its own sequence even if a template literally names `<title>-clone`.
-        if (first_clone_edit || exact_title_changed || old_base != self.numbered_base())
-            && let Some(checkout) = &mut self.checkout
-        {
+        if first_clone_edit || exact_title_changed || old_base != self.numbered_base() {
+            self.reset_checkout_numbering();
+        }
+    }
+
+    /// Retire the preview even at candidate one. A template batch can switch hosts or
+    /// environments and come back before redraw, leaving every field of the old request
+    /// unchanged. Only the generation distinguishes the new search (R-ZN25R).
+    fn reset_checkout_numbering(&mut self) {
+        if let Some(checkout) = &mut self.checkout {
             checkout.naming = CheckoutNameSequence::default();
             self.preview_generation += 1;
         }
@@ -1752,9 +1757,7 @@ impl LaunchDraft {
         // A suffix the existing host's previews moved the name to says nothing about the new environment, where the
         // helm numbers the base itself once it can see what is taken; carrying it in would name a fresh container
         // `review-2` where `review` is free. Coming back, the search starts over from the base, as after a host change.
-        if let Some(checkout) = &mut self.checkout {
-            checkout.naming = CheckoutNameSequence::default();
-        }
+        self.reset_checkout_numbering();
     }
 
     /// Choose recipe `recipe` for the new environment, at the place already chosen. Only while an environment is

@@ -87,10 +87,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   prompt whose text remains in history. From plan `returned-prompt-missing-file-row`. Plan:
   `plans/queue/accurate-recall-hints.md`.
 
-- **Invalidate folder checks when checkout numbering resets.** Reject an old reply even after a round trip through
-  another host, container or sandbox. Keep numbering for the same already-numbered base, host and repository (R-ZN25R
-  and R-SAH4H). From plan `launcher-and-template-form-polish`. Plan: `plans/queue/invalidate-checkout-name-checks.md`.
-
 - **Warn when launcher search loosens the retained Agent permission.** Compare agent and model picks from Command with
   the kept Agent choice. Show the red banner and Undo on escalation under R-2456G. Cover Guarded Codex to YOLO OpenCode
   and update the no-banner tests. From plan `launcher-and-template-form-polish`. Plan:
