@@ -9,7 +9,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`recipe-delete-keeps-snapshots`](reports/recipe-delete-keeps-snapshots.report.md) landed 2026-12-27 in #6940: Keep usable Tensorlake snapshots on Cancel and restore survivors after failed recipe deletion.
 - [`recover-waiting`](reports/recover-waiting.report.md) landed 2026-12-27 in #6951: Recover waiting messages after a host reboot.
 - [`mac-activation`](reports/mac-activation.report.md) landed 2026-12-27 in #6956: Use the first Mac click only to activate Farhelm.
-- [`container-delete-wait-wording`](reports/container-delete-wait-wording.report.md) landed 2026-12-27 in #6984: Document the 15-minute container creation wait and say when to try Delete again.
 - [`spec-for-enforced-by-lookup`](reports/spec-for-enforced-by-lookup.report.md) landed 2026-12-27 in #6982: Show rules enforced by tests in changed files in spec-for.
 - [`sandbox-reconnect`](reports/sandbox-reconnect.report.md) landed 2026-12-27 in #6987: Recheck deletion after a sandbox reconnects.
 - [`durable-launch-records-and-force-delete`](reports/durable-launch-records-and-force-delete.report.md) landed 2026-12-27 in #6967, #6978, #6981, #6986: Write launch and tab records durably per host boot and add a warned force-delete override for stuck sessions.
