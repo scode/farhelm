@@ -1371,7 +1371,7 @@ mod mac {
     /// The band is wired into the real rows, not only the stand-in scene's: in the main view with a session open, a
     /// press on the app bar's wordmark and on the session top row's empty left region drags; a press on the version
     /// text and on a session action keeps theirs; and a press at the band's height on the sidebar's resize edge, which
-    /// lies outside both rows, decides nothing. With no session open, the strip over the empty pane drags.
+    /// overlaps both rows, decides nothing. A dialog must preserve those window gestures while keeping focus.
     #[gpui::test]
     fn the_real_rows_drag_from_their_background_and_leave_their_controls_and_text_alone(
         cx: &mut TestAppContext,
@@ -1400,8 +1400,10 @@ mod mac {
             Some((Row::SessionTop, PressAction::None)),
             "a session action"
         );
-        let divider = test_support::bounds(cx, "sidebar-divider");
-        let at = gpui::point(divider.center().x, px(24.));
+        let resize_edge = |cx: &mut VisualTestContext| {
+            gpui::point(test_support::center(cx, "sidebar-divider").x, px(24.))
+        };
+        let at = resize_edge(cx);
         assert_eq!(press_at(cx, at), None, "the sidebar's resize edge");
 
         // The veil hides the ordinary hitboxes. The grip still owns even the part that
@@ -1409,7 +1411,10 @@ mod mac {
         let inside = test_support::handle(cx);
         test_support::open_dialog(cx, vec![("inside", inside.clone())], &inside);
         test_support::settle(cx);
-        assert_eq!(press_at(cx, at), None);
+        // The earlier press_at on the grip moved it three pixels to the right. Its old center
+        // is now draggable app-bar background, so aim at the grip in the current frame.
+        let at = resize_edge(cx);
+        assert_eq!(press_at(cx, at), None, "the resize edge behind the dialog");
         let at = test_support::center(cx, "app-version");
         assert_eq!(press_at(cx, at), None, "the version text");
         let at = center(cx, "session-header-stop");
