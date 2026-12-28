@@ -99,10 +99,11 @@ Continue should capture, too. Apply the same distinction in a walkthrough.
 
 Write the body fragment as `page.html` in a private directory inside your scratch directory (`AGENTS.md`, "Agent scratch
 space"). `scripts/plans-landing/landing.py review-page` builds it from your summaries, written as JSON
-(`scripts/plans-landing/README.md` gives the shape), and the reports in your checkout, escaping all report text. Follow
-the skill for styling, serving, sharing the URL and any tunnel instructions, waiting for submissions, status, replies
-and shutdown. Use its chosen port and tokenized URL. If the skill is unavailable or its server fails, stop and report
-why.
+(`scripts/plans-landing/README.md` gives the shape), and the reports in your checkout, escaping all report text. Use
+`--note` to explain the default in one line. Trivial fixes land directly. Other work goes to a planning PR for approval
+here. Write "held" to park a new plan or "TODO only" to skip planning. Follow the skill for styling, serving, sharing
+the URL and any tunnel instructions, waiting for submissions, status, replies and shutdown. Use its chosen port and
+tokenized URL. If the skill is unavailable or its server fails, stop and report why.
 
 Act on each submission:
 
@@ -130,13 +131,44 @@ approval. Reply on the page where clarification or an answer is needed. After re
 reports and update the same page before waiting again; unchanged picks must not repeat queue actions. Finish the page
 using the skill's completion procedure when the review ends or no reports remain.
 
-Landing follow-up PRs from a review: when the maintainer's instructions during a landed-plan review produce changes
-(such as TODO.md updates, review-queue notes, spec edits, or small fixes), open them as a clean `jjstack` stack, run the
-checks they call for, and land the stack onto `main` by default once it is clear the work is done and everything passes.
-Stop and leave the PRs as drafts only when there is a reason to stop: a failing check, an unanswered question or
-ambiguity, a product-rule change whose wording the maintainer has not settled, an unexpected conflict, or the maintainer
-asking to hold or review the PRs first. (A new plan PR still merges only once the maintainer approves it, per
-`plans/AGENTS.md`, "Flows and reading lists".)
+### Handling follow-ups in this session
+
+Start on each requested follow-up as soon as the submission arrives, while the maintainer still has the context. Apply
+this to written instructions, recommendations adopted on the plan picker and agreed effort work. A council
+recommendation to "fix now" doesn't make the fix trivial. A question alone calls for an answer. On partial submissions
+keep listening for revisions and follow the deferrals in "Reviewing an effort" for linked plans.
+
+Before approval removes a report, keep the request, relevant findings, agreed scope, plan slug and landed PRs in
+scratch. Track each item's disposition and PR across submissions. Check for existing work on main and in open PRs so the
+same fix raised by two reports or repeated in a later submission gets done once. Only approve a report when asked.
+
+- **Trivial fixes.** Correct an obvious spec mismatch with already settled behavior, a typo or an equally unambiguous
+  one-liner immediately. Check the governing rules first. A short diff that could change a guarantee, violate a rule or
+  require a product choice goes through planning. No TODO or plan for a direct fix.
+- **Substantive work.** The request is also a request to plan it now. Run the full planner flow in this session
+  (`plans/AGENTS.md`, "Flows and reading lists", Planner), including its reading list and clean-main boundary. Use a
+  separate clean checkout in scratch if review work occupies this one. Draft the TODO text from the request and use it
+  as the planner's input even when it isn't on main yet. Reuse a matching unassigned TODO. Skip work already scheduled.
+  Take these items straight to drafting, spec review and the planner's questions page, including release notes. Don't
+  send the maintainer through TODO selection or ask them to start another session.
+
+  Open the normal planning PR with the new TODOs in Plan follow-ups unless directed otherwise, their assignments, plan
+  files and queue entries together. Include the effort links where applicable. Default each new plan to `[pending]`, or
+  use `[held]` in that same PR when requested. Show the PR and intended states and wait for explicit approval of that
+  PR. Approving the landed report or adopting council advice does not approve the planning PR. After approval, recheck
+  and merge per the planner flow. Verify the assignments and queue on fresh main. A pending plan may already have been
+  picked up.
+- **Explicit exceptions.** Honor a request to capture only a TODO, defer planning or send the original plan back for
+  another round. Only that last choice uses `queue follow-up` as described below. It keeps the report, so resolve any
+  conflicting approval first. Asking to hold a new plan still gets full planning.
+
+For direct fixes and review bookkeeping (including brief updates, requested review-queue edits and TODO-only captures),
+open separate `jjstack` PRs and merge promptly once the applicable checks pass. Keep these independent of the planning
+PR so nothing lands a plan early or holds a trivial fix for planning. Leave a PR in draft for a failing check,
+ambiguity, unsettled rule wording, unexpected conflict or a request to review it first. Report what landed, what awaits
+approval and what remains open.
+
+### Walking through reports and blocks
 
 The one-at-a-time walkthrough in this section is used when the maintainer asks for it. Blocked plans are still presented
 one at a time in conversation, because each needs an answer.
@@ -154,16 +186,13 @@ fixes made while landing), and a link to the full report on GitHub,
 
 - approve: `queue approve`, which removes the plan's `REPORTS.md` line, its plan file and its report. The work stays on
   main; only its tracking ends.
-- follow-up: the plan needs another round on top of what landed (a fix, a missing piece, a revert). Write the
-  maintainer's words verbatim (plus any agreed restatement) to a file and run `queue follow-up --decision <file>`, which
-  puts the plan back at the top of `INDEX.md` as `[pending]` with the follow-up in its Decisions. Its report stays, for
-  the next round's "since the last review" section. Plans that ran after it no longer wait on it
-  (`plans/.agents/queue.md`, "States, and the script that moves them"). When the maintainer wants the follow-up planned
-  but not built yet, add `--hold`.
-- something that deserves its own plan, a TODO.md entry, or a small direct edit: handled per the request (planning, or a
-  `jjstack` PR landed by default as above once clean; TODO entries placed per `plans/AGENTS.md`, "Follow-up TODO
-  entries", unless the maintainer names another bucket), after which this plan can be approved. For an effort-linked
-  plan, record the brief update per "Reviewing an effort" before approving.
+- requested follow-up work: apply "Handling follow-ups in this session" above. For an effort-linked plan, record the
+  brief update per "Reviewing an effort" before approving.
+- explicitly send this same plan back for another round: write the maintainer's words verbatim (plus any agreed
+  restatement) to a file and run `queue follow-up --decision <file>`, which puts the plan back at the top of `INDEX.md`
+  as `[pending]` with the follow-up in its Decisions. Its report stays, for the next round's "since the last review"
+  section. Plans that ran after it no longer wait on it (`plans/.agents/queue.md`, "States, and the script that moves
+  them"). To park this same plan on return, add `--hold` to that command.
 - leave it for later, which changes nothing.
 
 For each blocked plan, start with the same context, then present the Blocked question, and ask for a decision:
@@ -255,9 +284,9 @@ approval (including batch approval), follow-up, brief changes and successor capt
 plan and effort answers then, including unchanged earlier picks and withdrawals. The maintainer may have reached only
 some pickers when sending a partial answer.
 
-- **Continue** means capture any agreed next TODO(s) once for the effort (or keep already-captured/queued work moving),
-  sized to how far ahead we are confident planning. Use the proposed scope unless the maintainer changes it. If the
-  proposal was to stop or the scope is unclear, settle it first.
+- **Continue** means plan the agreed next TODO(s) once for the effort (or keep already-queued work moving), sized to how
+  far ahead we are confident planning. Use the proposed scope unless the maintainer changes it. If the proposal was to
+  stop or the scope is unclear, settle it first.
 - **Reconsider** means revisit the approach with the maintainer. Record the new direction or outstanding questions.
   Leave the effort open with no new TODOs unless the maintainer also settles and requests them (and settle any
   already-linked TODOs or queued plans that no longer fit).
@@ -268,10 +297,10 @@ some pickers when sending a partial answer.
   reassessment if nothing else is in flight, or with its remaining queued/captured work untouched), without adding new
   TODOs.
 
-A correction to a landed increment uses `queue follow-up` on that plan. Keep the same plan and link, with no new
-successor TODOs unless the maintainer asked for them. If a prior review already recorded a pause or finish in
-preparation for approval, restore `Status: open` before sending the plan back. Preserve findings from this round before
-another report replaces them.
+Apply "Handling follow-ups in this session" to corrections too. If the maintainer explicitly sends the same plan back,
+keep its effort link and don't duplicate the correction as a successor TODO. If a prior review already recorded a pause
+or finish in preparation for approval, restore `Status: open` before sending the plan back. Preserve findings from this
+round before another report replaces them.
 
 For approval, use the review's normal follow-up PR rules above:
 
@@ -280,13 +309,12 @@ For approval, use the review's normal follow-up PR rules above:
    multiple plans from one effort are approved together, each gets its own heading before approval, sharing the effort's
    single decision). Record PR links, what was learned, the decision and any agreed next TODO wording and bucket(s). Set
    the agreed status here if pausing or finishing and no other linked TODOs, queued plans, or unapproved reports remain.
-   Any plan awaiting review still takes precedence over a recorded pause or finish until approval. Any agreed new linked
-   TODO(s) may land in this same PR or right after approval (in Plan follow-ups unless the maintainer chose another
-   bucket; check for existing work first, run `python3 -B scripts/todo-picker.py check`, and do not plan them without a
-   planning request).
+   Any plan awaiting review still takes precedence over a recorded pause or finish until approval. Keep new linked TODOs
+   with their plans in the planning PR unless the maintainer requested capture only. Run
+   `python3 -B scripts/todo-picker.py check` on each PR.
 2. Refresh main and confirm the same report still awaits review. Approve it, handling a lost race or ambiguous result
    per `plans/.agents/queue.md`. If it went back for a follow-up, reconcile the brief and any newly captured TODOs.
 
-On interruption check main, queue history and the brief before repeating any action. An agreed continuation still
-missing its TODO(s) shows up for reassessment when nothing else is in flight. Finish the agreed capture once, even if
-approval already removed the report. Never infer permission to continue from an executor's recommendation.
+On interruption check main, open planning PRs, queue history and the brief before repeating any action. Resume agreed
+planning even if approval already removed the report. Never infer permission to continue from an executor's
+recommendation.

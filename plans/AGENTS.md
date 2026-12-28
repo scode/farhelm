@@ -396,6 +396,10 @@ Before reading the monitor's status, read these in full:
   plans alone)
 - the `jjstack` and `interactive-artifact` skills
 
+Phase change: for substantive follow-ups, switch to the Planner reading list and flow in this session
+(`plans/.agents/reviewing.md`, "Handling follow-ups in this session"). Approval of the report never authorizes merging
+the planning PR.
+
 Fence: do its work in a checkout of its own, never in an executor's or the monitor's (any session may run it, the
 monitoring session included); an unselected report without a comment is left for later, never a follow-up or a
 rejection; nobody acts on the council's opinion on its own or on feedback about it (only an explicit council-following
