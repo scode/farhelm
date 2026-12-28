@@ -17,9 +17,10 @@ links are found and followed.
   agent (one the supervisor echoed included), or else the open turn, or with no turn a permission request or a pending
   change (a stale press is a no-op). Ctrl+C clears draft text first and otherwise stops the turn, except while a
   blocking form waits. A stop names its target at once, even before the turn's start (detail). After a reconnect use
-  those targets only for the note (R-A70GF). See detail for matching reused numbers, requests and pending changes. Match
-  a prompt to the open turn by membership in the complete record for steerable turns, otherwise by the newest sent
-  entry, even if the row was cut.
+  those targets only for the note (R-A70GF). While disconnected the editor keeps Escape aimed at stopping work and
+  explains why neither key could stop it (R-ATSYP). See detail for matching reused numbers, requests and pending
+  changes. Match a prompt to the open turn by membership in the complete record for steerable turns, otherwise by the
+  newest sent entry, even if the row was cut.
 
 **The transcript**
 
@@ -191,9 +192,10 @@ A press whose target has since gone, or that a prompt queued or sent since that 
 never reinterpreted as the next step. Ctrl+C never retracts, refuses a request or gives up on a change. Each retraction,
 draft clear or stop needs a fresh press; ordinary copying, menu handling and typing are unchanged. The editor keeps
 every Escape it acts on, a stale press and a held repeat included, but an idle one, with nothing shown to take back or
-stop, goes on to close a tooltip or put focus help away (R-X7RG1, R-MJM9P). While the conversation is covered or cut off
-nothing can be stopped: Escape still puts an open form away, and is otherwise the editor's only over a prompt still
-shown waiting. `Answer →`, `Minimize` and `Stop turn` beside a form's line take Escape as the editor does.
+stop, goes on to close a tooltip or put focus help away (R-X7RG1, R-MJM9P). While covered or cut off nothing can be
+stopped. Escape still puts an open form away or stays with a waiting prompt. The editor also keeps a fresh Escape aimed
+at stopping work while disconnected. For either stop key show the offline warning in R-ATSYP. `Answer →`, `Minimize` and
+`Stop turn` beside a form's line take Escape as the editor does.
 
 Skip prompts already asked for on this attachment, whether on their way or shown queued. One press never repeats a
 request. A queue update naming the retracted prompt confirms the take-back to each viewer that asked. Even if two
@@ -205,8 +207,9 @@ for again, since the first press may never have reached the host.
 Escape, Ctrl+C and Stop turn go by the frame on screen (R-TS3VJ), and each stop names what that frame showed, so that
 one that arrives late ends nothing newer (R-HCKBW). What a frame showed counts for its own connection only, since turn
 numbers can start again, and is forgotten whenever the conversation is covered, inert, out of view or cut off from its
-stream. A press before the next frame is on screen does nothing. A closed, inert, retired or catching-up surface cannot
-send.
+stream. Only the meaning of each key, without a target, survives for the offline warning. If the link drops while the
+conversation is out of view or inert, take that meaning from the work it then holds. A press before the next live frame
+is on screen does nothing. A closed, inert, retired or catching-up surface cannot send.
 
 Across a reconnect, what a stop or a take-back named is used only to decide whether to leave a note (R-A70GF), never to
 send anything. Since numbers can start again, a turn is then matched by its number and its start time, a permission
@@ -233,6 +236,9 @@ clears a draft. Escape gets there one visible step at a time. The Stop turn butt
 at once. An optional question left on the line changes neither shortcut in the editor.
 
 enforced_by: test:tests/stopping.rs::escape_reaches_idle_with_nothing_typed,
+test:tests/action_notes.rs::offline_stop_respects_editor_priority,
+test:tests/action_notes.rs::offline_stop_follows_work_that_changed_out_of_view,
+test:tests/action_notes.rs::offline_escape_counts_a_change_that_waited_out_of_view,
 test:tests/questions.rs::an_optional_question_leaves_stop_keys_alone,
 test:tests/action_notes.rs::a_stop_follows_a_steer_past_a_later_send,
 test:tests.rs::tab_to_answers_enables_shortcuts_and_escape_returns_to_chat,

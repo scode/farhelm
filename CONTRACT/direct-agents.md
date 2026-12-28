@@ -117,14 +117,15 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   already asked for on this attachment. With none, Escape stops the agent, whatever the editor holds and also while a
   form waits, one action per fresh press (`Ctrl+C` and edge cases in detail). A stop or take-back interrupted by a
   reconnect leaves a note if the refreshed session doesn't show that it worked. The note stays until the user acts or
-  the session shows otherwise. Nothing is retried (exceptions in R-A70GF). The built-in `/clear` never touches waiting
-  prompts (R-QHC43). These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
-  While a blocking form waits (R-YC4WY), Enter keeps the draft and says why and Ctrl+C doesn't stop the turn. Escape
-  puts an open form away first. A child permission alone leaves root messages free to go out. Restart starts with an
-  empty queue. The host warns about each prompt the agent did not get or may not have got and keeps its text for Up,
-  even across Restart, until a new conversation opens or the oldest entries give way with a warning (128 prompts, 1 MiB
-  encoded, exceptions in detail). After a host reboot the app keeps the last queue it saw in memory for copying, with
-  delivery marked unknown when the host cannot settle it.
+  the session shows otherwise. Nothing is retried (exceptions in R-A70GF). When Escape or Ctrl+C tries to stop work
+  while disconnected, say this press did not stop the agent. Send nothing and never retry it. Keep any separate note
+  about an earlier stop. The built-in `/clear` never touches waiting prompts (R-QHC43). These key actions apply only to
+  presses and repeats that dictation has not consumed under R-6VHWT. While a blocking form waits (R-YC4WY), Enter keeps
+  the draft and says why and Ctrl+C doesn't stop the turn. Escape puts an open form away first. A child permission alone
+  leaves root messages free to go out. Restart starts with an empty queue. The host warns about each prompt the agent
+  did not get or may not have got and keeps its text for Up, even across Restart, until a new conversation opens or the
+  oldest entries give way with a warning (128 prompts, 1 MiB encoded, exceptions in detail). After a host reboot the app
+  keeps the last queue it saw in memory for copying, with delivery marked unknown when the host cannot settle it.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to hover disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the terminals'
   web link choice. A shortened path or differing label only toggles the full line (the drawer for a tool title). Name
@@ -856,7 +857,11 @@ its way and that message's turn still runs, the note also says that stopping it 
 stays until the user acts in the chat again or the session shows otherwise (R-A70GF). Nothing is retried. A take-back
 cut off by a reconnect never turns into a stop.
 
+When Escape or Ctrl+C tries to stop work while disconnected, say this press did not stop the agent. Send nothing and
+never retry it. Keep any separate note about an earlier stop.
+
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reboot_queue_survives_leaving_the_session,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::offline_stop_is_separate_from_a_stop_in_flight,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::queue_is_a_busy_turn_action,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::a_stop_follows_a_steer_past_a_later_send,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_saved_steer_can_come_back_beside_a_newer_draft,

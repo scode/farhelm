@@ -66,6 +66,299 @@ fn pending(id: u64, kind: PendingKind) -> Event {
     Event::Snapshot(s)
 }
 
+/// A disconnected press has a known outcome even if the previous one doesn't.
+/// Show both, replay neither and never start the new attachment's stop clock.
+#[gpui::test]
+fn offline_stop_is_separate_from_a_stop_in_flight(cx: &mut TestAppContext) {
+    for (key, name) in [("escape", "Escape"), ("ctrl-c", "Ctrl+C")] {
+        for earlier in [false, true] {
+            for (internal, changed) in [(false, false), (false, true), (true, false), (true, true)]
+            {
+                let mut app = cx.new_app();
+                let mut h = opened(&mut app, running());
+                if earlier {
+                    keys(h.cx, "escape");
+                    assert_eq!(h.sent(), [stop(1)]);
+                }
+                h.present();
+                cut(&mut h, internal);
+                press_shown(h.cx, key, true);
+                assert!(!h.has_element("offline-stop"));
+                keys(h.cx, key);
+                let expected =
+                    format!("{name} didn't stop the agent. The session was disconnected.");
+                assert_eq!(
+                    test_support::announced(h.cx, "offline-stop"),
+                    Some((expected.clone(), gpui::accesskit::Live::Polite))
+                );
+                assert!(h.sent().is_empty());
+                let mut turn = turn_one().unwrap();
+                if changed {
+                    turn.turn = 2;
+                }
+                h.attach(advertising(
+                    snapshot(vec![], Some(turn), vec![]),
+                    settings(),
+                ));
+                note(&mut h, (earlier && !changed).then_some(STOP));
+                assert!(h.activity_painted().contains("Working"));
+                assert_eq!(test_support::label(h.cx, "offline-stop"), Some(expected));
+                keys(h.cx, key);
+                assert_eq!(h.sent(), [stop(if changed { 2 } else { 1 })]);
+                assert!(!h.has_element("offline-stop"));
+                app.quit();
+            }
+        }
+    }
+}
+
+/// The lost link doesn't turn idle keys, taking back a prompt or clearing a
+/// draft into stop attempts. Only a fresh Ctrl+C in the empty editor qualifies.
+#[gpui::test]
+fn offline_stop_respects_editor_priority(cx: &mut TestAppContext) {
+    let mut h = opened(cx, idle());
+    h.present();
+    cut(&mut h, false);
+    keys(h.cx, "escape ctrl-c");
+    assert!(!h.has_element("offline-stop"));
+    h.attach(holding(running(), &["waiting"]));
+    h.choose();
+    h.type_in("draft");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("draft"));
+    h.present();
+    cut(&mut h, false);
+    test_support::select_all_text(h.cx);
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("draft"));
+    assert!(!h.has_element("offline-stop"));
+    keys(h.cx, "right");
+    keys(h.cx, "escape ctrl-c");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some(""));
+    assert!(!h.has_element("offline-stop"));
+    keys(h.cx, "ctrl-c");
+    assert!(h.has_element("offline-stop"));
+    assert!(h.sent().is_empty());
+}
+
+/// Even with a turn on screen before the break, the press must belong
+/// to this chat. Neither an inactive window nor a covered editor qualifies.
+#[gpui::test]
+fn offline_stop_requires_the_active_chat(cx: &mut TestAppContext) {
+    for cover in [Cover::PinnedInactive, Cover::Veil, Cover::Tab] {
+        let mut app = cx.new_app();
+        let mut h = opened(&mut app, running());
+        h.present();
+        let uncover = h.cover(cover);
+        cut(&mut h, false);
+        keys(h.cx, "ctrl-c");
+        assert!(!h.has_element("offline-stop"));
+        uncover(&mut h);
+        keys(h.cx, "ctrl-c");
+        assert!(h.has_element("offline-stop"));
+        assert!(h.sent().is_empty());
+        app.quit();
+    }
+}
+
+/// A chat keeps working after the user switches away. If the link drops there, the chat they come back
+/// to shows newer work than they last saw. Judge the keys by that work, or they'd stay silent
+/// over a running turn or claim they failed to stop an idle agent.
+///
+/// A second outage before the chat is back on screen must also go by the latest attachment's work.
+#[gpui::test]
+fn offline_stop_follows_work_that_changed_out_of_view(cx: &mut TestAppContext) {
+    for (covered, cover) in [("veil", Cover::Veil), ("tab", Cover::Tab)] {
+        for key in ["escape", "ctrl-c"] {
+            for busy in [false, true] {
+                for internal in [false, true] {
+                    for reattached in [false, true] {
+                        let mut app = cx.new_app();
+                        let mut h = opened(&mut app, if busy { idle() } else { running() });
+                        h.present();
+                        let uncover = h.cover(cover);
+                        if reattached {
+                            cut(&mut h, false);
+                            h.attach(if busy { running() } else { idle() });
+                        } else {
+                            h.send(if busy {
+                                turn_one_started()
+                            } else {
+                                turn_one_done()
+                            });
+                        }
+                        assert_eq!(h.read(|v, _| v.transcript().turn().is_some()), busy);
+                        cut(&mut h, internal);
+                        uncover(&mut h);
+                        assert!(h.editor_focused());
+                        keys(h.cx, key);
+                        assert_eq!(
+                            h.has_element("offline-stop"),
+                            busy,
+                            "{covered} {key} {internal} {reattached}"
+                        );
+                        assert!(h.sent().is_empty());
+                        app.quit();
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Escape can give up on a setting or `/clear` only once it has waited long enough for the chat to say so.
+/// A hidden chat isn't drawn, so nothing on screen marks that moment. If the link drops after it, Escape
+/// must still explain itself. A change that hasn't waited that long was never offered (R-DBDAA).
+#[gpui::test]
+fn offline_escape_counts_a_change_that_waited_out_of_view(cx: &mut TestAppContext) {
+    let clear = PendingKind::Clear {
+        can_give_up: true,
+        named: false,
+    };
+    for kind in [PendingKind::Settings, clear] {
+        for cover in [Cover::Veil, Cover::Tab] {
+            for (waited, named) in [
+                (Duration::from_millis(500), false),
+                (Duration::from_secs(5), true),
+            ] {
+                for internal in [false, true] {
+                    let mut app = cx.new_app();
+                    let mut h = opened(&mut app, idle());
+                    h.present();
+                    let uncover = h.cover(cover);
+                    h.send(Event::PendingChanged {
+                        pending: Some(PendingChange { id: 5, kind }),
+                    });
+                    advance(h.cx, waited);
+                    cut(&mut h, internal);
+                    uncover(&mut h);
+                    keys(h.cx, "escape");
+                    assert_eq!(
+                        h.has_element("offline-stop"),
+                        named,
+                        "{kind:?} {waited:?} {internal}"
+                    );
+                    assert!(h.sent().is_empty());
+                    app.quit();
+                }
+            }
+        }
+    }
+}
+
+/// An approval covers a permission request but leaves a turn stoppable.
+/// Offline Escape must make the same distinction without dispatching either.
+#[gpui::test]
+fn offline_stop_distinguishes_a_covered_request_from_a_turn(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::waiting;
+    for busy in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = harness_with(&mut app, vec![waiting(&[])]);
+        h.attach(snapshot(
+            vec![],
+            turn_one().filter(|_| busy),
+            vec![three_way_ask("r1", None)],
+        ));
+        h.choose();
+        h.present();
+        cut(&mut h, false);
+        let uncover = h.cover(Cover::ApprovalCard);
+        keys(h.cx, "escape");
+        assert_eq!(h.has_element("offline-stop"), busy);
+        uncover(&mut h);
+        assert!(h.sent().is_empty());
+        app.quit();
+    }
+}
+
+/// Only the last presented frame can explain the user's intent. A redraw
+/// overtaken by the outage must neither invent a stop nor hide one.
+#[gpui::test]
+fn offline_stop_ignores_an_unpresented_replacement(cx: &mut TestAppContext) {
+    for busy in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = opened(&mut app, if busy { running() } else { idle() });
+        h.present();
+        h.send(if busy {
+            turn_one_done()
+        } else {
+            turn_one_started()
+        });
+        test_support::redraw(h.cx);
+        assert_eq!(h.read(|v, _| v.escape_shows_a_queued_prompt()), None);
+        cut(&mut h, false);
+        keys(h.cx, "escape");
+        assert_eq!(h.has_element("offline-stop"), busy);
+        assert!(h.sent().is_empty());
+        app.quit();
+    }
+}
+
+/// An early draw still gets its callback if the frame request replaces it.
+/// An idle chat that stayed idle on screen must not claim Escape failed.
+#[gpui::test]
+fn offline_stop_rechecks_a_draw_replaced_during_presentation(cx: &mut TestAppContext) {
+    let mut h = opened(cx, idle());
+    h.present();
+    h.send(turn_one_started());
+    test_support::redraw(h.cx);
+    assert_eq!(h.read(|v, _| v.escape_shows_a_queued_prompt()), None);
+    let view = h.view.clone();
+    // As in a platform frame request, no draw intervenes between the
+    // change and the callbacks waiting for the frame.
+    let callbacks = h.cx.update(|window, cx| {
+        view.update(cx, |v, cx| v.deliver_now(turn_one_done(), cx));
+        window.simulate_next_frame(cx)
+    });
+    assert!(callbacks > 0);
+    test_support::redraw(h.cx);
+    cut(&mut h, false);
+    keys(h.cx, "escape ctrl-c");
+    assert!(!h.has_element("offline-stop"));
+    assert!(h.sent().is_empty());
+}
+
+/// The queue can still list a prompt the user already asked for. The next
+/// Escape was offered the turn, so losing the link must explain that press.
+#[gpui::test]
+fn offline_stop_skips_an_already_requested_prompt(cx: &mut TestAppContext) {
+    let mut h = opened(cx, holding(running(), &["waiting"]));
+    keys(h.cx, "escape");
+    assert_eq!(h.sent(), [retract(1)]);
+    h.present();
+    cut(&mut h, false);
+    keys(h.cx, "escape");
+    assert!(h.has_element("offline-stop"));
+    assert!(h.sent().is_empty());
+}
+
+/// A permission or setting alone was never a Ctrl+C target. Only Escape
+/// should explain the failed attempt, even after automatic retries run out.
+#[gpui::test]
+fn offline_stop_over_a_request_or_change_is_escape_only(cx: &mut TestAppContext) {
+    for state in [
+        snapshot(vec![], None, vec![three_way_ask("r1", None)]),
+        pending(5, PendingKind::Settings),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = opened(&mut app, state.clone());
+        for (fault, ms) in (1..).zip(RUNGS) {
+            h.undecodable();
+            h.restart_after(fault, ms);
+            h.attach(state.clone());
+        }
+        h.choose();
+        advance(h.cx, Duration::from_secs(2));
+        h.present();
+        h.undecodable();
+        h.ended_on_the_undecodable_band();
+        keys(h.cx, "ctrl-c");
+        assert!(!h.has_element("offline-stop"));
+        keys(h.cx, "escape");
+        assert!(h.has_element("offline-stop"));
+        app.quit();
+    }
+}
+
 /// A reused ID alone is insufficient to identify a request or turn. In contrast
 /// the Settings ID can advance without releasing the wait Escape named.
 #[gpui::test]

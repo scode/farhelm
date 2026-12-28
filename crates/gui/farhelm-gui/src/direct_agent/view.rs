@@ -1662,6 +1662,30 @@ struct Stoppable {
     pending: Option<u64>,
 }
 
+/// What the keys meant just before a disconnect. Keep no IDs. A later
+/// attachment can reuse them and this evidence is only for feedback.
+#[derive(Default, PartialEq)]
+struct OfflineStop {
+    escape: bool,
+    request_only: bool,
+    interrupt: bool,
+}
+
+impl OfflineStop {
+    /// Escape asks for the newest unconfirmed send back first. Ctrl+C
+    /// can still be aimed at its turn (R-DBDAA).
+    fn from_frame(shown: &Stoppable) -> Self {
+        let interrupt = shown.turn.is_some() || shown.starting.is_some();
+        Self {
+            escape: shown.sending.is_none()
+                && shown.held.is_none()
+                && (interrupt || shown.request.is_some() || shown.pending.is_some()),
+            request_only: !interrupt && shown.request.is_some(),
+            interrupt,
+        }
+    }
+}
+
 /// Which key asks for a stop ([`DirectAgentView::stop_shown`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StopKey {
@@ -2296,6 +2320,10 @@ pub struct DirectAgentView {
     /// ([`DirectAgentView::tab_hidden`]), inert, cut off from its stream or under the reconnect card. The frame that
     /// uncovers it usually shows the same things, and would otherwise count as on screen before it is.
     escape_frame: ActionFrame<Stoppable, u64>,
+    offline_stop: OfflineStop,
+    /// A fast reconnect must leave the refusal readable. The next edit,
+    /// submission or actual stop retires it independently of the action log.
+    offline_warning: Option<StopKey>,
     /// Only the turn and connection affect where Enter goes. A second steer
     /// needn't wait for the first one's sending row to reach the screen.
     prompt_frame: ActionFrame<Option<u64>, u64>,
@@ -2569,6 +2597,8 @@ impl DirectAgentView {
             live: false,
             transcript: Transcript::default(),
             escape_frame: ActionFrame::default(),
+            offline_stop: OfflineStop::default(),
+            offline_warning: None,
             prompt_frame: ActionFrame::default(),
             queue_focus: cx.focus_handle().tab_stop(true),
             stopped_prompt: None,
@@ -2868,16 +2898,31 @@ impl DirectAgentView {
     /// redraws a changed window ([`crate::prompt::when_shown`]), so a frame drawn for a key can be replaced by one with
     /// the veil or another connection's transcript, or by another tab, without ever going up (R-TS3VJ). Then nothing is
     /// recorded, and the next uncovered render tries again.
-    fn note_conversation(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn note_conversation(&mut self, keys: OfflineStop, window: &Window, cx: &mut Context<Self>) {
         self.drawn_connection = self.conversation_uncovered().then_some(self.connection);
-        if self.drawn_connection.is_none() || self.conversation_shown() {
+        if self.drawn_connection.is_none()
+            || (self.conversation_shown() && keys == self.offline_stop)
+        {
             return;
         }
+        let connection = self.connection;
         let view = cx.weak_entity();
         crate::prompt::when_shown(window, move |_, cx| {
             let _ = view.update(cx, |view, _| {
-                if view.conversation_uncovered() && view.drawn_connection == Some(view.connection) {
+                if view.conversation_uncovered()
+                    && view.connection == connection
+                    && view.drawn_connection == Some(connection)
+                {
                     view.shown_connection = view.connection;
+                    // A turn can end after an early draw but before this callback.
+                    // Only keep the key meanings if the redraw would agree.
+                    let naming = matches!(
+                        view.activity_state().status,
+                        ActivityStatus::Unconfirmed | ActivityStatus::Opening(_)
+                    );
+                    if keys == OfflineStop::from_frame(&view.stoppable_drawn(naming)) {
+                        view.offline_stop = keys;
+                    }
                 }
             });
         });
@@ -3421,6 +3466,8 @@ impl DirectAgentView {
                     .run
                     .is_none_or(|run| run.check(Some(snapshot.run)).is_ok());
                 if !same_run {
+                    self.offline_stop = OfflineStop::default();
+                    self.offline_warning = None;
                     self.unanswered = None;
                     self.clear_back = false;
                     self.clear_refusal = None;
@@ -3586,6 +3633,8 @@ impl DirectAgentView {
         // Whatever kept `/clear` from running went with the agent, and so did the editor to follow the line's advice in
         // and to dismiss it with.
         if self.closed().is_some() {
+            self.offline_stop = OfflineStop::default();
+            self.offline_warning = None;
             self.clear_refusal = None;
         }
         // Settings arrive by a snapshot or a live update, both of which come through here.
@@ -3664,6 +3713,7 @@ impl DirectAgentView {
     /// The unanswered change stays until that snapshot replaces it ([`Self::follow_unanswered`]), so that a `/clear`
     /// keeps its time. Nothing shows it or acts on it before then.
     fn forget_stops(&mut self) {
+        self.escape_frame.clear();
         self.stopped_prompt = None;
         self.stopping = None;
     }
@@ -3860,6 +3910,7 @@ impl DirectAgentView {
 
     /// The attachment is live: the reconnect card goes, and a restart's fault count is forgotten once it stays live.
     fn went_live(&mut self, cx: &mut Context<Self>) {
+        self.offline_stop = OfflineStop::default();
         self.live = true;
         self.dispatch_held();
         // The catch-up can draw this connection's request behind the reconnect card. Its guard starts once the card is
@@ -3892,8 +3943,25 @@ impl DirectAgentView {
         }
     }
 
+    /// Work can change while the chat is hidden or inert, with no live frame to record it. The frame that comes back
+    /// offline shows that newer work, so judge the keys by it (R-DBDAA). Call this while the ending attachment still
+    /// counts as live. A chat on screen keeps what its last presented frame meant.
+    fn note_unseen_work(&mut self, cx: &App) {
+        if self.is_live() && (self.hidden || self.inert) {
+            // A hidden chat isn't drawn, which stops the clock its unanswered changes age by. The
+            // frame that comes back would have named one that waited long enough meanwhile.
+            self.drawn_instant = Some(cx.background_executor().now());
+            let naming = matches!(
+                self.activity_state().status,
+                ActivityStatus::Unconfirmed | ActivityStatus::Opening(_)
+            );
+            self.offline_stop = OfflineStop::from_frame(&self.stoppable_drawn(naming));
+        }
+    }
+
     /// The stream moved to `state`. The recovery bookkeeping is the attached terminal's (`stream_changed` there).
     fn stream_changed(&mut self, state: StreamState, cx: &mut Context<Self>) {
+        self.note_unseen_work(cx);
         // A snapshot can show a pending setting before ReplayComplete.
         // Losing that attachment interrupts it again, even during catch-up.
         self.actions.borrow_mut().interrupted();
@@ -3902,7 +3970,6 @@ impl DirectAgentView {
         }
         self.live = false;
         self.forget_stops();
-        self.escape_frame.clear();
         self.prompt_frame.clear();
         self.caught_up = false;
         self.catch_up = None;
@@ -3978,6 +4045,7 @@ impl DirectAgentView {
     /// error with Reconnect, as the terminal does for a message its grid model refused (R-48NJ4). The transcript stays
     /// as it was until the restart's snapshot replaces it.
     fn fail(&mut self, error: &str, cx: &mut Context<Self>) {
+        self.note_unseen_work(cx);
         self.actions.borrow_mut().interrupted();
         self.interrupt_voice(Stopped::Disconnected, cx);
         let failed = self.recovery.is_some();
@@ -4452,6 +4520,7 @@ impl DirectAgentView {
         self.attachment_refusal = None;
         self.late_paste = false;
         self.clear_refusal = None;
+        self.offline_warning = None;
         // Sending is the user looking at the newest rows: follow them again.
         self.jump = true;
         cx.notify();
@@ -4480,8 +4549,8 @@ impl DirectAgentView {
     /// The answer says whether the press was the editor's, which keeps it from going on to close a tooltip or put focus
     /// help away (R-X7RG1, R-MJM9P): every press aimed at something the user was shown, or made while what they saw is
     /// unknown, is the editor's even when it does nothing. Only an idle press is not. With the conversation covered or
-    /// cut off nothing can be stopped, so there a press is the editor's only over an open form, which it puts away, or
-    /// a prompt that still shows waiting. A held repeat is the editor's too and does nothing, since each press acts on
+    /// cut off nothing can be stopped. Keep the press to put away a form, protect a waiting prompt or explain why the
+    /// stop didn't go out. A held repeat is the editor's too and does nothing, since each press acts on
     /// what the last one left. An open command menu comes before all of this, repeats included: closing it is the layer
     /// manager's.
     pub(super) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -4500,8 +4569,11 @@ impl DirectAgentView {
                 true
             }
             None => {
-                self.outbox.borrow().entries.iter().any(|e| e.sending())
-                    || !self.transcript.held().is_empty()
+                let waiting = self.outbox.borrow().entries.iter().any(|e| e.sending())
+                    || !self.transcript.held().is_empty();
+                // The queue still includes prompts already asked for. The
+                // presented offer skipped those and can be a stop instead.
+                self.warn_offline(StopKey::Escape, window, cx) || waiting
             }
         };
         cx.notify();
@@ -4682,6 +4754,7 @@ impl DirectAgentView {
             place: None,
         });
         if ask {
+            self.offline_warning = None;
             self.send_stop(StopTarget::Queued {
                 prompt_id: id.to_owned(),
             });
@@ -4714,10 +4787,41 @@ impl DirectAgentView {
             None => {
                 if let Some(shown) = self.stoppable() {
                     self.stop_shown(&shown, StopKey::CtrlC, cx);
+                } else {
+                    self.warn_offline(StopKey::CtrlC, window, cx);
                 }
             }
         }
         cx.notify();
+    }
+
+    /// A local refusal is all this press can do. In particular it mustn't
+    /// settle an earlier stop whose outcome we still don't know.
+    /// A cover can leave focus in the editor. Check it even when the key
+    /// reached us, and include outages waiting for a manual reconnect.
+    fn warn_offline(&mut self, key: StopKey, window: &Window, cx: &App) -> bool {
+        let aimed = match key {
+            StopKey::Escape => self.offline_stop.escape,
+            StopKey::CtrlC => self.offline_stop.interrupt,
+        };
+        if aimed
+            && !self.is_live()
+            && !self.retired
+            && !self.hidden
+            && !self.inert
+            && !crate::layers::focus_layer_open(window, cx)
+            && self.closed().is_none()
+            && ticker::is_active(window, cx)
+        {
+            // As in stop_shown, the card covers a permission request alone.
+            // Consume that Escape without claiming it tried to stop a turn.
+            if key == StopKey::Escape && self.offline_stop.request_only && approval_card_open(cx) {
+                return true;
+            }
+            self.offline_warning = Some(key);
+            return true;
+        }
+        false
     }
 
     /// Stop what the frame on screen showed (R-DBDAA, R-HCKBW): the turn of a prompt on its way, which is the newer, or
@@ -4821,6 +4925,7 @@ impl DirectAgentView {
     /// Ask for a stop, and remember what was asked and when, for the activity line (R-ATSYP). Asking again for the same
     /// thing keeps the first time.
     fn stop(&mut self, target: StopTarget, cx: &App) {
+        self.offline_warning = None;
         let now = cx.background_executor().now();
         let turn = match &target {
             StopTarget::Turn { turn } => Some(*turn),
@@ -5557,6 +5662,7 @@ impl DirectAgentView {
         self.editor_used(cx);
         self.invalidate_voice_steer();
         self.apply_draft_edit(start, cx);
+        self.offline_warning = None;
         self.clear_refusal = None;
         self.late_paste = false;
         self.follow_slash(true, window, cx);
@@ -10597,8 +10703,9 @@ impl DirectAgentView {
     }
 
     /// No warning can replace another or scroll away with the transcript (R-1S9PD, R-A70GF): the note about a prompt
-    /// that may not have gone, its file reminder, the action note, the editor's refusal of a submission or command, an attachment
-    /// refusal and a paste that came too late each get a row of their own, in that order above the editor.
+    /// that may not have gone, its file reminder, the action note, the warning about a stop pressed while disconnected,
+    /// the editor's refusal of a submission or command, an attachment refusal and a paste that came too late each get a
+    /// row of their own, in that order above the editor.
     /// A quoted prompt or typed value can fill the pane, so limit those previews to two wrapped lines
     /// while keeping the whole line that names the prompt
     /// ([`with_prompt`]) in the sentence's escaped accessible name. What a note says beside the quote comes before it, so
@@ -10644,6 +10751,21 @@ impl DirectAgentView {
                     .line_clamp(2)
                     .text_ellipsis()
                     .into_any_element(),
+            );
+        }
+        if let Some(key) = self.offline_warning {
+            let text = match key {
+                StopKey::Escape => "Escape didn't stop the agent. The session was disconnected.",
+                StopKey::CtrlC => "Ctrl+C didn't stop the agent. The session was disconnected.",
+            };
+            rows.push(
+                warning(
+                    "offline-stop-row",
+                    HostSentence::new("offline-stop")
+                        .text(text)
+                        .announced(gpui::accesskit::Live::Polite),
+                )
+                .into_any_element(),
             );
         }
         if let Some(refusal) = &self.refusal {
@@ -11132,8 +11254,9 @@ impl Render for DirectAgentView {
             });
         let local = self.local_rows();
         // Record what this frame shows a press can stop or take back, for once it is on screen.
-        if self.conversation_uncovered() {
+        let keys = if self.conversation_uncovered() {
             let shown = self.stoppable_drawn(naming_unanswered);
+            let keys = OfflineStop::from_frame(&shown);
             self.escape_frame.capture(shown, self.connection, window);
             if self.steers() {
                 self.prompt_frame
@@ -11141,11 +11264,13 @@ impl Render for DirectAgentView {
             } else {
                 self.prompt_frame.clear();
             }
+            keys
         } else {
             self.escape_frame.clear();
             self.prompt_frame.clear();
-        }
-        self.note_conversation(window, cx);
+            OfflineStop::default()
+        };
+        self.note_conversation(keys, window, cx);
         // Before any snapshot the pane says it is catching up, unless a notice says why it is not. A status, as the
         // terminal's reconnecting card is, so a screen reader hears the pane is not empty but still loading (R-R6TZG).
         // It flows below the experimental notice, which wraps to several lines in a narrow pane or at a large text size.
