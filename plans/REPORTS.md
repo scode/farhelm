@@ -12,3 +12,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`codex-context-meter`](reports/codex-context-meter.report.md) landed 2026-12-28 in #7128: Show context used in Codex sessions and retain the reading through supervisor updates.
 - [`conversation-recovery-messages`](reports/conversation-recovery-messages.report.md) landed 2026-12-28 in #7130: Explain why a chat can't be restored and what Delete would remove.
 - [`delete-refusal-messages`](reports/delete-refusal-messages.report.md) landed 2026-12-28 in #7129: Distinguish an exited shell awaiting cleanup from an unreachable helper when Delete refuses.
+- [`accurate-recall-hints`](reports/accurate-recall-hints.report.md) landed 2026-12-28 in #7152: Show the Up hint for returned messages only when the editor can browse history.
