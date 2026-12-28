@@ -14,7 +14,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 09cffb] `launcher-choices-and-undo.md` — Guard launcher tab changes, rank matching setups, explain replacement and restore unanswered setup questions on Undo.
 - [pending] `launcher-draft-exit-warning.md` — Warn before losing a first message.
 - [in-flight 7c801b] `mac-uninstall-app-path.md` — Point to the right Mac app during uninstall.
-- [pending] `helper-and-hook-guidance.md` — Explain which folder a helper will use.
+- [in-flight b0462f] `helper-and-hook-guidance.md` — Explain which folder a helper will use.
 - [pending] `explain-installed-hooks.md` — Correct the conversation tracking guides.
 - [pending] `measure-codex-input.md` — Measure typing and scrolling in long Codex chats.
 - [pending] `safe-approval-return.md` — Return safely from an approval request.
