@@ -2,4 +2,3 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`order-configuration-transfer-results`](reports/order-configuration-transfer-results.report.md) landed 2026-12-28 in #7097: Keep import results through picker cancellation and record transfer failures before a waiting close resumes.
