@@ -181,6 +181,9 @@ A repo-wide rename, sweep, refresh or cleanup leaves these alone; each changes o
 
 ## Code rules
 
+Make short UI operations modal or equivalent. Before UI design or review, read `.agents/spec-compliance-review.md`,
+"Short UI operations".
+
 Per-harness behavior lives in the places mapped by `crates/farhelm-supervisor/src/agent_kind/mod.rs` module docs — read
 that map before changing it. Never write `kind == X`, `matches!` over specific harnesses, or a `_` arm over harnesses in
 shared code (each silently misclassifies new harnesses).

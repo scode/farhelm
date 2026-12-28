@@ -250,6 +250,9 @@ say so and review against the applicable rules and its recorded decisions, witho
 
 ## Checks beyond the verdicts
 
+For a UI action, apply "Short UI operations" below at planning, execution and landing. Include the answer in the concern
+checks even if the change touches no spec file.
+
 **Manifest honesty.** The module manifests (the TOML front matter of each CONTRACT) and the participant lists in
 `SHARED/` files decide routing. Check that every module whose code the change touches declares the product parts or
 pinned root-part rules it can affect (`implements` or `implements_rules` means the module can change whether those
@@ -340,6 +343,29 @@ other plans' ranges. Use those additional listings as indexes to find intersecti
 against this plan and the rules it relies on, expanding the relevant details. This does not narrow the plan's own
 assigned reading. Name the originating range in each such finding. The general cross-plan review stays with the landing
 round; do not repeat it.
+
+## Short UI operations
+
+When designing or changing a user action that normally finishes quickly, make it modal or equivalent. A small local file
+write or an ordinary round trip to the helm is worth waiting for. Let the work run asynchronously so the UI can repaint
+and respond. Keep the user in the affected dialog or task until the result is known and any failure is shown. Use the
+existing busy state or dialog if it suffices. Leave unrelated work alone.
+
+For example, disabling Export alone still lets someone leave the page, change a setting and close Settings during the
+write. Prevent that overlap in both orders, including from the keyboard. Keep deliberate cancellation where supported.
+Remove code and tests that only handle sequences the change makes impossible. Keep safeguards for events that can still
+happen, such as a disconnect.
+
+Before adding machinery to handle actions finishing out of order, ask which actions actually need to overlap. Judge
+duration by ordinary use. A hypothetical slow disk or the fact that the implementation awaits a reply doesn't make an
+action long-running. A build that routinely takes minutes is a different case.
+
+In the plan and review, say what prevents overlap, or what makes the operation long-running. For short operations, flag
+new, unapproved overlap or needless work to support it as `fix in this work`. An agent cannot choose an exception. Where
+the spec already requires overlap, preserve that guarantee and surface any conflict. Otherwise only an explicit
+maintainer decision for that case permits it. Council advice cannot grant this authorization. If an exception is needed,
+explain what the user gains by moving on immediately and what handling that requires, and mark it
+`needs the maintainer`.
 
 ## Disagreements
 
