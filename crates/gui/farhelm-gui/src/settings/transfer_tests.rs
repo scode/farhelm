@@ -25,7 +25,6 @@ use gpui::{
     size,
 };
 
-use super::Section;
 use super::choices::Choice;
 use super::tests::{
     BOTH, CHECKOUTS_FAILED, DIALOG_BODY, Field, PROGRAM, appearance_chosen, checkouts_row,
@@ -34,9 +33,10 @@ use super::tests::{
     switch_on,
 };
 use super::transfer::{
-    CREDENTIALS_ID, EXPORT_CARD_ID, EXPORT_ID, EXPORT_OUTCOME_ID, IMPORT_CARD_ID, IMPORT_ID,
-    IMPORT_OUTCOME_ID, TUNNELS_ID,
+    CREDENTIALS_ID, Control, EXPORT_CARD_ID, EXPORT_ID, EXPORT_OUTCOME_ID, IMPORT_CARD_ID,
+    IMPORT_ID, IMPORT_OUTCOME_ID, LineEvent, TUNNELS_ID,
 };
+use super::{Section, SettingsDialog};
 use crate::actions::THIS_PLATFORM;
 use crate::hosts::status;
 use crate::notices::{DroppedTransfer, Notice};
@@ -1466,7 +1466,8 @@ fn choosing_a_file_takes_back_a_close_that_is_still_waiting(cx: &mut TestAppCont
 
 /// R-818J3 and R-0GZCQ: a file the helm cannot read opens no question, so the line in its card is all the user
 /// gets. Specified: in a window of the smallest size, with the panel open, move to Sessions and choose a file: the
-/// page is back, and when the helm refuses the file the line that says why is on screen.
+/// page is back, and when the helm refuses the file the line that says why is on screen. No close was waiting
+/// for this failure, so it must not stop a later one.
 #[gpui::test]
 fn a_chosen_file_the_helm_refuses_says_so_in_view(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_transfer(cx);
@@ -1484,6 +1485,8 @@ fn a_chosen_file_the_helm_refuses_says_so_in_view(cx: &mut TestAppContext) {
     let line = label_of(cx, IMPORT_OUTCOME_ID).expect("the refusal's line");
     assert!(line.ends_with("not a Farhelm configuration"), "{line}");
     assert_outcome_in_view(cx, "after the refusal");
+    keys(cx, "escape");
+    assert!(!any_open(cx));
 }
 
 /// R-818J3, R-2805S and R-97RYH: choosing a file must not put a second question over one the user still has to answer,
@@ -2468,6 +2471,239 @@ fn the_import_key_is_released_when_the_request_ends_even_without_the_page(cx: &m
 }
 
 // ---- Inspection, close and the checkbox ------------------------------------------------------------------------------
+
+/// Opening the picker commits to nothing. Keep the last refusal through a cancel, then replace it with progress
+/// when the next check starts. Cancelling the resulting question must not uncover an old refusal under the progress.
+#[gpui::test]
+fn cancelling_the_file_picker_keeps_the_import_result(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    hold_the_open_panel(cx);
+    Panel::Open.answer(cx, Some(bundle_file()));
+    one_inspection(&mut fake).answer(Err(TransferError::Refused {
+        status: 422,
+        message: "invalid bundle".into(),
+    }));
+    settle(cx);
+    let refusal = label_of(cx, IMPORT_OUTCOME_ID).expect("the first inspection failed");
+    assert!(refusal.ends_with("invalid bundle"), "{refusal}");
+
+    hold_the_open_panel(cx);
+    assert_eq!(label_of(cx, IMPORT_OUTCOME_ID).as_ref(), Some(&refusal));
+    Panel::Open.answer(cx, None);
+    assert!(fake.take().is_empty());
+    assert_eq!(label_of(cx, IMPORT_OUTCOME_ID), Some(refusal));
+
+    hold_the_open_panel(cx);
+    Panel::Open.answer(cx, Some(bundle_file()));
+    assert_eq!(
+        label_of(cx, IMPORT_OUTCOME_ID).as_deref(),
+        Some("Checking the file…")
+    );
+    one_inspection(&mut fake).answer(Ok(inspection("1", "1")));
+    settle(cx);
+    assert!(drawn(cx, "settings-import-file"));
+    click(cx, "prompt-cancel");
+    assert!(!drawn(cx, "prompt"));
+    assert!(!drawn(cx, IMPORT_OUTCOME_ID));
+    click(cx, "settings-close");
+    assert!(
+        !any_open(cx),
+        "the successful check released the close hold"
+    );
+}
+
+/// Deliver the same failures to a close waiting on the transfer alone or alongside a preference save.
+fn refuse_transfer(panel: Panel, request: FakeTransfer, cx: &mut VisualTestContext) {
+    match (panel, request) {
+        (Panel::Save, FakeTransfer::ExportConfig { answer, .. }) => fail_export(answer, cx),
+        (Panel::Open, FakeTransfer::InspectConfigImport { answer, .. }) => {
+            answer.answer(Err(TransferError::Refused {
+                status: 422,
+                message: "invalid bundle".into(),
+            }));
+            settle(cx);
+        }
+        (_, other) => panic!("unexpected transfer for {panel:?}: {other:?}"),
+    }
+}
+
+/// A failure stops the close waiting for it and reveals the right card from another page. The final frame alone
+/// can't tell whether Settings resumed the close too early and the independent unseen-export guard caught it.
+/// Use real text because the warning's wrapping determines which card fits (R-VE9DD).
+#[test]
+fn a_waiting_close_receives_the_transfer_failure_before_paint() {
+    for (panel, button) in [
+        (Panel::Save, Control::Export),
+        (Panel::Open, Control::Import),
+    ] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let (mut fake, cx) = open_transfer(cx);
+            // Leave too little room to show both cards so revealing the wrong button can clip the failure.
+            click(cx, CREDENTIALS_ID);
+            assert_eq!(switch_on(cx, CREDENTIALS_ID), Some(true));
+            panel.ask(cx);
+            panel.answer(cx, Some(bundle_file()));
+            let mut requests = fake.take();
+            assert_eq!(requests.len(), 1, "{requests:?}");
+            let request = requests.remove(0);
+            cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+            settle(cx);
+            click_section(cx, Section::Sessions);
+            keys(cx, "escape");
+            assert_away(cx, false);
+
+            // GPUI delivers to subscribers in registration order. Observe the same two events just after Settings
+            // handles each, before a frame can consume the scroll request or count the failure as seen.
+            let received = Rc::new(RefCell::new(Vec::new()));
+            let record = received.clone();
+            let subscription = cx.update(|_, cx| {
+                let dialog =
+                    crate::layers::last_opened::<SettingsDialog>(cx).expect("Settings is open");
+                let dialog = dialog.read(cx);
+                let page = dialog.transfer.clone().unwrap();
+                assert!(dialog.close_waiting.is_some() && page.read(cx).holds_close());
+                assert!(!dialog.unseen_export_failure);
+                cx.subscribe(&page, move |page, event: &LineEvent, cx| {
+                    let dialog = crate::layers::last_opened::<SettingsDialog>(cx)
+                        .expect("Settings stayed open");
+                    let dialog = dialog.read(cx);
+                    assert_eq!(dialog.unseen_export_failure, button == Control::Export);
+                    match event {
+                        LineEvent::Settled { refused } => {
+                            assert_eq!(*refused, Some(button));
+                            assert!(!page.read(cx).holds_close());
+                            assert!(dialog.close_waiting.is_none());
+                            assert_eq!(dialog.shown, Section::Transfer);
+                            assert!(dialog.close_scroll.is_some());
+                            record.borrow_mut().push("settled");
+                        }
+                        _ => {
+                            assert!(matches!(
+                                (button, event),
+                                (Control::Export, LineEvent::ExportChanged { failed: true })
+                                    | (Control::Import, LineEvent::ImportChanged)
+                            ));
+                            assert!(
+                                page.read(cx).holds_close(),
+                                "an operations notification must still wait"
+                            );
+                            assert!(dialog.close_waiting.is_some());
+                            assert_eq!(dialog.shown, Section::Sessions);
+                            record.borrow_mut().push("line");
+                        }
+                    }
+                })
+            });
+            refuse_transfer(panel, request, cx);
+            drop(subscription);
+            assert_eq!(*received.borrow(), ["line", "settled"]);
+            match panel {
+                Panel::Save => close_after_failure(cx),
+                Panel::Open => {
+                    assert_eq!(heading(cx).as_deref(), Some("Export & import"));
+                    assert!(!drawn(cx, "prompt"));
+                    let line = label_of(cx, IMPORT_OUTCOME_ID).expect("inspection refusal");
+                    assert!(line.ends_with("invalid bundle"), "{line}");
+                    assert_outcome_in_view(cx, "after the waiting close");
+                    click(cx, "settings-close");
+                    assert!(
+                        !any_open(cx),
+                        "the refusal applied to the earlier close only"
+                    );
+                }
+            }
+        });
+    }
+}
+
+/// Another save can keep the first close pending after the transfer fails. A new Close must still
+/// wait for that save, but reading the failure and asking again retires the earlier refusal.
+#[gpui::test]
+fn a_second_close_waits_only_for_the_remaining_save(cx: &mut TestAppContext) {
+    for panel in [Panel::Open, Panel::Save] {
+        let (mut fake, served) = FakeTransfers::new();
+        let (mut helm, cx, _) =
+            open_rail_serving(cx, &Preferences::default(), Vec::new(), Some(served));
+        open_settings(cx);
+        panel.ask(cx);
+        panel.answer(cx, Some(bundle_file()));
+        let mut requests = fake.take();
+        assert_eq!(requests.len(), 1, "{requests:?}");
+        click_section(cx, Section::Sessions);
+        click(cx, Choice::ColorTerminalFrames.id());
+        let (save, _) = one_save(&mut helm);
+        keys(cx, "escape");
+        cx.update(|_, cx| {
+            let dialog =
+                crate::layers::last_opened::<SettingsDialog>(cx).expect("Settings is open");
+            assert!(
+                dialog.read(cx).close_waiting.is_some(),
+                "Escape started the first close"
+            );
+        });
+        refuse_transfer(panel, requests.remove(0), cx);
+        assert_away(cx, false);
+        click_section(cx, Section::Transfer);
+        match panel {
+            Panel::Save => assert_export_shown(cx),
+            Panel::Open => assert!(
+                label_of(cx, IMPORT_OUTCOME_ID)
+                    .unwrap()
+                    .ends_with("invalid bundle")
+            ),
+        }
+        click(cx, "settings-close");
+        assert!(any_open(cx), "the switch save is still running");
+        push(
+            &mut helm,
+            &Preferences {
+                color_terminal_frames: Some(true),
+                ..Preferences::default()
+            },
+            cx,
+        );
+        helm.reply(save, 204, None);
+        settle(cx);
+        assert!(
+            !any_open(cx),
+            "the finished {panel:?} failure belonged to the first close"
+        );
+    }
+}
+
+/// Search after Escape withdraws the waiting close even if the export succeeds. A failure must leave that search
+/// alone too, but must still stop the next close until the user sees the line.
+#[gpui::test]
+fn input_takes_back_a_close_waiting_for_export(cx: &mut TestAppContext) {
+    for failed in [false, true] {
+        let (mut fake, cx) = open_transfer(cx);
+        hold_save_panel(cx);
+        let answer = start_export(&mut fake, cx);
+        keys(cx, "escape");
+        cx.update(|_, cx| {
+            let dialog =
+                crate::layers::last_opened::<SettingsDialog>(cx).expect("Settings is open");
+            assert!(dialog.read(cx).close_waiting.is_some());
+        });
+        move_on(cx, true);
+        if failed {
+            fail_export(answer, cx);
+        } else {
+            answer.answer(Ok(()));
+            settle(cx);
+        }
+        assert_away(cx, true);
+        if failed {
+            assert_marked(cx);
+        }
+        click(cx, "settings-close");
+        if failed {
+            close_after_failure(cx);
+        } else {
+            assert!(!any_open(cx));
+        }
+    }
+}
 
 /// R-NR1D5 and R-4EZSC: a close asked while the helm inspects the file must wait for it, and the question must then
 /// not open over a closing Settings (R-51X61). Specified: with an inspection out, Escape leaves Settings open; once the

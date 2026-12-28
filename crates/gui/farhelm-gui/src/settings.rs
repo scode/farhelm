@@ -1159,8 +1159,8 @@ impl SettingsDialog {
         if section == Section::Transfer && self.transfer.is_none() {
             let (dialog, handle) = (cx.weak_entity(), self.window);
             let page = cx.new(|cx| transfer::Transfer::new(dialog, handle, cx));
-            cx.subscribe_in(&page, window, |dialog, _, event, window, cx| {
-                dialog.transfer_changed(event, window, cx);
+            cx.subscribe_in(&page, window, |dialog, page, event, window, cx| {
+                dialog.transfer_changed(page, event, window, cx);
             })
             .detach();
             self.transfer = Some(page);
