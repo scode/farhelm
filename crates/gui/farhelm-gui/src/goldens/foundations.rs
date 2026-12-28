@@ -1073,7 +1073,7 @@ pub(super) fn upgrade_highlights_opt_out_notice(
 }
 
 /// Repeated interruptions can show identical banners with separate Dismiss buttons. Include a blank title and a
-/// named session's waiting batch to pin both forms of the destination clause and the summary of extra files.
+/// named session's waiting batch so the picture covers the optional title and the full list of files.
 pub(super) fn interrupted_upload_notices(
     _: &SceneState,
     _: &mut Window,

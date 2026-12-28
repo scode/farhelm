@@ -631,7 +631,11 @@ pub(crate) fn notice_banners(
     cx: &mut App,
 ) -> impl IntoElement {
     let scroll = scroll_handle("window-notice-scroll".into(), window, cx);
-    if reveal_latest {
+    // An interrupted batch can fill more than the whole region. Reveal its outcome first in that case.
+    // scroll_to_item measures direct children, so each banner needs to be a child of the scrolling div.
+    if reveal_latest && matches!(posted.last(), Some((_, Notice::InterruptedUpload(_)))) {
+        scroll.scroll_to_item(posted.len() - 1);
+    } else if reveal_latest {
         scroll.scroll_to_bottom();
     }
     let banners = div()
@@ -643,12 +647,7 @@ pub(crate) fn notice_banners(
         .min_h_0()
         .max_h(relative(0.5))
         .overflow_y_scroll()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .children(posted.into_iter().map(banner)),
-        );
+        .children(posted.into_iter().map(banner));
     crate::focus::scroll_region(scroll_from_controls(banners, &scroll), &scroll)
 }
 

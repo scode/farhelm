@@ -354,8 +354,8 @@ linux/hosts-shown-with-a-host-chosen--dark.png 05f770e14ceb080f5a76ee3f9a1acc9a9
 linux/hosts-shown-with-a-host-chosen--light.png 7d9b73326d76e6f6ff1cd9be9907d08c191c18a2
 linux/inline-prompt--dark.png 1a272bb71daabee284fe8f66933d4908bd663747
 linux/inline-prompt--light.png 77a1cb7c484bf3d8a4c2f638c60f1b27a4f3016b
-linux/interrupted-upload-notices--dark.png 114f78c0d9ab68f4ef267b95738fbf8450301c24
-linux/interrupted-upload-notices--light.png ea8162565e66f9dac09deba650d66219176bb269
+linux/interrupted-upload-notices--dark.png 7245d6602ebc1ff13298f5fbba5406deb0079154
+linux/interrupted-upload-notices--light.png c1a095d7562bb0f75fb8d0cff64ff07571be7c6e
 linux/kept-recording-notices--dark.png 56c4025610ef5a1a7871ad86e25e1464ec10dfe9
 linux/kept-recording-notices--light.png 5ba0b1f528cdced3ff8deb876014dc8851408a73
 linux/keyboard-shortcuts-dialog--dark.png 56d86c26c6e6fa618639c585af4367278d2f1162
@@ -520,8 +520,8 @@ linux/rename-dialog--dark.png 436eaa76212ca0edf2831c1f171b029fedbe49e6
 linux/rename-dialog--light.png 742089c644bf2fd1a0e337f8e5e8554b8a169d90
 linux/rename-group-dialog--dark.png 45d51baa3fb6ba56f7f201388b9f821fb066ea2c
 linux/rename-group-dialog--light.png 80ff4690828818457f92853ac239948108ad72ab
-linux/restored-notice-stack--dark.png bc8759d9e9c25d73226ab491860fea38d4e00112
-linux/restored-notice-stack--light.png 922fc359154973b45b8c0b16ed22c0017c5d9b23
+linux/restored-notice-stack--dark.png 382e930e3bc23ccedc2ae510f27235204237e015
+linux/restored-notice-stack--light.png a72993f97ea85285166910cafc86511144629049
 linux/row-delete-confirmation--dark.png 914da4dee9e5f5759381921e8cc43a4469afc9c7
 linux/row-delete-confirmation--light.png 6bd4b42776f1510b4953e3d7f3540bf0ebab9fc8
 linux/scroll-box--dark.png 30924a80902d5f6d799e005c0fb8529f62a7b559
@@ -550,8 +550,8 @@ linux/session-flag-agent-trust-hints--dark.png 4036d5b255c9cb8957abe6b7151d408b1
 linux/session-flag-agent-trust-hints--light.png 1aa637276fe89e03c5b5a65fc9594c68a71e30df
 linux/session-hook-setup-hint--dark.png 85de307b437664b21ac02a6d6d1ae4900e20683f
 linux/session-hook-setup-hint--light.png b25f5c4254a237b446b1bf966952858f847a3338
-linux/session-interrupted-card--dark.png e9b79bf2fb6c37ad3f901ed47dc5eada84cea830
-linux/session-interrupted-card--light.png 2b3eb2d7d604820fb18687b6aafbe5267e7d181e
+linux/session-interrupted-card--dark.png 713e46766bc872484a5ad27b6af30839633316ce
+linux/session-interrupted-card--light.png 3e30869c8e0e02700067a1cad9ba10f1b957b83a
 linux/session-list--dark.png e68ab6ac90f6c31a94366e1c525b4cb619be93df
 linux/session-list--light.png 3d5d22c23c786cbe438573843559c36d7001b676
 linux/session-list-compact--dark.png cf67c204da36827ec68931e78d07f677043ff51c
