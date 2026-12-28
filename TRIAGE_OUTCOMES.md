@@ -291,24 +291,6 @@
   waiting in the queue.
 - Execution: pending
 
-## trailing-queued-replace-closes-late-tab.md
-
-- Outcome: `fix spec`
-- Assessment: The user confirms Restart/Replace for several sessions, one of which has a terminal tab. While that
-  session is pending, a New terminal that had been reported as unanswered opens there after all. Both terminals close,
-  although the question mentioned one. Confirmed. A session that had no terminal at the click and gains one is already
-  skipped. That the user can type in the late terminal while the session is pending follows from the code and was not
-  tested. Checked on main (`18aa078e2`) by reading the code (`session_list/bulk.rs`, `changed_since_press`), not
-  reproduced. Bucket: `other` suggested.
-- Decision: Asked on 2026-12-28 as "Replacing several sessions: should a terminal tab that opens late be closed too?"
-  The maintainer chose "Leave it": both terminals close, and the rules say so and why. They agreed with the council's
-  opinion. Rule to change: R-7KJS4 (`CONTRACT/destructive-consent.md`), whose reason covers only the time while the
-  question is open.
-- Completion criteria: R-7KJS4 also accepts a further tab that opens while a confirmed session waits for its turn, for
-  bulk Stop, Delete and Replace, with the reason: the user agreed to end this session and close its terminals, and one
-  more doesn't change that. A session that showed no tab at the click is still skipped. No code change.
-- Execution: pending
-
 ## trailing-filtered-restart-forgets-run-change.md
 
 - Outcome: `fix spec`
