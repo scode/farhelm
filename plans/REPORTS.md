@@ -4,7 +4,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 
 - [`card-dialog-safe-focus-return`](reports/card-dialog-safe-focus-return.report.md) landed 2026-12-28 in #7131: Return focus to a safe control when a dialog or warning opened from an approval card closes over a confirmation or menu.
 - [`direct-agent-web-labels`](reports/direct-agent-web-labels.report.md) landed 2026-12-28 in #7122, #7125: Open Markdown web links from their labels in Farhelm replies, including Cmd-click through a tunnel on Mac.
-- [`modal-configuration-transfers`](reports/modal-configuration-transfers.report.md) landed 2026-12-28 in #7147: Keep Settings modal during import and export and delete obsolete handling of simultaneous edits.
 - [`launcher-choices-and-undo`](reports/launcher-choices-and-undo.report.md) landed 2026-12-28 in #7153, #7154, #7155, #7156: Guard launcher tab changes, rank matching setups, explain replacement and restore unanswered setup questions on Undo.
 - [`launcher-draft-exit-warning`](reports/launcher-draft-exit-warning.report.md) landed 2026-12-28 in #7157: Warn before losing a first message.
 - [`mac-uninstall-app-path`](reports/mac-uninstall-app-path.report.md) landed 2026-12-28 in #7150: Point to the right Mac app during uninstall.
