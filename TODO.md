@@ -57,10 +57,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Clear an obsolete /clear refusal when its cause ends.** Track which obstacle refused the command. Retire that
-  refusal on idle, an answered permission or question, or completion of a setting change or clear. Preserve other
-  warnings. From plan `stop-first-then-clear`. Plan: `plans/queue/retire-clear-refusals.md`.
-
 - **Require a visible permission question before Escape refuses it.** An ask first drawn behind an approval card must
   appear uncovered before Escape can refuse it. Preserve Escape stopping a running turn and the existing answer guard
   under R-WSGMQ and R-N40W8. From plan `stop-first-then-clear`. Plan: `plans/queue/require-visible-escape-target.md`.

@@ -1734,7 +1734,7 @@ fn a_form_goes_with_its_agent(cx: &mut TestAppContext) {
 /// unanswered. The reason has to say that a question waits, since its form can be put away.
 ///
 /// Spec: with a form waiting, neither an ordinary prompt nor `/clear` typed in the editor goes out. Each stays with its
-/// reason, and the form still waits.
+/// reason, and the form still waits. Answering it retires its advice even if another form already waits.
 #[gpui::test]
 fn a_waiting_form_holds_back_a_prompt_and_a_clear(cx: &mut TestAppContext) {
     let mut h = Harness::waiting(cx);
@@ -1752,6 +1752,16 @@ fn a_waiting_form_holds_back_a_prompt_and_a_clear(cx: &mut TestAppContext) {
         Some(clear_refused(ClearObstacle::Question.reason()))
     );
     assert!(h.control(ANSWER_ID).is_some() || h.dock_drawn());
+    h.ask(coffee("q2"));
+    assert!(h.has_element(CLEAR_REFUSAL_ID));
+    h.send(answered_with(&coffee("q1"), vec![Some(chose(0)), None]));
+    assert_eq!(
+        h.read(|v, _| v.transcript().questions().to_vec()),
+        [coffee("q2")]
+    );
+    assert!(!h.has_element(CLEAR_REFUSAL_ID));
+    assert_eq!(h.draft_text(), "/clear");
+    assert!(h.sent().is_empty());
 }
 
 /// Why: a kept recording can wait for days. If it counted as work in the editor, every question in that session would

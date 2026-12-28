@@ -177,17 +177,19 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   replaced. A nonblocking form leaves slash commands available. Farhelm's `/clear` starts a fresh conversation only when
   the agent is ready, no turn, permission request, blocking form or waiting message stands in the way and the connected
   conversation has been on screen. Opening one removes the old conversation's undelivered messages from Up (R-ATSYP).
-  Otherwise it changes nothing, keeps the draft where the app can tell, and says what is in the way. Background work
-  alone allows `/clear`. Warn in the new conversation what keeps running and how to end it with Restart or, when
-  unavailable, Stop. A `/clear` or setting change interrupted by a reconnect leaves a note if the refreshed session
-  shows it neither done nor pending. The note stays until the user acts or the session shows otherwise. Nothing is
-  retried (exceptions in R-A70GF). The app can ask for a clear after Escape targeted a message on its way (the host
-  still checks). If a reconnect leaves delivery uncertain, say so and keep the text under Up (R-A70GF). The prompt strip
-  shows a pill naming a pick when the menu isn't drawn. Show reported settings only, except that Codex (Farhelm) shows
-  the host-accepted Model and Effort together immediately. Leave a known unsent idle pick unqualified. Show other
-  pending and unconfirmed picks with a muted status where it fits (detail). Keep confirmed values available during work,
-  explain when idle picks expire and give retry advice once if verification fails. Refuse `/clear` while checking a
-  switch after a turn (timing in detail).
+  Otherwise it changes nothing, keeps the draft where the app can tell, and says what is in the way. When the app
+  refuses `/clear` because of work, a message, a permission request, a question, a setting change or another clear,
+  remove that explanation once its reason changes or ends, even if something else still blocks the command. Leave other
+  warnings alone and never retry the command. Background work alone allows `/clear`. Warn in the new conversation what
+  keeps running and how to end it with Restart or, when unavailable, Stop. A `/clear` or setting change interrupted by a
+  reconnect leaves a note if the refreshed session shows it neither done nor pending. The note stays until the user acts
+  or the session shows otherwise. Nothing is retried (exceptions in R-A70GF). The app can ask for a clear after Escape
+  targeted a message on its way (the host still checks). If a reconnect leaves delivery uncertain, say so and keep the
+  text under Up (R-A70GF). The prompt strip shows a pill naming a pick when the menu isn't drawn. Show reported settings
+  only, except that Codex (Farhelm) shows the host-accepted Model and Effort together immediately. Leave a known unsent
+  idle pick unqualified. Show other pending and unconfirmed picks with a muted status where it fits (detail). Keep
+  confirmed values available during work, explain when idle picks expire and give retry advice once if verification
+  fails. Refuse `/clear` while checking a switch after a turn (timing in detail).
 - R-3VV6W: While connected, ready and still open, Antigravity (Farhelm) shows the last available context reading for
   this run, conversation and model on the prompt strip, even when idle or waiting for an answer (resets and size limits
   in detail). Use spare space only, dropping the eight segments before the percentage (rounding in detail). Use dim fill
@@ -1167,18 +1169,20 @@ While the agent starts, has an open turn, waits on a permission request or block
 message is on its way (except one Escape already asked to stop, R-51AQN), while a setting change is unanswered, while
 another clear is under way, while the app is not connected, or, after each connect or reconnect, until the conversation
 has been on screen uncovered (`crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md`, R-51AQN), Farhelm's `/clear` is
-refused. Nothing is lost, and a line says what is in the way. Escape ends a turn, takes back a waiting message, refuses
-a request, puts away a form, and gives up on an unanswered setting change or on a clear (except when Antigravity
-(Farhelm) is setting up a new Guarded conversation), as long as the agent honors a stop (R-ATSYP). In Codex (Farhelm)
-also refuse `/clear` while checking a model or effort switch after a turn. Ask the user to try again shortly. Escape
-cannot cancel that check. It can hold a waiting start for at most two seconds (R-H7VBZ). Without a waiting start,
-`/clear` can remain unavailable until the settings read times out after 60 seconds. Otherwise the running agent is asked
-for a fresh conversation. Only once it names a valid new one does Farhelm clear the transcript and update the
-conversation Restart resumes when the agent supports continuing. Opening a new conversation also removes from Up the
-messages the old conversation's agent didn't get or may not have got (R-ATSYP). A refused or failed clear that opens
-nothing removes none. Farhelm never retries the command on a guess. Uploaded files stay on the host, and chips still in
-the editor stay there. If a reconnect leaves a message's fate unknown, the app says so and keeps its text under Up
-(R-A70GF).
+refused. Nothing is lost, and a line says what is in the way. When the app refuses `/clear` because of work, a message,
+a permission request, a question, a setting change or another clear, remove that explanation once its reason changes or
+ends, even if something else still blocks the command. Leave other warnings alone and never retry the command. Escape
+ends a turn, takes back a waiting message, refuses a request, puts away a form, and gives up on an unanswered setting
+change or on a clear (except when Antigravity (Farhelm) is setting up a new Guarded conversation), as long as the agent
+honors a stop (R-ATSYP). In Codex (Farhelm) also refuse `/clear` while checking a model or effort switch after a turn.
+Ask the user to try again shortly. Escape cannot cancel that check. It can hold a waiting start for at most two seconds
+(R-H7VBZ). Without a waiting start, `/clear` can remain unavailable until the settings read times out after 60 seconds.
+Otherwise the running agent is asked for a fresh conversation. Only once it names a valid new one does Farhelm clear the
+transcript and update the conversation Restart resumes when the agent supports continuing. Opening a new conversation
+also removes from Up the messages the old conversation's agent didn't get or may not have got (R-ATSYP). A refused or
+failed clear that opens nothing removes none. Farhelm never retries the command on a guess. Uploaded files stay on the
+host, and chips still in the editor stay there. If a reconnect leaves a message's fate unknown, the app says so and
+keeps its text under Up (R-A70GF).
 
 Background work alone does not prevent `/clear`. The new conversation opens with a warning that names what keeps running
 and says that Restart ends it, or Stop where Restart isn't offered. In Codex (Farhelm) only the committed switch counts
@@ -1254,6 +1258,13 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::starting_ano
 test:crates/gui/farhelm-gui/src/direct_agent/tests/action_notes.rs::a_live_refusal_does_not_leave_a_spurious_warning,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/undelivered.rs::up_recalls_undelivered_prompts_in_place_until_clear,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_clear_steps_over_a_prompt_already_asked_to_stop,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_clear_refusal_does_not_carry_over_to_the_next_permission,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_clear_refusal_survives_the_step_between_two_turns,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_clear_refusal_ends_with_a_message_that_never_went,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_clear_refusal_tracks_the_first_of_two_permissions,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_new_conversation_retires_the_second_clear_refusal,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_clear_refusal_waits_for_complete_catch_up,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_waiting_form_holds_back_a_prompt_and_a_clear,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::late_commands_fill_the_section_once,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::the_whole_command_wins_over_a_longer_name,
