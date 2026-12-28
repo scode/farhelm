@@ -4,10 +4,10 @@ Intent and preferences only. The module spec tree governs (CONTRACT and INTERNAL
 product). Do not restate it here or change specified behavior without surfacing the conflict. Before planning, changing
 or judging behavior, run `scripts/spec-for <paths>` (`--diff <base>` for a change, `--part <part>` for a product
 promise, `--old` for a citation of old root specs). Read its must-read list in full, then relevant details. Only
-cross-plan discovery may use listings as indexes per `plans/AGENTS.md`. Give delegates the command, not its output. A
-new file in a `mixed` directory needs a module manifest's claim. See `.agents/spec-compliance-review.md`, "When it
-runs", for planning, execution, landing and other work. The old build-order docs (PLAN.md / PLAN_M*.md, cited throughout
-code comments) are archived, unmaintained, under lore/.
+cross-plan review may use listings as indexes per `plans/AGENTS.md`. Give delegates the command, not its output. A new
+file in a `mixed` directory needs a module manifest's claim. See `.agents/spec-compliance-review.md`, "When it runs",
+for planning, execution, landing and other work. The old build-order docs (PLAN.md / PLAN_M*.md, cited throughout code
+comments) are archived, unmaintained, under lore/.
 
 This project is public or may become public. No content in it should contain personal information such as usernames,
 hostnames, or details of local environments.

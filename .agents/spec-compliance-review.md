@@ -67,6 +67,10 @@ make the outcome incomplete. With shards, "Fan-out over shards" says which revie
 
 ## Reading the rules
 
+The separate cross-plan review follows the cross-plan entry in `plans/AGENTS.md`, "Flows and reading lists", for
+selection, retention and resumption. Keep the truncation checks below. Every spec-compliance assignment, including a
+landing specialist or audit, still follows this section in full.
+
 NOTE: The must-read set is read in full and kept in full for the whole review. The review exists to judge the change
 with every listed rule in view at once, so a condensed or summarized version of those files does not count as having
 them. If your context is compacted or summarized during the review, the summary must say that the must-read files have
@@ -480,9 +484,10 @@ pass's scope. Report concrete bugs even where the rules are silent.
    combined round tip from `landing.py stack` (rebased tip for main alone). Supply each range's own head checkout for
    routing. Apply lead duties within this scope. Use ordinary full review instead if the boundary is unclear or the
    combined assignment count would reach the ordinary shard count. Full reviews need no extra specialist. Count a
-   completed independent cross-plan specialist once toward that assignment if it met all these requirements. Log how you
-   verified both net diffs, intent and Decisions are unchanged and no intervening change affected the code, consumers or
-   rules it relied on. If unsure, assign it afresh. This never replaces the plan review.
+   completed independent cross-plan specialist once toward that assignment only if fresh, never resumed and held to all
+   these requirements including full shard reading. Log how you verified both net diffs, intent and Decisions are
+   unchanged and no intervening change affected the code, consumers or rules it relied on. If unsure, assign it afresh.
+   This never replaces the plan review.
 6. Audit the first single-reader plan and every tenth one thereafter. Keep the running count and selected slugs in the
    monitor log across rounds and resumes, counting each slug once. On the same inputs run an independent full review
    (`audit`) in parallel. Keep readers blind to each other's findings. Compare by failed case and record misses in the
