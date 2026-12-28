@@ -4,7 +4,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 
 - [`settings-consent`](reports/settings-consent.report.md) landed 2026-12-26 in #6888: Keep explanations separate from consent.
 - [`replace-history`](reports/replace-history.report.md) landed 2026-12-26 in #6894: Explain conversation loss in Replace with.
-- [`checkout-lifetime`](reports/checkout-lifetime.report.md) landed 2026-12-26 in #6908: Specify how long managed resources last.
 - [`close-restart-screen`](reports/close-restart-screen.report.md) landed 2026-12-26 in #6909: Close only the restart screen report.
 - [`sandbox-advice`](reports/sandbox-advice.report.md) landed 2026-12-26 in #6922: Keep the sandbox in launch advice.
 - [`visible-yolo`](reports/visible-yolo.report.md) landed 2026-12-26 in #6923: Show a switch to YOLO before launching.
