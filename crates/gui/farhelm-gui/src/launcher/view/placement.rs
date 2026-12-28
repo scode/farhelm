@@ -273,8 +273,9 @@ impl Launcher {
     }
 
     /// What the note under Container host says and its ink, for a provider whose places build the recipe, in R-2D97P's
-    /// order: running work first, then the place's own reason, then what the recipe's pushed status there says, then why
-    /// there is no such status. Its words are the provider's ([`ProviderUi::launch_place_note`]).
+    /// order. Running work, host problems and checks come first. Once the status read has answered, check the
+    /// current recipe before describing any image. A place row can outlive a change of base, so it cannot
+    /// tell us by itself whether the recipe can launch here.
     ///
     /// The note is quiet, except that a failed read is a request error and takes the launcher's warning color
     /// (R-QXVGM).
@@ -292,9 +293,8 @@ impl Launcher {
     /// With no work running, either source of unavailability still takes precedence over build history. An
     /// interrupted build can be retried only once the host can be used.
     ///
-    /// A recipe edited since the place's image was built adds that this launch still uses the old one (R-1Q83D), beside
-    /// whatever else the note says. An unavailable place and running work leave it out: what to deal with first is why
-    /// nothing can start there, and what the work will change is not known here.
+    /// A compatible edit still warrants a warning beside a host recheck while the last check is usable (R-1Q83D).
+    /// Running work and unavailable hosts take its place.
     ///
     /// No note while the chosen container host is no longer listed, as the old `PlacementPicker` drew none without a
     /// listed place; otherwise it would describe a recipe's build on a host that is gone. The Container host
@@ -305,68 +305,116 @@ impl Launcher {
         palette: &theme::Palette,
         cx: &App,
     ) -> Option<(HostSentence, theme::Token)> {
-        let note = ProviderUi(target.provider()).launch_place_note()?;
+        let provider = ProviderUi(target.provider());
+        let note = provider.launch_place_note()?;
         let host = target.place().container_host();
         let host_view = host.and_then(|id| self.hosts(cx).into_iter().find(|host| host.id == id));
         if host.is_some() && host_view.is_none() {
             return None;
         }
         let place_reason = host_view.as_ref().and_then(container_reason);
-        let build = self
-            .store
-            .read(cx)
-            .collections()
-            .get::<RecipePlaceView>(&RecipePlaceView::key(target.recipe(), target.place()))
-            .cloned();
+        let collections = self.store.read(cx).collections();
+        let build = collections
+            .get::<RecipePlaceView>(&RecipePlaceView::key(target.recipe(), target.place()));
         // A build's reasons are the helm's words, which can quote a host, so they are host values; the rest is the
         // app's. The container host's own reason already says which it is.
         let sentence = HostSentence::new("launcher-place-note-words");
-        let mut ink = palette.fg_2;
+        let quiet = palette.fg_2;
         let on_place = |sentence: HostSentence, words: &'static str| match &host_view {
             Some(host) => sentence.text(format!("{words} ")).host(&display_name(host)),
             None => sentence.text(words),
         };
-        let sentence = match (place_reason, build) {
-            (reason, Some(build)) if build.building => {
-                let sentence = sentence.text(note.building);
-                match (reason, build.unavailable_reason) {
-                    (Some(reason), _) => sentence.text(" · ").line(&reason),
-                    (None, Some(reason)) => sentence.text(" · ").host(&HostText::from_host(reason)),
-                    (None, None) => sentence,
-                }
+        let unavailable = place_reason.or_else(|| {
+            let reason = build?.unavailable_reason.as_deref()?;
+            Some(
+                HostSentence::new("launcher-place-refusal")
+                    .host(&HostText::from_host(reason))
+                    .into(),
+            )
+        });
+        if build.is_some_and(|row| row.building) {
+            let mut words = sentence.text(note.building);
+            if let Some(reason) = unavailable {
+                words = words.text(" · ").line(&reason);
             }
-            (Some(reason), _) => sentence.line(&reason),
-            (None, None) if target.recipe().is_empty() => return None,
-            // Copies every row, so only a recipe without one pays for it.
-            (None, None) => match settings::recipe_places(cx) {
-                RecipePlaces::Unknown => sentence.text(note.checking),
+            return Some((words, quiet));
+        }
+        if let Some(reason) = unavailable {
+            return Some((sentence.line(&reason), quiet));
+        }
+        if target.recipe().is_empty() {
+            return None;
+        }
+        let checking = host_view
+            .as_ref()
+            .and_then(|host| host.container_check.as_ref())
+            .is_some_and(|check| check.refreshing);
+        if !checking && build.is_none() {
+            match settings::recipe_places(cx) {
+                RecipePlaces::Unknown => return Some((sentence.text(note.checking), quiet)),
                 RecipePlaces::Unreadable(reason, _) => {
-                    ink = palette.warn;
-                    sentence.text("Couldn't load build status: ").host(&reason)
+                    return Some((
+                        sentence.text("Couldn't load build status: ").host(&reason),
+                        palette.warn,
+                    ));
                 }
-                RecipePlaces::Listed(_) => on_place(sentence, note.not_offered_on),
-            },
-            (None, Some(build)) => {
-                let change = build
-                    .unavailable_reason
-                    .is_none()
-                    .then(|| ProviderUi::recipe_change(&build.details, true))
-                    .flatten();
-                let sentence = match (
-                    build.unavailable_reason.as_ref().or(build.reason.as_ref()),
-                    build.ready,
-                ) {
-                    (Some(reason), _) => sentence.host(&HostText::from_host(reason.as_str())),
-                    (None, true) => on_place(sentence, note.ready_on),
-                    (None, false) => sentence.text(note.first_launch),
-                };
-                match change {
-                    Some(change) => sentence.text(format!(" · {change}")),
-                    None => sentence,
+                RecipePlaces::Listed(_) => {}
+            }
+        }
+
+        // The catalog and place rows arrive independently. A retained place is useful after a failed
+        // status refresh, but a retained recipe cannot vouch for the current base after a catalog error.
+        let catalog = collections
+            .meta(Collection::Recipes)
+            .map(|meta| &meta.availability);
+        let recipe = collections.get::<RecipeView>(target.recipe());
+        let refusal = recipe.and_then(|row| provider.base_refusal(row));
+        let mut words = if checking {
+            sentence.text(note.checking_host)
+        } else {
+            match (catalog, recipe) {
+                (None, _) => {
+                    return Some((
+                        sentence.text(crate::launcher::request::LOADING_RECIPES),
+                        quiet,
+                    ));
                 }
+                (Some(Availability::Unavailable { error }), _) => {
+                    return Some((
+                        sentence
+                            .text("Couldn't load recipes: ")
+                            .host(&HostText::from_host(error.as_str())),
+                        palette.warn,
+                    ));
+                }
+                (Some(Availability::Available), None) => {
+                    return Some((sentence.text("The selected recipe is unavailable"), quiet));
+                }
+                (Some(Availability::Available), Some(_)) => {}
+            }
+            if let Some(reason) = &refusal {
+                return Some((sentence.text(reason.clone()), quiet));
+            }
+            match build {
+                None => on_place(sentence, note.not_offered_on),
+                Some(row) => match &row.reason {
+                    Some(reason) => sentence.host(&HostText::from_host(reason.as_str())),
+                    None if row.ready => on_place(sentence, note.ready_on),
+                    None => sentence.text(note.first_launch),
+                },
             }
         };
-        Some((sentence, ink))
+        // A host check bypasses the catalog messages above, but it must not lend credibility to a
+        // stale edit warning. Only a currently supported recipe can use the old image.
+        if matches!(catalog, Some(Availability::Available))
+            && recipe.is_some()
+            && refusal.is_none()
+            && let Some(change) =
+                build.and_then(|row| ProviderUi::recipe_change(&row.details, true))
+        {
+            words = words.text(format!(" · {change}"));
+        }
+        Some((words, quiet))
     }
 
     /// The chosen host's logout warning or the answer to a press that found

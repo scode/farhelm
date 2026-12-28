@@ -79,11 +79,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   recent repositories, edited folders and managed checkouts. An awake host still takes one press. From plan
   `launcher-environments-explain`. Plan: `plans/queue/refresh-before-launcher-wake.md`.
 
-- **Check the current recipe base before promising a container build.** Show the same incompatibility as Launch and
-  Settings before Ready, first-build advice or old failures. Give active builds, checks and unusable hosts precedence.
-  Keep image history for cleanup. From plan `launcher-environments-explain`. Plan:
-  `plans/queue/check-container-base-readiness.md`.
-
 - **Keep centered Stop and Suspend questions open on refusal.** Explain why Suspend or Stop and suspend could not start,
   including the container Stop alternative. For plain Stop look up the host independently of row filters so ongoing and
   failed deletions still explain the refusal. Coordinate with confirm-stop-work. From plan

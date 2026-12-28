@@ -1182,6 +1182,7 @@ impl ProviderUi {
                 ready_on: "Ready on",
                 first_launch: "Builds on first launch here (a few minutes)",
                 checking: "Checking build status…",
+                checking_host: "Checking container host…",
                 not_offered_on: "This recipe isn't available on",
             }),
         }
@@ -2520,6 +2521,8 @@ pub(crate) struct LaunchPlaceNote {
     pub(crate) first_launch: &'static str,
     /// Until the helm first pushes how recipes stand at their places.
     pub(crate) checking: &'static str,
+    /// A host recheck can still be running with the last usable result on screen.
+    pub(crate) checking_host: &'static str,
     /// Before the place's name, when the helm's list has no entry for the recipe there.
     pub(crate) not_offered_on: &'static str,
 }

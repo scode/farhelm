@@ -19,9 +19,9 @@ launcher-composer part, launch templates and quick launch in the templates-quick
   (experimental) wherever it has a usable place and, once the hosts have arrived, New sandbox whatever its setup, tagged
   "needs setup" once the account has been read and has no API key or no readable SSH key.
 - R-2D97P: New container shows Recipe and Container host (default: the last container host used while it is usable, else
-  the first usable one); unusable-Podman hosts are disabled with a reason, and a note gives the host's reason or how the
-  chosen recipe stands there, such as ready, building, built on first launch, a failed build, not offered, unreadable or
-  still being checked (detail).
+  the first usable one); unusable-Podman hosts are disabled with a reason, and the note gives running work, host
+  problems and checks priority. Show a current base incompatibility before build history or first-launch advice. Only
+  promise readiness or a build for a known compatible recipe (ordering and read failures in detail).
 - R-B0KFE: New sandbox shows Recipe with its built-snapshot and account prerequisites below; recipes the selected
   provider cannot support are disabled with a reason. Beside a supported recipe missing its snapshot, offer a separate
   billed Build snapshot or Retry action with Settings' prerequisites, shared progress, refusal and route to Recipes.
@@ -182,21 +182,24 @@ test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::choosing_a_host_l
 ### R-2D97P: New container's fields
 
 New container shows Recipe and Container host, defaulting to the last container host used while it is usable, else the
-first usable one. Hosts with unusable Podman are disabled with their reason, and the note says whether the recipe is
-ready there or builds on first launch. Work running on the recipe there comes before anything else the note could say,
-followed by why the host cannot be used, if it cannot (R-CWJ7Q). Otherwise the host's own reason comes first, and then a
-reason the recipe's status carries, such as a failed build, incomplete preparation, an interrupted build or an outdated
-prepared image (R-0YRVA, R-CNX5B), which takes the place of ready and builds on first launch. Without a status for the
-recipe there, the note says that the host doesn't offer the recipe, that the build status couldn't be read, or, only
-until the first answer arrives, that it is being checked. A status kept across a failed refresh still shows. While no
-recipe is chosen, the note gives at most the host's reason. There is no note about a container host that is no longer
-listed.
+first usable one. Hosts with unusable Podman are disabled with their reason. For a chosen recipe, show running work
+there first and any host refusal once, preferring the host's own reason to the place's (R-CWJ7Q). Otherwise give that
+refusal or an active host check priority. Without a status, report a failed build-status read or, only until the first
+answer, that the status is being checked. Next, if the current base cannot run in a container (R-88WM4), say so instead
+of showing build history, rebuild advice or a generic absence. If the recipe is loading, unreadable or missing, explain
+that condition before promising anything about a build. For a supported recipe, use even a status retained across a
+failed refresh. Give its reason (failed or interrupted build, incomplete preparation or stale image) before ready or
+builds on first launch (R-0YRVA, R-CNX5B, R-1Q83D). If a successful read has no status there, say the host doesn't offer
+the recipe. While no recipe is chosen, the note gives at most the host's reason. There is no note about a container host
+that is no longer listed.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::new_container_shows_its_rows_with_unusable_hosts_disabled,
 test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::new_container_defaults_to_the_last_container_host,
 test:crates/gui/farhelm-gui/src/launcher/destination_rows.rs::the_default_place_is_the_last_used_while_offered_else_the_first,
 test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::the_note_follows_the_recipe_place,
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::the_current_base_takes_precedence_over_container_history,
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::a_ready_place_needs_a_current_recipe,
 test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::the_note_gives_a_running_preparation_before_why_the_host_is_unusable,
 test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::the_note_says_when_the_recipe_changed_since_its_image_was_built,
 test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::the_note_gives_the_reason_when_build_status_cannot_be_read,
