@@ -59,9 +59,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 - Identify filtered sessions at Quit and let users copy local drafts and interrupted or unconfirmed messages with
   delivery status from Session unavailable. From plan `visible-quit-warnings`. Effort:
   `efforts/direct-agent-experience.md`. Plan: `plans/queue/copy-unavailable-drafts.md`.
-- Measure reuse of formatted chat history and timing information during streaming replies and ship only if it saves
-  substantial work, stays simple and preserves behavior. See the brief for comparisons and safeguards. From plan
-  `measure-codex-input`. Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/reuse-chat-formatting.md`.
 
 - Explain why Browse omitted folders whose names aren't valid UTF-8. Show a count, examples and rename advice without
   hiding usable folders. Stop for reassessment if this needs more than a compatible addition to the listing and a

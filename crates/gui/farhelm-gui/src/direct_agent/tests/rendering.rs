@@ -25,6 +25,9 @@ use crate::launcher::view_tests::with_text_system;
 pub(super) enum Fixture {
     /// Prompts and one-line replies in turn, this many together. Every tenth has a link.
     Plain(usize),
+    /// Like Plain with two earlier answers replaced by tables. Needs an even count of at least 104 entries
+    /// so that each table replaces a reply and the last reply still grows as prose.
+    WithTables(usize),
     /// One reply of this many lines, some of them wrapping.
     LongReply(usize),
     /// One table with four columns and this many rows below its heading ([`four_columns`]).
@@ -70,6 +73,18 @@ impl Fixture {
                     }
                 })
                 .collect(),
+            Self::WithTables(entries) => {
+                let mut history = Self::Plain(entries).transcript();
+                // Keep one well above the viewport and one where a reader scrolling back will see it.
+                for entry in [entries - 103, entries - 3] {
+                    let DirectAgentOutput::AssistantTextDelta { text, .. } = &mut history[entry]
+                    else {
+                        panic!("expected an earlier reply")
+                    };
+                    *text = four_columns(40).join("\n");
+                }
+                history
+            }
             Self::LongReply(lines) => table(
                 (0..lines)
                     .map(|line| match line % 5 {
@@ -145,7 +160,9 @@ impl Fixture {
     /// columns.
     fn next(self, time: usize) -> String {
         match self {
-            Self::Plain(_) | Self::LongReply(_) | Self::Work(_) => format!("\nand line {time}"),
+            Self::Plain(_) | Self::WithTables(_) | Self::LongReply(_) | Self::Work(_) => {
+                format!("\nand line {time}")
+            }
             Self::Sparse | Self::GiantCell => format!("\n| more {time} |"),
             Self::Adaptive => format!("\n| w-{time} | more | 1 minute | Idle. |"),
             Self::Table(_) | Self::ManyTables | Self::TwoTables | Self::LateWide => {
@@ -158,7 +175,7 @@ impl Fixture {
     fn next_wider(self, time: usize) -> Option<String> {
         let name = "w".repeat(24 + 4 * time);
         match self {
-            Self::Plain(_) | Self::LongReply(_) | Self::Work(_) => None,
+            Self::Plain(_) | Self::WithTables(_) | Self::LongReply(_) | Self::Work(_) => None,
             Self::Sparse | Self::GiantCell => Some(format!("\n| {name} |")),
             Self::Adaptive => Some(format!("\n| {name} | more | 1 minute | Idle. |")),
             Self::Table(_) | Self::ManyTables | Self::TwoTables | Self::LateWide => {
@@ -171,6 +188,7 @@ impl Fixture {
     fn tables(self) -> Vec<(usize, usize)> {
         match self {
             Self::Plain(_) | Self::LongReply(_) | Self::Work(_) => Vec::new(),
+            Self::WithTables(_) => vec![(41, 4); 2],
             Self::Table(rows) => vec![(rows + 1, 4)],
             Self::Sparse => vec![(2001, 512)],
             Self::ManyTables => vec![(4, 4); 200],
@@ -192,6 +210,8 @@ impl Fixture {
         assert_eq!(tables, self.tables(), "the premise: its tables");
         let expected = match self {
             Self::Plain(rows) | Self::LongReply(rows) => rows,
+            // Each heading takes the place of one plain answer. Only the 40 body rows are extra.
+            Self::WithTables(entries) => entries + 80,
             // A prompt, the work folded to one row and the reply.
             Self::Work(turns) => 3 * turns,
             Self::GiantCell => {
@@ -551,14 +571,11 @@ fn cpu_time() -> Duration {
     )
 }
 
-/// The most memory this process has had resident, in MB. Only Linux says.
-fn peak_memory() -> Option<u64> {
+/// Linux reports both current and peak resident memory in KiB for the entire test process.
+fn resident_kib(field: &str) -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    let line = status
-        .lines()
-        .find_map(|line| line.strip_prefix("VmHWM:"))?;
-    let kb: u64 = line.trim().strip_suffix(" kB")?.parse().ok()?;
-    Some(kb / 1024)
+    let line = status.lines().find_map(|line| line.strip_prefix(field))?;
+    line.trim().strip_suffix(" kB")?.parse().ok()
 }
 
 impl Harness<'_> {
@@ -662,8 +679,8 @@ impl Bench<'_, '_> {
     }
 }
 
-/// Measure everything a user does to a conversation of `fixture`, and everything that happens to it by itself.
-fn benchmark(fixture: Fixture) {
+/// Standalone input replays print the same per-step columns as the full benchmark.
+fn benchmark_header() {
     if cfg!(debug_assertions) {
         println!("NOTE: this is not an optimized build, so the times say nothing about the app");
     }
@@ -673,6 +690,11 @@ fn benchmark(fixture: Fixture) {
          cells | probes | rows laid out | rows painted | link rows |"
     );
     println!("|{}", " --- |".repeat(21));
+}
+
+/// Measure everything a user does to a conversation of `fixture`, and everything that happens to it by itself.
+fn benchmark(fixture: Fixture) {
+    benchmark_header();
     let (text, shaped) = CountingText::fresh();
     with_text_system(Arc::new(text), |cx| {
         let mut h = harness(cx);
@@ -843,8 +865,8 @@ fn benchmark(fixture: Fixture) {
         bench.step("pulse with it out of view", 40, |h, _| h.pulse());
         bench.h.cx.simulate_accessibility_activation();
         bench.step("pulse with a screen reader", 20, |h, _| h.pulse());
-        if let Some(peak) = peak_memory() {
-            println!("\n{fixture:?}: at most {peak} MB resident\n");
+        if let Some(peak) = resident_kib("VmHWM:") {
+            println!("\n{fixture:?}: at most {} MiB resident\n", peak / 1024);
         }
     });
 }
@@ -870,8 +892,7 @@ enum Input {
 
 /// Start each comparison in a new window. A previous wheel run mustn't leave the typing run detached, or a previous
 /// output run supply a longer final reply. Only the ability to steer differs from the original snapshot metadata.
-fn plain_window(entries: usize, input: Input, run: impl FnOnce(&mut Bench, String)) {
-    let fixture = Fixture::Plain(entries);
+fn input_window(fixture: Fixture, input: Input, run: impl FnOnce(&mut Bench, String)) {
     let (text, shaped) = CountingText::fresh();
     with_text_system(Arc::new(text), |cx| {
         let mut h = harness(cx);
@@ -896,6 +917,7 @@ fn plain_window(entries: usize, input: Input, run: impl FnOnce(&mut Bench, Strin
         }
         h.present();
         assert!(h.editor_focused());
+        fixture.assert_drawn(&mut h);
         let (offset, max) = h.scroll();
         assert!(offset < px(-2400.));
         assert_eq!(offset == -max, input == Input::Type);
@@ -917,12 +939,23 @@ fn piece(index: usize) -> &'static str {
 
 /// Compare equal work per window, including every drain. The clock here measures CPU, so don't simulate a wait by
 /// sleeping or include inspection of the drawn frame. The separate presentation probe covers the wait.
-fn input_work(entries: usize, input: Input, delivery: Delivery, act: bool) {
+fn input_work(fixture: Fixture, input: Input, delivery: Delivery, act: bool) -> Option<[u64; 3]> {
     const WINDOWS: usize = 60;
-    plain_window(entries, input, |bench, mut answer| {
+    let mut memory = None;
+    input_window(fixture, input, |bench, mut answer| {
+        let (Fixture::Plain(entries) | Fixture::WithTables(entries)) = fixture else {
+            panic!("the input replay needs alternating prompts and replies")
+        };
+        assert_eq!(
+            bench.h.read(|view, _| view.transcript().items().len()),
+            entries
+        );
+        // Include the window and its history at both readings. The peak also includes setup.
+        let initial_rss = resident_kib("VmRSS:");
         let before = bench.h.scroll().0;
         let name = format!("{input:?} {delivery:?} input={act}");
         let mut samples = Vec::new();
+        let mut drew_table = false;
         bench.step_observed(
             &name,
             WINDOWS,
@@ -945,6 +978,7 @@ fn input_work(entries: usize, input: Input, delivery: Delivery, act: bool) {
                 }
             },
             |update| {
+                drew_table |= update.total(Stage::BodyRowsBuilt) > 0;
                 samples.push([
                     update.passes.len(),
                     update.total(Stage::ItemsRead),
@@ -952,9 +986,14 @@ fn input_work(entries: usize, input: Input, delivery: Delivery, act: bool) {
                     update.total(Stage::RowsCompared),
                     update.total(Stage::ReplyBytesParsed),
                     update.total(Stage::RowsBuilt),
+                    update.total(Stage::TimesShown),
                 ]);
             },
         );
+        // A change in row heights could leave both completed tables outside the measured view.
+        if matches!(fixture, Fixture::WithTables(_)) {
+            assert!(drew_table, "{name}");
+        }
         // A change to how the stream drains could silently turn both schedules into the same experiment.
         let output_passes = match delivery {
             Delivery::Quiet => 0,
@@ -964,13 +1003,18 @@ fn input_work(entries: usize, input: Input, delivery: Delivery, act: bool) {
         for sample in &samples {
             assert_eq!(sample[0], output_passes + usize::from(act), "{name}");
         }
-        let totals: [usize; 6] =
+        let totals: [usize; 7] =
             std::array::from_fn(|i| samples.iter().map(|sample| sample[i]).sum());
         println!(
-            "{entries} {name} passes/read/matched/compared/bytes/built total {totals:?} ordinary {:?} newline {:?}",
+            "{fixture:?} {name} passes/read/matched/compared/bytes/built/times total {totals:?} ordinary {:?} newline {:?}",
             samples[WINDOWS - 2],
             samples[WINDOWS - 1]
         );
+        if let (Some(before), Some(after), Some(peak)) =
+            (initial_rss, resident_kib("VmRSS:"), resident_kib("VmHWM:"))
+        {
+            memory = Some([before, after, peak]);
+        }
         if delivery != Delivery::Quiet {
             for index in 0..WINDOWS * 4 {
                 answer.push_str(piece(index));
@@ -1001,6 +1045,7 @@ fn input_work(entries: usize, input: Input, delivery: Delivery, act: bool) {
             Input::Wheel => assert_eq!(offset, before),
         }
     });
+    memory
 }
 
 /// Read the glyphs in the last frame without asking for another draw. An offscreen row in the virtualization margin
@@ -1020,7 +1065,7 @@ fn visible_text(nodes: &[gpui::DriverNode]) -> Vec<(String, gpui::Pixels)> {
 /// just after the first event arrives to test whether it can appear while a group is pending. Simulating input
 /// drains the executor, so withhold events outside the fake stream. Only this untimed replay records glyphs.
 fn presentation(entries: usize, input: Input, delivery: Delivery) {
-    plain_window(entries, input, |bench, _| {
+    input_window(Fixture::Plain(entries), input, |bench, _| {
         let h = &mut bench.h;
         h.draw(Rendering::InReachForDriver);
         h.cx.update(|window, _| window.set_driver_enabled(true));
@@ -1119,14 +1164,96 @@ fn presentation(entries: usize, input: Input, delivery: Delivery) {
 /// Output alone is measured twice, once for each reading position. Comparing a wheel turn with output at the end
 /// would confound the cost of scrolling with the cost of finding the old top row again.
 fn compare_input(entries: usize) {
+    let fixture = Fixture::Plain(entries);
     for input in [Input::Type, Input::Wheel] {
-        input_work(entries, input, Delivery::Quiet, true);
+        input_work(fixture, input, Delivery::Quiet, true);
         for delivery in [Delivery::Individual, Delivery::Burst] {
-            input_work(entries, input, delivery, false);
-            input_work(entries, input, delivery, true);
+            input_work(fixture, input, delivery, false);
+            input_work(fixture, input, delivery, true);
             presentation(entries, input, delivery);
         }
     }
+}
+
+// These replays outlived the experiment with reusing formatted replies (see the reuse-chat-formatting
+// investigation in efforts/direct-agent-experience.md). Run them before and after a change. Only the streaming
+// cases get one process per window, so only those can report memory without counting an earlier window.
+
+/// Measure typing at the end or scrolling through earlier answers while each delta gets its own draw.
+fn streaming_input(fixture: Fixture, input: Input) {
+    benchmark_header();
+    if let Some([before, after, peak]) = input_work(fixture, input, Delivery::Individual, true) {
+        println!(
+            "{fixture:?} {input:?} resident KiB before {before} after {after} process peak {peak}"
+        );
+    }
+}
+
+/// Check whether typing alone still costs more with a long history when that window goes first.
+/// This is the only paired run here. Its memory readings share a process.
+#[test]
+#[ignore = "run on an optimized build"]
+fn benchmark_reuse_typing_only_reversed() {
+    benchmark_header();
+    for entries in [8000, 400] {
+        input_work(Fixture::Plain(entries), Input::Type, Delivery::Quiet, true);
+    }
+}
+
+/// Establish how much work following a short conversation takes as the last reply grows.
+#[test]
+#[ignore = "run on an optimized build"]
+fn benchmark_reuse_type_plain_400() {
+    streaming_input(Fixture::Plain(400), Input::Type);
+}
+
+/// Grow only the history, so that typing and output do the same amount of editing.
+#[test]
+#[ignore = "run on an optimized build"]
+fn benchmark_reuse_type_plain_8000() {
+    streaming_input(Fixture::Plain(8000), Input::Type);
+}
+
+/// Include the cost of keeping a detached reader in place in the short history.
+#[test]
+#[ignore = "run on an optimized build"]
+fn benchmark_reuse_wheel_plain_400() {
+    streaming_input(Fixture::Plain(400), Input::Wheel);
+}
+
+/// Look for work that still grows with the history while keeping the reader's place.
+#[test]
+#[ignore = "run on an optimized build"]
+fn benchmark_reuse_wheel_plain_8000() {
+    streaming_input(Fixture::Plain(8000), Input::Wheel);
+}
+
+/// Keep two tables fixed above the growing reply to include their cost while following.
+#[test]
+#[ignore = "run on an optimized build"]
+fn benchmark_reuse_type_tables_400() {
+    streaming_input(Fixture::WithTables(400), Input::Type);
+}
+
+/// Keep the same tables at the same distance from the end in a much longer history.
+#[test]
+#[ignore = "run on an optimized build"]
+fn benchmark_reuse_type_tables_8000() {
+    streaming_input(Fixture::WithTables(8000), Input::Type);
+}
+
+/// Measure scrolling through a completed table while new prose arrives below it.
+#[test]
+#[ignore = "run on an optimized build"]
+fn benchmark_reuse_wheel_tables_400() {
+    streaming_input(Fixture::WithTables(400), Input::Wheel);
+}
+
+/// Check how much more scrolling through the same table costs near the history limit.
+#[test]
+#[ignore = "run on an optimized build"]
+fn benchmark_reuse_wheel_tables_8000() {
+    streaming_input(Fixture::WithTables(8000), Input::Wheel);
 }
 
 // One test for each conversation, so that each can run in a process of its own. A name ends in how many entries or rows

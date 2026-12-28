@@ -3982,3 +3982,67 @@ sessions, conflicting launch reports and partial answers out of this step.
 [#7125](https://github.com/scode/farhelm/pull/7125/changes) let you check and open links in replies. Approved as landed.
 On Mac, a failed lookup for a localhost link can leave only Copy link. We have no evidence that this happens often
 enough to justify extra retry logic. Continue with the chat display experiment agreed above.
+
+## Investigation for `reuse-chat-formatting`
+
+Keep the current renderer. Reusing formatted replies cut parsing and time formatting, but the CPU timings were
+inconclusive. After typing in a long plain conversation, the experiment used about 7 MiB more memory (under 2%).
+
+### What ran
+
+The experiment copied the rows, positions and tables before the final reply when one append extended it. It parsed that
+whole reply again since one line can turn earlier lines into a table. A trim, correction, fold, active thought or missed
+generation took the full layout path. It compared actual timing inputs and kept unchanged widths and deadlines, checking
+due times and recomputing clock cadence. A stream switch or backward clock forced a fresh reading. There was no second
+history or delay to collect updates.
+
+Run the ignored `rendering::benchmark_reuse_` tests with release nextest and `--no-capture` on the GUI library. The
+committed tests exercise the full rebuild. We left the experiment and its separate checks out of the repository. We ran
+the same replay with and without the experimental changes on one Linux worker, once in each order. Each streaming case
+got a fresh process, real text layout and 60 samples. Each sample typed one letter at the end or scrolled up while
+reading earlier replies, then delivered four separate four-byte updates. Each got its own pass, five passes including
+input. Two earlier replies in the table cases each contained a four-column table with 40 body rows. Typing alone ran
+long history first, then short in the same process, reversing the earlier investigation's order.
+
+### Results
+
+Median / p95 milliseconds of thread CPU per sample, in run order. These exclude setup and cannot tell us how long a
+keystroke takes to reach the display.
+
+| Action        | Entries |        Full 1 |        Reuse 1 |       Reuse 2 |        Full 2 |
+| ------------- | ------: | ------------: | -------------: | ------------: | ------------: |
+| Type, plain   |     400 |  8.06 / 10.00 |  13.11 / 21.04 |  7.51 / 11.47 | 23.70 / 34.73 |
+| Type, plain   |    8000 | 28.67 / 34.01 |  49.15 / 64.91 | 25.53 / 37.15 | 43.54 / 56.76 |
+| Type, tables  |     400 | 14.06 / 16.71 |  37.66 / 58.24 | 19.91 / 31.31 | 24.69 / 39.92 |
+| Type, tables  |    8000 | 51.15 / 65.75 | 85.50 / 120.17 | 37.91 / 47.25 | 64.30 / 96.22 |
+| Wheel, plain  |     400 |  9.44 / 13.50 |  24.31 / 36.04 |  7.79 / 11.25 | 11.93 / 25.63 |
+| Wheel, plain  |    8000 | 41.46 / 50.27 |  47.81 / 70.80 | 27.98 / 37.71 | 39.46 / 55.28 |
+| Wheel, tables |     400 | 26.57 / 38.24 |  29.29 / 50.33 | 14.28 / 21.45 | 16.79 / 34.21 |
+| Wheel, tables |    8000 | 57.36 / 85.13 | 66.69 / 102.58 | 37.78 / 46.65 | 56.34 / 78.06 |
+| Type alone    |    8000 |   2.43 / 3.14 |    4.41 / 5.80 |   2.04 / 2.77 |   2.69 / 5.79 |
+| Type alone    |     400 |   2.46 / 3.64 |    4.60 / 6.71 |   1.63 / 2.31 |   2.35 / 4.29 |
+
+All eight streaming medians favored the first build in each pair. Even typing alone at 8,000 entries ranged from 2.04 to
+4.41 ms despite doing the same work in both builds. Neither history size was consistently faster. Only Reuse 2 ran
+without a fresh compile. We can't tell how much of the timing difference came from run conditions.
+
+The work counts repeated exactly. Over 60 samples typing at 8,000 plain entries, reuse reduced reply bytes parsed from
+46,803,840 to 127,440 and times formatted from 968,697 to 8,697. Both builds still compared 1,921,074 rows and built
+18,000. Scrolling through the long history with tables still matched 1,916,072 items to keep the reader's place. The
+counters don't charge copying earlier rows as parsing.
+
+With the chat still open after typing at 8,000 plain entries, resident memory reached 432,592 and 432,036 KiB for full
+rebuilds and 439,244 and 439,492 KiB for reuse. Across all eight long streaming runs per build, growth from the initial
+open window was 132–292 KiB for full rebuilds and 3,308–7,020 KiB for reuse. At 400 entries the ranges were 208–480 and
+376–828 KiB. These are process readings, including allocator effects. They don't establish a leak.
+
+Separate checks compared cached rows with a fresh layout through an offscreen table change and an earlier correction.
+The reader kept their place and the selection survived only the edit below it. An approval appeared on the next
+presentation and kept its input guard as output continued. Clock checks covered changed observations, shared deadlines,
+width changes, stream switches and rollback.
+
+### Open questions
+
+How much CPU goes to copying, comparing and finding the reader's place? Would any of it matter for input on a real
+display? This experiment can't separate those costs. It also leaves a single very large growing reply expensive. Stop
+here unless a trace of a slow interaction gives a reason to pursue one of those costs.
