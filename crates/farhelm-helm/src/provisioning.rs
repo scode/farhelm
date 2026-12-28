@@ -1798,7 +1798,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut backend = test_system_backend(root.path());
         let launcher = ScriptLauncher::with_startup(
-            "printf 'private-greeting\\n'; exit 3",
+            "printf 'private-greeting\\n'; exit 255",
             ["exit 0".into(), "exit 0".into()],
         );
         backend.launcher = launcher.clone();
@@ -10353,12 +10353,16 @@ master.touch()
     }
 
     /// Let the real SSH reader classify the failure before handing it to
-    /// the uninstall fixture. The startup file exits before the command,
-    /// so the same failure can interrupt discovery or inspection.
-    async fn uninstall_startup_failure(root: &Path) -> BackendFailure {
+    /// the uninstall fixture. Only discovery reports shell output at 255.
+    /// Use an ordinary startup exit for the later inspection.
+    async fn uninstall_startup_failure(root: &Path, at_probe: bool) -> BackendFailure {
         let mut backend = test_system_backend(root);
         backend.launcher = ScriptLauncher::with_startup(
-            "printf 'private-greeting\\n%128scut-tail' ''; echo diagnostic >&2; exit 3",
+            if at_probe {
+                "printf 'private-greeting\\n%128scut-tail' ''; echo diagnostic >&2; exit 255"
+            } else {
+                "printf 'private-greeting\\n%128scut-tail' ''; echo diagnostic >&2; exit 3"
+            },
             ["exit 0".into()],
         );
         let failure = backend.probe(&scripted_ssh_target()).await.unwrap_err();
@@ -10369,14 +10373,14 @@ master.touch()
 
     /// Both the planning reply and the run's progress should keep the
     /// remedy and evidence, escaping and shortening the greeting once.
-    fn assert_uninstall_startup_message(message: &str) {
+    fn assert_uninstall_startup_message(message: &str, code: i32) {
         use crate::ssh::startup_banner::StartupBannerError;
         assert!(
             message.contains(&StartupBannerError::Ended.to_string()),
             "{message}"
         );
         assert!(
-            message.contains("exit status 3") && message.contains("diagnostic"),
+            message.contains(&format!("exit status {code}")) && message.contains("diagnostic"),
             "{message}"
         );
         assert!(
@@ -10409,7 +10413,7 @@ master.touch()
         let backend = FakeBackend::absent(root.path().to_path_buf());
         let service = service(&harness, backend.clone(), root.path());
         for at_probe in [true, false] {
-            let failure = uninstall_startup_failure(root.path()).await;
+            let failure = uninstall_startup_failure(root.path(), at_probe).await;
             if at_probe {
                 *backend.probe.lock().unwrap() = Some(Err(failure));
             } else {
@@ -10421,7 +10425,10 @@ master.touch()
             let response = provisioning_error(error);
             assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
             let message = to_bytes(response.into_body(), 8192).await.unwrap();
-            assert_uninstall_startup_message(std::str::from_utf8(&message).unwrap());
+            assert_uninstall_startup_message(
+                std::str::from_utf8(&message).unwrap(),
+                if at_probe { 255 } else { 3 },
+            );
         }
 
         // Output beginning with a NUL still proves something answered, but
@@ -10450,7 +10457,7 @@ master.touch()
         let (harness, host, root, backend, service) = uninstall_fixture(Vec::new(), false).await;
         let preview = service.plan_uninstall(host).await.unwrap();
         backend.operations.lock().unwrap().clear();
-        let failure = uninstall_startup_failure(root.path()).await;
+        let failure = uninstall_startup_failure(root.path(), true).await;
         *backend.probe.lock().unwrap() = Some(Err(failure));
         service
             .start_uninstall(
@@ -10463,7 +10470,7 @@ master.touch()
             .unwrap();
         let view = wait_finished(&service, host).await;
         assert_eq!(view.status, RunStatus::Failed, "{view:?}");
-        assert_uninstall_startup_message(view.message.as_deref().unwrap());
+        assert_uninstall_startup_message(view.message.as_deref().unwrap(), 255);
         assert!(backend.operations.lock().unwrap().is_empty());
         assert!(
             harness
@@ -13885,9 +13892,14 @@ if gate.exists():
         ] {
             backend.launcher =
                 ScriptLauncher::with_startup(startup, ["exit 0".into(), "exit 0".into()]);
-            for error in [
-                backend.probe(&target).await.unwrap_err(),
-                backend.installed_version(&target).await.unwrap_err(),
+            // Only discovery can explain shell output alongside a transport failure.
+            // A version query still leaves 255 to the command's own retry policy.
+            for (error, explain) in [
+                (backend.probe(&target).await.unwrap_err(), true),
+                (
+                    backend.installed_version(&target).await.unwrap_err(),
+                    code != 255,
+                ),
             ] {
                 let public = error.to_string();
                 assert!(public.contains(&format!("exit status {code}")), "{public}");
@@ -13898,11 +13910,71 @@ if gate.exists():
                 );
                 assert_eq!(
                     public.contains(&StartupBannerError::Ended.to_string()),
-                    code != 255,
+                    explain,
                     "{public}"
                 );
-                assert_eq!(error.rendered_for_app().contains("welcome"), code != 255);
+                assert_eq!(error.rendered_for_app().contains("welcome"), explain);
+                assert!(!error.rendered_for_app().contains(".;"));
+                assert!(!format!("{error:?}").contains("welcome"));
             }
+        }
+    }
+
+    /// A prepared Tailscale connection has the same reporting boundary as ordinary SSH.
+    /// Neither a binary reply nor a fragment of Farhelm's own marker is a printable greeting.
+    #[farhelm_testtrace::test]
+    async fn tailscale_probe_quotes_only_startup_text_on_ssh_failure() {
+        let root = super::ssh_stand_in::control_root();
+        let peer = uninstall_peer(root.path(), "100.100.1.11", "ssh-ed25519 AAAA", true).await;
+        let target = ProbeTarget {
+            transport: ProvisioningTarget::Remote {
+                route: crate::access::RemoteRoute::Ssh {
+                    destination: "uninstall.example".into(),
+                    access: crate::ssh::SshAccessKind::Tailscale,
+                },
+                prepared: Some(Box::new(crate::ssh::SshAccess::Tailscale(peer))),
+            },
+            ..scripted_ssh_target()
+        };
+        let mut backend = test_system_backend(root.path());
+        backend.launcher = ScriptLauncher::with_startup(
+            "printf 'private-greeting\\033\\000binary'; echo diagnostic >&2; exit 255",
+            ["exit 0".into()],
+        );
+        let failure = backend.probe(&target).await.unwrap_err();
+        assert!(failure.is_startup_failure());
+        let public = failure.to_string();
+        assert!(
+            public.contains("exit status 255") && public.contains("diagnostic"),
+            "{public}"
+        );
+        assert!(!public.contains("private-greeting") && !public.contains("could not connect"));
+        let app = failure.rendered_for_app();
+        assert!(
+            app.contains("private-greeting\\u{1b}") && !app.contains("binary"),
+            "{app}"
+        );
+        assert!(!app.contains("farhelm-stdout-start") && !app.contains("SSH socket needs"));
+
+        for startup in [
+            "printf 'farhelm-stdout-start'; exit 255",
+            "printf ' '; exit 255",
+            "printf '\\000binary'; exit 255",
+        ] {
+            backend.launcher = ScriptLauncher::with_startup(startup, ["exit 0".into()]);
+            let failure = backend.probe(&target).await.unwrap_err();
+            let app = failure.rendered_for_app();
+            assert!(
+                app.contains("exit status 255") && !app.contains("shell startup"),
+                "{app}"
+            );
+            assert!(
+                !app.to_lowercase().contains("host stdout")
+                    && !app.contains("binary")
+                    && !app.contains("farhelm-stdout"),
+                "{app}"
+            );
+            assert!(!failure.is_startup_failure(), "{app}");
         }
     }
 

@@ -161,18 +161,28 @@ impl StartupState {
         let banner = pending.banner();
         // We have the whole banner here. A greeting after a long run of
         // whitespace counts even if it won't fit in the displayed excerpt.
-        let text = banner.split(|b| *b == 0).next().unwrap_or_default();
         if banner.len() > SKIP_LIMIT {
             Some(StartupBannerError::Overflow)
         } else if banner.is_empty() {
             None
-        } else if !readable(text) {
+        } else if !readable_before_nul(banner) {
             Some(StartupBannerError::ForcedCommand)
         } else if timed_out && !pending.eof {
             Some(StartupBannerError::Timeout)
         } else {
             Some(StartupBannerError::Ended)
         }
+    }
+
+    /// Overflow takes priority over readability in [`Self::failure`]. A probe
+    /// that also observed SSH exit 255 needs both facts. The excerpt alone
+    /// could end in leading whitespace before the first printable character.
+    pub(crate) fn has_startup_text(&self) -> bool {
+        self.0
+            .lock()
+            .expect("stdout marker")
+            .as_ref()
+            .is_some_and(|pending| readable_before_nul(pending.banner()))
     }
 
     /// A successfully skipped greeting never explains a later failure.
@@ -184,6 +194,11 @@ impl StartupState {
             .map(PendingMarker::excerpt)
             .unwrap_or_default()
     }
+}
+
+/// Bytes after a framing NUL cannot establish that a shell printed a greeting.
+fn readable_before_nul(banner: &[u8]) -> bool {
+    readable(banner.split(|b| *b == 0).next().unwrap_or_default())
 }
 
 /// Keep at most the skip budget plus one marker. Never scan an old chunk

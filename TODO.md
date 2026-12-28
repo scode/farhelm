@@ -62,11 +62,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   disabled-hooks-restart-promises-availability.md. From plan `claude-settings-flag-clash`. Plan:
   `plans/queue/remember-skipped-tracking.md`.
 
-- **Show early host output in provisioning reports.** For Setup, Update and Uninstall on SSH and Tailscale, distinguish
-  status 255 after output before command start. Prefer specific SSH failures, retain ordinary timeouts and confine a
-  short stdout excerpt to the in-app report. From plan `ignore-remote-shell-startup-banners`. Plan:
-  `plans/queue/explain-ssh-probe-output.md`.
-
 - **Test a session connection that times out after a greeting.** Exercise the full session connection path. Assert
   timeout independently of shell exit and verify that host output stays private outside the in-app report. From plan
   `ignore-remote-shell-startup-banners`. Plan: `plans/queue/test-session-greeting-timeout.md`.
