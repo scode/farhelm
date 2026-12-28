@@ -3420,6 +3420,11 @@ retired: R-M5WZD
   question is open, so its Discard and Save check for the unseen refusal again. Source is plan
   `retain-refused-checkout-edits`.
 
+- 2026-12-28 (R-5YFKT, R-818J3, R-NR1D5, R-NS0X3, R-MBG7X) The maintainer asked for both transfers to be modal from the
+  file picker on. A terminal failure stays up for acknowledgement, so closing no longer has to find an unseen export
+  failure. A refused Save whose reload matches the draft can still leave an unseen failure. Source is plan
+  `modal-configuration-transfers`.
+
 ## Desktop app chrome
 
 - 2026-11-13 (R-NHE74): the maintainer decided that the desktop app's open-source notices live in an Open-Source Notices

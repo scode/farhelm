@@ -100,11 +100,9 @@ pub enum Notice {
 /// Which file choice Settings dropped, and why.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DroppedTransfer {
-    /// The file to import was chosen while a question, dialog or menu was open over Settings, or a leftover list's
-    /// Delete waited or ran (R-818J3).
+    /// A question, dialog or menu covered the transfer when the Open panel answered (R-818J3).
     ImportCovered,
-    /// The Save panel was answered after the page that opened it had gone: Settings closed, or the connection was reset
-    /// (R-5YFKT).
+    /// The Save panel outlived the Settings page that opened it across a connection reset (R-5YFKT).
     ExportAfterClose,
     /// The same for the Open panel.
     ImportAfterClose,
@@ -114,8 +112,7 @@ impl DroppedTransfer {
     fn text(self) -> &'static str {
         match self {
             DroppedTransfer::ImportCovered => {
-                "Nothing was imported because something else was open or still running. \
-                 Finish or close it, then import again."
+                "Nothing was imported because something else was open over Settings. Close it, then import again."
             }
             // The panel can also have answered with an error, so these don't say that a file was chosen.
             DroppedTransfer::ExportAfterClose => {

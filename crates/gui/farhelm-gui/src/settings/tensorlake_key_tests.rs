@@ -377,52 +377,33 @@ fn a_key_question_behind_search_waits_for_an_answer(cx: &mut TestAppContext) {
 
 /// An import resets every Settings page. One that went ahead over the key question would dismiss it unanswered and drop
 /// the typed key (R-818J3).
-/// Specified: with the question open, Import configuration… opens no panel and says why on its line. A file chosen from
-/// a panel that was already open sends nothing and posts the notice, with the question's page still shown. The question
-/// still waits after both.
+/// With the question open, Import configuration… opens no panel and says why on its line.
+/// The question still waits when the user goes back to Tensorlake.
 #[gpui::test]
 fn an_import_waits_for_the_key_question(cx: &mut TestAppContext) {
-    for panel_first in [false, true] {
-        let (mut transfers, served) = farhelm_helm_client::fake::transfers::FakeTransfers::new();
-        let (mut helm, cx, _gear) =
-            open_rail_serving(cx, &Preferences::default(), Vec::new(), Some(served));
-        let read = show_tensorlake(&mut helm, cx);
-        helm.reply(read.id, 200, Some(account(false, false)));
-        settle(cx);
-        if panel_first {
-            click_section(cx, Section::Transfer);
-            click(cx, super::transfer::IMPORT_ID);
-            settle(cx);
-            assert!(cx.did_prompt_for_paths(), "premise: the panel is open");
-            click_section(cx, Section::Tensorlake);
-        }
-        fill(cx, "tensorlake-key", "fictional-other-key");
-        click(cx, TENSORLAKE_SAVE);
-        let (check, _) = one_key_check(&mut helm);
-        ask(&mut helm, cx, check);
-        if panel_first {
-            cx.simulate_path_prompt_response(|_| {
-                Some(vec!["/fixture/configuration.tar.gz".into()])
-            });
-            settle(cx);
-            super::transfer_tests::assert_import_dropped(cx);
-        } else {
-            click_section(cx, Section::Transfer);
-            click(cx, super::transfer::IMPORT_ID);
-            settle(cx);
-            assert!(!cx.did_prompt_for_paths(), "no panel opens");
-            let line =
-                label_of(cx, super::transfer::IMPORT_OUTCOME_ID).expect("the refusal's line");
-            assert!(
-                line.starts_with("Not imported: confirm or cancel the Tensorlake API key prompt"),
-                "{line}"
-            );
-            click_section(cx, Section::Tensorlake);
-        }
-        assert!(transfers.take().is_empty(), "nothing is sent to inspect");
-        assert_eq!(sent(&mut helm), [], "nothing else is sent");
-        assert_eq!(label_of(cx, "prompt").as_deref(), Some(QUESTION));
-    }
+    let (mut transfers, served) = farhelm_helm_client::fake::transfers::FakeTransfers::new();
+    let (mut helm, cx, _gear) =
+        open_rail_serving(cx, &Preferences::default(), Vec::new(), Some(served));
+    let read = show_tensorlake(&mut helm, cx);
+    helm.reply(read.id, 200, Some(account(false, false)));
+    settle(cx);
+    fill(cx, "tensorlake-key", "fictional-other-key");
+    click(cx, TENSORLAKE_SAVE);
+    let (check, _) = one_key_check(&mut helm);
+    ask(&mut helm, cx, check);
+    click_section(cx, Section::Transfer);
+    click(cx, super::transfer::IMPORT_ID);
+    settle(cx);
+    assert!(!cx.did_prompt_for_paths(), "no panel opens");
+    let line = label_of(cx, super::transfer::IMPORT_OUTCOME_ID).expect("the refusal's line");
+    assert!(
+        line.starts_with("Not imported: confirm or cancel the Tensorlake API key prompt"),
+        "{line}"
+    );
+    click_section(cx, Section::Tensorlake);
+    assert!(transfers.take().is_empty(), "nothing is sent to inspect");
+    assert_eq!(sent(&mut helm), [], "nothing else is sent");
+    assert_eq!(label_of(cx, "prompt").as_deref(), Some(QUESTION));
 }
 
 /// Escape while the check is out is a close that waits for the save (R-NR1D5), and the check is part of that save. The
@@ -465,10 +446,8 @@ fn a_close_waits_for_the_check_and_stops_at_its_question(cx: &mut TestAppContext
 /// Discarding a replacement key has to release both editors' shared hold. Otherwise the unanswered question can
 /// still offer to save the discarded key or leave the other editor locked for the rest of this opening.
 #[gpui::test]
-fn discard_drops_the_key_question_before_showing_an_export_failure(cx: &mut TestAppContext) {
-    use super::transfer_tests::{assert_export_shown, fail_under_question, hold_save_panel};
-    let (mut fake, served) = farhelm_helm_client::fake::transfers::FakeTransfers::new();
-    let (mut helm, cx, _) = open_rail_serving(cx, &Preferences::default(), vec![], Some(served));
+fn discard_drops_the_key_question_before_showing_a_checkout_refusal(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
     let read = show_tensorlake(&mut helm, cx);
     helm.reply(read.id, 200, Some(account(true, false)));
     settle(cx);
@@ -480,8 +459,6 @@ fn discard_drops_the_key_question_before_showing_an_export_failure(cx: &mut Test
             Some(super::tensorlake_sandbox_tests::leftover_list(&[], &[])),
         );
     }
-    hold_save_panel(cx);
-    click_section(cx, Section::Tensorlake);
     fill(cx, "tensorlake-key", "fictional-replacement");
     click(cx, TENSORLAKE_SAVE);
     let (check, _) = one_key_check(&mut helm);
@@ -490,11 +467,11 @@ fn discard_drops_the_key_question_before_showing_an_export_failure(cx: &mut Test
     click_section(cx, Section::Credentials);
     answer_credentials(&mut helm, cx);
     assert!(busy(cx, "tensorlake-key-clear"));
+    super::tests::load_empty_checkouts(&mut helm, cx);
+    let reload = super::tests::refuse_folder_away_from_checkouts(&mut helm, cx);
     click(cx, "settings-close");
     assert!(painted(cx).contains("Save changes before closing?"));
-    fail_under_question(&mut fake, cx);
-    click(cx, "prompt-alternative-0");
-    assert_export_shown(cx);
+    super::tests::discard_after_matching_reload(&mut helm, cx, reload);
     assert_eq!(sent(&mut helm), [], "the key was not saved");
     for section in [Section::Tensorlake, Section::Credentials] {
         click_section(cx, section);

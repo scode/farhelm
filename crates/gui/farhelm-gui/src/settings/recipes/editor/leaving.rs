@@ -181,11 +181,11 @@ impl Editor {
         let id = cx.entity_id();
         match &self.host {
             super::Host::Recipes(parent) => {
-                // A closing Save can reach Recipes after the user has moved on. A withdrawn close
-                // still finishes the editor's save but has no press left to move focus for.
-                let press = self.save_receipt.editor_press(*mark);
+                // A closing Save can reach Recipes after the user has moved on. Judge that from
+                // the latest press asking to close, even if another form saved first.
+                let press = self.save_receipt.close_press().unwrap_or(*mark);
                 let _ = parent.update(cx, |parent, cx| {
-                    parent.depart(id, departure, press.as_ref(), window, cx)
+                    parent.depart(id, departure, &press, window, cx)
                 });
             }
             super::Host::AddHost(departed) => {

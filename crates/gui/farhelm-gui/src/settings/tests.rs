@@ -1026,19 +1026,12 @@ const DELETED_AGENT: &str = "example-code";
 const EDITED_COMMAND: &str = "~/bin/example-edited";
 
 /// Discard applies only to the changes listed in the close question. The saved registration still exists, and
-/// its unanswered Delete must stay with the same editor when Settings stops at an unseen export failure.
+/// its unanswered Delete must stay with the same editor when Settings stops at an unseen checkout refusal.
 #[gpui::test]
 fn discard_restores_a_saved_agent_and_keeps_its_delete_question(cx: &mut TestAppContext) {
-    use super::transfer_tests::{assert_export_shown, fail_under_question, hold_save_panel};
-    let (mut fake, served) = farhelm_helm_client::fake::transfers::FakeTransfers::new();
-    let (mut helm, cx, _) = open_rail_serving(
-        cx,
-        &Preferences::default(),
-        vec![example_code_catalog()],
-        Some(served),
-    );
-    open_settings(cx);
-    hold_save_panel(cx);
+    let (mut helm, cx, _) = open_rail_with_example_code(cx);
+    show_checkouts(&mut helm, cx, Value::Null, Value::Null, true);
+    let reload = refuse_folder_away_from_checkouts(&mut helm, cx);
     let nav = "settings-section-custom-example-code";
     click_nav(cx, nav);
     let editor = |cx: &mut VisualTestContext| {
@@ -1061,9 +1054,7 @@ fn discard_restores_a_saved_agent_and_keeps_its_delete_question(cx: &mut TestApp
     click(cx, "settings-close");
     let listed = label_of(cx, "settings-close-unsaved").expect("the listed drafts");
     assert!(listed.contains("Example Code"), "{listed}");
-    fail_under_question(&mut fake, cx);
-    click(cx, "prompt-alternative-0");
-    assert_export_shown(cx);
+    discard_after_matching_reload(&mut helm, cx, reload);
     click_nav(cx, nav);
     assert_eq!(editor(cx), before);
     assert_eq!(label_of(cx, "prompt").as_deref(), Some(delete));
@@ -3569,7 +3560,7 @@ fn idle_auto_suspend_saves_only_minutes_and_blocks_import_and_close(cx: &mut Tes
     assert!(
         label(cx, transfer::IMPORT_OUTCOME_ID)
             .unwrap()
-            .contains("Settings is still saving")
+            .contains("another action in Settings is still running")
     );
     keys(cx, "escape");
     assert!(any_open(cx));
@@ -5353,7 +5344,13 @@ fn one_put(helm: &mut FakeHelm, path: &str) -> (u64, Value) {
 /// From an open Settings that has not shown Checkouts yet, show Checkouts (its reads answered) and type a post-clone
 /// command, leaving an unsaved draft there.
 pub(super) fn type_a_checkout_draft(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
-    click(cx, section_button(Section::Checkouts));
+    load_empty_checkouts(helm, cx);
+    fill(cx, Field::PostClone.selector(), "make setup");
+}
+
+/// Show Checkouts for the first time in an already open Settings. Leave other pages' editors intact.
+pub(super) fn load_empty_checkouts(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    click_section(cx, Section::Checkouts);
     let reads = sent_reads(helm);
     let paths: Vec<&str> = reads.iter().map(|(_, path)| path.as_str()).collect();
     assert_eq!(
@@ -5364,7 +5361,6 @@ pub(super) fn type_a_checkout_draft(helm: &mut FakeHelm, cx: &mut VisualTestCont
     helm.reply(reads[1].0, 200, Some(json!({ "command": null })));
     helm.reply(reads[2].0, 200, Some(json!({ "enabled": true })));
     settle(cx);
-    fill(cx, Field::PostClone.selector(), "make setup");
 }
 
 /// Press Close over an unsaved draft and check that it asks ("Save changes before closing?"), leaving the question
@@ -6610,23 +6606,22 @@ fn a_closing_save_reports_a_refusal_below_the_current_field(cx: &mut TestAppCont
     assert_eq!(sent(&mut helm), []);
 }
 
-/// Discard can leave Settings open for a failed export. The refusal of a draft the user
+/// Discard can leave Settings open for a refused checkout save. The refusal of a draft the user
 /// just discarded must no longer point them to a page where there is nothing to fix.
 #[gpui::test]
-fn discard_retires_a_closing_save_failure_before_showing_an_export(cx: &mut TestAppContext) {
-    use super::transfer_tests::{assert_export_shown, fail_under_question, hold_save_panel};
-    let (mut fake, served) = farhelm_helm_client::fake::transfers::FakeTransfers::new();
-    let (mut helm, cx, _) = open_rail_serving(cx, &Preferences::default(), vec![], Some(served));
+fn discard_retires_a_closing_save_failure_before_showing_a_checkout_refusal(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
     let alerts = start_closing_alerts(&mut helm, cx);
     click(cx, "settings-heading");
     refuse_closing_alerts(&mut helm, cx, alerts);
     assert_eq!(close_outcome(cx), "Save failed. See Notifications.");
-    hold_save_panel(cx);
+    click_section(cx, Section::Checkouts);
+    let reload = refuse_folder_away_from_checkouts(&mut helm, cx);
     ask_to_close_over_a_draft(cx);
-    fail_under_question(&mut fake, cx);
     assert!(drawn(cx, "settings-close-outcome"));
-    click(cx, "prompt-alternative-0");
-    assert_export_shown(cx);
+    discard_after_matching_reload(&mut helm, cx, reload);
     assert!(!drawn(cx, "settings-close-outcome"));
     assert_eq!(sent(&mut helm), []);
 }
@@ -7062,6 +7057,48 @@ pub(super) const CHECKOUTS_FAILED: &str = "Checkouts (save failed)";
 /// What the helm says when it refuses the save in these tests.
 const CHECKOUT_REFUSED: &str = "fixture: checkout setting refused";
 
+/// Refuse a folder Save after the user leaves Checkouts. Hold the reload so the folder is
+/// still a draft when Close lists the edits. A dirty command on the same page stays unsent.
+pub(super) fn refuse_folder_away_from_checkouts(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+) -> u64 {
+    fill(cx, Field::Folder.selector(), "~/work");
+    click(cx, CHECKOUTS_SAVE);
+    let (put, body) = one_put(helm, Field::Folder.path());
+    assert_eq!(body, json!({"root": "~/work"}));
+    click_section(cx, Section::Sessions);
+    helm.reply(put, 409, Some(json!(CHECKOUT_REFUSED)));
+    settle(cx);
+    assert_eq!(heading(cx).as_deref(), Some("Sessions"));
+    one_command(helm, Method::Get, Field::Folder.path()).0
+}
+
+/// Another writer saved the same value. The folder no longer needs saving, so the unseen
+/// failure has to keep Settings open even if the user settles every other draft.
+pub(super) fn match_folder_under_question(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    reload: u64,
+) {
+    let listed = label_of(cx, "settings-close-unsaved").expect("the close question");
+    assert!(listed.contains("Checkout settings"), "{listed}");
+    helm.reply(reload, 200, Some(json!({"root": "~/work"})));
+    settle(cx);
+    assert!(checkouts_row(cx).unwrap().contains("save failed"));
+}
+
+/// Keep Settings open on the refused Save so tests can inspect the editors after Discard.
+pub(super) fn discard_after_matching_reload(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    reload: u64,
+) {
+    match_folder_under_question(helm, cx, reload);
+    click(cx, "prompt-alternative-0");
+    assert_refusal_seen(cx, Field::Folder);
+}
+
 /// Refuse a page Save while the user moves on, then report the same value the user tried to save.
 /// This leaves no unsaved edit on that field, so only the unseen refusal can keep Settings open.
 /// Some tests do this twice in the same dialog. Each Save needs a fresh change.
@@ -7134,7 +7171,7 @@ pub(super) fn checkouts_row(cx: &mut VisualTestContext) -> Option<String> {
 
 /// Checkouts is shown with `field`'s error wholly in view, as the helm worded it, and its row in the list is no longer
 /// marked.
-fn assert_refusal_seen(cx: &mut VisualTestContext, field: Field) {
+pub(super) fn assert_refusal_seen(cx: &mut VisualTestContext, field: Field) {
     let error = match field {
         Field::Folder => "checkout-folder-error",
         Field::PostClone => "checkout-post-clone-error",
@@ -7541,14 +7578,9 @@ fn a_refused_link_choice_is_scrolled_into_view_when_it_stops_a_close() {
     });
 }
 
-/// A preference save that no Settings form owns (a hint switch outside Settings, an agent) has no completion of
-/// Settings' own to resume a waiting close; only the operation store's notification does, and without it the close
-/// would wait forever. Specified: with a save started on the preference row's key straight through the operation
-/// store, Escape keeps Settings open and asks nothing; that save's answer closes Settings.
-#[gpui::test]
-fn a_close_waits_for_a_preference_save_no_settings_form_owns(cx: &mut TestAppContext) {
-    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
-    open_settings(cx);
+/// Start a preference write without involving a Settings form. Only the operation store
+/// can tell Settings when this write finishes.
+fn start_independent_preference_save(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
     let started = cx.update(|_, cx| {
         let operations = session::current_operations(cx).expect("the premise: a UI session");
         let command = Choice::ColorTerminalFrames
@@ -7559,7 +7591,42 @@ fn a_close_waits_for_a_preference_save_no_settings_form_owns(cx: &mut TestAppCon
         })
     });
     assert!(started.is_ok(), "the premise: the outside save is out");
-    let (id, _) = one_save(&mut helm);
+    one_save(helm).0
+}
+
+/// An independent preference write can start after Close lists the drafts. Discard waits
+/// for the write, then asks again with the draft intact so the user can still keep it.
+#[gpui::test]
+fn discard_waits_for_an_independent_preference_save_and_asks_again(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    open_settings(cx);
+    click_section(cx, Section::AddCustomAgent);
+    fill(cx, "custom-agent-name", "Fixture Agent");
+    ask_to_close_over_a_draft(cx);
+    let id = start_independent_preference_save(&mut helm, cx);
+    click(cx, "prompt-alternative-0");
+    assert!(any_open(cx));
+    assert!(!drawn(cx, "prompt"));
+    assert_eq!(add_draft(cx).display_name, "Fixture Agent");
+    helm.reply(id, 204, None);
+    settle(cx);
+    assert_eq!(
+        label_of(cx, "settings-close-unsaved").as_deref(),
+        Some("Unsaved: Add custom agent")
+    );
+    assert_eq!(add_draft(cx).display_name, "Fixture Agent");
+    click(cx, "prompt-alternative-0");
+    assert!(!any_open(cx));
+    assert_eq!(sent(&mut helm), []);
+}
+
+/// Without a form to resume the close, Escape would wait forever if Settings missed
+/// the operation store's notification. It must close as soon as the write succeeds.
+#[gpui::test]
+fn a_close_waits_for_a_preference_save_no_settings_form_owns(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    open_settings(cx);
+    let id = start_independent_preference_save(&mut helm, cx);
     keys(cx, "escape");
     assert!(any_open(cx), "Escape waits for the outside save");
     assert!(!drawn(cx, "prompt"));

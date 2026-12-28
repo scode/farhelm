@@ -440,12 +440,16 @@ test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popover_that_never_takes_focu
 Closing any layer closes the layers opened from it.
 
 Exceptions: a layer opened from an approval card belongs to no layer and stays open when another owner closes the dialog
-under it. A popover that never takes focus owns nothing above it, so a dialog opened while it shows stays open, with
-focus inside, when the popover goes.
+under it. The exit question (R-WP6AH) is about the whole app, so it stays open when the layer under it closes, and then
+belongs to the layer that one was opened from, if any, and returns focus where that one would have. A popover that never
+takes focus owns nothing above it, so a dialog opened while it shows stays open, with focus inside, when the popover
+goes.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::closing_a_layer_that_takes_focus_closes_what_was_opened_over_it,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_layer_a_card_opened_outlives_the_dialog_under_it_where_a_press_moves_no_focus,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_exit_warning_outlives_a_transfer_that_ends_under_it,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_layer_that_outlives_a_cards_dialog_returns_to_cancel,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_over_a_popover_that_never_takes_focus_outlives_its_close
 
 ### R-X9JFN: Who uses never-focus popovers

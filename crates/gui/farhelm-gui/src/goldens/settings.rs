@@ -87,6 +87,8 @@ struct SettingsFixture {
     custom_agent_delete_question: bool,
     /// Check Export & import's Include credentials (unencrypted), so its not-encrypted banner shows.
     transfer_credentials: bool,
+    /// Keep the failure dialog open over the page until OK.
+    export_failure: bool,
     /// When set, show the import question for a bundle with or without SSH host tunnels.
     import_with_tunnels: Option<bool>,
     /// Mark Checkouts in the section list as holding a refused save nobody has seen.
@@ -138,6 +140,7 @@ fn settings_scene_with(
         custom_agent_dirty_add,
         custom_agent_delete_question,
         transfer_credentials,
+        export_failure,
         import_with_tunnels,
         unseen_refusal,
     } = fixture;
@@ -219,6 +222,9 @@ fn settings_scene_with(
             }
             if transfer_credentials {
                 crate::settings::check_transfer_credentials_for_golden(cx);
+            }
+            if export_failure {
+                crate::settings::fail_export_for_golden(window, cx);
             }
             if let Some(with_tunnels) = import_with_tunnels {
                 crate::settings::ask_import_for_golden(with_tunnels, window, cx);
@@ -1002,6 +1008,21 @@ pub(super) fn settings_transfer_setup(state: &SceneState, window: &mut Window, c
         crate::settings::Section::Transfer,
         SettingsFixture {
             transfer_credentials: true,
+            ..SettingsFixture::default()
+        },
+        window,
+        cx,
+    );
+}
+
+/// The import question covers the progress dialog entirely. Show its failure state on its own
+/// so a clipped path or a missing acknowledgement button is visible in review.
+pub(super) fn settings_export_failure_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
+    settings_scene_with(
+        state,
+        crate::settings::Section::Transfer,
+        SettingsFixture {
+            export_failure: true,
             ..SettingsFixture::default()
         },
         window,

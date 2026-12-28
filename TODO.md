@@ -107,10 +107,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   in recipes. Leave routing alone. Effort: `efforts/user-experience-tweaks.md`. Plan:
   `plans/queue/tunnel-field-labels.md`.
 
-- **Keep Settings on Export & import until the operation finishes.** Make both configuration transfers modal in Farhelm.
-  Remove the code, rules and tests needed only because other Settings actions could overlap them. From plan
-  `order-configuration-transfer-results`. Plan: `plans/queue/modal-configuration-transfers.md`.
-
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to

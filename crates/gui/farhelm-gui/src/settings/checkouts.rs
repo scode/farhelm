@@ -453,7 +453,7 @@ impl RenderOnce for ClearButton {
 #[cfg(test)]
 mod tests {
     use farhelm_helm_client::{Lane, Method, fake::FakeHelm};
-    use farhelm_proto::ui_channel::{Availability, CollectionChanges, HostView, Preferences};
+    use farhelm_proto::ui_channel::{Availability, CollectionChanges, HostView};
     use gpui::{Role, TestAppContext, VisualTestContext};
     use serde_json::{Value, json};
 
@@ -461,8 +461,8 @@ mod tests {
     use crate::settings::recipe_tests::pressable;
     use crate::settings::tests::{
         Field, available, click_section, drawn, fill, finish_a_closing_checkout_save, heading,
-        label_of, open_rail_serving, open_rail_with_hosts, open_settings, push_hosts, reach, sent,
-        show_checkouts, start_a_closing_checkout_save, text,
+        label_of, open_rail_with_hosts, open_settings, push_hosts, reach, sent, show_checkouts,
+        start_a_closing_checkout_save, text,
     };
     use crate::settings::{Section, transfer};
     use crate::test_support::{
@@ -615,34 +615,6 @@ mod tests {
         settle(cx);
         assert!(!drawn(cx, STATUS));
         assert_eq!(pressable(cx, BUTTON), Some(true));
-    }
-
-    /// R-818J3. Settings stays usable behind the Open panel. A clear started there must still have a
-    /// place to show its result, so choosing a file leaves Checkouts open and drops the import with a notice.
-    #[gpui::test]
-    fn clear_cache_started_behind_the_open_panel_stops_import(cx: &mut TestAppContext) {
-        let (mut transfers, served) = farhelm_helm_client::fake::transfers::FakeTransfers::new();
-        let (mut helm, cx, _gear) = open_rail_serving(
-            cx,
-            &Preferences::default(),
-            vec![hosts(&[host(7, "ssh", connected())])],
-            Some(served),
-        );
-        show_checkouts(&mut helm, cx, Value::Null, Value::Null, true);
-        click_section(cx, Section::Transfer);
-        click(cx, transfer::IMPORT_ID);
-        settle(cx);
-        assert!(cx.did_prompt_for_paths(), "the Open panel is up");
-        click_section(cx, Section::Checkouts);
-        start_clear(&mut helm, cx);
-        cx.simulate_path_prompt_response(|_| Some(vec!["/fixture/configuration.tar.gz".into()]));
-        settle(cx);
-        assert!(transfers.take().is_empty(), "nothing sent for inspection");
-        assert_eq!(sent(&mut helm), []);
-        assert_eq!(heading(cx).as_deref(), Some("Checkouts"));
-        assert_eq!(pressable(cx, BUTTON), Some(false));
-        assert!(label_of(cx, STATUS).unwrap().contains("Clearing"));
-        crate::settings::transfer_tests::assert_import_dropped(cx);
     }
 
     /// R-56SP9. A closing save predates this action. Finishing it must leave the later clear's failure visible.

@@ -620,7 +620,7 @@ impl Recipes {
         &mut self,
         editor: EntityId,
         departure: Departure,
-        mark: Option<&Mark>,
+        mark: &Mark,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
@@ -632,13 +632,13 @@ impl Recipes {
         }
     }
 
-    /// Close only the editor that finished. Focus returns to New recipe unless the user withdrew the
-    /// close (`None`) or moved on since the press. No read is needed here (R-6XCCZ).
+    /// Close only the editor that finished. Focus returns to New recipe unless the user
+    /// moved on since the press. No read is needed here (R-6XCCZ).
     /// Only a direct press supplies `window`. For a reply, use the section's window.
     fn close_editor(
         &mut self,
         editor: EntityId,
-        mark: Option<&Mark>,
+        mark: &Mark,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
@@ -646,13 +646,11 @@ impl Recipes {
             return;
         }
         self.discard_editor(cx);
-        if let Some(mark) = mark {
-            focus::focus_after_editor_close(&self.new_recipe, mark, window, self.window, cx);
-        }
+        focus::focus_after_editor_close(&self.new_recipe, mark, window, self.window, cx);
     }
 
     /// Drop the editor and its Delete question without focusing the list. Discard can leave Settings open on
-    /// Export & import. The close question calls this only for a listed draft (a pending Delete excludes it).
+    /// a refused checkout save. The close question calls this only for a listed draft (a pending Delete excludes it).
     pub(super) fn discard_editor(&mut self, cx: &mut Context<Self>) {
         self.editor = None;
         cx.notify();

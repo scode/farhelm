@@ -454,16 +454,16 @@ impl Credentials {
     }
 
     /// Drop the draft and its Delete question without focusing a hidden list, rereading the catalog or clearing a
-    /// delivery report. Discard can leave Settings open on Export & import.
+    /// delivery report. Discard can leave Settings open on a refused checkout save.
     pub(super) fn discard_editor(&mut self, cx: &mut Context<Self>) {
         self.editor = None;
         self.key_revealed = false;
         cx.notify();
     }
 
-    /// Back, Cancel and successful writes close the editor even if the user moved on. A withdrawn close
-    /// leaves focus alone too. Otherwise return to the group's Add button, except when a closing save
-    /// missed hosts and focus needs to stay clear of the page (see below).
+    /// Back, Cancel and successful writes close the editor even if the user moved on. If the user
+    /// waited, return to the group's Add button, except when a closing save missed hosts and focus
+    /// needs to stay clear of the page (see below).
     ///
     /// `undelivered` replaces the overview's delivery failures. Back and Cancel clear them. Read the catalog
     /// again so a deleted or created entry shows as it is now. Only a direct press supplies `window`.
@@ -475,7 +475,7 @@ impl Credentials {
         &mut self,
         group: Group,
         undelivered: Vec<DeliveryFailure>,
-        closing: Option<super::editing::ClosePress>,
+        closing: Option<Mark>,
         mark: &Mark,
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
@@ -500,13 +500,7 @@ impl Credentials {
         // Use the latest close press for both moves. A close can come after the editor's own Save, or well
         // before this save if another form went first. Input since the close rules out both the preference
         // and the move to Add. Recovery then picks the closest control as usual (R-RW94D, R-8E0C9).
-        let Some(press) = closing
-            .unwrap_or(super::editing::ClosePress::Active(*mark))
-            .mark()
-        else {
-            cx.notify();
-            return;
-        };
+        let press = closing.unwrap_or(*mark);
         if closing.is_some() && missed_hosts {
             let close = self.settings_close.clone();
             let prefer = |window: &mut Window, cx: &mut App| {

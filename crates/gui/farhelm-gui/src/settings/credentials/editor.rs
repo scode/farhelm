@@ -170,7 +170,7 @@ impl Editor {
         self.secret.draft().is_saving() || self.deleting
     }
 
-    /// Whether the editor's Delete is out, which holds a close ([`crate::settings::SettingsDialog::close_busy`]).
+    /// Whether the editor's Delete is out, which holds a close ([`crate::settings::SettingsDialog::forms_busy`]).
     pub(in crate::settings) fn deleting(&self) -> bool {
         self.deleting
     }

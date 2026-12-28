@@ -171,7 +171,7 @@ impl Tensorlake {
         self.ssh_key.read(cx).create_focus(cx)
     }
 
-    /// Whether the switch's save is out, which holds a close ([`super::SettingsDialog::close_busy`]).
+    /// Whether the switch's save is out, which holds a close ([`super::SettingsDialog::forms_busy`]).
     pub(super) fn holds_close(&self) -> bool {
         self.ask.is_saving()
     }

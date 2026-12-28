@@ -8,15 +8,15 @@
 //!   time, each after the one before it is saved, and stops at the first refusal. After the user moves on the error
 //!   waits on its own page. A closing Save also says where to find it, even during search (R-MBG7X).
 //! - **A close waits** ([`PendingClose`]): Close or Escape while anything that holds a close is out
-//!   ([`SettingsDialog::close_busy`]) asks nothing yet. Each Settings-owned operation's own completion resumes it,
-//!   through a form receipt ([`SaveReceipt`]) after its follow-up updates, a switch completion, or the transfer
-//!   page's `LineEvent::Settled` after the result line. Only a preference save no Settings form owns is left to
-//!   the operation store's notification. The resumed close shows a refused page, or the Credentials overview
-//!   after a missed delivery, or asks its question.
+//!   ([`SettingsDialog::forms_busy`]) asks nothing yet. Each Settings-owned operation's own completion resumes it,
+//!   through a form receipt ([`SaveReceipt`]) after its follow-up updates or a switch completion.
+//!   The operation store's notification covers preference writes from outside Settings. The resumed close
+//!   shows a refused page, shows the Credentials overview after a missed delivery, or asks its question.
+//!   A transfer owns its own dialog. A close during one never gets queued.
 //! - **A refusal nobody saw comes before a close** ([`SettingsDialog::unseen_refusals`]): a Save's refusal that
 //!   left no unsaved edit behind and whose page has not been on screen since is marked in the section list, and a close
-//!   shows that page instead of closing. A failed export has a separate mark until the line itself is in view.
-//!   Even Discard and Save stop for it, once they have dealt with the drafts (R-6EQWQ).
+//!   shows that page instead of closing. Even Discard and Save stop for it once they have dealt with the
+//!   drafts (R-6EQWQ).
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -198,29 +198,11 @@ pub(super) struct SaveReceipt {
     then: Option<OnSaveSettled>,
     /// With `then`, when a close's save loop sent or joined the save: the loop's latest press ([`SaveLoop::close`]),
     /// read when asked.
-    then_closes: Option<Rc<Cell<ClosePress>>>,
+    then_closes: Option<Rc<Cell<Mark>>>,
     close: Option<OnSaveSettled>,
     /// With `close`: the waiting close's latest Close or Escape press ([`PendingClose::mark`]), read when asked, since
     /// a repeated press takes the earlier one's place.
-    close_press: Option<Rc<Cell<ClosePress>>>,
-}
-
-/// A file choice outside the window can withdraw a close without advancing the input mark. The saves go on,
-/// including saves yet to start. None of them may then treat its own dispatch as a fresh request to navigate.
-#[derive(Clone, Copy)]
-pub(super) enum ClosePress {
-    Active(Mark),
-    Withdrawn,
-}
-
-impl ClosePress {
-    /// Only a live close can show a page, focus a question or close Settings.
-    pub(super) fn mark(self) -> Option<Mark> {
-        match self {
-            Self::Active(mark) => Some(mark),
-            Self::Withdrawn => None,
-        }
-    }
+    close_press: Option<Rc<Cell<Mark>>>,
 }
 
 impl SaveReceipt {
@@ -228,7 +210,7 @@ impl SaveReceipt {
     /// press ([`SaveLoop::close`]), shared so that a repeated Close or Escape updates it.
     pub(super) fn wait(
         &mut self,
-        closes: Option<Rc<Cell<ClosePress>>>,
+        closes: Option<Rc<Cell<Mark>>>,
         then: impl FnOnce(bool, &mut App) + 'static,
     ) {
         self.then = Some(Box::new(then));
@@ -239,7 +221,7 @@ impl SaveReceipt {
     /// on was refused.
     pub(super) fn wait_close(
         &mut self,
-        press: Rc<Cell<ClosePress>>,
+        press: Rc<Cell<Mark>>,
         then: impl FnOnce(bool, &mut App) + 'static,
     ) {
         self.close = Some(Box::new(then));
@@ -248,24 +230,16 @@ impl SaveReceipt {
 
     /// Whether a waiting close already armed this form.
     pub(super) fn close_armed(&self) -> bool {
-        self.close_press
-            .as_ref()
-            .is_some_and(|press| press.get().mark().is_some())
+        self.close_press.is_some()
     }
 
     /// A waiting close takes precedence over the save loop that sent or joined this save. Read before settling
-    /// the receipt. Only an independent save returns `None`, even if the user has taken back the close.
-    pub(super) fn close_press(&self) -> Option<ClosePress> {
-        let waiting = self.close.as_ref().and(self.close_press.as_ref());
-        let looping = self.then.as_ref().and(self.then_closes.as_ref());
-        waiting.or(looping).map(|press| press.get())
-    }
-
-    /// The editor's own press governs focus only if no close has taken over its save.
-    pub(super) fn editor_press(&self, dispatched: Mark) -> Option<Mark> {
-        self.close_press()
-            .unwrap_or(ClosePress::Active(dispatched))
-            .mark()
+    /// the receipt. An independent save uses the editor's own press for focus.
+    pub(super) fn close_press(&self) -> Option<Mark> {
+        self.close_press
+            .as_ref()
+            .or(self.then_closes.as_ref())
+            .map(|press| press.get())
     }
 
     /// A queued action advances only after the helm confirms a save. Refusals and unexpected deferred outcomes leave
@@ -421,7 +395,7 @@ impl Edit {
         }
     }
 
-    /// Whether this form's work holds a close ([`SettingsDialog::close_busy`]): a save out, a Test or Clear, or an
+    /// Whether this form's work holds a close ([`SettingsDialog::forms_busy`]): a save out, a Test or Clear, or an
     /// editor's Delete. A recipe's Delete carries on without the dialog, so it does not.
     ///
     /// Only this form's own work counts: [`SettingsDialog::arm_close`] waits on every form that holds the close, and a
@@ -454,7 +428,7 @@ impl Edit {
     /// Arm this form's close continuation for the close whose press is `press` ([`SaveReceipt::wait_close`]).
     fn wait_close(
         &self,
-        press: Rc<Cell<ClosePress>>,
+        press: Rc<Cell<Mark>>,
         then: impl FnOnce(bool, &mut App) + 'static,
         cx: &mut App,
     ) {
@@ -509,7 +483,7 @@ impl Edit {
     fn save(
         &self,
         already_saving: bool,
-        closes: Option<Rc<Cell<ClosePress>>>,
+        closes: Option<Rc<Cell<Mark>>>,
         window: &mut Window,
         cx: &mut App,
         then: impl FnOnce(bool, &mut App) + 'static,
@@ -579,9 +553,9 @@ pub(super) struct PageAction {
 /// close asked during the loop waits for it ([`PendingClose`]).
 pub(super) struct SaveLoop {
     remaining: VecDeque<ApprovedEdit>,
-    /// Present for the whole loop started by the close question's Save, even if a file choice takes the close
-    /// back. All receipts share this cell so a fresh Close or Escape governs every save the loop sends or joins.
-    close: Option<Rc<Cell<ClosePress>>>,
+    /// All receipts share the close question's Save press so a fresh Close or Escape governs every save
+    /// the loop sends or joins.
+    close: Option<Rc<Cell<Mark>>>,
     /// For a loop that came from a page's Save: that press. A refusal shows its page only if the user has done nothing
     /// since (R-6EQWQ, [`SettingsDialog::reveal_loop_failure`]).
     page_press: Option<Mark>,
@@ -592,13 +566,6 @@ pub(super) struct SaveLoop {
     has_delivery_warnings: bool,
 }
 
-impl SaveLoop {
-    /// The press that can still close Settings. Withdrawing the close lets a visible export failure count as seen.
-    fn closing(&self) -> Option<Mark> {
-        self.close.as_ref()?.get().mark()
-    }
-}
-
 /// Where the closing Save stopped after the user moved on. The report belongs to the dialog, even when search
 /// hides the page. Leave drafts, errors, questions and the names of missed hosts with the forms that own them.
 pub(super) enum CloseOutcome {
@@ -607,11 +574,10 @@ pub(super) enum CloseOutcome {
     Question(EntityId),
     Busy(EntityId),
     Deliveries,
-    Export,
     OtherWork,
 }
 
-/// A Close or Escape that found Settings busy ([`SettingsDialog::close_busy`]) and waits for the work to settle before
+/// A Close or Escape that found Settings busy ([`SettingsDialog::forms_busy`]) and waits for the work to settle before
 /// asking its question or closing. Each Settings-owned operation's own completion resumes it
 /// ([`SettingsDialog::close_settled`]), after that completion's deferred state updates, so the resumed close never
 /// sees a form between its reply and its own follow-up (a saved key's field not yet emptied, say).
@@ -619,15 +585,14 @@ pub(super) struct PendingClose {
     /// The press that asked to close. Any later input means the person moved on, and the resumed close does nothing.
     /// Shared with the receipts armed for this close ([`SaveReceipt::close_press`]), so a repeated press that takes
     /// this one's place counts for them too.
-    mark: Rc<Cell<ClosePress>>,
+    mark: Rc<Cell<Mark>>,
     /// The Credentials overview's delivery-report count when the close was asked. A report that arrives while the close
     /// waits keeps Settings open on the overview; one already seen does not.
     delivery_generation: u64,
     /// The forms' receipts armed for this close and not yet fired ([`SaveReceipt::wait_close`]). While any is out, the
     /// operation store's own notification does not resume the close: that form's completion will.
     armed: Rc<Cell<usize>>,
-    /// The first refusal met while waiting. A new press retires a completed transfer refusal
-    /// even if another operation still holds the close.
+    /// The first refusal met while waiting.
     refused: Option<CloseRefusal>,
 }
 
@@ -736,7 +701,7 @@ impl CloseScroll {
 pub(super) enum Reveal {
     /// A control with a focus handle of its own, the same in every frame.
     Control(FocusHandle),
-    /// A long message takes precedence over its button. Close waits for a failed export to be seen (R-6EQWQ).
+    /// A long message takes precedence over its button (R-5YFKT).
     Transfer(FocusHandle, transfer::LineMeasurement),
     /// The link choice's option that Tab enters it on, read only once the page is drawn. Which option that is changes
     /// with the drawing: the refused choice goes back to the stored option, and only the entry option's position is
@@ -752,9 +717,7 @@ impl Reveal {
     pub(super) fn show(self, window: &mut Window, cx: &mut App) {
         let (control, line) = match self {
             Reveal::Control(control) => (control, None),
-            Reveal::Transfer(control, measurement) => {
-                (control, measurement.get().map(|line| line.bounds))
-            }
+            Reveal::Transfer(control, measurement) => (control, measurement.get()),
             Reveal::LinkEntry(entry) => {
                 let Some(control) = entry.borrow().clone() else {
                     return;
@@ -1019,7 +982,7 @@ impl SettingsDialog {
         }
         self.save_loop = Some(SaveLoop {
             remaining: approved.into(),
-            close: closes.then(|| Rc::new(Cell::new(ClosePress::Active(press)))),
+            close: closes.then(|| Rc::new(Cell::new(press))),
             page_press: (!closes).then_some(press),
             changed: None,
             has_delivery_warnings: false,
@@ -1113,20 +1076,23 @@ impl SettingsDialog {
     }
 
     /// Every approved draft was sent or skipped. Delivery failures take precedence over newer drafts and work.
-    /// Only then does [`Self::finish_close`] check for a newer dialog and an unseen export failure. Input alone
+    /// Only then does [`Self::finish_close`] check for a newer dialog and an unseen refusal. Input alone
     /// never keeps Settings open after a successful Save (R-51X61).
     fn finish_loop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(save_loop) = self.save_loop.take() else {
             return;
         };
-        let press = save_loop.closing();
         if save_loop.has_delivery_warnings {
-            if press.is_some_and(|press| self.may_reveal(press, window, cx)) {
+            if save_loop
+                .close
+                .is_some_and(|press| self.may_reveal(press.get(), window, cx))
+            {
                 self.show_delivery_reports(window, cx);
             } else {
                 self.close_outcome = Some(CloseOutcome::Deliveries);
             }
-        } else if save_loop.close.is_some() {
+        } else if let Some(close) = save_loop.close {
+            let press = close.get();
             let loaded = self.loaded(cx);
             let changed = loaded
                 .iter()
@@ -1146,20 +1112,18 @@ impl SettingsDialog {
                 );
             } else if let Some(edit) = changed {
                 self.show_or_report(edit, press, CloseOutcome::Changed(edit.id()), window, cx);
-            } else if let Some(press) = press {
-                if self.close_busy(cx)
-                    || self.leftover_delete_active(cx)
-                    || self.cache_clear_active()
+            } else if self.forms_busy(cx)
+                || self.leftover_delete_active(cx)
+                || self.cache_clear_active()
+            {
+                if self.may_reveal(press, window, cx)
+                    && let Some(section) = self.work_page(cx)
                 {
-                    if self.may_reveal(press, window, cx)
-                        && let Some(section) = self.work_page(cx)
-                    {
-                        self.show_page(section, window, cx);
-                    }
-                    self.close_outcome = Some(CloseOutcome::OtherWork);
-                } else {
-                    self.finish_close(Some(press), window, cx);
+                    self.show_page(section, window, cx);
                 }
+                self.close_outcome = Some(CloseOutcome::OtherWork);
+            } else {
+                self.finish_close(Some(press), window, cx);
             }
         }
         self.close_settled(None, window, cx);
@@ -1170,7 +1134,7 @@ impl SettingsDialog {
     /// dialog cannot see them; a closing Save checks this instead (R-56SP9). Only the closing Save does: it finishes on
     /// its own after the person may have moved on, while a waiting close gives up once they move on, and the close
     /// question's Discard is their own answer, given while the modal question kept the lists out of reach.
-    /// [`Self::close_busy`] leaves it out, so an ordinary close does not wait for leftover cleanup (R-NR1D5). An import
+    /// [`Self::forms_busy`] leaves it out, so an ordinary close does not wait for leftover cleanup (R-NR1D5). An import
     /// is refused while it holds, since the import drops those lists' pages (R-818J3).
     pub(super) fn leftover_delete_active(&self, cx: &App) -> bool {
         self.leftover_page(cx).is_some()
@@ -1238,12 +1202,12 @@ impl SettingsDialog {
     fn show_or_report(
         &mut self,
         edit: &Edit,
-        press: Option<Mark>,
+        press: Mark,
         outcome: CloseOutcome,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if press.is_some_and(|press| self.may_reveal(press, window, cx)) {
+        if self.may_reveal(press, window, cx) {
             self.show_close_refusal(&CloseRefusal::edit(edit), window, cx);
         } else {
             self.close_outcome = Some(outcome);
@@ -1267,7 +1231,7 @@ impl SettingsDialog {
             if !asking && !focus::has_moved_on(&page, cx) {
                 self.reveal_edit_failure(edit, window, cx);
             }
-        } else {
+        } else if let Some(close) = saving.close {
             let edit = question.as_ref().unwrap_or(edit);
             // A confirmed Clear keeps its question while the request is out. The user has already answered it.
             let outcome = if edit.holds_save(cx) {
@@ -1277,7 +1241,7 @@ impl SettingsDialog {
             } else {
                 CloseOutcome::Refused(Box::new(edit.approval(cx)))
             };
-            self.show_or_report(edit, saving.closing(), outcome, window, cx);
+            self.show_or_report(edit, close.get(), outcome, window, cx);
         }
         // The checkout read can still turn a dirty refusal into a clean one. Remember it now, and check
         // whether the draft still protects the failure when drawing the sidebar or deciding a later Close.
@@ -1348,9 +1312,6 @@ impl SettingsDialog {
                         " for hosts that missed it.",
                     )
                 }),
-            CloseOutcome::Export => self
-                .unseen_export_failure
-                .then(|| page(Section::Transfer, "Export failed. See ", ".")),
             CloseOutcome::OtherWork => {
                 if let Some(section) = self.leftover_page(cx) {
                     Some(page(section, "A deletion is still pending. See ", "."))
@@ -1360,7 +1321,7 @@ impl SettingsDialog {
                         "An action in ",
                         " is still running. Close again when it finishes.",
                     ))
-                } else if self.close_busy(cx) {
+                } else if self.forms_busy(cx) {
                     Some(
                         HostSentence::new("settings-close-outcome-text")
                             .text("Another setting is saving. Close again when it finishes."),
@@ -1386,13 +1347,6 @@ impl SettingsDialog {
         }
         if self.cache_clear_active() {
             return Some(Section::Checkouts);
-        }
-        if self
-            .transfer
-            .as_ref()
-            .is_some_and(|view| view.read(cx).holds_close())
-        {
-            return Some(Section::Transfer);
         }
         if self
             .tensorlake_section
@@ -1639,55 +1593,18 @@ impl SettingsDialog {
         self.page_scroll.set_offset(gpui::Point::default());
     }
 
-    /// A transfer's progress or result belongs just below its own button. Reveal it without taking focus or
-    /// leaving another page or a search. The caller decides whether to scroll under a question.
+    /// Reveal the result under its own button, leaving focus with the layer manager.
     pub(super) fn show_transfer_outcome(
         &mut self,
         button: transfer::Control,
         cx: &mut Context<Self>,
     ) {
-        if self.shown == Section::Transfer && !self.search.active() {
-            self.close_scroll = self.reveal_scroll(Target::Transfer(button), cx);
-            cx.notify();
-        }
-    }
-
-    /// A close shows the failed export even from search. Only the line's paint can say it was seen.
-    fn show_unseen_export_failure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_page(Section::Transfer, window, cx);
-        self.show_transfer_outcome(transfer::Control::Export, cx);
-    }
-
-    /// A closing Save uncovers the page while the saves run. Counting that glimpse would let the last reply
-    /// close Settings over the failure, without giving the user a chance to read it (R-6EQWQ).
-    pub(super) fn can_see_export_failure(&self, window: &Window, cx: &App) -> bool {
-        self.unseen_export_failure
-            && self.shown == Section::Transfer
-            && !self.search.active()
-            && layers::top_layer(window, cx) == self.layer
-            && !self
-                .save_loop
-                .as_ref()
-                .is_some_and(|saving| saving.closing().is_some())
-    }
-
-    /// Something the user did since takes back a close that is still under way: one waiting for work to settle, and one
-    /// whose own Save is out. The saves go on, each telling its own outcome.
-    pub(super) fn take_back_close(&mut self) {
-        if let Some(waiting) = self.close_waiting.take() {
-            waiting.mark.set(ClosePress::Withdrawn);
-        }
-        if let Some(press) = self
-            .save_loop
-            .as_ref()
-            .and_then(|saving| saving.close.as_ref())
-        {
-            press.set(ClosePress::Withdrawn);
-        }
+        self.close_scroll = self.reveal_scroll(Target::Transfer(button), cx);
+        cx.notify();
     }
 
     /// A checkout reload can match a draft while the close question is up. That field then drops out
-    /// of both answers, so check again for an unseen refusal before closing, just as for a failed export.
+    /// of both answers, so check again for an unseen refusal before closing.
     fn finish_close(&mut self, saving: Option<Mark>, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(layer) = self.layer
             && !layers::has_interactive_child(layer, window, cx)
@@ -1704,35 +1621,19 @@ impl SettingsDialog {
                 } else if !moved {
                     self.show_close_refusal(&refusal, window, cx);
                 }
-            } else if !self.unseen_export_failure {
-                layers::close(layer, window, cx);
-            } else if !moved {
-                self.show_unseen_export_failure(window, cx);
             } else {
-                self.close_outcome = Some(CloseOutcome::Export);
+                layers::close(layer, window, cx);
             }
         }
     }
 
     // ---- Closing ----------------------------------------------------------------------------------------------------
 
-    /// Whether a close must wait before it asks or closes: a draft saving, a Test or Clear holding a form, a credential
-    /// or custom agent Delete out, the save loop running, or any save of the preference row (the switches outside
-    /// forms, and writers outside Settings) ([`SettingsDialog::forms_busy`]), or a configuration export, inspection or
-    /// import out on the Export & import page ([`super::transfer::Transfer::holds_close`]). Recipe Build, Rebuild and
-    /// Delete, Containers' and Tensorlake's leftover work, Clear cache and Create SSH key do not hold it. They
-    /// carry on without the dialog. A cache clear loses its outcome when the dialog closes (R-457RG).
-    pub(super) fn close_busy(&self, cx: &App) -> bool {
-        self.forms_busy(cx)
-            || self
-                .transfer
-                .as_ref()
-                .is_some_and(|transfer| transfer.read(cx).holds_close())
-    }
-
-    /// Whether any Settings save, Test, Clear or Delete is out: [`SettingsDialog::close_busy`]'s answer without the
-    /// Export & import page. A configuration import is refused while these are out rather than resetting a form under
-    /// its own reply, and asks it from inside that page's update, which is why this never reads the page.
+    /// A close waits for this work and both configuration transfers refuse to start (R-5YFKT).
+    /// Include the whole save loop, even between writes, and preference writes from outside Settings.
+    /// Recipe builds and deletes, leftover cleanup, Clear cache and Create SSH key can outlive Settings.
+    /// Import has further checks for work whose outcome would be lost on replacement (R-818J3).
+    /// Both buttons ask from inside the transfer page's update, so this must never read that page.
     pub(super) fn forms_busy(&self, cx: &App) -> bool {
         self.save_loop.is_some()
             || self.loaded(cx).iter().any(|edit| edit.holds_close(cx))
@@ -1789,26 +1690,29 @@ impl SettingsDialog {
 
     /// All three close routes ask the same question about the loaded drafts, including the ones hidden by search or
     /// another section. While work is out the close waits for it instead ([`PendingClose`]). A close Save already
-    /// running decides whether to close when it finishes. Two failures come before the question. A refused
-    /// Save nobody has seen yet comes first, since its form kept no draft for the question to name. An unseen
-    /// export failure comes next. With both present, each close shows one (R-6EQWQ).
+    /// running decides whether to close when it finishes. A refused Save nobody has seen yet comes first
+    /// when its form kept no draft for the question to name (R-6EQWQ).
     pub(super) fn ask_to_close(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Dismissal {
+        // Ignore a press queued before the transfer dialog was drawn. Nothing should close Settings
+        // on the user's behalf when the transfer ends.
+        if self.transfer_busy(cx) {
+            return Dismissal::Stay;
+        }
         self.voice.disarm(cx);
         if let Some(press) = self
             .save_loop
             .as_ref()
             .and_then(|save_loop| save_loop.close.as_ref())
-            .filter(|press| press.get().mark().is_some())
         {
             // Pressing Close or Escape again while the close's own Save runs is still that close, not moving on.
-            press.set(ClosePress::Active(Mark::take(cx)));
+            press.set(Mark::take(cx));
             return Dismissal::Stay;
         }
-        if self.close_busy(cx) {
+        if self.forms_busy(cx) {
             self.wait_to_close(window, cx);
             return Dismissal::Stay;
         }
@@ -1816,10 +1720,6 @@ impl SettingsDialog {
         // Kept until the page is drawn: a second Close before that frame must stop here too, not close unseen.
         if let Some(refusal) = self.unseen_clean_refusal(cx).cloned() {
             self.show_close_refusal(&refusal, window, cx);
-            return Dismissal::Stay;
-        }
-        if self.unseen_export_failure {
-            self.show_unseen_export_failure(window, cx);
             return Dismissal::Stay;
         }
         let edits = self.edits(cx);
@@ -1871,14 +1771,10 @@ impl SettingsDialog {
                             || !approved.iter().any(|approval| approval.permits(edit, cx))
                     });
                     match changed {
-                        // A Save panel opened before this question can have started an export since. Closing would drop
-                        // its result, so Discard waits for it like any other close (R-NR1D5), and the question comes
-                        // back once it has ended.
-                        None if dialog.close_busy(cx) => dialog.wait_to_close(window, cx),
+                        // An independent preference write can start even while the question is up.
+                        None if dialog.forms_busy(cx) => dialog.wait_to_close(window, cx),
                         None => {
-                            if dialog.unseen_export_failure
-                                || dialog.unseen_clean_refusal(cx).is_some()
-                            {
+                            if dialog.unseen_clean_refusal(cx).is_some() {
                                 dialog.discard_all_edits(window, cx);
                             }
                             dialog.finish_close(None, window, cx);
@@ -1908,21 +1804,9 @@ impl SettingsDialog {
     /// Hold this close until the work out settles: remember the press (a repeated Close or Escape takes its place) and
     /// arm the receipts of the forms whose work is out.
     fn wait_to_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mark = ClosePress::Active(Mark::take(cx));
+        let mark = Mark::take(cx);
         match &mut self.close_waiting {
-            Some(pending) => {
-                // A save can outlast the transfer that stopped the previous close. Keep its
-                // receipts armed for this press, but only a transfer still out can refuse it.
-                // An unseen export failure has its own check in ask_to_close.
-                if pending
-                    .refused
-                    .as_ref()
-                    .is_some_and(|failure| failure.section == Section::Transfer)
-                {
-                    pending.refused = None;
-                }
-                pending.mark.set(mark);
-            }
+            Some(pending) => pending.mark.set(mark),
             None => {
                 self.close_waiting = Some(PendingClose {
                     mark: Rc::new(Cell::new(mark)),
@@ -1992,19 +1876,14 @@ impl SettingsDialog {
         if pending.armed.get() > 0 {
             return;
         }
-        if self.close_busy(cx) {
+        if self.forms_busy(cx) {
             self.arm_close(window, cx);
             return;
         }
         let Some(pending) = self.close_waiting.take() else {
             return;
         };
-        if pending
-            .mark
-            .get()
-            .mark()
-            .is_none_or(|mark| focus::has_moved_on(&mark, cx))
-        {
+        if focus::has_moved_on(&pending.mark.get(), cx) {
             return;
         }
         if let Some(refusal) = pending.refused {
@@ -2024,7 +1903,7 @@ impl SettingsDialog {
             .close_waiting
             .as_ref()
             .is_some_and(|pending| pending.armed.get() == 0)
-            && !self.close_busy(cx)
+            && !self.forms_busy(cx)
         {
             self.close_settled(None, window, cx);
         }

@@ -149,7 +149,9 @@ mod tests;
 pub(crate) use tests::{copy_key_counts, copy_menu_counts, select_help, switch_description};
 mod transfer;
 #[cfg(test)]
-pub(crate) use transfer::{ask_import_for_golden, check_transfer_credentials_for_golden};
+pub(crate) use transfer::{
+    ask_import_for_golden, check_transfer_credentials_for_golden, fail_export_for_golden,
+};
 #[cfg(test)]
 mod transfer_tests;
 
@@ -893,9 +895,6 @@ pub(crate) struct SettingsDialog {
     /// One candidate per form until its page is drawn. Either checkout field can turn clean after its
     /// reload, even while closing Save is working on the other (R-6EQWQ).
     unseen_refusals: Vec<editing::CloseRefusal>,
-    /// Independent of a refused Save. The export line survives an import, and drawing its page alone does
-    /// not mean the line was in view (R-6EQWQ).
-    unseen_export_failure: bool,
     /// What the page footer's Save and Discard were last drawn offering, with whether the window has shown it, and
     /// whether Discard was drawn and Save busy ([`SettingsDialog::page_answers`]).
     page_frame: crate::prompt::ActionFrame<editing::PageAction, (bool, bool)>,
@@ -1046,7 +1045,6 @@ impl SettingsDialog {
             close_outcome: None,
             drawn_close_outcome: None,
             unseen_refusals: Vec::new(),
-            unseen_export_failure: false,
             page_frame: crate::prompt::ActionFrame::default(),
             custom_frame: crate::prompt::ActionFrame::default(),
             close_waiting: None,
@@ -1371,8 +1369,18 @@ impl SettingsDialog {
             Target::CustomAgentResumption => self.custom_editor()?.read(cx).resumption_focus(),
             Target::CustomAgentName => Some(self.custom_editor()?.read(cx).name_focus(cx)),
             Target::LinkedRecipe => self.recipes.as_ref()?.read(cx).linked_focus(cx),
-            Target::Transfer(control) => self.transfer.as_ref()?.read(cx).search_focus(control),
+            Target::Transfer(control) => {
+                Some(self.transfer.as_ref()?.read(cx).search_focus(control))
+            }
         }
+    }
+
+    /// Until the transfer veil is drawn, the page's pointer guard and both Close buttons
+    /// need the live state. The buttons sit outside the guarded body.
+    fn transfer_busy(&self, cx: &App) -> bool {
+        self.transfer
+            .as_ref()
+            .is_some_and(|page| page.read(cx).busy())
     }
 
     /// A search temporarily undraws Recipes, just like changing sections does. Keep its draft and release its clocks.
@@ -1761,7 +1769,7 @@ impl SettingsDialog {
                 // stored one needs nothing, since the helm pushes the stored consent and the switch follows it. No
                 // close of Settings can be waiting on the save either: the busy warning holds every dismissal, and a
                 // close asked before the warning opened was given up by the press that opened it (R-NR1D5). A close
-                // asked after the warning went still waits on any preferences save out (`close_busy`), and the
+                // asked after the warning went still waits on any preferences save out (`forms_busy`), and the
                 // operation store's notification resumes it (R-5QYXT).
                 crate::terminal::tunnels::ask_consent(&mark, window, cx);
             },
@@ -2182,7 +2190,7 @@ impl SettingsDialog {
     /// preference row whenever no save is out, but the failure line of a refused one would stay beside the imported
     /// value, so their drafts start anew as in [`SettingsDialog::new`]. That drops no save: an import is refused while a
     /// preference save is out (R-818J3). App's automatic-updates switch is this device's own setting, not part of an
-    /// import, and keeps its line. Export & import stays too, including its export line and any unseen failure mark.
+    /// import, and keeps its line. Export & import stays too, including its export line.
     fn configuration_replaced(&mut self, cx: &mut Context<Self>) {
         self.checkout_fields = None;
         self.spare = Configured::new();
@@ -2235,6 +2243,48 @@ fn dismiss(
     }
 }
 
+/// The transfer dialog takes focus when it opens, but until the next
+/// paint GPUI still dispatches pointer events to this page. Stop them
+/// in capture, before a search field, navigation row or checkbox reacts.
+/// The hitbox leaves approval cards above Settings usable throughout.
+fn transfer_input_guard(dialog: WeakEntity<SettingsDialog>) -> impl IntoElement {
+    gpui::canvas(
+        |bounds, window, _| {
+            window
+                .insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
+                .id
+        },
+        move |_, hit, window, _| {
+            let guard = move |phase, over_page: bool, window: &mut Window, cx: &mut App| {
+                if phase == gpui::DispatchPhase::Capture
+                    && over_page
+                    && dialog
+                        .upgrade()
+                        .is_some_and(|dialog| dialog.read(cx).transfer_busy(cx))
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            };
+            let press = guard.clone();
+            let release = guard.clone();
+            window.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, window, cx| {
+                press(phase, hit.is_hovered(window), window, cx)
+            });
+            window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, window, cx| {
+                release(phase, hit.is_hovered(window), window, cx)
+            });
+            window.on_mouse_event(move |_: &gpui::ScrollEvent, phase, window, cx| {
+                guard(phase, hit.should_handle_scroll(window), window, cx)
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
 impl Render for SettingsDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
@@ -2261,7 +2311,6 @@ impl Render for SettingsDialog {
                 window.defer(cx, move |window, cx| reveal.show(window, cx));
             }
         }
-        self.watch_failure(window, cx);
         let page = if searching {
             div()
                 .flex_1()
@@ -2279,6 +2328,10 @@ impl Render for SettingsDialog {
             .flex_1()
             .min_h_0()
             .text_color(theme::color(palette.fg_0))
+            .children(
+                (!searching && self.shown == Section::Transfer && !self.transfer_busy(cx))
+                    .then(|| transfer_input_guard(weak.clone())),
+            )
             .child(self.navigation(window, cx))
             .child(page);
 

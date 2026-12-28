@@ -2544,6 +2544,12 @@ static SCENES: &[Scene] = &[
         setup: settings_transfer_setup,
     },
     Scene {
+        name: "settings-export-failure",
+        size: (800., 830.),
+        draw: empty,
+        setup: settings_export_failure_setup,
+    },
+    Scene {
         name: "settings-import-question",
         size: (800., 830.),
         draw: empty,

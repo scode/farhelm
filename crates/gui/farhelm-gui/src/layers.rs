@@ -319,8 +319,12 @@ struct Layer {
     /// The layer it was opened from, decided as it opened ([`parent_for_new_layer`], or cleared by its opener through
     /// [`opened_from_approval_card`]): closing that layer closes this one too ([`close`]). Always a layer that holds
     /// focus and sits below this one, since layers only ever join the top of the stack; `None` for a layer opened from
-    /// the page or from an approval card.
+    /// the page or from an approval card. A layer that outlives its parent moves to the next one down as it closes
+    /// ([`outlives_parent`]).
     parent: Option<LayerId>,
+    /// Whether it stays open when the layer it was opened from closes ([`outlives_parent`]). It then takes over that
+    /// layer's parent and return facts (`opener`, `opener_on_card`, `from_card`, `instead`, `returns_to`).
+    outlives_parent: bool,
     /// Whether the layer took focus when it opened and holds it while open: every layer but a popover opened without
     /// a start ([`Popover::start`]), and a submenu that hover opened, until the user enters it ([`enter_submenu`]).
     /// Tab's trap, focus recovery and the focus return on close all pass over a layer without it.
@@ -1547,6 +1551,7 @@ fn open(
             safe_return: start.as_ref().map(FocusHandle::downgrade),
             instead: None,
             parent,
+            outlives_parent: false,
             takes_focus: start.is_some(),
             traps_tab,
             returns_to,
@@ -1682,13 +1687,14 @@ pub(crate) fn close_later(window: AnyWindowHandle, id: LayerId, cx: &mut App) {
 }
 
 /// Close the layer `id`, if it is still open, and every layer opened from it, directly or from one of those: its
-/// descendants. A layer another owner opened above it stays open, in its place in the stack, and so does that layer's
-/// raise above the approval region ([`above_approval_region`]), which is worked out from stack positions every frame.
-/// If focus was inside what closed, it returns to what held it when `id` opened, or where `id`'s opener said instead
-/// ([`Dialog::returns_to`], [`Popover::returns_to`]), unless a layer that holds focus is left open above it: then focus
-/// goes into that layer, as when its own focused control goes ([`focus::return_to`]'s recovery), since what `id`'s
-/// opener named sits under that layer now. A popover that never took focus is passed over: closing one moves no focus.
-/// A card's layer closing over a question or menu follows R-EN4P4 instead.
+/// descendants, except one that said it outlives its parent ([`outlives_parent`]). A layer another owner opened above
+/// it stays open, in its place in the stack, and so does that layer's raise above the approval region
+/// ([`above_approval_region`]), which is worked out from stack positions every frame. If focus was inside what closed,
+/// it returns to what held it when `id` opened, or where `id`'s opener said instead ([`Dialog::returns_to`],
+/// [`Popover::returns_to`]), unless a layer that holds focus is left open above it: then focus goes into that layer, as
+/// when its own focused control goes ([`focus::return_to`]'s recovery), since what `id`'s opener named sits under that
+/// layer now. A popover that never took focus is passed over: closing one moves no focus. A card's layer closing over a
+/// question or menu follows R-EN4P4 instead.
 ///
 /// Which layer a layer was opened from, its parent, is decided as it opens, from where focus is then, by the first of
 /// the focus rules below that applies; an opener's own word that it opened from an approval card (rule 2) then holds
@@ -1758,6 +1764,26 @@ enum CloseCause {
 fn close_as(id: LayerId, why: CloseCause, window: &mut Window, cx: &mut App) {
     close_taking(why, window, cx, |layers| {
         let closing = layer_branch(layers, id)?;
+        // A layer that stays takes the place of `id`. It belongs to whatever `id` was opened from, or to no layer if
+        // that was the page or an approval card, so that layer still knows that a newer question is open over it
+        // ([`has_interactive_child`]). Closing it returns focus where closing `id` would have, since what it was opened
+        // from is going. The card facts go along, or that return could land on Delete (R-EN4P4).
+        let root = layers.iter().find(|layer| layer.id == id)?;
+        let (parent, opener, instead) = (root.parent, root.opener.clone(), root.instead.clone());
+        let (returns_to, opener_on_card) = (root.returns_to.clone(), root.opener_on_card);
+        let from_card = root.from_card;
+        for layer in layers.iter_mut() {
+            if !closing.contains(&layer.id)
+                && layer.parent.is_some_and(|parent| closing.contains(&parent))
+            {
+                layer.parent = parent;
+                layer.opener = opener.clone();
+                layer.instead = instead.clone();
+                layer.returns_to = returns_to.clone();
+                layer.opener_on_card = opener_on_card;
+                layer.from_card = from_card;
+            }
+        }
         // `extract_if` keeps stack order on both sides: the layers left keep theirs, and the closed ones come out bottom
         // to top, as `close_taking` reads them.
         Some(
@@ -1792,13 +1818,13 @@ fn close_on_outside_press(
     }
 }
 
-/// The layer and its descendants in stack order. A parent always sits
+/// The layer and the descendants that close with it, in stack order. A parent always sits
 /// below the layers it opened, so one pass finds the whole branch.
 fn layer_branch(layers: &[Layer], id: LayerId) -> Option<Vec<LayerId>> {
     let index = layers.iter().position(|layer| layer.id == id)?;
     let mut branch = vec![id];
     for layer in &layers[index + 1..] {
-        if layer.parent.is_some_and(|parent| branch.contains(&parent)) {
+        if !layer.outlives_parent && layer.parent.is_some_and(|parent| branch.contains(&parent)) {
             branch.push(layer.id);
         }
     }
@@ -2085,7 +2111,8 @@ pub(crate) fn top_layer(window: &Window, cx: &App) -> Option<LayerId> {
         .map(|layer| layer.id)
 }
 
-/// An automatic close would take an interactive child with its parent, including any newer question it holds.
+/// Whether a newer dialog, menu or question belongs to `id`. An automatic close would take it along, or pull `id` out
+/// from under one that stays open ([`outlives_parent`]).
 /// A deeper descendant has an interactive child above it in the tree because only focus-taking layers own children.
 pub(crate) fn has_interactive_child(id: LayerId, window: &Window, cx: &App) -> bool {
     stack(window, cx).is_some_and(|stack| {
@@ -2849,6 +2876,32 @@ pub fn opened_from_approval_card(id: LayerId, window: &mut Window, cx: &mut App)
         if let Some(layer) = layer {
             layer.parent = None;
             layer.from_card = true;
+        }
+    });
+}
+
+/// Say that the open layer `id` stays open when the layer it was opened from closes, and then takes its place: it
+/// belongs to the one that layer was opened from, and closing it returns focus where closing that layer would have.
+///
+/// The exit question makes this call (R-9B0KF), in the same update as its open: it is about the whole app, but Quit
+/// leaves focus where it was, so the question is opened from whatever dialog the user was in. That dialog can close by
+/// itself when its work ends, and the question must not go with it unanswered (R-2805S).
+///
+/// Belonging to no layer instead, as [`opened_from_approval_card`] has it, would hide the question from an owner that
+/// keeps its dialog open while a newer question waits over it ([`has_interactive_child`]). A debug build fails on an
+/// `id` that is no longer open.
+pub(crate) fn outlives_parent(id: LayerId, window: &mut Window, cx: &mut App) {
+    let Some(stack) = stack(window, cx) else {
+        return;
+    };
+    stack.update(cx, |stack, _| {
+        let layer = stack.layers.iter_mut().find(|layer| layer.id == id);
+        debug_assert!(
+            layer.is_some(),
+            "outlives_parent for a layer no longer open: call it in the same update as the open"
+        );
+        if let Some(layer) = layer {
+            layer.outlives_parent = true;
         }
     });
 }
