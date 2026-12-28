@@ -128,3 +128,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`retire-adopted-host-warnings`](reports/retire-adopted-host-warnings.report.md) landed 2026-12-28 in #7091: Clear the previous machine’s setup and Update warnings on Adopt.
 - [`respect-container-probe-answers`](reports/respect-container-probe-answers.report.md) landed 2026-12-28 in #7092: Withhold Forget after an unrecorded container host acknowledges a command, even if SSH then stalls or drops.
 - [`bind-held-prompts-to-clear`](reports/bind-held-prompts-to-clear.report.md) landed 2026-12-28 in #7088: Return held messages when a reconnect skips the conversation opened by /clear.
+- [`reopen-bare-command-choices`](reports/reopen-bare-command-choices.report.md) landed 2026-12-28 in #7087: Let Enter reopen /model and /effort choices after Escape.
