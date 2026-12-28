@@ -81,6 +81,14 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   substantial work, stays simple and preserves behavior. See the brief for comparisons and safeguards. From plan
   `measure-codex-input`. Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/reuse-chat-formatting.md`.
 
+- Explain why Browse omitted folders whose names aren't valid UTF-8. Show a count, examples and rename advice without
+  hiding usable folders. Stop for reassessment if this needs more than a compatible addition to the listing and a
+  warning. From plan `browse-launch-folders`. Effort: `efforts/user-experience-tweaks.md`. Plan:
+  `plans/queue/folder-choice-feedback.md`.
+- Ignore a click if a different folder, host or home choice replaces the pressed row in the Folder dropdown. Test a
+  refresh during the click. From plan `browse-launch-folders`. Effort: `efforts/user-experience-tweaks.md`. Plan:
+  `plans/queue/folder-choice-feedback.md`.
+
 ## Near term
 
 - **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to
