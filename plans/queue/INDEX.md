@@ -9,5 +9,5 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [landing baaf25] `rank-usable-launcher-results.md` — Rank matching agents above unavailable folder choices in launcher search.
 - [landing c87d6c] `explain-disconnected-stop.md` — Explain when Escape or Ctrl+C could not send Stop because chat was disconnected.
 - [landing ffa140] `explain-queued-turn-waits.md` — Explain why messages are still queued and show when a take-back is pending.
-- [complete] `retire-clear-refusals.md` — Remove an obsolete /clear refusal without dismissing other warnings.
+- [landing 49294e] `retire-clear-refusals.md` — Remove an obsolete /clear refusal without dismissing other warnings.
 - [complete] `require-visible-escape-target.md` — Require an uncovered permission question before Escape can refuse it.
