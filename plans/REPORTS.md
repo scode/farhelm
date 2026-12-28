@@ -9,7 +9,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`recipe-delete-keeps-snapshots`](reports/recipe-delete-keeps-snapshots.report.md) landed 2026-12-27 in #6940: Keep usable Tensorlake snapshots on Cancel and restore survivors after failed recipe deletion.
 - [`recover-waiting`](reports/recover-waiting.report.md) landed 2026-12-27 in #6951: Recover waiting messages after a host reboot.
 - [`mac-activation`](reports/mac-activation.report.md) landed 2026-12-27 in #6956: Use the first Mac click only to activate Farhelm.
-- [`switcher-highlight-stability`](reports/switcher-highlight-stability.report.md) landed 2026-12-27 in #6983: Keep Enter from switching targets after a session disappears or an exact template match arrives.
 - [`trash-delete-confirmation-wording`](reports/trash-delete-confirmation-wording.report.md) landed 2026-12-27 in #6985: Explain which folders Checkout Trash can delete in both Delete all confirmations.
 - [`container-delete-wait-wording`](reports/container-delete-wait-wording.report.md) landed 2026-12-27 in #6984: Document the 15-minute container creation wait and say when to try Delete again.
 - [`spec-for-enforced-by-lookup`](reports/spec-for-enforced-by-lookup.report.md) landed 2026-12-27 in #6982: Show rules enforced by tests in changed files in spec-for.
