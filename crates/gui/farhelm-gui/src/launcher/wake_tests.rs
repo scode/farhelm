@@ -1109,6 +1109,19 @@ fn a_stale_press_cannot_wait_for_the_setup_read(cx: &mut TestAppContext) {
     }
 }
 
+/// Waking a host hides the draft before the create request even exists. Quitting then would
+/// lose the first message, so the exit question must already count it as pending.
+#[gpui::test]
+fn a_wake_holds_the_first_message_for_the_exit_warning(cx: &mut TestAppContext) {
+    let (mut helm, cx, mut host) = selectable_host(cx, super::launch_tests::agent_draft(), true);
+    super::launch_tests::type_prompt(cx, "work after waking");
+    push(&mut helm, cx, &mut host, suspended_at(100));
+    crate::test_support::show_next_frame(cx);
+    press(&mut helm, cx);
+    let loss = cx.update(|_, cx| super::launch::exit_loss(cx));
+    assert_eq!((loss.open(), loss.pending()), (0, 1));
+}
+
 /// A wake check must leave a ready, connected launch a single click away. The first command
 /// creates on the original connection, with no Resume or second press.
 #[gpui::test]

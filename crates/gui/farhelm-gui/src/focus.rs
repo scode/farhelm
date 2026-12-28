@@ -5,8 +5,9 @@
 //! the bans on GPUI's focus calls (`crates/gui/clippy.toml`); in GPUI a focus move also redraws the whole window and
 //! drops pending keystrokes, one more reason for one owner. What it owns:
 //!
-//! - **"The user moved on."** Fresh keys and clicks advance the count. Auto-repeat, a lone modifier, scrolling, pointer
-//!   motion and switching apps leave it alone. Key presses are counted where GPUI shows
+//! - **"The user moved on."** Fresh keys and clicks advance the count. So does a request to quit that opens the exit
+//!   warning ([`note_exit_request`]). Auto-repeat, a lone modifier, scrolling, pointer motion and switching apps leave
+//!   it alone. Key presses are counted where GPUI shows
 //!   every keystroke before any binding runs (the actions module's keystroke interceptor, which hands each key-down to
 //!   [`note_press`] before anything else): a key that a binding handles, Farhelm's own Tab and Escape or GPUI Kit's
 //!   editing keys in a text input, never reaches an ordinary key listener, and R-X3YRT counts every key press. A key an
@@ -217,7 +218,8 @@ fn default_rules() -> Rules {
 /// the click being completed began.
 #[derive(Default)]
 struct MovedOn {
-    /// Goes up with each fresh key press, key an input method took and click ([`has_moved_on`]).
+    /// Goes up with each fresh key press, key an input method took and click ([`has_moved_on`]), and with each request
+    /// to quit that opens the exit warning ([`note_exit_request`]).
     count: u64,
     /// The last fresh key press that got past the closing guard and when it arrived, until a click. [`Closing`]
     /// keeps it past the key's own handling because a close can run later in the same update, from an event the
@@ -404,8 +406,9 @@ impl Mark {
     }
 }
 
-/// Whether the user pressed a key, typed through an input method or clicked inside Farhelm since `mark` was taken. Once
-/// they have, a result may not move focus, open anything or switch sessions; it shows up where it belongs instead.
+/// Whether the user pressed a key, typed through an input method, clicked inside Farhelm or asked to quit and got the
+/// exit warning since `mark` was taken. Once they have, a result may not move focus, open anything or switch sessions; it
+/// shows up where it belongs instead.
 pub fn has_moved_on(mark: &Mark, cx: &App) -> bool {
     Mark::take(cx) != *mark
 }
@@ -523,6 +526,15 @@ pub(crate) fn note_press(
         return (PressGuard::RejectedFocus, now);
     }
     (PressGuard::Pass, now)
+}
+
+/// The platform can deliver a close or menu command without the key or click that caused it.
+/// Count the request before opening the exit warning so an earlier launch can't take focus
+/// from Cancel or change the selected session. Leave actual key and pointer state alone.
+pub(crate) fn note_exit_request(cx: &mut App) {
+    if let Some(moved) = installed_mut::<MovedOn>(cx) {
+        moved.count += 1;
+    }
 }
 
 /// Every click advances the count and retires the keyboard handoff guard. `focused` is what held focus as the press

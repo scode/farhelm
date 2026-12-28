@@ -15,7 +15,8 @@
 //! the words and the frozen value together, so what is drawn and what the answers act on still match, and it keeps
 //! everything else: the same layer, the same answers with their focus handles, focus where it is, the body's scroll
 //! position. A single Delete can also reword in place, anchored or centered, when
-//! its sandbox reconnects ([`Question::refresh_on_change`]).
+//! its sandbox reconnects ([`Question::refresh_on_change`]). The exit warning uses the same check when a launch
+//! finishes, even when its reply changes nothing in the store.
 //!
 //! Every answer but Cancel waits until a frame showing what the question now asks is on screen (R-45WFZ), in every
 //! presentation and with no way to opt out: a press that arrives earlier was aimed at whatever was on screen before.
@@ -285,7 +286,7 @@ impl Answer {
 
 /// A question to ask, frozen at the moment it opens. `T` is what the confirming answer acts on: the targets by stable
 /// id and whatever else the action needs, as the user was shown them.
-pub struct Question<T> {
+pub struct Question<T: 'static> {
     /// The title, and the question's accessible name in every presentation ([`Question::new`]).
     title: Line,
     summary: Option<Line>,
@@ -317,12 +318,16 @@ pub struct Question<T> {
     /// The accessible name of the text's keyboard scroll stop, when it has one ([`Question::scroll_stop`]).
     scroll_stop: Option<SharedString>,
     refresh: Option<Refresh<T>>,
+    watch_refresh: Option<WatchRefresh<T>>,
     frozen: T,
 }
 
 /// A store change can invalidate the offer even when its subject still exists. The owner
 /// supplies a replacement under the same restrictions as [`Open::reword`].
 type Refresh<T> = Box<dyn Fn(&T, &App) -> Option<Question<T>>>;
+
+/// Only the caller knows the type of the extra entity. Install its observer once the question has a window.
+type WatchRefresh<T> = Box<dyn FnOnce(&mut Window, &mut Context<Prompt<T>>) -> gpui::Subscription>;
 
 /// What [`Question::body`] is handed: called once when the question opens, and once more for each reword
 /// ([`Open::reword`]), with the frozen value.
@@ -368,6 +373,7 @@ impl<T: Clone + 'static> Question<T> {
             width: None,
             scroll_stop: None,
             refresh: None,
+            watch_refresh: None,
             frozen,
         }
     }
@@ -380,6 +386,16 @@ impl<T: Clone + 'static> Question<T> {
         refresh: impl Fn(&T, &App) -> Option<Self> + 'static,
     ) -> Self {
         self.refresh = Some(Box::new(refresh));
+        self
+    }
+
+    /// Run [`Self::refresh_on_change`]'s check on notifications from one other entity too. The question
+    /// that opens the layer chooses the source for its lifetime. Rewording changes the check alone.
+    pub(crate) fn refresh_also_on<V: 'static>(mut self, source: Entity<V>) -> Self {
+        debug_assert!(self.refresh.is_some(), "set refresh_on_change first");
+        self.watch_refresh = Some(Box::new(move |window, cx| {
+            Prompt::observe_refresh(&source, window, cx)
+        }));
         self
     }
 
@@ -798,6 +814,8 @@ impl Attempt {
 /// An open question's view: the frozen question, its answer buttons' focus handles, and the actions not yet run.
 pub struct Prompt<T: 'static> {
     question: Question<T>,
+    /// A source may stay quiet across many cancelled questions. Drop each observer with its question.
+    refresh_subscriptions: Vec<gpui::Subscription>,
     /// The confirming answer's action, until it runs (a fallible one stays).
     on_confirm: Option<Action<T>>,
     /// The extra answers' actions, taken out of the question when it opens, each until it runs (a fallible one stays).
@@ -1091,6 +1109,17 @@ impl<T: Clone + 'static> Prompt<T> {
             }
             None => focus::fully_clipped(focused, window, cx),
         }
+    }
+
+    /// The store and any feature-specific source invalidate the same offer the confirm press checks.
+    fn observe_refresh<V: 'static>(
+        source: &Entity<V>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Subscription {
+        cx.observe_in(source, window, |prompt, _, window, cx| {
+            prompt.refresh_offer(window, cx)
+        })
     }
 
     /// A dismissed prompt can outlive its layer until the end of dispatch.
@@ -1820,7 +1849,8 @@ impl<T: Clone + 'static> Open<T> {
 
     /// Replace the open question's words and the value its answers act on with `question`'s, in place: its title, its
     /// summary, top band and lines, its body (built afresh from the new frozen value, as at asking), and the
-    /// Confirm answer's label, help and live veto. From the next frame on the question shows them, and every answer acts on
+    /// Confirm answer's label, help and live veto. The refresh check changes too, but it keeps observing the
+    /// sources chosen at opening. From the next frame on the question shows the new words, and every answer acts on
     /// `question`'s frozen value: the confirming action passed when it was asked runs with it, and so do the extra
     /// answers' actions. Returns whether it did.
     ///
@@ -2125,13 +2155,15 @@ fn ask_inner<T: Clone + 'static>(
         // A stale menu click or a delayed refusal can open the question after
         // the push. Check once here as well as on subsequent notifications.
         prompt.refresh_offer(window, cx);
-        if prompt.question.refresh.is_some()
-            && let Some(store) = crate::session::current_store(cx)
-        {
-            cx.observe_in(&store, window, |prompt, _, window, cx| {
-                prompt.refresh_offer(window, cx)
-            })
-            .detach();
+        if prompt.question.refresh.is_some() {
+            if let Some(store) = crate::session::current_store(cx) {
+                prompt
+                    .refresh_subscriptions
+                    .push(Prompt::observe_refresh(&store, window, cx));
+            }
+            if let Some(watch) = prompt.question.watch_refresh.take() {
+                prompt.refresh_subscriptions.push(watch(window, cx));
+            }
         }
     });
     Some((layer, prompt))
@@ -2184,6 +2216,7 @@ fn build<T: Clone + 'static>(
     };
     let prompt = cx.new(|_| Prompt {
         question,
+        refresh_subscriptions: Vec::new(),
         on_confirm: Some(on_confirm),
         on_alternatives,
         layer: None,

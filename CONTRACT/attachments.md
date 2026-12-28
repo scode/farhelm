@@ -90,7 +90,10 @@ cut off. It also covers when the desktop asks before quitting and what happens t
 - R-WP6AH: Before Quit, main-window close or Restart to update discards drafts, partial answers or the only locally
   recoverable copies of failed or uncertain messages, name the affected sessions and allow cancellation. Apply the same
   protection to those copies as to drafts when replacing a session. Once confirmed, quit promptly without waiting for
-  uploads or requests.
+  uploads or requests. On those three exits, include in the same cancellable warning each nonblank first message the
+  user edited in the launcher, even in a hidden field, during a pending launch or behind a dismissed notice. Exclude
+  untouched template drafts. Count each message once across drafts and recovery. Without quoting input, say how many
+  first messages the launcher holds, where to find them and which are still awaiting a launch result.
 - R-W5BYY: Quitting the desktop app interrupts unfinished transfers rather than keeping the app open for them.
 - R-ZBSXP: Ordinary cleanup of work interrupted by Quit still applies, with the accepted final-publication race; a
   completed attachment is not rolled back.
@@ -385,14 +388,25 @@ enforced_by: review
 
 ### R-WP6AH: Quit is prompt
 
-Ask once for all affected sessions, including those out of view. Recovery text here means the only locally recoverable
-copy of a message that failed or whose delivery is uncertain. It counts even with an empty editor. The question
-identifies the sessions without quoting the user's input. Cancelling keeps the app open, including on Restart to update.
+Ask once for all affected sessions and launcher drafts, including those out of view. Undo to the loaded text leaves it
+untouched. A submitted recovery copy still counts regardless of draft origin. Count the same submission and its
+unchanged form once, a changed draft separately. A pending launch can succeed just after the warning. Don't promise Copy
+while waiting or imply that quitting cancels the launch.
+
+Recovery text here means the only locally recoverable copy of a message that failed or whose delivery is uncertain. It
+counts even with an empty editor. The question identifies the sessions without quoting the user's input. Cancelling
+keeps the app open, including on Restart to update.
 
 With nothing at risk, or once the user confirms, quit promptly. Interrupting in-flight work is intentional. Never add a
 grace period for uploads or requests.
 
 enforced_by: test:crates/gui/farhelm-gui/src/desktop/tests.rs::unfinished_input_guards_each_user_exit,
+test:crates/gui/farhelm-gui/src/desktop/tests.rs::edited_first_message_guards_each_user_exit,
+test:crates/gui/farhelm-gui/src/desktop/tests.rs::restart_needs_fresh_consent_after_a_launch_refusal,
+test:crates/gui/farhelm-gui/src/desktop/tests.rs::the_exit_warning_outlives_a_launcher_that_hides_under_it,
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::exit_loss_follows_edits_to_a_loaded_prompt,
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::exit_loss_keeps_equal_drafts_on_different_forms,
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::exit_loss_counts_an_unidentified_submission_once,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/undelivered.rs::recovery_protects_messages_while_the_last_status_is_unreliable
 
 ### R-W5BYY: Quit interrupts transfers

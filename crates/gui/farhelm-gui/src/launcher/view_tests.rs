@@ -82,7 +82,7 @@ pub(crate) fn retarget_history_host(helm: &mut FakeHelm, cx: &mut VisualTestCont
 
 /// The real main view over the fake helm with one host, session `a` and the preferences, and the launcher opened on
 /// `draft`, checked once settled.
-pub(super) fn launcher_on(
+pub(crate) fn launcher_on(
     cx: &mut TestAppContext,
     draft: LaunchDraft,
 ) -> (FakeHelm, &mut VisualTestContext) {
@@ -4255,7 +4255,7 @@ const PROMPT_LOCKED: &str =
     "Invisible formatting is shown escaped. Clear the message to replace it.";
 
 /// Click into the prompt and check that it took focus, so that typing that went elsewhere cannot pass for refused.
-fn focus_prompt(cx: &mut VisualTestContext) {
+pub(super) fn focus_prompt(cx: &mut VisualTestContext) {
     click_in_body(cx, "launcher-prompt");
     assert!(
         focused(cx, Field::Prompt),

@@ -37,6 +37,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 - 2026-12-28 (R-YPHS5) A command template can leave focus on the Agent tab while the user sees Command. The maintainer
   chose a separate launch press whenever Enter switches tabs in either direction, even for a safe choice or on a host
   that skips the YOLO question. See `launcher-choices-and-undo`.
+- 2026-12-28 (R-WP6AH) The maintainer extended the December 26 exit warning to edited first messages in the launcher.
+  The launcher can hold the only copy while a launch is pending or after the user dismisses a failure notice. Count each
+  message once and leave untouched template drafts out. The maintainer accepted that the warning can appear just before
+  a successful launch so quitting needn't wait for a reply. See plan `launcher-draft-exit-warning`.
 
 - 2026-12-28 (R-3J7J9, R-6V6DF) The maintainer's TODO in `guard-recording-send` supersedes the exception accepted on
   2026-12-26. Either Send or Cancel can appear under the pointer after Continue. The second click must leave the

@@ -118,7 +118,7 @@ never on what is current when the answer arrives.
   an inline question, Enter or Space on an answer R-930QX holds back, Cancel included, first scrolls it into view
   (detail).
 - R-HJR7J: After a refusal a centered question moves focus to Cancel, inside the question, unless the user has moved on
-  by the product's test: any key press or click inside Farhelm since the answer was pressed.
+  since the answer was pressed (R-8E0C9).
 - R-53Q3V: Presses on the busy question itself (including attempts to dismiss it) and macOS clicks that focus nothing
   count as moving on. The refusal leaves focus where it is, even on the re-armed answer, where a fresh Enter retries
   once the refusal is on screen (R-VMEW7).
@@ -567,9 +567,8 @@ test:crates/gui/farhelm-gui/src/prompt_tests.rs::cancel_answers_while_any_of_it_
 ### R-HJR7J: The move to Cancel respects a user who moved on
 
 A centered question's move to Cancel after a refusal does not take focus back from a user who moved on, and the move
-stays inside the question. Moving on here is the product's test (R-8E0C9): any key press or click inside Farhelm since
-the answer was pressed, auto-repeat, lone modifiers, scrolling and pointer movement aside. Presses on the question
-itself count too (R-53Q3V).
+stays inside the question. Moving on here is the product's test (R-8E0C9), counted from when the answer was pressed.
+Presses on the question itself count too (R-53Q3V).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_refusal_moves_focus_to_cancel_only_while_the_user_has_not_moved_on,

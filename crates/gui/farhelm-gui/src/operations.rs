@@ -38,8 +38,8 @@
 //! - Settings imports configuration through the helm client's transfers ([`Operations::run`]). A reset drops
 //!   the transfer. An upload not yet sent whole is never applied (R-BX66A) and one sent whole runs to its end on
 //!   the helm (R-TV26A). Saves into Downloads have their own cancellation rules and store ([`crate::store::downloads`]).
-//! - A completion asks the focus coordinator. [`Settled::user_moved_on`] says whether the user pressed a key or
-//!   clicked since the work started (the [`Mark`] is taken at the start). When they have, the completion moves no
+//! - A completion asks the focus coordinator. [`Settled::user_moved_on`] says whether the user has moved on
+//!   since the work started (the [`Mark`] is taken at the start). When they have, the completion moves no
 //!   focus, opens no dialog and switches no session (R-V4P1S). Closing its own subject is not on that list: a
 //!   successful Rename can close its editor either way, subject to the draft check in R-XRY0V.
 //! - A refusal is reported where its subject is shown. [`Operations::failure`] keeps the helm's words or the
@@ -984,7 +984,7 @@ pub(crate) fn decode<T: DeserializeOwned>(
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settled {
     pub outcome: Outcome,
-    /// Whether the user pressed a key or clicked inside Farhelm since the operation started. When true, the completion
+    /// Whether the user has moved on since the operation started ([`focus::has_moved_on`]). When true, the completion
     /// moves no focus, opens no dialog and switches no session; its result shows where it belongs instead
     /// (R-V4P1S).
     ///

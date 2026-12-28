@@ -1,6 +1,7 @@
 //! Tests of launching from the launcher, in the real main view over the helm client's fake: the one create a press of
 //! Launch sends, the launcher hiding while it is out, and what its reply opens or brings back, with and without the user
-//! having moved on.
+//! having moved on. First-message tests follow the same draft through those transitions to check what
+//! the exit question would count.
 //!
 //! Most tests use a Command tab draft (`true`, not YOLO, on host1 in `~`). Every complete draft shares this submit
 //! path. The fake answers only when told, so tests can arrange the state the reply finds.
@@ -11,7 +12,9 @@ use gpui::VisualTestContext;
 use serde_json::json;
 
 use super::draft::{LaunchDraft, Tab};
-use super::view_tests::{click_in_body, launcher_on, name_of, read, shown_refusal};
+use super::view_tests::{
+    click_in_body, draft, focus_prompt, launcher_on, name_of, paste, read, shown_refusal,
+};
 use crate::local_state;
 use crate::notices::{self, Notice};
 use crate::session_list::tests::{listing, session};
@@ -44,7 +47,7 @@ pub(crate) fn launch_to(helm: &mut FakeHelm, cx: &mut VisualTestContext, host: i
 /// The creates (`POST /api/sessions`) the window sent since the last call. Every other command (the catalog read, the
 /// selection remembered) is answered at once, so the fake's in-order replies stay possible while a create waits; the
 /// catalog read is answered with an empty catalog ([`creates_answering`]).
-pub(super) fn creates(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> Vec<FakeCommand> {
+pub(crate) fn creates(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> Vec<FakeCommand> {
     creates_answering(helm, cx, &json!([]))
 }
 
@@ -163,7 +166,7 @@ fn pressed(
 
 /// Press Launch on the open launcher and return the one request to `path` it sent ([`sent_to`]), checking that nothing
 /// to `path` was waiting before the press, the press sent exactly one, and the launcher hid while it is out.
-pub(super) fn press(helm: &mut FakeHelm, cx: &mut VisualTestContext, path: &str) -> FakeCommand {
+pub(crate) fn press(helm: &mut FakeHelm, cx: &mut VisualTestContext, path: &str) -> FakeCommand {
     assert!(
         sent_to(helm, cx, path).is_empty(),
         "the premise: nothing to {path} before the press"
@@ -205,23 +208,250 @@ pub(super) fn created_as(
     settle(cx);
 }
 
-/// A host can accept the create and report a missing agent before the reply comes back. Even without a
-/// terminal or a conversation to resume, Copy recovers the exact submitted text and never starts another create.
-#[gpui::test]
-fn an_accepted_launch_keeps_the_first_message_on_the_failure_card(cx: &mut gpui::TestAppContext) {
+// ---- First messages at exit ------------------------------------------------------------------------------------------
+
+/// A complete New form on host1 that can send an initial prompt without a permissions question.
+pub(crate) fn agent_draft() -> LaunchDraft {
     use farhelm_proto::{LaunchHarness, LaunchPermission};
-    let text = "inspect\n\tthis folder";
     let mut draft = LaunchDraft::new(Some(1), "~".into(), Some(LaunchPermission::Guarded));
     let _ = draft.choose_harness(LaunchHarness::Codex, None, None);
     draft.choose_permissions(Some(LaunchPermission::Guarded));
-    draft.edit_prompt(text.into());
-    let (mut helm, cx, create) = launched_with(cx, draft);
+    draft
+}
+
+/// Edit through the field. Setting the draft before opening would give it the same status as untouched
+/// template text. Paste handles tabs and line breaks, and leaves the text on the clipboard.
+pub(crate) fn type_prompt(cx: &mut VisualTestContext, text: &str) {
+    assert!(draft(cx).prompt.is_empty());
+    focus_prompt(cx);
+    paste(cx, text);
+    assert_eq!(draft(cx).prompt, text);
+}
+
+/// Check each count as well as whether to ask at all. Each location needs different advice in the exit question.
+#[track_caller]
+fn assert_loss(
+    cx: &mut VisualTestContext,
+    open: usize,
+    pending: usize,
+    returned: usize,
+    unidentified: usize,
+) {
+    let loss = cx.update(|_, cx| super::launch::exit_loss(cx));
+    assert_eq!(
+        (
+            loss.open(),
+            loss.pending(),
+            loss.returned(),
+            loss.unidentified()
+        ),
+        (open, pending, returned, unidentified)
+    );
+    assert_eq!(
+        loss.is_empty(),
+        open + pending + returned + unidentified == 0
+    );
+}
+
+/// The loaded template and the user's edit look identical. Only the latter would lose work on exit,
+/// including after Redo and with Command hiding the field. Clear and whitespace alone leave nothing at risk.
+#[gpui::test]
+fn exit_loss_follows_edits_to_a_loaded_prompt(cx: &mut gpui::TestAppContext) {
+    use super::view_tests::{Field, focused, has_node};
+    use crate::components::EditCommand;
+    use farhelm_proto::ui_channel::{Collection, KeyedEntry};
+
+    let literal = "go<U+200B>";
+    let edited = "go\u{200b}";
+    let templates = CollectionState {
+        collection: Collection::Templates,
+        meta: test_support::meta(&["message"]),
+        entries: vec![KeyedEntry {
+            key: "message".into(),
+            value: json!({"name":"message", "fields":{"prompt":literal}}),
+        }],
+    };
+    let (mut helm, cx) =
+        super::search_view_tests::launcher_with_these_templates(cx, templates, agent_draft());
+    super::view_tests::answer_catalog(&mut helm, cx, Some(json!([])));
+    test_support::click(cx, "launcher-template-message");
+    assert_eq!(draft(cx).prompt, literal);
+    assert_loss(cx, 0, 0, 0, 0);
+
+    let edit = |cx: &mut VisualTestContext, command: EditCommand| {
+        assert!(focused(cx, Field::Prompt));
+        cx.update(|window, cx| window.dispatch_action(command.action(), cx));
+        settle(cx);
+    };
+    focus_prompt(cx);
+    test_support::select_all_text(cx);
+    paste(cx, edited);
+    assert_eq!(draft(cx).prompt, edited);
+    assert_loss(cx, 1, 0, 0, 0);
+    edit(cx, EditCommand::Undo);
+    assert_eq!(draft(cx).prompt, literal);
+    assert_loss(cx, 0, 0, 0, 0);
+    edit(cx, EditCommand::Redo);
+    assert_eq!(draft(cx).prompt, edited);
+    assert_loss(cx, 1, 0, 0, 0);
+    test_support::click(cx, "launcher-tabs-Command");
+    assert!(!has_node(cx, "launcher-prompt-row"));
+    assert_eq!(draft(cx).prompt, edited);
+    assert_loss(cx, 1, 0, 0, 0);
+    test_support::click(cx, "launcher-tabs-Agent");
+    click_in_body(cx, "launcher-clear-prompt");
+    assert!(draft(cx).prompt.is_empty());
+    assert_loss(cx, 0, 0, 0, 0);
+    type_prompt(cx, "   ");
+    assert_loss(cx, 0, 0, 0, 0);
+}
+
+/// A refused Replace with can wait behind its notice while New launches. Even with identical first
+/// messages, each form represents work the user can lose. Dismissing a notice keeps its form,
+/// deliberately closing the form discards it, and a UI reset drops the remaining draft.
+#[gpui::test]
+fn exit_loss_keeps_equal_drafts_on_different_forms(cx: &mut gpui::TestAppContext) {
+    let (mut helm, cx) = super::entry_tests::window_with(cx, Some("a"));
+    let text = "work on the same problem";
+    assert!(cx.update(|window, cx| super::entry::open_replace_with("a", window, cx)));
+    settle(cx);
+    type_prompt(cx, text);
+    assert_loss(cx, 1, 0, 0, 0);
+    let first = cx.update(|_, cx| super::launch::exit_loss(cx));
+    let replace = super::replace_with_tests::pressed(&mut helm, cx);
+    assert_eq!(replace.body.unwrap()["with"]["prompt"], text);
+    assert_loss(cx, 0, 1, 0, 0);
+    keys(cx, "x");
+    helm.reply(replace.id, 409, Some(json!("a is busy")));
+    settle(cx);
+    assert!(notice_posted(cx) && !any_open(cx));
+    assert_loss(cx, 0, 0, 1, 0);
+
+    cx.update(|window, cx| {
+        let mark = crate::focus::Mark::take(cx);
+        assert!(super::view::open(agent_draft(), &mark, window, cx).is_some());
+    });
+    settle(cx);
+    type_prompt(cx, text);
+    assert_loss(cx, 1, 0, 1, 0);
+    let create = press(&mut helm, cx, "/api/sessions");
+    assert_eq!(create.body.unwrap()["prompt"], text);
+    assert_loss(cx, 0, 1, 1, 0);
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+    assert_eq!(draft(cx).prompt, text);
+    assert_loss(cx, 1, 1, 0, 0);
+
+    // Keep a strong handle past Escape so a weak handle alone would still find the discarded draft.
+    let closed = cx.update(|window, cx| super::entry::open_launcher(window, cx).unwrap());
+    keys(cx, "escape");
+    assert!(!any_open(cx));
+    assert_loss(cx, 0, 1, 0, 0);
+    drop(closed);
+    helm.reply(create.id, 409, Some(json!("host1 is not connected")));
+    settle(cx);
+    assert!(notice_posted(cx) && !any_open(cx));
+    test_support::click(cx, "notice-dismiss-LaunchNotStarted");
+    assert!(!notice_posted(cx));
+    assert_loss(cx, 0, 0, 1, 0);
+    assert!(cx.update(super::entry::open_new));
+    settle(cx);
+    assert_eq!(draft(cx).prompt, text);
+    assert_loss(cx, 1, 0, 0, 0);
+    assert_ne!(first, cx.update(|_, cx| super::launch::exit_loss(cx)));
+    helm.break_channel();
+    helm.connect(vec![listing(&["a"], &[session("a")])]);
+    settle(cx);
+    assert!(!any_open(cx));
+    assert_loss(cx, 0, 0, 0, 0);
+}
+
+/// Resubmitting an unchanged form doesn't create another copy until a second partial Replace.
+/// While waiting, the one message belongs in the pending count. A refusal leaves the old copy alone.
+#[gpui::test]
+fn exit_loss_counts_an_unchanged_retry_as_pending(cx: &mut gpui::TestAppContext) {
+    let (mut helm, cx) = super::entry_tests::window_with(cx, Some("a"));
+    assert!(cx.update(|window, cx| super::entry::open_replace_with("a", window, cx)));
+    settle(cx);
+    type_prompt(cx, "same request");
+    for (partial, copies) in [(true, 1), (false, 1), (true, 2)] {
+        let replace = super::replace_with_tests::pressed(&mut helm, cx);
+        assert_eq!(replace.body.unwrap()["with"]["prompt"], "same request");
+        assert_loss(cx, 0, 1, 0, 0);
+        if partial {
+            helm.reply_marked(
+                replace.id,
+                500,
+                vec![crate::operations::HelmMarker::ReplacementExists],
+                Some(json!("The old session is still here.")),
+            );
+        } else {
+            helm.reply(replace.id, 409, Some(json!("a is busy")));
+        }
+        settle(cx);
+        assert_eq!(draft(cx).prompt, "same request");
+        assert_loss(cx, 0, 0, 0, copies);
+    }
+}
+
+/// A partial Replace keeps the submitted copy even if the user edits or closes the returned form.
+/// Suppress only that form's unchanged draft. A Clone with the same words is independent.
+#[gpui::test]
+fn exit_loss_counts_an_unidentified_submission_once(cx: &mut gpui::TestAppContext) {
+    let (mut helm, cx) = super::entry_tests::window_with(cx, Some("a"));
+    let text = "original work";
+    assert!(cx.update(|window, cx| super::entry::open_replace_with("a", window, cx)));
+    settle(cx);
+    type_prompt(cx, text);
+    let replace = super::replace_with_tests::pressed(&mut helm, cx);
+    assert_eq!(replace.body.unwrap()["with"]["prompt"], text);
+    helm.reply_marked(
+        replace.id,
+        500,
+        vec![crate::operations::HelmMarker::ReplacementExists],
+        Some(json!("The old session is still here.")),
+    );
+    settle(cx);
+    assert_eq!(draft(cx).prompt, text);
+    assert_loss(cx, 0, 0, 0, 1);
+    focus_prompt(cx);
+    test_support::select_all_text(cx);
+    paste(cx, "changed work");
+    assert_eq!(draft(cx).prompt, "changed work");
+    assert_loss(cx, 1, 0, 0, 1);
+    test_support::click(cx, "copy-unidentified-0");
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(text)
+    );
+    keys(cx, "escape");
+    assert!(!any_open(cx));
+    assert_loss(cx, 0, 0, 0, 1);
+    assert!(cx.update(|window, cx| super::entry::open_clone("a", window, cx)));
+    settle(cx);
+    type_prompt(cx, text);
+    assert_loss(cx, 1, 0, 0, 1);
+}
+
+/// A host can accept the create and report a missing agent before the reply comes back. Recovery then
+/// belongs to the session alone. Copy recovers the exact submitted text and never starts another create.
+#[gpui::test]
+fn an_accepted_launch_keeps_the_first_message_on_the_failure_card(cx: &mut gpui::TestAppContext) {
+    let text = "inspect\n\tthis folder";
+    let (mut helm, cx) = launcher_on(cx, agent_draft());
+    type_prompt(cx, text);
+    // The paste already put the expected text on the clipboard. Make Copy prove it works.
+    cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new())));
+    let create = press(&mut helm, cx, "/api/sessions");
     assert_eq!(create.body.as_ref().unwrap()["prompt"], text);
+    assert_loss(cx, 0, 1, 0, 0);
     let failed = session("b")
         .status(json!({"state":"error", "detail":"launch failed"}))
         .restart_offer("not_captured")
         .terminal_missing();
     created_as(&mut helm, cx, create.id, &["a", "b"], failed);
+    assert_loss(cx, 0, 0, 0, 0);
     assert_eq!(selected(cx).as_deref(), Some("b"));
     assert!(
         name_of(cx, "first-message-status")

@@ -9,6 +9,7 @@ use super::{QuitWhenClosed, updates};
 use crate::components::{HoverHelp, Tier};
 use crate::focus::Mark;
 use crate::host_text::{HostSentence, HostText};
+use crate::launcher::launch;
 use crate::prompt::{self, Answer, Question};
 use crate::{drafts, layers, session};
 
@@ -69,11 +70,12 @@ enum Exit {
     Restart,
 }
 
-/// Keep only identities and display names. The dialog must never receive a draft or any part of a form answer.
+/// Count first messages separately from sessions. A launch can finish while the question is open and
+/// hand its message to a session. Keep identities and status for that comparison, never the user's input.
 #[derive(Clone, PartialEq, Eq)]
 struct Loss {
     sessions: Vec<Affected>,
-    unidentified: usize,
+    launcher: launch::LauncherLoss,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -109,16 +111,16 @@ impl Loss {
             .collect();
         Self {
             sessions,
-            unidentified: crate::launcher::launch::unidentified_count(cx),
+            launcher: launch::exit_loss(cx),
         }
     }
 
     fn empty(&self) -> bool {
-        self.sessions.is_empty() && self.unidentified == 0
+        self.sessions.is_empty() && self.launcher.is_empty()
     }
 
-    /// Recheck at the press as well as on store changes. An upload or failed send can add a session
-    /// while the user reads the question. Rewording resets the shared prompt's presentation guard.
+    /// Recheck at the press as well as on notifications. Even a change from pending to returned with the
+    /// same count needs a fresh press once the new words are on screen.
     fn question(self, exit: Exit) -> Question<Self> {
         let (title, label, help) = match (exit, self.empty()) {
             (Exit::Quit, true) => (
@@ -154,7 +156,7 @@ impl Loss {
         let mut question = Question::new(title, answer, self.clone())
             .starts_on_cancel()
             .keeps_focus_on_empty_click()
-            .scroll_stop("Affected sessions")
+            .scroll_stop("Unfinished messages")
             .refresh_on_change(move |shown, cx| {
                 let now = Self::current(cx);
                 (now != *shown).then(|| now.question(exit))
@@ -162,7 +164,12 @@ impl Loss {
         if self.empty() {
             return question.line("There are no longer any unfinished messages.");
         }
-        question = question.line("Sessions keep running. You'll lose drafts, partial answers to agent questions, and the only copies of failed or unconfirmed messages. Cancel to copy or finish them first.");
+        if !self.launcher.is_empty() {
+            question = self.launcher_warning(question);
+        }
+        if !self.sessions.is_empty() {
+            question = question.line("Sessions keep running. You'll lose drafts, partial answers to agent questions, and the only copies of failed or unconfirmed messages in these sessions. Cancel to copy or finish them first.");
+        }
         for target in &self.sessions {
             let mut line = HostSentence::new(format!("unfinished-session-{}", target.key));
             if let Some(title) = &target.title {
@@ -173,14 +180,39 @@ impl Loss {
             }
             question = question.line(line.host(&HostText::identity(target.key.as_str())));
         }
-        match self.unidentified {
-            0 => question,
-            1 => question
-                .line("Open the session launcher to copy a first message from an earlier launch."),
-            n => question.line(format!(
-                "Open the session launcher to copy {n} first messages from earlier launches."
-            )),
+        question
+    }
+
+    /// Give each location its own recovery instructions (R-WP6AH). Keep the wait separate
+    /// so the Copy advice only refers to earlier launches.
+    fn launcher_warning(&self, mut question: Question<Self>) -> Question<Self> {
+        let messages = &self.launcher;
+        let total =
+            messages.open() + messages.pending() + messages.returned() + messages.unidentified();
+        question = question.line(if total == 1 {
+            "The session launcher holds 1 first message.".to_owned()
+        } else {
+            format!("The session launcher holds {total} first messages.")
+        });
+        if messages.pending() != 0 {
+            let waiting = if total == 1 {
+                "Farhelm is still waiting for the launch result."
+            } else {
+                "Farhelm is still waiting for the launch result for 1 of these messages."
+            };
+            question = question.line(format!("{waiting} Cancel to wait for it."));
         }
+        if messages.open() != 0 {
+            question = question.line("Cancel and check Initial prompt in the open session launcher. If the field is hidden, switch to the Agent tab and choose an agent that supports it.");
+        }
+        if messages.returned() != 0 {
+            question = question.line("Cancel and choose Open launcher on the launch notice. If you dismissed it, wait for any pending launch to finish. Reopen New session or choose Clone or Replace with… on the original session.");
+        }
+        if messages.unidentified() != 0 {
+            question = question
+                .line("Cancel and open New session once any pending launch finishes. Use Copy first message there to recover a message from an earlier launch.");
+        }
+        question
     }
 }
 
@@ -197,9 +229,13 @@ fn may_leave(exit: Exit, window: &mut Window, cx: &mut App) -> bool {
     if loss.empty() {
         return true;
     }
+    if exit == Exit::Quit {
+        crate::focus::note_exit_request(cx);
+    }
     let ui = session::current_ui_session(cx);
+    // A launch reply can return a draft or move its recovery copy to a session without a store push.
     let question = prompt::ask_fallible(
-        loss.question(exit),
+        loss.question(exit).refresh_also_on(launch::slot(cx)),
         None,
         &Mark::take(cx),
         move |_, attempt, _, cx| {

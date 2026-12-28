@@ -2112,8 +2112,7 @@ fn each_second_launch_activates_the_main_window_with_its_token(cx: &mut TestAppC
     assert_eq!(main.update(|_, cx| cx.active_window()), Some(handle));
 }
 
-/// Count both the request to quit and the irreversible handoff to the relaunch helper.
-/// The fake platform ignores a real quit, so the same window can exercise each route.
+/// Session drafts live outside the view. A blank main window suffices to test their exit warning.
 fn exit_window(
     cx: &mut TestAppContext,
     restart_starts: bool,
@@ -2123,9 +2122,23 @@ fn exit_window(
     Rc<super::updates::fake::Feed>,
     Rc<super::updates::fake::Seen>,
 ) {
-    use super::updates::fake::{Feed, Seen, fake_host};
     use gpui::IntoElement as _;
     let cx = test_support::open(cx, |_, _| div().into_any_element());
+    let (quits, feed, seen) = count_exits(cx, restart_starts);
+    (cx, quits, feed, seen)
+}
+
+/// Count both the request to quit and the irreversible handoff to the relaunch helper.
+/// The fake platform ignores a real quit, so the same window can exercise each route.
+fn count_exits(
+    cx: &mut gpui::VisualTestContext,
+    restart_starts: bool,
+) -> (
+    Rc<Cell<u32>>,
+    Rc<super::updates::fake::Feed>,
+    Rc<super::updates::fake::Seen>,
+) {
+    use super::updates::fake::{Feed, Seen, fake_host};
     let main = cx.update(|window, _| window.window_handle());
     let quits = Rc::new(Cell::new(0));
     let counted = quits.clone();
@@ -2139,7 +2152,7 @@ fn exit_window(
         host.first_readout.update_ready = true;
         super::updates::keep(Some(host), cx);
     });
-    (cx, quits, feed, seen)
+    (quits, feed, seen)
 }
 
 /// Every route has to stop before destroying a view or starting the helper, even when the only
@@ -2203,6 +2216,220 @@ fn unfinished_input_guards_each_user_exit(cx: &mut TestAppContext) {
             assert_eq!(seen.restarts.get(), before.0 + u32::from(route == "update"));
         }
     }
+}
+
+/// Inspect only the question. The launcher behind it can still be painting the very words
+/// that must stay out of the warning.
+fn first_message_warning(cx: &mut gpui::VisualTestContext) -> String {
+    use crate::host_text::tests::painted_words;
+    let nodes = test_support::frame(cx);
+    let words = crate::session_list::tests::texts_within(&nodes, "prompt")
+        .into_iter()
+        .map(|text| painted_words(&text.text))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        words.contains("The session launcher holds 1 first message."),
+        "{words}"
+    );
+    assert!(!words.contains("private"), "{words}");
+    words
+}
+
+/// The exit question itself covers the launcher. A refresh that looked only at the top dialog
+/// would forget the draft just as the question opened. Each exit must still warn and Cancel
+/// must give back the same edit. A session draft belongs in that same question.
+#[gpui::test]
+fn edited_first_message_guards_each_user_exit(cx: &mut TestAppContext) {
+    use crate::launcher::launch_tests::{agent_draft, creates, type_prompt};
+    use crate::launcher::view_tests::{launcher_on, shown_draft};
+    use crate::session_list::tests::{change, listing_meta, session};
+    use test_support::{click, drawn, focused_id, settle};
+    let (mut helm, cx) = launcher_on(cx, agent_draft());
+    let (quits, _feed, seen) = count_exits(cx, true);
+    type_prompt(cx, "private launch");
+    assert!(creates(&mut helm, cx).is_empty());
+    assert!(cx.update(|_, cx| crate::drafts::unfinished(cx).is_empty()));
+    for route in ["menu", "close", "update"] {
+        match route {
+            "menu" => cx.dispatch_action(Quit),
+            "close" => assert!(!cx.simulate_close()),
+            _ => cx.update(super::updates::restart_to_update),
+        }
+        settle(cx);
+        let words = first_message_warning(cx);
+        assert!(words.contains("Initial prompt"), "{words}");
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        click(cx, "prompt-cancel");
+        settle(cx);
+        assert!(!drawn(cx, "prompt-confirm"));
+        assert_eq!(shown_draft(cx).prompt, "private launch");
+        assert!(creates(&mut helm, cx).is_empty());
+        assert_eq!((seen.restarts.get(), quits.get()), (0, 0));
+    }
+
+    helm.push(change(
+        listing_meta(&["a"], 1, false),
+        &[session("a").title("Other work")],
+        &[],
+    ));
+    settle(cx);
+    cx.update(|_, cx| {
+        let mut draft = crate::drafts::PromptDraft::default();
+        draft.draft.text = "private session".into();
+        crate::drafts::keep_prompt("a", draft, cx);
+        assert_eq!(crate::drafts::unfinished(cx), ["a"]);
+    });
+    cx.dispatch_action(Quit);
+    settle(cx);
+    let words = first_message_warning(cx);
+    assert!(words.contains("Other work"), "{words}");
+    click(cx, "prompt-confirm");
+    settle(cx);
+    assert_eq!((seen.restarts.get(), quits.get()), (0, 1));
+    assert!(!drawn(cx, "prompt-confirm"));
+}
+
+/// A native close can ask about an outstanding submission without a key or mouse event
+/// reaching the app. Its reply must leave the exit question usable, with the new recovery route.
+#[gpui::test]
+fn native_close_during_a_pending_launch_keeps_the_warning_in_front(cx: &mut TestAppContext) {
+    use crate::launcher::launch_tests::{agent_draft, press, type_prompt};
+    use crate::launcher::view_tests::launcher_on;
+    use test_support::{focused_id, settle};
+    let (mut helm, cx) = launcher_on(cx, agent_draft());
+    let (quits, _feed, seen) = count_exits(cx, true);
+    type_prompt(cx, "private launch");
+    let create = press(&mut helm, cx, "/api/sessions");
+    assert!(!cx.simulate_close());
+    settle(cx);
+    assert!(first_message_warning(cx).contains("waiting for the launch result"));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    helm.reply(
+        create.id,
+        409,
+        Some(serde_json::json!("host1 is not connected")),
+    );
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert!(first_message_warning(cx).contains("Reopen New session"));
+    test_support::click(cx, "prompt-cancel");
+    settle(cx);
+    assert!(cx.update(crate::launcher::entry::open_new));
+    settle(cx);
+    assert_eq!(
+        crate::launcher::view_tests::shown_draft(cx).prompt,
+        "private launch"
+    );
+    assert_eq!((seen.restarts.get(), quits.get()), (0, 0));
+}
+
+/// Success after a native close must leave the prior selection alone too. Returning a refusal
+/// by notice alone would still let the success path switch sessions underneath the question.
+#[gpui::test]
+fn native_close_during_a_pending_launch_preserves_selection(cx: &mut TestAppContext) {
+    use crate::launcher::launch_tests::{agent_draft, press, type_prompt};
+    use crate::launcher::view_tests::launcher_on;
+    use crate::session_list::tests::{change, listing_meta, session};
+    use test_support::{focused_id, settle};
+    let (mut helm, cx) = launcher_on(cx, agent_draft());
+    let (quits, _feed, seen) = count_exits(cx, true);
+    type_prompt(cx, "private launch");
+    let create = press(&mut helm, cx, "/api/sessions");
+    assert!(!cx.simulate_close());
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    let made = session("b");
+    helm.push(change(
+        listing_meta(&["a", "b"], 2, false),
+        std::slice::from_ref(&made),
+        &[],
+    ));
+    settle(cx);
+    let prior = cx.update(|_, cx| crate::local_state::selected(cx));
+    assert_ne!(prior.as_deref(), Some("b"));
+    helm.reply(create.id, 200, Some(made.entry().value));
+    settle(cx);
+    assert_eq!(cx.update(|_, cx| crate::local_state::selected(cx)), prior);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert_eq!((seen.restarts.get(), quits.get()), (0, 0));
+}
+
+/// A launch can wait for an answer (here, whether the agent's setup is on) and go out while the exit warning is open,
+/// which hides the launcher with no key or click. Taking the warning along would leave the user's quit unanswered
+/// without a word. Specified: the warning stays, with Cancel focused, now describes the message as waiting for its
+/// result, and still quits when confirmed.
+#[gpui::test]
+fn the_exit_warning_outlives_a_launcher_that_hides_under_it(cx: &mut TestAppContext) {
+    use crate::launcher::launch_tests::{agent_draft, creates, type_prompt};
+    use crate::launcher::view_tests::{GROK, answer_read, enter_on_grok, launcher_on};
+    use test_support::{click, drawn, focused_id, settle};
+    let (mut helm, cx) = launcher_on(cx, agent_draft());
+    assert!(creates(&mut helm, cx).is_empty());
+    let (quits, _feed, seen) = count_exits(cx, true);
+    type_prompt(cx, "private launch");
+    let read = enter_on_grok(&mut helm, cx);
+    assert!(!cx.simulate_close());
+    settle(cx);
+    assert!(!first_message_warning(cx).contains("waiting for the launch result"));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert!(
+        drawn(cx, GROK),
+        "the premise: the launcher is under the warning"
+    );
+
+    answer_read(&mut helm, cx, read, Some(true));
+    assert_eq!(creates(&mut helm, cx).len(), 1);
+    assert!(!drawn(cx, GROK), "the premise: the launch hid the launcher");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert!(first_message_warning(cx).contains("waiting for the launch result"));
+    assert_eq!((seen.restarts.get(), quits.get()), (0, 0));
+    click(cx, "prompt-confirm");
+    settle(cx);
+    assert_eq!((seen.restarts.get(), quits.get()), (0, 1));
+}
+
+/// The create reply alone can move a pending message behind a notice. The count stays at one,
+/// but the user must see where to recover it before Enter can discard it and start the update.
+#[gpui::test]
+fn restart_needs_fresh_consent_after_a_launch_refusal(cx: &mut TestAppContext) {
+    use crate::launcher::launch_tests::{agent_draft, creates, press, type_prompt};
+    use crate::launcher::view_tests::launcher_on;
+    use test_support::{drawn, focused_id, keys, settle};
+    let (mut helm, cx) = launcher_on(cx, agent_draft());
+    let (quits, _feed, seen) = count_exits(cx, true);
+    type_prompt(cx, "private launch");
+    let create = press(&mut helm, cx, "/api/sessions");
+    assert_eq!(create.body.as_ref().unwrap()["prompt"], "private launch");
+    cx.update(super::updates::restart_to_update);
+    settle(cx);
+    let words = first_message_warning(cx);
+    assert!(words.contains("waiting for the launch result"), "{words}");
+    assert!(!words.contains("Copy"), "{words}");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+
+    // No store push or answer to trigger a refresh. Inspect the new frame before presenting it.
+    helm.reply(
+        create.id,
+        409,
+        Some(serde_json::json!("host1 is not connected")),
+    );
+    settle(cx);
+    let words = first_message_warning(cx);
+    assert!(words.contains("Reopen New session"), "{words}");
+    assert!(!words.contains("waiting for the launch result"), "{words}");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert_eq!((seen.restarts.get(), quits.get()), (0, 0));
+    assert!(drawn(cx, "prompt-confirm"));
+
+    keys(cx, "enter");
+    settle(cx);
+    assert_eq!((seen.restarts.get(), quits.get()), (1, 1));
+    assert!(creates(&mut helm, cx).is_empty());
 }
 
 /// Starting the update can fail even after a final readiness check. Keep the warning open

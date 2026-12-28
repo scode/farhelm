@@ -140,8 +140,8 @@ launcher-composer part, launch templates and quick launch in the templates-quick
   seconds and session name. For a new environment with live provisioning progress, show its step, elapsed seconds and
   any waiting explanation instead, including places without a host. Announce the status, each new step and each new
   explanation once, never the seconds or a step's message.
-- R-C6E1B: A successful New or Clone opens its session only if its launcher opening is current and the user pressed
-  nothing since their last answer.
+- R-C6E1B: A successful New or Clone opens its session only if its launcher opening is current and the user has not
+  moved on (R-8E0C9) since their last answer.
 - R-W38DZ: A quick-launch naming dialog waiting behind another dialog checks the moved-on rule again before opening.
 - R-9DXX9: A launch that opens its session uses ordinary sidebar selection (closing Hosts) and terminal reveal decides
   focus.
@@ -698,9 +698,9 @@ test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_pill_explain
 ### R-C6E1B: When a new session opens
 
 A successful New or Clone opens its session only while the submitted launcher opening is still current and the user has
-pressed no key or pointer button anywhere in the page since their last answer to it. Quick launches use their dispatch
-as that answer until a later launcher answer. Auto-repeat and a lone modifier do not count as presses. Waking the host,
-preparing the create and automatic selection after Delete do not reset or advance the count.
+not moved on (R-8E0C9) since their last answer to it. Quick launches use their dispatch as that answer until a later
+launcher answer. Waking the host, preparing the create and automatic selection after Delete do not reset or advance the
+count.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_the_user_waited_for_opens_its_session,
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_the_user_moved_on_from_moves_nothing, review
