@@ -44,3 +44,65 @@ Rebuilding a broader request is the concern. R-NX2GG does not apply because the 
 trivially undone.
 
 Proposed drop: none.
+
+## Review through 4ef2ac63
+
+Reviewed commit: 4ef2ac63c64b516487d49fa5fc4c1cd44dff5372
+
+A host newly listed or newly eligible before the next frame can be updated without being among the available hosts the
+user saw.
+
+The two reviewers agree on the change in targets. An unintended update can prevent the managing Farhelm from
+reconnecting, which puts this in high even though the timing window is short.
+
+### Source from `host-check/l5`
+
+Change under review: 7baa1be29b5ef48fcfbd863c68c71adf92723ca2 (corrected attribution per blame, reviewed
+f6b4f79409a7e1eea4388d34ad9bdb51fee6a38b)
+
+Location: `crates/gui/farhelm-gui/src/hosts.rs:650`
+
+Pre-existing caller, introduced by 7baa1be29b (blame hosts.rs:646-660), retained by the reviewed batch rewrite. In
+crates/gui/farhelm-gui/src/hosts.rs:554-595,646-660 rendering keeps only an availability boolean. The press enumerates
+the current store. hosts/update.rs:230-244,256-267 selects by live availability and :345-383 confirms without another
+prompt. A setup finishing between presentation and input can expand the set. Capture eligible IDs in the presented frame
+as session_list/attention.rs:725-750 does and use live checks only to narrow them (prompt/CONTRACT.md R-DT3YT, R-2TZ5M).
+
+Suggested bucket: other, rare unexpected host update
+
+Confidence: confirmed source selection, no runtime observation
+
+possible_cover: R-X1ZRS and R-67TBP say available at the click but do not explicitly accept adding targets beyond the
+frame.
+
+proposed_drop: none
+
+### Related evidence from `host-connection/l5`
+
+Change under review: 6e604e9dd1fe1ccd54c834e66159f0b1a6abeb8c (panel handler introduced by
+7baa1be29b5ef48fcfbd863c68c71adf92723ca2, already implementing the changed R-67TBP exception)
+
+Location: `crates/gui/farhelm-gui/src/hosts.rs:650`
+
+In crates/gui/farhelm-gui/src/hosts.rs:597,638-661 the frame decides only whether the button is enabled. The callback
+enumerates current_store when it runs. With one available host shown, a push adding a lower-protocol host managed
+elsewhere before redraw adds an unseen ID to the command. hosts/update.rs:218-250 accepts current availability and
+:295-300 confirms the plan automatically. R-QPEP8 permits that manual update. Unlike the attention callback at
+session_list/attention.rs:734-750, this reads targets from outside the render. Capture the available IDs with the
+control, then recheck them only to exclude targets. Check with a registry change before dispatch without drawing a new
+frame. This corrects the earlier c4 conclusion for the panel caller only. Further source check confirms the delivery
+premise. vendor/gpui/src/window.rs:7169-7203 dispatches mouse input to rendered_frame listeners, unlike the forced key
+redraw at :7250. session.rs:212-216 returns the current store, not the collection used at hosts.rs:555-597. A release
+can reach the displayed handler after a push. The specific GUI issue is adding targets in that handler rather than
+delivering input early. CONTRACT/helm-connection.md:92-96 R-XRNS6 permits acting before a background update is drawn. It
+does not require reselecting targets, and prompt/CONTRACT.md:185-189 R-DT3YT requires carrying the drawn row. Reported
+per the review brief's live-target instruction. This is pre-existing, not a regression introduced by #6412.
+
+Suggested bucket: high, an unwanted update can prevent another Farhelm reconnecting. Confidence: confirmed by source for
+the target selection.
+
+possible_cover: CONTRACT/hosts-ui.md:433-437 R-X1ZRS and CONTRACT/hosts-provisioning.md:71 R-67TBP specify availability
+at click. Reconcile that language with R-DT3YT. R-5NHH8 concerns early delivery, whereas even a handler from the
+displayed frame independently re-reads targets.
+
+proposed_drop: none.

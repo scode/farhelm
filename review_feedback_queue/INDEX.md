@@ -118,6 +118,35 @@ consequences.
   disappears while the supervisor runs, Restart still stops the running agent before discovering that it cannot launch
   the replacement.
 
+- [`rename-reverts-status-loss.md`](rename-reverts-status-loss.md) — With Skip enabled, a late rename reply can let
+  Delete stop a running agent without the required question after Farhelm loses its status.
+
+- [`refused-retry-no-launch-sign.md`](refused-retry-no-launch-sign.md) — Unverified after investigation. After reboot,
+  refusing a retry can remove the original session record if it ran without leaving a launch marker. The rule names the
+  gap but its justification is unclear.
+
+- [`linux-manual-neighbor-removal.md`](linux-manual-neighbor-removal.md) — A user following the manual removal
+  instructions can lose a backup they kept beside Farhelm.
+
+- [`dedicated-hook-receipt-check.md`](dedicated-hook-receipt-check.md) — Uninstall can tell you to delete a file it
+  wrongly identifies as an Antigravity plugin folder. Following the advice could delete your own file.
+
+- [`moved-state-wrong-supervisor.md`](moved-state-wrong-supervisor.md) — After a folder move, uninstall can stop the
+  host service even though Farhelm checked the sessions of a different supervisor started by hand.
+
+- [`mac-lock-command-ownership.md`](mac-lock-command-ownership.md) — At the reviewed revision, a Mac uninstall lock
+  failure could advise deleting a replacement Terminal command. Whether all refusal paths now qualify that advice is
+  unclear.
+
+- [`nested-linux-supervisor-scope.md`](nested-linux-supervisor-scope.md) — A supervisor opened inside a Linux session
+  can still exit with that session.
+
+- [`hangup-helper-number-reuse.md`](hangup-helper-number-reuse.md) — On a busy test machine, cleanup can stop an
+  unrelated process if it has inherited a finished helper's process number.
+
+- [`cross-project-pending-host-name.md`](cross-project-pending-host-name.md) — A rare name collision after forgetting a
+  host can delete that old sandbox and its sessions while leaving the intended sandbox untracked.
+
 ## High priority: material UX degradation
 
 - [`cjk-punctuation-joins-printed-links.md`](cjk-punctuation-joins-printed-links.md) — `URLS` and `SENTENCE_END`
@@ -772,20 +801,42 @@ consequences.
   while a retry confirmation is outstanding can let automatic updates resume after the retry is rejected, even though
   the user still wants Farhelm removed.
 
-- [`trailing-update-owner-during-version-check.md`](trailing-update-owner-during-version-check.md) — A stopped
-  supervisor that restarts under another helm during the version check can have its software replaced and service
-  restarted despite Farhelm already showing that it belongs to someone else.
+- [`trailing-update-owner-during-version-check.md`](trailing-update-owner-during-version-check.md) — A host that changes
+  hands during a version check or automatic download can have its software replaced despite evidence that another
+  Farhelm manages it.
 
 - [`trailing-update-registers-different-supervisor.md`](trailing-update-registers-different-supervisor.md) — A host can
   end up using one Farhelm for its service and another for future connections and updates. The next update can overwrite
   an unrelated copy on PATH.
 
-- [`trailing-update-all-expands-after-draw.md`](trailing-update-all-expands-after-draw.md) — Update all can start a new
-  update on a host the user still sees as busy, including one just finishing a failed uninstall.
+- [`trailing-update-all-expands-after-draw.md`](trailing-update-all-expands-after-draw.md) — Update all can include
+  hosts that still look busy, including after a failed uninstall, or a newly listed host the user hasn't seen.
 
 - [`trailing-failed-depth-allocation-stalls-redraw.md`](trailing-failed-depth-allocation-stalls-redraw.md) — A temporary
   shortage of video memory can leave the window unable to repaint even after memory becomes available, until a resize or
   renderer restart.
+
+- [`quick-launch-unseen-mark.md`](quick-launch-unseen-mark.md) — Enter on Quick launch can start a different template,
+  or start a session while the row still offers to mark a template.
+
+- [`same-runtime-stale-paste-modes.md`](same-runtime-stale-paste-modes.md) — A session opened while the supervisor is
+  reconnecting to its local terminal host can still show the old screen and submit a multiline paste as separate lines.
+
+- [`failed-manager-write-next-dial.md`](failed-manager-write-next-dial.md) — A temporary database write failure can undo
+  the warning that another Farhelm manages the host and make it eligible for automatic updates again.
+
+- [`linux-skew-reboot-loop.md`](linux-skew-reboot-loop.md) — A Linux computer set up by another Farhelm can refuse to
+  open again after the advised reboot, even though rebooting ends local session programs.
+
+- [`manual-update-skips-withdrawals.md`](manual-update-skips-withdrawals.md) — A check requested just after switching
+  updates off can install a release without reading an available withdrawal notice.
+
+- [`forgotten-builder-cross-project.md`](forgotten-builder-cross-project.md) — Reusing a recipe name across projects can
+  silently leave the new builder running and billing after Delete.
+
+- [`key-warning-misses-new-build.md`](key-warning-misses-new-build.md) — A user can leave a key warning open, build
+  another recipe with the old key, then save the replacement without hearing that the new snapshot too may keep costing
+  money and be beyond Farhelm's reach.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
@@ -832,9 +883,9 @@ consequences.
   Farhelm's reporter command with the conversation (`agent_kind/goose.rs:161`), so a manual resume after an uninstall
   still tries to run `farhelm`, and uninstall doesn't say so (`R-4XC14`; what Goose shows is unverified).
 
-- [`update-check-unanswered-as-run-stops.md`](update-check-unanswered-as-run-stops.md) — A user's update check that
-  joins a background run just as it stops because automatic updates were turned off (`updater.rs:1192`) ends with no
-  answer and starts no new run (`R-BYZY5`, `R-A2W40`).
+- [`update-check-unanswered-as-run-stops.md`](update-check-unanswered-as-run-stops.md) — An update check that joins a
+  background check or download as it stops after automatic updates were turned off can get no answer and start no new
+  check.
 
 - [`reinstall-warning-outlives-withdrawn-update.md`](reinstall-warning-outlives-withdrawn-update.md) — With a withdrawn
   update waiting, `check_and_install` returns (`updater.rs:1174`) before the branch that clears the reinstall warning,
@@ -2410,9 +2461,9 @@ consequences.
   recipe row offers no way to stop it short of deleting the recipe, and shows no elapsed time, so a stuck step looks
   like a slow one (`settings/recipes.rs:373`).
 
-- [`late-recipe-delete-failure-never-shown.md`](late-recipe-delete-failure-never-shown.md) — When a slow recipe Delete
-  fails after 20 seconds, the row goes on saying that the deletion carries on; the reason reaches only the log, and the
-  user must delete again to learn it (`environment/recipes.rs:1282`).
+- [`late-recipe-delete-failure-never-shown.md`](late-recipe-delete-failure-never-shown.md) — After a slow recipe
+  deletion fails, the screen still says cleanup is running. Repeated slow checks can hide the reason or the offer to
+  forget resources on every retry.
 
 - [`recipe-delete-omits-launch-templates.md`](recipe-delete-omits-launch-templates.md) — The question before deleting a
   recipe names hosts, builds and images but not the launch templates that use it, so a template later fails with 'Recipe
@@ -2610,8 +2661,8 @@ consequences.
   the command line deletes the session the user has open, the window switches to a different session and never says that
   the first one was deleted or that the view changed.
 
-- [`first-connection-says-not-responding.md`](first-connection-says-not-responding.md) — Opening Farhelm on a remote
-  session says the host isn't responding while the first connection is still being made, so a healthy host looks broken.
+- [`first-connection-says-not-responding.md`](first-connection-says-not-responding.md) — Farhelm can say a healthy host
+  isn't responding during the first connection, or while reconnecting after the host has already answered.
 
 - [`outdated-host-card-advises-manual-update.md`](outdated-host-card-advises-manual-update.md) — The card for a session
   on a host with an older Farhelm says to update a "binary" so two programs "speak the same protocol version". It never
@@ -4212,8 +4263,9 @@ consequences.
   the keyboard, the next scroll key can go to the terminal when a recording finishes, even though the messages are still
   there.
 
-- [`trailing-disconnected-paste-deferred.md`](trailing-disconnected-paste-deferred.md) — A paste requested on a
-  disconnected terminal can upload and insert a path after automatic reconnection without another request.
+- [`trailing-disconnected-paste-deferred.md`](trailing-disconnected-paste-deferred.md) — A paste requested while a
+  terminal or direct agent is disconnected can upload a file and insert its path after reconnecting without a new
+  request.
 
 - [`trailing-invalid-path-label-work.md`](trailing-invalid-path-label-work.md) — Pasting many files from unsupported
   folders twice can stall the window while it checks for duplicate messages.
@@ -4350,3 +4402,575 @@ consequences.
 
 - [`trailing-isolated-clock-scroll-test.md`](trailing-isolated-clock-scroll-test.md) — The isolated tool-clock test
   never scrolls away from the newest output.
+
+- [`sleep-before-compound-stop.md`](sleep-before-compound-stop.md) — If the sandbox goes to sleep while Farhelm checks
+  activity and you move on, the session can still be running on resume without any notice that Stop was skipped.
+
+- [`hidden-row-suspend-retry.md`](hidden-row-suspend-retry.md) — A session can say to choose Suspend again even when its
+  sandbox already suspended or is being deleted.
+
+- [`marked-suspend-summary-routing.md`](marked-suspend-summary-routing.md) — Following the short rules could replace the
+  reason on each marked session with a single notice when Farhelm cannot read the session list.
+
+- [`vanished-delete-sender.md`](vanished-delete-sender.md) — If the session used to request a whole sandbox Delete
+  disappears just before the helm handles it, the sandbox can remain billable and its other marked sessions lose their
+  marks without explanation.
+
+- [`hosts-erases-compound-stop.md`](hosts-erases-compound-stop.md) — Someone who follows a marked Suspend with Stop and
+  suspend, then opens Hosts, can return to a suspended container with no indication that Stop never went ahead.
+
+- [`partial-list-delete-recheck.md`](partial-list-delete-recheck.md) — When a sandbox starts deleting while a second
+  question is open, confirming can send another Delete instead of explaining why it cannot start.
+
+- [`close-errors-crowd-terminal.md`](close-errors-crowd-terminal.md) — After several failed closes, the errors can push
+  the terminal or recovery controls out of sight. There is no way to scroll through or dismiss the lines.
+
+- [`retry-erases-close-warning.md`](retry-erases-close-warning.md) — If the user retries and switches sessions before
+  the retry finishes, a recent failure can disappear permanently even if the retry never returns.
+
+- [`first-wheel-sweep-preview.md`](first-wheel-sweep-preview.md) — Start a Shift drag within one row and scroll the list
+  beneath it. The selected sessions can change for the first time as the mouse button is released.
+
+- [`hosts-suspend-terminal-race.md`](hosts-suspend-terminal-race.md) — New terminal can still send during Suspend from
+  Hosts or when a marked suspension includes a sibling session.
+
+- [`damaged-tab-reload-summary.md`](damaged-tab-reload-summary.md) — The short tab recovery rule still leaves out which
+  damaged record blocks Delete and what the user can do instead.
+
+- [`recovery-tooltip-shortcut.md`](recovery-tooltip-shortcut.md) — New terminal’s tooltip is required both to name and
+  to omit the shortcut beside the recovery card
+
+- [`late-roster-restores-shell.md`](late-roster-restores-shell.md) — A returning host can switch the recovery pane to a
+  remembered shell after the user has already interacted
+
+- [`returning-host-blank-main.md`](returning-host-blank-main.md) — After a host outage the shell can still be selected,
+  but switching back to the agent can show an empty pane instead of the recovery explanation.
+
+- [`recording-first-send-after-recovery.md`](recording-first-send-after-recovery.md) — After an agent returns behind a
+  shell tab, sending a kept recording can falsely report disconnection on the first try.
+
+- [`checkout-template-guide-routing.md`](checkout-template-guide-routing.md) — A checkout numbering change can miss the
+  page that explains how templates choose a folder.
+
+- [`checkout-base-stale-conflict.md`](checkout-base-stale-conflict.md) — When numbering runs out, applying a template
+  using that last displayed name as a new base can leave the launcher reporting the old conflict even with the next
+  folder free.
+
+- [`timeout-unlocks-tab-removal.md`](timeout-unlocks-tab-removal.md) — On a slow start, cleanup of old tabs can overlap
+  launches despite the promised exclusion. No actual loss demonstrated.
+
+- [`delete-retry-forgets-foreign-root.md`](delete-retry-forgets-foreign-root.md) — Unverified after investigation. After
+  Delete warns that a program survived, retrying might remove the session while the program still runs. Whether that
+  program can survive the terminal hangup remains unverified.
+
+- [`survivor-order-test.md`](survivor-order-test.md) — The order check passes even if the list of surviving programs
+  starts coming out in arbitrary discovery order.
+
+- [`visible-foreign-stat-failure.md`](visible-foreign-stat-failure.md) — Delete can say cleanup succeeded while a
+  program it just found running as another user still runs if a process check fails temporarily.
+
+- [`restart-removes-claude-proof.md`](restart-removes-claude-proof.md) — A Restart of an unconfirmed launch can start
+  fresh despite a finished-turn report waiting on disk when the transcript is not visible to Farhelm.
+
+- [`empty-exported-marker-test.md`](empty-exported-marker-test.md) — The new test can pass even if the shell inherits an
+  empty agent label.
+
+- [`helper-lookup-error-passes.md`](helper-lookup-error-passes.md) — A failed inspection can hide a helper left running
+  by a failed Codex launch in the regression suite.
+
+- [`delayed-probe-misses-closed-output.md`](delayed-probe-misses-closed-output.md) — If the shell starts too late, the
+  timeout test can pass without exercising the wait after output closes.
+
+- [`decoy-unreadable-state-test.md`](decoy-unreadable-state-test.md) — The test can pass without proving Stop ended the
+  doubly labelled process if the test runner cannot read its state.
+
+- [`restart-card-never-returns.md`](restart-card-never-returns.md) — If the new terminal host disappears immediately
+  after Restart with, the open session can stay without its recovery card even after the host reports the missing
+  terminal.
+
+- [`checkout-replay-detachment-test.md`](checkout-replay-detachment-test.md) — A retry could leave a failed session
+  disconnected from its checkout and the revised test would pass.
+
+- [`capture-warning-after-exit.md`](capture-warning-after-exit.md) — A session can still get a missing conversation
+  warning after its agent has exited.
+
+- [`marked-replace-recovery-advice.md`](marked-replace-recovery-advice.md) — A session shown as stopped can repeatedly
+  refuse Replace with no actionable explanation when the agent socket folder needs repair.
+
+- [`first-list-before-host-chime.md`](first-list-before-host-chime.md) — Adding a host whose session was already waiting
+  can still play a waiting sound for old news.
+
+- [`deleted-host-sound-state.md`](deleted-host-sound-state.md) — Repeatedly creating and deleting disposable
+  environments gradually grows the desktop app's memory use even when the host list returns to its original size.
+
+- [`never-seen-restored-summary.md`](never-seen-restored-summary.md) — Following the summary alone would mark a restored
+  session read after its first automatic read failed, despite the full rule saying it stays unread.
+
+- [`scan-cap-blocks-spare-cleanup.md`](scan-cap-blocks-spare-cleanup.md) — At the very high folder limit, ordinary
+  leftover copies stop being cleaned up for every repository under the same owner. New failed builds keep adding more,
+  even across restarts.
+
+- [`unsigned-fast-forward-summary.md`](unsigned-fast-forward-summary.md) — The short rule omits the exception that lets
+  a checkout start when Git normally refuses unsigned merges. The shipped code handles it.
+
+- [`overwrite-fsmonitor-summary.md`](overwrite-fsmonitor-summary.md) — A future implementation could follow the short
+  rule and unexpectedly run the user’s monitor in the hidden checkout during inspection. The current code suppresses it.
+
+- [`undo-agent-loses-model.md`](undo-agent-loses-model.md) — Undoing an agent switch loses the model text that was
+  waiting for an agent
+
+- [`sequence-revives-model.md`](sequence-revives-model.md) — A template sequence can bring back a typed model that an
+  intermediate agent should clear
+
+- [`current-tab-drops-template.md`](current-tab-drops-template.md) — Clicking the current tab can discard a waiting
+  template when a checkout name advances before redraw
+
+- [`model-press-launches-without-template.md`](model-press-launches-without-template.md) — A Launch press that applies a
+  highlighted model can drop a waiting template and still launch on release
+
+- [`escape-model-label-insertion.md`](escape-model-label-insertion.md) — With focus still in the model field, moving to
+  the end before typing can append the new model to “Harness default” and apply the combined text as a custom model.
+
+- [`unknown-launch-cleanup-denial.md`](unknown-launch-cleanup-denial.md) — A sandbox or container may still be running
+  the requested session when Farhelm says “Not launched.” Retrying can start a second copy.
+
+- [`guarded-answer-visible-folder.md`](guarded-answer-visible-folder.md) — A reconnect can change the folder displayed
+  while the question is open. If the first folder becomes available again, Start guarded can launch there instead of the
+  folder the user just saw.
+
+- [`preview-erases-template-refusal.md`](preview-erases-template-refusal.md) — If a shortcut fails while a guarded
+  launch waits for its folder, the folder error can erase the explanation for why the shortcut did nothing.
+
+- [`cleared-command-carriage-return.md`](cleared-command-carriage-return.md) — Pasting a previously cleared post-clone
+  command on Wayland can restore hidden carriage returns
+
+- [`paste-consumes-adjacent-newline.md`](paste-consumes-adjacent-newline.md) — A Wayland paste ending in a lone carriage
+  return can consume an existing line break
+
+- [`wayland-form-paste-undo.md`](wayland-form-paste-undo.md) — Pasting Windows text from another app on Wayland can
+  erase the entire form field’s Undo history
+
+- [`hidden-prompt-reapply-unlock.md`](hidden-prompt-reapply-unlock.md) — A freshly loaded prompt can look like ordinary
+  editable text even when it contains hidden characters.
+
+- [`paste-warning-second-read.md`](paste-warning-second-read.md) — A separate clipboard read can suppress a real
+  late-paste warning or report a failed paste as late
+
+- [`unavailable-keeps-pending-uploads.md`](unavailable-keeps-pending-uploads.md) — Keeping a late-paste warning alive
+  can also keep unrelated queued uploads alive across an unavailable session
+
+- [`agent-replacement-pending-paste.md`](agent-replacement-pending-paste.md) — A paste still waiting when the old agent
+  ends can land in the replacement agent’s draft without warning if reconnect skips the exit event.
+
+- [`hidden-code-caret-jump.md`](hidden-code-caret-jump.md) — Completing a hidden-character code in the middle of a
+  prompt can move the caret several characters into the following text
+
+- [`same-model-pick-remains-edited.md`](same-model-pick-remains-edited.md) — A picked model containing hidden characters
+  can stay editable instead of showing the read-only hint.
+
+- [`wayland-paste-exceptions-summary.md`](wayland-paste-exceptions-summary.md) — The short paste rule still calls for a
+  warning even when a paste failed or was already discarded.
+
+- [`covered-transcript-link-hover.md`](covered-transcript-link-hover.md) — A link under a card can regain its underline
+  or destination display even though the pointer is over the card.
+
+- [`proxyjump-shell-path.md`](proxyjump-shell-path.md) — A jump host can still fail to sign in if the shell changes
+  which SSH client is available.
+
+- [`replacement-link-deadline-summary.md`](replacement-link-deadline-summary.md) — Following the summary alone could
+  leave a sign-in waiting indefinitely when the host keeps changing links.
+
+- [`short-login-link-long-line.md`](short-login-link-long-line.md) — A host waiting for browser confirmation can time
+  out with no notice if SSH prints the link alongside a long message.
+
+- [`stale-owner-refusal-peer-proof.md`](stale-owner-refusal-peer-proof.md) — Setup that finds Farhelm already running
+  can report success even when the fresh sessions connection failed.
+
+- [`local-host-duplicate-summary.md`](local-host-duplicate-summary.md) — Following the Add summary could let a name
+  collision reach SSH before telling the user it cannot be registered.
+
+- [`cancelled-browser-login-completes.md`](cancelled-browser-login-completes.md) — Pressing Cancel while the browser
+  check finishes can still connect the host without an explicit retry.
+
+- [`setup-finishes-during-browser-question.md`](setup-finishes-during-browser-question.md) — A Tailscale setup that
+  finds Farhelm running can finish after 30 seconds while the user still has time to confirm the browser check.
+
+- [`repeated-browser-link-test.md`](repeated-browser-link-test.md) — A regression that needlessly replaces the user's
+  open notice when the same link repeats could escape the test.
+
+- [`setup-validates-old-connection.md`](setup-validates-old-connection.md) — Setup can report success on the original
+  machine without checking the sessions connection that replaces it.
+
+- [`signin-spelling-gate-test.md`](signin-spelling-gate-test.md) — A regression allowing two names for the same machine
+  to prompt simultaneously would pass the test.
+
+- [`ssh-banner-summary.md`](ssh-banner-summary.md) — A client following only the sign-in summary could leave users
+  waiting for a browser check that never appears.
+
+- [`two-browser-links-one-line.md`](two-browser-links-one-line.md) — The user can be left with the old browser check
+  even though SSH printed a newer one.
+
+- [`retry-uses-old-alias.md`](retry-uses-old-alias.md) — Rename an unavailable host while it is reconnecting and a later
+  connection can tell you to update a host under the old name, even one now used for another entry.
+
+- [`repeated-link-after-question.md`](repeated-link-after-question.md) — If SSH repeats a browser address after the user
+  answers a different question, the user no longer has a link to open and sign-in can time out.
+
+- [`linked-parent-removes-kept-hook.md`](linked-parent-removes-kept-hook.md) — A hook listed as staying on the host can
+  disappear with the program.
+
+- [`hook-newline-blocks-uninstall.md`](hook-newline-blocks-uninstall.md) — Farhelm can refuse to uninstall a host
+  because of a hook file it only needs to list.
+
+- [`removed-program-listed-as-data.md`](removed-program-listed-as-data.md) — A file where Farhelm expects a data folder
+  is reported as retained data even if uninstall just deleted it.
+
+- [`retained-hook-removal-summary.md`](retained-hook-removal-summary.md) — The remote uninstall summary still omits how
+  to remove the hooks Farhelm leaves behind.
+
+- [`two-supervisors-one-restart.md`](two-supervisors-one-restart.md) — If uninstall stops supervisors for two data
+  folders and then fails, the message tells the user to reopen the app once. Sessions in the other folder remain without
+  their supervisor.
+
+- [`invalid-generation-unrecorded-removal.md`](invalid-generation-unrecorded-removal.md) — A damaged Mac receipt can let
+  uninstall remove files without leaving the marker that tells the app an uninstall was interrupted.
+
+- [`indented-error-cut-marker.md`](indented-error-cut-marker.md) — When a long startup diagnostic is padded, the error
+  can replace a useful earlier line with whitespace and a cut marker.
+
+- [`grid-ready-contract-routing.md`](grid-ready-contract-routing.md) — A future review of the typing delay can miss the
+  rules for determining when the terminal is ready.
+
+- [`cut-list-skips-remount-retry.md`](cut-list-skips-remount-retry.md) — Open a background session while its host is
+  offline. If the host’s first list omits it and the next includes it, the session can keep waiting up to 30 seconds to
+  reconnect even once shown again.
+
+- [`restart-misreported-as-deletion.md`](restart-misreported-as-deletion.md) — During Restart or an upload, reconnecting
+  can wrongly say the session was deleted or is being stopped.
+
+- [`stderr-multibyte-boundary-test.md`](stderr-multibyte-boundary-test.md) — The test can pass if the code that prevents
+  a crash on a split character is removed. The current implementation handles this case.
+
+- [`inflight-return-skips-backoff.md`](inflight-return-skips-backoff.md) — Opening a background session while it is
+  already trying to reconnect can trigger an extra immediate attempt after the host refuses that try.
+
+- [`restarted-agent-receives-recording.md`](restarted-agent-receives-recording.md) — If an agent restarts during a voice
+  upload, the recording can move into the new draft without being sent.
+
+- [`single-row-gap-redraw.md`](single-row-gap-redraw.md) — A one-row terminal can recover correctly but the
+  specification would require shrinking it below the smallest supported size.
+
+- [`adoption-restores-old-manager.md`](adoption-restores-old-manager.md) — Adopting a replacement host can leave it
+  labelled as managed by the old host’s Farhelm and keep it out of automatic updates.
+
+- [`update-owner-warning-summary.md`](update-owner-warning-summary.md) — Someone implementing the short Update rules can
+  leave out the warning that updating a shared host may disconnect another Farhelm.
+
+- [`skew-owner-identity-summary.md`](skew-owner-identity-summary.md) — The connection spec promises to identify another
+  Farhelm in a case where Hosts deliberately gets no owner information.
+
+- [`manager-persistence-fixtures.md`](manager-persistence-fixtures.md) — A regression that forgets which hosts this
+  Farhelm managed on restart could stop automatic updates without breaking the test that promises to cover it.
+
+- [`legacy-auto-update-summary.md`](legacy-auto-update-summary.md) — Following the short rule would stop some existing
+  hosts from receiving automatic updates after upgrading Farhelm, despite the explicit decision to keep updating them.
+
+- [`manager-export-fixture.md`](manager-export-fixture.md) — Tests can miss an export carrying this installation’s host
+  management history into a settings bundle.
+
+- [`batch-owner-exception-test.md`](batch-owner-exception-test.md) — Update all could start skipping older hosts known
+  to belong to another Farhelm while every test cited for that exception passes.
+
+- [`offline-uninstall-other-owner.md`](offline-uninstall-other-owner.md) — After a restart, Farhelm can offer and finish
+  removing a host’s software even though it remembers another Farhelm manages it and the user never took over.
+
+- [`environment-session-permission-help.md`](environment-session-permission-help.md) — Turning on Run farhelm commands
+  in a session-owned environment shows a misleading description of which sessions its agents can manage.
+
+- [`removed-duplicate-ssh-advice.md`](removed-duplicate-ssh-advice.md) — After following the instruction to remove the
+  duplicate entry, the user is still told to remove it or change the SSH address when Retry alone can work.
+
+- [`handshake-misreported-as-connected.md`](handshake-misreported-as-connected.md) — If the connection drops just after
+  the first handshake, both settings pages say the host connected even though it never became usable.
+
+- [`update-retargets-immutable-host-advice.md`](update-retargets-immutable-host-advice.md) — Update can tell users to
+  fix a destination their host has no setting for.
+
+- [`session-retargets-immutable-host-advice.md`](session-retargets-immutable-host-advice.md) — A session action or
+  creation on a host with a changed or missing identity can suggest remedies absent from Hosts.
+
+- [`removed-duplicate-session-refusal.md`](removed-duplicate-session-refusal.md) — An attempted launch after removing a
+  duplicate can still say the deleted entry holds the machine.
+
+- [`credentials-discard-unseen-press.md`](credentials-discard-unseen-press.md) — A press begun on empty space as a
+  refused save brings Discard back can still discard the unsaved choices.
+
+- [`version-probe-wrong-command.md`](version-probe-wrong-command.md) — Hosts can pair a failed version check with the
+  wrong SSH command and exit status
+
+- [`version-probe-command-test.md`](version-probe-command-test.md) — The fallback test can pass with the wrong command
+  in Hosts
+
+- [`agent-dead-link-routing.md`](agent-dead-link-routing.md) — A future change to which SSH connections accept agent
+  requests could skip review of how long agents wait for a vanished helm.
+
+- [`version-probe-success-summary.md`](version-probe-success-summary.md) — Someone following the summary alone could
+  show a successful version check as the command that failed.
+
+- [`version-retry-takeover-loop.md`](version-retry-takeover-loop.md) — A version-only retry can send the user back to
+  Take Over indefinitely while hiding the failed SSH command
+
+- [`relay-pending-stop-test.md`](relay-pending-stop-test.md) — The relay test can pass if admitting a new connection
+  prematurely fails the old pending stop
+
+- [`early-wake-failure-test.md`](early-wake-failure-test.md) — The early wake failure test can pass even if the launcher
+  forgets a failure before Resume replies
+
+- [`unseen-resume-press.md`](unseen-resume-press.md) — A click begun on empty space can resume a suspended host without
+  an intentional press on Resume.
+
+- [`first-wake-reports-host-change.md`](first-wake-reports-host-change.md) — If setup recorded where Farhelm is
+  installed but the sandbox suspended before its first successful handshake, launching can resume the same machine and
+  then wrongly tell the user it changed.
+
+- [`long-startup-log-hides-reason.md`](long-startup-log-hides-reason.md) — A long error or backtrace leaves the user
+  with only a log path when the supervisor exits.
+
+- [`installer-starts-after-optout.md`](installer-starts-after-optout.md) — Turning off automatic updates just before
+  installation can still leave the next version installed for the next launch.
+
+- [`release-probe-after-optout.md`](release-probe-after-optout.md) — A background check can still contact the release
+  site after the setting is saved off.
+
+- [`marks-license-owner-routing.md`](marks-license-owner-routing.md) — A future change to the license file can miss the
+  app code that embeds it in review routing.
+
+- [`marker-removal-teardown-routing.md`](marker-removal-teardown-routing.md) — Review routing can miss the desktop
+  supervisor exception when changing how children inherit the session.
+
+- [`manual-check-skips-newer-release.md`](manual-check-skips-newer-release.md) — If an earlier version waits for
+  restart, a manual check can say Update ready without installing the newer release it just found.
+
+- [`mac-skew-takeover-summary.md`](mac-skew-takeover-summary.md) — The spec promises a Mac user can open the app and
+  take over even when the supervisor speaks another protocol and startup refuses.
+
+- [`startup-wait-summary.md`](startup-wait-summary.md) — A startup implementation following the short rule could wait
+  out a dead supervisor or discard the only explanation for a timeout.
+
+- [`helm-exit-recovery-summary.md`](helm-exit-recovery-summary.md) — The short rule allows an alert saying only that
+  Farhelm stopped, leaving users unsure whether their sessions survived or what to do.
+
+- [`empty-mac-locale-summary.md`](empty-mac-locale-summary.md) — A future implementation could leave Mac sessions with
+  no UTF-8 default when the launcher supplies empty language variables.
+
+- [`rotated-log-open-failure.md`](rotated-log-open-failure.md) — If Farhelm moves the supervisor log and cannot open a
+  new one, it can direct you to the wrong log.
+
+- [`restart-natural-exit-label-test.md`](restart-natural-exit-label-test.md) — A regression showing a restarted agent as
+  stopped by the user until the next background pass would now pass this test.
+
+- [`widened-pin-primary-reason.md`](widened-pin-primary-reason.md) — Reviewers scanning file lines can miss that a
+  follow-up requires reading additional rules. Only an alternate reason and the top note show the change.
+
+- [`mac-socket-path-spaces.md`](mac-socket-path-spaces.md) — A developer using a temporary folder with two consecutive
+  spaces in its path gets a failing cleanup test even when the host is present.
+
+- [`optional-sample-skips-desktop-check.md`](optional-sample-skips-desktop-check.md) — The host can accept the main
+  upgrade checks despite a contradictory app identity in the optional session check.
+
+- [`blocked-feedback-progress.md`](blocked-feedback-progress.md) — The maintainer sees two checks as still ahead even
+  when the release test can no longer run them.
+
+- [`reopen-before-quit-identity.md`](reopen-before-quit-identity.md) — A historical upgrade can pass reopening even when
+  the app changed between the last desktop check and the actual before-Quit measurement.
+
+- [`native-zoom-failure-classification.md`](native-zoom-failure-classification.md) — The same measured failure that
+  Skydive reports as broken can be recorded as inconclusive in the native runner.
+
+- [`finder-after-missed-zoom.md`](finder-after-missed-zoom.md) — The release test can blame the app for one lost
+  double-click before the operator can check whether the gesture reached the test Mac.
+
+- [`unissued-stage-blocks-advance.md`](unissued-stage-blocks-advance.md) — After a failed handoff that nobody received,
+  the coordinator cannot use the usual transition to the next independent pair and asks for a stopped reply that cannot
+  exist.
+
+- [`relay-assertion-before-delivery.md`](relay-assertion-before-delivery.md) — The new assertion can miss a request
+  forwarded before a local refusal, especially for the last verb.
+
+- [`tab-command-silent-agent-observer.md`](tab-command-silent-agent-observer.md) — The test can miss a copy of a shell
+  command sent to the agent.
+
+- [`displaced-client-refusal-test.md`](displaced-client-refusal-test.md) — A test described as showing that the
+  displaced window stops sending can pass even when it still sends. The supervisor independently drops the text.
+
+- [`resize-detach-order-test.md`](resize-detach-order-test.md) — The two tests show that the new window keeps its size.
+  Their revised explanations attribute that result to a particular order of events that the tests cannot establish.
+
+- [`snapshot-late-status-success.md`](snapshot-late-status-success.md) — A billed snapshot job can continue beyond its
+  stated wait and proceed on a late answer.
+
+- [`snapshot-status-retry-summary.md`](snapshot-status-retry-summary.md) — Following the summary alone would let a
+  single temporary failure end a billed build.
+
+- [`reconcile-storage-cause.md`](reconcile-storage-cause.md) — A failed recipe job can report only that it could not
+  record the old sandbox, leaving no underlying reason in its diagnostic.
+
+- [`timeout-detaches-reached-key-write.md`](timeout-detaches-reached-key-write.md) — Unverified after investigation.
+  After a timeout, retrying recipe deletion might show an outdated key warning if the retry overtakes a pending write.
+
+- [`snapshot-early-timeout-test.md`](snapshot-early-timeout-test.md) — Tests would miss a change that gives up on a
+  temporary outage too soon.
+
+- [`missing-only-stale-rebuild-error.md`](missing-only-stale-rebuild-error.md) — A host can still fail setup with a
+  previous rebuild’s error despite a usable snapshot.
+
+- [`unrequested-sandbox-refusal-list.md`](unrequested-sandbox-refusal-list.md) — The documented list would allow a
+  future change to contact Tensorlake for a host that has never asked for a sandbox.
+
+- [`copied-state-retry-advice.md`](copied-state-retry-advice.md) — Changing the recipe image and rerunning setup as
+  instructed can buy another preparation of the same unusable snapshot.
+
+- [`orphan-preparation-restored.md`](orphan-preparation-restored.md) — A recipe deletion that stops for consent can
+  leave a stale preparation listed and billable after its source was replaced.
+
+- [`legacy-key-write-deadline.md`](legacy-key-write-deadline.md) — Checking a replacement key can keep Settings waiting
+  beyond the promised bound when one lookup stalls.
+
+- [`lifecycle-id-key-not-recorded.md`](lifecycle-id-key-not-recorded.md) — Farhelm can ask to forget a sandbox after the
+  same key successfully suspended it and the sandbox subsequently disappeared.
+
+- [`builder-sender-rule-summary.md`](builder-sender-rule-summary.md) — Following the summary alone can lead a maintainer
+  to clean up the wrong project's builder and lose track of a billed machine.
+
+- [`skipped-key-check-summary.md`](skipped-key-check-summary.md) — A caller can read an empty result as confirmation
+  that the saved key still sees all resources, even after that key has stopped working.
+
+- [`forget-offer-exclusions-summary.md`](forget-offer-exclusions-summary.md) — The short product and module rules omit
+  the wait before users can forget a sandbox that may still be starting.
+
+- [`recent-create-full-consent-test.md`](recent-create-full-consent-test.md) — The test can miss a regression that
+  forgets a still-starting machine when consent covers its record.
+
+- [`session-delete-forget-header-test.md`](session-delete-forget-header-test.md) — A regression offering to forget a
+  sandbox from session Delete could pass the new test.
+
+- [`cancel-detaches-create-conversion.md`](cancel-detaches-create-conversion.md) — Cancelling a build can leave a record
+  update pending and may lead to a redundant question during deletion.
+
+- [`settle-boundary-billed-work.md`](settle-boundary-billed-work.md) — A setup rerun can start billed work for a host
+  whose earlier creation the saved key cannot settle.
+
+- [`pending-create-key-atomicity-summary.md`](pending-create-key-atomicity-summary.md) — A restart between two writes
+  could leave a new pending sandbox impossible to settle as absent even with its original key.
+
+- [`post-termination-key-refusal.md`](post-termination-key-refusal.md) — If Tensorlake rejects the key partway through
+  Delete sandbox, Hosts can tell the user to retry without offering to forget the entry.
+
+- [`prepared-source-legacy-key.md`](prepared-source-legacy-key.md) — Farhelm can forget which key worked for an old
+  snapshot even after using it to build a preparation or create a host.
+
+- [`shared-store-forget-policy.md`](shared-store-forget-policy.md) — No current incorrect deletion shown. The rule for
+  which machines can be forgotten is split from the host kind's other decisions.
+
+- [`dual-provider-cleanup-question.md`](dual-provider-cleanup-question.md) — Deleting a recipe can ask about Tensorlake
+  alone even though a container image also needs a decision. The user learns that only on retry.
+
+- [`rerun-key-fingerprint-test.md`](rerun-key-fingerprint-test.md) — The new regression test can pass if a failed rerun
+  changes which API key may settle a missing sandbox.
+
+- [`session-forget-surface-summary.md`](session-forget-surface-summary.md) — Following the summary could put a forget
+  question on session Delete or Retry, where the user should be directed to Hosts.
+
+- [`key-warning-unnamed-resources.md`](key-warning-unnamed-resources.md) — A generic warning could leave the user unable
+  to tell which billed resources a replacement key might not reach.
+
+- [`oversize-snapshot-consent.md`](oversize-snapshot-consent.md) — A recipe with many inaccessible old snapshots can ask
+  the user to forget them and then reject the answer every time, even with the API key cleared.
+
+- [`rerun-loses-first-key-lookup.md`](rerun-loses-first-key-lookup.md) — On an upgraded host, a sandbox disappearing
+  between setup checks can prompt a needless key change.
+
+- [`retry-window-stale-key.md`](retry-window-stale-key.md) — If an upgraded sandbox disappears during retries, Hosts can
+  temporarily recommend changing a working key.
+
+- [`sandbox-timeout-loses-key-advice.md`](sandbox-timeout-loses-key-advice.md) — When the saved key cannot see a sandbox
+  and connecting hangs, Hosts can show only a timeout, leaving out the advice to restore a working key or delete the
+  host.
+
+- [`rebuild-skips-preparation-cleanup.md`](rebuild-skips-preparation-cleanup.md) — Settings can lead a user to pay for
+  another snapshot build expecting it to clean up an old temporary sandbox. Even after restoring the original key, that
+  build can leave the request untouched.
+
+- [`moved-on-host-prompt-rule.md`](moved-on-host-prompt-rule.md) — Following the general confirmation rule alone would
+  open a second question while the user is doing something else.
+
+- [`opener-watchdog-test.md`](opener-watchdog-test.md) — The test would miss a browser wait long enough to disconnect
+  the window.
+
+- [`late-open-restores-reaped-tab.md`](late-open-restores-reaped-tab.md) — A short-lived shell can leave a dead tab in
+  the strip until the next poll even after the host has reported its exit.
+
+- [`refresh-after-epoch-check.md`](refresh-after-epoch-check.md) — On a host without an installation identity, a stopped
+  session can reappear as running or a closed tab come back until another refresh.
+
+- [`reversed-filter-callbacks.md`](reversed-filter-callbacks.md) — After two quick changes, status sounds can go quiet
+  and the window can show the wrong filter name for an empty list and no longer recognize when the open session
+  disappears.
+
+- [`removal-deadline-result-promise.md`](removal-deadline-result-promise.md) — Users waiting for a removal that
+  subsequently fails can be told to expect a result that will never appear in Hosts.
+
+- [`late-stop-clears-restarted-tabs.md`](late-stop-clears-restarted-tabs.md) — When another caller restarts a session,
+  an earlier Stop can make the new run look finished and hide tabs until another host refresh.
+
+- [`oversize-route-registration-contract.md`](oversize-route-registration-contract.md) — The new contract overstates
+  what a local size refusal guarantees. Moving all registration after sending to follow that reading could lose early
+  stream data.
+
+- [`disconnect-during-tab-recording.md`](disconnect-during-tab-recording.md) — If the window disconnects as the helm
+  records a tab change, the next window can briefly see an older tab list overwrite the change.
+
+- [`filter-backlog-starves-host-work.md`](filter-backlog-starves-host-work.md) — Changing filters repeatedly while the
+  window catches up can stall unrelated actions, including one whose host has already answered.
+
+- [`running-filter-hides-stop-warning.md`](running-filter-hides-stop-warning.md) — Stop a different running session
+  while viewing Running and the row disappears even when a tab could not be closed. There is no visible warning that
+  part of the work is still running.
+
+- [`automatic-admission-before-confirmation.md`](automatic-admission-before-confirmation.md) — Unverified after
+  investigation. The user could see a busy refusal for a host being updated automatically by the same click.
+
+- [`reopened-container-stale-delete.md`](reopened-container-stale-delete.md) — Closing and reopening Settings during
+  container deletion can leave a deleted container listed until Refresh.
+
+- [`failed-discovery-late-cleanup.md`](failed-discovery-late-cleanup.md) — After a slow deletion and a listing outage, a
+  sandbox can still offer Delete even though Farhelm received evidence of cleanup.
+
+- [`watchdog-rule-citation.md`](watchdog-rule-citation.md) — The review trail points readers to the wrong contract for
+  when a stalled command resets the window.
+
+- [`reopened-sandbox-cleaning-status.md`](reopened-sandbox-cleaning-status.md) — Close Settings during a sandbox
+  deletion and reopen it before the deletion finishes. Even a timely success can leave the new page showing cleanup in
+  progress.
+
+- [`queued-update-key-summary.md`](queued-update-key-summary.md) — Following the shorter rule could let a second Update
+  start on a fifth host while it waits for the first four checks.
+
+- [`absent-container-delete-test-comment.md`](absent-container-delete-test-comment.md) — The test describes the wrong
+  result for someone retrying cleanup of a container that is already gone.
+
+- [`terminal-first-message-bound-test.md`](terminal-first-message-bound-test.md) — The regression tests can miss the old
+  five-second cutoff returning on a slow upload. The current implementation uses the correct delay.
+
+- [`upload-queue-isolation-summary.md`](upload-queue-isolation-summary.md) — A future change could disconnect unrelated
+  terminals on a single failed upload while still following the short spec. The present implementation isolates the
+  failure.
+
+- [`replay-wait-viewer-test.md`](replay-wait-viewer-test.md) — A longer delay on the host before showing a recovering
+  terminal can now pass the test even if it exceeds the host’s promised wait.
+
+- [`duplicated-viewer-deadline.md`](duplicated-viewer-deadline.md) — The viewer’s timeout is copied into host code. A
+  future client adjustment can leave the host’s explanation of when terminals retry wrong.
+
+- [`upload-prefix-ack-test.md`](upload-prefix-ack-test.md) — The upload test can miss a failure to handle excess bytes
+  after a successful write. Current production code checks the cumulative size.
