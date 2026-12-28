@@ -143,7 +143,7 @@ pub enum Tier {
     /// `.launch-composer-browser > button`: one entry of the launcher's Browse listing (Use, Parent, or a folder), as
     /// wide as the listing and at least 38 pixels high, on the recessed `--well` fill with the `--border` edge, its
     /// words centered in the primary ink at 14 pixels and semibold, the look the old stylesheet shared with its native
-    /// selects, with no hover fill. The old edge was 1.5 pixels; this one is the frame's 1. Nothing disables one.
+    /// selects, with no hover fill. The old edge was 1.5 pixels and this one is the frame's 1.
     BrowseRow,
     /// `.templates-remove`: the ✕ that removes a field from a template, a ghost 30 pixels wide and 34 high (the height
     /// of the field's control beside it, so the ✕ is centered on the control), in the quiet `--fg-1` ink that turns

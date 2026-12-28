@@ -935,7 +935,7 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if kind == self.draft.destination_kind() {
+        if self.browse_pending() || kind == self.draft.destination_kind() {
             return;
         }
         self.draft.choose_destination(kind);
@@ -986,7 +986,8 @@ impl Launcher {
         })
     }
 
-    /// The switch in the Destination card's header. A held destination has no switch.
+    /// A permanently held destination has no switch. A folder read only disables it
+    /// until the reply or cancellation, keeping the Destination card in place.
     pub(super) fn destination_switch(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.draft.holds(Field::Destination) {
             return None;
@@ -1009,7 +1010,7 @@ impl Launcher {
             div()
                 .id("launcher-where-row")
                 .debug_selector(|| "launcher-where-row".into())
-                .child(group)
+                .child(group.disabled(self.browse_pending()))
                 .into_any_element(),
         )
     }

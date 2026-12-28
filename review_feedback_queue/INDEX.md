@@ -2218,8 +2218,8 @@ consequences.
   launching", as if the host were unusable, although it will be connected soon.
 
 - [`browse-narrow-advice-does-not-work.md`](browse-narrow-advice-does-not-work.md) — In a folder with more than 200
-  subfolders or 1,024 entries, Browse leaves folders out and says "Narrow the path and browse again", but typing part of
-  a name is refused as a folder that does not exist.
+  subfolders or 1,024 entries, Browse leaves folders out. It says only part of the folder was checked or shown, but the
+  only way to reach a missing folder is to type its full path.
 
 - [`offline-host-says-resolving-folder.md`](offline-host-says-resolving-folder.md) — With a disconnected or not yet
   verified host, the Folder line of a managed checkout says "Resolving checkout folder…" for as long as the form is

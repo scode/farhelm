@@ -37,13 +37,13 @@ impl Launcher {
     }
 
     /// Save as template: open the inline panel on what the draft holds now, with focus in its name field (R-MRGZF). Not
-    /// while the panel is open or an answer's setting is being saved ([`Launcher::answer_saving`]). A draft whose Agent
+    /// while the panel is open, a folder read is pending or an answer's setting is being saved. A draft whose Agent
     /// tab holds a retired container choice or a wrapper prefix that does not parse cannot be saved as it stands, and
     /// the launcher says why on a plain line instead, as the old one did. It says so too while a picked template still
     /// waits for the model list: the panel would capture the draft without it, and the template could not apply under
     /// the open panel (R-4VP47, R-B589R).
     fn open_save_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.save_panel.is_some() || self.answer_saving(cx) {
+        if self.save_panel.is_some() || self.answer_saving(cx) || self.browse_pending() {
             return;
         }
         if !self.waiting_batches.is_empty() {
@@ -180,7 +180,7 @@ impl Launcher {
     /// does not offer it, and neither does a launch on a host a disposable environment owns (R-MRGZF): that host's
     /// identity names the environment, not a place a template can send a later launch. A new environment does offer it,
     /// since a template can make another one from the same recipe and place. Busy while its panel is open, as the old
-    /// button was disabled then, and while the YOLO question's host write is out (`holding`).
+    /// button was disabled then, and during an answer's write or an explicit folder read (`holding`).
     pub(super) fn save_template_button(
         &self,
         holding: bool,

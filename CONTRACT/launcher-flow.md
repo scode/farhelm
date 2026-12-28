@@ -54,6 +54,10 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 - R-YX48Z: The helm itself refuses only a missing folder; a path existing on two installations may hold different work,
   which is why the launcher binds some folders to installations (R-EJQPF).
 - R-YAFBF: The create form provides a directory picker and completer against the target host's filesystem.
+- R-46T81: In New and Clone on an existing host, Browse shows progress, errors and one level beside editable Folder.
+  Navigation leaves Folder alone (search and failed reads in detail). Use picks the resolved directory. Cancel discards
+  only the browsing choice. Both return focus to Browse without launching. Show dot folders last. The supervisor gives
+  other scanned folders priority before cutting the reply. Older supervisors may have omitted them.
 
 **Recent setups and folders**
 
@@ -358,6 +362,23 @@ enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::create_in_missi
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/browse_tests.rs::browse_lists_one_level_and_taking_a_folder_chooses_it
+
+### R-46T81: Browsing before choosing a folder
+
+In New and Clone, Browse shows progress, failures and the current level beside Folder on an existing host with an
+editable folder. Search’s **Browse this path** applies the typed path before browsing. Opening a parent or child leaves
+Folder alone. If that read fails, identify the failed path and keep the previous level available. Use picks the current
+resolved directory. Cancel discards only the browsing choice. Both return focus to Browse without launching.
+
+Show folders whose names start with a dot last. The supervisor gives other folders priority among scanned entries before
+cutting the reply. An older supervisor may have omitted them.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/browse_tests.rs::browse_lists_one_level_and_taking_a_folder_chooses_it,
+test:crates/gui/farhelm-gui/src/launcher/browse_tests.rs::browse_this_path_from_search_sets_the_folder_and_browses_it,
+test:crates/gui/farhelm-gui/src/launcher/browse_tests.rs::a_refused_child_keeps_the_last_level_usable,
+test:crates/gui/farhelm-gui/src/launcher/browse_tests.rs::a_pending_read_holds_the_form_until_cancel,
+test:crates/farhelm-supervisor/src/service/core.rs::sorted_scanned_candidates_apply_item_and_byte_limits
 
 ### R-5QZ93: Recent history per installation
 

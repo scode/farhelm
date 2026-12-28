@@ -594,7 +594,8 @@ pub struct Inputs<'a> {
     pub history: Option<&'a LaunchHistoryReply>,
     /// A held destination or a new environment's fixed home rules out even a typed path.
     pub folder_fixed: bool,
-    /// A whole setup brings its own place, so only a held destination rules it out. Implies `folder_fixed`.
+    /// A held destination or pending Browse keeps setups behind agents matched only in parentheses.
+    /// During Browse, a plain folder pick can still cancel the read and set Folder.
     pub recents_held: bool,
     /// How much of the chosen host's history `history` holds, which a `folder:` or `recent:` query with no rows says
     /// instead of "no match" while it was not read (R-PZ31S).

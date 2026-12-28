@@ -162,6 +162,10 @@ impl Launcher {
     /// open list before the launcher's dialog sees it). A modified key other than Shift goes on, and so do
     /// Shift+Enter and Shift+Space (the shared key rule: a modified key is not an activation).
     fn host_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The picker's own arrow handling bypasses the button's busy check.
+        if self.browse_pending() {
+            return;
+        }
         let modifiers = &event.keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
             return;
@@ -302,6 +306,9 @@ impl Launcher {
     /// Resolve the pick against the live menu. A row that vanished while the list was open cannot take a new target
     /// merely because that target now occupies its old position.
     fn pick_host_choice(&mut self, id: HostChoiceId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.browse_pending() {
+            return;
+        }
         match self
             .host_options(cx)
             .into_iter()
@@ -364,6 +371,9 @@ impl Launcher {
     /// list is driven by the button's keys and closes when the button loses focus, and on macOS a click does not focus a
     /// button (the old picker focused it on click for the same reason).
     fn host_clicked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.browse_pending() {
+            return;
+        }
         let mark = Mark::take(cx);
         if self.host_list_open(window, cx) {
             self.close_host_list(window, cx);
@@ -472,7 +482,9 @@ impl Launcher {
                     .flex_none()
                     .text_color(theme::color(palette.fg_1)),
             );
-        let help = if let Some(provider) = environment {
+        let help = if self.browse_pending() {
+            HoverHelp::tooltip(super::BROWSE_PENDING)
+        } else if let Some(provider) = environment {
             // Short help cuts off the disconnected timeout and deletion warning at eight lines.
             // A user who skips the creation question still needs to be able to read both here.
             HoverHelp::paragraphs([HostSentence::new("launcher-environment-help")
@@ -488,6 +500,7 @@ impl Launcher {
             HoverHelp::tooltip("Choose where to run the session.")
         };
         let button = Button::new("launcher-host", label, help, Role::ComboBox)
+            .busy(self.browse_pending())
             .content(content)
             .tier(Tier::Ghost)
             // Report whether the list is open without painting its host mark and chevron on an accent fill.

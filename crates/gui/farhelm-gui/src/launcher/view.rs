@@ -162,6 +162,11 @@ const PROMPT_SPELLED_OUT: &str =
 /// of wait.
 const SOURCE_BUSY: &str = "Wait for the current action on this session to finish";
 
+/// The same hold applies to a destination change and to an answer that would launch or save.
+const BROWSE_PENDING: &str =
+    "If the folder list is still loading, wait or cancel browsing. Then try again.";
+const BROWSE_BLOCKED: &str = "Finish the current launch or save before browsing.";
+
 /// A launcher answer can start a session without going through Launch. Check the same slot before the prompt
 /// accepts the answer, including before a permanent YOLO answer writes a setting. Plain Replace has no launcher.
 fn launch_answer(button: Answer, launcher: Option<EntityId>) -> Answer {
@@ -265,6 +270,12 @@ pub(super) fn show(
                 }
                 if launcher.read(cx).save_panel.is_some() {
                     launcher.update(cx, |launcher, cx| launcher.close_save_panel(window, cx));
+                    focus::note_closing(true, window, cx);
+                    return layers::Dismissal::Stay;
+                }
+                if launcher.read(cx).browse_open() {
+                    launcher.update(cx, |launcher, cx| launcher.cancel_browse(window, cx));
+                    // A held Escape mustn't discard the draft after cancelling the read.
                     focus::note_closing(true, window, cx);
                     return layers::Dismissal::Stay;
                 }
@@ -1147,6 +1158,9 @@ impl Launcher {
                 match event {
                     TextInputEvent::Changed => {
                         if matches!(which, Input::Folder) {
+                            // A direct edit cancels the read even if it restores the same path.
+                            // Holding the editor read-only would erase the user's paste history.
+                            launcher.browse.forget_pending();
                             launcher.folder_typed(window, cx);
                         }
                         let (raw, edited) = input.spelled_edit(window, cx);
@@ -1289,7 +1303,7 @@ impl Launcher {
             pending_escalation: None,
             sequence_notice_on_command: false,
             escalation_generation: 0,
-            browse: browse::Browse::default(),
+            browse: browse::Browse::new(cx),
             folder_wait: None,
             note: None,
             banner_expiry: None,
@@ -1565,6 +1579,9 @@ impl Launcher {
                 // An uncounted batch would leave an older button free to send these edits.
                 self.launch_revision += 1;
                 self.template_awaits_draw = true;
+                // Template presses still apply during a read. Retire an old destination in this same
+                // update, before another batch or a reply can see it. The batch owns focus recovery.
+                self.follow_browse(window, cx);
                 // A hook answer can send the launch too. Withdraw it now, before a click can reach the old answer.
                 // The next render offers the edited launch through the question's usual presentation check, even if
                 // the destination didn't change. Restart with holds the agent type, so it can't open that question
@@ -2135,7 +2152,11 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.custom_chips_changed(window, cx) || self.template_drop_unread() {
+        // Stop before a prerequisite can remember this press and launch after the read.
+        if self.browse_pending()
+            || self.custom_chips_changed(window, cx)
+            || self.template_drop_unread()
+        {
             return;
         }
         self.refresh_custom_capabilities(cx);
@@ -2460,6 +2481,29 @@ impl Launcher {
         self.yolo_in_flight(cx) || self.hook_write_in_flight(cx)
     }
 
+    /// Browse and its search row must agree before either one changes the draft. A launch can
+    /// already own a press before it takes the launch slot. A setup write can outlive its field
+    /// or question, so check the preferences key as well as the visible answers. Another form's launch doesn't
+    /// count: its request is already fixed, a sandbox can take minutes to start, and a form brought back from
+    /// its notice meanwhile may be there to have its folder corrected (R-G2CDR).
+    fn browse_blocked(&self, cx: &App) -> bool {
+        self.browse_pending()
+            || self.save_panel.is_some()
+            || self.press_waits_for_read()
+            || self.checkout_launch_waits()
+            || self.folder_wait.is_some()
+            || self.yolo_inline(cx).is_some()
+            || self.sandbox_inline(cx).is_some()
+            || self.answer_saving(cx)
+            || (launch::busy(cx) && !launch::another_busy(self.id, cx))
+            || session::current_operations(cx).is_some_and(|operations| {
+                operations
+                    .read(cx)
+                    .in_flight(&OpKey::preferences())
+                    .is_some()
+            })
+    }
+
     /// Reset choices: the agent choices back to New's, with the remembered permission; in Restart with, the source's
     /// own launch. Not while an answer's setting is being saved ([`Self::answer_saving`]), since the reset would drop
     /// the launch the user has just confirmed.
@@ -2557,9 +2601,10 @@ impl Launcher {
     /// Refused while a permanent YOLO answer's host write is out, as Escape is (the dialog's dismissal hook), even after
     /// an edit retired its question: closing then would let the write change the host's setting with nothing left to
     /// say whether it did. Refused too while Save as template's save is out, as the old launcher's Cancel was, so its
-    /// refusal can still be said in the panel.
+    /// refusal can still be said in the panel. During a folder read the local Cancel and Escape
+    /// end browsing without discarding the draft.
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.answer_saving(cx) || self.template_saving(cx) {
+        if self.answer_saving(cx) || self.template_saving(cx) || self.browse_pending() {
             return;
         }
         self.disarm_checkout_launch(cx);
@@ -3450,7 +3495,6 @@ impl Render for Launcher {
         // The folder check follows the folder and the host's connection as drawn (`folder_check`), and a managed
         // checkout's reads follow it the same way (`checkout`).
         self.follow_folder_check(cx);
-        self.follow_browse(cx);
         self.follow_checkout(window, cx);
         // Read environment history on the first draw and again when the helm forgets a container host's setups.
         // The chosen host's launch history follows its connection (`history`). The folder list forgets a list the
@@ -3460,6 +3504,8 @@ impl Render for Launcher {
         if self.settle_folder_default(cx) {
             self.sync_fields(window, cx);
         }
+        // A history answer can change the untouched folder in this very frame.
+        self.follow_browse(window, cx);
         // Farhelm itself may have changed the draft since the pick (the folder default, a checkout's next numbered name,
         // a custom agent's registration). That is no edit of the user's, and an edit has already emptied the queue, so
         // the comparison in `changed` starts again from here (R-4VP47).
@@ -3493,7 +3539,9 @@ impl Render for Launcher {
         }
         // The setup question holds Launch only once it is open. A press while its setting is read is kept, by click as by
         // key, so the button must not look or act busy then.
-        let launch_busy = holding || self.checking_setting() || self.hook_inline(cx).is_some();
+        let browsing = self.browse_pending();
+        let launch_busy =
+            holding || browsing || self.checking_setting() || self.hook_inline(cx).is_some();
         let launch_action = self.launch_frame.capture(self.launch_revision, (), window);
         let wake = self.wake_target(cx);
         let wake_action = self.wake_frame.capture(
@@ -3744,7 +3792,7 @@ impl Render for Launcher {
                 folder,
                 "Folder",
                 "launcher-folder-row",
-                self.browse_button(palette, cx),
+                self.browse_button(palette, window, cx),
                 ink,
                 palette,
             )
@@ -3856,7 +3904,9 @@ impl Render for Launcher {
             .children(self.preparation_note(palette, cx))
             .children(setup)
             .children(recipe_builds)
-            .children(self.folder_problem_line(palette, cx));
+            .children(self.folder_problem_line(palette, cx))
+            // Keep warnings beside the fields they describe even with 200 folders open below them.
+            .children(self.browse_listing(palette, window, cx));
         let (on_tab, on_tab_enter) = (weak.clone(), weak.clone());
         let tabs = (!self.draft.holds(Field::LaunchKind)).then(|| {
             let shown_tab = self.draft.tab;
@@ -3936,8 +3986,6 @@ impl Render for Launcher {
             .children(self.setup_source(palette))
             .child(destination)
             .child(choices)
-            // After the choices, as the old listing was (`browse`).
-            .children(self.browse_listing(palette, window, cx))
             .children(self.save_panel.clone());
         let wide = search::command_pane_fits(window);
         let body = if wide {
@@ -4149,9 +4197,10 @@ impl Render for Launcher {
             self.footer_lines_height.set(px(0.));
         }
 
-        // Cancel and the dismissal hook both refuse while the YOLO question's host write or
-        // Save as template's save is out. Show both exits as busy until the reply.
-        let closing_held = holding || self.template_saving(cx);
+        // Footer Cancel would discard the draft, so it waits for a folder read. Escape and the header's Close
+        // reach the dismissal hook, which only cancels the read (R-KB711).
+        let writing_setting = holding || self.template_saving(cx);
+        let closing_held = writing_setting || browsing;
         let panel_writing = self
             .save_panel
             .as_ref()
@@ -4199,9 +4248,9 @@ impl Render for Launcher {
             );
         }
         // Save as template, after Reset choices and before the main action (`save`).
-        answers.extend(self.save_template_button(holding, cx));
+        answers.extend(self.save_template_button(holding || browsing, cx));
         let verb = self.verb(cx);
-        let key_ink = if refusal.is_some() || holding {
+        let key_ink = if refusal.is_some() || holding || browsing {
             palette.fg_2
         } else {
             palette.on_accent_dim
@@ -4233,7 +4282,6 @@ impl Render for Launcher {
             .content(return_key_content(verb, key_ink, palette))
             .tier(Tier::Primary)
             .refused(refusal.is_some())
-            // Busy while the YOLO question's host write is out, when a press does nothing (`Launcher::press`).
             .busy(launch_busy)
             .on_click(on_launcher(weak.clone(), move |launcher, window, cx| {
                 if !launcher.accepts_default_folder(folder_action.as_ref(), cx) {
@@ -4286,6 +4334,11 @@ impl Render for Launcher {
                 "Close Save as template",
                 "Return to the session launcher without saving",
             )
+        } else if self.browse_open() {
+            (
+                "Cancel browsing",
+                "Close the folder browser and keep the path in Folder",
+            )
         } else {
             ("Close session launcher", "Discard this session setup")
         };
@@ -4299,13 +4352,15 @@ impl Render for Launcher {
             .close(
                 close_label,
                 HoverHelp::tooltip(close_help),
-                closing_held,
+                writing_setting,
                 move |_, window, cx| {
                     if let Some(layer) = layer {
                         layers::dismiss(layer, window, cx);
                     }
                 },
             )
+            // Close puts away one part at a time, so a double-click must not go on to discard the draft.
+            .close_first_click_only()
             // A Linux mouse-down would blur the field and dismiss the results before mouse-up
             // ran the hook. The narrow popover's anchor already includes Close.
             .close_keeps_focus_on_press(pane)
@@ -4315,7 +4370,7 @@ impl Render for Launcher {
                     && if self.save_panel.is_some() {
                         panel_writing
                     } else {
-                        writing
+                        writing && !self.browse_open()
                     },
             );
         // The picker can clip the end of a long host name. Keep the phase out of that

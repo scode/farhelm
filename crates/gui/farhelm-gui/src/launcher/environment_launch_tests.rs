@@ -893,6 +893,49 @@ fn waiting_container_launches_keep_their_own_cleanup_warnings(cx: &mut TestAppCo
     );
 }
 
+/// A container or sandbox can take minutes to start. A refused form that waits meanwhile may be back to have its
+/// folder corrected (R-G2CDR), so Browse must not wait for the other launch to end. An ordinary create differs: the
+/// ordered channel answers it before the read. Specified: with a refused New waiting and a Clone's container still
+/// starting, New opened from its notice browses its host, and Use changes Folder.
+#[gpui::test]
+fn a_waiting_form_can_browse_while_another_launch_is_out(cx: &mut TestAppContext) {
+    use super::draft::Mode;
+    let hosts = fixture_hosts(&[0, 1, 2]);
+    let (mut helm, cx) = window_with(cx, command_draft(), hosts, plain_preferences());
+    let refused = super::launch_tests::press(&mut helm, cx, "/api/sessions");
+    keys(cx, "x");
+    helm.reply(refused.id, 409, Some(json!("host1 is not connected")));
+    settle(cx);
+    assert!(!any_open(cx), "the premise: New waits behind its notice");
+
+    let mut clone = container_draft();
+    clone.mode = Mode::Clone { source: "a".into() };
+    cx.update(|window, cx| {
+        let mark = Mark::take(cx);
+        assert!(open(clone, &mark, window, cx).is_some());
+    });
+    settle(cx);
+    let create = launch_container(&mut helm, cx);
+    accept(&mut helm, cx, &create);
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+    settle(cx);
+    assert_eq!(
+        read(cx, |launcher, _, _| launcher.draft.mode.clone()),
+        Mode::New
+    );
+    assert!(busy(cx), "the premise: the container is still starting");
+
+    test_support::click(cx, "launcher-browse");
+    let request = super::browse_tests::asked(&mut helm, cx, "~");
+    let listing = json!({"cwd": "/picked", "parent": "/", "children": [], "truncated": false});
+    helm.reply(request, 200, Some(listing));
+    settle(cx);
+    test_support::click(cx, "launcher-browse-use");
+    let folder = read(cx, |launcher, _, _| launcher.draft.folder.value().clone());
+    assert_eq!(folder, "/picked");
+    assert!(busy(cx), "the other launch goes on");
+}
+
 /// Drafts do not survive a reset (decided by the maintainer for the migration), and the launch's wait goes with them:
 /// nothing may act on a run of a UI session that is gone. Specified: a reset while the run runs leaves no launcher, no
 /// notice and nothing busy, and the run's end pushed to the new session brings nothing back.
