@@ -4,7 +4,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [in-flight 65d846] `prompt-setting-help.md` — Choose Model, Effort and Permissions in the prompt strip and by command.
 - [complete] `modal-restart-save.md` — Keep the launcher still during Restart setup.
-- [in-flight 85bc52] `copy-unavailable-drafts.md` — Copy unfinished messages while a host is offline.
+- [complete] `copy-unavailable-drafts.md` — Copy unfinished messages while a host is offline.
 - [complete] `session-jump-visibility.md` — Check scrolling and explain how to reach the next session.
 - [complete] `safe-session-focus.md` — Return safely to unfinished answers.
 - [complete] `reuse-chat-formatting.md` — Measure long chats while a reply is growing.
