@@ -487,6 +487,12 @@ pub fn selection_summary(
     }
 }
 
+/// Retired container choices remain in history, but search must never prefer one as usable when the pick
+/// itself would refuse it (R-TWC9W).
+pub(super) fn retired_setup(selection: &LaunchSelection) -> bool {
+    selection.container.is_some()
+}
+
 /// Whether a recent setup ran an experimental integration, which its row marks with the amber badge (R-X7A0R). A
 /// registered agent's setup never is: only a built-in agent type carries the mark, and only through
 /// `LaunchHarness::is_experimental` (R-48XTJ).

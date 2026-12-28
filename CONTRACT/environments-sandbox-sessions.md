@@ -357,6 +357,7 @@ recipe's GitHub token is used for a private clone.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::the_home_folder_is_fixed_while_a_recipe_is_chosen,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::new_environments_disable_folder_results_wide_and_narrow,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::new_sandbox_uses_global_repositories_without_the_source_hosts_checkout_folder
 
 ### R-1FQYB: The creation question

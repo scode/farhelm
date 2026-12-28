@@ -67,7 +67,8 @@ fn hosts() -> Vec<HostView> {
 
 /// What a search reads: the tab, the chosen agent type, permission and model, the catalog and whether its read is still
 /// out, the registry's hosts, the templates' rows and the chosen host's launch history. The constructors start from
-/// [`catalog`] as read and [`hosts`], with no permission or model chosen, no templates and no history read.
+/// [`catalog`] as read and [`hosts`], with an editable destination, no permission or model chosen, no templates and
+/// no history read.
 struct Draft {
     tab: Tab,
     harness: Option<LaunchHarness>,
@@ -80,6 +81,8 @@ struct Draft {
     hosts: Vec<HostView>,
     templates: Result<Vec<TemplateRow>, HostSentence>,
     history: Option<LaunchHistoryReply>,
+    folder_fixed: bool,
+    recents_held: bool,
     host_history: HistoryState,
     environment_history: HistoryState,
 }
@@ -98,6 +101,8 @@ impl Draft {
             hosts: hosts(),
             templates: Ok(Vec::new()),
             history: None,
+            folder_fixed: false,
+            recents_held: false,
             host_history: HistoryState::Read,
             environment_history: HistoryState::Read,
         }
@@ -125,6 +130,8 @@ impl Draft {
             hosts: &self.hosts,
             templates: self.templates.as_deref(),
             history: self.history.as_ref(),
+            folder_fixed: self.folder_fixed,
+            recents_held: self.recents_held,
             host_history: self.host_history,
             environment_history: self.environment_history,
             host: Some(&placement),
@@ -1431,8 +1438,8 @@ fn a_bare_label_lists_its_whole_kind() {
 }
 
 /// Direct agents say who draws their interface in parentheses, and people keep Farhelm's own checkouts in folders
-/// named after it (R-EYQVX). Specified: `helm` preselects a matching saved folder, or a recent setup where no folder
-/// matches, and lists both agents last. `h` lists them last too, even though Bash and Zsh match by name in their
+/// named after it (R-EYQVX). With an editable folder, `helm` preselects a matching saved folder, or a setup if no
+/// folder matches, and lists both agents last. `h` lists them last too, even though Bash and Zsh match by name in their
 /// own group. Without a folder or setup, `farhelm` picks the first direct agent, as `harness:farhelm` always does.
 #[test]
 fn an_agent_found_only_in_parentheses_ranks_below_folders_and_setups() {
@@ -1493,6 +1500,120 @@ fn an_agent_found_only_in_parentheses_ranks_below_folders_and_setups() {
     draft.history = None;
     let alone = draft.search("farhelm");
     assert_eq!(alone.rows[alone.default], agent);
+}
+
+/// A setup that matches by folder and still appears in history, but can't fill the draft (R-TWC9W).
+fn retired_setup() -> LaunchHistoryEntry {
+    let mut entry = launch("/farhelm-old", LaunchHarness::Codex, None);
+    entry.selection = super::recents_view_tests::retired_container(entry.selection);
+    entry
+}
+
+/// A new environment fixes its folder but a whole setup can take the draft elsewhere. Skip the retired container
+/// setup for Enter without splitting the group or changing the order in which the user sees the setups (R-EYQVX).
+#[test]
+fn fixed_folder_prefers_the_first_usable_matching_setup() {
+    let retired = retired_setup();
+    let first = launch("/farhelm", LaunchHarness::Claude, None);
+    let second = launch("/farhelm-other", LaunchHarness::Codex, None);
+    let draft = Draft {
+        folder_fixed: true,
+        ..with_history(
+            None,
+            vec![retired.clone(), first.clone(), second.clone()],
+            &["/farhelm"],
+        )
+    };
+    let setups = [recent(retired), recent(first), recent(second)];
+    let scoped = draft.search("recent:farhelm");
+    assert_eq!(scoped.rows, setups);
+    assert_eq!(scoped.default, 0, "the labelled search keeps its first row");
+
+    let result = draft.search("farhelm");
+    assert_eq!(
+        result
+            .groups()
+            .into_iter()
+            .map(|(group, _)| group)
+            .collect::<Vec<_>>(),
+        [Group::RecentSetups, Group::Harnesses, Group::Folders]
+    );
+    assert_eq!(&result.rows[..3], &setups);
+    assert_eq!(result.rows[result.default], setups[1]);
+
+    // Even with a usable setup and parenthetical agents, the earlier shell group keeps Enter.
+    let shells = draft.search("h");
+    assert_eq!(
+        shells.rows[shells.default],
+        Row::Harness(LaunchHarness::Bash)
+    );
+}
+
+/// A setup that doesn't match the query can't promote a retired match. Replace rules out even a matching setup
+/// because it holds the destination. In either case, and with no matching setup, Enter takes the first agent (R-EYQVX).
+#[test]
+fn unavailable_history_ranks_after_parenthetical_agents() {
+    let retired = retired_setup();
+    let usable = launch("/farhelm", LaunchHarness::Claude, None);
+    let unrelated = launch("/other", LaunchHarness::Claude, None);
+    for (recents_held, launches, expected) in [
+        (false, vec![], vec![]),
+        (
+            false,
+            vec![retired.clone(), unrelated],
+            vec![recent(retired)],
+        ),
+        (true, vec![usable.clone()], vec![recent(usable)]),
+    ] {
+        let draft = Draft {
+            folder_fixed: true,
+            recents_held,
+            ..with_history(None, launches, &["/farhelm"])
+        };
+        let agents = draft.rows("harness:farhelm");
+        assert_eq!(agents[0], Row::Harness(LaunchHarness::CodexDirect));
+        let folders = draft.rows("folder:farhelm");
+        assert_eq!(folders, [Row::Folder("/farhelm".into())]);
+        assert_eq!(draft.rows("recent:farhelm"), expected);
+        let result = draft.search("farhelm");
+        assert_eq!(result.rows[result.default], agents[0]);
+        assert_eq!(result.rows, [agents, folders, expected].concat());
+    }
+}
+
+/// The fixed-folder exception needs a built-in match and all such matches must be in parentheses. In particular
+/// it can't move history around for unrelated queries or take over a model family or shell shortcut.
+#[test]
+fn fixing_the_folder_keeps_other_search_priorities() {
+    let path = "/project/alias/sonnet/bash";
+    let mut draft = with_history(
+        None,
+        vec![launch(path, LaunchHarness::Claude, Some("bash"))],
+        &[path],
+    );
+    // A substring hit ahead of the family ensures that defaulting to row zero would be observable.
+    draft.catalog.as_mut().unwrap()[0].id = "sonnet-extra".into();
+    let mixed = draft.search("l");
+    assert!(mixed.rows.contains(&Row::Harness(LaunchHarness::Claude)));
+    assert!(
+        mixed
+            .rows
+            .contains(&Row::Harness(LaunchHarness::AntigravityAcp))
+    );
+    let unrelated = draft.search("project");
+    assert_eq!(unrelated.rows[0], Row::Folder(path.into()));
+    assert!(matches!(unrelated.rows[1], Row::Recent { .. }));
+    draft.folder_fixed = true;
+    assert_eq!(draft.search("l"), mixed);
+    assert_eq!(draft.search("project"), unrelated);
+    let shell = draft.search("bash");
+    assert_eq!(shell.rows[shell.default], Row::Harness(LaunchHarness::Bash));
+    let family = draft.search("sonnet");
+    assert_eq!(family.rows[0], model("sonnet-extra", LaunchHarness::Codex));
+    assert_eq!(
+        family.rows[family.default],
+        model("claude", LaunchHarness::Claude)
+    );
 }
 
 /// The group of built-in agents moves as a whole, so its heading shows once. Specified, with a matching folder: `l`,
@@ -1841,6 +1962,36 @@ fn an_unread_history_is_not_a_miss() {
         vec![Row::Folder("/work/src".to_owned())],
         "a row that is offered shows whatever the state"
     );
+}
+
+/// The user still needs to know why history is missing, but typing a path can't help with a fixed folder.
+/// The recent setup retry advice applies in either case (R-PZ31S).
+#[test]
+fn a_fixed_folder_suppresses_only_the_path_advice() {
+    for (host_history, cause) in [
+        (
+            HistoryState::NotConnected,
+            "This host isn't connected, so its recent folders can't be searched.",
+        ),
+        (HistoryState::Failed, "Couldn't load recent folders."),
+    ] {
+        let mut draft = Draft {
+            host_history,
+            ..Draft::agent(None)
+        };
+        let recent = draft.search("recent:src");
+        let editable = draft.search("folder:src").message.unwrap();
+        assert_eq!(editable.text, format!("{cause} Type a path instead."));
+        draft.folder_fixed = true;
+        assert_eq!(
+            draft.search("folder:src").message,
+            Some(Message {
+                text: cause,
+                warning: true
+            })
+        );
+        assert_eq!(draft.search("recent:src"), recent);
+    }
 }
 
 /// A recent setup's row names the whole setup, host values escaped, and its hover help says the same without the

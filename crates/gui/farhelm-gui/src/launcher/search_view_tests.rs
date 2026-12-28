@@ -13,7 +13,8 @@ use gpui::{TestAppContext, VisualTestContext};
 
 use super::draft::{LaunchDraft, Tab};
 use super::recents_view_tests::{
-    answer_history, chosen, creates, history, launched, new_in_tmp, two_setups,
+    answer_history, chosen, creates, history, launched, new_in_tmp, recent_help, retired_container,
+    two_setups,
 };
 use super::view_tests::{
     answer_catalog, click_in_body, codex, draft, fixture_hosts, launcher_on, launcher_with_hosts,
@@ -2196,6 +2197,229 @@ fn saved_folder(path: &str) -> serde_json::Value {
     answer
 }
 
+/// Pair a container in the command pane with a sandbox in the popover. Both retain the existing host's
+/// history even though their own folder is fixed.
+fn environment_search(
+    cx: &mut TestAppContext,
+    wide: bool,
+    answer: serde_json::Value,
+) -> (farhelm_helm_client::fake::FakeHelm, &mut VisualTestContext) {
+    let target = if wide {
+        super::environment_tests::container("web", 1)
+    } else {
+        super::environment_tests::sandbox("web")
+    };
+    let mut opened = LaunchDraft::new(Some(1), "~".into(), None);
+    opened.choose_placement(Some(target.clone()));
+    let (mut helm, cx) = launcher_with_hosts(cx, opened, fixture_hosts(&[0]));
+    answer_histories(&mut helm, cx, Some(answer), Some(serde_json::json!([])));
+    if !wide {
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        settle(cx);
+    }
+    assert_eq!(test_support::drawn(cx, "launcher-command-pane"), wide);
+    assert_eq!(draft(cx).target, Some(target));
+    assert!(search_focused(cx));
+    (helm, cx)
+}
+
+/// The typed path, Browse and the host's saved folder all show disabled. A click does nothing, whereas Enter
+/// explains the refusal in the same words as hover help. Otherwise the keyboard user gets no explanation.
+#[gpui::test]
+fn new_environments_disable_folder_results_wide_and_narrow(cx: &mut TestAppContext) {
+    let home = "New containers and sandboxes always start in their home folder.";
+    let browse = "You can't browse folders in a new container or sandbox before it starts.";
+    for wide in [true, false] {
+        // Bootstrapping twice in one app binds Enter twice. The second press would reopen the refused list.
+        let mut app = cx.new_app();
+        let (_helm, cx) = environment_search(&mut app, wide, saved_folder("/srv/project"));
+        let before = draft(cx);
+        type_in(cx, "folder:/srv");
+        for (index, label, reason) in [
+            (0, "Use this path: /srv", home),
+            (1, "Browse this path: /srv", browse),
+            (2, "Use this path: /srv/project", home),
+        ] {
+            if index > 0 {
+                // The previous refusal closed the results. Reopen them on the same query.
+                keys(cx, "enter");
+                for _ in 0..index {
+                    keys(cx, "down");
+                }
+            }
+            let nodes = test_support::frame(cx);
+            let row = search_result(&nodes, index, label);
+            assert_eq!(row.selected, Some(true), "{label}");
+            assert!(row.disabled && !row.flags.click, "{label}");
+            let id = search_option(cx, index);
+            assert_eq!(recent_help(cx, id).as_deref(), Some(reason));
+            test_support::click(cx, id);
+            assert_eq!(draft(cx), before);
+            assert_eq!(name_of(cx, "launcher-search-refusal"), None);
+            assert!(results_shown(cx) && search_focused(cx));
+            keys(cx, "enter");
+            assert_eq!(
+                name_of(cx, "launcher-search-refusal").as_deref(),
+                Some(reason)
+            );
+            assert_eq!(search_text(cx), "folder:/srv");
+            assert!(
+                !results_shown(cx),
+                "wide={wide}, {label}, first row {:?}",
+                option_name(cx, 0)
+            );
+            assert_eq!(draft(cx), before);
+        }
+    }
+}
+
+/// Read the option at its position in the drawn list, skipping headings. This catches a default applied to
+/// the wrong row even when the intended choice appears somewhere in the results.
+fn search_result<'a>(
+    nodes: &'a [gpui::DriverNode],
+    index: usize,
+    prefix: &str,
+) -> &'a gpui::DriverNode {
+    let row = test_support::search_option(nodes, index)
+        .unwrap_or_else(|| panic!("missing result {index}: {prefix}"));
+    assert!(
+        row.label
+            .as_deref()
+            .is_some_and(|name| name.starts_with(prefix)),
+        "result {index}: expected {prefix}, got {:?}",
+        row.label
+    );
+    row
+}
+
+/// The first usable setup can be the second row under one heading. Moving that row to the top would reorder
+/// history. Taking the first row instead would refuse Enter even though both a setup and an agent match.
+#[gpui::test]
+fn a_retired_setup_keeps_its_place_but_never_takes_the_default_in_a_new_environment(
+    cx: &mut TestAppContext,
+) {
+    let retired = retired_container(chosen(LaunchHarness::Codex, None, None, None));
+    for wide in [true, false] {
+        for usable in [true, false] {
+            let mut launches = vec![launched("/farhelm-old", &retired)];
+            if usable {
+                launches.push(launched(
+                    "/farhelm-live",
+                    &chosen(LaunchHarness::Claude, None, None, None),
+                ));
+            }
+            let mut answer = history(launches);
+            answer["folders"] = saved_folder("/farhelm-folder")["folders"].clone();
+            let mut app = cx.new_app();
+            let (mut helm, cx) = environment_search(&mut app, wide, answer);
+            let target = draft(cx).target;
+            type_in(cx, "farhelm");
+            let nodes = test_support::frame(cx);
+            let headings: Vec<_> = nodes
+                .iter()
+                .filter_map(|node| {
+                    node.element_id
+                        .as_deref()?
+                        .strip_prefix("launcher-search-group-")
+                })
+                .collect();
+            let expected = if usable {
+                ["Recent setups", "Agents", "Folders"]
+            } else {
+                ["Agents", "Folders", "Recent setups"]
+            };
+            assert_eq!(headings, expected);
+            let (agent, folder, recent) = if usable { (2, 4, 0) } else { (0, 2, 3) };
+            let agent = search_result(&nodes, agent, "Agent: Codex (Farhelm) · Experimental");
+            assert_eq!(agent.selected, Some(!usable));
+            assert!(search_result(&nodes, folder, "Use this path: /farhelm-folder").disabled);
+            let retired = search_result(&nodes, recent, "Recent setup: /farhelm-old · ");
+            assert_eq!(retired.selected, Some(false));
+            if usable {
+                let live = search_result(&nodes, 1, "Recent setup: /farhelm-live · ");
+                assert_eq!(live.selected, Some(true));
+                assert!(!live.disabled);
+            }
+            keys(cx, "enter");
+            let after = draft(cx);
+            if usable {
+                assert_eq!(after.agent.harness, Some(LaunchHarness::Claude));
+                assert_eq!(after.target, None);
+                assert_eq!(after.folder.value(), "/farhelm-live");
+            } else {
+                assert_eq!(after.agent.harness, Some(LaunchHarness::CodexDirect));
+                assert_eq!(after.target, target);
+            }
+            assert_eq!(search_text(cx), "");
+            assert!(search_focused(cx));
+            assert!(creates(&mut helm, cx).is_empty());
+        }
+    }
+}
+
+/// Replace can change agent but neither mode can take a setup. Restart must still refuse the highlighted agent
+/// rather than letting the new default bypass the held agent type.
+#[gpui::test]
+fn a_held_destination_puts_agents_before_folders_and_setups(cx: &mut TestAppContext) {
+    let mut source = super::draft_tests::session(codex(None, None, None));
+    source.restart_offer = RestartOffer::Resume;
+    let mut answer = history(vec![launched(
+        "/farhelm-live",
+        &chosen(LaunchHarness::Claude, None, None, None),
+    )]);
+    answer["folders"] = saved_folder("/farhelm-folder")["folders"].clone();
+    for wide in [true, false] {
+        for (opened, restart) in [
+            (LaunchDraft::replace_with("a", &source, Some(1)), false),
+            (
+                LaunchDraft::restart_with("missing", &source, Some(1)).unwrap(),
+                true,
+            ),
+        ] {
+            let mut app = cx.new_app();
+            let (mut helm, cx) = launcher_with_hosts(&mut app, opened, fixture_hosts(&[0]));
+            answer_history(&mut helm, cx, &answer);
+            if !wide {
+                cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+                settle(cx);
+            }
+            assert_eq!(test_support::drawn(cx, "launcher-command-pane"), wide);
+            test_support::click(cx, "launcher-search-row");
+            assert!(search_focused(cx));
+            let before = draft(cx);
+            type_in(cx, "farhelm");
+            let nodes = test_support::frame(cx);
+            let first = search_result(&nodes, 0, "Agent: Codex (Farhelm) · Experimental");
+            assert_eq!(first.selected, Some(true));
+            assert_eq!(first.disabled, restart);
+            for (index, prefix) in [
+                (2, "Use this path: /farhelm-folder"),
+                (3, "Recent setup: /farhelm-live"),
+            ] {
+                let row = search_result(&nodes, index, prefix);
+                assert!(row.disabled && !row.flags.click, "{prefix}");
+                let id = search_option(cx, index);
+                test_support::click(cx, id);
+                assert_eq!(draft(cx), before);
+                assert_eq!(name_of(cx, "launcher-search-refusal"), None);
+                assert!(results_shown(cx) && search_focused(cx));
+            }
+            keys(cx, "enter");
+            if restart {
+                assert_eq!(draft(cx), before);
+                assert_eq!(
+                    name_of(cx, "launcher-search-refusal").as_deref(),
+                    Some("You can't change the agent type during a restart.")
+                );
+            } else {
+                assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::CodexDirect));
+                assert_eq!(draft(cx).folder, before.folder);
+                assert_eq!(search_text(cx), "");
+            }
+        }
+    }
+}
+
 /// A recent setup taken from search fills the draft as a click on the strip's row does (its choices, its folder, the
 /// Agent tab), empties the box and keeps focus there, and launches nothing, from Enter either. Why: the old search's
 /// Recent row only filled; R-Q6GC6's "Enter on its highlight from the empty field launches" is the strip's row, which
@@ -2356,13 +2580,7 @@ fn history_rows_are_refused_where_they_cannot_apply(cx: &mut TestAppContext) {
     );
     assert_eq!(draft(cx), before);
 
-    let mut retired = chosen(LaunchHarness::Codex, None, None, None);
-    retired.container = Some(
-        serde_json::from_value(
-            serde_json::json!({ "engine": "podman", "image": "old", "api_proxy_port": 1 }),
-        )
-        .unwrap(),
-    );
+    let retired = retired_container(chosen(LaunchHarness::Codex, None, None, None));
     let (_helm, cx) = new_in_tmp(cx, &history(vec![launched("/tmp", &retired)]));
     let before = draft(cx);
     type_in(cx, "recent:");
@@ -2377,10 +2595,9 @@ fn history_rows_are_refused_where_they_cannot_apply(cx: &mut TestAppContext) {
     assert_eq!(search_text(cx), "recent:", "the box keeps its text");
 }
 
-/// A saved folder taken from search while a managed checkout is chosen leaves the checkout for that folder, and keeps
-/// the tab and its command as they were. Why: the folder is an ordinary launch's destination, so it must not clone a
-/// repository or take a checkout's ownership just because one was chosen before (old `github-checkouts.spec.ts`, "an
-/// unlabeled folder result replaces fresh intent without cloning").
+/// A saved folder still ranks ahead of parenthetical agent matches when a checkout makes the Folder line read-only.
+/// Picking it must leave checkout mode and keep the command, or launching could clone a repository the user has
+/// already decided against.
 #[gpui::test]
 fn a_saved_folder_from_search_leaves_a_managed_checkout(cx: &mut TestAppContext) {
     let mut checkout = LaunchDraft::new(Some(1), "/tmp".into(), None);
@@ -2391,20 +2608,26 @@ fn a_saved_folder_from_search_leaves_a_managed_checkout(cx: &mut TestAppContext)
         name: "bar".into(),
     });
     let (mut helm, cx) = launcher_with_hosts(cx, checkout, fixture_hosts(&[0]));
-    answer_history(&mut helm, cx, &saved_folder("/srv/project"));
+    answer_history(&mut helm, cx, &saved_folder("/srv/farhelm"));
     assert_eq!(
         draft(cx).destination_kind(),
         super::draft::DestinationKind::Checkout,
         "the premise: a managed checkout is chosen"
     );
-    type_in(cx, "project");
+    assert!(search_focused(cx));
+    type_in(cx, "farhelm");
+    let nodes = test_support::frame(cx);
+    let folder = search_result(&nodes, 0, "Use this path: /srv/farhelm");
+    assert_eq!(folder.selected, Some(true));
+    assert!(!folder.disabled);
+    search_result(&nodes, 1, "Agent: Codex (Farhelm)");
     keys(cx, "enter");
     let after = draft(cx);
     assert_eq!(
         after.destination_kind(),
         super::draft::DestinationKind::Folder
     );
-    assert_eq!(after.folder.value(), "/srv/project");
+    assert_eq!(after.folder.value(), "/srv/farhelm");
     assert_eq!(after.tab, Tab::Command, "the tab stays");
 }
 

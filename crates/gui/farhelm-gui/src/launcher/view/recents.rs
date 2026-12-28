@@ -11,7 +11,7 @@ use super::{Launcher, host_name_with_phase, search::SetupSource};
 use crate::components::HoverHelp;
 use crate::host_text::HostSentence;
 use crate::launcher::draft::{DestinationKind, Field};
-use crate::launcher::recents::{DraftDestination, RecentFilter, placement, strip};
+use crate::launcher::recents::{DraftDestination, RecentFilter, placement, retired_setup, strip};
 
 /// Why a recent setup was not taken; the strip and the search each say it in their own place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,7 +76,7 @@ impl Launcher {
         surface: RecentSurface,
         cx: &App,
     ) -> Option<RecentRefusal> {
-        if entry.selection.container.is_some() {
+        if retired_setup(&entry.selection) {
             return Some(RecentRefusal::Retired);
         }
         // The row was drawn from the history as it was; a host change since has dropped that history, and with it the
