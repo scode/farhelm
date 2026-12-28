@@ -66,17 +66,17 @@ const UNINSTALL_REFUSAL_NAMED_SESSIONS: usize = 10;
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(30);
 
 const MAX_PENDING_PLANS: usize = 64;
-/// The fleet-wide bounds of R-WWEPC (`CONTRACT/host-operation-waits.md`):
-/// interactive runs (setup, manual Update, uninstall, Tensorlake setup and
-/// new environment launches) share [`MAX_CONCURRENT_RUNS`], probes and
-/// planning share [`MAX_CONCURRENT_PLANS`], and automatic background updates
-/// get [`MAX_CONCURRENT_AUTOMATIC_RUNS`] of their own, so however slow a
-/// host's background update is, its run never holds a place that one of the
-/// user's runs is waiting on. Its planning does share the probes' places.
+/// Setup, manual Update, uninstall, Tensorlake setup and new environment
+/// launches share these four interactive runs across the fleet (R-WWEPC).
 pub(super) const MAX_CONCURRENT_RUNS: usize = 4;
+/// Interactive probes and planning can proceed even with all four runs busy.
 const MAX_CONCURRENT_PLANS: usize = 4;
+/// Keep the previous ceiling for automatic checks while reserving all four
+/// interactive places for the user. A scan and a check resuming after SSH
+/// sign-in on another host must be able to make progress together.
+const MAX_CONCURRENT_AUTOMATIC_PLANS: usize = 4;
 /// One host at a time (R-R4XDT): automatic updates take turns with each
-/// other, never with interactive runs. Unlike the other two budgets, nothing
+/// other, never with interactive runs. Unlike the other budgets, nothing
 /// queues for it: admission declines while it is taken ([`AutomaticRunSlot`]),
 /// except for an update whose SSH sign-in check has just succeeded (normally
 /// on the user's answer), which starts beside the one holding it
@@ -434,9 +434,11 @@ pub struct ProvisioningService {
     /// ([`Self::exclude_registration`]) take it too, so a recipe cannot gain
     /// a host while its deletion is being admitted.
     add_confirmations: Arc<tokio::sync::Mutex<()>>,
-    /// Bound fleet-wide transport inspection without serializing unrelated
-    /// rows behind one lock.
-    plan_slots: tokio::sync::Semaphore,
+    /// Interactive checks share this limit across setup, Update and uninstall.
+    pub(super) plan_slots: tokio::sync::Semaphore,
+    /// A slow fleet scan must leave room for manual checks on unrelated hosts
+    /// even before any automatic run has started.
+    pub(super) automatic_plan_slots: tokio::sync::Semaphore,
     /// Feed bumps can make every mounted row read at once. Queue those cheap
     /// reads modestly so fleet size cannot become handler fan-out.
     progress_read_slots: tokio::sync::Semaphore,
@@ -1098,6 +1100,7 @@ impl ProvisioningService {
             )),
             add_confirmations: Arc::default(),
             plan_slots: tokio::sync::Semaphore::new(MAX_CONCURRENT_PLANS),
+            automatic_plan_slots: tokio::sync::Semaphore::new(MAX_CONCURRENT_AUTOMATIC_PLANS),
             progress_read_slots: tokio::sync::Semaphore::new(MAX_CONCURRENT_PROGRESS_READS),
             #[cfg(test)]
             fail_registry_sync: std::sync::atomic::AtomicBool::new(false),
@@ -1145,6 +1148,7 @@ impl ProvisioningService {
             )),
             add_confirmations: Arc::default(),
             plan_slots: tokio::sync::Semaphore::new(MAX_CONCURRENT_PLANS),
+            automatic_plan_slots: tokio::sync::Semaphore::new(MAX_CONCURRENT_AUTOMATIC_PLANS),
             progress_read_slots: tokio::sync::Semaphore::new(MAX_CONCURRENT_PROGRESS_READS),
             #[cfg(test)]
             fail_registry_sync: std::sync::atomic::AtomicBool::new(false),
@@ -2033,6 +2037,27 @@ impl ProvisioningService {
         self.plan_update_guarded(host, None, false).await
     }
 
+    /// Exercise caller loss with the same task ownership as an Update resuming after sign-in.
+    #[cfg(test)]
+    pub(super) async fn plan_update_for_budget_test(
+        self: &Arc<Self>,
+        host: HostId,
+        automatic: bool,
+    ) -> anyhow::Result<HostPlanResponse> {
+        self.plan_update_guarded(host, None, automatic).await
+    }
+
+    /// Let a test poll the permit acquisition itself to distinguish queuing from an unscheduled task.
+    /// Production callers must go through the owned task so a disconnect cannot interrupt cleanup.
+    #[cfg(test)]
+    pub(super) async fn plan_update_owned_for_budget_test(
+        &self,
+        host: HostId,
+        automatic: bool,
+    ) -> anyhow::Result<HostPlanResponse> {
+        self.plan_update_owned(host, None, automatic).await
+    }
+
     /// The desktop can receive a pending reply and resume planning after setup authentication.
     pub(super) async fn plan_update_for_ui(
         self: &Arc<Self>,
@@ -2125,8 +2150,15 @@ impl ProvisioningService {
         interactive: Option<SignInIntent>,
         automatic: bool,
     ) -> anyhow::Result<HostPlanResponse> {
-        let _slot = self
-            .plan_slots
+        // Sign-in intent alone cannot distinguish the two budgets. A scan can
+        // ask for SSH sign-in, then plan again without asking once it succeeds.
+        // Both checks hold their permit here on the owned task through cleanup.
+        let slots = if automatic {
+            &self.automatic_plan_slots
+        } else {
+            &self.plan_slots
+        };
+        let _slot = slots
             .acquire()
             .await
             .expect("the provisioning planning semaphore is never closed");

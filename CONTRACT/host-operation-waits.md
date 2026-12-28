@@ -23,8 +23,9 @@ host causes are the global part's, not this one's.
 - R-AJH9F: Busy refusals are accepted, even while requests that do wait keep the host at its limit for a while; nothing
   has to retry a refused request automatically.
 - R-WWEPC: Provisioning runs, provisioning probes and automatic background updates are each bounded fleet-wide: up to
-  four interactive host setups, manual updates, uninstalls or new environment launches may run at once, up to four host
-  probes or planning checks may run at once, and automatic background updates run one host at a time in their own slot
+  four interactive host setups, manual updates, uninstalls or new environment launches may run at once, up to four
+  interactive host probes or planning checks may run at once, automatic planning and replanning after sign-in share a
+  separate bounded budget with multiple slots, and automatic background updates run one host at a time in their own slot
   (except an update whose sign-in check has just succeeded, normally on the user's answer, which may run beside it) so
   they never delay interactive provisioning runs or new environment launches; extra operations of the same kind wait for
   a slot (accepted).
@@ -93,13 +94,14 @@ enforced_by: review
 ### R-WWEPC: Fleet-wide provisioning concurrency limits
 
 Interactive provisioning runs (host setup, manual Update, uninstall, Tensorlake host setup, and new sandbox or container
-session launches) share a four-slot limit, and host probes and planning checks share a separate four-slot limit.
-Automatic background updates run one host at a time (R-R4XDT) using their own budget rather than consuming interactive
-provisioning slots, so background updates cannot starve interactive host actions or new environment launches. An update
-whose sign-in check has just succeeded, normally on the user's answer, may run beside the one holding that budget
-(R-R4XDT has the exception), and it too takes no interactive slot. Waiting behind a full provisioning limit of the same
-kind is accepted and not a defect; terminals, session status and listing, session management on existing hosts, and host
-removal (R-09A25) never wait on these limits.
+session launches) share a four-slot limit, and interactive host probes and planning checks share a separate four-slot
+limit. Automatic planning and replanning after sign-in share their own bounded multi-slot limit and never take an
+interactive check slot. Automatic background updates run one host at a time (R-R4XDT) using their own budget rather than
+consuming interactive provisioning slots, so background updates cannot starve interactive host actions or new
+environment launches. An update whose sign-in check has just succeeded, normally on the user's answer, may run beside
+the one holding that budget (R-R4XDT has the exception), and it too takes no interactive slot. Waiting behind a full
+provisioning limit of the same kind is accepted and not a defect; terminals, session status and listing, session
+management on existing hosts, and host removal (R-09A25) never wait on these limits.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning.rs::automatic_updates_run_one_at_a_time_without_taking_an_interactive_slot,

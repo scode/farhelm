@@ -161,6 +161,14 @@ with (root / "launches").open("a") as launches:
 if (root / "offline").exists():
     print("fixture-network\x1b unreachable", file=sys.stderr)
     sys.exit(255)
+if (root / "unprompted").exists():
+    # Stand in for a key becoming usable after the scan found no master.
+    # The test releases the lock once the other update is running.
+    import fcntl
+    with (root / "unprompted").open() as gate:
+        fcntl.flock(gate, fcntl.LOCK_SH)
+    master.touch()
+    sys.exit(0)
 notice = (root / "notice").exists()
 prompt = b"Touch the key" if notice else b"Verification code:"
 with socket.socket(socket.AF_UNIX) as connection:
@@ -441,11 +449,116 @@ async fn waiting_for_setup_sign_in_does_not_stall_other_hosts_and_ready_runs_upd
     );
 }
 
-/// A successful Setup answer must reach the batch planner before the authenticated master can sit idle
-/// behind unrelated fleet probes. Use the existing admission gate to observe completion of that plan.
+/// A full automatic budget must leave room for four interactive checks, and vice versa. In each direction the
+/// fifth waits until a probe in its own class finishes, even if that probe fails. Dropping the remaining callers
+/// must leave their places taken as long as the helm still owns their probes.
+#[farhelm_testtrace::test]
+async fn planning_limits_queue_only_the_fifth_check_of_the_same_kind() {
+    for automatic in [false, true] {
+        let harness = harness().await;
+        let root = tempfile::tempdir().unwrap();
+        let backend = FakeBackend::failing_probe(root.path().into(), "first probe failed");
+        let service = service(&harness, backend.clone(), root.path());
+        let (slots, other) = if automatic {
+            (&service.automatic_plan_slots, &service.plan_slots)
+        } else {
+            (&service.plan_slots, &service.automatic_plan_slots)
+        };
+        let _full = other.try_acquire_many(4).unwrap();
+        assert_eq!(other.available_permits(), 0);
+        assert_eq!(slots.available_permits(), 4);
+        let mut callers = Vec::new();
+        for index in 0..4 {
+            let destination = format!("probe-{index}.example");
+            let host = harness
+                .store
+                .add_ssh_host(&destination, None, None)
+                .await
+                .unwrap();
+            backend.block_probe.store(true, Ordering::SeqCst);
+            let planner = service.clone();
+            callers.push(tokio::spawn(async move {
+                if automatic {
+                    planner
+                        .plan_update_for_budget_test(host, true)
+                        .await
+                        .map(drop)
+                } else {
+                    match index {
+                        0 | 3 => planner.plan_update(host).await.map(drop),
+                        1 => planner.probe(known_ssh_probe(&destination)).await.map(drop),
+                        _ => planner.plan_uninstall(host).await.map(drop),
+                    }
+                }
+            }));
+            // Arm the one-shot gate again only once this request has taken it. That also fixes the order of
+            // the waiters on release, so the planted failure goes to the first Update in either case.
+            if tokio::time::timeout(Duration::from_secs(5), backend.entered.notified())
+                .await
+                .is_err()
+            {
+                panic!(
+                    "probe {index}, automatic={automatic} did not start, free slots {} and {}, caller finished {}",
+                    slots.available_permits(),
+                    other.available_permits(),
+                    callers[index].is_finished(),
+                );
+            }
+            assert_eq!(slots.available_permits(), 3 - index);
+        }
+
+        // Poll at the first acquire. A pending join handle would tell us only that the spawned task hasn't
+        // returned yet. Tokio hands the permit directly to the queued waiter before the test polls it again.
+        let next = harness
+            .store
+            .add_ssh_host("next.example", None, None)
+            .await
+            .unwrap();
+        // A cooperative yield before the acquire would look pending too. Disable that yield for one poll.
+        let fifth = service.plan_update_owned_for_budget_test(next, automatic);
+        tokio::pin!(fifth);
+        assert!(futures_util::poll!(tokio::task::unconstrained(&mut fifth)).is_pending());
+        backend.release.notify_one();
+        let error = tokio::time::timeout(Duration::from_secs(5), callers.remove(0))
+            .await
+            .expect("the released Update should report the probe failure")
+            .unwrap()
+            .unwrap_err();
+        assert!(error.is::<BackendFailure>(), "{error:#}");
+        assert_eq!(slots.available_permits(), 0, "the fifth Update was queued");
+        assert_eq!(backend.probes.load(Ordering::SeqCst), 4);
+        tokio::time::timeout(Duration::from_secs(5), fifth)
+            .await
+            .expect("the fifth Update should need no slot from the other budget")
+            .unwrap();
+        assert_eq!(backend.probes.load(Ordering::SeqCst), 5);
+        assert_eq!(slots.available_permits(), 1);
+
+        // Wait for the caller tasks to be gone before counting. An abort request by itself could leave
+        // a caller holding a place long enough to make a broken ownership handoff look right.
+        for caller in callers {
+            caller.abort();
+            assert!(caller.await.unwrap_err().is_cancelled());
+        }
+        assert_eq!(
+            slots.available_permits(),
+            1,
+            "three probes still need cleanup"
+        );
+        backend.release.notify_waiters();
+        let _all = tokio::time::timeout(Duration::from_secs(5), slots.acquire_many(4))
+            .await
+            .expect("each detached probe must return its permit on exit")
+            .unwrap();
+    }
+}
+
+/// While interactive planning is full, a scan and a successful Setup answer must still plan in parallel.
+/// Waiting on the held scan could let the authenticated master lapse before an update used it.
 #[farhelm_testtrace::test]
 async fn ready_setup_sign_in_resumes_while_another_hosts_probe_is_held() {
     let fixture = Fixture::new(false, true).await;
+    let _interactive = fixture.service.plan_slots.try_acquire_many(4).unwrap();
     let batch = fixture.batch_host.unwrap();
     let gate = Arc::new(TestBoundaryGate {
         reached: tokio::sync::Notify::new(),
@@ -459,6 +572,11 @@ async fn ready_setup_sign_in_resumes_while_another_hosts_probe_is_held() {
     tokio::time::timeout(Duration::from_secs(5), fixture.backend.entered.notified())
         .await
         .expect("the other host has reached its held batch probe");
+    assert_eq!(
+        fixture.service.automatic_plan_slots.available_permits(),
+        3,
+        "only the held batch probe should take a place while SSH waits for an answer"
+    );
     fixture
         .reply(
             &question,
@@ -498,13 +616,37 @@ async fn ready_setup_sign_in_resumes_while_another_hosts_probe_is_held() {
 /// shared slot itself, so an answered update that queued for one, or for the automatic slot, never finishes.
 #[farhelm_testtrace::test]
 async fn an_answered_sign_in_updates_beside_a_running_automatic_update_without_a_shared_slot() {
+    sign_in_beside_running_update(true).await;
+}
+
+/// A successful SSH check can finish without askpass. Its connection expires just as fast, so it must get
+/// the same chance to run alongside a slow update as one where the user answered a question.
+#[farhelm_testtrace::test]
+async fn an_unprompted_sign_in_updates_beside_a_running_automatic_update() {
+    sign_in_beside_running_update(false).await;
+}
+
+/// Gate either kind of SSH success until the scan has admitted the second host and all interactive slots
+/// are taken. That makes a mistaken wait for either kind of run slot observable.
+async fn sign_in_beside_running_update(prompt: bool) {
     let fixture = Fixture::new(false, true).await;
     let batch = fixture.batch_host.unwrap();
-    // The scan asks the signed-out host's question first (hosts go in id order), then admits the other host, whose
+    // File locking on our Unix targets uses flock, just as the stand-in does. The child can start on either
+    // side of the release and still has to wait until the other update holds the automatic run slot.
+    let unprompted = (!prompt).then(|| {
+        let gate = std::fs::File::create(fixture.root.path().join("unprompted")).unwrap();
+        gate.try_lock().unwrap();
+        gate
+    });
+    // The scan starts the signed-out host's check first (hosts go in id order), then admits the other host, whose
     // update is the first run to reach its first action and parks there holding the automatic slot.
     fixture.backend.block_first.store(true, Ordering::SeqCst);
     fixture.enabled(true).await;
-    let question = fixture.question().await;
+    let question = if prompt {
+        Some(fixture.question().await)
+    } else {
+        None
+    };
     tokio::time::timeout(Duration::from_secs(5), fixture.backend.entered.notified())
         .await
         .expect("premise: the other host's automatic update reached its first action");
@@ -523,16 +665,20 @@ async fn an_answered_sign_in_updates_beside_a_running_automatic_update_without_a
         .expect("premise: no run holds a shared interactive slot");
 
     fixture.update_build_on_restart(fixture.host);
-    fixture
-        .reply(
-            &question,
-            serde_json::json!({"action":"send","answer":"fixture-code"}),
-        )
-        .await;
-    assert_eq!(
-        fixture.completion(&question.attempt).await,
-        SshSignInOutcome::Ready
-    );
+    if let Some(question) = question {
+        fixture
+            .reply(
+                &question,
+                serde_json::json!({"action":"send","answer":"fixture-code"}),
+            )
+            .await;
+        assert_eq!(
+            fixture.completion(&question.attempt).await,
+            SshSignInOutcome::Ready
+        );
+    } else {
+        drop(unprompted);
+    }
     // Declined, queued for a shared slot and queued for the automatic slot
     // all look like "never finished", so a timeout reports what separates
     // them: no run at all, or a run stuck before its first operation.

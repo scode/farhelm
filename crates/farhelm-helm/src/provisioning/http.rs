@@ -186,7 +186,7 @@ impl ProgressViews for ProvisioningView {
 /// Answers within the host reply bound (`crate::sessions::HOST_REPLY_BOUND`):
 /// an SSH probe and the inspection after it can take far longer than the GUI's
 /// channel lets one command wait (15 seconds per connection attempt, then
-/// inspection commands of up to 30 seconds each, behind any other probes
+/// inspection commands of up to 30 seconds each, behind interactive checks
 /// holding the planning slots). The probe itself carries on after the timeout
 /// reply, so a supervisor that answers late is still registered and appears in
 /// the pushed hosts list; a plan found late is retained but never shown, and
