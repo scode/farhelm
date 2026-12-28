@@ -728,7 +728,8 @@ fn sent_to(helm: &mut FakeHelm) -> Vec<(String, Value)> {
 ///
 /// Specified: over six old hosts, Update all sends the plan requests of the first four, and the other two already read
 /// as updating. A sign-in question for the third host sends the fifth host's; a plan for the first sends its confirming
-/// request and the sixth host's; a refusal of the second sends nothing more.
+/// request and the sixth host's; a refusal of the second sends nothing more. Cancelling the third host's
+/// sign-in frees only its host key. Its first answer already counted, so it can't advance the queue twice.
 #[gpui::test]
 fn update_all_has_at_most_four_plans_without_a_first_answer(cx: &mut TestAppContext) {
     let (mut helm, cx) = panel(cx, six_old_hosts());
@@ -761,6 +762,20 @@ fn update_all_has_at_most_four_plans_without_a_first_answer(cx: &mut TestAppCont
         Some(Work::UpdateHost),
         "waiting for its answer"
     );
+
+    helm.push(CollectionChanges {
+        collection: Collection::SshSignInCompletions,
+        meta: meta(&["asking-4"]),
+        upsert: vec![KeyedEntry {
+            key: "asking-4".into(),
+            value: json!({"attempt": "asking-4", "result": "cancelled", "reason": "Cancelled"}),
+        }],
+        remove: Vec::new(),
+    });
+    settle(cx);
+    assert_eq!(work(&OpKey::host("4"), cx), None);
+    assert_eq!(label(cx, "host-error-4"), None);
+    assert_eq!(sent_to(&mut helm), [], "host 7 still waits");
 
     helm.reply(sent[0].id, 200, Some(plan_reply()));
     settle(cx);

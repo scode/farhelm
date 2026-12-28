@@ -1966,9 +1966,8 @@ consequences.
   Mac says 'Automatic startup at screen login is unverified.', a developer's note, and only small text says that every
   reboot of that Mac needs a manual Update.
 
-- [`declined-update-sign-in-reported-failed.md`](declined-update-sign-in-reported-failed.md) — Cancelling or missing the
-  SSH question of an update is shown as a failed update with a warning, and a question that an automatic update opened
-  never says that it is for an update.
+- [`declined-update-sign-in-reported-failed.md`](declined-update-sign-in-reported-failed.md) — An automatic update's SSH
+  question doesn't say what started it. Cancelling it or letting it expire produces an update failure warning.
 
 - [`leaving-new-recipe-closes-add-host.md`](leaving-new-recipe-closes-add-host.md) — Pressing Escape on an unsaved new
   recipe in Add host asks to save or discard and says both 'go back', but either answer closes Add host, so the user

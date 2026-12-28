@@ -1814,8 +1814,7 @@ pub struct SshQuestion {
     pub expires_at: i64,
 }
 
-/// The setup master is still being established. The original request can be repeated after the same attempt
-/// appears in the completion collection. This response authorizes no provisioner work.
+/// The attempt ID links this pending reply to its eventual completion (R-X5NMP).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PendingSshSignIn {
     pub attempt: String,
@@ -1836,13 +1835,22 @@ pub struct SshSignInCompletion {
 #[serde(tag = "result", rename_all = "kebab-case")]
 pub enum SshSignInOutcome {
     Ready,
-    Failed { reason: String },
+    /// The user cancelled a registered host's planning check and SSH stopped without
+    /// connecting (R-1AZV3). Keep the reason for an address editor sharing the check
+    /// (R-17698). Expiry has its own diagnostic in Failed.
+    Cancelled {
+        reason: String,
+    },
+    Failed {
+        reason: String,
+    },
 }
 
 impl std::fmt::Debug for SshSignInOutcome {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Ready => f.write_str("Ready"),
+            Self::Cancelled { .. } => f.debug_struct("Cancelled").finish_non_exhaustive(),
             Self::Failed { .. } => f.debug_struct("Failed").finish_non_exhaustive(),
         }
     }
@@ -1851,6 +1859,40 @@ impl std::fmt::Debug for SshSignInOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The window must be able to discard exactly this wait without looking for
+    /// cancellation in a failed attempt's diagnostic, which can include host text.
+    #[test]
+    fn cancelled_setup_sign_in_round_trips_in_a_push() {
+        use serde_json::{from_value, json, to_value};
+        let completion = SshSignInCompletion {
+            attempt: "attempt-1".into(),
+            outcome: SshSignInOutcome::Cancelled {
+                reason: "fixture echo".into(),
+            },
+        };
+        let value = to_value(&completion).unwrap();
+        assert_eq!(
+            value,
+            json!({"attempt":"attempt-1", "result":"cancelled", "reason":"fixture echo"})
+        );
+        let push = json!({
+            "type": "changes", "collection": "ssh_sign_in_completions",
+            "meta": {"availability":{"state":"available"}, "order":["attempt-1"]},
+            "upsert": [{"key":"attempt-1", "value":value}],
+        });
+        let message: ServerMessage = from_value(push.clone()).unwrap();
+        assert_eq!(to_value(&message).unwrap(), push);
+        let ServerMessage::Changes(changes) = message else {
+            panic!("expected a collection change");
+        };
+        assert_eq!(changes.collection, Collection::SshSignInCompletions);
+        assert_eq!(
+            from_value::<SshSignInCompletion>(changes.upsert[0].value.clone()).unwrap(),
+            completion
+        );
+        assert!(!format!("{completion:?}").contains("fixture echo"));
+    }
 
     /// An older saved timestamp says nothing about who asked for the
     /// suspension. Keep the distinction when reading and writing a host.

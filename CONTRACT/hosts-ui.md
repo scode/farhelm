@@ -81,7 +81,10 @@ itself in the session-list part.
   refusal at the top of Hosts for setup (including Re-run), Update (including Update all) or removal if Hosts showed it
   or the user dismissed its notice. Otherwise keep any notice still posted for it, put the line in past tense with retry
   advice and clear it on dismissal of that notice or at the end of the next Hosts visit. The usual replacement and
-  withdrawal rules still apply (detail). Leave unrelated errors alone.
+  withdrawal rules still apply (detail). Leave unrelated errors alone. For a user-started Uninstall, Update or Re-run,
+  end SSH sign-in quietly, without a failure notice, red line or warning mark, only when the user cancelled and Farhelm
+  confirms sign-in ended without connecting before confirmation or start. Report expiry, failure, uncertainty and
+  cancellation after confirmation or start.
 - R-VQBJT: Hosts has one header row with the host count, an unpersisted details switch, the secondary add action and
   Update all.
 - R-NBDPZ: Every expanded host row shows phase words (Connected included); actions open from the row or avatar menu;
@@ -459,6 +462,10 @@ trying again. Dismissing that notice clears the line. Opening Hosts withdraws th
 the user leaves Hosts. Automatic withdrawal does not count as dismissal. The ordinary replacement and withdrawal rules
 still apply. A later launch never revives an earlier refusal.
 
+Cancelling the sign-in question during planning leaves earlier warnings alone. Pressing Cancel alone cannot establish
+that sign-in stopped. The quiet end also applies while planning Update or a Re-run that skips confirmation, before the
+change starts. Automatic retry rules still apply (R-6F85B).
+
 Why: Hosts never opens by itself (R-TK8NV), so a message drawn only there would go unseen.
 
 enforced_by:
@@ -482,6 +489,18 @@ test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::a_refusal_that_raises_the
 test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::nothing_is_posted_while_hosts_shows,
 test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::choosing_another_command_takes_the_notice_away,
 test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::the_notice_goes_with_its_message,
+test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::cancelling_a_planning_sign_in_releases_the_host_quietly,
+test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::cancelling_a_retry_preserves_the_earlier_warning,
+test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::a_failed_or_missing_sign_in_result_still_reports_the_problem,
+test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::a_reset_during_planning_sign_in_reports_the_gap,
+test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::a_ready_replay_can_still_fail_after_confirmation,
+test:crates/farhelm-helm/src/ssh_sign_in/tests.rs::only_cancel_on_a_live_setup_question_can_confirm_cancellation,
+test:crates/farhelm-helm/src/ssh_sign_in/tests.rs::an_inconclusive_browser_check_stays_a_failure,
+test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::cancelling_an_automatic_setup_question_waits_for_a_new_incarnation,
+test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::cancelling_a_shared_uninstall_notice_leaves_no_failed_update,
+test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::cancelling_registered_setup_requires_an_absent_master,
+test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::an_expired_manual_update_question_reports_failure,
+test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::cancelling_sign_in_after_update_confirmation_fails_the_run,
 test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::a_notice_goes_when_another_hosts_command_replaces_its_line,
 test:crates/gui/farhelm-gui/src/hosts/remove/tests.rs::without_asking_a_refused_removal_opens_the_refusal_dialog, review
 

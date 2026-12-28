@@ -54,9 +54,17 @@ pub(super) fn cancel_draft(attempt: &str, cx: &mut App) {
     }
 }
 
+/// Add and Re-run both probe. Only the caller knows whether dropping its continuation would
+/// leave a dialog waiting for the result of a save.
+pub(super) enum Caller {
+    Dialog,
+    Plan,
+}
+
 /// A dialog or window owns the continuation. The held key belongs to the operation store that accepted the
 /// request. On reset we drop the continuation, even if an identical host key exists in the replacement store.
 pub(crate) struct Waiting {
+    caller: Caller,
     attempt: String,
     operations: Entity<Operations>,
     key: OpKey,
@@ -73,7 +81,10 @@ pub(crate) struct Waiting {
 }
 
 impl Waiting {
+    /// A planning request ends silently on confirmed cancellation. Dialogs always need their
+    /// callback, even when another save made the typed address match a registered route.
     pub(super) fn start(
+        caller: Caller,
         attempt: String,
         key: OpKey,
         work: Work,
@@ -95,6 +106,7 @@ impl Waiting {
             });
             let release = cx.on_release(|waiting: &mut Waiting, cx| waiting.release(cx));
             let mut waiting = Self {
+                caller,
                 attempt,
                 operations,
                 key,
@@ -158,10 +170,16 @@ impl Waiting {
         }));
     }
 
-    fn finish(&mut self, result: Result<(), HostText>, cx: &mut Context<Self>) {
+    /// The deadline and host hold belong to the wait, even when there's no result to pass on.
+    /// Taking the continuation also makes later observations and the release hook inert.
+    fn take_completion(&mut self, cx: &mut App) -> Option<Completion> {
         self.release(cx);
         self.deadline = None;
-        if let Some(complete) = self.complete.take() {
+        self.complete.take()
+    }
+
+    fn finish(&mut self, result: Result<(), HostText>, cx: &mut Context<Self>) {
+        if let Some(complete) = self.take_completion(cx) {
             let mark = self.mark;
             cx.defer(move |cx| complete(result, mark, cx));
         }
@@ -193,7 +211,14 @@ impl Waiting {
                         self.ready = true;
                         self.deadline = None;
                     }
-                    SshSignInOutcome::Failed { reason } => {
+                    SshSignInOutcome::Cancelled { .. } if matches!(self.caller, Caller::Plan) => {
+                        // Only the helm can tell that Cancel stopped a registered host's planning
+                        // check without connecting. There's nothing to replay or report (R-1AZV3).
+                        drop(self.take_completion(cx));
+                        return;
+                    }
+                    SshSignInOutcome::Cancelled { reason }
+                    | SshSignInOutcome::Failed { reason } => {
                         self.finish(Err(HostText::from_host(reason.as_str())), cx);
                         return;
                     }
@@ -223,6 +248,8 @@ impl Waiting {
 /// Run a registered host's planning command normally until it returns a pending sign-in. After the setup
 /// connection answers, send the same command through its ordinary planning path. Consumers handle the normal
 /// refusal and success replies in their own terms, including whether a further confirmation is required.
+/// A confirmed cancellation during sign-in drops `settled` even for Update and setup without asking.
+/// Those still need a plan before they can start. A run already accepted reports through host progress.
 ///
 /// `first_answer` runs once, when the helm has answered the first request: with a plan, a refusal or a sign-in
 /// question. By then the helm has given back the planning slot the request used (R-WWEPC), so Update all sends its next
@@ -253,6 +280,7 @@ pub(super) fn plan(
             };
             let attempt = pending.attempt;
             let waiting = Waiting::start(
+                Caller::Plan,
                 attempt.clone(),
                 planned.clone(),
                 replay.work(),

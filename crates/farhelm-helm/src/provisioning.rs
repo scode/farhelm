@@ -9481,6 +9481,26 @@ master.touch()
                 .all(|row| row.id != host)
         );
 
+        // Cancelling the question itself also stops SSH, but Add needs the failure to unlock its fields.
+        // Unlike closing the draft above, it leaves the user in the dialog, ready to try again.
+        let (status, body) = send(&router, probe()).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        let draft: PendingSshSignIn = serde_json::from_str(&body).unwrap();
+        let question = wait_for_setup_question(&questions, &mut feed, &draft.attempt).await;
+        let (status, body) = send(
+            &router,
+            request(
+                &format!("/api/ssh-questions/{}", question.id),
+                serde_json::json!({"action":"cancel"}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        assert!(matches!(
+            completed_attempt(&router, &mut feed, &draft.attempt).await,
+            SshSignInOutcome::Failed { .. }
+        ));
+
         let (status, body) = send(&router, probe()).await;
         assert_eq!(status, StatusCode::ACCEPTED, "{body}");
         let pending: PendingSshSignIn = serde_json::from_str(&body).unwrap();

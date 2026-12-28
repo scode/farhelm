@@ -57,12 +57,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Distinguish cancelled SSH sign-in from failed host changes.** For Uninstall, Update and Re-run, suppress failure
-  notices, red lines and warning marks only on deliberate cancellation confirmed disconnected before confirmation or
-  start. Report expiry, uncertainty, failure and cancellation after confirmation. Retain unrelated scope in
-  declined-update-sign-in-reported-failed.md. From plan `host-setup-questions-hold`. Plan:
-  `plans/queue/distinguish-cancelled-host-signin.md`.
-
 - **Require a fresh press before New or Clone wakes a host.** If the last displayed connected host fell asleep, keep the
   draft and display its state before accepting a new press. Cover held clicks, ordinary clicks and Enter including
   recent repositories, edited folders and managed checkouts. An awake host still takes one press. From plan

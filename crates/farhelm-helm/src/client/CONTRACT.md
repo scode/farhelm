@@ -3,7 +3,7 @@ summary = "Reaching supervisors: one host-access route shared by transport, prov
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api"]
 wire_depends = ["crates/farhelm","crates/farhelm-supervisor","crates/farhelm-supervisor/src/service"]
 implements = ["hosts-connection","durability-and-upgrades","security","file-links","open-url-and-tunnels","environments-containers","tensorlake-hosts","agent-cli-core","agent-cli-environments","sessions-restart","sessions-lifecycle","sessions-delete","session-list","destructive-consent","environments-sandbox-sessions","agent-cli-approvals","environments-credentials"]
-implements_rules = ["R-632BV","R-48MNQ","R-H9Y9G","R-X59H1","R-7VNHE","R-Q8HQG","R-V9SA6","R-EH4TX","R-A2RY0"]
+implements_rules = ["R-632BV","R-48MNQ","R-H9Y9G","R-X59H1","R-7VNHE","R-Q8HQG","R-V9SA6","R-EH4TX","R-A2RY0","R-1AZV3"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/access.rs"

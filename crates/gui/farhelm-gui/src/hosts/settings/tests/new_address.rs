@@ -74,6 +74,11 @@ fn complete_attempt(helm: &mut FakeHelm, reason: Option<&str>, cx: &mut VisualTe
         None => json!({ "attempt": ATTEMPT, "result": "ready" }),
         Some(reason) => json!({ "attempt": ATTEMPT, "result": "failed", "reason": reason }),
     };
+    push_completion(helm, value, cx);
+}
+
+/// A shared attempt can also deliver a cancellation. Keep its wire value intact.
+fn push_completion(helm: &mut FakeHelm, value: serde_json::Value, cx: &mut VisualTestContext) {
     let state = completions(vec![KeyedEntry {
         key: ATTEMPT.into(),
         value,
@@ -123,6 +128,31 @@ fn expired_address_question_waits_for_dismissal(cx: &mut TestAppContext) {
     assert!(!drawn(cx, PART));
     assert_eq!(typed(cx), "newbox");
     assert!(helm.commands().is_empty());
+}
+
+/// A quiet end for Update must still release an editor if another save made the typed address
+/// match the stored route. Keep the text and explain the interrupted save without replaying it.
+#[gpui::test]
+fn cancelling_a_shared_check_releases_the_address_editor(cx: &mut TestAppContext) {
+    let (mut helm, cx) = asked(cx);
+    push_question(&mut helm, &[], cx);
+    push_completion(
+        &mut helm,
+        json!({
+            "attempt": ATTEMPT, "result": "cancelled", "reason": "Sign-in stopped."
+        }),
+        cx,
+    );
+    assert!(!drawn(cx, PART));
+    assert_eq!(typed(cx), "newbox");
+    assert_eq!(
+        label(cx, "host-settings-destination-error").as_deref(),
+        Some("Sign-in stopped.")
+    );
+    assert_eq!(host_work(cx), None);
+    assert!(helm.commands().is_empty());
+    click(cx, "host-settings-destination-save");
+    destination_save(&mut helm);
 }
 
 /// Type "newbox" into the Destination field, save it, and answer that save with the pending sign-in.
