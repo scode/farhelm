@@ -60,7 +60,10 @@ parts; the GUI launcher's own rules are the launcher parts.
   or over-long base-name candidates are refused too.
 - R-WYPWZ: Only previews search for a free name; a create that loses its approved directory reports the conflict and
   never resubmits automatically.
-- R-MA7AJ: `spawn` and `agent clone` never request fresh checkouts; spawn refuses a checkout template.
+- R-MA7AJ: `spawn` never creates a managed checkout. It refuses a checkout destination that remains after applying
+  templates in order and then flags. A later template or `--cwd` may supply an existing folder instead. Any template
+  setting a host, sandbox or container is still refused. For an ordinary source, `agent clone` uses an existing folder
+  on the destination host, defaulting to the source path (R-06X43). Sandbox and container sources follow R-PQX7A.
 
 **Retries under an idempotency key**
 
@@ -321,9 +324,10 @@ Keyed recovery precedes any new name preview.
 
 enforced_by: review
 
-### R-MA7AJ: No fresh checkouts for spawn and clone
+### R-MA7AJ: No fresh checkouts for spawn or for clone from an ordinary host
 
-enforced_by: review
+enforced_by: test:crates/farhelm-helm/src/agent_launch.rs::spawn_accepts_a_folder_override_without_relaxing_placement,
+test:crates/farhelm-helm/src/agent_launch.rs::refusals_name_the_template_or_flag_at_fault, review
 
 ### R-9XRNS: A keyed retry is matched as sent
 

@@ -12,17 +12,16 @@ want.
 ## Details
 
 The help says "Copy an explicitly named session onto any host" (`crates/farhelm/src/main.rs`, `AgentCmd::Clone`). The
-manual says "cwd, title, and the source's launch inherit", "copies the source's existing directory"
-(`crates/farhelm/src/agent_instructions.rs:234-240`) and, for a sandbox or container, "copies it into a new one"
-(307-308). On an ordinary host the second phrase means that the same folder is used, not that it is duplicated. The only
-stated limit is that Clone does not send the first message again.
+manual (`crates/farhelm/src/agent_instructions.rs`) now says that an ordinary clone uses the source's folder path and
+that a sandbox or container copy starts in the new home or its own checkout. It still says "copies it into a new one"
+for a sandbox or container and never says that the conversation or the files there stay behind.
 
 The code copies the launch, the title, and the folder or repository (`clone_for_agent` and
 `clone_environment_for_agent`, `crates/farhelm-helm/src/agent_requests.rs:4215` and `4720`). The comment on the second
 says "never a copy of its disk".
 
-Fix: one sentence in the manual and the help. A clone starts a fresh conversation with the same setup, an ordinary clone
-works in the same folder, and files in a sandbox or container are not copied.
+Fix: one sentence in the manual and the help. A clone starts a fresh conversation with the same setup, and files in a
+sandbox or container are not copied.
 
 Suggested bucket: `other`, because the source session is untouched.
 

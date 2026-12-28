@@ -1203,6 +1203,60 @@ mod tests {
         );
     }
 
+    /// A checkout template can leave a helper editing shared files.
+    /// Spawn checks the final destination after templates and flags,
+    /// but a folder override cannot undo a host choice (R-MA7AJ).
+    #[farhelm_testtrace::test]
+    fn spawn_accepts_a_folder_override_without_relaxing_placement() {
+        let checkout = TemplateFields {
+            agent: Some(LaunchHarness::Claude),
+            destination: Some(TemplateDestination::Github("o/r".into())),
+            ..Default::default()
+        };
+        let existing = TemplateFields {
+            destination: folder("/shared"),
+            ..Default::default()
+        };
+        let stored = [
+            template("review", checkout.clone()),
+            template("local", existing.clone()),
+            template(
+                "remote",
+                TemplateFields {
+                    host: Some("install-2".into()),
+                    ..checkout
+                },
+            ),
+        ];
+        let spawn = |names: &[String], edits: &TemplateFields| {
+            resolve(
+                &stored,
+                names,
+                edits,
+                &["install-2".into()],
+                &[],
+                true,
+                false,
+            )
+        };
+        for result in [
+            spawn(&["review".into()], &existing),
+            spawn(
+                &["review".into(), "local".into()],
+                &TemplateFields::default(),
+            ),
+        ] {
+            let launch = result.expect("the folder replaces the checkout");
+            assert_eq!(launch.cwd, "/shared");
+            assert_eq!(launch.github_repo, None);
+        }
+        let refusal = message(spawn(&["remote".into()], &existing).unwrap_err());
+        assert!(
+            refusal.contains("spawn always creates on its own host"),
+            "{refusal}"
+        );
+    }
+
     /// Spec: an unknown template name is refused naming it; a template that
     /// does not apply is refused naming the template and the field; a flag
     /// that does not apply is refused naming the flag, in a sentence that
