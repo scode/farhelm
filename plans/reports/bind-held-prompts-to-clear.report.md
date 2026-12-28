@@ -49,3 +49,71 @@ Resolved the Opus findings on replacement requests, warning placement and test c
 clipped explanation when a different prompt came back first. The fix passed independent delta review. Antigravity's
 wording review led to two edits, consistent counts and a shorter editor message. I verified the wording and label
 assertions locally against the reviewed rule.
+
+### Landing
+
+Messages you type during `/clear` now go only to the very next conversation. If that one was missed, they come back with
+an explanation.
+
+This landed together with seven other plans. #7087 (Enter on a bare `/model` or `/effort`) changes the same chat pane,
+but not how held messages are kept, sent or returned. An explanation about returned messages and #7087's note can both
+be on screen. Since this work was built, main had gained three earlier plans (#7090, keeping the typing line in view,
+#7091, clearing setup advice when you adopt a replacement host, and #7092, when Farhelm offers to forget a container
+host), the v0.48.1 release notes and planning text. An independent reviewer compared all of these and found no conflict
+in behavior. The change went onto the new main as delivered. In the TODO list it removes only this plan's entry.
+
+I changed nothing in the PR. The executor had already had the whole change reviewed against the rules. An independent
+reviewer read all of it again here and found nothing to fix.
+
+The limit in the report still holds, and the reviewer found one more way to reach it. Say your connection drops just
+after you run `/clear`, before the host has told the app which clear is yours. If someone else's clear is waiting when
+you reconnect, your message goes into the conversation that one opens. The executor left this kind of case because the
+request accepts exactly one step forward as proof. Telling the two apart would take more information from the host. If
+another clear replaces yours without a conversation being skipped, the message comes back with the ordinary "wasn't
+sent" note and no reason. I left that because the plan asks for a reason only when a conversation was skipped.
+
+Neither case has a TODO entry, so they need one if you want them changed. The only other things I left are three older
+style warnings, described with the checks below.
+
+One of the supervisor's test files includes the message-holding code directly, so for this plan I also ran the
+supervisor's tests of direct chats. All 723 passed on the final code (`fb90eef3-fd52-4290-806c-fe3629591b64`), and so
+did the linter for the supervisor. The filter left out the supervisor's 2,294 other tests.
+
+On the test worker (arm64 Linux) I ran the unit tests of the desktop interface and the helm with all eight plans in
+place. All 10,169 that ran passed (`f5c0b8ad-0740-4a9d-a096-75c5b6691abe`). I then made a small fix to #7087 and rewrote
+a test in #7102 (their own reports have the details). After that I ran the desktop interface's tests again on the final
+code, and all 7,273 passed (`8f41601f-77b1-4311-acd3-ef66c07672de`). Neither change touches the helm's code, so its
+results still count. The first run skipped 21 tests that are marked to be run separately, mostly benchmarks. Two of them
+need a real Mac.
+
+The Rust linter passed for the desktop interface and the helm, and again for the desktop interface after those changes.
+I allowed three style warnings that were already on main: a type with one much larger case (`large_enum_variant`), a
+roundabout error check in a test (`err_expect`) and a needless copy in tests (`cloned_ref_to_slice_refs`). I left them
+because they are unrelated to this work. They have no TODO entry, so they need one if you want them fixed.
+
+I skipped the reference screenshots. None of them shows the new messages, and the controls that do appear in them, such
+as Send and Cancel on a live recording, look the same as before. I skipped the protocol tests because no plan changes
+that code, and for the supervisor I ran only its tests of direct chats, which include code that #7088 changes. I skipped
+the end-to-end and installer tests because the unit tests cover the changed parts with stand-ins for SSH and the hosts.
+I used no live hosts and ran nothing on a Mac because this round's test machine is a Linux machine with simulated hosts.
+
+The spec check reported no errors and 370 warnings, all older. The formatting, whitespace, changelog, TODO and test
+delay checks passed. While I was checking and merging, main gained only planning text, including #7107 and #7110, so the
+test and linter results still count. Apart from that text, main now matches the tree I tested.
+
+```sh
+cargo nextest run --locked -p farhelm-gui -p farhelm-helm --lib
+cargo nextest run --locked -p farhelm-gui --lib
+cargo nextest run --locked -p farhelm-supervisor --lib -E 'test(/direct_agent::/)'
+cargo clippy --locked -p farhelm-gui -p farhelm-helm --all-targets -- -D warnings \
+  -A clippy::large-enum-variant -A clippy::err-expect -A clippy::cloned-ref-to-slice-refs
+cargo clippy --locked -p farhelm-supervisor --all-targets -- -D warnings \
+  -A clippy::large-enum-variant -A clippy::err-expect -A clippy::cloned-ref-to-slice-refs
+python3 -B scripts/spec-for check
+python3 -B scripts/todo-picker.py check
+python3 releasing/check-changelog.py format
+python -B scripts/check-test-sleeps.py
+dprint check <changed Markdown files>
+cargo fmt --check
+git diff --check <base> <tip>
+```

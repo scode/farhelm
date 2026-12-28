@@ -2,7 +2,6 @@
 
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
-- [landing 1f7246] `bind-held-prompts-to-clear.md` — Return held messages when a reconnect skips the conversation opened by /clear.
 - [landing 8ee32f] `reopen-bare-command-choices.md` — Let Enter reopen /model and /effort choices after Escape.
 - [complete] `remember-skipped-tracking.md` — Explain skipped conversation tracking after reopening a session.
 - [landing 2338d1] `report-ssh-output-before-exit.md` — Explain early host output on direct and container SSH session failures.
