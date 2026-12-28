@@ -31,7 +31,9 @@ where the reason is known; dated decisions and retired designs are in `spec-lore
 - R-48XTJ: Per-harness and per-provider behavior is decided by exhaustive dispatch in the places the harness and
   provider maps list; shared code never branches on individual harnesses or providers.
 - R-K9N6P: Direct agent integrations use only interfaces documented and intended for that use. Leave unsupported
-  capabilities unavailable.
+  capabilities unavailable. For display only, Codex may use the latest call's reported total as a proxy for context used
+  in the same usage report's model window (R-GB1W8). The field meanings for this calculation may rely on OpenAI's public
+  implementation. No other exception follows.
 - R-Y8JWQ: Choose the right wire design first, then bump the helm–supervisor protocol version if needed; never treat a
   protocol bump as a design downside or distort a wire shape to avoid bumping.
 - R-S6GA7: Once the helm or a supervisor accepts a state-changing request, the server owns the work: a client that goes
@@ -202,9 +204,14 @@ establish support.
 Where a provider documents support for a protocol, use that protocol's specification for standard operations and respect
 capability negotiation. Harness-specific extensions and mode semantics need their own provider documentation.
 
-If the contract is missing or unclear, leave that capability unavailable. Never fill the gap with a private endpoint,
-replayed client traffic, scraped screens, undocumented transcript or state formats, or parsing human-readable output as
-a machine protocol. This rule governs direct integrations. Existing terminal-mode behavior is specified separately.
+For display only, Codex may use the latest call's reported total as a proxy for context used in the same usage report's
+model window (R-GB1W8). The field meanings for this calculation may rely on OpenAI's public implementation. No other
+exception follows.
+
+Except for the Codex display calculation above, if the contract is missing or unclear, leave that capability
+unavailable. Never fill the gap with a private endpoint, replayed client traffic, scraped screens, undocumented
+transcript or state formats, or parsing human-readable output as a machine protocol. This rule governs direct
+integrations. Existing terminal-mode behavior is specified separately.
 
 When existing behavior rests on an unverified assumption, raise it with the maintainer before changing that behavior.
 Don't extend the dependency or weaken permission checks while resolving it.

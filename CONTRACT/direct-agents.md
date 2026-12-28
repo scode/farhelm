@@ -199,12 +199,14 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   and unconfirmed picks with a muted status where it fits (detail). Keep confirmed values available during work, explain
   when idle picks expire and give retry advice once if verification fails. Refuse `/clear` while checking a switch after
   a turn (timing in detail).
-- R-3VV6W: While connected, ready and still open, Antigravity (Farhelm) shows the last available context reading for
-  this run, conversation and model on the prompt strip, even when idle or waiting for an answer (resets and size limits
-  in detail). Use spare space only, dropping the eight segments before the percentage (rounding in detail). Use dim fill
-  and text, amber from 75% and red from 90%. Give exact counts on hover unless that would cover a request or form, and
-  to assistive technology even when the reading doesn't fit. Keep the hover fixed while open. Add no Tab stop or
-  announcements. Infer no token totals or compaction threshold.
+- R-3VV6W: While connected, ready and still open, Antigravity (Farhelm) and Codex (Farhelm) show the last available
+  context reading for this run, conversation and model on the prompt strip, even when idle or waiting for an answer
+  (resets and size limits in detail). Use spare space only, dropping the eight segments before the percentage (rounding
+  in detail). Use dim fill and text, amber from 75% and red from 90%. Give exact counts on hover unless that would cover
+  a request or form, and to assistive technology even when the reading doesn't fit. Keep the hover fixed while open. Add
+  no Tab stop or announcements. Infer no token totals or compaction threshold. Codex shows the latest call's token count
+  as a proxy for context used. Keep a valid reading through supervisor updates when it fits, subject to the usual reset
+  and size limits.
 
 **Durability and the transcript**
 
@@ -1341,6 +1343,9 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::agent_restart_keeps_the_choices_
 
 ### R-3VV6W: Context beside the prompt
 
+Codex shows the latest call's token count as a proxy for context used. Keep a valid reading through supervisor updates
+when it fits, subject to the usual reset and size limits. The count includes instructions and can lag the conversation.
+
 Show how much of the context window the agent last reported using, as `Context 42%`. Divide tokens used by the reported
 capacity and round the percentage down. Show eight segments to its left at every level that fits (R-F20D9). Round the
 displayed percentage to the nearest eighth, ties up, filling none at 0%, all at 100% and one to seven otherwise. Empty
@@ -1359,6 +1364,8 @@ including when other data needs the space in the session metadata (R-MG4R6). Omi
 compaction marker.
 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::context_uses_only_the_space_left_on_the_strip,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::codex_context_survives_reattach_and_idle,
+test:crates/farhelm-supervisor/src/direct_agent/codex/tests.rs::context_reports_the_latest_call_only,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::context_keeps_its_eight_segments_through_changes_of_level,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::context_help_freezes_until_the_next_hover,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::context_yields_to_requests_and_forms,

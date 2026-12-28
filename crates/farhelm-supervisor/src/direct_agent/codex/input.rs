@@ -599,6 +599,9 @@ impl CodexDriver {
                     }
                     let next = turn.successor.take();
                     turn.finish = next.as_ref().and_then(|next| next.finish);
+                    // The reading could be the intervening goal's, even
+                    // if both turns used the same model.
+                    self.settings.context = None;
                     self.settings
                         .replace_reroute(next.and_then(|next| next.reroute), out);
                 }
@@ -694,6 +697,11 @@ impl CodexDriver {
         let Some(id) = params["turnId"].as_str() else {
             return;
         };
+        // A completed turn can still own a pending reply. Only a
+        // reroute of the live peer restores evidence for the meter.
+        if self.input.containment_turn(self.active_turn.as_deref()) == Some(id) {
+            self.settings.context_interrupted = false;
+        }
         if self.active_turn.as_deref() == Some(id) {
             self.settings.rerouted(params, out);
         } else if let Some(next) = self
@@ -726,6 +734,10 @@ impl CodexDriver {
                         return Ok(());
                     }
                 } else {
+                    // The finished predecessor no longer accepts usage.
+                    // Track continuity from here, not when the delayed
+                    // reply finally lets us publish this successor.
+                    self.settings.context_interrupted = self.recovery.is_some();
                     open.successor = Some(ObservedTurn {
                         id: peer.to_owned(),
                         started_at_ms: out.event_time.unwrap_or_default(),
@@ -751,6 +763,10 @@ impl CodexDriver {
                 .candidate_at = out.event_time;
         } else {
             self.lose_switch(out);
+            // This is a newly observed peer start. Re-publishing an
+            // earlier candidate in publish_observed must not do this:
+            // its reroute could still have fallen in the gap.
+            self.settings.context_interrupted = self.recovery.is_some();
             self.begin_turn(None, out.event_time.unwrap_or_default(), None, out);
         }
         Ok(())

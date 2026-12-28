@@ -2110,3 +2110,201 @@ fn unknown_updates_log_only_the_method_once() {
         assert_eq!(event.fields["message"], "Unhandled Codex update");
     }
 }
+
+/// The thread total includes earlier calls. Cached input and reasoning are
+/// already included in the last call's input and output respectively.
+fn usage(turn: &str) -> Value {
+    json!({"method":"thread/tokenUsage/updated","params":{
+        "threadId":"root","turnId":turn,"tokenUsage":{
+            "total":{"totalTokens":300_000,"inputTokens":290_000,"outputTokens":10_000,
+                "cachedInputTokens":500,"reasoningOutputTokens":100},
+            "last":{"totalTokens":42_000,"inputTokens":40_000,"outputTokens":2_000,
+                "cachedInputTokens":500,"reasoningOutputTokens":100},
+            "modelContextWindow":100_000
+        }
+    }})
+}
+
+/// Usage has exactly one observable effect. Existing viewers and a viewer
+/// joining now must see the same metadata without another prompt or write.
+fn expect_context(driver: &mut CodexDriver, message: Value, expected: Option<(u64, u64)>) {
+    let mut before = driver.view();
+    before.meta.context =
+        expected.map(|(used, size)| farhelm_proto::direct_agent::ContextUsage { used, size });
+    let mut out = step(driver, message);
+    assert_eq!(driver.view(), before);
+    assert_eq!(
+        std::mem::take(&mut out.events),
+        [Event::SessionMetaUpdated(before.meta)]
+    );
+    assert!(out.is_empty());
+}
+
+/// Context tracks the latest call, even when compaction shrinks it.
+/// A genuinely full call is valid. Repeating a reading must not redraw.
+#[test]
+fn context_reports_the_latest_call_only() {
+    let mut driver = running();
+    expect_context(&mut driver, usage("one"), Some((42_000, 100_000)));
+    assert!(step(&mut driver, usage("one")).is_empty());
+    for (used, size) in [(100_000, 100_000), (4_000, 100_000), (4_000, 200_000)] {
+        let mut message = usage("one");
+        let sample = &mut message["params"]["tokenUsage"];
+        sample["modelContextWindow"] = json!(size);
+        sample["last"]["totalTokens"] = json!(used);
+        sample["last"]["inputTokens"] = json!(used - 2_000);
+        expect_context(&mut driver, message, Some((used, size)));
+    }
+}
+
+/// Waiting for a permission decision leaves the same call on screen.
+/// Opening the request must keep the reading available on reconnect.
+#[test]
+fn context_survives_a_permission_wait() {
+    let mut driver = running();
+    expect_context(&mut driver, usage("one"), Some((42_000, 100_000)));
+    let reading = driver.view().meta.context;
+    step(&mut driver, access(json!(3), "root", "one"));
+    assert_eq!(driver.open_work().waiting, 1);
+    assert_eq!(driver.view().meta.context, reading);
+}
+
+/// An invalid pair says nothing. In contrast a valid pair with no
+/// credible breakdown can be a synthetic fill reporting only the delta.
+/// Keeping the old reading then would imply it still describes the call.
+#[test]
+fn context_distinguishes_bad_pairs_from_synthetic_fills() {
+    let mut driver = running();
+    let reading = Some((42_000, 100_000));
+    expect_context(&mut driver, usage("one"), reading);
+    let before = driver.view();
+    for path in [
+        "/params/tokenUsage/last/totalTokens",
+        "/params/tokenUsage/modelContextWindow",
+    ] {
+        for bad in [
+            Value::Null,
+            json!(-1),
+            json!(1.5),
+            json!("4"),
+            json!(u64::MAX),
+        ] {
+            let mut message = usage("one");
+            *message.pointer_mut(path).unwrap() = bad;
+            assert!(step(&mut driver, message).is_empty());
+        }
+    }
+    for pair in [
+        json!({}),
+        json!({"modelContextWindow":100}),
+        json!({"last":{"totalTokens":1}}),
+        json!({"last":{"totalTokens":0},"modelContextWindow":0}),
+        json!({"last":{"totalTokens":2},"modelContextWindow":1}),
+    ] {
+        let mut message = usage("one");
+        message["params"]["tokenUsage"] = pair;
+        assert!(step(&mut driver, message).is_empty());
+    }
+    assert_eq!(driver.view(), before);
+    for last in [
+        json!({"totalTokens":2_000,"inputTokens":0,"outputTokens":0}),
+        json!({"totalTokens":0,"inputTokens":0,"outputTokens":0}),
+        json!({"totalTokens":5,"inputTokens":0,"outputTokens":5}),
+        json!({"totalTokens":5,"inputTokens":6,"outputTokens":-1}),
+        json!({"totalTokens":5,"inputTokens":4,"outputTokens":2}),
+        json!({"totalTokens":5,"inputTokens":5}),
+        json!({"totalTokens":5,"outputTokens":1}),
+        json!({"totalTokens":5,"inputTokens":i64::MAX,"outputTokens":1}),
+    ] {
+        let mut message = usage("one");
+        message["params"]["tokenUsage"]["last"] = last;
+        expect_context(&mut driver, message.clone(), None);
+        assert!(step(&mut driver, message).is_empty());
+        expect_context(&mut driver, usage("one"), reading);
+    }
+}
+
+/// A plausible number cannot establish ownership of a turn. In
+/// particular a notification before the start reply must not be
+/// buffered and applied once the launch prompt is accepted.
+#[test]
+fn context_requires_a_confirmed_root_and_current_turn() {
+    let (mut driver, start) = starting_turn();
+    step(
+        &mut driver,
+        json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":"one"}}}),
+    );
+    assert_eq!(driver.unconfirmed_conversation(), Some("root"));
+    assert!(step(&mut driver, usage("one")).is_empty());
+    step(
+        &mut driver,
+        json!({"id":start["id"],"result":{"turn":{"id":"one"}}}),
+    );
+    assert_eq!(driver.view().conversation.as_deref(), Some("root"));
+    for (field, value) in [
+        ("threadId", Some("child")),
+        ("turnId", Some("stale")),
+        ("threadId", None),
+        ("turnId", None),
+    ] {
+        let mut message = usage("one");
+        if let Some(id) = value {
+            message["params"][field] = json!(id);
+        } else {
+            message["params"].as_object_mut().unwrap().remove(field);
+        }
+        assert!(step(&mut driver, message).is_empty());
+    }
+    assert!(driver.view().meta.context.is_none());
+    expect_context(&mut driver, usage("one"), Some((42_000, 100_000)));
+    let scan = start_scan(&mut driver);
+    assert!(driver.view().meta.context.is_none());
+    live_step(&mut driver, usage("one"));
+    assert!(driver.view().meta.context.is_none());
+    let last = history(&mut driver, scan, "completed", json!([]));
+    activity(&mut driver, last, json!({"type":"idle"}));
+    step(&mut driver, settings_update("root"));
+    assert!(driver.view().meta.context.is_none());
+    step(
+        &mut driver,
+        json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":"next"}}}),
+    );
+    // The policy report above completes recovery, but lacks the effort
+    // field needed to confirm the model. Usage can't supply that evidence.
+    assert!(step(&mut driver, usage("next")).is_empty());
+    let mut report = settings_update("root");
+    let settings = &mut report["params"]["threadSettings"];
+    settings["effort"] = settings["reasoningEffort"].take();
+    settings.as_object_mut().unwrap().remove("reasoningEffort");
+    step(&mut driver, report);
+    assert!(driver.view().meta.context.is_none());
+    expect_context(&mut driver, usage("next"), Some((42_000, 100_000)));
+}
+
+/// Each effort appears twice in the menu but once in the saved catalog.
+/// A legal catalog can therefore leave no room for a live metadata update.
+/// Usage alone must not replace the viewer's options with a shorter list.
+#[test]
+fn context_never_trims_the_model_menu() {
+    let efforts: Vec<_> = (0..400)
+        .map(|i| json!({"reasoningEffort":format!("{i:0180}")}))
+        .collect();
+    let mut driver = opening_with_models(
+        json!([{"model":"example","hidden":false,"supportedReasoningEfforts":efforts}]),
+    );
+    step(&mut driver, json!({"id":6,"result":opened()}));
+    let start = sent(&send(&mut driver, "first", PromptIntent::Default, None), 0);
+    step(
+        &mut driver,
+        json!({"id":start["id"],"result":{"turn":{"id":"one"}}}),
+    );
+    assert!(!crate::direct_agent::transcript::context_fits(
+        &driver.view().meta
+    ));
+    assert!(step(&mut driver, usage("one")).is_empty());
+    assert!(driver.view().meta.context.is_some());
+    let mut fill = usage("one");
+    fill["params"]["tokenUsage"]["last"] = json!({"totalTokens":2000});
+    assert!(step(&mut driver, fill).is_empty());
+    assert!(driver.view().meta.context.is_none());
+}

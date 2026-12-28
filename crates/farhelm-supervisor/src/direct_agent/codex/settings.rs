@@ -7,10 +7,15 @@
 //!
 //! Model discovery is local to this provider and run. It supplies the slash
 //! menu and attachment capabilities, never the helm's launch catalog.
+//!
+//! Context follows the effective model, including a turn-only reroute.
+//! Keep it alongside the settings so the viewer sees a model change and
+//! the loss of the old reading in the same metadata replacement.
 
 use farhelm_proto::direct_agent::{
-    ConfigCategory, ConfigChoice, ConfigOption, DIRECT_AGENT_MAX_LIST, DirectAgentOutput,
-    MidTurnBehavior, ModeInfo, NoticeKind, SelectionPhase, SessionMeta, UnverifiedSelection,
+    ConfigCategory, ConfigChoice, ConfigOption, ContextUsage, DIRECT_AGENT_MAX_LIST,
+    DirectAgentOutput, MidTurnBehavior, ModeInfo, NoticeKind, SelectionPhase, SessionMeta,
+    UnverifiedSelection,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -20,7 +25,7 @@ use super::{Call, CodexDriver, MAX_PENDING, root_id};
 use crate::{
     direct_agent::{
         driver::{Effects, LaunchPlan},
-        transcript::fits_stream_id,
+        transcript::{context_fits, fits_stream_id},
     },
     store::DirectConfigOverrides,
 };
@@ -144,6 +149,18 @@ struct Sent {
     check: Option<Check>,
 }
 
+impl Sent {
+    /// Whether this only changes the effort of `active`, the model Codex
+    /// last reported. A reading then fits both the old and the new pair.
+    fn keeps(&self, active: &Option<String>) -> bool {
+        self.requested.model == *active
+            && self
+                .before
+                .as_ref()
+                .is_some_and(|before| before.model == *active)
+    }
+}
+
 /// Only an accepted local start can own a check. Completion can retire
 /// its turn while the RPC is outstanding. Keep the local turn number
 /// and root until settlement so adoption can check both identities.
@@ -191,6 +208,45 @@ impl Reroute {
     }
 }
 
+/// Codex reports signed counts. Use the stream's range checks too,
+/// both on live input and when reading an optional checkpoint field.
+fn context_pair(used: &Value, size: &Value) -> Option<ContextUsage> {
+    ContextUsage::new(
+        used.as_i64()?.try_into().ok()?,
+        size.as_i64()?.try_into().ok()?,
+    )
+}
+
+/// Freeze the two field names independently of the viewer protocol.
+/// A damaged reading costs only the meter, never the session. Zero
+/// usage can't have come from a call with positive input.
+mod saved_context {
+    use super::*;
+
+    /// Keep format 13 independent of any future additions to ContextUsage.
+    pub(super) fn serialize<S: serde::Serializer>(
+        context: &Option<ContextUsage>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        context
+            .map(|pair| json!({"used":pair.used,"size":pair.size}))
+            .serialize(serializer)
+    }
+
+    /// Accept only the exact object a format 13 writer can produce.
+    /// In particular, don't decode positional arrays as field pairs.
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<ContextUsage>, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        Ok(value
+            .as_object()
+            .filter(|fields| fields.len() == 2)
+            .and_then(|_| context_pair(&value["used"], &value["size"]))
+            .filter(|pair| pair.used > 0))
+    }
+}
+
 /// The checkpoint retains all three stages of a pick. `pending` belongs
 /// to the next start, `sent` to an unconfirmed start and `saved` to the
 /// last confirmed switch. The reported thread settings can differ from
@@ -204,6 +260,20 @@ pub(super) struct Settings {
     guarded: Option<bool>,
     active: Pair,
     reroute: Option<Reroute>,
+    /// Latest call on the effective model. An unsent pick has no
+    /// bearing on this reading or the model that produced it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "saved_context"
+    )]
+    pub(super) context: Option<ContextUsage>,
+    /// Output may have skipped a turn-only reroute. A thread settings
+    /// report establishes the defaults but can't reconstruct that turn.
+    /// Keep this separate from clock uncertainty: an intact replay can
+    /// have no timestamps. It affects only the meter.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) context_interrupted: bool,
     pending: Option<Pair>,
     sent: Option<Sent>,
     /// For display only. In particular, this says nothing about media
@@ -360,6 +430,8 @@ impl Settings {
         self.unverified = None;
         self.retry_model = None;
         self.reroute = None;
+        self.context = None;
+        self.context_interrupted = false;
         if let Some(report) = Pair::reported(result, "reasoningEffort") {
             self.active = report;
             if !request.confirmed_by(&self.active) {
@@ -385,7 +457,7 @@ impl Settings {
     /// observed. Replace the candidate's media capabilities before a
     /// held steer can reach the newly identified turn.
     pub(super) fn replace_reroute(&mut self, reroute: Option<Reroute>, out: &mut Effects) {
-        self.reroute = reroute;
+        self.set_reroute(reroute);
         if self.reroute.is_some() {
             out.notice(NoticeKind::Info, "Codex switched models for this turn. The next turn still uses the conversation settings.".into());
         }
@@ -419,6 +491,86 @@ impl Settings {
             Some(Reroute::Unknown) => None,
             Some(Reroute::Known(name)) => Some(name),
             None => self.active.model.as_deref(),
+        }
+    }
+
+    /// Before format 13 a resumed goal could already be running at
+    /// adoption. Only a recorded turn override rules out relying on
+    /// defaults in that case. A gap may postdate even that override.
+    pub(super) fn restore_legacy_context(&mut self, uncertain: bool, resumed_goal: bool) {
+        self.context_interrupted = uncertain || (resumed_goal && self.reroute.is_none());
+    }
+
+    /// The model can be known without appearing in the catalog. A
+    /// turn-only override needs an actual turn, including on adoption.
+    /// Only a request that changes the model leaves it in doubt while
+    /// we wait for Codex to confirm the pair.
+    pub(super) fn context_model_known(&self, has_turn: bool) -> bool {
+        !self.context_interrupted
+            && self.guarded.is_some()
+            && self
+                .sent
+                .as_ref()
+                .is_none_or(|sent| sent.keeps(&self.active.model))
+            && self.unverified.is_none()
+            && (has_turn || self.reroute.is_none())
+            && self.current_model().is_some_and(|id| !id.trim().is_empty())
+    }
+
+    /// Both entering a reroute and returning to the thread defaults
+    /// can change which window the meter would describe.
+    fn set_reroute(&mut self, reroute: Option<Reroute>) {
+        if self.reroute.is_none() && reroute.is_none() {
+            return;
+        }
+        let before = self.current_model().map(str::to_owned);
+        self.reroute = reroute;
+        if self.current_model() != before.as_deref() {
+            self.context = None;
+        }
+    }
+
+    /// A settings report changes the thread defaults. During a reroute
+    /// those won't take effect until the turn ends.
+    fn set_active(&mut self, pair: Pair) {
+        if self.reroute.is_none() && pair.model != self.active.model {
+            self.context = None;
+        }
+        self.active = pair;
+    }
+
+    /// Use only the latest call as a display proxy for occupancy
+    /// (R-GB1W8). Codex can synthesize a window fill whose total is
+    /// just the increment. A plausible pair without a consistent call
+    /// breakdown therefore clears the meter. A broken pair tells us
+    /// nothing. Cached input and reasoning are already counted.
+    pub(super) fn usage(&mut self, usage: &Value, out: &mut Effects) {
+        let last = &usage["last"];
+        let Some(pair) = context_pair(&last["totalTokens"], &usage["modelContextWindow"]) else {
+            return;
+        };
+        let normal = matches!(
+            (last["inputTokens"].as_i64(), last["outputTokens"].as_i64()),
+            (Some(input), Some(output)) if input > 0 && output >= 0
+                && input.checked_add(output) == last["totalTokens"].as_i64()
+        );
+        self.set_context(normal.then_some(pair), true, out);
+    }
+
+    /// A usage-only change must never displace settings. Keep it for a
+    /// later snapshot even when the full live update wouldn't fit.
+    pub(super) fn set_context(
+        &mut self,
+        context: Option<ContextUsage>,
+        steer: bool,
+        out: &mut Effects,
+    ) {
+        if self.context != context {
+            self.context = context;
+            let meta = self.meta(steer);
+            if context_fits(&meta) {
+                out.event(DirectAgentOutput::SessionMetaUpdated(meta));
+            }
         }
     }
 
@@ -508,7 +660,14 @@ impl Settings {
     /// Only the prompt leaving the queue can consume a choice. Neither a
     /// retraction, an unsolicited turn nor a steer enters this path.
     pub(super) fn start(&mut self, params: &mut Value) {
+        self.context_interrupted = false;
         if let Some(requested) = self.pending.take() {
+            // The request can take effect before its reply. No report
+            // from the old model can resolve the uncertainty. A change
+            // of effort alone keeps the model and its window.
+            if requested.model != self.active.model {
+                self.context = None;
+            }
             params["model"] = json!(requested.model);
             if let Some(effort) = &requested.effort {
                 params["effort"] = json!(effort);
@@ -546,7 +705,7 @@ impl Settings {
         if let Some(report) = Pair::reported(settings, "effort") {
             self.report(report, end_offset, out);
         } else {
-            self.active = Pair::default();
+            self.set_active(Pair::default());
             if let Some(sent) = &mut self.sent {
                 sent.report_at = None;
             } else {
@@ -559,7 +718,7 @@ impl Settings {
     /// Both sources of settings evidence use the same comparison and
     /// persistence rules. Only the notification can prove permissions.
     fn report(&mut self, report: Pair, end_offset: u64, out: &mut Effects) {
-        self.active = report;
+        self.set_active(report);
         self.unverified = None;
         self.retry_model = None;
         if let Some(sent) = &mut self.sent {
@@ -619,17 +778,21 @@ impl Settings {
     /// A reroute expires with the turn. Confirmation of the thread's
     /// defaults can outlive it, even with no next prompt waiting.
     pub(super) fn ended(&mut self, out: &mut Effects) {
-        self.reroute = None;
+        self.set_reroute(None);
         self.publish(false, out);
     }
 
     /// The strip outlives the editor. Withdraw both sent and unsent
-    /// picks for attached viewers just as a fresh snapshot would.
+    /// picks and the meter on exit or failure. With no pick to withdraw
+    /// the replacement is subject to the ordinary usage-only size check.
     pub(super) fn abandon_switch(&mut self, out: &mut Effects) {
         let sent = self.sent.take();
         let pending = self.pending.take();
         if sent.is_some() || pending.is_some() {
+            self.context = None;
             self.publish(false, out);
+        } else {
+            self.set_context(None, false, out);
         }
     }
 
@@ -642,6 +805,7 @@ impl Settings {
                 .and_then(|p| p.model)
                 .or(self.retry_model.take());
             self.retry_model = known.filter(|id| Some(id) == sent.requested.model.as_ref());
+            self.context = None;
             self.active = Pair::default();
             self.unverified = Some(sent.requested);
             out.notice(NoticeKind::Warning, "Codex may have applied the change, but Farhelm couldn't confirm it. Restart keeps the last confirmed choice. Choose the model or effort again to retry.".into());
@@ -684,6 +848,7 @@ impl Settings {
     /// default effort in its picker row.
     pub(super) fn meta(&self, steer: bool) -> SessionMeta {
         let mut meta = SessionMeta {
+            context: self.context,
             mid_turn_behavior: MidTurnBehavior::Steer,
             audio_supported: self.supports_audio(steer),
             ..SessionMeta::default()

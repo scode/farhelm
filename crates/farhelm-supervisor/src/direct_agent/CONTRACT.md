@@ -589,6 +589,11 @@ path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v12/"
 tag = "permanent"
 reason = "checkpoint format 12 goldens and their expected views (permanent surface, never regenerated)"
 
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v13/"
+tag = "permanent"
+reason = "checkpoint format 13 goldens and their expected views (permanent surface, never regenerated)"
+
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
@@ -647,6 +652,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   prompts and derived IDs in detail). Keep Codex's pending decisions, exact proposals and linked workers across
   adoption. Save recovery bounds and correlation without saving raw history. Format 12 keeps Codex switch checks and
   their deadlines and both sets of MCP startup failures. Settle an accepted format 11 switch after replay (detail).
+  Format 13 adds optional Codex context for the current run, conversation and model. Refuse the field under earlier
+  headers even if null. Discard an unusable reading without losing the session. Preserve whether lost output or an early
+  resumed goal could hide a turn-only reroute. Refuse this flag under earlier headers even if false or null (detail).
 - R-HADPJ: Refuse an unreadable checkpoint (one a newer supervisor wrote, or a malformed, truncated or hostile blob)
   without a panic and leave its host untouched (authoritative Unknown unless Error applies under R-BDDCN); an unreadable
   or unfittable event in a readable checkpoint becomes one notice, never a silent gap.
@@ -705,11 +713,13 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   changes and answer order in detail).
 - R-GB1W8: Codex keeps client and server IDs separate and fails on ambiguous messages or unanswered setup requests. Keep
   routine MCP startup quiet. Show failures once per attempt and root warnings safely. For unknown root updates give one
-  compatibility notice and log only a safe method identifier (detail). On ACP unhandled agent updates show once as a dim
-  notice, unhandled agent requests are refused (except under a waiting request's ID, R-FW5K0), and non-protocol output
-  is noticed a few times then skipped, though a broken JSON line can count as lost output, which is always noticed, or
-  make later permission requests be cancelled (R-2G0T3; detail). Consume session info and usage quietly. Keep only valid
-  context for the current ready run, conversation and model (validation and resets in detail).
+  compatibility notice and log only a safe method identifier (detail). Codex accepts only a consistent latest-call
+  breakdown for the confirmed root's active turn and known effective model, as a display proxy (R-K9N6P, exclusions,
+  resets and recovery in detail). On ACP unhandled agent updates show once as a dim notice, unhandled agent requests are
+  refused (except under a waiting request's ID, R-FW5K0), and non-protocol output is noticed a few times then skipped,
+  though a broken JSON line can count as lost output, which is always noticed, or make later permission requests be
+  cancelled (R-2G0T3; detail). Consume session info and usage quietly. Keep only valid context for the current ready
+  run, conversation and model (validation and resets in detail).
 - R-FW5K0: Codex root forms require explicit submission and can be nonblocking. Refuse secret or ambiguous questions. On
   a connection that was offered ACP forms, hold each form of the open turn for the user and answer its request exactly
   once, in the agent's own names and types. Refuse a malformed one as invalid, cancel one that comes outside the
@@ -914,8 +924,8 @@ renamed, retyped or removed, and a change that cannot keep that is a new format 
 golden blobs are adopted by a real runtime against a real host, not only decoded, and are never regenerated: a new
 format adds its own beside them.
 
-This build writes format 12. The launch kind selects the driver. Its protocol must match the checkpoint's, and only
-formats 11 and 12 can name `codex`. Keep the run tag, request counter and outstanding calls with their absolute
+This build writes format 13. The launch kind selects the driver. Its protocol must match the checkpoint's, and only
+formats 11 through 13 can name `codex`. Keep the run tag, request counter and outstanding calls with their absolute
 deadlines, provider ID, root and confirmation state, active turn ID, initial prompt ID, failure and warning state and
 YOLO latch across adoption. Refuse inconsistent setup phases and repeated outstanding request IDs. Continue from the
 saved step, even partway through an opening reply. Never initialize an established connection again.
@@ -937,6 +947,13 @@ the viewer ID from the run, conversation and the key for the turn and item. Keep
 replies in that conversation. A later withdrawal must still reach the same row even when the driver has evicted the
 item. After a gap, skip a range of revisions for surviving plans and thoughts as well as answers. A viewer may have seen
 updates the supervisor missed.
+
+Format 13 adds optional Codex context for the current run, conversation and model. Refuse the field under earlier
+headers even if null. Discard an unusable reading without losing the session. Restore it only for the same confirmed
+root and unambiguous effective model outside gap recovery. Apply the retained journal tail in order before showing the
+reading (R-GB1W8). Format 13 also remembers when missing output or a goal already running at resume could hide a
+turn-only reroute. Refuse this flag under earlier headers even if false or null. Thread defaults alone cannot restore
+the reading for such a turn. Wait for a fresh reroute identifying its model or a new turn with known settings.
 
 Format 12 keeps the Codex switch check (R-A6JEC), including its root, local start, verified prior pair if known, retry
 state, pending call, absolute read and queue deadlines and any unverified attempt. Refuse format 12 fields and call
@@ -1002,7 +1019,7 @@ what viewers see; and in the record of unwritten messages, the user's response t
 question in the transcript or `set_aside` is an ordinary event. Check the three fields' presence in raw JSON and refuse
 each under formats 1–7, even when null, false, zero or empty, and refuse that message kind there too (R-HADPJ). Adopting
 formats 1–7 starts with no forms offered and no question waiting: such a connection was never told that it may ask, and
-an adoption never tells it. Under formats 8–12 the waiting questions are held to the stream's bounds and to the rest of
+an adoption never tells it. Under formats 8–13 the waiting questions are held to the stream's bounds and to the rest of
 the state. A question on a connection never offered forms, outside the ready session's open turn or after that turn's
 cancel, with an ID this run did not mint for it, or sharing the agent's request ID with another question or a permission
 request makes the checkpoint unreadable (R-HADPJ).
@@ -1027,7 +1044,7 @@ the call's whole action again (R-2G0T3).
 
 Format 7 also keeps the ID the app gave a waiting prompt (`crates/farhelm-proto/src/direct_agent/CONTRACT.md`, R-QEZRK),
 optional, as a frozen field of `AcpState.queued`'s entries. Under formats before 7 refuse even a null one on a waiting
-prompt (R-HADPJ), and derive the missing IDs as above. On a waiting prompt under formats 7–12, an ID that isn't a valid
+prompt (R-HADPJ), and derive the missing IDs as above. On a waiting prompt under formats 7–13, an ID that isn't a valid
 stream ID makes the checkpoint unreadable (R-HADPJ). In the transcript and `set_aside` it is an ordinary part of the
 event, so an event with such an ID counts as one that can't be read (R-HADPJ).
 
@@ -1036,13 +1053,13 @@ Format 6 is still read and adopted. Its only addition to format 5's frozen state
 refuse even an empty or null list on a waiting prompt (R-HADPJ), and restore waiting prompts without recordings. The
 transcript's `UserPrompt` events and those in `set_aside` carry the list as a tolerant part. Drop it there when reading
 formats 1–5, and in any format when it can't be read or doesn't fit its prompt, and keep the prompt. On a waiting prompt
-under formats 6–12, such a list makes the checkpoint unreadable (R-HADPJ).
+under formats 6–13, such a list makes the checkpoint unreadable (R-HADPJ).
 
 Format 5 is still read and adopted. Its only addition to format 4's frozen state is optional `requested_at_ms` on each
 `PermissionWait` in `AcpState.permissions`. Under formats 1–4 refuse even a null field of that name in a wait (R-HADPJ)
 and restore waits with unknown start times. In both the transcript and the copy set aside during a load (`set_aside`),
 clear `TurnFinished.finished_at_ms` to `None` when reading formats 1–4. Earlier writers could date old output at
-reconnect. Formats 5–12 keep the observations in the embedded events (R-FTVTY). Tool starts live only there. An orderly
+reconnect. Formats 5–13 keep the observations in the embedded events (R-FTVTY). Tool starts live only there. An orderly
 stop saves again only for outstanding input or changes to the undelivered list (R-4TAK1), so observations since the last
 checkpoint can disappear on adoption. Never date them again from the replay.
 
@@ -1052,7 +1069,7 @@ IDs from launch selectors, `AcpState`'s saved pair and pending fallback, and the
 in such a run is indistinguishable from the opening defaults, so only a new switch can save a pair for Restart.
 
 Check field presence in the raw JSON. Refuse format 4's fields in either `plan` or `driver` under a format 1–3 header,
-even when false or null. Refuse `open_tools` from formats 1 and 2 under formats 3–12. Override IDs in either object must
+even when false or null. Refuse `open_tools` from formats 1 and 2 under formats 3–13. Override IDs in either object must
 fit the stream's ID bound. Format 4's optional `accepted_at` on the driver requires a saved pair and cannot exceed the
 checkpoint's output offset. Its absence means zero. Violations make the checkpoint unreadable (R-HADPJ).
 
@@ -1125,6 +1142,11 @@ test:codex/tests.rs::a_failed_interrupt_allows_one_explicit_retry,
 test:codex/tests.rs::a_late_interrupt_error_cannot_rearm_a_new_turn,
 test:checkpoint/tests.rs::format_eleven_blobs_match_the_golden_fixtures,
 test:checkpoint/tests.rs::format_twelve_blobs_match_the_golden_fixtures,
+test:checkpoint/tests.rs::format_thirteen_blobs_match_the_golden_fixtures,
+test:checkpoint/tests.rs::codex_context_requires_format_thirteen,
+test:runtime/tests/codex.rs::codex_context_follows_the_retained_tail,
+test:runtime/tests.rs::format_thirteen_acp_golden_checkpoints_are_adopted,
+test:runtime/tests/codex.rs::format_thirteen_codex_golden_checkpoints_are_adopted,
 test:checkpoint/tests.rs::switch_checks_require_format_twelve,
 test:checkpoint/tests.rs::mcp_failures_require_format_twelve,
 test:runtime/tests/codex.rs::mcp_failures_survive_adoption_during_clear,
@@ -1326,6 +1348,7 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_flooding_age
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::no_step_sends_more_than_the_declared_bound,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_oversized_body_sheds_its_oldest_transcript,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_full_checkpoint_omits_only_context,
+test:checkpoint/tests.rs::a_full_codex_checkpoint_omits_only_context,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_transcript_drops_its_oldest_events_past_its_budget,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::oversized_events_are_split_or_cut_to_fit,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_largest_answered_question_is_kept_whole,
@@ -2030,9 +2053,21 @@ conversation, with fixed wording if its text can't be shown safely. Never log ra
 
 Decline MCP elicitation and return a failed dynamic tool call with empty content. Refuse external token refresh,
 attestation and other unsupported methods without trying them. Keep child activity and permissions separate (R-ZE9PQ,
-R-2G0T3). Only notifications for the root can change its turn or settings. Quietly consume status, name and token-usage
-reports. Fail on a settings update without a usable thread ID (R-3CZP5). Treat a malformed or oversized message or a
-journal gap as lost output (R-2G0T3).
+R-2G0T3). Only notifications for the root can change its turn or settings. Fail on a settings update without a usable
+thread ID (R-3CZP5). Treat a malformed or oversized message or a journal gap as lost output (R-2G0T3).
+
+Quietly consume status, name and token-usage reports. Accept context only from the ready, confirmed root's active turn
+outside gap recovery with an unambiguous effective model. Use the latest call's total and the window in the same report,
+both nonnegative signed 64-bit integers with a positive window at least as large as the count. Ignore invalid pairs. For
+a valid pair require positive input and nonnegative output counts for that call whose sum equals its total. Otherwise
+clear the reading, since a synthetic window fill can report only the increment. Suppress unchanged readings. Retain the
+reading across turns until R-3VV6W requires a reset or model attribution becomes uncertain. Keep a valid reading through
+supervisor updates when it fits, subject to the usual reset and size limits.
+
+Require explicit matching `threadId` and `turnId` in `thread/tokenUsage/updated`. Never buffer a report for later
+confirmation. Use `tokenUsage.last.totalTokens` and `tokenUsage.modelContextWindow` for display only (R-K9N6P). Check
+`last.inputTokens` plus `last.outputTokens` without signed 64-bit overflow. Cached input and reasoning already count
+toward those two fields. Accept decreases and window changes. Publishing metadata adds no activity of its own (R-R1Z4Y).
 
 Consume root `mcpServer/startupStatus/updated` reports of `starting` and `ready` silently. Neither adds activity of its
 own (ordinary live lines still count under R-R1Z4Y), adds a work row nor spends the compatibility notice. Forget any
@@ -2082,6 +2117,7 @@ waiting form it names (R-FW5K0). One that names anything else, a permission requ
 An unhandled request under the ID of one that still waits gets no refusal. It ends the session's protocol (R-FW5K0).
 
 enforced_by: test:codex/requests/tests.rs::unsupported_callbacks_get_their_own_negative_results,
+test:crates/farhelm-supervisor/src/direct_agent/codex/tests.rs::context_reports_the_latest_call_only,
 test:codex/tests.rs::mcp_startup_is_quiet_until_a_server_fails,
 test:codex/tests.rs::mcp_cancellation_during_a_turn_stop_is_unexpected,
 test:codex/open.rs::mcp_failures_follow_only_the_accepted_root,

@@ -12667,6 +12667,13 @@ async fn format_twelve_acp_golden_checkpoints_are_adopted() {
     adopts_acp_goldens(12).await;
 }
 
+/// The writer changed for both drivers. A new supervisor must still
+/// continue each ACP exchange from the same point on its original host.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_thirteen_acp_golden_checkpoints_are_adopted() {
+    adopts_acp_goldens(13).await;
+}
+
 /// Exercise every ACP fixture introduced through the split turn.
 async fn adopts_acp_goldens(format: u16) {
     adopts_golden_launches_and_clears(format).await;
@@ -12871,14 +12878,14 @@ async fn a_saved_switch_cannot_be_ahead_of_its_checkpoint() {
 async fn an_unreadable_checkpoint_leaves_the_host_alone() {
     let host = host(
         "exec cat >/dev/null",
-        b"FHDA\x00\x0dfrom the future".to_vec(),
+        b"FHDA\x00\x0efrom the future".to_vec(),
     )
     .await;
     let handle = DirectAgentHandle::start(host.config.clone());
     until(&handle, "the refusal", |status| {
         matches!(
             &status.link,
-            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 13")
+            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 14")
         )
     })
     .await;
@@ -13064,7 +13071,7 @@ async fn a_host_that_becomes_unusable_ends_its_viewers() {
     let stored = takeover
         .checkpoint(
             info.end,
-            b"FHDA\x00\x0dfrom the future".to_vec(),
+            b"FHDA\x00\x0efrom the future".to_vec(),
             &mut |_| {},
         )
         .await

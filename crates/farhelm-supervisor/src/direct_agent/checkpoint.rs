@@ -102,6 +102,10 @@
 //! journal replay the driver must settle such a switch without waiting for
 //! a reply that cannot come.
 //!
+//! Format 13 adds optional context to Codex's frozen settings. Older
+//! readers would refuse the entire session on seeing the new field.
+//! An unusable reading in format 13 costs only that reading.
+//!
 //! ## Restored blobs are untrusted
 //!
 //! The blob comes back from a process on the same machine that the
@@ -109,9 +113,9 @@
 //! other input crossing a boundary (R-N3SAM, R-VTYRT, R-4QTDA): the size
 //! is checked before parsing, every list the runtime keeps is bounded
 //! again, every restored event is validated and fitted to the stream's
-//! bounds, and anything that fails is either dropped with a notice in its
-//! place (an event) or makes the whole blob unreadable (the format's own
-//! structure). An unreadable blob leaves the host unavailable and intact:
+//! bounds, and a damaged event is replaced with a notice. A malformed
+//! frozen field makes the whole blob unreadable, except for the optional
+//! reading above. An unreadable blob leaves the host unavailable and intact:
 //! never killed, never overwritten (`super::runtime`).
 
 use base64::Engine as _;
@@ -173,6 +177,9 @@ pub(crate) const FORMAT_V11: u16 = 11;
 /// The first format with a Codex settings read and its retry state.
 pub(crate) const FORMAT_V12: u16 = 12;
 
+/// The first format that can resume a Codex context reading.
+pub(crate) const FORMAT_V13: u16 = 13;
+
 /// The most a checkpoint this build writes may hold. Well under the agent
 /// host's `MAX_CHECKPOINT` (16 MiB): the budgets below keep a checkpoint
 /// far smaller in practice. An encoder that exceeds it sheds context,
@@ -205,12 +212,12 @@ pub(crate) const MAX_INTENT_BYTES: usize = 2 * 1024 * 1024;
 /// The most stderr lines kept for an error excerpt.
 pub(crate) const MAX_STDERR_TAIL: usize = 5;
 
-// ---- Formats 1 to 12 --------------------------------------------------------------
+// ---- Formats 1 to 13 --------------------------------------------------------------
 //
 // Frozen: R-AE47K. Fields are never renamed, retyped or removed, and none
 // is added without a new format. The outer body keeps format 1's shape.
 
-/// The common body, as this build writes it (in format 12).
+/// The common body, as this build writes it (in format 13).
 #[derive(Debug, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CheckpointV1Out {
@@ -415,12 +422,12 @@ impl Unreadable {
     /// newer build that writes a format this one knows keeps its frozen
     /// fields as they were (R-AE47K), so this build still reads it.
     pub(crate) fn is_newer_format(&self) -> bool {
-        matches!(self, Self::Format(format) if *format > FORMAT_V12)
+        matches!(self, Self::Format(format) if *format > FORMAT_V13)
     }
 }
 
 /// Encode a body as a checkpoint of the format this build writes,
-/// [`FORMAT_V12`]. Over [`CHECKPOINT_BUDGET`], omit the optional context
+/// [`FORMAT_V13`]. Over [`CHECKPOINT_BUDGET`], omit the optional context
 /// reading, then the set-aside transcript of an interrupted history load,
 /// then the oldest transcript events, marking the drop.
 ///
@@ -429,7 +436,7 @@ pub(crate) fn encode(mut body: CheckpointV1Out) -> Vec<u8> {
     loop {
         let mut blob = Vec::with_capacity(64 * 1024);
         blob.extend_from_slice(&MAGIC);
-        blob.extend_from_slice(&FORMAT_V12.to_be_bytes());
+        blob.extend_from_slice(&FORMAT_V13.to_be_bytes());
         serde_json::to_writer(&mut blob, &body).expect("a checkpoint body always encodes");
         if blob.len() <= CHECKPOINT_BUDGET {
             return blob;
@@ -484,7 +491,7 @@ pub(crate) fn decode(blob: &[u8]) -> Result<Restored, Unreadable> {
             .and_then(only_format_one)
             .and_then(|restored| intents_fit(FORMAT_V1, restored))
             .and_then(|restored| driver_fits(FORMAT_V1, restored)),
-        FORMAT_V2..=FORMAT_V12 => decode_body(version, &blob[6..])
+        FORMAT_V2..=FORMAT_V13 => decode_body(version, &blob[6..])
             .and_then(|restored| intents_fit(version, restored))
             .and_then(|restored| driver_fits(version, restored)),
         other => Err(Unreadable::Format(other)),

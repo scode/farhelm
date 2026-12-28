@@ -200,6 +200,9 @@ impl CodexDriver {
         self.settings.opened(plan, result, end_offset, out);
         if let Some((_, turn)) = self.resume_turn.take() {
             self.turn_started(&json!({"turn":{"id":turn}}), out)?;
+            // Before verification we kept only the goal's identity.
+            // Its model may already differ from the thread defaults.
+            self.settings.context_interrupted = true;
         }
         self.opened_input(plan, now_ms, out)
     }
@@ -537,6 +540,35 @@ mod tests {
         assert_eq!(start["params"]["threadId"], "conv-1");
         assert_eq!(start["params"]["input"][0]["text"], "fix the build");
         assert!(driver.queued_prompts().is_empty());
+    }
+
+    /// A goal can reroute before the resume reply. Even a usage
+    /// report after adoption can't tell us which model it came from.
+    /// A new matching reroute supplies that missing evidence.
+    #[test]
+    fn an_early_goal_needs_fresh_model_evidence_for_context() {
+        let plan = fixture_plan();
+        let mut driver = resume(&plan);
+        receive(
+            &mut driver,
+            &plan,
+            json!({"method":"turn/started","params":{"threadId":"conv-1","turn":{"id":"goal"}}}),
+        );
+        let route = json!({"method":"model/rerouted","params":{"threadId":"conv-1","turnId":"goal","toModel":"other"}});
+        receive(&mut driver, &plan, route.clone());
+        let mut result = opened("conv-1");
+        result["thread"]["status"] = json!({"type":"active","activeFlags":[]});
+        answer(&mut driver, &plan, Call::Resume, result);
+        let usage = json!({"method":"thread/tokenUsage/updated","params":{
+            "threadId":"conv-1","turnId":"goal","tokenUsage":{
+                "modelContextWindow":100000,"last":{"totalTokens":42000,"inputTokens":40000,"outputTokens":2000}
+            }
+        }});
+        assert!(receive(&mut driver, &plan, usage.clone()).is_empty());
+        assert!(driver.view().meta.context.is_none());
+        receive(&mut driver, &plan, route);
+        receive(&mut driver, &plan, usage);
+        assert_eq!(driver.view().meta.context.unwrap().used, 42_000);
     }
 
     /// An answer for another root or a wider sandbox cannot authorize

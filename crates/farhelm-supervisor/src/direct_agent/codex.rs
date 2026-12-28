@@ -228,7 +228,7 @@ fn root_id(thread: &Value) -> Result<&str, String> {
 /// between a missing field and an explicit null. Serde also accepts positional
 /// arrays for structs. Require objects wherever these field names matter.
 pub(super) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String> {
-    use super::checkpoint::{FORMAT_V11, FORMAT_V12};
+    use super::checkpoint::{FORMAT_V11, FORMAT_V12, FORMAT_V13};
 
     if format < FORMAT_V11 {
         return Err("Codex requires format 11".into());
@@ -237,6 +237,11 @@ pub(super) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
     let sent = &settings["sent"];
     if !saved.is_object() || settings.is_array() || sent.is_array() {
         return Err("invalid Codex settings checkpoint".into());
+    }
+    if format < FORMAT_V13
+        && (settings.get("context").is_some() || settings.get("context_interrupted").is_some())
+    {
+        return Err("Codex context requires format 13".into());
     }
     if format < FORMAT_V12 {
         if saved.get("mcp_failures").is_some() || saved.get("early_mcp_failures").is_some() {
@@ -262,6 +267,16 @@ pub(super) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
         return Err("missing Codex switch check".into());
     }
     Ok(())
+}
+
+/// Drop display-only state from the encoder's copy before it has to
+/// discard history. The live driver keeps its reading.
+pub(super) fn omit_context(saved: &mut Value) -> bool {
+    saved
+        .get_mut("settings")
+        .and_then(Value::as_object_mut)
+        .and_then(|settings| settings.remove("context"))
+        .is_some()
 }
 
 impl CodexDriver {
@@ -417,6 +432,11 @@ impl CodexDriver {
             _ => return Err("Inconsistent Codex recovery request.".into()),
         }
         state.settings.validate()?;
+        // The reading can outlive its turn, but never a loss of evidence
+        // about the root or model. Discard it before journal replay.
+        if !state.context_ready() {
+            state.settings.context = None;
+        }
         state.validate_opening()?;
         state.validate_mcp_failures()?;
         state.projection.validate()?;
@@ -739,6 +759,17 @@ impl CodexDriver {
         }
     }
 
+    /// Both a saved reading and a fresh one need the same root and
+    /// model evidence. A pending clear still belongs to the old root.
+    fn context_ready(&self) -> bool {
+        self.confirmed
+            && self.phase() == DriverPhase::Ready
+            && self.recovery.is_none()
+            && self
+                .settings
+                .context_model_known(self.active_turn.is_some())
+    }
+
     /// A child can change settings and run turns on this stream. Its
     /// events say nothing about which work the root is doing or allowing.
     fn notification(
@@ -826,10 +857,18 @@ impl CodexDriver {
                 self.user_message(params, now_ms, out)?;
             }
             "model/rerouted" => self.reroute_turn(params, out),
-            "serverRequest/resolved"
-            | "thread/status/changed"
-            | "thread/tokenUsage/updated"
-            | "thread/name/updated" => {}
+            "thread/tokenUsage/updated" => {
+                // A pending submission can keep the completed turn on
+                // screen until its reply arrives. Its reports are stale.
+                if let Some(turn) = params["turnId"].as_str()
+                    && self.active_turn.as_deref() == Some(turn)
+                    && !self.input.switch_completed()
+                    && self.context_ready()
+                {
+                    self.settings.usage(&params["tokenUsage"], out);
+                }
+            }
+            "serverRequest/resolved" | "thread/status/changed" | "thread/name/updated" => {}
             _ if self
                 .projection
                 .notification(self.run_tag, method, params, out) => {}
@@ -1196,6 +1235,9 @@ impl DirectAgentDriver for CodexDriver {
         }
         out.event_time = None;
         self.input.lose_continuity(out);
+        self.settings.context_interrupted = true;
+        self.settings
+            .set_context(None, self.input.active().is_some(), out);
         // Even an exact prompt echo recovered from history can't tell
         // us whether another turn changed the defaults in the gap.
         self.lose_switch(out);
@@ -1314,6 +1356,23 @@ impl DirectAgentDriver for CodexDriver {
     fn forget_prompt(&mut self, _id: &str) {}
 
     fn restore_prompts(&mut self, restored: &mut Restored) -> Result<(), String> {
+        // A steer adds a prompt to a goal without starting it. Only
+        // the saved launch distinguishes a possible early resume from
+        // a fresh thread. An observed successor started after opening.
+        if restored.format < super::checkpoint::FORMAT_V13
+            && let Some(turn) = self.input.active()
+        {
+            let resumed_goal = turn.turn == 1
+                && self.root.is_some()
+                && self.root == restored.plan.conversation
+                && self.input.successor_id().is_none();
+            // A successor published after a delayed reply has a new
+            // local number and can lose its predecessor's gap marker.
+            let possible_loss =
+                turn.uncertain || (turn.turn > 1 && self.projection.legacy_gap_possible());
+            self.settings
+                .restore_legacy_context(possible_loss, resumed_goal);
+        }
         // Only the runtime has the saved launch plan here. A damaged
         // checkpoint must not aim an interrupt at a different thread
         // or turn an outstanding named resume into a fresh start.
@@ -1365,6 +1424,9 @@ impl DirectAgentDriver for CodexDriver {
     }
 
     fn on_restored(&mut self, format: u16, _unrecorded_loss: bool, ended: bool, out: &mut Effects) {
+        if ended {
+            self.settings.context = None;
+        }
         if format == super::checkpoint::FORMAT_V11 {
             // The older on_end left picks in place, and no later step
             // reaches a session that is already over.

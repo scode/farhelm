@@ -1360,7 +1360,6 @@ fn context_keeps_its_eight_segments_through_changes_of_level() {
         let dim = theme::color(theme::TERMINAL.ansi[7]).opacity(0.8);
         let amber = theme::color(theme::TERMINAL.ansi[3]);
         let red = theme::color(theme::DARK.danger);
-        let empty = theme::color(theme::DARK.border);
         for (used, size, percent, count, ink) in [
             (0, 100, 0, 0, dim),
             (442_500, 1_048_576, 42, 3, dim),
@@ -1376,32 +1375,106 @@ fn context_keeps_its_eight_segments_through_changes_of_level() {
                 context: ContextUsage::new(used, size),
                 ..SessionMeta::default()
             }));
-            assert_eq!(
-                h.context_parts(&format!("Context {percent}%")),
-                (true, true)
-            );
-            let gauge = test_support::bounds(h.cx, GAUGE);
-            assert_eq!(gauge.size, gpui::size(px(54.), px(9.)));
-            let mut boxes = h.cx.update(|window, _| {
-                let at = gauge.scale(window.scale_factor());
-                test_support::painted_boxes(window)
-                    .into_iter()
-                    .filter(|b| {
-                        at.contains(&b.bounds.center()) && b.bounds.size.width < at.size.width
-                    })
-                    .filter_map(|b| Some((b.bounds.left().as_f32(), b.fill?.as_solid()?)))
-                    .collect::<Vec<_>>()
-            });
-            boxes.sort_by(|a, b| a.0.total_cmp(&b.0));
-            assert_eq!(boxes.len(), 8, "{percent}%: {boxes:?}");
-            for (i, (_, color)) in boxes.into_iter().enumerate() {
-                assert_eq!(
-                    color,
-                    if i < count { ink } else { empty },
-                    "{percent}% segment {i}"
-                );
-            }
+            assert_gauge(&mut h, percent, count, ink);
         }
+    });
+}
+
+/// Check each segment's painted fill. A correct percentage alone can hide a stale gauge or warning color.
+#[track_caller]
+fn assert_gauge(h: &mut Harness<'_>, percent: u8, count: usize, ink: gpui::Hsla) {
+    let empty = theme::color(theme::DARK.border);
+    assert_eq!(
+        h.context_parts(&format!("Context {percent}%")),
+        (true, true)
+    );
+    let gauge = test_support::bounds(h.cx, GAUGE);
+    assert_eq!(gauge.size, gpui::size(px(54.), px(9.)));
+    let mut boxes = h.cx.update(|window, _| {
+        let at = gauge.scale(window.scale_factor());
+        test_support::painted_boxes(window)
+            .into_iter()
+            .filter(|b| at.contains(&b.bounds.center()) && b.bounds.size.width < at.size.width)
+            .filter_map(|b| Some((b.bounds.left().as_f32(), b.fill?.as_solid()?)))
+            .collect::<Vec<_>>()
+    });
+    boxes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(boxes.len(), 8, "{percent}%: {boxes:?}");
+    for (i, (_, color)) in boxes.into_iter().enumerate() {
+        assert_eq!(
+            color,
+            if i < count { ink } else { empty },
+            "{percent}% segment {i}"
+        );
+    }
+}
+
+/// Codex can finish a turn while the desktop is disconnected. The idle snapshot must replace the
+/// last live reading even if the agent never sends another update. While a turn runs, even a long
+/// queue on a narrow strip must keep its count and leave the exact reading accessible.
+#[test]
+fn codex_context_survives_reattach_and_idle() {
+    with_real_text_system(|cx| {
+        let mut h =
+            harness_with_sessions(cx, direct_sessions_for(LaunchHarness::CodexDirect), vec![]);
+        h.cx.simulate_resize(gpui::size(px(PANE.0), px(640.)));
+        h.cx.simulate_accessibility_activation();
+        let mut meta = SessionMeta {
+            mid_turn_behavior: MidTurnBehavior::Steer,
+            ..reported(["Codex", "Low", "Guarded"].map(Some))
+        };
+        h.attach(advertising(snapshot(vec![], None, vec![]), meta.clone()));
+        assert!(h.idles());
+        h.heard_context(None);
+        h.send(turn_one_started());
+        h.send(queue_updated(&["waiting"; 16], 1));
+        assert_eq!(h.only_line(QUEUED_ID).text.as_ref(), "16 queued");
+        let dim = theme::color(theme::TERMINAL.ansi[7]).opacity(0.8);
+        for (used, percent, count, ink) in [
+            (42_000, 42, 3, dim),
+            (75_000, 75, 6, theme::color(theme::TERMINAL.ansi[3])),
+            (90_000, 90, 7, theme::color(theme::DARK.danger)),
+        ] {
+            meta.context = ContextUsage::new(used, 100_000);
+            h.send(DirectAgentOutput::SessionMetaUpdated(meta.clone()));
+            assert_gauge(&mut h, percent, count, ink);
+            assert_eq!(h.only_line(QUEUED_ID).text.as_ref(), "16 queued");
+        }
+        h.pane_width(320.);
+        h.present();
+        assert_eq!(h.context_parts(""), (false, false));
+        h.heard_context(Some("Context · 90,000 of 100,000 tokens"));
+        let queued = h.only_line(QUEUED_ID);
+        assert_eq!(queued.text.as_ref(), "16 queued");
+        // Intersecting with the clip rectangle rounds fractional text
+        // widths. Compare the edges so that rounding can't look like clipping.
+        assert_eq!(queued.visible_bounds.origin, queued.bounds.origin);
+        assert_eq!(queued.visible_bounds.right(), queued.bounds.right());
+        assert_eq!(queued.visible_bounds.bottom(), queued.bounds.bottom());
+
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        h.heard_context(None);
+        h.pane_width(PANE.0);
+        meta.context = ContextUsage::new(42_000, 100_000);
+        h.attach(advertising(
+            snapshot(vec![turn_one_started(), turn_one_done()], None, vec![]),
+            meta,
+        ));
+        assert!(h.idles());
+        assert_gauge(&mut h, 42, 3, dim);
+        let exact = "Context · 42,000 of 100,000 tokens";
+        h.heard_context(Some(exact));
+        let at = test_support::center(h.cx, GAUGE);
+        h.rest_on(at);
+        assert!(!h.tooltip_shown());
+        advance(h.cx, crate::layers::HOVER_DELAY);
+        h.present();
+        assert!(test_support::drawn(h.cx, "tooltip-card"));
+        let shown =
+            h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+                .unwrap();
+        assert_eq!(shown.text.as_ref(), exact);
     });
 }
 
