@@ -6,7 +6,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`replace-history`](reports/replace-history.report.md) landed 2026-12-26 in #6894: Explain conversation loss in Replace with.
 - [`visible-yolo`](reports/visible-yolo.report.md) landed 2026-12-26 in #6923: Show a switch to YOLO before launching.
 - [`resize-history`](reports/resize-history.report.md) landed 2026-12-26 in #6926: Keep terminal history when resizing.
-- [`mac-release-test-evidence`](reports/mac-release-test-evidence.report.md) landed 2026-12-27 in #6934, #6935, #6941: Check Mac update and relaunch evidence, judge zoom consistently and show which component timed out.
 - [`recipe-delete-keeps-snapshots`](reports/recipe-delete-keeps-snapshots.report.md) landed 2026-12-27 in #6940: Keep usable Tensorlake snapshots on Cancel and restore survivors after failed recipe deletion.
 - [`chat-restart-missing-folder-test`](reports/chat-restart-missing-folder-test.report.md) landed 2026-12-27 in #6942: Test that Restart refused for a missing or repointed folder keeps the original chat agent connected.
 - [`mac-dictation-activation-modifiers`](reports/mac-dictation-activation-modifiers.report.md) landed 2026-12-27 in #6944: Ignore modifiers held on Mac activation until released and pressed again for dictation.
