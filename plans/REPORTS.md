@@ -9,7 +9,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`recipe-delete-keeps-snapshots`](reports/recipe-delete-keeps-snapshots.report.md) landed 2026-12-27 in #6940: Keep usable Tensorlake snapshots on Cancel and restore survivors after failed recipe deletion.
 - [`recover-waiting`](reports/recover-waiting.report.md) landed 2026-12-27 in #6951: Recover waiting messages after a host reboot.
 - [`mac-activation`](reports/mac-activation.report.md) landed 2026-12-27 in #6956: Use the first Mac click only to activate Farhelm.
-- [`terminal-lost-input-warnings`](reports/terminal-lost-input-warnings.report.md) landed 2026-12-27 in #6965, #6972: Keep input-loss warnings after reconnect and refuse terminal pastes over 8 MiB before sending.
 - [`uncertain-launch-and-restart-notices`](reports/uncertain-launch-and-restart-notices.report.md) landed 2026-12-27 in #6970, #6971: Warn when Restart may have succeeded or an unconfirmed environment launch also fails cleanup.
 - [`chat-cancel-file-checks`](reports/chat-cancel-file-checks.report.md) landed 2026-12-27 in #6980: Cancel pending file checks when leaving chat without interrupting downloads or copies.
 - [`switcher-highlight-stability`](reports/switcher-highlight-stability.report.md) landed 2026-12-27 in #6983: Keep Enter from switching targets after a session disappears or an exact template match arrives.
