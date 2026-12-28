@@ -75,6 +75,9 @@ const MAX_SEGMENTS: usize = 5;
 /// Everything a row needs to draw: the editor, the dialog its handlers reach it through, and what the store holds.
 pub(super) struct Rows<'a> {
     pub(super) editor: &'a Editor,
+    /// Changing modes or picking a suggestion can erase the same text as removing a row.
+    pub(super) edited_flags: bool,
+    pub(super) edited_model: bool,
     /// The drawn editor, which every row control's handler acts on only while it is still the open one.
     pub(super) drawn: &'a DrawnEditor,
     pub(super) palette: &'a Palette,
@@ -217,7 +220,7 @@ impl Rows<'_> {
     }
 
     /// One field the template sets (the old `FieldEditor`): its controls, the read-only hint, its refusal, and its ✕.
-    pub(super) fn field(&self, field: Field) -> AnyElement {
+    pub(super) fn field(&self, field: Field, discards: bool) -> AnyElement {
         let fields = &self.editor.draft.fields;
         let refusal = field
             .refusal(fields, &self.issues)
@@ -271,6 +274,7 @@ impl Rows<'_> {
         )
         .content("✕")
         .tier(Tier::FieldRemove)
+        .discards(discards)
         .busy(self.busy())
         .on_click(super::on_editor(self.drawn, move |editor, window, cx| {
             editor.remove(field, window, cx)
@@ -485,13 +489,19 @@ impl Rows<'_> {
         let help = HoverHelp::tooltip(format!("Choose the {label} for this template"));
         let id = format!("templates-{}", field.key());
         let drawn = self.drawn.clone();
+        // The available agent determines whether approvals fit in segments.
+        // The same non-Custom choices clear the flags in either presentation.
+        let drops_flags = |value: &V| {
+            field == Field::Permissions && self.edited_flags && Some(value) != chosen.as_ref()
+        };
         let control = if chosen.is_some() && (2..=MAX_SEGMENTS).contains(&options.len()) {
             options
                 .into_iter()
                 .fold(
                     RadioGroup::new(id, label, help.clone(), Role::Group),
                     |group, (value, text)| {
-                        group.option(RadioOption::new(text, help.clone(), value))
+                        let discards = drops_flags(&value);
+                        group.option(RadioOption::new(text, help.clone(), value).discards(discards))
                     },
                 )
                 .chosen(chosen)
@@ -509,8 +519,9 @@ impl Rows<'_> {
             let entries: Vec<SelectOption> = options
                 .iter()
                 .enumerate()
-                .map(|(index, (_, text))| {
+                .map(|(index, (value, text))| {
                     SelectOption::new(index.to_string(), text.clone(), help.clone())
+                        .discards(drops_flags(value))
                 })
                 .collect();
             let values: Vec<V> = options.into_iter().map(|(value, _)| value).collect();
@@ -587,6 +598,17 @@ impl Rows<'_> {
                             Role::Button,
                         )
                         .tier(Tier::Neutral)
+                        .discards(
+                            self.edited_model
+                                && self
+                                    .editor
+                                    .draft
+                                    .fields
+                                    .model
+                                    .as_ref()
+                                    .and_then(Option::as_ref)
+                                    != Some(&id),
+                        )
                         .content(host_text::element(&shown))
                         .busy(self.busy())
                         .on_click(super::on_editor(self.drawn, move |editor, window, cx| {
@@ -789,6 +811,7 @@ impl Rows<'_> {
         let kind = destination_choice(
             "templates-destination-type",
             chosen,
+            false,
             help,
             move |kind, window, cx| {
                 let github = kind == DestinationKind::Checkout;

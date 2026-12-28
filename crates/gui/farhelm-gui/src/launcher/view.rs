@@ -250,7 +250,7 @@ pub(super) fn show(
             // Restart with.
             keeps_focus_on_empty_click: true,
             returns_to: ReturnTo::Opener,
-            // Close the command results first, as the narrow popover does, so Escape preserves the template draft.
+            // Close and Escape dismiss results first. The template name survives that first press.
             // While a setting or template write is out, the answer keeps the launcher open.
             on_dismiss: Some(Rc::new(move |window, cx| {
                 let Some(launcher) = dismissing.upgrade() else {
@@ -909,6 +909,15 @@ pub(crate) struct Launcher {
     pub(super) resume: TextInputState,
     /// Cancel's focus handle, where Restart with starts.
     pub(super) cancel_focus: gpui::FocusHandle,
+    /// Return from an approval card without giving Enter to the command field or to Launch.
+    card_return: gpui::FocusHandle,
+    /// Free-form model and effort have no spelling history. Keep their opening values so a
+    /// prefilled Clone or Restart with can still return to Cancel before the user edits them.
+    opening_model: Option<String>,
+    opening_effort: String,
+    /// The same words typed for another registration are a new edit. Built-in
+    /// agents sharing a catalog can carry a prefilled ID across unchanged.
+    opening_owner: (Option<LaunchHarness>, Option<String>),
     layer: Option<LayerId>,
     /// The YOLO question for a launch the helm refused because its host asks first, from the refusal until it is
     /// answered or the draft changes (`yolo_question`).
@@ -1207,6 +1216,13 @@ impl Launcher {
             .unwrap_or_default();
         let checkout = checkout::CheckoutState::new(&repository, window, cx);
         Launcher {
+            opening_model: draft.agent.model.clone(),
+            opening_effort: draft.agent.custom_effort.clone(),
+            opening_owner: (
+                draft.agent.harness.map(LaunchHarness::model_catalog),
+                draft.agent.custom_agent.clone(),
+            ),
+            card_return: cx.focus_handle(),
             draft,
             id: cx.entity_id(),
             store: store.clone(),
@@ -2488,7 +2504,55 @@ impl Launcher {
         self.changed(cx);
     }
 
-    /// Cancel and Close: close the launcher, discarding its draft.
+    /// An agent switch can empty both inputs without the user typing anything.
+    /// Restart with holds the agent and restores the opening values on Reset,
+    /// so clearing a prefill there still counts as an edit.
+    fn agent_text_edits(&self) -> (bool, bool) {
+        let agent = &self.draft.agent;
+        let switched = agent.harness.map(LaunchHarness::model_catalog) != self.opening_owner.0
+            || agent.custom_agent != self.opening_owner.1;
+        let restores = matches!(self.draft.mode, Mode::RestartWith(_));
+        let model = (restores || agent.model.as_ref().is_some_and(|id| !id.is_empty()))
+            && (switched || agent.model != self.opening_model);
+        let effort = (restores || !agent.custom_effort.is_empty())
+            && (switched || agent.custom_effort != self.opening_effort);
+        (model, effort)
+    }
+
+    /// Reset clears the command query and Agent settings, including an unfinished model.
+    /// Only Restart with also clears the conversation selector.
+    fn reset_discards(&self, cx: &App) -> bool {
+        let draft = &self.draft;
+        let (model, effort) = self.agent_text_edits();
+        !self.search.text(cx).is_empty()
+            || self.has_model_input()
+            || model
+            || effort
+            || draft.origins.wrapper == TextOrigin::Edited
+            || draft.origins.flags == TextOrigin::Edited
+            || (matches!(draft.mode, Mode::RestartWith(_)) && !draft.conversation.is_empty())
+    }
+
+    /// Both tabs survive switching, even if a field is folded or its agent no longer offers it.
+    /// The first message and conversation are one-time inputs. Neither has a stored value to recover.
+    fn discards_writing(&self, cx: &App) -> bool {
+        let draft = &self.draft;
+        self.reset_discards(cx)
+            || !draft.prompt.is_empty()
+            || !draft.conversation.is_empty()
+            || draft.origins.command == TextOrigin::Edited
+            || draft.origins.resume == TextOrigin::Edited
+            || draft.name.is_touched()
+            || draft.folder.is_touched()
+            || draft
+                .folder_aside
+                .as_ref()
+                .is_some_and(|(folder, _)| folder.is_touched())
+            || self.repository_edited()
+            || self.checkout.has_unsaved_setup(cx)
+    }
+
+    /// Footer Cancel discards the whole draft, even when header Close would only dismiss the panel.
     ///
     /// Refused while a permanent YOLO answer's host write is out, as Escape is (the dialog's dismissal hook), even after
     /// an edit retired its question: closing then would let the write change the host's setting with nothing left to
@@ -3001,6 +3065,7 @@ impl Launcher {
                                 Role::Button,
                             )
                             .tier(Tier::Neutral)
+                            .discards(true)
                             .on_click(on_launcher(cx.weak_entity(), Launcher::clear_prompt)),
                         )
                         .into_any_element(),
@@ -4084,9 +4149,19 @@ impl Render for Launcher {
             self.footer_lines_height.set(px(0.));
         }
 
-        // Cancel and Close refuse while the YOLO question's host write or Save as template's save is out
-        // (`Launcher::cancel`), and are drawn busy then.
+        // Cancel and the dismissal hook both refuse while the YOLO question's host write or
+        // Save as template's save is out. Show both exits as busy until the reply.
         let closing_held = holding || self.template_saving(cx);
+        let panel_writing = self
+            .save_panel
+            .as_ref()
+            .is_some_and(|panel| panel.read(cx).has_name(cx));
+        let writing = self.discards_writing(cx);
+        // These replacements open controls without submitting. The coordinator still requires
+        // a named replacement to be drawn and eligible in the current layer.
+        crate::focus::card_replacement(&self.more_options_focus, window, cx);
+        crate::focus::card_replacement(&self.save_template_focus, window, cx);
+        crate::focus::card_replacement(&self.recipe_builds.open_settings, window, cx);
         let mut answers = vec![
             Button::new(
                 "launcher-cancel",
@@ -4096,6 +4171,7 @@ impl Render for Launcher {
             )
             .tier(Tier::Neutral)
             .focus(&self.cancel_focus)
+            .discards(!closing_held && (writing || panel_writing))
             .busy(closing_held)
             .on_click(on_launcher(weak.clone(), Launcher::cancel)),
         ];
@@ -4116,6 +4192,7 @@ impl Render for Launcher {
                     Role::Button,
                 )
                 .tier(Tier::Ghost)
+                .discards(!holding && self.reset_discards(cx))
                 // Busy while the YOLO question's host write is out, as the old button was disabled while busy.
                 .busy(holding)
                 .on_click(on_launcher(weak.clone(), Launcher::reset_choices)),
@@ -4195,7 +4272,24 @@ impl Render for Launcher {
         if let Some(source) = self.source_title(cx) {
             title = title.text(" · ").host(&source);
         }
-        let (command, guidance, command_anchor) = self.command_header(palette, window, cx);
+        let (command, guidance, command_anchor) =
+            self.command_header(writing && !panel_writing, palette, window, cx);
+        let pane = self.command_pane_active(window, cx);
+        // The header acts on one layer at a time. Announce the same step its
+        // dismissal hook will take, even when the button stays in place.
+        let (close_label, close_help) = if self.search_open(window, cx) {
+            ("Close search results", "Close search results")
+        } else if pane {
+            ("Clear highlighted item", "Clear the highlighted item")
+        } else if self.save_panel.is_some() {
+            (
+                "Close Save as template",
+                "Return to the session launcher without saving",
+            )
+        } else {
+            ("Close session launcher", "Discard this session setup")
+        };
+        let layer = self.layer;
         // Across the top of the launcher, pinned while the body scrolls, as the old sticky banner was.
         let escalation = self.escalation_band(holding, palette, window, cx);
         let mut frame = DialogFrame::new("launcher", title, body, answers)
@@ -4203,10 +4297,26 @@ impl Render for Launcher {
             .width(px(WIDTH))
             .flat_margin_when_wide()
             .close(
-                "Close session launcher",
-                HoverHelp::tooltip("Discard this session setup"),
+                close_label,
+                HoverHelp::tooltip(close_help),
                 closing_held,
-                on_launcher(weak.clone(), Launcher::cancel),
+                move |_, window, cx| {
+                    if let Some(layer) = layer {
+                        layers::dismiss(layer, window, cx);
+                    }
+                },
+            )
+            // A Linux mouse-down would blur the field and dismiss the results before mouse-up
+            // ran the hook. The narrow popover's anchor already includes Close.
+            .close_keeps_focus_on_press(pane)
+            .close_discards(
+                !closing_held
+                    && !pane
+                    && if self.save_panel.is_some() {
+                        panel_writing
+                    } else {
+                        writing
+                    },
             );
         // The picker can clip the end of a long host name. Keep the phase out of that
         // label's width budget and in the pinned row even when the form scrolls away.

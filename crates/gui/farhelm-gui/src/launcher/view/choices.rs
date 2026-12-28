@@ -33,7 +33,7 @@ use gpui::{
 
 use super::changed::Changed;
 use super::model_field::RetryAfter;
-use super::{Launcher, row};
+use super::{Launcher, TextOrigin, row};
 use crate::components::{
     Button, CustomFlags, HoverHelp, RadioGroup, RadioOption, Role, Select, SelectOption,
     TextInputState, Tier,
@@ -388,6 +388,18 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let (on_change, on_enter) = (cx.weak_entity(), cx.weak_entity());
+        // Switching agents reloads the wrapper and clears flags and conversation.
+        // Switching custom registrations also clears their free-form model and effort.
+        let draft = &self.draft;
+        let can_switch = !draft.holds(Field::AgentType);
+        let (model_edit, effort_edit) = self.agent_text_edits();
+        let loses_text = !draft.conversation.is_empty()
+            || draft.origins.wrapper == TextOrigin::Edited
+            || draft.origins.flags == TextOrigin::Edited
+            || effort_edit;
+        let edited_model = draft.agent.model_owner.is_some() && model_edit;
+        let catalog = self.catalog.as_deref();
+        let model = &self.model_field;
         let option = |harness| {
             let label = harness_label(harness);
             let glyph = harness::glyph(harness);
@@ -403,6 +415,13 @@ impl Launcher {
                 label,
                 HoverHelp::tooltip(help),
                 HarnessChoice::BuiltIn(harness),
+            )
+            .discards(
+                can_switch
+                    && draft.agent.harness != Some(harness)
+                    && (loses_text
+                        || model.switch_drops_model_input(harness)
+                        || (edited_model && draft.switch_drops_model(harness, catalog))),
             );
             // An experimental integration keeps its place among its siblings and its plain label as its key, so the
             // chip's id stays `launcher-harness-<label>`, and wears the amber badge, whose word joins its accessible
@@ -457,6 +476,13 @@ impl Launcher {
                 .host(&HostText::from_host(name))
                 .named_by_parent();
                 RadioOption::new("", help, HarnessChoice::Custom(id.to_owned()))
+                    .discards(
+                        can_switch
+                            && draft.agent.custom_agent.as_deref() != Some(id)
+                            && (loses_text
+                                || edited_model
+                                || model.switch_drops_model_input(LaunchHarness::Custom)),
+                    )
                     .catalog_label(id.to_owned(), label.into())
                     .mark(
                         harness::icon(glyph),
@@ -637,6 +663,8 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let permissions = self.draft.agent.permissions;
+        // Only Custom preserves the typed flags.
+        let clears_flags = self.draft.origins.flags == TextOrigin::Edited;
         let offers =
             |permission| harness.is_some_and(|harness| harness.offers_permission(permission));
         let mut group = RadioGroup::new(
@@ -646,14 +674,17 @@ impl Launcher {
             Role::Group,
         );
         if harness.is_none_or(|harness| harness.offers_permission(LaunchPermission::Guarded)) {
-            group = group.option(RadioOption::new(
-                permission_display(Some(LaunchPermission::Guarded)),
-                permission_paragraphs(
-                    "launcher-permissions-Guarded",
-                    &guarded_permission_help(harness),
-                ),
-                Some(LaunchPermission::Guarded),
-            ));
+            group = group.option(
+                RadioOption::new(
+                    permission_display(Some(LaunchPermission::Guarded)),
+                    permission_paragraphs(
+                        "launcher-permissions-Guarded",
+                        &guarded_permission_help(harness),
+                    ),
+                    Some(LaunchPermission::Guarded),
+                )
+                .discards(clears_flags),
+            );
         }
         if harness.is_none_or(|harness| harness.offers_permission(LaunchPermission::Yolo)) {
             group = group.option(
@@ -662,6 +693,7 @@ impl Launcher {
                     HoverHelp::tooltip(permission_tooltip(LaunchPermission::Yolo)),
                     Some(LaunchPermission::Yolo),
                 )
+                .discards(clears_flags)
                 .danger(),
             );
         }
@@ -676,11 +708,14 @@ impl Launcher {
             .into_iter()
             .filter(|permission| offers(*permission))
         {
-            group = group.option(RadioOption::new(
-                permission_display(Some(permission)),
-                HoverHelp::tooltip(permission_tooltip(permission)),
-                Some(permission),
-            ));
+            group = group.option(
+                RadioOption::new(
+                    permission_display(Some(permission)),
+                    HoverHelp::tooltip(permission_tooltip(permission)),
+                    Some(permission),
+                )
+                .discards(clears_flags),
+            );
         }
         let shown = self.displayed_permission();
         let (on_change, on_enter) = (cx.weak_entity(), cx.weak_entity());

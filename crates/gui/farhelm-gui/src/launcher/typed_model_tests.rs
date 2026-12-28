@@ -994,6 +994,70 @@ fn coming_back_to_another_control_leaves_the_field(cx: &mut TestAppContext) {
     }
 }
 
+/// Two agents can share the same custom model ID. A switch that retains
+/// the ID stays eligible as the control the user left before visiting a card.
+#[gpui::test]
+fn a_card_keeps_a_switch_that_preserves_the_model(cx: &mut TestAppContext) {
+    let (_helm, cx) = new_form(cx);
+    test_support::click(cx, "launcher-harness-Antigravity (Farhelm)");
+    type_model(cx, "gemini-preview-x");
+    keys(cx, "tab");
+    assert_eq!(
+        super::view_tests::draft(cx).agent.model.as_deref(),
+        Some("gemini-preview-x")
+    );
+    let card = crate::layers_tests::install_card(
+        cx,
+        std::rc::Rc::new(|_| Some(gpui::point(gpui::px(4.), gpui::px(4.)))),
+    );
+    let target = "launcher-harness-Antigravity";
+    super::replace_with_tests::tab_to_chip(cx, target);
+    card.take_focus(cx);
+    keys(cx, "escape");
+    assert_eq!(test_support::focused_id(cx).as_deref(), Some(target));
+    test_support::click(cx, target);
+    assert_eq!(
+        super::view_tests::draft(cx).agent.harness,
+        Some(LaunchHarness::Antigravity)
+    );
+    assert_eq!(
+        super::view_tests::draft(cx).agent.model.as_deref(),
+        Some("gemini-preview-x")
+    );
+}
+
+/// Bash has no model field. Returning there after a refusal would let Enter
+/// throw away the ID and launch before the user could choose an agent.
+#[gpui::test]
+fn a_card_keeps_a_refused_model(cx: &mut TestAppContext) {
+    let (mut helm, cx) = new_form(cx);
+    let card = crate::layers_tests::install_card(
+        cx,
+        std::rc::Rc::new(|_| Some(gpui::point(gpui::px(4.), gpui::px(4.)))),
+    );
+    type_model(cx, "my-model");
+    keys(cx, "tab");
+    assert!(reason(cx).is_some());
+    for disappear in [false, true] {
+        super::replace_with_tests::tab_to_chip(cx, "launcher-shells-Bash");
+        card.take_focus(cx);
+        if disappear {
+            card.disappear(cx);
+        } else {
+            keys(cx, "escape");
+        }
+        assert_eq!(
+            test_support::focused_id(cx).as_deref(),
+            Some("launcher-search-row")
+        );
+        keys(cx, "enter");
+        assert_eq!(model_text(cx), "my-model");
+        assert!(reason(cx).is_some());
+        assert!(helm.commands().is_empty());
+        assert_eq!(card.answers.get(), 0);
+    }
+}
+
 /// A refusal must name something the user can see and correct, so kept text counts only where the model field is
 /// shown. Specified, in New with `my-model` refused for want of an agent type: Bash, and a command on the Command tab,
 /// each launch without a model; Grok makes Launch ready (its launch would first ask about its hooks), and Codex chosen

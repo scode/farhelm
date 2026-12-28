@@ -1465,6 +1465,17 @@ fn checkout_session(
     info
 }
 
+/// Clone fills the repository itself. Until the user types, returning to Cancel
+/// cannot lose any writing, even though the field already has a value.
+#[gpui::test]
+fn clone_repository_alone_keeps_cancel_safe(cx: &mut TestAppContext) {
+    let draft = LaunchDraft::clone_of(&checkout_session(Some(repo("acme", "bar")), None), Some(1));
+    let (_helm, cx) = launcher_on(cx, draft);
+    super::replace_with_tests::tab_to_chip(cx, "launcher-cancel");
+    let cancel = crate::test_support::focused_handle(cx);
+    assert!(!cx.update(|window, cx| crate::focus::is_destructive(&cancel, window, cx)));
+}
+
 /// R-KEN4X: "Clone of a managed-checkout session starts on a new checkout of that repository, preferring current
 /// association over launch provenance", named `<title>-clone`; R-YVWZJ: "The name field shows the effective name";
 /// R-6F4CH: "choosing an existing folder again restores the source's directory and title" and "choosing the source

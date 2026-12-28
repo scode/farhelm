@@ -137,6 +137,14 @@ impl Text {
     }
 }
 
+/// The sidebar and editor share one decision for this draw. A write holds
+/// departures, while an idle departure can lose spelling that Save normalizes.
+#[derive(Clone, Copy)]
+pub(super) struct DepartureState {
+    pub(super) busy: bool,
+    pub(super) discards: bool,
+}
+
 /// One text input and the subscription that mirrors its edits into the draft; dropping it drops both.
 struct Input {
     state: TextInputState,
@@ -456,6 +464,60 @@ impl Editor {
     /// Whether the input owns the editable spelling of its current value.
     fn edited(&self, which: Text) -> bool {
         self.inputs.get(&which).is_some_and(|input| input.edited)
+    }
+
+    /// A comment or different quoting can parse to exactly the same words.
+    /// The editor still shows that spelling until the field is replaced.
+    fn changed_spelling(&self, input: Text, cx: &App) -> bool {
+        self.edited(input) && self.typed_text(input, cx) != self.draft_text(input)
+    }
+
+    /// Leaving asks only about changes Save can store. Noncanonical flags, wrapper
+    /// spacing and a model that trims back to its saved ID can disappear immediately.
+    pub(super) fn departure_discards(&self, cx: &App) -> bool {
+        (self.changed_spelling(Text::Flags, cx)
+            || self.changed_spelling(Text::Field(Field::Wrapper), cx)
+            || (self.edited(Text::Field(Field::Model)) && self.removal_discards(Field::Model, cx)))
+            && !self.needs_leave_confirmation()
+    }
+
+    /// The row's ✕ removes just that field. Compare against the last saved text, including
+    /// Custom flags under Approvals. A half-typed quote can leave no parsed words at all.
+    fn removal_discards(&self, field: Field, cx: &App) -> bool {
+        let input = if field == Field::Permissions {
+            Text::Flags
+        } else {
+            Text::Field(field)
+        };
+        if self
+            .inputs
+            .get(&input)
+            .is_none_or(|input| input.state.text(cx).is_empty())
+        {
+            return false;
+        }
+        let current = &self.draft.fields;
+        let saved = &self.baseline.fields;
+        match field {
+            Field::Command => current.command != saved.command,
+            Field::Model => current.model != saved.model,
+            Field::Effort => current.effort != saved.effort,
+            Field::Permissions => {
+                (current.permission_flags.is_none() && self.edited(Text::Flags))
+                    || self.changed_spelling(input, cx)
+                    || current.permission_flags != saved.permission_flags
+            }
+            Field::Wrapper => {
+                self.draft.wrapper_input.is_some()
+                    || self.changed_spelling(input, cx)
+                    || current.wrapper_prefix != saved.wrapper_prefix
+            }
+            Field::Resume => current.resume_command != saved.resume_command,
+            Field::Prompt => current.prompt != saved.prompt,
+            Field::Destination => current.destination != saved.destination,
+            Field::Name => current.name != saved.name,
+            Field::Yolo | Field::Agent | Field::Container | Field::Host => false,
+        }
     }
 
     /// Replace the draft's name, as typing it would, for the screenshot golden that shows the leave question.
@@ -1074,13 +1136,14 @@ impl Editor {
     /// or a ⚡ or number-key write.
     pub(super) fn render(
         &mut self,
-        busy: bool,
+        departure: DepartureState,
         bindings: &Bindings,
         catalog: Option<&[LaunchCatalogModel]>,
         weak: &WeakEntity<TemplatesDialog>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<TemplatesDialog>,
     ) -> AnyElement {
+        let busy = departure.busy;
         let palette = theme::palette(cx);
         let hosts: Vec<HostView> = session::current_store(cx)
             .map(|store| {
@@ -1117,6 +1180,8 @@ impl Editor {
         let drawn = DrawnEditor::new(weak, self, cx);
         let rows = rows::Rows {
             editor: self,
+            edited_model: self.writing.is_none() && self.removal_discards(Field::Model, cx),
+            edited_flags: self.writing.is_none() && self.removal_discards(Field::Permissions, cx),
             drawn: &drawn,
             palette,
             hosts: &hosts,
@@ -1186,8 +1251,15 @@ impl Editor {
                 .text_color(theme::color(palette.fg_1))
                 .child("Sets"),
         );
+        let mut has_discard = departure.discards;
         for field in Field::ALL.into_iter().filter(|field| field.is_set(fields)) {
-            pane = pane.child(rows.field(field));
+            let discards = self.writing.is_none() && self.removal_discards(field, cx);
+            has_discard |= discards;
+            pane = pane.child(rows.field(field, discards));
+        }
+        // The template editor saves only on an explicit press. Enter in Name leaves every field alone.
+        if has_discard && let Some(name) = self.name_focus(cx) {
+            focus::card_fallback(&name, window, cx);
         }
         let pane = pane
             .child(self.add_area(busy, &drawn, palette))
@@ -1196,7 +1268,7 @@ impl Editor {
                 "Fields not shown are left as is. Another template can supply choices this one leaves out.",
                 palette,
             ))
-            .child(self.footer(busy, weak, palette, window, cx));
+            .child(self.footer(departure, weak, palette, window, cx));
         // Tracked only so the leave question can ask whether a control is inside the pane. `Keep` means the pane itself
         // never takes focus; a press on its empty space still goes on to the dialog, which takes focus as before.
         focus::track(pane, &self.pane_focus, focus::OnPress::Keep).into_any_element()
@@ -1375,13 +1447,14 @@ impl Editor {
     /// keeping focus, when there is nothing unsaved and while any write of the dialog's is in flight (`busy`).
     fn footer(
         &mut self,
-        busy: bool,
+        departure: DepartureState,
         weak: &WeakEntity<TemplatesDialog>,
         palette: &Palette,
         window: &Window,
         cx: &App,
     ) -> impl IntoElement {
         let (pad_y, pad_x) = metrics::DIALOG_FOOTER_PAD;
+        let busy = departure.busy;
         let band = div()
             .mt_auto()
             .py(pad_y)
@@ -1437,6 +1510,7 @@ impl Editor {
                 Role::Button,
             )
             .tier(Tier::Neutral)
+            .discards(departure.discards)
             .busy(busy)
             .on_click(move |_, window, cx| {
                 let _ = weak.update(cx, |dialog, cx| {

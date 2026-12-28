@@ -202,6 +202,15 @@ impl DialogFrame {
         self
     }
 
+    /// Keep a click on Close from first dismissing an inline panel by blurring its field.
+    /// The release must still see the panel that the user meant to dismiss.
+    pub(crate) fn close_keeps_focus_on_press(mut self, keep: bool) -> Self {
+        if keep {
+            self.close = self.close.map(IconButton::keeps_focus_on_press);
+        }
+        self
+    }
+
     /// A one-line summary under the title (the old `.dialog-summary`): app wording as a string, or a
     /// [`HostSentence`](crate::host_text::HostSentence) when it names a host value (the session a delete removes).
     pub fn summary(mut self, summary: impl Into<Line>) -> Self {

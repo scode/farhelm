@@ -225,6 +225,23 @@ impl Launcher {
     ) -> Option<AnyElement> {
         self.follow_escalation_hold(window, cx);
         let banner = self.escalation.as_ref()?;
+        // Undo restores a snapshot, including the writing that predates the switch.
+        // Protect later edits even when they have nothing to do with permissions.
+        let saved = &banner.escalation.undo;
+        let draft = &self.draft;
+        let drops_edits = self.has_model_input()
+            || (self.discards_writing(cx)
+                && (draft.prompt != saved.prompt
+                    || draft.conversation != saved.conversation
+                    || draft.command != saved.command
+                    || draft.name != saved.name
+                    || draft.folder != saved.folder
+                    || draft.folder_aside != saved.folder_aside
+                    || draft.checkout != saved.checkout
+                    || draft.agent.wrapper != saved.agent.wrapper
+                    || draft.agent.permission_flags != saved.agent.permission_flags
+                    || draft.agent.custom_effort != saved.agent.custom_effort
+                    || draft.agent.model != saved.agent.model));
         let message = HostSentence::new("launcher-escalation-words")
             .text(banner.escalation.message())
             .announced(Live::Assertive);
@@ -286,6 +303,7 @@ impl Launcher {
                 )
                 .tier(Tier::Neutral)
                 .focus(&banner.undo_focus)
+                .discards(!holding && drops_edits)
                 .busy(holding)
                 .on_click(on_launcher(
                     cx.weak_entity(),

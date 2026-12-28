@@ -104,6 +104,7 @@ pub struct MenuItem {
     help_covers_line: bool,
     role: Role,
     danger: bool,
+    discards: bool,
     disabled: bool,
     focus: Option<FocusHandle>,
     on_click: Option<Handler>,
@@ -159,6 +160,7 @@ impl MenuItem {
             help_covers_line: false,
             role,
             danger: false,
+            discards: false,
             disabled: false,
             focus: None,
             on_click: None,
@@ -274,6 +276,13 @@ impl MenuItem {
     /// escaped, as for hover help that names one.
     pub fn description_sentence(mut self, description: HostSentence) -> Self {
         self.description = Some(Line::Sentence(description));
+        self
+    }
+
+    /// A neutral-looking choice can still erase writing. Keep its appearance
+    /// and ordinary arrow navigation independent from approval return.
+    pub(crate) fn discards(mut self, discards: bool) -> Self {
+        self.discards = discards;
         self
     }
 
@@ -596,7 +605,7 @@ impl RenderOnce for MenuItem {
         // The help is already in the description composed above, so here it is the tooltip alone.
         let item =
             super::with_hover_help(item, &self.id, &self.help, false, Some(&focus), window, cx);
-        let item = focus::track_button(item, &focus, on_press, self.danger, false);
+        let item = focus::track_button(item, &focus, on_press, self.danger || self.discards, false);
         let item = super::activate_on_click(
             super::activate_on_enter_or_space(item, key_handler),
             handler,

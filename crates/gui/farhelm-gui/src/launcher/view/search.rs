@@ -701,13 +701,19 @@ impl Launcher {
         self.search_box.list.close(window, cx);
     }
 
-    /// Give the command list its first Escape before the dialog closes. Its popover handles this itself when narrow.
+    /// Close and Escape both put the command results or highlight away first. Escape reaches the narrow
+    /// popover directly, but Close belongs to the dialog, even when the popover covers part of it.
+    pub(super) fn command_pane_active(&self, window: &Window, cx: &App) -> bool {
+        self.search_open(window, cx) || self.search_box.start_highlight.is_some()
+    }
+
+    /// Tell the dismissal hook whether this press was the command pane's.
     pub(super) fn dismiss_command_pane(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.search_box.inline_results && self.search_box.start_highlight.is_none() {
+        if !self.command_pane_active(window, cx) {
             return false;
         }
         self.close_search(window, cx);
@@ -752,6 +758,7 @@ impl Launcher {
     /// nothing; that relies on the launcher being drawn in every frame its dialog is, as the model field does.
     pub(super) fn command_header(
         &mut self,
+        protect_draft: bool,
         palette: &theme::Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -793,6 +800,28 @@ impl Launcher {
         });
         let field = div()
             .id("launcher-search-row")
+            // Enter in the field itself can launch. Its pinned row stays in view even when the
+            // user has scrolled past the field whose writing Cancel would discard.
+            .when(
+                protect_draft || self.card_return.is_focused(window),
+                |row| {
+                    crate::components::return_stop(
+                        row,
+                        "launcher-search-row",
+                        &self.card_return,
+                        Role::Region,
+                        command_title(&self.draft.mode).into(),
+                        crate::components::Ring {
+                            ink: None,
+                            inset_x: px(-2.),
+                            inset_y: px(-2.),
+                            radius: metrics::RADIUS_SM,
+                        },
+                        window,
+                        cx,
+                    )
+                },
+            )
             // Tests press the box by where its row is drawn, as they do the other fields' rows.
             .debug_selector(|| "launcher-search-row".into())
             // Kit submits both modified Enter actions in a single-line field. Only plain Enter picks or launches.

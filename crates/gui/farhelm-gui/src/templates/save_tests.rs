@@ -1308,6 +1308,98 @@ fn a_refused_save_is_reported_and_keeps_the_launcher(cx: &mut TestAppContext) {
     assert!(helm.commands().is_empty(), "nothing was retried");
 }
 
+/// Tab to the launcher footer can scroll the name out of view. Read the open panel itself.
+fn panel_name(cx: &mut VisualTestContext) -> String {
+    crate::launcher::view_tests::read(cx, |launcher, _, cx| {
+        launcher
+            .save_panel_for_tests()
+            .expect("Save as template is still open")
+            .read(cx)
+            .typed_name(cx)
+            .to_string()
+    })
+}
+
+/// The launcher's exits and the panel's own Cancel all discard the typed name. The name field
+/// saves on Enter, so the checklist heading takes focus after skipping those exits.
+#[gpui::test]
+fn a_card_keeps_the_template_name(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_on(cx, codex_draft(), &[]);
+    approvals::push(&mut helm, &[approvals::stop("a", "box")], &[]);
+    settle(cx);
+    click(cx, "launcher-save-template");
+    assert!(panel_name_focused(cx));
+    keys(cx, "m i n e");
+    assert_eq!(panel_name(cx), "mine");
+    for target in ["save-template-cancel", "launcher-cancel", "launcher-close"] {
+        crate::launcher::replace_with_tests::tab_to_chip(cx, target);
+        keys(cx, crate::actions::FOCUS_APPROVAL_CHORD);
+        assert_eq!(focused_id(cx).as_deref(), Some("approval-a-from-copy"));
+        if target == "launcher-close" {
+            approvals::push(&mut helm, &[], &["a"]);
+            settle(cx);
+        } else {
+            keys(cx, "escape");
+        }
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some("save-template-choices-heading")
+        );
+        keys(cx, "enter");
+        assert_eq!(panel_name(cx), "mine");
+        assert!(helm.commands().is_empty(), "no answer, save or launch");
+    }
+    crate::launcher::replace_with_tests::tab_to_chip(cx, "save-template-cancel");
+    keys(cx, "enter");
+    assert!(!drawn(cx, "save-template-panel"));
+    assert!(search_focused(cx));
+}
+
+/// On Linux a mouse-down can blur the query before the release reaches Close. Give that
+/// blur a whole frame. One click must hide just the results, the next just the panel,
+/// and only the third can discard the first message. Exercise both results presentations.
+#[gpui::test]
+fn close_dismisses_one_part_of_the_launcher_per_click(cx: &mut TestAppContext) {
+    for width in [800., 1400.] {
+        let (mut helm, cx) = launcher_on(cx, codex_draft(), &[]);
+        cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(1400.)));
+        settle(cx);
+        crate::launcher::view_tests::click_in_body(cx, "launcher-prompt");
+        assert!(test_support::focus_in(cx, "launcher-prompt"));
+        keys(cx, "h i");
+        assert_eq!(crate::launcher::view_tests::shown_draft(cx).prompt, "hi");
+        click(cx, "launcher-save-template");
+        assert!(panel_name_focused(cx));
+        keys(cx, "m i n e");
+        assert_eq!(panel_name(cx), "mine");
+        click(cx, "launcher-search-row");
+        assert!(search_focused(cx));
+        keys(cx, "c o d");
+        assert!(drawn(cx, "launcher-search-results"));
+        test_support::show_next_frame(cx);
+        let [press, release] = test_support::click_at(test_support::center(cx, "launcher-close"));
+        cx.update(|window, cx| {
+            window.dispatch_event(press, cx);
+        });
+        test_support::show_next_frame(cx);
+        cx.update(|window, cx| {
+            window.dispatch_event(release, cx);
+        });
+        settle(cx);
+        assert!(!drawn(cx, "launcher-search-results"));
+        assert_eq!(crate::launcher::view_tests::search_text(cx), "cod");
+        assert_eq!(panel_name(cx), "mine");
+        click(cx, "launcher-close");
+        assert!(!drawn(cx, "save-template-panel"));
+        assert_eq!(crate::launcher::view_tests::shown_draft(cx).prompt, "hi");
+        assert!(search_focused(cx));
+        click(cx, "launcher-close");
+        assert!(!drawn(cx, "launcher"));
+        assert!(helm.commands().is_empty());
+    }
+}
+
 /// R-THAAP: "Escape returns to the launcher", and the old panel took the launcher's Escape first. Specified: Escape
 /// with the panel open closes only the panel, the launcher and its Codex choice stay, and the next Escape closes the
 /// launcher.

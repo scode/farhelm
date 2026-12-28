@@ -974,11 +974,12 @@ impl TemplatesDialog {
         template: &LaunchTemplate,
         parts: &[summary::Part],
         bindings: &Bindings,
-        busy: bool,
+        departure: editor::DepartureState,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = theme::palette(cx);
+        let busy = departure.busy;
         let name = HostText::from_host(template.name.clone());
         let marked = bindings.is_marked(&template.name);
         let eligible = shortcuts::may_mark(template);
@@ -1124,6 +1125,7 @@ impl TemplatesDialog {
             Role::Button,
         )
         .tier(Tier::TemplateRow)
+        .discards(!open && departure.discards)
         .pressed(open)
         .busy(busy)
         .content(lines)
@@ -1429,6 +1431,16 @@ impl Render for TemplatesDialog {
         let busy = preferences_busy
             || self.restoring
             || self.editor.as_ref().is_some_and(Editor::is_writing);
+        // An unrelated preferences write holds the sidebar and Duplicate. Close
+        // waits only for this dialog's writes and forgets the Add field menu first.
+        let discards = self
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.departure_discards(cx));
+        let departure = editor::DepartureState {
+            busy,
+            discards: !busy && discards,
+        };
         let store = session::current_store(cx);
         let (templates, unavailable) = match &store {
             Some(store) => {
@@ -1470,6 +1482,7 @@ impl Render for TemplatesDialog {
         )
         .tier(Tier::Neutral)
         .focus(&self.new_focus)
+        .discards(departure.discards)
         .busy(busy)
         .on_click(move |_, window, cx| {
             let _ = weak_new.update(cx, |dialog, cx| dialog.new_template(window, cx));
@@ -1493,7 +1506,9 @@ impl Render for TemplatesDialog {
             .children(
                 templates
                     .iter()
-                    .map(|(template, parts)| self.row(template, parts, &bindings, busy, window, cx))
+                    .map(|(template, parts)| {
+                        self.row(template, parts, &bindings, departure, window, cx)
+                    })
                     .collect::<Vec<_>>(),
             );
         let sidebar = div()
@@ -1516,9 +1531,14 @@ impl Render for TemplatesDialog {
         // `section.templates-editor`: the open template, or what to do to open one.
         let weak = cx.weak_entity();
         let editor = match &mut self.editor {
-            Some(editor) => {
-                editor.render(busy, &bindings, self.catalog.as_deref(), &weak, window, cx)
-            }
+            Some(editor) => editor.render(
+                departure,
+                &bindings,
+                self.catalog.as_deref(),
+                &weak,
+                window,
+                cx,
+            ),
             None => div()
                 .id("templates-editor")
                 .role(Role::Region)
@@ -1675,5 +1695,6 @@ impl Render for TemplatesDialog {
                 writing,
                 dismiss(weak),
             )
+            .close_discards(!writing && discards)
     }
 }

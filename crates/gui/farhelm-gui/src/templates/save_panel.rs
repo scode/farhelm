@@ -21,7 +21,7 @@
 //!   Close and Escape. The helm's refusal is said in the panel, the draft stays, and nothing is retried.
 //! - **What the owner does.** The launcher draws the panel at the end of its scrolling body and hears two things: the
 //!   panel is done without saving (Cancel), and a template was saved (closing itself and opening Templates on it). The
-//!   launcher's dismissal hook gives open command results the first Escape, then closes the panel on Escape.
+//!   launcher's dismissal hook gives open command results the first Escape or Close, then closes the panel.
 
 use std::rc::Rc;
 
@@ -79,6 +79,8 @@ pub(crate) struct SavePanel {
     catalog: Option<Vec<LaunchCatalogModel>>,
     /// The template name field.
     name: TextInputState,
+    /// Enter in the name field saves, so return from a card to the checklist heading instead.
+    card_return: gpui::FocusHandle,
     /// The offered fields the user keeps checked, starting as the candidate's.
     checked: Vec<Field>,
     /// The session name's kind as chosen here: `None` is a base name.
@@ -118,9 +120,9 @@ impl SavePanel {
                     TextInputEvent::Submitted { held: false, .. } => panel.save(window, cx),
                     TextInputEvent::Submitted { held: true, .. } => {}
                     TextInputEvent::Changed => {
-                        if panel.error.take().is_some() {
-                            cx.notify();
-                        }
+                        // Cancel and the launcher's Close change meaning as the name empties.
+                        panel.error = None;
+                        cx.notify();
                     }
                 },
             );
@@ -131,6 +133,7 @@ impl SavePanel {
             host_label,
             catalog,
             name,
+            card_return: cx.focus_handle(),
             error: None,
             saving: false,
             window: window.window_handle(),
@@ -149,6 +152,17 @@ impl SavePanel {
     /// The name field's focus handle, where focus goes when the panel opens.
     pub(crate) fn name_focus(&self, cx: &App) -> gpui::FocusHandle {
         self.name.focus_handle(cx)
+    }
+
+    /// Even an invalid or whitespace-only name is writing the launcher would lose.
+    pub(crate) fn has_name(&self, cx: &App) -> bool {
+        !self.name.text(cx).is_empty()
+    }
+
+    /// A scrolled-out name need not paint any text. Read what a Save would see.
+    #[cfg(test)]
+    pub(super) fn typed_name(&self, cx: &App) -> SharedString {
+        self.name.text(cx)
     }
 
     /// Whether the save is in flight, when the launcher holds still.
@@ -437,7 +451,7 @@ pub(super) fn folder_warning(palette: &theme::Palette) -> impl IntoElement + gpu
 }
 
 impl Render for SavePanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         let offered: Vec<Field> = Field::ALL
             .into_iter()
@@ -462,6 +476,27 @@ impl Render for SavePanel {
             })
             .collect();
         let (save, cancel) = (cx.weak_entity(), cx.weak_entity());
+        let heading = div().id("save-template-choices-heading");
+        let label = "Choose what to include in this template";
+        let heading = if self.has_name(cx) || self.card_return.is_focused(window) {
+            crate::components::return_stop(
+                heading,
+                "save-template-choices-heading",
+                &self.card_return,
+                Role::Label,
+                label.into(),
+                crate::components::Ring {
+                    ink: None,
+                    inset_x: px(-2.),
+                    inset_y: px(-2.),
+                    radius: metrics::RADIUS_SM,
+                },
+                window,
+                cx,
+            )
+        } else {
+            heading.role(Role::Label).aria_label(label)
+        };
         div()
             .id("save-template-panel")
             .debug_selector(|| "save-template-panel".into())
@@ -507,14 +542,11 @@ impl Render for SavePanel {
                             ),
                     )
                     .child(
-                        div()
-                            .id("save-template-choices-heading")
-                            .role(Role::Label)
-                            .aria_label("Choose what to include in this template")
+                        heading
                             .text_size(metrics::TEXT_MD)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::color(palette.fg_0))
-                            .child("Choose what to include in this template"),
+                            .child(label),
                     ),
             )
             .children(choices)
@@ -563,6 +595,7 @@ impl Render for SavePanel {
                             Role::Button,
                         )
                         .tier(Tier::Neutral)
+                        .discards(!self.saving && self.has_name(cx))
                         .busy(self.saving)
                         .on_click(move |_, window, cx| {
                             let on_cancel = cancel

@@ -144,6 +144,11 @@ fn every_departure_from_an_unsaved_draft_asks_first(cx: &mut TestAppContext) {
             test_support::focused_id(cx).as_deref(),
             Some("prompt-confirm")
         );
+        // The middle answer discards immediately even though it looks like a neutral button.
+        keys(cx, "shift-tab");
+        assert!(test_support::focus_in(cx, "prompt-alternative-0"));
+        let discard = test_support::focused_handle(cx);
+        assert!(cx.update(|window, cx| crate::focus::is_destructive(&discard, window, cx)));
         assert!(any_open(cx) && draft(cx).name == "codex-deep");
         // The question is a layer over the dialog, so the editor's own footer stays drawn behind the veil; the old
         // inline question took the footer's place.

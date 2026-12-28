@@ -1174,6 +1174,18 @@ impl LaunchDraft {
         }
     }
 
+    /// Agents can share a model catalog. Ask the same reconciliation as a real
+    /// switch whether the ID would survive, even when its owner would change.
+    pub(super) fn switch_drops_model(&self, target: LaunchHarness, catalog: Catalog<'_>) -> bool {
+        let (after, _) = reconciled_selection(
+            &self.choices_for(target),
+            self.agent.model_owner,
+            target,
+            catalog,
+        );
+        after.model != self.agent.model
+    }
+
     /// Move the agent choices to `harness` through the shared reconciliation, and say which deliberate choice it
     /// cleared. A passive remembered permission is never reported as cleared.
     fn reconcile(
