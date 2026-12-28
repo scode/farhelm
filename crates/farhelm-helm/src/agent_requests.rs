@@ -3750,16 +3750,16 @@ async fn write_template_for_agent(
     // Plain Restart runs the resume command without another check
     // (R-PSRNR). Require an answer even when the agent repeats a saved
     // command or gives only a resume command for stacking (R-HC4R4).
+    let gives_resume_command = matches!(
+        &fields.resume_command,
+        Some(Some(resume)) if !resume.trim().is_empty()
+    );
     if fields.yolo.is_none() {
         if fields.command.is_some() {
             return Err(crate::sessions::invalid_request(
                 "--command needs --yolo or --no-yolo".to_string(),
             ));
         }
-        let gives_resume_command = matches!(
-            &fields.resume_command,
-            Some(Some(resume)) if !resume.trim().is_empty()
-        );
         if gives_resume_command {
             // An agent taught by an earlier release that --resume-command
             // goes alone has only this message to go by (R-ZZXEG).
@@ -3819,11 +3819,26 @@ async fn write_template_for_agent(
             let old = &existing.fields;
             let adds_command =
                 fields.sets_command_fields() || fields.kind == Some(LauncherKind::Command);
-            let agent_choices = old.sets_agent_only_fields()
-                && old.kind.or(old.implied_kind()) == Some(LauncherKind::Agent);
-            if matches!((old.kind, fields.kind), (Some(was), Some(now)) if was != now)
-                || (adds_command && agent_choices)
+            let implied_kind = old.implied_kind();
+            let saved_kind = old.kind.or(implied_kind);
+            if matches!((saved_kind, fields.kind), (Some(was), Some(now)) if was != now)
+                || (adds_command && saved_kind == Some(LauncherKind::Agent))
             {
+                // An agent type alone can become a command declaration after
+                // merging. Only recommend recreation when the saved choices
+                // imply Agent and there is no hidden command to lose.
+                if implied_kind == Some(LauncherKind::Agent)
+                    && saved_kind == Some(LauncherKind::Agent)
+                    && (fields.command.is_some() || gives_resume_command)
+                {
+                    return Err(crate::sessions::invalid_request(
+                        "An agent cannot switch a template to a command launch. \
+                         This template launches an agent and has no start or resume command. \
+                         To add a start or resume command, delete and recreate the template. \
+                         Deleting it clears its quick-launch and number-key shortcuts."
+                            .to_string(),
+                    ));
+                }
                 return Err(changes_launch_kind());
             }
             farhelm_proto::launcher::LaunchTemplate {
@@ -4301,8 +4316,8 @@ fn host_changed(outcome: &str) -> anyhow::Error {
 /// the command's declaration; without them it selects an agent launch.
 ///
 /// Explicit kinds stay explicit, and mixed choices are still refused by the
-/// caller. This inference runs only on create: an edit must keep the stored
-/// template's kind, and no existing template is migrated. Retired trust is
+/// caller. Only creation fills in a missing kind. Edits infer the saved
+/// kind for validation without migrating the template. Retired trust is
 /// discarded before inference so an old client cannot pin a trust-only
 /// template to the agent tab or put the discarded choice on an approval card.
 fn with_launch_kind(
@@ -16647,6 +16662,85 @@ mod tests {
         }
     }
 
+    /// The order of edits matters. An agent type alone selects an agent
+    /// launch, even in older rows. Added after a command, the same type
+    /// declares what the command runs. A folder alone allows either.
+    #[farhelm_testtrace::test]
+    async fn kindless_template_edits_respect_the_saved_agent_type() {
+        use farhelm_proto::launcher::{TemplateDestination, TemplateFields};
+        let (h, origin) = template_fleet().await;
+        let folder = TemplateFields {
+            destination: Some(TemplateDestination::Folder("~/work".into())),
+            ..Default::default()
+        };
+        let agent = TemplateFields {
+            agent: Some(farhelm_proto::LaunchHarness::Claude),
+            ..Default::default()
+        };
+        let start = template_fields("claude {farhelm_args}");
+        let resume = TemplateFields {
+            resume_command: Some(Some("claude --resume {conversation}".into())),
+            yolo: Some(false),
+            ..Default::default()
+        };
+        put_template(&h, "legacy", agent.clone()).await;
+        put_template(&h, "agent-first", folder.clone()).await;
+        let saved = TemplateFields {
+            agent: agent.agent,
+            ..folder.clone()
+        };
+        approve_template_write(
+            &h,
+            origin,
+            edit_template("agent-first", agent.clone(), Default::default()),
+            saved.clone(),
+        )
+        .await;
+        for (name, expected) in [("legacy", agent.clone()), ("agent-first", saved)] {
+            assert_eq!(
+                find_template(&h.state, name).await.unwrap().unwrap().fields,
+                expected
+            );
+            for edit in [start.clone(), resume.clone()] {
+                refused_template_write(
+                    &h,
+                    origin,
+                    edit_template(name, edit, Default::default()),
+                    &[
+                        "delete and recreate the template",
+                        "quick-launch",
+                        "number-key",
+                    ],
+                )
+                .await;
+            }
+        }
+
+        put_template(&h, "command-first", folder.clone()).await;
+        let command = TemplateFields {
+            destination: folder.destination,
+            ..start.clone()
+        };
+        approve_template_write(
+            &h,
+            origin,
+            edit_template("command-first", start, Default::default()),
+            command.clone(),
+        )
+        .await;
+        let declared = TemplateFields {
+            agent: agent.agent,
+            ..command
+        };
+        approve_template_write(
+            &h,
+            origin,
+            edit_template("command-first", agent, Default::default()),
+            declared,
+        )
+        .await;
+    }
+
     /// Clearing the last agent-only choice must not smuggle a command
     /// into a kindless agent template. For an existing mixed template,
     /// the refusal should name the clear that preserves its unseen command.
@@ -16671,7 +16765,7 @@ mod tests {
             &h,
             origin,
             edit_template("agent", command.clone(), clear()),
-            &["cannot switch a template"],
+            &["cannot switch a template", "delete and recreate"],
         )
         .await;
         put_template(
@@ -17393,7 +17487,7 @@ mod tests {
                     host: None,
                 },
                 ErrorKind::InvalidRequest,
-                "cannot switch a template",
+                "delete and recreate the template",
             ),
         ];
         for (verb, expected_kind, fragment) in refusals {

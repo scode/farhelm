@@ -124,8 +124,9 @@ parts; the GUI launcher's own rules are the launcher parts.
   recover command text from its listing.
 - R-D3VJ6: An agent's template write that fails the save checks (R-V8RAK) is refused before any approval card, naming
   every failing field and how to fix or clear it.
-- R-4BFBR: Refuse an agent edit that switches between agent and command launch. Tell the user to edit the existing
-  template in Templates.
+- R-4BFBR: Refuse an agent edit that switches between agent and command launch, judging the saved kind before any clears
+  and inferring it when absent. To add a start or resume command where the saved choices imply an agent and hold no
+  command, tell the caller to delete and recreate the template. Otherwise direct the user to edit it in Templates.
 - R-HC4R4: A command line or a nonblank resume command in a template write needs `--yolo` or `--no-yolo` with it.
 - R-VEA30: Agent template writes may set a managed checkout destination, with the same repository spellings as create.
 - R-2AB7P: Template create and edit take `--quick-launch` and `--key DIGIT` (edit also the `--no-…` forms); assigning
@@ -529,11 +530,15 @@ test:crates/farhelm-helm/src/agent_requests.rs::agent_template_edits_check_retai
 
 ### R-4BFBR: No switching launch kind by edit
 
-A template mixing the two could never apply. Both the refusal and the agent instructions point to editing in Templates
-because the listing omits command text (R-WVMVV).
+Without a saved kind, command choices take precedence over an agent type, which can declare the command’s agent.
+Otherwise an agent type alone or any agent-only setting implies an agent launch. Host, destination and session name
+alone leave either kind open. An edit may remove stray agent settings from an old command template. Give the same advice
+in the refusal and agent instructions. Never suggest recreating a template holding command text the listing omits
+(R-WVMVV).
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::clearing_agent_choices_cannot_switch_a_templates_launch_kind,
+test:crates/farhelm-helm/src/agent_requests.rs::kindless_template_edits_respect_the_saved_agent_type,
 test:crates/farhelm-helm/src/agent_requests.rs::a_refused_model_edit_preserves_hidden_template_commands,
 test:crates/farhelm/src/agent_instructions.rs::the_manual_directs_unsupported_template_edits_to_the_user, review
 

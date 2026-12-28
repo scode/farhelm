@@ -65,12 +65,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Reject command edits to implicit agent templates.** Enforce the launch-kind check in R-4BFBR regardless of field
-  order or age. When the saved choices imply an agent, tell the caller to delete and recreate the template to add start
-  or resume commands. Align the refusal advice in the rule and agent instructions. Leave application unchanged, allow
-  host or folder alone to take either kind and keep mixed legacy commands repairable. From plan
-  `template-validation-and-stacking`. Plan: `plans/queue/guard-implied-template-kind.md`.
-
 - **Require the YOLO answer to cover the retained resume command.** After Resume was off and a start-only template
   replaced the answer, restoring Resume must restore the earlier warning or require a fresh answer covering both. Keep
   command text and honor a manual answer already covering both (R-TFMRJ). From plan `template-validation-and-stacking`.
