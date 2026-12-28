@@ -4,7 +4,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 
 - [`settings-consent`](reports/settings-consent.report.md) landed 2026-12-26 in #6888: Keep explanations separate from consent.
 - [`replace-history`](reports/replace-history.report.md) landed 2026-12-26 in #6894: Explain conversation loss in Replace with.
-- [`ready-checkout-and-cache-follow-ups`](reports/ready-checkout-and-cache-follow-ups.report.md) landed 2026-12-26 in #6860, #6862, #6878, #6900: Background deletion of declined ready checkouts, daily cached-clone cleanup with Settings controls, and cache maintenance on failure.
 - [`delete-jobs`](reports/delete-jobs.report.md) landed 2026-12-26 in #6896: Explain what Delete can stop after an agent exits.
 - [`confirm-trash-row`](reports/confirm-trash-row.report.md) landed 2026-12-26 in #6897: Confirm permanent deletion from Trash.
 - [`confirm-old-template`](reports/confirm-old-template.report.md) landed 2026-12-26 in #6898: Confirm irreversible template deletion.
