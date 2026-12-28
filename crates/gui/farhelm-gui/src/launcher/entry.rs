@@ -186,10 +186,8 @@ pub fn open_with(
 /// launching (R-Y78T9: "with only the launcher open, the chord applies the template to its draft and leaves Launch to
 /// the user"). `None` while it is closed, hidden for a launch, or covered.
 ///
-/// It answers from the launcher-owned slot `show` sets each time a launcher is shown, never cleared by hand: a launcher
-/// closes in several ways (Cancel, Escape through the layer manager, a submit, a reset closing every layer), and in each
-/// its container leaves the layer stack, which this checks every time. The same check rules out a launcher a menu
-/// covers.
+/// The launcher clears its record when the dialog closes. Check the top container too. A menu
+/// can cover the launcher, and a closed dialog can still be waiting for its close observer.
 pub(crate) fn open_launcher(window: &Window, cx: &App) -> Option<Entity<Launcher>> {
     let shown = cx.try_global::<Shown>()?;
     if layers::top_container(window, cx).as_ref() != Some(&shown.container) {

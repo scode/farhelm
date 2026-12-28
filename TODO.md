@@ -51,10 +51,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Protect first messages in the launcher.** Include edited first messages in the existing exit and update warnings,
-  including while waiting for a launch result and after failure, even when hidden behind a notice. Count once, allow
-  cancellation and leave unchanged template text alone. From plan `quit-drafts`. Plan:
-  `plans/queue/launcher-draft-exit-warning.md`.
 - **Name the selected Mac app in manual removal advice.** When locking fails, give the actual path even if the app
   moved. Keep deletion manual and retain the ownership check for the Terminal command. From plan
   `qualify-uninstall-link-removal`. Plan: `plans/queue/mac-uninstall-app-path.md`.

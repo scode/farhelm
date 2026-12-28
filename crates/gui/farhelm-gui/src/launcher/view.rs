@@ -292,9 +292,13 @@ pub(super) fn show(
         launcher.ask_pending_sandbox(mark, window, cx);
         launcher.quick_launch_unseen = false;
     });
+    let closed = layers::when_closed(layer, window, cx, |_, cx| {
+        cx.remove_global::<Shown>();
+    });
     cx.set_global(Shown {
         launcher: launcher.downgrade(),
         container,
+        _closed: closed,
     });
     // Here rather than in `open`: several launchers can be alive at once, and the tests mean the one brought back.
     #[cfg(test)]
@@ -302,13 +306,13 @@ pub(super) fn show(
     Some(layer)
 }
 
-/// The launcher drawn last ([`show`]), weakly, with its dialog's container: what `super::entry::open_launcher` answers
-/// from, checking the container against the layer stack. One app-wide slot, which assumes one launcher window, as the
-/// desktop app has: a launcher shown in another window would take it. It is never cleared by hand, so after a close it
-/// keeps a dead focus handle, which no layer stack holds and so never matches.
+/// The main window's launcher while its dialog is open. Shortcuts also require its container
+/// to be topmost. Quit needs the draft even under Settings or the exit question itself.
+/// The entity can outlive the dialog, so each showing replaces the close subscription too.
 pub(super) struct Shown {
     pub(super) launcher: WeakEntity<Launcher>,
     pub(super) container: gpui::FocusHandle,
+    _closed: Option<Subscription>,
 }
 
 impl Global for Shown {}

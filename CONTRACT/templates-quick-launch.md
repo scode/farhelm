@@ -48,8 +48,8 @@ terminal-core part.
   machine and an omitted folder means the destination's home. No field comes from the open session, history or
   remembered choices, even on agent selection or when the draft opens in New. Use the agent's own default mode and no
   remembered prefix.
-- R-ATB8Q: A quick launch's success selects the new session only if the user pressed no key or pointer button since
-  dispatch or their last launcher answer.
+- R-ATB8Q: A quick launch's success selects the new session only if the user has not moved on (R-8E0C9) since dispatch
+  or their last launcher answer.
 - R-12PKE: A refused quick launch or YOLO question reveals New with the same draft, or a notice once moved on; nothing
   bypasses admission; no self-retry.
 

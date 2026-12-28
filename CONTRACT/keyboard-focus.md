@@ -32,7 +32,8 @@ the test in R-8E0C9.
   approval card to the next (R-613A0).
 - R-8E0C9: New terminal selects the pending tab at the request. Typing there before readiness gets an explanation and is
   discarded, never forwarded, saved or replayed. For later results, first ask whether the user has moved on since
-  starting the work: any key press or click inside Farhelm (exclusions in detail), for a refusal's move to Cancel too.
+  starting the work: any key press or click inside Farhelm (exclusions in detail), or a request to quit that opens the
+  unfinished-messages warning, for a refusal's move to Cancel too.
 - R-6V6DF: After the user dismisses, answers or submits something, a fresh press or click is ordinary input, subject to
   R-9K1CK, R-REG31, the pause before a permission request takes an answer (R-N40W8) and the later clicks of a
   double-click, which answer no question, agent permission request, agent form action or approval card (R-45WFZ,
@@ -317,8 +318,9 @@ Never pass it to the previous tab, save it or replay it.
 
 Something the user started that finishes later (a launch's reply, a terminal that finishes loading, a question that
 arrives after a reply) first asks whether the user has moved on since starting it. Moving on means any key press or any
-click inside Farhelm. Auto-repeat, a lone modifier, scrolling, pointer movement, and switching to another app and back
-do not count. Nor does the click that only brings a Mac window forward (R-RXA7R).
+click inside Farhelm. So does asking to quit or close the main window when that opens the unfinished-messages warning
+(R-WP6AH), even if the platform reports no key or click. Auto-repeat, a lone modifier, scrolling, pointer movement, and
+switching to another app and back do not count. Nor does the click that only brings a Mac window forward (R-RXA7R).
 
 The same test governs a refused answer's move of focus to Cancel (R-HJR7J): any key press or click inside Farhelm since
 the answer was pressed counts, including a press on the question's backdrop or empty space, an Escape or Close the busy
@@ -326,6 +328,8 @@ question held, and on macOS a click that focuses nothing (R-53Q3V). After such a
 to Cancel.
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::what_counts_as_the_user_moving_on,
+test:crates/gui/farhelm-gui/src/desktop/tests.rs::native_close_during_a_pending_launch_keeps_the_warning_in_front,
+test:crates/gui/farhelm-gui/src/desktop/tests.rs::native_close_during_a_pending_launch_preserves_selection,
 test:crates/gui/farhelm-gui/src/operations_tests.rs::a_completion_says_whether_the_user_moved_on_since_the_work_started,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_chosen_terminal_that_arrives_after_the_user_moved_on_only_becomes_home,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_refusal_moves_focus_to_cancel_only_while_the_user_has_not_moved_on

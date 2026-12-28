@@ -20,6 +20,7 @@
 //!   maintainer for the migration: drafts do not survive a reset).
 //! - **Initial prompt.** An accepted session's recovery copy lives with the desktop drafts, keyed by
 //!   session ID. If we can't identify the session, the launch slot keeps the copy for New instead.
+//!   [`exit_loss`] counts those copies and the edited first messages still in launcher forms.
 //! - **Success** opens the new session the way the quick switcher opens one, if the user has not moved on since
 //!   pressing Launch; otherwise the row appears, nothing else moves, and the "Started" report says so. A Replace with's
 //!   success is plain Replace's: its replacement opens only while its source is still the open session.
@@ -79,9 +80,9 @@ use farhelm_proto::{FailedRun, InspectResumeGoalBody, ResumeGoalInspection, Sess
 use gpui::{AnyWindowHandle, App, AppContext as _, Entity, EntityId, Global, Window};
 
 use super::custom_registration::deleted_outcome;
-use super::draft::{Install, Mode};
+use super::draft::{Install, Mode, TextOrigin};
 use super::pill::{self, ProgressPill, StartedReport};
-use super::view::{Launcher, show};
+use super::view::{Launcher, Shown, show};
 use crate::focus::{self, Mark};
 use crate::host_text::HostText;
 use crate::layers::{self, PillId};
@@ -261,7 +262,8 @@ impl Global for Slot {}
 /// The slot, made on first need. It is an entity rather than plain global state so it can follow the UI session: when a
 /// reset drops the forms it kept, the notices offering them have nothing left to open, and go too. It follows the
 /// store for an accepted environment create as well, whose outcome arrives as a store change ([`follow_run`]).
-fn slot(cx: &mut App) -> Entity<LaunchSlot> {
+/// The exit question observes this entity because the launch can settle without a store push.
+pub(crate) fn slot(cx: &mut App) -> Entity<LaunchSlot> {
     if let Some(slot) = cx.try_global::<Slot>() {
         return slot.0.clone();
     }
@@ -295,10 +297,99 @@ fn keep_unidentified(launcher: &Entity<Launcher>, text: String, cx: &mut App) {
     });
 }
 
-/// These first messages also disappear on quit. The exit question can count them without reading their contents
-/// or guessing which session a launch reached.
-pub(crate) fn unidentified_count(cx: &App) -> usize {
-    unidentified(cx).len()
+/// The exit question compares identities as well as counts. A different form or a launch that
+/// just finished needs fresh consent, even when the number of first messages stayed the same.
+/// The counts are disjoint. The question never receives the text.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LauncherLoss {
+    open: Option<EntityId>,
+    pending: Option<EntityId>,
+    returned: Vec<EntityId>,
+    unidentified: Vec<u64>,
+}
+
+impl LauncherLoss {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.open.is_none()
+            && self.pending.is_none()
+            && self.returned.is_empty()
+            && self.unidentified.is_empty()
+    }
+
+    pub(crate) fn open(&self) -> usize {
+        usize::from(self.open.is_some())
+    }
+
+    pub(crate) fn pending(&self) -> usize {
+        usize::from(self.pending.is_some())
+    }
+
+    pub(crate) fn returned(&self) -> usize {
+        self.returned.len()
+    }
+
+    pub(crate) fn unidentified(&self) -> usize {
+        self.unidentified.len()
+    }
+}
+
+/// Read the raw draft even on Command or with an agent that can't take a prompt.
+/// Use the edit origin because different raw values can look identical.
+fn edited_prompt<'a>(launcher: &Entity<Launcher>, cx: &'a App) -> Option<(EntityId, &'a str)> {
+    let draft = &launcher.read(cx).draft;
+    (draft.origins.prompt == TextOrigin::Edited
+        && !matches!(draft.mode, Mode::RestartWith(_))
+        && !draft.prompt.trim().is_empty())
+    .then_some((launcher.entity_id(), &draft.prompt))
+}
+
+/// Inspect all three places a draft can live. A waiting form can reopen while another
+/// launch is pending. Dismissing a notice leaves the forms behind it intact (R-G2CDR).
+///
+/// Each unidentified submission has its own immutable copy, even if two launches sent
+/// identical text. The same form still holding those bytes adds no loss. If the user has
+/// submitted it again, report one matching copy as pending until the launch answers.
+pub(crate) fn exit_loss(cx: &App) -> LauncherLoss {
+    let copies = unidentified(cx);
+    let pending = current_held(cx).and_then(|held| edited_prompt(&held.launcher, cx));
+    let matching_copy = |(owner, text): (EntityId, &str)| {
+        copies
+            .iter()
+            .find(|copy| copy.owner == owner && copy.text == text)
+            .map(|copy| copy.id)
+    };
+    let pending_copy = pending.and_then(matching_copy);
+    let separate_draft = |launcher: &Entity<Launcher>| {
+        let (owner, text) = edited_prompt(launcher, cx)?;
+        matching_copy((owner, text)).is_none().then_some(owner)
+    };
+    let returned = cx
+        .try_global::<Slot>()
+        .and_then(|slot| slot.0.read(cx).returned.read(cx))
+        .into_iter()
+        .flatten()
+        .filter_map(|form| separate_draft(&form.launcher))
+        .collect::<Vec<_>>();
+    let pending = pending.map(|(owner, _)| owner);
+    // The layer's close observer runs after the update that hid the form. During the
+    // handoff the slot already owns it, so the weak handle mustn't count it again.
+    let open = cx
+        .try_global::<Shown>()
+        .and_then(|shown| shown.launcher.upgrade())
+        .filter(|launcher| {
+            Some(launcher.entity_id()) != pending && !returned.contains(&launcher.entity_id())
+        })
+        .and_then(|launcher| separate_draft(&launcher));
+    LauncherLoss {
+        open,
+        pending,
+        returned,
+        unidentified: copies
+            .iter()
+            .map(|copy| copy.id)
+            .filter(|id| Some(*id) != pending_copy)
+            .collect(),
+    }
 }
 
 /// New is the way back after closing a returned form. Clone and Replace with show only their own
@@ -1527,10 +1618,9 @@ fn run_failed(
 
 /// A create succeeded with the reply `body`, the new session as the helm lists it. Open it, as the quick switcher opens
 /// a session, unless the user moved on since pressing Launch (R-C6E1B: "A successful New or Clone opens its session
-/// only while the submitted launcher opening is still current and the user has pressed no key or pointer button
-/// anywhere in the page since their last answer to it"). The opening is current by construction: nothing replaces a
-/// launcher while its create is out. Otherwise the row appears, nothing else moves, and the "Started" report says so in
-/// `window` for four seconds.
+/// only while the submitted launcher opening is still current and the user has not moved on (R-8E0C9) since their last
+/// answer to it"). The opening is current by construction: nothing replaces a launcher while its create is out.
+/// Otherwise the row appears, nothing else moves, and the "Started" report says so in `window` for four seconds.
 ///
 /// A quick launch whose launcher was never shown (`unseen`) and whose session this opened goes on to naming
 /// (`crate::templates::name_quick_launched`), the one hand-off to it: R-PRE6K, "When New was never shown and success
