@@ -1566,6 +1566,9 @@ retired: R-KCWCF
 - 2026-12-26 (R-WVMVV, R-4BFBR): the maintainer chose to direct the user to edit the existing template in Templates. An
   agent following the advice to delete and recreate it could lose both commands, since its listing omits their text.
   Source: triage outcome `agent-advised-to-delete-unreadable-template.md`.
+- 2026-12-28 (R-4BFBR): The maintainer made one exception for adding a start or resume command to a template whose
+  choices imply an agent launch. There is no hidden command to lose. Tell the caller to delete and recreate it and
+  explain that deletion clears shortcuts. Keep the in-place advice for templates with hidden commands.
 - 2026-12-26 (R-JAC03, R-8X97J, R-FB2G4, R-KQFHG) A template naming just an agent could reuse YOLO and a wrapper from
   earlier launches. In the `fresh-template-base` plan the maintainer confirmed that every direct shortcut starts with
   intrinsic defaults for every field, including this machine, the destination's home, the agent's own permission mode

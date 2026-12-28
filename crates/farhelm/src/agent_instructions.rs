@@ -258,6 +258,9 @@ fn render(agent: &Command) -> String {
          launches, ask the user to edit the existing template in Templates. The templates\n\
          listing shows whether a command or resume command is set but hides the text.\n\
          You can't copy those commands from the listing.\n\
+         One exception: if Farhelm says the template launches an agent and\n\
+         neither command is set, delete and recreate the template to add a start or\n\
+         resume command. Deleting it clears its quick-launch and number-key shortcuts.\n\
          On template create and edit, pair --command or a nonblank --resume-command with\n\
          --yolo or --no-yolo, even if you repeat the saved command. Use --yolo if either\n\
          command bypasses safety checks. A blank --resume-command or --no-resume-command\n\
@@ -746,9 +749,8 @@ mod tests {
         }
     }
 
-    /// The listing omits both commands. When an edit exceeds the CLI's
-    /// limits, the manual must point to the user's editor so an agent
-    /// doesn't discard text it can't reconstruct.
+    /// Keep the recreation advice separate from edits that could lose
+    /// command text. The listing can't supply that text for a replacement.
     #[farhelm_testtrace::test]
     fn the_manual_directs_unsupported_template_edits_to_the_user() {
         let manual = text().split_whitespace().collect::<Vec<_>>().join(" ");
@@ -759,6 +761,14 @@ mod tests {
         let (templates, _) = templates
             .split_once("On template create and edit")
             .expect("end of template guidance");
+        let (templates, exception) = templates
+            .split_once("One exception:")
+            .expect("command advice");
+        assert!(exception.contains("neither command is set, delete and recreate the template to add a start or resume command"), "{exception}");
+        assert!(
+            exception.contains("clears its quick-launch and number-key shortcuts"),
+            "{exception}"
+        );
         assert!(
             templates.contains(
                 "To remove another field or switch between agent and command launches, \
