@@ -97,11 +97,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   and update the no-banner tests. From plan `launcher-and-template-form-polish`. Plan:
   `plans/queue/warn-on-command-tab-escalation.md`.
 
-- **Keep a double-click on Continue from sending unfinished speech.** Ignore the second click on live Send while opening
-  the microphone or listening, including when layout moves it under Continue. Accept a deliberate first click
-  immediately. Apply the same guard to adjacent Cancel if it can bounce back. From plan
-  `dictation-kept-recording-follow-ups`. Plan: `plans/queue/guard-recording-send.md`.
-
 - **Let Tab reach all approval controls on a default Mac.** Once focus enters the card, let Tab and Shift+Tab reach its
   buttons and waiting request headers regardless of Keyboard navigation. Preserve the raised warning's focus order. From
   plan `approval-card-focus-and-shortcut`. Plan: `plans/queue/tab-through-approval-requests.md`.

@@ -37,8 +37,9 @@ the test in R-8E0C9.
   R-9K1CK, R-REG31, the pause before a permission request takes an answer (R-N40W8) and the later clicks of a
   double-click, which answer no question, agent permission request, agent form action or approval card (R-45WFZ,
   R-N40W8, R-6DGH0), close no further tab (R-Z8SP5), cancel no further download (R-XWERQ), press no Discard, Continue or
-  Send on a kept recording's bar or notice (R-3J7J9) and reach nothing under the file status line or refused-click
-  explanation that the first click put away (R-GJ3JZ).
+  Send on a kept recording's bar or notice and no live Send or Cancel while opening the microphone or listening
+  (R-3J7J9) and reach nothing under the file status line or refused-click explanation that the first click put away
+  (R-GJ3JZ).
 - R-V4P1S: New terminal immediately selects and focuses the opening tab. Its completion never takes the user back after
   a switch. Once the user has moved on, a later result moves no focus, opens no dialog and switches no session, except
   that a Replace whose source is still selected selects its replacement (still moving no focus), and that an open
@@ -342,6 +343,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_double_click_
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_double_click_never_answers_an_approval_card,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_double_click_on_a_close_button_closes_one_tab,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_double_click_on_the_kept_bar_acts_once,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_double_click_on_continue_leaves_the_microphone_open,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_double_click_on_a_notice_spares_the_next_recording,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_double_click_on_the_message_line_folds_no_heading_under_it,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_on_the_message_line_only_puts_it_away

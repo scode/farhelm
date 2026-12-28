@@ -401,6 +401,8 @@ pub(crate) fn draw(
         );
     }
     if matches!(controls, Controls::Buttons | Controls::Continuing) {
+        // Either live button can replace Continue under the pointer between
+        // clicks. Only a fresh click may end the new take (R-3J7J9).
         let cancel = Button::new(
             "voice-cancel",
             "Cancel",
@@ -412,6 +414,7 @@ pub(crate) fn draw(
             Role::Button,
         )
         .compact()
+        .first_click_only(true)
         .on_dark(!terminal)
         .tier(Tier::Neutral)
         .on_click(|_, _, cx| controller::cancel(cx));
@@ -424,6 +427,7 @@ pub(crate) fn draw(
                 Role::Button,
             )
             .compact()
+            .first_click_only(true)
             .on_dark(!terminal)
             .tier(Tier::Primary)
             .on_click(|_, window, cx| controller::send(window, cx)),
