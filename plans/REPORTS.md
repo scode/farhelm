@@ -21,7 +21,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`remove-prompt-strip-exp`](reports/remove-prompt-strip-exp.report.md) landed 2026-12-27 in #7052: Remove `· exp` from the Farhelm prompt strip
 - [`qualify-uninstall-link-removal`](reports/qualify-uninstall-link-removal.report.md) landed 2026-12-27 in #7055: Protect unrelated Terminal commands in Mac removal advice.
 - [`codex-model-confirm-and-notices`](reports/codex-model-confirm-and-notices.report.md) landed 2026-12-28 in #7058, #7061, #7062: Show the selected Codex model immediately, confirm switches for Restart, and handle startup notices
-- [`retain-refused-checkout-edits`](reports/retain-refused-checkout-edits.report.md) landed 2026-12-28 in #7067: Keep refused checkout edits available for correction and show conflicting saved values before overwrite.
 - [`retire-host-launch-refusals`](reports/retire-host-launch-refusals.report.md) landed 2026-12-28 in #7071: Clear seen host refusals when launching ends and keep unseen ones with retry advice.
 - [`distinguish-cancelled-host-signin`](reports/distinguish-cancelled-host-signin.report.md) landed 2026-12-28 in #7070: End cancelled Uninstall, Update and Re-run sign-ins quietly only after confirmed disconnection before confirmation or start.
 - [`keep-refused-stop-questions`](reports/keep-refused-stop-questions.report.md) landed 2026-12-28 in #7066: Keep centered Stop and Suspend questions open when the action cannot start and explain deletion even on filtered rows.
