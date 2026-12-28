@@ -61,3 +61,56 @@ Independent Opus reviews of both PRs led to stronger hover, click and byte clipp
 combined spec review was clean at 45f33a941c5c apart from the existing dropdown discrepancy noted above. The wording
 review led to three improvements in the warning, examples and size error. I verified those edits locally against the
 reviewed rules and reran the affected tests.
+
+### Landing
+
+A folder list that refreshes during a click can no longer swap the choice under your pointer, and Browse says when it
+skipped folders because of their names.
+
+This landed last of three plans in the round, after copy-unavailable-drafts and claude-host-proof. An independent
+reviewer checked the change again and found nothing to fix. Another compared everything landing together and found no
+conflict.
+
+The executor mentioned separate work on lists that don't scroll to a host error. That landed earlier today as
+session-jump-visibility ([#7179](https://github.com/scode/farhelm/pull/7179/changes)). I agree that Folder needs no more
+work now. The executor's note about how the shared dropdown handles clicks still stands. It has no TODO entry, because
+nobody has found a problem it causes.
+
+**Run at landing, for all three plans together.** The unit tests of the four parts these plans touch passed on Linux
+cloud machines, because the test worker couldn't be reached. Another 43 aren't part of a normal run, such as benchmarks
+and tests that need a real Mac, so these runs left them out. The passing tests were 7,618 for the desktop app
+(`cf472a1c-ed89-4ba0-8e84-063518299d5b`), 3,393 for the helm and protocol (`cf37502e-d189-4a7d-86fc-6e0e2fd6539c`) and
+3,047 for the supervisor (`5436cc5e-5f18-44a8-8af0-77bb583ac317`). Two earlier starts ran out of memory while compiling,
+before any test ran. The full Linux screenshot comparison matched (`8f3d37ca-67dd-4664-b1be-7e91dd1c18c6`). After it and
+the helm and protocol tests I only corrected two comments and removed the branch that could never run, all in the
+desktop part of copy-unavailable-drafts, so I didn't repeat them. A lint of the whole project passed. I turned off three
+style rules that earlier landings found main already breaks. All six scripted Claude host cases passed, including the
+two SSH connections (`5467ec9f-c74f-41cc-b98b-8442a617a1bb`). The tests of the script that starts them passed too
+(`e894a568-38f4-423f-8a71-268c0c4721e8`). The formatting, whitespace, specification, changelog, instruction, test delay
+and Deno type checks passed.
+
+**Reused.** The executor's run with the real Claude SDK (`585adb45-348d-4b9e-9fb9-4d91c61a8360`). Landing changed only
+documentation around it.
+
+**Skipped.** End-to-end tests, because no host, storage or connection behavior changed apart from one optional field
+that the unit tests cover. I ran nothing on a Mac.
+
+```sh
+cargo nextest run --locked -p farhelm-gui --lib
+cargo nextest run --locked -p farhelm-helm -p farhelm-proto --lib
+cargo nextest run --locked -p farhelm-supervisor --lib
+python3 scripts/check-gui-goldens.py
+cargo clippy --locked --workspace --all-targets -- -D warnings \
+  -A clippy::large-enum-variant -A clippy::err-expect -A clippy::cloned-ref-to-slice-refs
+python3 -B scripts/claude-host-proof/run.py --scripted-only --ssh-localhost
+python3 -B scripts/test-run-harness-drift.py
+python3 -B scripts/spec-for check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python -B scripts/check-test-sleeps.py
+python -B scripts/test-check-test-sleeps.py
+deno check --no-config --no-lock --no-npm --cached-only scripts/claude-host-proof/*.ts
+dprint check <changed Markdown files>
+cargo fmt --check
+git diff --check <base> <tip>
+```
