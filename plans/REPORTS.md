@@ -116,3 +116,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`route-conversation-pins`](reports/route-conversation-pins.report.md) landed 2026-12-28 in #7073: Expose conversation pin rules to the supervisor store.
 - [`route-launcher-search`](reports/route-launcher-search.report.md) landed 2026-12-28 in #7075: Expose search rules to the launcher view.
 - [`refresh-before-launcher-wake`](reports/refresh-before-launcher-wake.report.md) landed 2026-12-28 in #7069: Require a fresh press when a host falls asleep before New or Clone can launch.
+- [`keep-modal-window-controls`](reports/keep-modal-window-controls.report.md) landed 2026-12-28 in #7076: Keep the window title bar usable over dialogs.
