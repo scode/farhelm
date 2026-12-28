@@ -2,7 +2,6 @@
 
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
-- [landing baaf25] `rank-usable-launcher-results.md` — Rank matching agents above unavailable folder choices in launcher search.
 - [landing c87d6c] `explain-disconnected-stop.md` — Explain when Escape or Ctrl+C could not send Stop because chat was disconnected.
 - [landing ffa140] `explain-queued-turn-waits.md` — Explain why messages are still queued and show when a take-back is pending.
 - [landing 49294e] `retire-clear-refusals.md` — Remove an obsolete /clear refusal without dismissing other warnings.
