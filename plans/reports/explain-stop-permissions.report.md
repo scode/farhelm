@@ -50,3 +50,66 @@ Opus caught the refusal mismatch and missing exceptions. Gemini reviewed the wor
 session’s sandbox or container and when the tab check applies. Spec review found the keyboard gap and the possibility of
 pressing a hidden answer. After the full review, two rounds of spec review verified the subsequent changes. The final
 round found no remaining issues.
+
+### Landing
+
+When Farhelm refuses a Stop because tabs are open or it can't tell, it now says that nothing in that session was stopped
+and asks for its tabs to be checked. Each Always allow choice on a Stop request, and each permission in Host settings,
+explains what it covers. No permission or safety check changed.
+
+This was the only plan in the round. Main had gained the prompt editing work since it was based, and nothing in it
+affects this change. Three independent reviewers checked the whole change again, because it rewords rules about
+approvals and stopping sessions. None asked for a change. A fourth compared it with what main gained, found no conflict,
+and found the screenshot problem below.
+
+**One correction to the report.** It says no saved screenshot shows these Stop choices. One does, the terminal picture
+where a request covers a link. Its two versions, light and dark, now say "10 more lines" below the visible text instead
+of "8 more lines", because the explanation is longer. I looked at both and updated them. I also added the new keyboard
+scrolling to the draft release note.
+
+**The Permissions page has become long to read.** With everything off, the help under "Manage sessions on this host
+without asking" is 13 lines at the usual dialog size, and the help under "Run farhelm commands without asking" is 11.
+Most of it is the same list of exceptions, once under each switch. You have to scroll past the first to reach the
+second. A Stop request that offers both Always allow choices does the same on a smaller scale. The same four sentences
+about tabs follow each one. It is accurate, and it's what the plan asked for. A single shared list of exceptions would
+be shorter, but then a screen reader wouldn't read the exceptions out with each switch unless that was handled
+separately. I left it because that is a design choice. It has no TODO entry.
+
+**A separate problem on main.** The tool that drives the app in automated tests refuses its own command for typing text
+into a terminal. Pressing keys one at a time still works, which is how I took the pictures. Since #7101 merged about 14
+hours earlier, an invisible layer that absorbs repeated clicks always lies over the terminal, and that command refuses
+anything covered. I saw this while taking pictures for this landing. The end-to-end tests that use the command on a
+terminal should fail for the same reason, but I didn't run them. Typing isn't affected for people using the app. I left
+it because this plan didn't cause it. It has no TODO entry.
+
+The executor's open point still stands. The refusal for an agent that has started again still mentions a "display". The
+executor left it in the review queue because this plan covers only the refusals about tabs.
+
+**Run at landing.** All 10,792 unit tests of the desktop app, the supervisor and the command line passed on a Linux
+cloud machine, because the test worker couldn't be reached (`955d058a-f624-48d4-ba7d-79ae4ef2e2fc`). Another 31 are
+marked to run only on request, so this run left them out. After I updated the two pictures, the full Linux screenshot
+comparison matched (`8edb7481-5ccf-4555-b9ea-1fe1ad5993ef`). A lint of the whole project passed. I turned off three
+style rules that earlier landings found main already breaks. The formatting, whitespace, specification, TODO, changelog,
+instruction and test delay checks passed.
+
+The unit tests and the lint ran before I updated the pictures and the release note, which they don't depend on.
+
+**Skipped.** End-to-end and helm tests, because only wording and the approval dialog's keys changed. I ran nothing on a
+Mac.
+
+```sh
+cargo nextest run --locked -p farhelm-gui -p farhelm-supervisor -p farhelm --lib --bin farhelm
+python3 scripts/check-gui-goldens.py --update
+python3 scripts/check-gui-goldens.py
+cargo clippy --locked --workspace --all-targets -- -D warnings \
+  -A clippy::large-enum-variant -A clippy::err-expect -A clippy::cloned-ref-to-slice-refs
+python3 -B scripts/spec-for check
+python3 -B scripts/todo-picker.py check
+python3 releasing/check-changelog.py format
+python3 scripts/check-agents-md.py
+python -B scripts/check-test-sleeps.py
+python -B scripts/test-check-test-sleeps.py
+dprint check <changed Markdown files>
+cargo fmt --check
+git diff --check <base> <tip>
+```
