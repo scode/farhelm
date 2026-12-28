@@ -10,3 +10,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight ee205a] `safe-session-focus.md` — Return safely to unfinished answers.
 - [complete] `reuse-chat-formatting.md` — Measure long chats while a reply is growing.
 - [in-flight 7027fc] `claude-host-proof.md` — Test direct Claude launch and recovery without a real account.
+- [pending] `folder-choice-feedback.md` — Ignore clicks on replaced Folder choices and explain folders skipped by Browse.
