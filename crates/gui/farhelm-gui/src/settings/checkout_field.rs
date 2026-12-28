@@ -16,9 +16,8 @@
 //!   initial read completes"). A failed read shows the helm's reason with Retry in place of Save.
 //! - **Explicit Save, of an edited draft only.** The field is a [`DraftInput`]. Save and Use default carry the exact
 //!   value last loaded, so the helm can refuse a save if the command line has since changed that field (R-C4076).
-//!   Both a done and a refused save lead to a fresh read. A refusal discards the edit and shows
-//!   the helm's reason until the next save starts. The field is read-only through the save and the read that follows,
-//!   so a second save always starts from a value the user has had a chance to see.
+//!   A refusal keeps the draft and the helm's reason. Both outcomes lock editing until a fresh read succeeds.
+//!   When the base changed under an edit, only the choice beside that comparison can authorize a later write.
 //! - **What Save sends.** A folder is sent trimmed, and an empty one as `null`, which clears that scope (a host then
 //!   inherits the default). A command is sent verbatim, spacing and newlines included, and only an all-whitespace one
 //!   as `null` (R-GG4C8: "Saving an all-whitespace field clears it"; "The command field keeps all other spacing and
@@ -46,9 +45,10 @@ use super::Refused;
 use super::choices;
 use crate::components::{Button, HoverHelp, TextInput, TextInputState, Tier};
 use crate::drafts::DraftInput;
-use crate::focus::Mark;
+use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
 use crate::operations::{Command, OpKey, Outcome, Work};
+use crate::prompt::ActionFrame;
 use crate::theme::{self, metrics};
 
 /// `.checkout-root-field`'s gap between its label block, note, buttons and outcome line.
@@ -279,6 +279,10 @@ pub struct CheckoutField {
     /// The load the rendered buttons belong to. A mouse event can reach the last frame after a fresh read has
     /// answered. The old Use default button must never clear a newer override that frame did not show.
     read_generation: u64,
+    /// A newer saved value stays visible until the user resolves it. For an inherited folder keep the
+    /// default here too, since the placeholder disappears behind a typed override.
+    comparison: Option<Stored>,
+    actions: ActionFrame<(u64, u64)>,
     compare_on_save: bool,
     /// Why the last read failed, until a read answers; Retry takes Save's place meanwhile.
     unreadable: Option<HostText>,
@@ -340,6 +344,8 @@ impl CheckoutField {
             save_receipt: super::editing::SaveReceipt::default(),
             loaded: false,
             read_generation: 0,
+            comparison: None,
+            actions: ActionFrame::default(),
             compare_on_save: false,
             unreadable: None,
             has_override: false,
@@ -360,8 +366,8 @@ impl CheckoutField {
         });
     }
 
-    /// Install a fresh base and show it before unlocking the field. Reads only happen while editing is locked,
-    /// so a reload cannot discard a new edit made after the save settled.
+    /// Compare on every refused write, including validation failures that precede the helm's own comparison.
+    /// A failed read leaves the old base intact for Retry.
     fn read_answered(
         &mut self,
         answer: Result<Stored, HostText>,
@@ -379,7 +385,12 @@ impl CheckoutField {
                 if let Some(placeholder) = self.target.placeholder(&stored) {
                     self.input.input().set_placeholder(placeholder, window, cx);
                 }
-                self.input.reload(value, window, cx);
+                if self.refusal().is_some() {
+                    self.input.refresh_base(value, window, cx);
+                } else {
+                    self.input.reload(value, window, cx);
+                }
+                self.comparison = changed_after_refusal.then_some(stored);
                 self.read_generation += 1;
                 self.loaded = true;
                 self.input.input().set_read_only(false, cx);
@@ -428,13 +439,31 @@ impl CheckoutField {
         (self.input.edit_revision(), self.read_generation)
     }
 
-    /// Restore this field without issuing a read or writing the other checkout field. The saved line of a save before
-    /// the edit does not come back, since it would read as though the discarded text had been saved. An earlier
-    /// refusal's reason stays until the next save starts (the module docs).
+    /// A refreshed value matching the draft leaves no difference to approve. Keep the comparison visible
+    /// so a subsequent edit cannot silently replace it.
+    pub(crate) fn needs_review(&self) -> bool {
+        (!self.loaded && self.refusal().is_some())
+            || (self.comparison.is_some() && self.edit_state() == super::editing::EditState::Dirty)
+    }
+
+    /// Keep the launcher's correction area mounted through the next save, which clears the reason at dispatch.
+    pub(crate) fn retains_refused_edit(&self) -> bool {
+        self.refusal().is_some() || self.input.draft().is_saving()
+    }
+
+    /// Both choices retire all offers made against this comparison, including a close question on another page.
+    fn resolve(&mut self, cx: &mut Context<Self>) {
+        self.comparison = None;
+        self.read_generation += 1;
+        cx.notify();
+    }
+
+    /// Discard only this field. If the read is still pending the untouched draft will follow its answer.
     pub(crate) fn discard(&mut self, cx: &mut Context<Self>) {
         self.input.discard(self.window, cx);
+        self.input.forget_refusal();
         self.saved = false;
-        cx.notify();
+        self.resolve(cx);
     }
 
     /// Use default for an owner that pins Save in its own footer ([`Self::with_pinned_save`]) and so draws Use default
@@ -453,7 +482,7 @@ impl CheckoutField {
 
     /// The Use default button, acting on the load it is drawn for.
     fn use_default(&self, field: WeakEntity<Self>) -> Button {
-        let shown_read = self.read_generation;
+        let revision = self.edit_revision();
         Button::new(
             format!("{}-use-default", self.target.words().id),
             "Use default",
@@ -461,9 +490,18 @@ impl CheckoutField {
             Role::Button,
         )
         .tier(Tier::Neutral)
-        .busy(!self.loaded || self.input.draft().is_saving())
+        .busy(!self.loaded || self.needs_review() || self.input.draft().is_saving())
         .on_click(move |_, window, cx| {
-            let _ = field.update(cx, |field, cx| field.save(true, shown_read, window, cx));
+            let _ = field.update(cx, |field, cx| {
+                if field
+                    .actions
+                    .current()
+                    .and_then(|a| a.shown_before_press(cx).copied())
+                    == Some(revision)
+                {
+                    field.save(true, revision, window, cx);
+                }
+            });
         })
     }
 
@@ -473,7 +511,7 @@ impl CheckoutField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.save(false, self.read_generation, window, cx)
+        self.save(false, self.edit_revision(), window, cx)
     }
 
     /// Save the draft, or with `use_default` clear the host's folder (the module docs). Does nothing before the read
@@ -483,18 +521,23 @@ impl CheckoutField {
     fn save(
         &mut self,
         use_default: bool,
-        shown_read: u64,
+        revision: (u64, u64),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let draft = self.input.draft();
-        if !self.loaded || self.read_generation != shown_read || draft.is_saving() {
+        if !self.loaded
+            || self.edit_revision() != revision
+            || self.needs_review()
+            || draft.is_saving()
+        {
             return false;
         }
         let allowed = if use_default {
             self.target.offers_default() && self.has_override
         } else {
-            draft.is_touched()
+            // Even a matching draft can change a path when Save trims its trailing spaces.
+            draft.is_touched() && self.comparison.is_none()
         };
         if !allowed {
             return false;
@@ -532,12 +575,12 @@ impl CheckoutField {
         started.is_ok()
     }
 
-    /// Keep the field locked across the save and its refetch. A refusal discards the edit now so even a failed read
-    /// cannot leave the rejected intent around. This route finishes synchronously, so it never returns Accepted.
+    /// Keep the field locked across the save and its refetch. A refusal leaves the draft intact even if the
+    /// refetch fails. This route finishes synchronously, so it never returns Accepted.
     fn save_answered(&mut self, outcome: &Outcome, saved_at: Mark, cx: &mut Context<Self>) {
         match outcome {
             Outcome::Done(_) => self.saved = true,
-            Outcome::Refused(_) => self.input.discard(self.window, cx),
+            Outcome::Refused(_) => self.saved = false,
             Outcome::Accepted(_) => return,
         }
         self.loaded = false;
@@ -589,14 +632,57 @@ impl CheckoutField {
     }
 }
 
+impl CheckoutField {
+    /// Show the saved scope separately from the editable text. Split before escaping so command line breaks
+    /// survive without granting embedded control characters any influence over the surrounding labels.
+    fn comparison_line(
+        &self,
+        stored: &Stored,
+        id: String,
+        color: gpui::Hsla,
+    ) -> impl IntoElement + use<> {
+        let sentence = HostSentence::new(ElementId::Name(format!("{id}-text").into()));
+        let mut sentence = match (&self.target, self.input.stored()) {
+            (Target::PostClone, None) => sentence.text("Saved command: not set"),
+            (Target::PostClone, Some("")) => sentence.text("Saved command: disabled"),
+            (Target::PostClone, Some(command)) => command
+                .split('\n')
+                .fold(sentence.text("Saved command:"), |line, part| {
+                    line.text("\n").mono(&HostText::from_host(part))
+                }),
+            (Target::Folder(_), Some(folder)) => sentence
+                .text("Saved folder: ")
+                .mono(&HostText::from_host(folder)),
+            (Target::Folder(FolderScope::Default), None) => sentence.text("Saved folder: not set"),
+            (Target::Folder(FolderScope::Host(_)), None) => match &stored.default {
+                Some(folder) => sentence
+                    .text("Saved folder: uses the default (")
+                    .mono(&HostText::from_host(folder.as_str()))
+                    .text(")"),
+                None => sentence.text("Saved folder: uses the default (not set)"),
+            },
+        };
+        if self.needs_review() {
+            sentence = sentence
+                .text("\nChoose Keep my edit to enable Save, or Discard to use the saved value.");
+        }
+        Self::line(color)
+            .id(ElementId::Name(id.clone().into()))
+            .debug_selector(move || id)
+            .role(Role::Alert)
+            .aria_label(sentence.accessible_name())
+            .child(sentence)
+    }
+}
+
 impl Render for CheckoutField {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         let words = self.target.words();
         let id = |part: &str| format!("{}-{part}", words.id);
         let draft = self.input.draft();
         let saving = draft.is_saving();
-        let shown_read = self.read_generation;
+        let action = self.actions.capture(self.edit_revision(), (), window);
         let weak = cx.weak_entity();
 
         let input = TextInput::new(
@@ -637,6 +723,7 @@ impl Render for CheckoutField {
             );
         } else if !self.pinned_save {
             let save = weak.clone();
+            let shown = action.clone();
             buttons.push(
                 Button::new(
                     id("save"),
@@ -646,9 +733,12 @@ impl Render for CheckoutField {
                 )
                 .tier(Tier::Primary)
                 // Busy, not disabled, so a clicked Save keeps focus through its save, as the old `aria-disabled` did.
-                .busy(!self.loaded || saving || !draft.is_touched())
+                .busy(!self.loaded || saving || self.comparison.is_some() || !draft.is_touched())
                 .on_click(move |_, window, cx| {
-                    let _ = save.update(cx, |field, cx| field.save(false, shown_read, window, cx));
+                    if let Some(&revision) = shown.shown_before_press(cx) {
+                        let _ =
+                            save.update(cx, |field, cx| field.save(false, revision, window, cx));
+                    }
                 }),
             );
             if self.target.offers_default() && self.has_override {
@@ -656,7 +746,60 @@ impl Render for CheckoutField {
             }
         }
 
-        // A failed refetch gives Retry its own reason without hiding why the edit was discarded.
+        // The host footer already has a single-field Discard. Settings' footer would also discard the
+        // other checkout field. The launcher has no footer and needs a way to retire even a clean refusal.
+        let conflict = self.loaded && self.needs_review();
+        if conflict {
+            let field = weak.clone();
+            let shown = action.clone();
+            buttons.push(
+                Button::new(
+                    id("keep"),
+                    "Keep my edit",
+                    HoverHelp::tooltip("Enable Save to replace the current value"),
+                    Role::Button,
+                )
+                .tier(Tier::Neutral)
+                .on_click(move |_, window, cx| {
+                    let _ = field.update(cx, |field, cx| {
+                        if shown.shown_before_press(cx) == Some(&field.edit_revision())
+                            && field.comparison.is_some()
+                        {
+                            // This press takes the button away. Send focus to the text the user kept (R-RW94D).
+                            // The closest control left can be outside this field, such as the launcher's Host.
+                            let input = field.search_focus(cx);
+                            focus::recover_in_layer_to(&input, &Mark::take(cx), window, cx);
+                            field.resolve(cx);
+                        }
+                    });
+                }),
+            );
+        }
+        if (conflict && !self.target.offers_default())
+            || (!self.pinned_save && self.loaded && self.refusal().is_some())
+        {
+            buttons.push(
+                Button::new(
+                    id("discard"),
+                    "Discard",
+                    HoverHelp::tooltip("Restore the saved value of this field"),
+                    Role::Button,
+                )
+                .tier(Tier::Ghost)
+                .on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, |field, cx| {
+                        if action.shown_before_press(cx) == Some(&field.edit_revision())
+                            && field.loaded
+                            && field.refusal().is_some()
+                        {
+                            field.discard(cx);
+                        }
+                    });
+                }),
+            );
+        }
+
+        // A failed refetch gives Retry its own reason without hiding why the save failed.
         let refusal = draft.refusal();
         let read_error_id = if refusal.is_some() {
             "read-error"
@@ -707,8 +850,11 @@ impl Render for CheckoutField {
             .min_w_0()
             .child(label)
             .child(Self::line(theme::color(palette.fg_1)).child(self.note.clone()))
-            .children(buttons)
             .children(failures)
+            .children(self.comparison.as_ref().map(|stored| {
+                self.comparison_line(stored, id("comparison"), theme::color(palette.fg_1))
+            }))
+            .children(buttons)
             .children(refused)
             .children(saved)
     }

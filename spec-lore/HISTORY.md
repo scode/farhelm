@@ -3338,6 +3338,13 @@ retired: R-M5WZD
   the user waited. Otherwise explain the problem in place, since search can hide even the marked row. A refusal that
   left no draft can still stop the next close. Source is plan `stay-put-on-close-save`.
 
+- 2026-12-27 (R-C4076, R-V8TGG, R-NS0X3, R-MBG7X, R-2805S) A typo could cost the user an entire post-clone script.
+  Keeping the draft while silently updating its comparison base would let the next Save overwrite a command-line edit.
+  The user now sees both values and chooses whether to keep the draft against the new base. Even a validation error
+  calls for that check because the helm validates before it compares. A reload can match the draft while the close
+  question is open, so its Discard and Save check for the unseen refusal again. Source is plan
+  `retain-refused-checkout-edits`.
+
 ## Desktop app chrome
 
 - 2026-11-13 (R-NHE74): the maintainer decided that the desktop app's open-source notices live in an Open-Source Notices

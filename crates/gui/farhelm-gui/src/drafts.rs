@@ -12,7 +12,7 @@
 //! so it outlives the editor's view, and [`save`] settles the draft before the editor's own completion runs, so no
 //! editor can forget to. A failed save is reported and never retried or treated as saved: the draft keeps its text
 //! and its touched mark, and holds the refusal for the editor to show. That is the Rename editor's rule (R-XRY0V).
-//! A compare-on-save editor discards the refused edit and loads the stored value again, keeping the refusal visible.
+//! A checkout editor reloads its comparison base while keeping the refused edit and reason visible.
 //!
 //! An untouched draft holds the raw value it was loaded with, so saving it untouched sends back the helm's own bytes,
 //! hidden characters included; an escaped presentation never becomes a saved value (R-3K9DF).
@@ -37,7 +37,7 @@
 //! Extension points (`docs/gpui/foundation-ownership.md`): a new editor holds a [`Draft`] per field and saves through
 //! [`save`], or a [`DraftInput`] per text field and saves through [`DraftInput::save`]. A field whose save must not
 //! overwrite a newer stored value (compare-on-save) uses [`DraftInput::stored`] as the base its save compares against,
-//! [`DraftInput::reload`] to take a fresh read with the field locked, and [`DraftInput::discard`] to drop a refused edit;
+//! [`DraftInput::reload`] to adopt a fresh read, and [`DraftInput::refresh_base`] to retain an edit for correction;
 //! the first such editor, the checkout settings field (`settings/checkout_field.rs`), keeps its own read generation and
 //! lock, which a second editor would follow or move here. Partial saves are not built:
 //! they are used only where the API already supports them or where R-P63VN's "a GUI write does not undo an agent's or
@@ -299,15 +299,11 @@ impl DraftInput {
     /// The helm pushed `pushed` for this field: the field shows it if the draft follows it ([`Draft::follow`]: only
     /// while untouched and not saving). Setting the field raises no change event, so following never marks it touched.
     pub fn follow(&mut self, pushed: &str, window: &mut Window, cx: &mut App) {
-        self.pushed = Some(pushed.to_owned());
-        if self.draft.follow(pushed.to_owned()) {
-            self.input.set_text(self.draft.value().clone(), window, cx);
-        }
+        self.refresh_base(Some(pushed.to_owned()), window, cx);
     }
 
-    /// The exact value shown by the last explicit load, for comparison when saving an edit or clear. Editors that
-    /// use this base hold the field read-only while loading it and use only [`Self::reload`]. [`Self::follow`]
-    /// instead advances the cached value even while a touched draft keeps its older text.
+    /// The raw comparison base. An editor that advances this under a touched draft must show any change and
+    /// obtain consent before overwriting it.
     pub fn stored(&self) -> Option<&str> {
         self.pushed.as_deref()
     }
@@ -315,19 +311,25 @@ impl DraftInput {
     /// Start a new draft at a fresh read after the editor has locked the field. Adopt the raw stored value even
     /// when the visible text is identical. The reason for a refused save stays until the user tries a new save.
     pub fn reload(&mut self, stored: Option<String>, window: &mut Window, cx: &mut App) {
-        self.pushed = stored;
         self.draft.touched = false;
+        self.refresh_base(stored, window, cx);
+    }
+
+    /// Follow a nullable load only while untouched. A command can be absent or explicitly disabled, both
+    /// displayed as empty, so the text alone cannot supply the next save's precondition.
+    pub(crate) fn refresh_base(
+        &mut self,
+        stored: Option<String>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.pushed = stored;
         if self.draft.follow(self.pushed.clone().unwrap_or_default()) {
             self.input.set_text(self.draft.value().clone(), window, cx);
         }
     }
 
-    /// Drop an edit the helm refused, even if the editor's subsequent read fails. Until it gets a new value the
-    /// editor can display the last load read-only, with no unsaved change left to replay.
-    ///
-    /// The reason for the refusal stays: a checkout field uses this to drop a refused edit while still saying why
-    /// (R-8YPQ2). An editor whose user discards a refused text that was still in the field follows this with
-    /// [`Self::forget_refusal`].
+    /// Restore the latest saved value. A caller retiring the error with the edit also calls [`Self::forget_refusal`].
     pub fn discard(&mut self, window: AnyWindowHandle, cx: &mut App) {
         self.draft.touched = false;
         self.follow_after_refusal(window, cx);

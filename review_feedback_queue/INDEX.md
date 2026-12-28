@@ -1521,10 +1521,6 @@ consequences.
   submodules (`launch.rs:3255`) and nothing in the launcher, Settings, docs or terminal says so, so in a repository that
   uses them the agent starts with empty folders and its first build fails.
 
-- [`refused-checkout-save-erases-typed-text.md`](refused-checkout-save-erases-typed-text.md) — When Farhelm refuses a
-  checkout folder or post-clone command, the field goes back to the saved value (`checkout_field.rs:534`), so a small
-  typo means typing it all again and a long script is gone, with no undo.
-
 - [`host-post-clone-override-is-invisible.md`](host-post-clone-override-is-invisible.md) — Settings says some hosts may
   keep a post-clone command 'set via the CLI' (`checkout_field.rs:60`), but no screen, listing or doc says which hosts
   do or names the command, so one host silently keeps running an old one.

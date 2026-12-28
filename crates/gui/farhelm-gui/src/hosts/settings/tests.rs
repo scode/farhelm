@@ -1518,7 +1518,7 @@ fn the_checkouts_section_sits_between_appearance_and_permissions_on_every_host(
 /// what the helm stores, not a local copy: `host-checkout-folder.spec.ts` saved, refused, read back and cleared it
 /// through the host's own route. And the save must be work on the host's key, which the dialog's other saves share, so
 /// that two writes to one host never race. The old case also checked that nothing in the field overflowed, which a helm
-/// refusal longer than the field once did here. Specified: a refused folder discards its draft and shows the helm's
+/// refusal longer than the field once did here. Specified: a refused folder keeps its draft and shows the helm's
 /// words, wrapped inside the section however long they are; a saved one goes as `PUT /api/hosts/2/checkout-root`
 /// `{"root": ...}` under the host's key, is read back, says "Checkout folder saved" and offers Use default; Use default
 /// sends `{"root": null}`, and the read back empties the field, takes Use default away and shows the default as the
@@ -1538,7 +1538,7 @@ fn the_host_folder_saves_under_the_hosts_key_and_use_default_clears_it(cx: &mut 
     helm.reply(id, 400, Some(json!(refusal)));
     settle(cx);
     assert_eq!(label(cx, "checkout-folder-error").as_deref(), Some(refusal));
-    assert_eq!(folder_text(cx), "", "the rejected draft was discarded");
+    assert_eq!(folder_text(cx), "~another-user/work", "while reloading");
     let nodes = frame(cx);
     let right = |id: &str| {
         node(&nodes, id)
@@ -1553,6 +1553,12 @@ fn the_host_folder_saves_under_the_hosts_key_and_use_default_clears_it(cx: &mut 
     let (id, _) = one_folder_command(&mut helm, Method::Get);
     helm.reply(id, 200, Some(json!({ "root": null, "default": "~/def" })));
     settle(cx);
+    assert_eq!(
+        folder_text(cx),
+        "~another-user/work",
+        "ready for correction"
+    );
+    assert_eq!(label(cx, "checkout-folder-error").as_deref(), Some(refusal));
 
     type_folder(cx, "/srv/box");
     click(cx, "checkout-folder-save");
@@ -1585,6 +1591,92 @@ fn the_host_folder_saves_under_the_hosts_key_and_use_default_clears_it(cx: &mut 
     assert_eq!(folder_text(cx), "");
     assert!(!drawn(cx, "checkout-folder-use-default"));
     assert!(painted(cx).contains("Default: ~/def"), "{}", painted(cx));
+}
+
+/// Race Use default against a change from /old to /new. Whether the field follows /new depends on whether the
+/// user typed before trying to clear the override.
+fn refuse_clear(cx: &mut VisualTestContext, helm: &mut FakeHelm) {
+    click(cx, "checkout-folder-use-default");
+    let (id, body) = one_folder_command(helm, Method::Put);
+    assert_eq!(body, json!({ "root": null, "expected": "/old" }));
+    helm.reply(id, 409, Some(json!("Folder changed elsewhere")));
+    settle(cx);
+    let (id, _) = one_folder_command(helm, Method::Get);
+    helm.reply(
+        id,
+        200,
+        Some(json!({ "root": "/new", "default": "~/def", "compare_on_save": true })),
+    );
+    settle(cx);
+    assert_eq!(
+        label(cx, "checkout-folder-error").as_deref(),
+        Some("Folder changed elsewhere")
+    );
+    assert!(!drawn(cx, "checkout-folder-saved"));
+    assert!(helm.commands().is_empty(), "no automatic retry");
+}
+
+/// Use default sends a clear even with text in the field. A refusal must leave that text for correction and
+/// protect the new override from both the footer Save and another clear until the user resolves the conflict.
+#[gpui::test]
+fn a_refused_use_default_keeps_a_typed_override(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_folder(
+        cx,
+        json!({ "root": "/old", "default": "~/def", "compare_on_save": true }),
+    );
+    show(cx, Page::Checkouts);
+    assert_eq!(folder_text(cx), "/old");
+    type_folder(cx, "/my edit");
+    assert_eq!(folder_text(cx), "/my edit");
+    refuse_clear(cx, &mut helm);
+
+    show(cx, Page::Permissions);
+    assert_eq!(
+        label(cx, page_button(Page::Checkouts)).as_deref(),
+        Some("Checkouts (unsaved changes)")
+    );
+    show(cx, Page::Checkouts);
+    assert_eq!(folder_text(cx), "/my edit");
+    assert!(drawn(cx, "checkout-folder-keep"));
+    assert!(painted(cx).contains("/new"), "{}", painted(cx));
+    for id in ["checkout-folder-save", "checkout-folder-use-default"] {
+        assert!(
+            node(&frame(cx), id).is_some_and(|button| button.disabled),
+            "{id}"
+        );
+        click(cx, id);
+        assert!(
+            helm.commands().is_empty(),
+            "{id} cannot replace the changed override"
+        );
+    }
+    click(cx, "checkout-folder-discard");
+    assert_eq!(folder_text(cx), "/new");
+    assert!(!drawn(cx, "checkout-folder-keep"));
+    assert!(!drawn(cx, "checkout-folder-save"));
+    assert!(helm.commands().is_empty(), "Discard only changes the draft");
+}
+
+/// An untouched field follows the new override and closes without asking. Treating the refused clear as
+/// pending typing would offer a Save that could erase the newer override.
+#[gpui::test]
+fn a_refused_use_default_without_typing_follows_the_saved_override(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_folder(
+        cx,
+        json!({ "root": "/old", "default": "~/def", "compare_on_save": true }),
+    );
+    show(cx, Page::Checkouts);
+    assert_eq!(folder_text(cx), "/old");
+    refuse_clear(cx, &mut helm);
+    assert_eq!(folder_text(cx), "/new");
+    assert_eq!(
+        label(cx, page_button(Page::Checkouts)).as_deref(),
+        Some("Checkouts")
+    );
+    assert!(!drawn(cx, "checkout-folder-save"));
+    click(cx, "host-settings-footer-close");
+    assert!(!any_open(cx), "no edit to discard");
+    assert!(helm.commands().is_empty());
 }
 
 /// Why this matters: the old dialog locked the folder field while any other write to the host ran; this port keeps the
@@ -3822,7 +3914,7 @@ fn a_timed_out_save_applied_under_the_question_still_discards(cx: &mut TestAppCo
 /// then a real click on the spot of the footer's Save land before the next frame; the close opened the question first,
 /// the save goes out with the typed folder, and the question is gone with the dialog still on Checkouts (the harness's
 /// check that focus is in the topmost layer passing throughout); the helm refuses the folder and its words stay drawn;
-/// the footer's Close then closes the dialog at once, the refused draft being gone, and nothing more is saved.
+/// the footer's Close asks again because the refused folder is still unsaved even while its reload is pending.
 #[gpui::test]
 fn a_save_started_under_the_question_takes_the_question_away(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box_with_catalog(cx);
@@ -3866,17 +3958,13 @@ fn a_save_started_under_the_question_takes_the_question_away(cx: &mut TestAppCon
         "the refusal stays readable"
     );
     click(cx, "host-settings-footer-close");
-    assert!(
-        !any_open(cx),
-        "with nothing unsaved left, the next close closes at once"
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Discard unsaved changes in Checkouts?")
     );
-    assert!(
-        helm.commands()
-            .iter()
-            .all(|sent| sent.method == Method::Get),
-        "nothing more was saved: {:?}",
-        helm.commands()
-    );
+    click(cx, "prompt-confirm");
+    assert!(!any_open(cx), "Discard closed the dialog");
+    one_folder_command(&mut helm, Method::Get);
 }
 
 // ---- A close that waits for a switch or the icon --------------------------------------------------------------------

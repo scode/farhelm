@@ -841,9 +841,9 @@ unsaved-changes question (Settings' question on closing, or the recipe editor's 
 unanswered Delete confirmation, in its pinned footer, away when the save starts (**Keep editing** leaves it open).
 Choosing **Discard** in one closes a discarded recipe or credential editor together with its unanswered Delete
 confirmation, and drops a Tensorlake key's open question with the key (R-MBG7X), also when Settings stays open for a
-failed export (R-NS0X3). A custom agent's editor then stays, with its confirmation, because it is a page of its own. A
-configuration import that may have replaced the configuration takes every such footer confirmation away with its form
-(R-5YFKT).
+failure nobody has seen (R-NS0X3). A custom agent's editor then stays, with its confirmation, because it is a page of
+its own. A configuration import that may have replaced the configuration takes every such footer confirmation away with
+its form (R-5YFKT).
 
 Why: for the Settings exceptions, the newer answer wins.
 

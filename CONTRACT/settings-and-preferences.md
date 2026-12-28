@@ -31,8 +31,9 @@ error rule and its full list of best-effort exceptions are in the global part.
 
 - R-EJJ1R: A GUI write must not undo a change an agent or the CLI made while that view was open; the display may lag
   until the next interaction (exceptions in detail).
-- R-C4076: Saving a checkout folder or post-clone command (Use default included) sends the loaded value; the helm
-  refuses if it changed, and the editor reports and reloads.
+- R-C4076: Saving a checkout folder or post-clone command (Use default included) sends the loaded value. The helm
+  refuses a changed base. On any refusal, show the reason, retain typed text for correction and reload before editing or
+  saving. Show a changed saved value alongside the draft and require an explicit choice before overwriting it.
 - R-ZAXXN: By default a failed GUI save is reported, the attempted change discarded, and the next view or save starts
   from the helm's report (exceptions in detail).
 - R-9VCZC: The GUI never retries or replays a failed save on its own.
@@ -101,13 +102,13 @@ error rule and its full list of best-effort exceptions are in the global part.
   keeps it open, and any input meanwhile cancels the close (exceptions in detail).
 - R-NS0X3: Closing Settings with unsaved changes asks once (again only if Discard had to wait for work, in detail),
   naming the affected forms, with **Keep editing**, **Discard** and **Save** (page shown, an unseen refused Save or
-  failed export that is shown first, Discard staying open for an unseen failed export, and the exception for a recipe
-  being deleted, in detail).
+  failed export that is shown first, Discard staying open for either failure if still unseen, and the exception for a
+  recipe being deleted, in detail).
 - R-MBG7X: A saving close sends saves one at a time; the first failure, a credential replacement that missed hosts while
-  closing, two different unsaved Tensorlake keys, a Tensorlake key whose save has to ask first (R-QAZZH), or a failed
-  export nobody has seen keep Settings open. Whenever a saving close stops, show the affected page directly if the user
-  waited. After the user moved on, preserve page, search, focus and text and show what failed even during search
-  (precedence and other stops in detail).
+  closing, two different unsaved Tensorlake keys, a Tensorlake key whose save has to ask first (R-QAZZH), or an earlier
+  refused Save or failed export nobody has seen (R-NS0X3) keep Settings open. Whenever a saving close stops, show the
+  affected page directly if the user waited. After the user moved on, preserve page, search, focus and text and show
+  what failed even during search (precedence and other stops in detail).
 - R-7HPJ6: Settings close answers and page Saves apply only to the drafts present when they started; one with nothing
   left to save when its turn comes is skipped, and new or changed drafts stay in Settings for a fresh action.
 - R-56SP9: If a dialog or menu opened from Settings, an unanswered Tensorlake key question, an inline Delete
@@ -208,11 +209,15 @@ enforced_by: review
 ### R-C4076: Checkout settings saves are guarded
 
 A save of a checkout folder or the post-clone command carries the stored value the editor loaded; this includes Use
-default on a host's folder. The helm refuses the save if that field has changed, and the editor reports the refusal and
-reloads the stored value before another save.
+default on a host's folder. The helm refuses the save if that field has changed. On any refusal, keep the typed draft
+and reason through the reload and any read failure. Editing and saving resume only after a successful read. Show any
+changed stored value beside the draft. A general Save cannot authorize replacing that value until the user has
+explicitly chosen to keep the edit against it.
 
 enforced_by: test:crates/farhelm-helm/src/checkout_config.rs::a_stale_global_folder_save_cannot_overwrite_a_cli_edit,
-test:crates/gui/farhelm-gui/src/settings/tests.rs::a_stale_post_clone_save_waits_for_a_fresh_base_before_editing_again
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_stale_post_clone_save_waits_for_a_fresh_base_before_editing_again,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::a_refused_use_default_keeps_a_typed_override,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::a_refused_use_default_without_typing_follows_the_saved_override
 
 ### R-ZAXXN: The default for a failed GUI save
 
@@ -513,15 +518,18 @@ usual.
 
 The question names the affected forms, each custom agent draft by its own name. When the affected forms are on one page,
 that page is shown behind the question. Otherwise the shown page stays. If **Discard** is pressed while an export
-started under the question is still out, closing waits for it (R-NR1D5) and asks again once it has succeeded. If an
-export failed unseen by the time **Discard** is pressed, with no such work out and no draft new or changed since the
-question opened (R-7HPJ6), the listed edits are discarded and Settings stays open on that failure.
+started under the question is still out, closing waits for it (R-NR1D5) and asks again once it has succeeded. Either
+failure can also arise while the question is open: an export can fail, and a refused checkout Save can lose its unsaved
+edit when the reload matches the typed text (R-8YPQ2). If one is still unseen when **Discard** is pressed, with no such
+work out and no draft new or changed since the question opened (R-7HPJ6), the listed edits are discarded and Settings
+stays open on that failure, the refused Save first.
 
 While a recipe's Delete is out, the question leaves out that recipe's unsaved edits. If the Delete fails after Settings
 has closed, they are gone. Accepted, because the user has just agreed to delete the whole recipe.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::the_close_question_names_each_custom_agent_draft_and_stays_put,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_matching_reload_under_the_close_question_preserves_the_unseen_failure,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_close_shows_an_unseen_refusal_before_it_closes_or_asks,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_closing_save_leaves_search_hiding_its_page,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::two_drafts_on_credentials_show_that_page_behind_the_close_question,
@@ -539,14 +547,15 @@ test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::a_close_while_th
 A close that saves sends the saves one at a time. The first failure stops the saves and keeps Settings open. Show the
 failed form with its error. A credential replacement that missed hosts keeps Settings open on the Credentials overview
 listing those hosts. Two different unsaved Tensorlake keys leave Settings open on Credentials with a message to save the
-desired key first. A Tensorlake key whose save has to ask first keeps Settings open on its page with that question. A
-failed export nobody has seen (R-5YFKT) keeps Settings open once the saves are done, and they stand. Show that failure
-unless something else keeps Settings open first (including R-56SP9), in which case a later close shows it.
+desired key first. A Tensorlake key whose save has to ask first keeps Settings open on its page with that question. An
+earlier refused Save that left no unsaved edit (R-NS0X3) or a failed export (R-5YFKT), if nobody has seen it, keeps
+Settings open once the saves are done, and they stand. Show that failure, the refused Save first, unless something else
+keeps Settings open first (including R-56SP9), in which case a later close shows it.
 
 All these page changes apply only if the user waited. For every reason a saving close stops, including a changed draft
 or a form busy with Test or Clear, judge moving on from the question's Save or the latest Close or Escape asking again
 (R-8E0C9). If the user moved on, leave their page, search, focus and text alone (R-V4P1S). Keep the result on its own
-page and identify the problem and page in Settings even during search. A failed export still unseen waits for a later
+page and identify the problem and page in Settings even during search. Either failure, still unseen, waits for a later
 close.
 
 The close does not resume by itself. If the Tensorlake key question is already open when the user chooses **Save** on
@@ -554,6 +563,7 @@ closing, Settings stays open on it. **Discard** drops the typed key and the ques
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::close_save_stops_at_the_first_failure_and_shows_that_page,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_matching_reload_under_the_close_question_preserves_the_unseen_failure,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_closing_save_leaves_typing_in_checkouts,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_closing_save_leaves_search_hiding_its_page,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_click_without_a_focus_change_still_counts_during_a_closing_save,
@@ -576,7 +586,8 @@ test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::a_closing_save
 
 The close answers apply to the drafts listed when the question opened, and a page Save to the drafts it started with. A
 listed draft the user discards before its turn is not sent and stops nothing: the other drafts are still saved, and a
-closing Save then closes Settings unless something else keeps it open.
+closing Save then closes Settings unless something else keeps it open. A checkout edit whose stored value was read again
+after a refusal (R-C4076) counts as changed, even if neither the text nor the stored value differs.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::close_save_leaves_unlisted_forms_and_later_versions_unsaved,

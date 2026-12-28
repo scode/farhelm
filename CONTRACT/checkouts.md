@@ -87,7 +87,8 @@ checkouts-trash part.
 
 - R-HMS9P: When the installed host has no checkout folder in effect, the managed-checkout destination offers an
   explicit-save folder field that sets the default.
-- R-V8TGG: A refused launcher folder save discards the edit and reloads the stored folder.
+- R-V8TGG: A refused launcher folder save keeps the edit for correction and reloads the stored folder under R-C4076.
+  Keep the draft and any changed default available together even when setup ends.
 - R-S17GV: A successful save, a reload finding a different folder, or closing Settings while setup is needed rechecks
   setup and refreshes the preview in place; a refusal stays visible even if the field goes away.
 - R-395MX: Selecting a repository before folder setup does not hide the setup field.
@@ -453,8 +454,7 @@ command displays as an empty field, but opening Settings never rewrites any stor
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::the_folder_saves_an_edited_draft_trimmed_and_reads_it_back,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::the_post_clone_command_keeps_its_spacing_and_only_all_whitespace_clears_it,
-test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_folder_discards_its_draft_and_keeps_the_reason_across_sections,
-review
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_folder_keeps_its_draft_and_reason_across_sections, review
 
 ### R-8AK1X: The GUI never sees per-host commands
 
@@ -514,6 +514,8 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_host_without_a_checkout_folder_offers_the_setup_inline
 
 ### R-V8TGG: A refused launcher save
+
+The retained edit is for the default. It does not determine the preview or make a host need setup.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_stale_inline_checkout_save_refreshes_the_preview_and_keeps_the_refusal,

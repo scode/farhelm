@@ -57,11 +57,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Keep refused checkout settings editable.** Keep the folder and post-clone command for correction. Show any newer
-  saved value alongside the draft and prevent a silent overwrite. Align R-8YPQ2, R-V8TGG and R-C4076. Cover
-  refused-checkout-save-erases-typed-text.md. From plan `settings-pages-keep-edits`. Plan:
-  `plans/queue/retain-refused-checkout-edits.md`.
-
 - **Retire launch refusals once seen and the launch ends.** For setup, Update and removal, clear the line at launch
   completion if Hosts showed it or the window notice was dismissed. Otherwise keep both, put the line in past tense with
   retry advice and clear on dismissal or opening then closing Hosts. Preserve unrelated errors. Check

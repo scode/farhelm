@@ -57,3 +57,6 @@ retired: R-EDHH3
   press would let a later reply interrupt typing that began while an earlier save was out. Only asking to close again
   renews the request to see the page. The same unseen refusal mark covers both ways of saving a form that drops its
   refused draft. Source is plan `stay-put-on-close-save`.
+- 2026-12-27 (R-8YPQ2, R-6EQWQ) Keeping a refused checkout edit still leaves a clean form when the reload finds exactly
+  what the user typed. The unsaved-changes dot then goes away, so the unseen refusal mark still matters. Source is plan
+  `retain-refused-checkout-edits`.

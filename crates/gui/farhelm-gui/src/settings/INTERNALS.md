@@ -43,7 +43,7 @@ leftover-sandbox list (each read of that list is a round, R-KB023 in `tensorlake
   the next page's buttons.
 - R-6EQWQ: A page Save refused after the user moved on, or an export that fails out of view, moves no page, search or
   focus unless a close shows it. A clean form's refusal and a failed export mark their page until seen, and a close
-  shows them first (what counts as seen, and Discard and Save for exports, in detail).
+  shows them first (what counts as seen, and Discard and Save, in detail).
 - R-JT9J7: Settings pages hold their own card bodies so rows, pending questions and outcomes stay with their controls;
   the recipe editor uses that layout only in Settings.
 
@@ -51,8 +51,8 @@ leftover-sandbox list (each read of that list is a round, R-KB023 in `tensorlake
 
 - R-ZHDR3: The checkout folder and post-clone command fields share one text binding that sends the raw base from the
   last shown read with Save and Use default.
-- R-8YPQ2: When the helm refuses a checkout field save, the binding drops the edit and keeps the reason visible;
-  checkout controls stay read-only until the setting loads again.
+- R-8YPQ2: On refusal the checkout binding keeps the edit and reason, stays read-only until reload succeeds and guards
+  replacement of a changed value as in R-C4076.
 - R-4ARKZ: Clears of a host's cached repositories run independently of ordered preference and host saves, hold their
   button busy, keep pending state and outcomes across section switches, and are forgotten when Settings closes or on a
   configuration import that may have committed or a UI-session reset. Keep the busy button focusable. If the focused
@@ -229,13 +229,15 @@ Beyond R-V4P1S: moving on is judged from the press of that Save (R-8E0C9). With 
 is shown. For a page Save, which page a refusal that stops a close shows is in R-MBG7X and R-FCTN5, and a close that
 waited for the page Save shows its refusal too.
 
-A form that keeps its refused draft has its unsaved-changes dot; a refused checkout value is dropped (R-8YPQ2) and
-leaves none, so Settings could close with the failure unseen (R-0GZCQ). When the form kept no unsaved edit and the page
-is not on screen, the page's row in the section list is therefore marked until the page is drawn, and a close asked
-before then shows the page instead of closing. The mark alone is not enough: a search lists only matching sections
-(R-JTDBW) and can hide it. The stopped close scrolls to the refusal like R-FCTN5, and comes before the question about
-unsaved edits. A page covered by search results is not on screen. For a Save from either the page or the close question,
-drawing the page or importing a configuration takes the refusal mark away.
+A form with unsaved changes has its dot. A refusal can still leave no unsaved change, for example when the reloaded
+checkout value matches the typed text (R-8YPQ2). Without a mark, Settings could close with that failure unseen
+(R-0GZCQ). When the form kept no unsaved edit and the page is not on screen, the page's row in the section list is
+therefore marked until the page is drawn, and a close asked before then shows the page instead of closing. The mark
+alone is not enough: a search lists only matching sections (R-JTDBW) and can hide it. The stopped close scrolls to the
+refusal like R-FCTN5, and comes before the question about unsaved edits. Discard and a closing Save check for it again,
+since a checkout reload can turn the form clean under the question (R-NS0X3, R-MBG7X). A page covered by search results
+is not on screen. For a Save from either the page or the close question, drawing the page or importing a configuration
+takes the refusal mark away.
 
 A failed export is remembered apart from a refused page Save, so neither hides the other. Drawing its page is not enough
 to clear it. The failure line has to be painted wholly inside the page's visible area (its top, when it is taller), with
@@ -282,12 +284,13 @@ explicit empty one. Both Save and Use default send that base to the helm.
 enforced_by: test:tests.rs::the_folder_saves_an_edited_draft_trimmed_and_reads_it_back,
 test:tests.rs::a_stale_post_clone_save_waits_for_a_fresh_base_before_editing_again
 
-### R-8YPQ2: A refused checkout save drops the edit
+### R-8YPQ2: A refused checkout save keeps the edit
 
-Beyond R-C4076: When the helm refuses the save, for any reason, the binding drops the user's edit and keeps the helm's
-reason visible. Checkout controls stay read-only until the setting has been loaded again.
+A refused save leaves the typed text in the field and the reason visible. A successful reload updates the raw comparison
+base without replacing a touched draft. Until then even a failed read leaves the field read-only and prevents another
+write (R-C4076).
 
-enforced_by: test:tests.rs::a_refused_folder_discards_its_draft_and_keeps_the_reason_across_sections,
+enforced_by: test:tests.rs::a_refused_folder_keeps_its_draft_and_reason_across_sections,
 test:tests.rs::checkouts_reads_its_routes_once_and_stays_locked_until_they_answer
 
 ### R-4ARKZ: Clearing cached repositories

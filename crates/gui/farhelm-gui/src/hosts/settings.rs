@@ -1596,21 +1596,27 @@ impl HostSettingsDialog {
     }
 
     /// The Checkouts footer's Discard and Save, mirroring Settings' page footer: Discard while the folder is unsaved,
-    /// and Save, busy while its save is out. The ids are this page's own (the field's own Save id, which the pinned
-    /// field no longer draws), so a press held across a page switch never lands on the Credentials page's buttons.
+    /// and Save, busy while its save is out or the refusal still needs a reload or a choice at the field.
+    /// The button ids belong to this page so a press held across a page switch never lands on Credentials' buttons.
     fn checkout_answers(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Vec<Button>> {
-        let (state, revision) = {
+        let (state, revision, needs_review) = {
             let field = self.checkout.read(cx);
-            (field.edit_state(), field.edit_revision())
+            (
+                field.edit_state(),
+                field.edit_revision(),
+                field.needs_review(),
+            )
         };
         if state == EditState::Clean {
             self.checkout_frame.clear();
             return None;
         }
         let saving = state == EditState::Saving;
+        // Keep Discard available on refusal. Save must wait for the user to see the enabled button again.
+        let busy = saving || needs_review;
         let action = self
             .checkout_frame
-            .capture(revision, (!saving, saving), window);
+            .capture(revision, (!saving, busy), window);
         let mut answers = Vec::new();
         if !saving {
             let (dialog, action) = (cx.weak_entity(), action.clone());
@@ -1623,7 +1629,7 @@ impl HostSettingsDialog {
                 )
                 .tier(Tier::Ghost)
                 .on_click(move |_, _, cx| {
-                    let Some(&shown) = action.shown() else {
+                    let Some(&shown) = action.shown_before_press(cx) else {
                         return;
                     };
                     let _ = dialog.update(cx, |dialog, cx| dialog.discard_checkouts(shown, cx));
@@ -1641,9 +1647,9 @@ impl HostSettingsDialog {
             .accessible_name("Save")
             .tier(Tier::Primary)
             // Busy, not disabled, so a clicked Save keeps focus through its save (R-7P3DR).
-            .busy(saving)
+            .busy(busy)
             .on_click(move |_, window, cx| {
-                let Some(&shown) = action.shown() else {
+                let Some(&shown) = action.shown_before_press(cx) else {
                     return;
                 };
                 let _ = dialog.update(cx, |dialog, cx| dialog.save_checkouts(shown, window, cx));

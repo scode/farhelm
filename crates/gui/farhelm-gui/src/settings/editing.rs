@@ -13,7 +13,7 @@
 //!   the form's follow-up updates; only a preference save no Settings form owns is left to the operation store's
 //!   notification. The resumed close shows a refused page, or the Credentials overview after a missed delivery, or
 //!   asks its question.
-//! - **A refusal nobody saw comes before a close** ([`SettingsDialog::unseen_refusal`]): a Save's refusal that
+//! - **A refusal nobody saw comes before a close** ([`SettingsDialog::unseen_refusals`]): a Save's refusal that
 //!   left no unsaved edit behind and whose page has not been on screen since is marked in the section list, and a close
 //!   shows that page instead of closing. A failed export has a separate mark until the line itself is in view.
 //!   Even Discard and Save stop for it, once they have dealt with the drafts (R-6EQWQ).
@@ -157,7 +157,9 @@ pub(crate) fn stage_settled_key_conflict(window: &mut Window, cx: &mut App) -> O
 pub(crate) fn stage_unseen_refusal(cx: &mut App) {
     let dialog = layers::last_opened::<SettingsDialog>(cx).expect("the golden opens Settings");
     dialog.update(cx, |dialog, cx| {
-        dialog.unseen_refusal = Some(CloseRefusal::switch(Section::Checkouts, None));
+        dialog
+            .unseen_refusals
+            .push(CloseRefusal::switch(Section::Checkouts, None));
         cx.notify();
     });
 }
@@ -638,7 +640,7 @@ impl PendingClose {
 }
 
 /// What a close shows for a refusal, one it met while waiting or one from a Save that nobody has seen yet
-/// ([`SettingsDialog::unseen_refusal`]): its page, and, when a form or editor was refused, that form, so the
+/// ([`SettingsDialog::unseen_refusals`]): its page, and, when a form or editor was refused, that form, so the
 /// form's own reveal runs (the Credentials overview's key form, say, in front of an open credential editor). The form
 /// is named by its entity id, not held: a receipt holding its own form would keep it alive.
 ///
@@ -864,7 +866,7 @@ impl SettingsDialog {
         cx.notify();
     }
 
-    /// Discard while staying open to show an export failure. The caller has checked every current draft against
+    /// Discard while staying open to show an unseen failure. The caller has checked every current draft against
     /// the question (R-7HPJ6). Going through the same list here leaves a clean editor's unanswered question alone
     /// and keeps a recipe whose Delete is still out (R-NS0X3).
     fn discard_all_edits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -926,9 +928,11 @@ impl SettingsDialog {
         let saving = edits.iter().any(|edit| edit.state(cx) == EditState::Saving);
         let busy = self.save_loop.is_some()
             || saving
-            || edits
-                .iter()
-                .any(|edit| edit.holds_save(cx) || edit.waits_for_key(cx));
+            || edits.iter().any(|edit| {
+                edit.holds_save(cx)
+                    || edit.waits_for_key(cx)
+                    || matches!(edit, Edit::Checkout(field) if field.read(cx).needs_review())
+            });
         let discards = !saving && !edits.iter().any(|edit| edit.asks(cx));
         let shown = PageAction {
             section: self.shown.clone(),
@@ -948,7 +952,7 @@ impl SettingsDialog {
                 )
                 .tier(Tier::Ghost)
                 .on_click(move |_, window, cx| {
-                    let Some(action) = action.shown().cloned() else {
+                    let Some(action) = action.shown_before_press(cx).cloned() else {
                         return;
                     };
                     let _ =
@@ -968,7 +972,7 @@ impl SettingsDialog {
             .tier(Tier::Primary)
             .busy(busy)
             .on_click(move |_, window, cx| {
-                let Some(action) = action.shown().cloned() else {
+                let Some(action) = action.shown_before_press(cx).cloned() else {
                     return;
                 };
                 let _ = dialog.update(cx, |dialog, cx| dialog.save_page(&action, window, cx));
@@ -1273,10 +1277,11 @@ impl SettingsDialog {
             };
             self.show_or_report(edit, saving.closing(), outcome, window, cx);
         }
-        // A checkout refusal can drop the draft (R-8YPQ2), leaving no dot and nothing to stop a later Close.
-        // Keep it until the error's page is drawn, even if that Close comes before the next frame.
-        if !asking && edit.state(cx) == EditState::Clean {
-            self.unseen_refusal = Some(CloseRefusal::edit(edit));
+        // The checkout read can still turn a dirty refusal into a clean one. Remember it now, and check
+        // whether the draft still protects the failure when drawing the sidebar or deciding a later Close.
+        if !asking && (edit.state(cx) == EditState::Clean || matches!(edit, Edit::Checkout(_))) {
+            self.unseen_refusals.retain(|r| r.edit != Some(edit.id()));
+            self.unseen_refusals.push(CloseRefusal::edit(edit));
         }
         self.close_settled(Some(CloseRefusal::edit(edit)), window, cx);
         cx.notify();
@@ -1307,11 +1312,9 @@ impl SettingsDialog {
                 .filter(|edit| match edit {
                     // A key change in the other form can retire this refusal without showing its page.
                     Edit::Key(_, view) => view.read(cx).save_refused(cx),
-                    // A refused command reloads its base. That changes the version without
-                    // retiring the refusal. A local failure can instead leave a dirty field.
-                    Edit::Checkout(view) if edit.state(cx) == EditState::Clean => {
-                        view.read(cx).refusal().is_some()
-                    }
+                    // A checkout reload changes the version even when the refusal and draft survive.
+                    // A press refused locally still depends on the original approval below.
+                    Edit::Checkout(view) if view.read(cx).refusal().is_some() => true,
                     _ => edit.state(cx) == EditState::Dirty && failed.permits(edit, cx),
                 })
                 .map(|edit| page(edit.section(), "Save failed. See ", ".")),
@@ -1403,19 +1406,38 @@ impl SettingsDialog {
             .or_else(|| self.pending_choice.clone())
     }
 
-    /// Whether `section` holds a refused save nobody has seen yet, which its row in the section list says.
-    pub(super) fn has_unseen_refusal(&self, section: &Section) -> bool {
-        self.unseen_refusal
-            .as_ref()
-            .is_some_and(|refusal| &refusal.section == section)
+    /// A retained edit already has a dot and a close question. Only a clean form needs the extra warning.
+    pub(super) fn has_unseen_refusal(&self, section: &Section, cx: &App) -> bool {
+        self.unseen_refusals
+            .iter()
+            .any(|r| &r.section == section && self.needs_warning(r, cx))
+    }
+
+    /// The reload can leave the draft clean. Discard or a later save can also do that without drawing
+    /// Checkouts, but both retire the reason and leave nothing to reveal.
+    fn needs_warning(&self, refusal: &CloseRefusal, cx: &App) -> bool {
+        if let Some(fields) = &self.checkout_fields {
+            for field in [&fields.folder, &fields.post_clone] {
+                if Some(field.entity_id()) == refusal.edit {
+                    let view = field.read(cx);
+                    return view.edit_state() == EditState::Clean && view.refusal().is_some();
+                }
+            }
+        }
+        true
+    }
+
+    /// Close reveals the first unseen clean failure, even if a later save failed with a dirty draft.
+    fn unseen_clean_refusal(&self, cx: &App) -> Option<&CloseRefusal> {
+        self.unseen_refusals
+            .iter()
+            .find(|r| self.needs_warning(r, cx))
     }
 
     /// The shown page is being drawn, not covered by search results, so a refusal waiting on it counts as seen. Called
     /// before the section list is drawn, so its mark goes in the same frame.
     pub(super) fn page_drawn(&mut self) {
-        if self.has_unseen_refusal(&self.shown) {
-            self.unseen_refusal = None;
-        }
+        self.unseen_refusals.retain(|r| r.section != self.shown);
     }
 
     /// A page already on screen can have a result below the fold. Retire the frame explanation
@@ -1662,15 +1684,27 @@ impl SettingsDialog {
         }
     }
 
-    /// A newer interactive child gets its own answer first. An unseen export failure then keeps Settings open
-    /// even after a successful Save. Only that asynchronous close can have been overtaken by input by now.
+    /// A checkout reload can match a draft while the close question is up. That field then drops out
+    /// of both answers, so check again for an unseen refusal before closing, just as for a failed export.
     fn finish_close(&mut self, saving: Option<Mark>, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(layer) = self.layer
             && !layers::has_interactive_child(layer, window, cx)
         {
-            if !self.unseen_export_failure {
+            let moved = saving.is_some_and(|press| focus::has_moved_on(&press, cx));
+            if let Some(refusal) = self.unseen_clean_refusal(cx).cloned() {
+                if moved
+                    && let Some(edit) = self
+                        .loaded(cx)
+                        .into_iter()
+                        .find(|edit| Some(edit.id()) == refusal.edit)
+                {
+                    self.close_outcome = Some(CloseOutcome::Refused(Box::new(edit.approval(cx))));
+                } else if !moved {
+                    self.show_close_refusal(&refusal, window, cx);
+                }
+            } else if !self.unseen_export_failure {
                 layers::close(layer, window, cx);
-            } else if !saving.is_some_and(|press| focus::has_moved_on(&press, cx)) {
+            } else if !moved {
                 self.show_unseen_export_failure(window, cx);
             } else {
                 self.close_outcome = Some(CloseOutcome::Export);
@@ -1778,7 +1812,7 @@ impl SettingsDialog {
         }
         self.close_waiting = None;
         // Kept until the page is drawn: a second Close before that frame must stop here too, not close unseen.
-        if let Some(refusal) = self.unseen_refusal.clone() {
+        if let Some(refusal) = self.unseen_clean_refusal(cx).cloned() {
             self.show_close_refusal(&refusal, window, cx);
             return Dismissal::Stay;
         }
@@ -1839,7 +1873,9 @@ impl SettingsDialog {
                         // back once it has ended.
                         None if dialog.close_busy(cx) => dialog.wait_to_close(window, cx),
                         None => {
-                            if dialog.unseen_export_failure {
+                            if dialog.unseen_export_failure
+                                || dialog.unseen_clean_refusal(cx).is_some()
+                            {
                                 dialog.discard_all_edits(window, cx);
                             }
                             dialog.finish_close(None, window, cx);
