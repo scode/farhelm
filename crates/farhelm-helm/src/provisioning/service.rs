@@ -97,6 +97,11 @@ pub(super) struct ProvisioningMemory {
     takeovers: HashMap<String, PendingTakeover>,
     plan_order: VecDeque<String>,
     pub(super) runs: HashMap<HostId, ProvisioningView>,
+    /// A silent host can first identify itself at the final attach. Keep
+    /// that answer with the run ID so Adopt can recognize advice for the
+    /// replacement even after Retry changes the live connection status.
+    /// This is evidence for displaying advice only, never for connecting.
+    refused_attach: HashMap<HostId, RefusedAttach>,
     pub(super) busy: std::collections::HashSet<HostId>,
     /// Give a host action time to replay planning and confirm after a shared sign-in.
     manual_ssh_handoffs: HashMap<HostId, tokio::time::Instant>,
@@ -289,6 +294,13 @@ pub(super) enum AutomaticAdmission {
 struct AutomaticRun {
     run_id: String,
     failed_incarnation: Option<u64>,
+}
+
+/// The identity that answered this run's final dial, before Adopt or
+/// Retry could replace the refusal in the host's current status.
+struct RefusedAttach {
+    run_id: String,
+    identity: String,
 }
 
 /// A confirmed plan retains the registration inputs used before execution.
@@ -3177,6 +3189,7 @@ impl ProvisioningService {
             memory.manual_ssh_handoffs.remove(&host);
         }
         let run_id = uuid::Uuid::new_v4().to_string();
+        memory.refused_attach.remove(&host);
         memory.runs.insert(
             host,
             ProvisioningView::for_plan(host, run_id.clone(), &pending.plan),
@@ -3500,12 +3513,18 @@ impl ProvisioningService {
     }
 
     /// A failed uninstall protects only the installation the user tried to
-    /// remove. A completed install can also name the old account in its
-    /// degraded steps and summary. Once Adopt clears the stored warning,
-    /// Details would show that advice again from the steps. Keep the rest
-    /// of the run intact, including unrelated diagnostics.
-    pub(crate) async fn clear_on_adopt(&self, host: HostId, previous: &str) {
+    /// remove. Setup and Update can leave advice for the old account in
+    /// degraded steps even if a later step failed and no warning was saved.
+    /// Retire that advice from Details without losing the failure diagnosis
+    /// or touching a replacement run that started during Adopt.
+    /// If the run itself reached the newly adopted installation, its
+    /// warning still applies there and the steps can be its only copy.
+    pub(crate) async fn clear_on_adopt(&self, host: HostId, previous: &str, adopted: &str) {
         let mut memory = self.memory.lock().await;
+        let reached_adopted = memory
+            .refused_attach
+            .get(&host)
+            .is_some_and(|answer| answer.run_id == previous && answer.identity == adopted);
         let Some(run) = memory
             .runs
             .get_mut(&host)
@@ -3513,7 +3532,8 @@ impl ProvisioningService {
         else {
             return;
         };
-        if run.status == RunStatus::Completed
+        if (run.status == RunStatus::Completed
+            || (run.status == RunStatus::Failed && !reached_adopted))
             && matches!(
                 run.operation,
                 Some(ProvisioningOperation::Add | ProvisioningOperation::Update)
@@ -3526,8 +3546,11 @@ impl ProvisioningService {
                 }
             }
             if changed {
-                // execute_actions builds the summary from just those messages.
-                run.message = None;
+                // Only a completed run summarizes warnings. On failure
+                // this field explains what stopped the run.
+                if run.status == RunStatus::Completed {
+                    run.message = None;
+                }
                 self.manager.events().bump();
             }
             return;
@@ -3545,6 +3568,7 @@ impl ProvisioningService {
         let mut memory = self.memory.lock().await;
         memory.tasks.remove(&host);
         let removed_run = memory.runs.remove(&host).is_some();
+        memory.refused_attach.remove(&host);
         memory.automatic_runs.remove(&host);
         memory.manual_ssh_handoffs.remove(&host);
         memory.busy.remove(&host);
@@ -4938,6 +4962,32 @@ impl ProvisioningService {
                     && on_checked_peer(status.dialed_peer.as_deref(), target)
                 {
                     return Ok(ActionOutcome::Completed);
+                }
+                // Only the fresh final dial can tell Adopt where this run's
+                // advice belongs. A preliminary check or a different peer
+                // could name a machine the run never worked on.
+                if matches!(goal, AttachGoal::Connect)
+                    && on_checked_peer(status.dialed_peer.as_deref(), target)
+                    && let HostState::IdentityMismatch { reported, .. }
+                    | HostState::Duplicate {
+                        identity: reported, ..
+                    }
+                    | HostState::OwnedElsewhere {
+                        host_identity: reported,
+                        ..
+                    } = &status.state
+                {
+                    let mut memory = self.memory.lock().await;
+                    if let Some(run_id) = memory.runs.get(&host).and_then(|run| run.run_id.clone())
+                    {
+                        memory.refused_attach.insert(
+                            host,
+                            RefusedAttach {
+                                run_id,
+                                identity: reported.clone(),
+                            },
+                        );
+                    }
                 }
                 // Without this error, a list that can't be read would be told as the other entry being removed.
                 let listed = self.listed_twice(host, &status.state);

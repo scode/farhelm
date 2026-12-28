@@ -70,10 +70,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   disabled-hooks-restart-promises-availability.md. From plan `claude-settings-flag-clash`. Plan:
   `plans/queue/remember-skipped-tracking.md`.
 
-- **Remove the old machine's failed-run warnings on Adopt.** Clear obsolete step advice from failed setup and Update
-  runs too. Keep the failure explanation and any newer run that began before Adopt completed. From plan
-  `host-setup-update-and-uninstall-follow-ups`. Plan: `plans/queue/retire-adopted-host-warnings.md`.
-
 - **Report early output before SSH exits on session connections.** For direct and container connections keep specific
   SSH failures first. On generic status 255 distinguish host output before command start. Keep output out of logs and
   agent replies. From plan `ignore-remote-shell-startup-banners`. Plan: `plans/queue/report-ssh-output-before-exit.md`.

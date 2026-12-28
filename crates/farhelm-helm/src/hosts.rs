@@ -2466,7 +2466,10 @@ pub(crate) async fn adopt_host(
         Ok(()) => {
             // The router owns this last step too, even if the caller left during adoption.
             if let Some(run) = previous {
-                state.provisioning.clear_on_adopt(host, &run).await;
+                state
+                    .provisioning
+                    .clear_on_adopt(host, &run, &req.reported)
+                    .await;
             }
             axum::Json(serde_json::json!({})).into_response()
         }
