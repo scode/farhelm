@@ -47,11 +47,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Keep Enter from discarding edits after an approval request.** When you leave a request with Escape or it disappears,
-  skip Cancel and Back in credential editing and any other controls that immediately erase writing. Return to a field or
-  neutral control where Enter neither submits nor discards. Keep safe cancellation available. Test each existing Discard
-  button and exercise new cases and shared behavior from the keyboard. From plan `skip-discard-on-card-return`. Plan:
-  `plans/queue/safe-approval-return.md`.
 - **Browse folders beside Folder in New.** Show progress, errors and results there. Open parent and child folders until
   I choose Use. Put hidden folders last, restore focus safely and leave completion while typing for another decision.
   Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/browse-launch-folders.md`.

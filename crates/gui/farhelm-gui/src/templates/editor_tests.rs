@@ -632,6 +632,43 @@ fn a_new_name_is_refused_while_the_templates_are_unavailable(cx: &mut TestAppCon
 
 // ---- Fields ----------------------------------------------------------------------------------------------------------
 
+/// Removing an edited row loses its text immediately. The name field must take a fresh Enter
+/// harmlessly on both paths back from an approval card. Deliberate removal still works.
+#[gpui::test]
+fn a_card_keeps_a_typed_template_field(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_editor(&mut helm, "template-open-codex-deep", cx);
+    let card = crate::layers_tests::install_card(
+        cx,
+        std::rc::Rc::new(|_| Some(gpui::point(gpui::px(4.), gpui::px(4.)))),
+    );
+    let model = super::editor::Text::Field(super::fields::Field::Model);
+    focus_input(cx, "templates-model", model);
+    retype(cx, "my-model");
+    assert_eq!(input_text(cx, model), "my-model");
+    for disappear in [false, true] {
+        let target = if disappear {
+            "templates-remove-model"
+        } else {
+            "templates-suggestion-gpt-6-luna"
+        };
+        crate::launcher::replace_with_tests::tab_to_chip(cx, target);
+        card.take_focus(cx);
+        if disappear {
+            card.disappear(cx);
+        } else {
+            keys(cx, "escape");
+        }
+        assert!(name_focused(cx));
+        keys(cx, "enter");
+        assert_eq!(input_text(cx, model), "my-model");
+        assert!(helm.commands().is_empty());
+        assert_eq!(card.answers.get(), 0);
+    }
+    click(cx, "templates-remove-model");
+    assert!(draft(cx).fields.model.is_none());
+}
+
 /// R-TPMHP: "explicit add and remove actions". "+ Add field" lists only the fields the template's switch and agent type
 /// offer and it does not set yet; choosing one adds its row in the editor's order; its ✕ removes it again. Escape with
 /// the menu open closes only the menu, focus going back to "+ Add field", as the old dialog's Escape did.
@@ -872,6 +909,75 @@ fn a_direct_agent_switched_to_command_refuses_saving_until_replaced(cx: &mut Tes
             json!({"kind": "command", "agent": "antigravity"})
         )]
     );
+}
+
+/// A comment changes the visible text without changing the arguments Save would
+/// store. There is no leave question to catch an accidental Enter in this case.
+#[gpui::test]
+fn a_card_keeps_unparsed_template_text(cx: &mut TestAppContext) {
+    let custom = template(
+        "custom",
+        TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            permissions: Some(Some(farhelm_proto::LaunchPermission::Custom)),
+            permission_flags: Some(vec!["--mode".into(), "ask".into()]),
+            ..TemplateFields::default()
+        },
+    );
+    let (mut helm, cx) = open_header(cx, &[custom], None);
+    open_editor(&mut helm, "template-open-custom", cx);
+    let card = crate::layers_tests::install_card(
+        cx,
+        std::rc::Rc::new(|_| Some(gpui::point(gpui::px(4.), gpui::px(4.)))),
+    );
+    let before = draft(cx);
+    click(cx, "templates-flags");
+    let spelling = "--mode ask # keep this note";
+    retype(cx, spelling);
+    assert_eq!(flags_text(cx), spelling);
+    assert_eq!(draft(cx), before);
+    // Without an agent the choices fill a list. Only the current option
+    // leaves the text alone, and Enter on it just closes the list.
+    click(cx, "templates-permissions");
+    keys(cx, "down");
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("templates-permissions-option-4")
+    );
+    card.take_focus(cx);
+    keys(cx, "escape");
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("templates-permissions-option-3")
+    );
+    keys(cx, "enter");
+    assert_eq!(flags_text(cx), spelling);
+    for target in [
+        "templates-remove-permissions",
+        "templates-new",
+        "templates-duplicate",
+        "templates-close",
+    ] {
+        // Unlike Escape, Close forgets the menu and leaves in the same press.
+        if target == "templates-close" {
+            click(cx, "templates-add");
+            assert!(drawn(cx, "templates-add-menu"));
+        }
+        crate::launcher::replace_with_tests::tab_to_chip(cx, target);
+        card.take_focus(cx);
+        if target == "templates-close" {
+            card.disappear(cx);
+        } else {
+            keys(cx, "escape");
+        }
+        assert!(name_focused(cx));
+        keys(cx, "enter");
+        assert_eq!(flags_text(cx), spelling);
+        assert!(helm.commands().is_empty());
+        assert_eq!(card.answers.get(), 0);
+    }
+    click(cx, "templates-close");
+    assert!(!test_support::any_open(cx));
 }
 
 /// Why: unlike the launcher, the Templates editor keeps Custom and its words across an agent-type change so an

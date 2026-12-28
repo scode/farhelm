@@ -327,6 +327,7 @@ pub(crate) fn build_placement_controls(
 pub(crate) fn destination_choice(
     id: &'static str,
     chosen: DestinationKind,
+    folder_discards: bool,
     help: HoverHelp,
     on_change: impl Fn(DestinationKind, &mut Window, &mut App) + 'static,
 ) -> RadioGroup<DestinationKind> {
@@ -338,6 +339,7 @@ pub(crate) fn destination_choice(
                 HoverHelp::tooltip("Start in an existing folder on this host"),
                 DestinationKind::Folder,
             )
+            .discards(folder_discards)
             .icon(Icon::Folder),
         )
         .option(

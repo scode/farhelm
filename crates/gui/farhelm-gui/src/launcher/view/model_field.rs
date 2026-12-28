@@ -163,6 +163,12 @@ pub(super) struct ModelField {
 }
 
 impl ModelField {
+    /// A switch can retry an ID or hand it to a custom agent. A stale row's filter
+    /// belongs to the old agent, and a shell has nowhere to put even a valid ID.
+    pub(super) fn switch_drops_model_input(&self, target: LaunchHarness) -> bool {
+        self.typed && (self.error == Some(Unapplied::StaleRow) || !target.offers_model())
+    }
+
     /// Whether a mouse press outside the field is still held, so that nothing the press takes away may move a control.
     pub(super) fn press_held(&self) -> bool {
         self.shown_at_press.is_some()
@@ -261,9 +267,12 @@ impl Launcher {
     /// Whether the field holds a model not yet applied, which no launch may leave out. Only where the field is shown:
     /// elsewhere the refusal would name something the user can't see or correct.
     pub(super) fn model_pending(&self) -> bool {
-        self.draft.tab == Tab::Agent
-            && self.takes_catalog_model()
-            && (self.model_field.typed || self.model_field.error.is_some())
+        self.draft.tab == Tab::Agent && self.takes_catalog_model() && self.has_model_input()
+    }
+
+    /// Switching to Command hides unapplied text but keeps it for a return to Agent.
+    pub(super) fn has_model_input(&self) -> bool {
+        self.model_field.typed || self.model_field.error.is_some()
     }
 
     /// Whether the pending text only waits for the model catalog, so the user has nothing to correct.

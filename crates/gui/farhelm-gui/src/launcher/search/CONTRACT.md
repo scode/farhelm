@@ -42,8 +42,8 @@ Command field search and quick-start pane. Product rules live in `CONTRACT/launc
   input's focus outline and send clicks to its editor, and Close stays aligned to the input.
 - R-SSYB3: At a wide size the launcher has two independently scrolling regions, the command pane painting the narrow
   popover's grouped search rows; narrow windows keep the popover.
-- R-N11WK: Tab, Escape and outside clicks first clear the highlight or close results before the dialog handles
-  dismissal; repeats of an Escape that cleared the empty pane's highlight keep the form open.
+- R-N11WK: Tab, Escape, header Close and outside clicks first clear the highlight or close results before the dialog
+  handles dismissal; repeats of an Escape that cleared the empty pane's highlight keep the form open.
 - R-GCKJP: The form remembers the last applied template or setup across hand edits; Reset clears that mark and
   permission Undo restores the earlier one.
 
@@ -68,7 +68,7 @@ enforced_by: review
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_held_escape_clears_the_template_highlight_without_closing_the_launcher,
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_held_escape_closes_inline_results_without_discarding_the_launcher,
-review
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::close_dismisses_one_part_of_the_launcher_per_click, review
 
 ### R-GCKJP: The applied-template mark
 

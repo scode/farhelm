@@ -214,6 +214,13 @@ pub(super) struct CheckoutState {
 }
 
 impl CheckoutState {
+    /// Setup stays mounted across placement changes. Cancelling New loses even a hidden edit.
+    pub(super) fn has_unsaved_setup(&self, cx: &App) -> bool {
+        self.setup.as_ref().is_some_and(|(field, _)| {
+            field.read(cx).edit_state() == crate::settings::editing::EditState::Dirty
+        })
+    }
+
     /// The repository field for a launcher opening on `field_text`, with its own
     /// subscriptions: what is typed edits the draft, Enter picks a suggestion and never launches, and focus opens
     /// and closes the list.
@@ -966,6 +973,19 @@ impl Launcher {
 // ---------------------------------------------------------------------------------------------------------------------
 
 impl Launcher {
+    /// Clone starts with its source repository already filled in. Returning to Folder
+    /// drops any replacement the user typed, even before a repository was selected.
+    pub(super) fn repository_edited(&self) -> bool {
+        self.draft.checkout.as_ref().is_some_and(|checkout| {
+            !checkout.query.is_empty()
+                && self
+                    .draft
+                    .clone_source
+                    .as_ref()
+                    .is_none_or(|source| repo_identifier(source) != checkout.query)
+        })
+    }
+
     /// The switch in the Destination card's header. A held destination has no switch.
     pub(super) fn destination_switch(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.draft.holds(Field::Destination) {
@@ -975,6 +995,7 @@ impl Launcher {
         let group = destination_choice(
             "launcher-destination",
             self.draft.destination_kind(),
+            self.repository_edited(),
             HoverHelp::tooltip(
                 "Choose an existing folder or create a new managed checkout of a repository",
             ),

@@ -299,6 +299,8 @@ impl Launcher {
         )
         .content(words.named_by_parent())
         .tier(Tier::BrowseRow)
+        // A press replaces the folder at once. An untouched one is only the default.
+        .discards(self.draft.folder.is_touched() && self.draft.folder.value() != folder)
         .on_click(move |_, window, cx| {
             let folder = taken.clone();
             let _ = launcher.update(cx, |launcher, cx| launcher.take_browsed(folder, window, cx));

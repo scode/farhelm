@@ -95,6 +95,7 @@ pub struct SelectOption {
     help: HoverHelp,
     /// Why it cannot be chosen, if it cannot.
     unavailable: Option<Line>,
+    discards: bool,
     /// The mark drawn before its label, if any ([`SelectOption::mark`]).
     mark: Option<Icon>,
 }
@@ -112,8 +113,15 @@ impl SelectOption {
             label: Line::App(label.into()),
             help,
             unavailable: None,
+            discards: false,
             mark: None,
         }
+    }
+
+    /// Apply to the option that erases text. Opening the list is harmless.
+    pub(crate) fn discards(mut self, discards: bool) -> Self {
+        self.discards = discards;
+        self
     }
 
     /// [`SelectOption::new`] for a label that holds a host's value, drawn with each value isolated and escaped, in the
@@ -736,6 +744,7 @@ impl Render for SelectList {
                     is_chosen,
                 )
                 .disabled(entry.unavailable.is_some())
+                .discards(entry.discards && !is_chosen)
                 .when_some(sentence, |item, sentence| item.drawn_label(sentence))
                 .when_some(entry.mark, |item, mark| item.mark(mark))
                 .when_some(entry.unavailable, |item, reason| item.suffix(reason))

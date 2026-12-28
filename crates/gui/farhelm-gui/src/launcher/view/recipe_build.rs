@@ -67,7 +67,7 @@ pub(super) struct RecipeBuilds {
     /// Keep a safe landing even with every snapshot ready, once a build row or a Settings button goes away.
     keep_open_settings: bool,
     /// The Settings button's focus, where closing Settings returns.
-    open_settings: FocusHandle,
+    pub(super) open_settings: FocusHandle,
     _pushed: session::ObservingCurrent,
     _settings_closed: Subscription,
 }

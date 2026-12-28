@@ -138,6 +138,54 @@ fn browse_lists_one_level_and_taking_a_folder_chooses_it(cx: &mut TestAppContext
     );
 }
 
+/// Enter on a listing entry replaces the folder, so after an approval card focus must not rest on one that would
+/// overwrite what the user typed. "Use" for the folder already typed changes nothing, so focus may return to it. With
+/// an untouched folder there is nothing to lose, and every entry is an ordinary place to return to.
+#[gpui::test]
+fn a_card_skips_listing_entries_that_replace_a_typed_folder(cx: &mut TestAppContext) {
+    let (mut helm, cx) = new_in_tmp(cx);
+    let card =
+        crate::layers_tests::install_card(cx, std::rc::Rc::new(|_| Some(point(px(4.), px(4.)))));
+    for typed in [false, true] {
+        if typed {
+            click_in_body(cx, "launcher-folder");
+            keys(cx, "/ a backspace backspace");
+            assert!(draft(cx).folder.is_touched(), "the premise: typed over");
+        }
+        assert_eq!(draft(cx).folder.value(), "/tmp");
+        click_in_body(cx, "launcher-browse");
+        let request = browse_request(&mut helm, cx).expect("Browse asked the host");
+        helm.reply(request.id, 200, Some(tmp_listing()));
+        settle(cx);
+        for (entry, replaces) in [
+            ("launcher-browse-use", false),
+            ("launcher-browse-parent", typed),
+            ("launcher-browse-0", typed),
+        ] {
+            super::replace_with_tests::tab_to_chip(cx, entry);
+            let handle = test_support::focused_handle(cx);
+            assert_eq!(
+                cx.update(|window, cx| crate::focus::is_destructive(&handle, window, cx)),
+                replaces,
+                "{entry}, typed: {typed}"
+            );
+            card.take_focus(cx);
+            keys(cx, "escape");
+            let home = if replaces {
+                "launcher-search-row"
+            } else {
+                entry
+            };
+            assert_eq!(test_support::focused_id(cx).as_deref(), Some(home));
+            if replaces {
+                keys(cx, "enter");
+                assert_eq!(draft(cx).folder.value(), "/tmp");
+            }
+        }
+    }
+    assert_eq!(card.answers.get(), 0);
+}
+
 /// A host that cannot list the folder answers with its words, shown in place of the listing. Why: the old launcher
 /// showed the helm's refusal as Browse's error line rather than disabling Browse for a host that is not connected.
 #[gpui::test]

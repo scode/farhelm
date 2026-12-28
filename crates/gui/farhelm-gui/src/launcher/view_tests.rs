@@ -2127,7 +2127,149 @@ fn reset_choices_empties_the_wrapper_field(cx: &mut TestAppContext) {
     assert_eq!(shown, "");
 }
 
-/// Cancel, the header Close and Escape each close the launcher, discarding its draft (`CONTRACT/launcher-composer.md`;
+/// Switching registrations first empties the old field. Cancel is then harmless.
+/// Retyping the same value for the new agent must protect that agent's draft.
+#[gpui::test]
+fn a_card_distinguishes_custom_agent_prefills(cx: &mut TestAppContext) {
+    for model in [false, true] {
+        let first = acme_agent();
+        let second = farhelm_proto::custom_agents::CustomAgent {
+            id: "beta-code".into(),
+            display_name: "Beta Code".into(),
+            command: "beta-code".into(),
+            ..acme_agent()
+        };
+        let mut launch = LaunchDraft::new(Some(1), "~".into(), None);
+        launch.choose_custom_agent(&first, None, None);
+        let field = if model {
+            launch.agent.model = Some("high".into());
+            "launcher-custom-model"
+        } else {
+            launch.agent.custom_effort = "high".into();
+            "launcher-custom-effort"
+        };
+        let (mut helm, cx) = launcher_over(
+            cx,
+            launch,
+            vec![
+                hosts(),
+                preferences(&[], None),
+                CollectionState {
+                    collection: Collection::CustomAgents,
+                    meta: meta(&[&first.id, &second.id]),
+                    entries: [&first, &second]
+                        .into_iter()
+                        .map(|agent| KeyedEntry {
+                            key: agent.id.clone(),
+                            value: serde_json::to_value(agent).unwrap(),
+                        })
+                        .collect(),
+                },
+            ],
+        );
+        let card = crate::layers_tests::install_card(
+            cx,
+            std::rc::Rc::new(|_| Some(point(px(4.), px(4.)))),
+        );
+        click_in_body(cx, "launcher-custom-beta-code");
+        assert_eq!(draft(cx).agent.custom_agent.as_deref(), Some("beta-code"));
+        assert!(draft(cx).agent.custom_effort.is_empty() && draft(cx).agent.model.is_none());
+        super::replace_with_tests::tab_to_chip(cx, "launcher-cancel");
+        card.take_focus(cx);
+        keys(cx, "escape");
+        assert_eq!(focused_id(cx).as_deref(), Some("launcher-cancel"));
+        click_in_body(cx, field);
+        keys(cx, "h i g h");
+        let before = draft(cx);
+        if model {
+            assert_eq!(before.agent.model.as_deref(), Some("high"));
+        } else {
+            assert_eq!(before.agent.custom_effort, "high");
+        }
+        let _ = helm.commands();
+        for target in ["launcher-custom-acme-code", "launcher-cancel"] {
+            super::replace_with_tests::tab_to_chip(cx, target);
+            card.take_focus(cx);
+            if target == "launcher-cancel" {
+                card.disappear(cx);
+            } else {
+                keys(cx, "escape");
+            }
+            assert_eq!(focused_id(cx).as_deref(), Some("launcher-search-row"));
+            keys(cx, "enter");
+            assert_eq!(draft(cx), before);
+            assert!(helm.commands().is_empty());
+            assert_eq!(card.answers.get(), 0);
+        }
+    }
+}
+
+/// Returning to the query would let Enter launch. Returning to Cancel, Close, Reset or Clear
+/// could lose the message or wrapper. Restart with starts on Cancel, safe only until an edit.
+#[gpui::test]
+fn a_card_keeps_the_launcher_draft(cx: &mut TestAppContext) {
+    for restart in [false, true] {
+        let mut source = super::draft_tests::session(codex(None, None, None));
+        source.restart_offer = RestartOffer::Resume;
+        let launch = if restart {
+            LaunchDraft::restart_with("a", &source, Some(1)).unwrap()
+        } else {
+            LaunchDraft::clone_of(&source, Some(1))
+        };
+        let (mut helm, cx) = launcher_on(cx, launch);
+        let card = crate::layers_tests::install_card(
+            cx,
+            std::rc::Rc::new(|_| Some(point(px(4.), px(4.)))),
+        );
+        let clear = if restart {
+            assert_eq!(focused_id(cx).as_deref(), Some("launcher-cancel"));
+            let cancel = test_support::focused_handle(cx);
+            assert!(!cx.update(|window, cx| crate::focus::is_destructive(&cancel, window, cx)));
+            click_in_body(cx, "launcher-more-options");
+            click_in_body(cx, "launcher-wrapper");
+            assert!(focused(cx, Field::Wrapper));
+            keys(cx, "n i c e");
+            assert_eq!(draft(cx).agent.wrapper, "nice");
+            "launcher-reset"
+        } else {
+            click_in_body(cx, "launcher-more-options");
+            click_in_body(cx, "launcher-wrapper");
+            keys(cx, "n i c e");
+            assert_eq!(draft(cx).agent.wrapper, "nice");
+            focus_prompt(cx);
+            keys(cx, "h i");
+            assert_eq!(draft(cx).prompt, "hi");
+            "launcher-clear-prompt"
+        };
+        let before = shown_draft(cx);
+        // The opening reads are independent of the card. No press below should send anything.
+        let _ = helm.commands();
+        let switch = (!restart).then_some("launcher-harness-Claude");
+        for target in switch
+            .into_iter()
+            .chain([clear, "launcher-close", "launcher-cancel"])
+        {
+            super::replace_with_tests::tab_to_chip(cx, target);
+            card.take_focus(cx);
+            if target == "launcher-cancel" {
+                card.disappear(cx);
+            } else {
+                keys(cx, "escape");
+            }
+            assert_eq!(focused_id(cx).as_deref(), Some("launcher-search-row"));
+            keys(cx, "enter");
+            assert_eq!(shown_draft(cx), before);
+            assert!(helm.commands().is_empty());
+            assert_eq!(card.answers.get(), 0);
+        }
+        super::replace_with_tests::tab_to_chip(cx, "launcher-cancel");
+        keys(cx, "enter");
+        assert!(!test_support::any_open(cx));
+    }
+}
+
+/// With no results or panel open, Cancel, the header Close and Escape each discard the launcher
+/// draft (`CONTRACT/launcher-composer.md`;
 /// the old Cancel: "close without starting anything"). Why this matters: a launcher that stayed open, or kept its draft
 /// for the next New, would leave the user's way out broken.
 #[gpui::test]
