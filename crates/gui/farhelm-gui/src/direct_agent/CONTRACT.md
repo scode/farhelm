@@ -106,25 +106,26 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   them without that word (gap for older saved calls in detail). A turn's start draws no row. Plain replies without work
   leave no normal footer; a normal stop known to have had neither work nor reply leaves a quiet `Turn complete` row
   (with compact duration when known) unless a prompt comes right after it. Answered asks leave one line,
-  queued/`sending…` rows show host-queued and in-flight prompts, a refusal of the user's own input stays below a reply
-  or thought still arriving and never splits it. Update replies and thoughts in place by item ID. An empty replacement
-  withdraws the item from every surface. Startup notices hide on ready/lost, and closed surfaces replace the editor with
-  a calm status line and leave the draft available to copy. After a reboot show the last known waiting messages with
-  Copy and mark uncertain delivery. While connected, the activity line above the editor shows what became of the user's
-  stop while the turn it was for still runs, else a ready agent's waiting request, else its blocking or open form, else
-  a turn's current operation, else `Sending` for a prompt on its way to an idle agent, else a setting change or `/clear`
-  unanswered for a second, on one line, with the open turn's time beside its status and a selected tool call's time
-  after five seconds (detail). For an idle, ready agent with none of these it is not drawn, and the lit elbow and an
-  accessible `Ready` say so. Show a pending or unverified pair on the strip. Follow R-QHC43 for its qualifier, keeping
-  the status accessible even where only the pair fits. It fits its pane by moving labels above values, then cutting
-  values after a picked command's name (detail). Fit context only in spare rule space, dropping its gauge first, then
-  the whole reading (R-3VV6W). Shrink permission details before scrolling options to keep the draft or open form
-  visible. For R-3WY57's reply ages and live and frozen turn, tool, subagent and approval times, use one shared clock at
-  a time and expose values on demand (detail). Pin subagents above the line. Show confirmed background work on an
-  otherwise idle agent. An optional form keeps Answer on the line even between turns unless a permission request waits.
-  Each undelivered prompt's warning quotes its start where available, says whether it might have reached the agent and
-  counts files to add again. For a lasting refusal (R-48MNQ) the card holds no pulse or spinner handle and draws no
-  spinner even under reduced motion.
+  queued/`sending…` rows show host-queued and in-flight prompts. Show the turn wait with queued prompts, including on
+  reattach while the wait continues. Mark slow take-backs in progress without implying a return or displacing the
+  activity line. A refusal of the user's own input stays below a reply or thought still arriving and never splits it.
+  Update replies and thoughts in place by item ID. An empty replacement withdraws the item from every surface. Startup
+  notices hide on ready/lost, and closed surfaces replace the editor with a calm status line and leave the draft
+  available to copy. After a reboot show the last known waiting messages with Copy and mark uncertain delivery. While
+  connected, the activity line above the editor shows what became of the user's stop while the turn it was for still
+  runs, else a ready agent's waiting request, else its blocking or open form, else a turn's current operation, else
+  `Sending` for a prompt on its way to an idle agent, else a setting change or `/clear` unanswered for a second, on one
+  line, with the open turn's time beside its status and a selected tool call's time after five seconds (detail). For an
+  idle, ready agent with none of these it is not drawn, and the lit elbow and an accessible `Ready` say so. Show a
+  pending or unverified pair on the strip. Follow R-QHC43 for its qualifier, keeping the status accessible even where
+  only the pair fits. It fits its pane by moving labels above values, then cutting values after a picked command's name
+  (detail). Fit context only in spare rule space, dropping its gauge first, then the whole reading (R-3VV6W). Shrink
+  permission details before scrolling options to keep the draft or open form visible. For R-3WY57's reply ages and live
+  and frozen turn, tool, subagent and approval times, use one shared clock at a time and expose values on demand
+  (detail). Pin subagents above the line. Show confirmed background work on an otherwise idle agent. An optional form
+  keeps Answer on the line even between turns unless a permission request waits. Each undelivered prompt's warning
+  quotes its start where available, says whether it might have reached the agent and counts files to add again. For a
+  lasting refusal (R-48MNQ) the card holds no pulse or spinner handle and draws no spinner even under reduced motion.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9/R-47Y29: on macOS, remote loopback links, tunnelable or not, require the remote-host
@@ -733,11 +734,12 @@ do they scroll separately (R-7Q1B1).
 Once the user answers a permission request, the ask bar goes and the transcript keeps one line recording the answer. A
 prompt the host holds shows as queued, apart from the prompts already sent, until it goes or is taken back, and one on
 its way shows `sending…` while the outbox holds it for a clear or still awaits its echo, queue listing, refusal or
-settlement on reattach (R-A70GF). The prompt strip counts the queued ones. If a host reboot leaves their fate unknown,
-the recovery card shows how many messages the app last saw waiting for that session and run, marks delivery unknown and
-lets the user copy their text. Count files to add again and tell the user to copy before Restart or Replace. A complete
-queue replaces the previous one even when empty, including on a new run. Leave out messages already returned by ID.
-Never resend automatically.
+settlement on reattach (R-A70GF). The prompt strip counts the queued ones. Show the turn wait with queued prompts,
+including on reattach while the wait continues. Mark slow take-backs in progress without implying a return or displacing
+the activity line. If a host reboot leaves their fate unknown, the recovery card shows how many messages the app last
+saw waiting for that session and run, marks delivery unknown and lets the user copy their text. Count files to add again
+and tell the user to copy before Restart or Replace. A complete queue replaces the previous one even when empty,
+including on a new run. Leave out messages already returned by ID. Never resend automatically.
 
 The warning for an undelivered prompt quotes its start where available, says whether the agent may have got it and
 counts any files to add again. If several prompts come back together the conversation also shows their total and the
@@ -846,15 +848,15 @@ turn. Unknown, interrupted and failed rows have no running clock. The host's bac
 visible row. Neither overflow nor incomplete coverage implies work.
 
 Hold one `ticker::Clock` for the view (R-6JJR1, R-S3PJN). Use `every_second` while showing any running count (a
-listening dictation's included, R-EF4P7) and while a pending change or a stop waits to show or to change its line,
-refreshing reply ages with it. A dated call on the activity line needs it from its start, before its time shows: with
-the turn uncertain, the work folded and motion reduced, nothing else draws the frame that first shows it. An unknown
-start doesn't. Otherwise use the 30-second `clock` while showing ages. Count running turns, tools and approval waits
-only while the stream is live, since the view can't learn of their end otherwise. Reply ages go on. Hold neither clock
-for frozen durations alone, once retired, or while the surface is hidden or parked. Give each time an accessible label
-with its kind and current value, including the exact local time alongside a reply age. On the activity line those are
-`Turn elapsed 1m 5s` and `Current tool elapsed 6s`, apart from the line's own name. Keep ticks out of live announcements
-(R-R6TZG).
+listening dictation's included, R-EF4P7) and while a pending change or a stop waits to show or to change its line or a
+live take-back waits to show progress, refreshing reply ages with it. A dated call on the activity line needs it from
+its start, before its time shows: with the turn uncertain, the work folded and motion reduced, nothing else draws the
+frame that first shows it. An unknown start doesn't. Otherwise use the 30-second `clock` while showing ages. Count
+running turns, tools and approval waits only while the stream is live, since the view can't learn of their end
+otherwise. Reply ages go on. Hold neither clock for frozen durations alone, once retired, or while the surface is hidden
+or parked. Give each time an accessible label with its kind and current value, including the exact local time alongside
+a reply age. On the activity line those are `Turn elapsed 1m 5s` and `Current tool elapsed 6s`, apart from the line's
+own name. Keep ticks out of live announcements (R-R6TZG).
 
 The activity line's dots step with the shared running pulse, four a second. Hold its handle only while the line of a
 live, drawn and not inert surface shows work (including background work), shows `Sending`, or says that the agent is
@@ -928,6 +930,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_withdrawn_form
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_stop_before_the_turn_starts_counts_from_the_press,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::an_undated_turns_line_changes_by_itself,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_reconnect_forgets_a_stop,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_queued_message_keeps_its_reason_across_reconnect_but_not_its_stop_clock,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::slow_take_backs_follow_each_message_until_the_host_answers,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_change_shows_and_can_be_given_up_after_a_second,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_clear_that_cannot_be_given_up_names_the_way_out,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_narrow_line_keeps_the_way_out,

@@ -7,6 +7,8 @@
 //!
 //! The payload belongs to the caller. This keeps the rules here usable without a window or GPUI.
 
+use std::time::Instant;
+
 use farhelm_proto::FailedRun;
 use farhelm_proto::direct_agent::{
     DIRECT_AGENT_SETTLED_PROMPTS, MidTurnBehavior, PromptEntry, PromptIntent, PromptState,
@@ -52,7 +54,9 @@ pub(crate) struct Entry<T> {
     ledger: String,
     /// A take-back reconstructed from a queue listing lacks the original send count.
     accepted: Option<u64>,
-    take_back: Option<TakeBack>,
+    /// Time the request, not the row. A sending prompt may join the queue
+    /// before the host confirms or rejects the take-back.
+    take_back: Option<(TakeBack, Option<Instant>)>,
     text_missing: bool,
     /// A save can arrive while a take-back is pending. The echo ends the wait
     /// in that case, even when there will be no further save for the ID.
@@ -130,12 +134,28 @@ impl<T> Entry<T> {
     /// The reconnect can still answer a take-back on a closed run, even though there is
     /// nothing left to park. A confirmed return already has its own note.
     pub(super) fn take_back_kind(&self) -> Option<TakeBack> {
-        self.take_back.filter(|_| {
+        self.take_back.map(|(kind, _)| kind).filter(|_| {
             matches!(
                 self.state,
                 State::Sending | State::Seen(PromptState::Waiting)
             )
         })
+    }
+
+    /// A closed run can still need its copy for reconciliation, but the
+    /// recovery note takes over from live progress.
+    pub(super) fn taking_back_since(&self) -> Option<Instant> {
+        if self.closed {
+            return None;
+        }
+        self.take_back_kind()?;
+        self.take_back?.1
+    }
+
+    /// Only an original submission gives us a destination here. Escape can
+    /// also create an entry from the listing alone (R-6A50T).
+    pub(super) fn queued_start(&self) -> bool {
+        self.accepted.is_some() && self.steer_turn.is_none()
     }
 
     /// Keep the copy until the host saves the take-back, even if the original send is already safe.
@@ -231,8 +251,20 @@ impl<T> Outbox<T> {
         !self.opening
     }
 
-    /// True asks the caller to send one stop. Escape can undo a local hold without a round trip.
+    /// The settlement tests here and in the supervisor exercise the outbox without
+    /// a view clock. Only the desktop needs to time a pending request.
+    #[cfg(test)]
     pub(crate) fn take_back(&mut self, id: &str, fallback: impl FnOnce() -> T) -> bool {
+        self.take_back_at(id, None, fallback)
+    }
+
+    /// True asks the caller to send one stop. Escape can undo a local hold without a round trip.
+    pub(super) fn take_back_at(
+        &mut self,
+        id: &str,
+        now: Option<Instant>,
+        fallback: impl FnOnce() -> T,
+    ) -> bool {
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
             if entry.held() {
                 entry.state = State::Returned(HandedBack::Retracted);
@@ -241,11 +273,12 @@ impl<T> Outbox<T> {
             if entry.take_back.is_some() || entry.returned().is_some() {
                 return false;
             }
-            entry.take_back = Some(if entry.sending() {
+            let kind = if entry.sending() {
                 TakeBack::Sending
             } else {
                 TakeBack::Queued
-            });
+            };
+            entry.take_back = Some((kind, now));
         } else {
             self.entries.push(Entry {
                 id: id.to_owned(),
@@ -256,7 +289,7 @@ impl<T> Outbox<T> {
                 ledger: self.ledger.clone(),
                 accepted: None,
                 state: State::Seen(PromptState::Waiting),
-                take_back: Some(TakeBack::Queued),
+                take_back: Some((TakeBack::Queued, now)),
                 text_missing: false,
                 saved: true,
                 closed: false,
