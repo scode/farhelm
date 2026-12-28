@@ -3,27 +3,29 @@
 Notable user-facing changes in each stable release of Farhelm. Release candidates and dev builds are not listed; their changes appear under the stable release that follows them. Entries are written for someone running Farhelm, not for someone reading its source, so internal mechanics are left out unless they change what you have to do. cargo-dist copies each release's section into its GitHub release; `releasing/AGENTS.md` describes the format and how a section is written.
 
 ## v0.48.1 - 2026-12-27
-**DRAFT release notes - not yet finalized**
+
+### 💬 General release commentary
+
+- While this remains experimental for now, Codex is now directly integrated into Farhelm via the Codex App Server (as opposed to running the codex TUI), like Antigravity already was in the last release. The Farhelm agent terminal/view is now also reaching a serviceable state. It's still experimental but if you're curious to try it, now is a good time to do so and give feedback on what annoys you. Claude Code support is coming soon.
 
 ### 💥 Breaking
 
 - **Updating now requires Farhelm v0.39.0 or later.** If you are on an older release, step through v0.39.0 first with `curl -fsSL https://get.farhelm.io/install.sh | FARHELM_VERSION=0.39.0 sh` and then update normally, or stop your local sessions, quit Farhelm, run `farhelm uninstall`, and reinstall with `curl -fsSL https://get.farhelm.io/install.sh | sh` (your data stays on disk). (#5690)
-- On Linux hosts, starting or restarting a session and opening a terminal tab now require a working systemd user manager. Without one they are refused with the reason, and sessions already running keep running. (#6104)
+- **Linux hosts now require a working systemd user manager for sessions and terminal tabs.** On Linux hosts, starting or restarting a session and opening a terminal tab now require a working systemd user manager. Without one they are refused with the reason, and sessions already running keep running. (#6104)
 
 ### 🚀 Added
 
-- **You can now dictate prompts by voice into a session.** Hold Right Option to push-to-talk or tap it to toggle hands-free recording (rebindable in Settings)—Farhelm shows when your microphone is live, lets you switch input devices on the fly without restarting, uploads the audio file to the session's host, and submits it with a brief preamble so the agent can hear and act on it directly. This is meant for models that can multimodally interpret voice in the context of your session; otherwise, using your desktop's regular voice dictation software is usually a better choice. (#5835, #5836, #5839, #5843)
+- **You can now dictate prompts by voice into a session.** Hold Right Option to push-to-talk or tap it to toggle hands-free recording (rebindable in Settings)—Farhelm shows when your microphone is live, lets you switch input devices on the fly without restarting, uploads the audio file to the session's host, and submits it with a brief preamble so the agent can hear and act on it directly. This is meant for models that can multimodally interpret voice in the context of your session; otherwise, using your desktop's regular voice dictation software is usually a better choice. Worth trying with Codex and 6.3 astra. (#5835, #5836, #5839, #5843)
 - **You can now configure outbound tunnels for ordinary SSH hosts.** Under Host settings → Tunnels, map remote loopback ports to local services on your machine—such as a local API proxy—just like container and sandbox recipes, with live status and failure alerts in Hosts. Anything running on the remote host, including other local accounts on a shared machine, can connect to those loopback ports while the host is connected. (#5778, #5782)
 - **Muse Code sessions now show as Waiting for questions and approval prompts.** Farhelm recognizes Muse's in-conversation question and approval screens, so waiting sounds and ntfy waiting alerts now cover Muse sessions alongside Claude Code and Codex. (#5760)
-- **Antigravity (ACP) slash commands now show whether each command comes from Farhelm or the agent.** Built-in commands like `/clear` always appear first and win when you type `/clear` and press Enter, with distinct icons and labels so agent commands cannot be mistaken for Farhelm's. (#5622)
 
 ### 🔄 Changed
 
-- The New terminal button now sits beside your rightmost tab again. It was moved over to the very right-hand side to make it much less likely to mistakenly close something you didn't intend on closing. That risk has now been removed, and so the plus button to create new terminals is now back in a much more natural position where, hopefully, most people expect it. (#5772)
+- **The New terminal button sits beside your rightmost tab again.** The New terminal button now sits beside your rightmost tab again. It was moved over to the very right-hand side to make it much less likely to mistakenly close something you didn't intend on closing. That risk has now been removed, and so the plus button to create new terminals is now back in a much more natural position where, hopefully, most people expect it. (#5772)
 
 ### 🔧 Fixes worth highlighting
 
-- Tailscale hosts now work even if the desktop app is the only Tailscale you have installed on your laptop. Previously, it would only work if you had the Tailscale CLI on PATH. (#5708, #5714)
+- **Tailscale hosts now work on a Mac with only the Tailscale app installed.** Tailscale hosts now work even if the desktop app is the only Tailscale you have installed on your laptop. Previously, it would only work if you had the Tailscale CLI on PATH. (#5708, #5714)
 - **Wrapped terminal links now underline in full when hovered.** Hovering a link that wraps across multiple lines in a terminal now underlines every visible line of the link instead of stopping on the hovered line. (#5767, #5769)
 
 <details>
