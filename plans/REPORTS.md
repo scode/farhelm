@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`guarded-advice`](reports/guarded-advice.report.md) landed 2026-12-26 in #6880: Suggest safer options after a YOLO refusal.
 - [`preserve-isolation`](reports/preserve-isolation.report.md) landed 2026-12-26 in #6881: Refuse conflicting host and sandbox choices.
 - [`edit-hidden-command`](reports/edit-hidden-command.report.md) landed 2026-12-26 in #6883: Keep templates with hidden commands intact.
 - [`mac-uninstall-list`](reports/mac-uninstall-list.report.md) landed 2026-12-26 in #6882: Explain which processes block uninstall.
