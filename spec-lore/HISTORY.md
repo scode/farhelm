@@ -41,6 +41,9 @@ where a later entry describes one of those decisions at more length, it repeats 
   The launcher can hold the only copy while a launch is pending or after the user dismisses a failure notice. Count each
   message once and leave untouched template drafts out. The maintainer accepted that the warning can appear just before
   a successful launch so quitting needn't wait for a reply. See plan `launcher-draft-exit-warning`.
+- 2026-12-28 (R-MA7AJ) The maintainer confirmed that a later template or `--cwd` can replace a checkout with an existing
+  folder for `spawn`. The helper can edit shared files there. When approval is needed the card shows the resulting
+  folder without a separate warning. See the review of agent-command-guidance in `efforts/user-experience-tweaks.md`.
 
 - 2026-12-28 (R-3J7J9, R-6V6DF) The maintainer's TODO in `guard-recording-send` supersedes the exception accepted on
   2026-12-26. Either Send or Cancel can appear under the pointer after Continue. The second click must leave the

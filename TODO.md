@@ -51,10 +51,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Explain when a helper uses an existing folder.** Preserve and test both explicit and later-template folder overrides
-  for a checkout template. Correct the manual and rule. Keep rejecting templates that set a host, sandbox or container.
-  From plan `agent-command-guidance`. Effort: `efforts/user-experience-tweaks.md`. Plan:
-  `plans/queue/helper-and-hook-guidance.md`.
 - **Explain what turning off hook setup leaves behind.** In the Grok and terminal Antigravity guides explain that
   installed hooks may still report conversation IDs for Restart until removed on each host. From plan
   `agent-command-guidance`. Effort: `efforts/user-experience-tweaks.md`. Plan: `plans/queue/explain-installed-hooks.md`.

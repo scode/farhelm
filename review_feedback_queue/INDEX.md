@@ -150,7 +150,7 @@ consequences.
 
 - [`agent-clone-shares-managed-checkout.md`](agent-clone-shares-managed-checkout.md) — Clone in the app gives a
   managed-checkout session its own new checkout, but an agent's clone starts a second agent in the same folder under the
-  same title, and neither card nor manual says so.
+  same title, and neither card nor manual warns about it.
 
 - [`codex-endpoint-change-breaks-restart.md`](codex-endpoint-change-breaks-restart.md) — After a Codex API endpoint is
   added to or removed from a host, Restart stops running Codex sessions and Codex then refuses to resume conversations
