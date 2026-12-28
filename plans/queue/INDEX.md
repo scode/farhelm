@@ -8,7 +8,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `reveal-composing-line.md` — Keep the active composition line visible without disrupting manual scrolling.
 - [complete] `retire-adopted-host-warnings.md` — Clear the previous machine’s setup and Update warnings on Adopt.
 - [complete] `report-ssh-output-before-exit.md` — Explain early host output on direct and container SSH session failures.
-- [in-flight b5ef7b] `explain-ssh-probe-output.md` — Show early SSH output in Setup, Update and Uninstall reports.
+- [complete] `explain-ssh-probe-output.md` — Show early SSH output in Setup, Update and Uninstall reports.
 - [complete] `respect-container-probe-answers.md` — Withhold Forget after an unrecorded container host acknowledges a command, even if SSH then stalls or drops.
 - [complete] `test-session-greeting-timeout.md` — Test greeting timeout and diagnostic privacy through the full SSH session connection.
 - [in-flight f65b63] `order-configuration-transfer-results.md` — Keep import results through picker cancellation and record transfer failures before a waiting close resumes.
