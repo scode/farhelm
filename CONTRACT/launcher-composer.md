@@ -461,6 +461,7 @@ test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_gh_query_holds_lau
 ### R-ZN25R: What invalidates a checkout preview
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::checkout_previews_do_not_survive_a_destination_round_trip,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_matching_template_base_rechecks_a_taken_exact_name,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_base_restored_before_redraw_gets_its_own_preview,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_base_restored_after_a_folder_detour_gets_its_own_preview,

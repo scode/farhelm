@@ -1743,6 +1743,238 @@ fn a_taken_clone_name_is_previewed_again_with_the_next_suffix(cx: &mut TestAppCo
     assert_eq!(checkout_folder(cx), "/work/bar-source-clone-2");
 }
 
+/// The same host, repository and first candidate can describe two different searches. Exercise the gap before
+/// redraw with hand edits, and the queued replacement after redraw with one template batch (R-ZN25R, R-SAH4H).
+/// No template picks the repository, which would invalidate the preview on its own.
+#[gpui::test]
+fn checkout_previews_do_not_survive_a_destination_round_trip(cx: &mut TestAppContext) {
+    use super::environment_launch_tests::{plain_preferences, window_with_more};
+    use crate::templates::dispatch::{Origin, Reference, dispatch};
+    use farhelm_proto::launcher::{LaunchTemplate, TemplateFields};
+    use farhelm_proto::ui_channel::CollectionState;
+
+    let host = |id| TemplateFields {
+        host: Some(format!("identity{id}")),
+        ..Default::default()
+    };
+    let environment = |place| TemplateFields {
+        target: Some(LaunchTarget::Environment {
+            recipe: "web".into(),
+            place,
+        }),
+        ..Default::default()
+    };
+    let detours = [
+        ("other", host(10)),
+        ("container", environment(Place::PodmanHost(1))),
+        ("sandbox", environment(Place::TensorlakeAccount)),
+    ];
+    let templates = CollectionState {
+        collection: Collection::Templates,
+        meta: test_support::meta(&["other", "container", "sandbox", "back"]),
+        entries: detours
+            .iter()
+            .cloned()
+            .chain([("back", host(1))])
+            .map(|(name, fields)| KeyedEntry {
+                key: name.into(),
+                value: json!(LaunchTemplate {
+                    name: name.into(),
+                    fields
+                }),
+            })
+            .collect(),
+    };
+    let session = checkout_session(Some(repo("acme", "bar")), None);
+    let (mut helm, cx) = window_with_more(
+        cx,
+        LaunchDraft::clone_of(&session, Some(1)),
+        fixture_hosts(&[0, 9]),
+        plain_preferences(),
+        vec![templates],
+    );
+    let mut pending = answer_catalog_keeping(&mut helm, cx);
+    click_in_body(cx, "launcher-name");
+    let focused = |cx: &mut VisualTestContext| {
+        read(cx, |launcher, window, cx| {
+            launcher.name.focus_handle(cx).is_focused(window)
+        })
+    };
+    assert!(focused(cx));
+    let expected =
+        json!({"host": 1, "expected_incarnation": 4, "repo": "acme/bar", "title": "source-clone"});
+    for (name, fields) in detours {
+        for redraw in [false, true] {
+            for (status, body) in [
+                (
+                    200,
+                    preview_reply("/work/bar-source-clone", "bar-source-clone", 3),
+                ),
+                (409, json!(TAKEN)),
+                (500, json!("checkout folder unavailable")),
+            ] {
+                let case = format!("{name}, redraw={redraw}, status={status}");
+                let before = draft(cx).preview_generation;
+                if redraw {
+                    cx.update(|window, cx| {
+                        dispatch(
+                            Origin::Sequence,
+                            &[Reference::Name(name.into()), Reference::Name("back".into())],
+                            window,
+                            cx,
+                        )
+                    });
+                    settle(cx);
+                    assert!(
+                        sent(&mut helm, cx).is_empty(),
+                        "only one preview in flight for {case}"
+                    );
+                } else {
+                    // Leave the tracker on the old key until the reply itself requests a frame.
+                    cx.update(|_, cx| {
+                        let launcher = layers::last_opened::<super::view::Launcher>(cx).unwrap();
+                        launcher.update(cx, |launcher, _| {
+                            let draft = &mut launcher.draft;
+                            if let Some(target) = &fields.target {
+                                draft.choose_placement(Some(target.clone()));
+                                draft.choose_placement(None);
+                            } else {
+                                draft.choose_host(10, "~".into());
+                                draft.choose_host(1, "~".into());
+                            }
+                        });
+                    });
+                }
+                assert_ne!(draft(cx).preview_generation, before, "{case}");
+                assert_eq!(
+                    answer_preview_in(&mut helm, cx, &pending, status, body),
+                    expected,
+                    "{case}"
+                );
+                assert!(focused(cx), "{case}");
+                assert_eq!(checkout_folder(cx), "", "{case}");
+                assert_eq!(name_of(cx, "launcher-preview-error"), None, "{case}");
+                assert_eq!(draft(cx).checkout_title(), "source-clone", "{case}");
+                // Hold the replacement for the next round trip. Only the last one gets to answer for the draft.
+                pending = sent(&mut helm, cx);
+                assert_eq!(pending.len(), 1, "{case}");
+                assert_eq!(pending[0].path, PREVIEW, "{case}");
+                assert_eq!(pending[0].body.as_ref(), Some(&expected), "{case}");
+            }
+        }
+    }
+    answer_preview_in(
+        &mut helm,
+        cx,
+        &pending,
+        200,
+        preview_reply("/work/bar-source-clone", "bar-source-clone", 3),
+    );
+    assert_eq!(checkout_folder(cx), "/work/bar-source-clone");
+    assert!(sent(&mut helm, cx).is_empty());
+}
+
+/// Automatic advances and repeated choices still belong to the same search. Leaving the host and coming
+/// back starts over, even if the old candidate's preview was already on its way (R-M7QSN).
+#[gpui::test]
+fn an_advanced_base_survives_a_repeat_but_not_a_host_round_trip(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_with_hosts(cx, command_draft(1), fixture_hosts(&[0, 9]));
+    answer_catalog(&mut helm, cx, Some(json!([])));
+    edit(cx, |draft| {
+        draft.choose_repository(repo("acme", "bar"));
+        draft.set_name("docs".into(), Some(TemplateNameKind::Base));
+    });
+    let generation = draft(cx).preview_generation;
+    let first = answer_preview(&mut helm, cx, 409, json!(TAKEN));
+    assert_eq!(first["title"], "docs");
+    let [second] = &to(&sent(&mut helm, cx), PREVIEW)[..] else {
+        panic!("expected the next candidate");
+    };
+    assert_eq!(second.body.as_ref().unwrap()["title"], "docs-2");
+    assert_eq!(draft(cx).preview_generation, generation);
+    edit(cx, |draft| {
+        draft.choose_host(1, "~".into());
+        draft.choose_placement(None);
+        draft.set_name("docs".into(), Some(TemplateNameKind::Base));
+    });
+    assert_eq!(draft(cx).checkout_title(), "docs-2");
+    assert_eq!(draft(cx).preview_generation, generation);
+    edit(cx, |draft| {
+        draft.choose_host(10, "~".into());
+        draft.choose_host(1, "~".into());
+    });
+    assert_eq!(draft(cx).checkout_title(), "docs");
+    assert_ne!(draft(cx).preview_generation, generation);
+    assert!(sent(&mut helm, cx).is_empty());
+    helm.reply(second.id, 409, Some(json!(TAKEN)));
+    settle(cx);
+    let fresh = answer_preview(
+        &mut helm,
+        cx,
+        200,
+        preview_reply("/work/bar-docs", "bar-docs", 3),
+    );
+    assert_eq!(fresh, first);
+    assert_eq!(checkout_folder(cx), "/work/bar-docs");
+}
+
+/// Going to a sandbox and back in one template batch leaves every visible choice as it was, but it is still the user's
+/// edit. It ends the approved launch on the plain line (R-QHP63), and neither the old preview nor its replacement may
+/// start it. The draft has tried an environment before, so only the preview generation tells the two drafts apart.
+#[gpui::test]
+fn a_placement_round_trip_cannot_release_a_waiting_launch(cx: &mut TestAppContext) {
+    use super::view::BatchApplied;
+    let round_trip = |draft: &mut LaunchDraft| {
+        draft.choose_placement(Some(LaunchTarget::Environment {
+            recipe: "web".into(),
+            place: Place::TensorlakeAccount,
+        }));
+        draft.choose_placement(None);
+    };
+    let mut opened = yolo_checkout_draft();
+    round_trip(&mut opened);
+    let (mut helm, cx, pending) = guarded_waiting_with(cx, opened, 200);
+    cx.update(|window, cx| {
+        let launcher =
+            layers::last_opened::<super::view::Launcher>(cx).expect("a launcher is open");
+        launcher.update(cx, |launcher, cx| {
+            launcher.apply_batch(
+                move |draft, _, _| {
+                    round_trip(draft);
+                    Ok(BatchApplied {
+                        notice: None,
+                        note: None,
+                        template: None,
+                        switched_agent: false,
+                        escalation: None,
+                        folder_set: false,
+                        model_set: false,
+                    })
+                },
+                window,
+                cx,
+            )
+        });
+    });
+    settle(cx);
+    assert_eq!(
+        canceled_line(cx).as_deref(),
+        Some(super::view::LAUNCH_CANCELED)
+    );
+    assert!(sent(&mut helm, cx).is_empty());
+    let ready = preview_reply("/work/bar-1", "bar-1", 3);
+    helm.reply(pending.id, 200, Some(ready.clone()));
+    settle(cx);
+    let fresh = sent(&mut helm, cx);
+    assert_eq!(fresh.len(), 1);
+    assert_eq!(fresh[0].path, PREVIEW);
+    assert_eq!(fresh[0].body, pending.body);
+    answer_preview_in(&mut helm, cx, &fresh, 200, ready);
+    assert_eq!(checkout_folder(cx), "/work/bar-1");
+    assert_eq!(shown_refusal(cx), None, "the user's edit is no refusal");
+    assert!(sent(&mut helm, cx).is_empty());
+}
+
 /// A cached refusal for an exact name would strand the matching template base on "taken". Change only the policy
 /// and require a fresh preview of `docs` before the launcher can show `docs-2` and explain the suffix (R-M7QSN).
 #[gpui::test]

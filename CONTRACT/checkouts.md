@@ -609,6 +609,7 @@ A later press of Launch that is refused ends the wait without that line, and sho
 the wait and says nothing.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_quick_launch_whose_preview_fails_is_shown,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_placement_round_trip_cannot_release_a_waiting_launch,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_quick_launch_whose_host_reconnects_is_shown_with_the_reason,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_woken_checkout_with_a_taken_typed_name_returns_to_the_form,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::another_preview_cancels_the_guarded_answers_waiting_launch,
@@ -680,6 +681,7 @@ unchanged text, the search starts over from the base and re-previews so an exist
 candidate. Reapplying the same already-numbered base for the same host and repository keeps its current number.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::an_advanced_base_survives_a_repeat_but_not_a_host_round_trip,
 test:crates/farhelm-proto/src/github_checkout.rs::checkout_name_sequence_is_bounded_and_freezes_for_reconciliation,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_taken_default_name_moves_on_and_an_exact_one_stays,
 test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_different_base_name_starts_its_own_numbering,

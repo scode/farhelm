@@ -111,7 +111,8 @@ struct PreviewKey {
     incarnation: u64,
     identity: String,
     repo: GithubRepo,
-    /// Repository picks and name edits can start another search with identical inputs before the next draw.
+    /// Repository picks, name edits and host or environment changes can start a new search
+    /// even if the next draw sees exactly the same inputs.
     generation: u64,
     title: String,
     /// A "taken" reply ends the search for an exact title or the last candidate of a series. The same title as
