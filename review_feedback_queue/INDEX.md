@@ -70,9 +70,6 @@ consequences.
   inspection. If the menu moves before it closes, a click meant for Pin or Stop can instead delete or replace the marked
   sessions.
 
-- [`trailing-collapsed-group-still-marked.md`](trailing-collapsed-group-still-marked.md) — Collapse a group immediately
-  before bulk Delete and its marked sessions can still be deleted, even without a question.
-
 - [`trailing-shared-replace-notice-changes-target.md`](trailing-shared-replace-notice-changes-target.md) — If a second
   replacement fails before you click Open launcher, the button can bring back that newer form. An untitled session can
   still leave it unclear which session will be deleted.
