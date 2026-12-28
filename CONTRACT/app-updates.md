@@ -93,9 +93,8 @@ the installer itself promises is in the updater-installer shared contract and th
 - R-EJ3YB: The update reminder (bouncing arrow and pill brightening) plays when an update becomes ready and then every
   15 minutes during recent input (timing and motion rules in detail).
 - R-R5MY8: Clicking the update pill opens a menu with Restart to update and What's new (release notes page in the
-  browser). Before starting the restart, let the user cancel if the app would lose drafts, partial answers or the only
-  recoverable copies of failed or uncertain messages (R-WP6AH) and name the affected sessions. On proceeding, quit and
-  reopen on the new version with sessions still running.
+  browser). Before starting the restart, let the user cancel if the app would lose unfinished input covered by R-WP6AH
+  and name the affected sessions. On proceeding, quit and reopen on the new version with sessions still running.
 - R-VA304: Without a waiting update, selecting the version checks for updates, hinted by a dim refresh glyph; where no
   updater runs the readout is plain text without it.
 

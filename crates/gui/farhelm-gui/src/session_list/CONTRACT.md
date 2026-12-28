@@ -176,9 +176,9 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   directory stays fixed for that session.
 - R-WCVME: If, before a one-time, permanent or guarded answer to Replace's YOLO question, the helm no longer lists or
   carries the source (a filter alone does not remove the open session, R-4J40Y), the source moves to another host, its
-  saved launch changes or it gains an unsent draft or recovery text the user wasn't warned about, the desktop sends no
-  Replace and records the note asking the user to choose Replace again; a permanent answer checks this before it saves
-  the host setting (accepted gap for a source that is no longer listed in detail).
+  saved launch changes or it gains draft or recovery text covered by R-WP6AH that the user was not warned about, the
+  desktop sends no Replace and records the note asking the user to choose Replace again; a permanent answer checks this
+  before it saves the host setting (accepted gap for a source that is no longer listed in detail).
 - R-GX1XF: The desktop app's Replace with sends no `intent_key`.
 - R-HTBMC: A single ordinary Delete from a row, the header or its shortcut can ask once on either override marker, even
   when the first question was skipped. Keep the refusal. Ask only if the user hasn't moved on and the session still

@@ -313,7 +313,20 @@ fn receive(connection: &WeakEntity<Connection>, event: ChannelEvent, cx: &mut Ap
         ChannelEvent::Changes(changes) => {
             if let Some(session) = connection.read(cx).session.clone() {
                 let store = session.read(cx).store.clone();
-                store.update(cx, |store, cx| store.apply(&changes, cx));
+                store.update(cx, |store, cx| {
+                    if changes.collection == Collection::Sessions {
+                        crate::drafts::remember_hidden(
+                            &changes.remove,
+                            store.collections(),
+                            complete_listing(&changes.meta),
+                            cx,
+                        );
+                    }
+                    store.apply(&changes, cx);
+                    if changes.collection == Collection::Sessions {
+                        crate::drafts::observe_launch(&changes, store.collections(), cx);
+                    }
+                });
             }
         }
     }
@@ -334,13 +347,18 @@ fn receive(connection: &WeakEntity<Connection>, event: ChannelEvent, cx: &mut Ap
 /// complete, unfiltered reply; R-CTQCG for the open session on a cut host), so this says `false` then, as it does
 /// before the collection has arrived at all.
 pub(crate) fn listing_proves_gone(collections: &Collections, key: &str) -> bool {
-    let complete = collections.meta(Collection::Sessions).is_some_and(|meta| {
-        meta.availability == Availability::Available
-            && meta
-                .counts
-                .is_none_or(|counts| !counts.truncated && counts.matching.is_none())
-    });
-    complete && collections.get::<SessionRow>(key).is_none()
+    collections
+        .meta(Collection::Sessions)
+        .is_some_and(complete_listing)
+        && collections.get::<SessionRow>(key).is_none()
+}
+
+/// Only a listing that accounts for every session can retire evidence for a missing row.
+fn complete_listing(meta: &farhelm_proto::ui_channel::CollectionMeta) -> bool {
+    meta.availability == Availability::Available
+        && meta
+            .counts
+            .is_none_or(|counts| !counts.truncated && counts.matching.is_none())
 }
 
 /// [`listing_proves_gone`] by the current UI session's store. `false` while there is none.

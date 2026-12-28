@@ -45,10 +45,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
-- Only warn about unfinished messages on Quit, main-window close, Restart to update or Replace when opening the session
-  would show unfinished input that the action would lose. Keep Up history usable without counting history alone as
-  unfinished work. Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/visible-quit-warnings.md`.
-
 ## Plan follow-ups
 
 - **Keep Enter from discarding edits after an approval request.** When you leave a request with Escape or it disappears,

@@ -374,6 +374,131 @@ fn a_completed_run_opens_its_session_only_then(cx: &mut TestAppContext) {
     assert!(!busy(cx), "and the launch is over");
 }
 
+/// A host filter can exclude the new session from every push. The launcher's
+/// separate read can still report a failed launch. A newer ordinary row, even
+/// one since filtered away, must take precedence over that delayed reply.
+#[gpui::test]
+fn a_failed_launch_can_be_known_only_from_the_environment_read(cx: &mut TestAppContext) {
+    check_launch_read(cx, OrdinaryRow::Never);
+}
+
+/// A delayed failure must not revive a Copy offer the listing has already retired.
+#[gpui::test]
+fn a_hidden_ordinary_row_supersedes_the_failed_environment_read(cx: &mut TestAppContext) {
+    check_launch_read(cx, OrdinaryRow::AfterReadStarts);
+}
+
+/// Removing a row can happen after the read starts even though the status
+/// in that row predates it. The removal supplies no fresh delivery evidence.
+#[gpui::test]
+fn filtering_an_older_row_does_not_override_the_environment_read(cx: &mut TestAppContext) {
+    check_launch_read(cx, OrdinaryRow::BeforeReadStarts);
+}
+
+/// A complete list can prove deletion after a filter already removed the
+/// row. The delayed lookup must not revive a warning for an unreachable chat.
+#[gpui::test]
+fn a_complete_list_settles_an_older_filtered_launch(cx: &mut TestAppContext) {
+    check_launch_read(cx, OrdinaryRow::DeletedAfterFilter);
+}
+
+/// A list can predate the new host’s first refresh. With no prior row at
+/// all, the failed lookup result is the first evidence for this session.
+#[gpui::test]
+fn an_early_list_can_miss_the_new_host_session(cx: &mut TestAppContext) {
+    check_launch_read(cx, OrdinaryRow::NotYetListed);
+}
+
+/// When the ordinary status arrives relative to the host lookup. The
+/// lookup always reports failure and the final filtered list omits the row.
+#[derive(Clone, Copy)]
+enum OrdinaryRow {
+    Never,
+    BeforeReadStarts,
+    AfterReadStarts,
+    DeletedAfterFilter,
+    NotYetListed,
+}
+
+/// Keep the user on another session so selection cannot reveal the new row.
+fn check_launch_read(cx: &mut TestAppContext, ordinary: OrdinaryRow) {
+    use crate::session_list::tests::{change, listing_meta};
+    use farhelm_proto::{LaunchHarness, LaunchPermission};
+
+    let mut draft = container_draft();
+    draft.choose_tab(super::draft::Tab::Agent);
+    let _ = draft.choose_harness(LaunchHarness::Codex, None, None);
+    draft.choose_permissions(Some(LaunchPermission::Guarded));
+    draft.edit_prompt("inspect".into());
+    let (mut helm, cx) = window_with(cx, draft, fixture_hosts(&[0, 1, 2]), plain_preferences());
+    let create = launch_container(&mut helm, cx);
+    accept(&mut helm, cx, &create);
+    keys(cx, "x");
+    let filtered = |removed: &[&str]| {
+        let mut meta = listing_meta(&["a"], 2, false);
+        meta.counts.as_mut().unwrap().matching = Some(1);
+        change(meta, &[], removed)
+    };
+    let show = || {
+        change(
+            listing_meta(&["a", "b"], 2, false),
+            &[session("b").host(NEW_HOST).status(json!({"state":"idle"}))],
+            &[],
+        )
+    };
+    helm.push(filtered(&[]));
+    if matches!(
+        ordinary,
+        OrdinaryRow::BeforeReadStarts | OrdinaryRow::DeletedAfterFilter
+    ) {
+        helm.push(show());
+        settle(cx);
+    }
+    push_run(&mut helm, cx, run("completed", None, false));
+    let host = format!("/api/sessions?host={NEW_HOST}");
+    let reads = answer_except(&mut helm, cx, |command| command.path == host);
+    assert_eq!(reads.len(), 1);
+    let resolved = matches!(ordinary, OrdinaryRow::AfterReadStarts);
+    if resolved {
+        helm.push(show());
+    }
+    if !matches!(ordinary, OrdinaryRow::Never | OrdinaryRow::NotYetListed) {
+        helm.push(filtered(&["b"]));
+        settle(cx);
+    }
+    let deleted = matches!(ordinary, OrdinaryRow::DeletedAfterFilter);
+    if deleted || matches!(ordinary, OrdinaryRow::NotYetListed) {
+        helm.push(change(listing_meta(&["a"], 1, false), &[], &[]));
+        helm.push(filtered(&[]));
+        settle(cx);
+    }
+    let mut failed = session("b")
+        .host(NEW_HOST)
+        .status(json!({"state":"error", "detail":"launch failed"}))
+        .terminal_missing()
+        .entry()
+        .value;
+    failed["creation_seq"] = json!(1);
+    helm.reply(
+        reads[0].id,
+        200,
+        Some(json!({"sessions":[failed], "total":1, "truncated":false})),
+    );
+    settle(cx);
+    cx.update(|_, cx| {
+        let slot = crate::drafts::last_queue("b", cx).expect("identified launch");
+        assert_eq!(slot.borrow().initial(), Some(("inspect", false)));
+        assert_eq!(
+            crate::drafts::unfinished(cx).is_empty(),
+            resolved || deleted
+        );
+        assert_eq!(
+            crate::drafts::replacement_loss("b", cx),
+            !(resolved || deleted)
+        );
+    });
+}
+
 /// A completed run can outlive the read that locates its new session. Preserve the submitted text
 /// without guessing a session ID or submitting a second environment create. A hidden character
 /// distinguishes the submitted text from the spelling a user can select in the editor.

@@ -434,6 +434,61 @@ fn exit_loss_counts_an_unidentified_submission_once(cx: &mut gpui::TestAppContex
     assert_loss(cx, 1, 0, 0, 1);
 }
 
+/// The listing can report a failed launch and hide it again before the
+/// reply tells the launcher which session owns the first message. The
+/// offer to copy that message must survive even without a mounted view.
+#[gpui::test]
+fn a_filtered_launch_failure_precedes_the_create_reply(cx: &mut gpui::TestAppContext) {
+    check_hidden_launch(cx, false);
+}
+
+/// A complete removal after launch beats even a reply reporting failure.
+#[gpui::test]
+fn a_deleted_launch_stays_gone_after_the_reply(cx: &mut gpui::TestAppContext) {
+    check_hidden_launch(cx, true);
+}
+
+/// Let the listing change twice while the create reply is still in transit.
+fn check_hidden_launch(cx: &mut gpui::TestAppContext, deleted: bool) {
+    use crate::session_list::tests::{change, listing_meta};
+    use farhelm_proto::{LaunchHarness, LaunchPermission};
+    let mut draft = LaunchDraft::new(Some(1), "~".into(), Some(LaunchPermission::Guarded));
+    let _ = draft.choose_harness(LaunchHarness::Codex, None, None);
+    draft.choose_permissions(Some(LaunchPermission::Guarded));
+    draft.edit_prompt("inspect".into());
+    let (mut helm, cx, create) = launched_with(cx, draft);
+    let failed = session("b")
+        .status(json!({"state":"error", "detail":"launch failed"}))
+        .restart_offer("not_captured")
+        .terminal_missing();
+    helm.push(change(
+        listing_meta(&["a", "b"], 2, false),
+        std::slice::from_ref(&failed),
+        &[],
+    ));
+    // A complete update that leaves b alone gives no new status for b.
+    helm.push(change(
+        listing_meta(&["a", "b"], 2, false),
+        &[session("a")],
+        &[],
+    ));
+    if deleted {
+        helm.push(change(listing_meta(&["a"], 1, false), &[], &["b"]));
+        helm.push(change(listing_meta(&["a"], 2, true), &[], &[]));
+    } else {
+        helm.push(change(listing_meta(&["a"], 2, true), &[], &["b"]));
+    }
+    settle(cx);
+    assert!(cx.update(|_, cx| crate::drafts::unfinished(cx)).is_empty());
+    let reply = if deleted { failed } else { session("b") };
+    helm.reply(create.id, 200, Some(reply.entry().value));
+    settle(cx);
+    cx.update(|_, cx| {
+        assert_eq!(crate::drafts::unfinished(cx).is_empty(), deleted);
+        assert_eq!(crate::drafts::replacement_loss("b", cx), !deleted);
+    });
+}
+
 /// A host can accept the create and report a missing agent before the reply comes back. Recovery then
 /// belongs to the session alone. Copy recovers the exact submitted text and never starts another create.
 #[gpui::test]

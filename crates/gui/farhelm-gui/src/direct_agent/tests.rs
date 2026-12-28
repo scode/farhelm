@@ -1190,6 +1190,8 @@ fn a_saved_steer_can_come_back_beside_a_newer_draft(cx: &mut TestAppContext) {
         )]
     ));
     h.send(saved(vec![id.clone()]));
+    assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
+    assert!(h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
     h.type_in("newer");
     h.send(prompt_refused(&id));
     h.present();
@@ -1200,6 +1202,104 @@ fn a_saved_steer_can_come_back_beside_a_newer_draft(cx: &mut TestAppContext) {
         Some("Couldn't join the current turn (Up browses history): guide")
     );
     assert!(h.sent().is_empty());
+}
+
+/// Saving a steer cannot stand in for the agent's answer. Once the agent
+/// has accepted it, the echo is history even though Up can still find it.
+#[gpui::test]
+fn a_steer_stops_warning_when_the_agent_accepts_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(steering_turn());
+    h.choose();
+    assert!(h.editor_focused());
+    h.submit("guide");
+    let id = h.id_of("guide");
+    assert!(matches!(
+        h.sent().as_slice(),
+        [(
+            DirectAgentInput::SendPrompt {
+                steer_turn: Some(1),
+                ..
+            },
+            true
+        )]
+    ));
+    h.send(saved(vec![id]));
+    assert!(h.read(|v, _| v.holds_submitted_work()));
+    assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
+    h.send_ours(user_prompt("guide"));
+    h.present();
+    assert!(!h.read(|v, _| v.holds_submitted_work()));
+    assert_eq!(h.history(), ["guide"]);
+    assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
+    assert!(!h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
+}
+
+/// The ordinary harness checkpoints a listing immediately. Pause between those
+/// events to prove the same visible queue protects a local send only until save.
+#[gpui::test]
+fn only_unsaved_queue_entries_need_the_local_copy(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![], turn_one(), vec![]));
+    h.choose();
+    assert!(h.editor_focused());
+    h.submit("later");
+    let id = h.id_of("later");
+    assert_eq!(h.sent(), [send_prompt("later")]);
+    let update = h.read(|v, _| answering(v, queue_updated(&["later"], 1)));
+    h.fake().output(update);
+    settle(h.cx);
+    h.present();
+    assert_eq!(h.held(), ["later"]);
+    assert!(h.read(|v, _| v.holds_submitted_work()));
+    assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
+    assert!(h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
+    h.send(saved(vec![id]));
+    h.present();
+    assert_eq!(h.held(), ["later"]);
+    assert!(!h.read(|v, _| v.holds_submitted_work()));
+    assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
+    assert!(!h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
+}
+
+/// A steering agent can refuse by ID after saving the queue. Keep the text
+/// ready for that reply without treating a saved queue as unfinished input.
+#[gpui::test]
+fn a_saved_queue_can_still_return_to_the_editor(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(steering_turn());
+    h.choose();
+    h.present();
+    h.type_in("later");
+    keys(h.cx, "ctrl-enter");
+    let id = h.id_of("later");
+    assert!(matches!(
+        h.sent().as_slice(),
+        [(
+            DirectAgentInput::SendPrompt {
+                intent: PromptIntent::Queue,
+                ..
+            },
+            true
+        )]
+    ));
+    let update = h.read(|v, _| answering(v, queue_updated(&["later"], 1)));
+    h.fake().output(update);
+    settle(h.cx);
+    h.present();
+    assert_eq!(h.held(), ["later"]);
+    assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
+    h.send(saved(vec![id.clone()]));
+    h.present();
+    assert_eq!(h.held(), ["later"]);
+    assert!(h.read(|v, _| v.holds_submitted_work()));
+    assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
+    assert!(!h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
+    h.send(prompt_refused(&id));
+    h.present();
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("later"));
+    assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
+    assert!(h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
 }
 
 /// A provisional turn and a checkpoint are both possible before the
@@ -10925,7 +11025,7 @@ impl Harness<'_> {
 ///
 /// Spec: with `first` in the transcript and `my draft` typed, Up shows `first` and Enter sends it. Once the host echoes
 /// it, the prompt history holds `first` then `my draft`, Up shows `my draft`, and the UI session keeps no draft, since
-/// the editor is empty. Only sending the displaced draft clears its loss warning.
+/// the editor is empty. History alone never triggers a warning, even on returning to the session.
 #[gpui::test]
 fn sending_a_recalled_prompt_keeps_the_set_aside_draft_in_the_history(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -10938,6 +11038,8 @@ fn sending_a_recalled_prompt_keeps_the_set_aside_draft_in_the_history(cx: &mut T
         Some("first"),
         "the premise: Up recalled the sent prompt"
     );
+    assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
+    assert!(h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [send_prompt("first")]);
     h.send_ours(user_prompt("first"));
@@ -10951,17 +11053,51 @@ fn sending_a_recalled_prompt_keeps_the_set_aside_draft_in_the_history(cx: &mut T
         None,
         "the editor is empty, so the UI session keeps no draft"
     );
-    assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
+    h.show_other_session("s2");
+    assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
+    h.remount_advertising(settings());
+    assert!(h.editor_focused());
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some(""));
+    assert!(!h.has_element(NOTE_ID));
+    assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
+    assert!(!h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
     keys(h.cx, "up");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
         Some("my draft"),
         "Up brings the set-aside draft back"
     );
+    assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [send_prompt("my draft")]);
     h.send_ours(user_prompt("my draft"));
     assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
+}
+
+/// Copy preserves spaces, but an empty-looking editor should not prevent exit.
+/// Up alone cannot turn an old prompt into work. An edit commits that choice.
+#[gpui::test]
+fn whitespace_and_unedited_recall_are_not_unfinished(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![user_prompt("old")], None, vec![]));
+    h.choose();
+    assert!(h.editor_focused());
+    h.type_in("   ");
+    assert_eq!(
+        h.read(|_, cx| crate::drafts::prompt_text("s1", cx).map(str::to_owned))
+            .as_deref(),
+        Some("   ")
+    );
+    assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
+    assert!(!h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
+    keys(h.cx, "up");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("old"));
+    assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
+    assert!(!h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
+    h.type_in("!");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("!old"));
+    assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
+    assert!(h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
 }
 
 /// Once the send settles, a view left behind goes when its session leaves the five recent conversations (R-SXBM3).
@@ -11481,17 +11617,20 @@ fn up_recalls_file_only_messages_from_each_source(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("mine"));
 }
 
-/// A displaced file can be the only copy left in history. Check both loss
-/// predicates there (R-WP6AH, R-MSEN9).
+/// A file in the draft set aside for Up guards exit alone. Once displaced,
+/// even the last copy is history, and recalling it still sends nothing.
 #[gpui::test]
-fn a_displaced_file_alone_guards_quit_but_not_replace(cx: &mut TestAppContext) {
+fn a_displaced_file_alone_counts_only_while_it_is_a_draft(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(vec![user_prompt("older")], None, Vec::new()));
     h.choose();
     h.attach_file(real_file(), "/srv/file");
     keys(h.cx, "up");
-    keys(h.cx, "ctrl-c");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("older"));
     assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
+    assert!(!h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
+    keys(h.cx, "ctrl-c");
+    assert!(h.read(|_, cx| crate::drafts::unfinished(cx)).is_empty());
     assert!(!h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
     keys(h.cx, "up");
     assert_eq!(h.read(|v, _| v.chips()), ["/srv/file"]);

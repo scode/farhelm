@@ -9,6 +9,14 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-28 (R-WP6AH, R-CR7XB, R-0HQSX, R-WCVME, R-R5MY8, R-F8PMQ, R-9H18Q, R-4B1FS, R-2PHC8, R-BTHWQ, R-0CP42,
+  R-3VXG8, R-HEN3Y) The maintainer narrowed the 2026-12-26 `quit-drafts` decision in `visible-quit-warnings`. A warning
+  could name a session where the user could find no unfinished work. Quit, main-window close, Restart to update and
+  Replace may discard the last copy of a message without warning if only Up could bring it back. Whitespace alone
+  doesn't count either. With Skip session confirmations on, Replace can then proceed on the first click if no other
+  safeguard applies. A draft set aside while browsing history still counts under R-WP6AH, as does a message the session
+  still offers to recover.
+
 - 2026-12-28 (R-Z6HX9, R-47Y29) The maintainer confirmed that the menu itself can disclose the destination of a
   transcript web label. An early Enter acts once as soon as that choice and its disclosure appear. The Mac still needs
   known locality to offer loopback navigation. When the full address cannot fit, the maintainer allowed explicit Copy

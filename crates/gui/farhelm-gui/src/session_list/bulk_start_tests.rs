@@ -875,6 +875,48 @@ fn a_draft_on_a_replace_makes_the_whole_press_ask(cx: &mut TestAppContext) {
     cx.update(|_, cx| assert_eq!(crate::drafts::prompt_text("b", cx), Some("private prompt")));
 }
 
+/// One real draft makes a marked batch ask even with Skip on. A neighboring
+/// replacement with only history must not inherit the same loss warning.
+/// Clearing the real draft makes the next press send both guarded requests.
+#[gpui::test]
+fn only_the_marked_replacement_with_unfinished_text_warns(cx: &mut TestAppContext) {
+    let replace = |key| {
+        session(key)
+            .ended_failed_direct(&"ab".repeat(16))
+            .restart_offer("not_captured")
+    };
+    let rows = [(replace("a"), 0), (replace("b").host(3), 0)];
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&rows, true));
+    requests(&mut fake);
+    cx.update(|_, cx| {
+        super::lifecycle_tests::keep_history_and_whitespace("a", cx);
+        keep_draft("b", cx);
+    });
+    mark(cx, &["session-row-a", "session-row-b"]);
+    press(cx);
+    assert!(!consequence(cx, "a").contains("unsent draft"));
+    assert!(consequence(cx, "b").contains("unsent draft"));
+    assert!(settle_queries(&mut fake).is_empty());
+    test_support::click(cx, "prompt-cancel");
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"));
+    assert!(settle_queries(&mut fake).is_empty());
+    cx.update(|_, cx| {
+        crate::drafts::keep_prompt("b", Default::default(), cx);
+        assert!(crate::drafts::prompt("b", cx).is_none());
+    });
+    press(cx);
+    assert!(!drawn(cx, "prompt"));
+    let sent = settle_queries(&mut fake);
+    assert_eq!(
+        paths(&sent),
+        ["/api/sessions/a/replace", "/api/sessions/b/replace"]
+    );
+    for request in &sent {
+        assert_eq!(field(request, "only_if_nothing_alive"), json!(true));
+    }
+}
+
 /// The only copy of a message makes the whole batch ask even with Skip on. A Restart
 /// keeps its copy. A separate Replace with an unreliable last status needs its own
 /// warning, and neither warning belongs on the other row.

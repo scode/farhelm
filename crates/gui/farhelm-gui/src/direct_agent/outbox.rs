@@ -77,27 +77,28 @@ pub(super) enum TakeBack {
 }
 
 impl<T> Entry<T> {
-    /// A submitted prompt can still be the user's only way back to the text.
-    /// A listed loss needs the local copy until saved, then only if the host omitted
-    /// the text. A saved start can still be refused by ID alone, even while the
-    /// last queue listing still shows it. Keep warning until the agent accepts it.
+    /// A listed queue needs its local copy until the checkpoint. Keep it after
+    /// that for a possible refusal by ID, but the saved queue is safe to leave.
+    /// A return counts while the recovery note offers it. A transcript warning
+    /// about missing text alone leaves only Up, which never counts (R-WP6AH).
     pub(super) fn needs_local_copy(&self) -> bool {
         self.returned().is_some()
             || self.sending()
             || self.requested()
-            || (self.awaiting_acceptance
-                && matches!(
-                    self.state,
-                    State::Seen(PromptState::Waiting | PromptState::Sent)
-                ))
-            || matches!(
-                self.state,
+            || match self.state {
+                State::Seen(PromptState::Waiting) => !self.saved,
+                State::Seen(PromptState::Sent) => self.awaiting_acceptance,
                 State::Listed
-                    | State::History
-                    | State::Seen(
-                        PromptState::Refused | PromptState::Undelivered | PromptState::Uncertain
-                    )
-            )
+                | State::Seen(
+                    PromptState::Refused | PromptState::Undelivered | PromptState::Uncertain,
+                ) => !self.saved,
+                State::History
+                | State::Held
+                | State::Ready
+                | State::Sending
+                | State::Returned(_)
+                | State::Seen(PromptState::TakenBack) => false,
+            }
     }
 
     pub(crate) fn returned(&self) -> Option<HandedBack> {
@@ -210,9 +211,6 @@ impl<T> Entry<T> {
 /// conversation they're leaving. Once ready, it's the only one they may go to.
 pub(crate) struct Outbox<T> {
     pub(crate) entries: Vec<Entry<T>>,
-    /// Slots in the session's append-only prompt history whose only copy is still local.
-    /// Remember indices so a later send can retire the warning without keeping a second copy.
-    pub(super) recovery_in_history: Vec<usize>,
     opening: bool,
     /// A locally requested clear has no ID until the host reports it. A different ID
     /// proves replacement, but equal IDs alone cannot authorize a send after a rebuild.
@@ -227,7 +225,6 @@ impl<T> Default for Outbox<T> {
     fn default() -> Self {
         Self {
             entries: Vec::new(),
-            recovery_in_history: Vec::new(),
             opening: false,
             opening_id: None,
             run: None,
@@ -585,7 +582,7 @@ mod tests {
 
     /// Reattach can lose the refusal or the echo. Only the agent's read
     /// evidence lets a saved message go, even after it left the queue.
-    /// Until then quitting can lose the only copy, even with a saved send record.
+    /// Only the unconfirmed send needs a warning once the queue is saved.
     #[test]
     fn a_saved_start_or_steer_survives_until_its_answer() {
         for (intent, turn) in [
@@ -607,7 +604,10 @@ mod tests {
                     outbox.snapshot(RUN, 0, false, "host", 1, &[entry(state, true)], &[]);
                     assert_eq!(outbox.entries.len(), 1);
                     assert!(outbox.entries[0].unsettled());
-                    assert!(outbox.entries[0].needs_local_copy());
+                    assert_eq!(
+                        outbox.entries[0].needs_local_copy(),
+                        state == PromptState::Sent
+                    );
                 }
                 let mut answer = entry(
                     if accepted {
@@ -631,7 +631,7 @@ mod tests {
 
     /// The save can beat the reply. If the prompt is refused, even a
     /// delayed queue listing must leave its text and files recoverable.
-    /// The quit warning must already apply before the private refusal arrives.
+    /// The refusal restores the warning that the checkpoint retired.
     #[test]
     fn a_refused_queued_start_outlives_an_older_listing() {
         let mut outbox = Outbox::default();
@@ -646,8 +646,9 @@ mod tests {
         outbox.queued("a");
         outbox.saved(&["a".into()], 1);
         assert!(outbox.entries[0].unsettled());
-        assert!(outbox.entries[0].needs_local_copy());
+        assert!(!outbox.entries[0].needs_local_copy());
         outbox.refused("a");
+        assert!(outbox.entries[0].needs_local_copy());
         outbox.queued("a");
         outbox.saved(&["a".into()], 1);
         assert_eq!(outbox.entries[0].returned(), Some(HandedBack::Refused));
@@ -785,6 +786,18 @@ mod tests {
         }
     }
 
+    /// Before the checkpoint a queue update still leaves the local send at risk.
+    /// An echo, in contrast, shows a successful send even if the outbox must
+    /// retain its payload to reconcile a later reconnect.
+    #[test]
+    fn pending_queue_and_echo_have_distinct_loss_checks() {
+        let mut outbox = pair();
+        outbox.queued("a");
+        assert!(outbox.entries[0].needs_local_copy());
+        outbox.echo("a");
+        assert!(!outbox.entries[0].needs_local_copy());
+    }
+
     /// An undelivered ID alone cannot replace the only copy of the user's text.
     #[test]
     fn saved_list_needs_text_to_replace_the_local_copy() {
@@ -811,6 +824,10 @@ mod tests {
                         assert_eq!(local.payload, ("same", "left.txt"));
                         assert_eq!(local.returned(), None);
                         assert!(!local.unsettled());
+                        assert!(
+                            !local.needs_local_copy(),
+                            "Up alone is not an active return"
+                        );
                     }
                 }
             }

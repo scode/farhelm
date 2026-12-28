@@ -337,8 +337,9 @@ ended; the Mac's `Cmd+W` right after a shown terminal tab went and revealed the 
 shortcut (`Cmd+W` on macOS, `Ctrl+Shift+W` on Linux) as the very next input after a shown shell tab disappeared on its
 own and revealed another shell tab (R-453WA); the override warnings after a refused Delete (R-SBZ3E) and the questions
 of R-HXPNJ. Closes after a close through this window's shortcut or close button, and clicks on a tab's close button,
-stay unasked. A retained draft means unsent text. Attachments alone do not count (R-80P3Q). For single and bulk Stop and
-suspend the switch skips only the Stop questions about a working agent, a live shell or open tabs (R-94YRK).
+stay unasked. Count unsent text and recovery text as defined in R-WP6AH. Attachments alone do not count (R-80P3Q). For
+single and bulk Stop and suspend the switch skips only the Stop questions about a working agent, a live shell or open
+tabs (R-94YRK).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_header_and_shortcut_never_skip_a_delete_warning,

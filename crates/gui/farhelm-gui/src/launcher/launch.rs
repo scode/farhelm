@@ -616,6 +616,9 @@ pub(super) const HOST_LOST: &str = "The host became unavailable before the sessi
 /// Put `held` in the slot for the current UI session, or empty it, and notify: a surface drawing New's trigger reads
 /// [`super::entry::new_available`] while it draws, and redraws when the slot it read changes.
 fn hold(held: Option<Held>, cx: &mut App) {
+    if held.is_none() {
+        crate::drafts::track_launch(false, cx);
+    }
     let previous = slot(cx).update(cx, |slot, cx| {
         let previous = std::mem::replace(slot.held.current(cx), held);
         cx.notify();
@@ -871,6 +874,7 @@ pub(super) fn start(
             }
             Request::Restart { .. } => None,
         };
+        let has_message = initial.as_ref().is_some_and(|text| !text.is_empty());
         let sent = Sent {
             initial,
             key: key.clone(),
@@ -886,6 +890,9 @@ pub(super) fn start(
             })
         });
         if dispatch.is_ok() {
+            if has_message {
+                crate::drafts::track_launch(true, cx);
+            }
             form.launch_sent();
         }
         dispatch
@@ -1214,7 +1221,7 @@ fn settle(
                     );
                     return;
                 };
-                crate::drafts::keep_initial(&session.id, text, cx);
+                crate::drafts::keep_launch_message(&session, text, cx);
             }
             // Whether New was never shown, which decides naming (`opened`), read from the launcher this reply is for.
             let unseen = launcher.read(cx).quick_launch_unseen;
@@ -1512,6 +1519,9 @@ fn read_session(
             return;
         }
     };
+    if has_message {
+        crate::drafts::begin_launch_lookup(cx);
+    }
     let sent = operations::read::<SessionList>(path, "GET /api/sessions", cx, move |answer, cx| {
         let session = match answer {
             Ok(list) => environment_session(list, has_message),

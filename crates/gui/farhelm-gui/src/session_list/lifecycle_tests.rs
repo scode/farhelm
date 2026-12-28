@@ -451,6 +451,45 @@ fn with_confirmations_skipped_replace_still_asks_about_open_tabs(cx: &mut TestAp
     assert_eq!(answered(&mut fake), [replace("a", DeleteGuard::AgentEnded)]);
 }
 
+/// Seed the offscreen state shared by all three Replace surfaces. The only words
+/// left are under Up. Keep the blank draft verbatim so trimming on write can't
+/// accidentally make a check for the mere presence of a draft pass.
+pub(crate) fn keep_history_and_whitespace(key: &str, cx: &mut gpui::App) {
+    use crate::drafts;
+
+    let mut old = drafts::PromptDraft::default();
+    old.draft.text = "older message".into();
+    drafts::prompt_history_mut(key, cx).push(old);
+    let mut blank = drafts::PromptDraft::default();
+    blank.draft.text = " \n\t".into();
+    drafts::keep_prompt(key, blank, cx);
+    assert_eq!(drafts::prompt_text(key, cx), Some(" \n\t"));
+    assert_eq!(
+        drafts::prompt_history(key, cx).last().unwrap().draft.text,
+        "older message"
+    );
+}
+
+/// Skip should replace on the first press when opening the chat would show
+/// no unfinished text. The usual guard against a newly running agent still applies.
+#[gpui::test]
+fn skipped_replace_ignores_history_and_blank_input(cx: &mut TestAppContext) {
+    let rows = [
+        (session("a"), 0),
+        (ended("b").agent_kind("antigravity-acp"), 0),
+    ];
+    let (mut fake, cx) = open_main(cx, snapshot(&rows, true));
+    assert_eq!(selected(cx).as_deref(), Some("a"));
+    pending(&mut fake);
+    cx.update(|_, cx| keep_history_and_whitespace("b", cx));
+    choose(cx, "session-menu-b", "session-menu-replace");
+    assert!(!any_layer(cx));
+    assert_eq!(
+        answered(&mut fake),
+        [replace("b", DeleteGuard::NothingAlive)]
+    );
+}
+
 /// A draft can be stranded even while another session is open. Skip must leave the row's
 /// question in place, without quoting private text, and Cancel must leave it available.
 /// A fresh confirmation still carries the ended-agent and no-tabs guard.
