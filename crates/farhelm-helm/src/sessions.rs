@@ -854,6 +854,16 @@ fn connected_session(
     Ok((claim, client))
 }
 
+/// Exercise the refusal returned to a session caller with the real failed
+/// dial's public state and private diagnostic, without fabricating a session.
+#[cfg(test)]
+pub(crate) fn session_refusal_for_test(host: store::HostId, status: manager::HostStatus) -> String {
+    connected_session(host, status)
+        .err()
+        .expect("the host has no connected client")
+        .to_string()
+}
+
 /// Restart needs the saved launch both for endpoint checks and to decide
 /// whether to inspect a goal. A peer without an installation identity
 /// stores its sessions only in the live list. Read that exact snapshot

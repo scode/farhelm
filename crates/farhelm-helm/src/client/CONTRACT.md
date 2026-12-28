@@ -185,7 +185,9 @@ starts "Beyond R-..." adds only what the client does past that product rule.
   than 255 mean this only when the start marker was seen or the host printed nothing (R-18MN3).
 - R-18MN3: A missing status, a signal or a failed wait never invents a numeric exit code. Malformed or partial binary
   protocol data keeps its diagnosis. Before hello, SSH exit 255 takes precedence over startup noise, an unmarked reply
-  and unexpected text after the marker (R-V5KSH, R-3WMEJ). See detail for a broken hello write.
+  and unexpected text after the marker (R-V5KSH, R-3WMEJ). On direct and nested SSH session connections, keep specific
+  SSH failures first. For a generic 255 also explain output received without a start marker, without quoting it in the
+  refusal. See detail for a broken hello write.
 - R-WAPH7: Without a current connected marker or a pre-hello stdout diagnosis under R-18MN3 on an SSH route, a timeout
   stays uncertain between logging in and an older remote, unless this helm process already saw the marker for the same
   destination, program and state directory.
@@ -634,7 +636,10 @@ test:/crates/farhelm-helm/src/manager.rs::a_host_too_old_for_the_input_deadline_
 A missing status, a signal or a failed wait does not invent a numeric exit code. Already observed malformed or partial
 binary protocol data keeps its protocol diagnosis. Startup noise means output beyond the skip limit, or readable text
 without a start marker at EOF or the deadline. Other nonempty output without a marker means the host didn't run
-Farhelm's command. Both diagnoses outrank any exit except SSH's 255.
+Farhelm's command. Both diagnoses outrank any exit except SSH's 255. On direct and nested SSH session connections, give
+any specific SSH failure first, including a container host's session limit. For an otherwise generic 255 also give the
+applicable explanation above without quoting stdout in the refusal. Hosts and Copy keep their separate command evidence
+(R-D97SY).
 
 Readable text after the marker is unexpected protocol data. A natural exit that already explains a broken hello write
 keeps its diagnosis. Once the reader rejects the text, only SSH exit 255 takes precedence. Other malformed bytes keep
@@ -644,7 +649,8 @@ enforced_by: test:/crates/farhelm-helm/src/manager.rs::ssh_unknown_termination_n
 test:/crates/farhelm-helm/src/manager.rs::unexpected_text_after_the_marker_keeps_its_protocol_diagnosis,
 test:/crates/farhelm-helm/src/manager.rs::startup_output_without_a_marker_belongs_to_the_shell,
 test:/crates/farhelm-helm/src/manager.rs::ssh_status_classification_does_not_mistake_midframe_eof_for_clean_close,
-test:/crates/farhelm-helm/src/manager.rs::ssh_failure_uses_the_highest_boundary_and_hedges_only_without_proof
+test:/crates/farhelm-helm/src/manager.rs::ssh_failure_uses_the_highest_boundary_and_hedges_only_without_proof,
+test:/crates/farhelm-helm/src/manager.rs::ssh_exit_preserves_only_pre_marker_advice_before_hello
 
 ### R-WAPH7: An unmarked timeout stays uncertain
 

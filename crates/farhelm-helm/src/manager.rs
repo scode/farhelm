@@ -8263,7 +8263,8 @@ fn remote_supervisor_remedy(row: &HostRow) -> String {
 /// behind an outer context. Retention's 512-byte parser cap is independent.
 ///
 /// Numeric process exits classify only an otherwise unsettled hello.
-/// SSH exit 255 also explains startup noise before hello (R-18MN3).
+/// SSH exit 255 takes precedence before hello. A generic SSH failure can
+/// still carry the startup diagnosis after the process evidence (R-18MN3).
 /// Signals, wait failure and absent status never manufacture an ordinary
 /// exit code. A protocol error keeps the literal status as context.
 /// The captured route keeps a local exec's 255 from claiming an SSH failure,
@@ -8294,6 +8295,16 @@ fn ssh_failure_detail(
     });
     let can_classify = (classify_exit && stage == ConnectionStage::ConnectingToHost)
         || (startup.is_some() && code == Some(255));
+    // Unexpected text follows a successful start marker. Only earlier output
+    // qualifies the login diagnosis. If the peer answered, don't imply SSH
+    // never reached it. Keep the private excerpt out of the refusal (R-H3RQE).
+    let early_output = startup.filter(|failure| *failure != StartupBannerError::Unexpected);
+    let login = if early_output.is_some() {
+        "SSH failed while connecting or logging in to"
+    } else {
+        "SSH could not connect or log in to"
+    };
+    let mut advice = None;
     // A broken hello write may be the first failure, with a diagnosis of
     // its own. Once the frame reader has rejected text, only SSH failure
     // can supersede it. Before the start marker even a 75 can be the
@@ -8317,16 +8328,17 @@ fn ssh_failure_detail(
         {
             crate::transport::ssh_session_limit_detail(place)
         }
-        (ProcessRoute::NestedSsh { place }, true, Some(255)) => format!(
-            "SSH could not connect or log in to container host {}",
-            place.shown()
-        ),
+        (ProcessRoute::NestedSsh { place }, true, Some(255)) => {
+            advice = early_output;
+            format!("{login} container host {}", place.shown())
+        }
         (ProcessRoute::NestedSsh { place }, true, Some(code)) => format!(
             "container execution through container host {} failed (exit status {code})",
             place.shown()
         ),
         (ProcessRoute::DirectSsh, true, Some(255)) => {
-            "SSH could not connect or log in to the host".to_string()
+            advice = early_output;
+            format!("{login} the host")
         }
         (ProcessRoute::DirectSsh, true, Some(126)) => format!(
             "reached the host, but Farhelm could not be executed at {}",
@@ -8362,18 +8374,27 @@ fn ssh_failure_detail(
         ProcessRoute::LocalPodman => "container exec",
     };
 
-    // The reader reports an oversized banner as an I/O error. Omit the
-    // cause only when the lead already gives the whole error, so a broken
-    // hello write or any outer context still shows up.
-    let cause = error.filter(|error| startup.is_none() || format!("{error:#}") != detail);
+    // The reader also reports overflow as an I/O error. Don't let that
+    // repeat the advice or bring it back after a specific channel refusal.
+    // A broken hello write or extra context still belongs in the report.
+    let cause = error
+        .filter(|error| startup.is_none_or(|failure| format!("{error:#}") != failure.to_string()));
     append_process_detail(
         &mut detail,
         snapshot,
         process,
         can_classify && startup.is_none(),
     );
+    if let Some(advice) = advice {
+        detail.push_str(". ");
+        detail.push_str(&advice.to_string());
+    }
     if let Some(error) = cause {
-        detail.push_str("; cause: ");
+        detail.push_str(if detail.ends_with('.') {
+            " Cause: "
+        } else {
+            "; cause: "
+        });
         detail.push_str(&diagnostic_excerpt(
             &format!("{}; {error:#}", error.root_cause()),
             320,
@@ -8661,7 +8682,7 @@ mod tests {
         let row = diagnostic_ssh_row();
         let snapshot = SshSnapshot {
             process_route: ProcessRoute::LocalPodman,
-            stdout_failure: Some(StartupBannerError::Unexpected),
+            stdout_failure: Some(StartupBannerError::Ended),
             session_refusal: Some(crate::transport::SshStderrLine {
                 bytes: b"Session open refused by peer".to_vec(),
                 truncated: false,
@@ -8783,6 +8804,45 @@ mod tests {
         assert!(text.contains("SSH session limit"), "{text}");
         assert!(text.contains("SSH exited with status 255"), "{text}");
         assert!(!text.contains("startup"), "{text}");
+
+        // A reader error that repeats the overflow diagnosis must not
+        // smuggle shell advice back into a channel refusal as its cause.
+        snapshot.connected_marker_seen = false;
+        snapshot.stdout_failure = Some(StartupBannerError::Overflow);
+        let text = ssh_failure_detail(
+            &row,
+            ConnectionStage::ConnectingToHost,
+            false,
+            &snapshot,
+            true,
+            Some(&anyhow::Error::new(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                StartupBannerError::Overflow,
+            ))),
+        );
+        assert!(
+            text.contains("SSH session limit") && !text.contains("startup"),
+            "{text}"
+        );
+
+        // An arbitrary stderr line still matters, but cannot establish a
+        // channel refusal. Keep it and the place ahead of the shell advice.
+        snapshot.session_refusal = None;
+        snapshot.stdout_failure = Some(StartupBannerError::Ended);
+        let text = render(&snapshot);
+        assert!(
+            text.starts_with(
+                "SSH failed while connecting or logging in to container host Place box"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!(
+                "later fallback diagnostic\"; SSH exited with status 255. {}",
+                StartupBannerError::Ended
+            )),
+            "{text}"
+        );
     }
 
     /// SSH owns only 255; all other ordinary statuses came from the remote
@@ -9847,11 +9907,12 @@ mod tests {
     }
 
     /// A login shell can exit with a status that has a Farhelm meaning
-    /// (R-V5KSH). Until it prints the marker, only SSH's own failure
-    /// explains the exit. The shell's stdout is private even then.
-    /// Its stderr starts a new sentence after the startup advice.
+    /// (R-V5KSH). SSH's own failure comes first on 255, but the user
+    /// still needs the startup advice. Only the private report may
+    /// quote the greeting. Logs and agent refusals share the public error.
     #[farhelm_testtrace::test]
     async fn startup_output_without_a_marker_belongs_to_the_shell() {
+        let captured = crate::test_capture::current();
         for code in [2, 75, 127, 255] {
             let host = DeadlineHost::start_with_shell(
                 "exit 99",
@@ -9862,6 +9923,30 @@ mod tests {
             .await;
             let error = host.first_error().await;
             let report = host.report();
+            let refusal = crate::sessions::session_refusal_for_test(
+                host.host,
+                host.manager.status(host.host).unwrap(),
+            );
+            assert!(
+                refusal.contains(&error) && !refusal.contains("private banner"),
+                "{refusal}"
+            );
+            assert!(
+                crate::test_capture::matching(&captured, "host connection attempt failed")
+                    .iter()
+                    .any(|event| event.field("error") == Some(error.as_str())),
+                "the log must include this attempt's public error: {error}"
+            );
+            assert!(
+                captured
+                    .matching_events(|event| event
+                        .fields
+                        .values()
+                        .chain(event.span_fields.values())
+                        .any(|value| value.contains("private banner")))
+                    .expect("the capture must cover every event")
+                    .is_empty()
+            );
             host.manager.shutdown();
             assert!(error.contains("shell diagnostic"), "{error}");
             assert!(
@@ -9876,8 +9961,18 @@ mod tests {
             assert!(!report.contains('\x1b'), "{report}");
             assert!(report.contains("stdout: \"private banner"), "{report}");
             if code == 255 {
-                assert!(error.contains("SSH could not connect"), "{error}");
-                assert!(!error.contains("startup"), "{error}");
+                assert!(
+                    error.contains("SSH failed while connecting or logging in to the host"),
+                    "{error}"
+                );
+                assert!(
+                    error.contains(&format!(
+                        "SSH exited with status 255. {}",
+                        StartupBannerError::Ended
+                    )),
+                    "{error}"
+                );
+                assert!(report.contains(&error), "{report}");
             } else {
                 assert!(
                     error.contains(&format!("{} SSH stderr:", StartupBannerError::Ended)),
@@ -9889,6 +9984,101 @@ mod tests {
                 );
             }
             assert!(host.dials().iter().all(|dial| dial == "with"));
+        }
+    }
+
+    /// The wait and the reader can settle in either order. Supply both
+    /// observations directly so this test never waits for a particular
+    /// scheduling of SSH's exit, especially after a banner overflows.
+    /// Only pre-marker failures qualify a generic 255. A forced command
+    /// needs its own advice, and overflow must not repeat the I/O error.
+    #[farhelm_testtrace::test]
+    fn ssh_exit_preserves_only_pre_marker_advice_before_hello() {
+        use StartupBannerError::*;
+        let row = diagnostic_ssh_row();
+        for (route, target) in [
+            (ProcessRoute::DirectSsh, "the host"),
+            (
+                ProcessRoute::NestedSsh {
+                    place: crate::access::PlaceName::new("Place box"),
+                },
+                "container host Place box",
+            ),
+        ] {
+            for with_stderr in [false, true] {
+                for failure in [
+                    None,
+                    Some(Ended),
+                    Some(Timeout),
+                    Some(Overflow),
+                    Some(ForcedCommand),
+                    Some(Unexpected),
+                ] {
+                    let snapshot = SshSnapshot {
+                        exit: Some(diagnostic_status(255)),
+                        stdout_failure: failure,
+                        process_route: route.clone(),
+                        stderr_tail: with_stderr
+                            .then(|| crate::transport::SshStderrLine {
+                                bytes: b"Permission denied".to_vec(),
+                                truncated: false,
+                            })
+                            .into_iter()
+                            .collect(),
+                        ..Default::default()
+                    };
+                    let cause = (failure == Some(Overflow)).then(|| {
+                        anyhow::Error::new(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            Overflow,
+                        ))
+                    });
+                    let text = ssh_failure_detail(
+                        &row,
+                        ConnectionStage::ConnectingToHost,
+                        false,
+                        &snapshot,
+                        true,
+                        cause.as_ref(),
+                    );
+                    let lead = match failure {
+                        None | Some(Unexpected) => "SSH could not connect or log in to",
+                        Some(_) => "SSH failed while connecting or logging in to",
+                    };
+                    assert!(text.starts_with(&format!("{lead} {target}")), "{text}");
+                    assert_eq!(
+                        text.contains("SSH stderr: \"Permission denied\""),
+                        with_stderr,
+                        "{text}"
+                    );
+                    match failure {
+                        None | Some(Unexpected) => assert!(!text.contains("startup"), "{text}"),
+                        Some(advice) => {
+                            assert!(
+                                text.ends_with(&format!("SSH exited with status 255. {advice}")),
+                                "{text}"
+                            );
+                            assert_eq!(text.matches(&advice.to_string()).count(), 1, "{text}");
+                            if advice == ForcedCommand {
+                                assert!(!text.contains("shell startup"), "{text}");
+                            }
+                        }
+                    }
+                    let setup = ssh_failure_detail(
+                        &row,
+                        ConnectionStage::SettingUp,
+                        false,
+                        &snapshot,
+                        true,
+                        None,
+                    );
+                    assert!(setup.contains("supervisor answered"), "{setup}");
+                    assert!(
+                        !setup.contains("The host printed") && !setup.contains("force a different"),
+                        "{setup}"
+                    );
+                }
+            }
         }
     }
 
