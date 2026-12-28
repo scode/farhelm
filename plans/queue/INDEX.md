@@ -6,7 +6,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [landing 5fe6bf] `keep-modal-window-controls.md` — Keep the window title bar usable over dialogs.
 - [landing 042e2a] `contain-modal-input-focus.md` — Keep input-method text inside the active dialog, question or menu.
 - [landing c5ec27] `scroll-dialog-messages.md` — Make long dialog messages scrollable from the keyboard by default.
-- [complete] `rank-usable-launcher-results.md` — Rank matching agents above unavailable folder choices in launcher search.
+- [landing baaf25] `rank-usable-launcher-results.md` — Rank matching agents above unavailable folder choices in launcher search.
 - [complete] `explain-disconnected-stop.md` — Explain when Escape or Ctrl+C could not send Stop because chat was disconnected.
 - [complete] `explain-queued-turn-waits.md` — Explain why messages are still queued and show when a take-back is pending.
 - [complete] `retire-clear-refusals.md` — Remove an obsolete /clear refusal without dismissing other warnings.
