@@ -123,3 +123,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`explain-disconnected-stop`](reports/explain-disconnected-stop.report.md) landed 2026-12-28 in #7080: Explain when Escape or Ctrl+C could not send Stop because chat was disconnected.
 - [`explain-queued-turn-waits`](reports/explain-queued-turn-waits.report.md) landed 2026-12-28 in #7078: Explain why messages are still queued and show when a take-back is pending.
 - [`retire-clear-refusals`](reports/retire-clear-refusals.report.md) landed 2026-12-28 in #7083: Remove an obsolete /clear refusal without dismissing other warnings.
+- [`require-visible-escape-target`](reports/require-visible-escape-target.report.md) landed 2026-12-28 in #7082: Require an uncovered permission question before Escape can refuse it.
