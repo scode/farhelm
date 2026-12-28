@@ -22,6 +22,21 @@ For the rest of the pane use [the animated turn](https://snippets.scode.org/s/ag
 decisions here take precedence over the demo. Keep pinned children deferred on Antigravity and omit child history. The
 recording, example agents and timings are illustrative.
 
+## Warnings about unfinished messages
+
+If Farhelm names a session when I try to quit, close the main window or restart for an update, I should be able to open
+that session and find the work I stand to lose. Apply the same test to the text a replacement would strand, including
+Replace with and marked sessions. Keep independent warnings about replacing the session itself.
+
+For example, type a draft, press Up and send an earlier prompt instead. Once the send succeeds, an empty editor and no
+recovery notice should mean I can leave. Keep the displaced draft available through Up while the session is open.
+History alone should never force a confirmation. A real draft in another session, a minimized partial answer or a
+message the session still offers to recover can still need protection.
+
+At review, check both directions. Can I find the reason for every warning by visiting the named session? Does a real
+loss still get caught if I switched away, filtered the list or opened the confirmation before the draft changed? Stop at
+the desktop warning policy. Leave persistence and the history controls alone.
+
 ## Reading a busy session
 
 Keep reply bullets aligned. Inset the work between replies by four terminal cells, including the disclosure and

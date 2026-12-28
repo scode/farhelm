@@ -49,6 +49,9 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- Only warn about unfinished messages on Quit, main-window close, Restart to update or Replace when opening the session
+  would show unfinished input that the action would lose. Keep Up history usable without counting history alone as
+  unfinished work. Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/visible-quit-warnings.md`.
 - Make it easier to scan the agent's replies by indenting work summaries and their expanded details together. Effort:
   `efforts/direct-agent-experience.md`. Plan: `plans/queue/indent-work-summaries.md`.
 - Show the existing context meter in Codex (Farhelm) when Codex reports both the latest call’s token count and the
