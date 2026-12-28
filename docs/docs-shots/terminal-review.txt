@@ -1,10 +1,14 @@
 ## Invented transcript for terminal development review (docs/docs-shots/SPEC.md).
-## Not a capture of a real session. Both .example domains are invented.
+## Not a capture of a real session. All .example domains are invented.
 ## The replay writer expands \e to ESC. The OSC 8 span names a different
 ## destination from its URL-looking text; no capture opens either address.
 Terminal link review
 
 Compare the displayed address with its actual destination:
 (\e]8;;https://target.example/review\e\https://display.example/review\e]8;;\e\)
+
+## The staged file name inside the URL gives the bridge a cell to hover.
+Check the failing test in the browser:
+https://ci.example/farhelm/tests/e2e/attach.spec.ts/runs/12738/results?browser=webkit&suite=session-restore&test=reattach-after-a-reconnect&attempt=2&view=trace&step=wait-for-the-terminal
 
 Terminal review ready.

@@ -1,0 +1,24 @@
+{
+  "screenshots": [
+    {
+      "entry": 5835,
+      "name": "release-notes/v0-48-2-voice",
+      "alt": "Voice settings with the recording shortcut and microphone selector."
+    },
+    {
+      "entry": 5778,
+      "name": "release-notes/v0-48-2-tunnel",
+      "alt": "A tunnel from port 8080 on build-box to port 3000 on your Mac in Host settings."
+    },
+    {
+      "entry": 5772,
+      "name": "release-notes/v0-48-2-new-terminal",
+      "alt": "The New terminal button next to the last terminal tab."
+    },
+    {
+      "entry": 5767,
+      "name": "release-notes/v0-48-2-wrapped-link",
+      "alt": "A terminal link underlined across both lines when you hover over it."
+    }
+  ]
+}

@@ -1,9 +1,9 @@
 {
   "_comment": "Written by scripts/publish-docs-shots.sh; never edit by hand. See docs/docs-shots/SPEC.md.",
   "base": "https://raw.githubusercontent.com/scode/farhelm",
-  "captured_at": "2026-12-27T20:23:30Z",
-  "captured_from": "48bb4380533f822ab3c7948d009c98d0c219662f",
-  "commit": "93c2b011a2037d836393e6defc9d12da56178af3",
+  "captured_at": "2026-12-28T07:22:28Z",
+  "captured_from": "56117b498020b78f7cee909c233bf2031cf7e521",
+  "commit": "f2b5b64fbed56517cc11d8d2b0c89a69d05a5785",
   "shots": {
     "add-a-remote-host/add-button": {
       "height": 678,
@@ -26,7 +26,7 @@
       "width": 1860
     },
     "first-session/statuses": {
-      "height": 780,
+      "height": 839,
       "width": 1368
     },
     "first-session/this-machine": {
@@ -473,6 +473,22 @@
       "height": 979,
       "width": 1740
     },
+    "release-notes/v0-48-2-new-terminal": {
+      "height": 204,
+      "width": 1086
+    },
+    "release-notes/v0-48-2-tunnel": {
+      "height": 1264,
+      "width": 1504
+    },
+    "release-notes/v0-48-2-voice": {
+      "height": 448,
+      "width": 2114
+    },
+    "release-notes/v0-48-2-wrapped-link": {
+      "height": 520,
+      "width": 2440
+    },
     "session-list/controls": {
       "height": 1166,
       "width": 1656
@@ -482,11 +498,11 @@
       "width": 1496
     },
     "session-list/row-menu": {
-      "height": 1349,
+      "height": 1350,
       "width": 1866
     },
     "session-list/statuses": {
-      "height": 959,
+      "height": 956,
       "width": 1368
     },
     "session-list/trash-button": {
@@ -559,7 +575,7 @@
     },
     "work-in-a-session/header": {
       "height": 302,
-      "width": 1444
+      "width": 1458
     },
     "work-in-a-session/tabs": {
       "height": 348,
