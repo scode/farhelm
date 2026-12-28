@@ -84859,3 +84859,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   before its first prompt, and no message sent through Farhelm had been answered. No code change.
 - Execution: change `olxoznroqlloltykvrpquyytxpoykllq`, bookmark `triage/replace-trimmed-opening-reply`,
   [#7203](https://github.com/scode/farhelm/pull/7203/changes).
+
+## trailing-restart-stale-systemd-run.md
+
+- Outcome: `fix spec`
+- Assessment: On Linux, Farhelm uses one systemd program to check that agents can start and another to start them. If
+  the second has disappeared since Farhelm started, the check passes, Restart stops the working agent and the new one
+  can't start. Later starts there fail too until Farhelm restarts on that host. Confirmed. Distributions ship both
+  programs together. Checked on main (`18aa078e2`) by reading the code (`crates/farhelm-supervisor/src/scope.rs`), not
+  reproduced. Bucket: `highest`.
+- Decision: One question settled 5 findings: "Which very rare failures that can cost a session, an agent or a recipe are
+  worth guarding against?" The maintainer chose "Fix items 22, 24, 26, accept 23 and 25" on 2026-12-28. For this finding
+  that means `fix spec`: accept it and say why. Rule to change: R-CEY1Z (`CONTRACT/process-cleanup.md`).
+- Completion criteria: R-CEY1Z says that a host missing part of systemd counts as a broken host, that Restart can then
+  stop an agent it can't start again, and why this is accepted. No code change.
+- Execution: change `znpynmsxrlzquskqzvpwlwsnnknqlzmp`, bookmark `triage/restart-stale-systemd-run`,
+  [#7204](https://github.com/scode/farhelm/pull/7204/changes).
