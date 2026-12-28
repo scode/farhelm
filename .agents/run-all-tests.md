@@ -223,7 +223,7 @@ second clippy run on floating stable is needed.
   rejection frames), and one end-to-end run of the GPUI app harness from `.agents/validation.md`
   (`scripts/gui-agent.py <run dir> start`, a `snapshot` and a `screenshot`, then `stop`), which needs `mutter` and
   lavapipe
-- `python3 -B scripts/test-gui-screenshot-batch.py` (the screenshot batch page)
+- `python3 -B scripts/test-gui-screenshot-batch.py` (the screenshot batch page and manifest-derived golden sections)
 - `python3 -B scripts/test-docs-shots.py` (repeatable page and shot selection, draft output boundaries, frozen release
   shots and launcher recapture controls, crop geometry, and cleanup after a release shot's steps fail against a stand-in
   harness); one live `scripts/docs-screenshots.sh --local` run on Linux, checking the images at 2x and the full capture

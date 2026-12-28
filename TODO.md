@@ -62,11 +62,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   refused-checkout-save-erases-typed-text.md. From plan `settings-pages-keep-edits`. Plan:
   `plans/queue/retain-refused-checkout-edits.md`.
 
-- **Derive screenshot comparisons from the reference catalog.** Include every golden automatically. Keep optional titles
-  and old-interface pairings, reject stale overrides and repair the Notifications, host Permissions bottom and
-  Tensorlake SSH key Command copied scenes. From plans `settings-pages-keep-edits`, `menus-and-help-stay-clear`. Plan:
-  `plans/queue/derive-screenshot-scenes.md`.
-
 - **Retire launch refusals once seen and the launch ends.** For setup, Update and removal, clear the line at launch
   completion if Hosts showed it or the window notice was dismissed. Otherwise keep both, put the line in past tense with
   retry advice and clear on dismissal or opening then closing Hosts. Preserve unrelated errors. Check
