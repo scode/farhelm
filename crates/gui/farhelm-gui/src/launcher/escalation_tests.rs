@@ -728,6 +728,57 @@ fn undo_to_command_rechecks_unanswered_setup(cx: &mut TestAppContext) {
     assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
 }
 
+/// Undo restores the whole draft, so a later Command edit can displace an offer
+/// too. Picking Grok again and cancelling before Undo must retire that offer.
+#[gpui::test]
+fn undo_respects_later_command_choices(cx: &mut TestAppContext) {
+    use super::view_tests::{answer_read, grok_read, has_node};
+
+    for cancelled in [false, true] {
+        let mut app = cx.new_app();
+        let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+        start.choose_harness(LaunchHarness::Codex, None, None);
+        start.choose_permissions(Some(LaunchPermission::Guarded));
+        let (mut helm, cx) = launcher_on(&mut app, start);
+        assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+        test_support::click(cx, "launcher-tabs-Command");
+        click_in_body(cx, "launcher-command-agent");
+        test_support::click(cx, "launcher-command-agent-option-Grok Build 2.x");
+        let first = grok_read(&mut helm, cx);
+        answer_read(&mut helm, cx, first, Some(false));
+        assert!(has_node(cx, "hook-setup-consent"));
+        let before = draft(cx);
+        test_support::click(cx, "launcher-search-row");
+        search(cx, "opencode");
+        assert_eq!(banner(cx).as_deref(), Some(OPENCODE_FROM_GUARDED));
+        test_support::click(cx, "launcher-tabs-Command");
+        let renewed = grok_read(&mut helm, cx);
+        answer_read(&mut helm, cx, renewed, Some(false));
+        assert!(has_node(cx, "hook-setup-consent"));
+        click_in_body(cx, "launcher-command-agent");
+        test_support::click(cx, "launcher-command-agent-option-Codex");
+        assert_eq!(draft(cx).command.agent, Some(LaunchHarness::Codex));
+        if cancelled {
+            click_in_body(cx, "launcher-command-agent");
+            test_support::click(cx, "launcher-command-agent-option-Grok Build 2.x");
+            let picked = grok_read(&mut helm, cx);
+            answer_read(&mut helm, cx, picked, Some(false));
+            test_support::click(cx, "prompt-cancel");
+        }
+        assert!(!has_node(cx, "hook-setup-consent"));
+        assert!(banner(cx).is_some());
+        test_support::click(cx, "launcher-escalation-undo");
+        settle(cx);
+        assert_eq!(draft(cx), before);
+        if !cancelled {
+            let restored = grok_read(&mut helm, cx);
+            answer_read(&mut helm, cx, restored, Some(false));
+        }
+        assert_eq!(has_node(cx, "hook-setup-consent"), !cancelled);
+        assert!(helm.commands().is_empty());
+    }
+}
+
 /// Undo also restores the Agent choice hidden behind Command. Its old
 /// setup reply is stale, but returning to Agent must renew the offer.
 #[gpui::test]
@@ -753,6 +804,318 @@ fn undo_restores_the_offer_parked_on_agent(cx: &mut TestAppContext) {
     answer_read(&mut helm, cx, fresh, Some(false));
     assert!(has_node(cx, "hook-setup-consent"));
     assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+}
+
+/// Enter on Grok also asked to launch. Switching agents takes that press back.
+/// Undo must ignore the first reply, then accept that setup is now enabled without launching.
+#[gpui::test]
+fn undo_after_a_chip_switch_rechecks_setup_without_restoring_launch(cx: &mut TestAppContext) {
+    use super::view_tests::{answer_read, enter_on_grok, grok_read, has_node, name_of};
+
+    let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "/tmp".into(), None));
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    let old = enter_on_grok(&mut helm, cx);
+    let before = draft(cx);
+    assert_eq!(before.agent.harness, Some(LaunchHarness::GrokBuild));
+    click_in_body(cx, "launcher-harness-OpenCode");
+    assert_eq!(banner(cx).as_deref(), Some(OPENCODE_FROM_GUARDED));
+    assert_eq!(
+        name_of(cx, "launcher-canceled").as_deref(),
+        Some(super::view::LAUNCH_CANCELED)
+    );
+    test_support::click(cx, "launcher-escalation-undo");
+    assert_eq!(draft(cx), before);
+    let fresh = grok_read(&mut helm, cx);
+    answer_read(&mut helm, cx, old, Some(false));
+    assert!(!has_node(cx, "hook-setup-consent"));
+    answer_read(&mut helm, cx, fresh, Some(true));
+    assert!(!has_node(cx, "hook-setup-consent"));
+    assert!(helm.commands().is_empty(), "no create or settings write");
+}
+
+/// A visible question can become obsolete while another agent is selected.
+/// Undo looks up the setting again and respects a dismissal pushed during that read.
+#[gpui::test]
+fn undo_after_search_rechecks_an_open_antigravity_offer(cx: &mut TestAppContext) {
+    use super::view_tests::{answer_read, has_node, search_focused};
+    use farhelm_proto::ui_channel::{CollectionChanges, Preferences};
+
+    for dismissed in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = launcher_on(&mut app, LaunchDraft::new(Some(1), "~".into(), None));
+        assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+        let setup_read = |helm: &mut farhelm_helm_client::fake::FakeHelm| {
+            let sent = helm.commands();
+            let [read] = sent.as_slice() else {
+                panic!("expected one setup read, got {sent:?}");
+            };
+            assert_eq!(read.method, farhelm_helm_client::Method::Get);
+            assert_eq!(read.path, "/api/agent-hook-setup/antigravity");
+            read.id
+        };
+        test_support::click(cx, "launcher-harness-Antigravity");
+        let initial = setup_read(&mut helm);
+        answer_read(&mut helm, cx, initial, Some(false));
+        assert!(has_node(cx, "hook-setup-consent"));
+        test_support::click(cx, "launcher-search-row");
+        assert!(search_focused(cx));
+        search(cx, "opencode");
+        assert_eq!(banner(cx).as_deref(), Some(OPENCODE_FROM_GUARDED));
+        assert!(!has_node(cx, "hook-setup-consent"));
+        test_support::click(cx, "launcher-escalation-undo");
+        assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Antigravity));
+        assert!(!has_node(cx, "hook-setup-consent"));
+        let fresh = setup_read(&mut helm);
+        if dismissed {
+            let state = crate::session_list::tests::preferences_state(Preferences {
+                welcome_seen: Some(true),
+                antigravity_hook_hint_dismissed: Some(true),
+                ..Preferences::default()
+            });
+            helm.push(CollectionChanges {
+                collection: state.collection,
+                meta: state.meta,
+                upsert: state.entries,
+                remove: Vec::new(),
+            });
+            settle(cx);
+        }
+        answer_read(&mut helm, cx, fresh, Some(false));
+        assert_eq!(has_node(cx, "hook-setup-consent"), !dismissed);
+        assert!(helm.commands().is_empty(), "no create or settings write");
+    }
+}
+
+/// The template can displace an open offer or one parked behind Command. The
+/// latter must wait for Agent even when both tabs independently picked Grok.
+/// Cancelling Command's surviving offer while the banner shows must stick.
+#[gpui::test]
+fn undo_after_a_template_rechecks_only_displaced_offers(cx: &mut TestAppContext) {
+    use super::view_tests::{GROK, answer_read, grok_read, has_node, search_focused};
+
+    for parked in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = super::search_view_tests::launcher_with_these_templates(
+            &mut app,
+            CollectionState {
+                collection: Collection::Templates,
+                meta: test_support::meta(&["switch", "reveal"]),
+                entries: vec![
+                    KeyedEntry {
+                        key: "switch".into(),
+                        value: json!({"name":"switch","fields":{"kind":"agent","agent":"open_code"}}),
+                    },
+                    KeyedEntry {
+                        key: "reveal".into(),
+                        value: json!({"name":"reveal","fields":{"kind":"agent"}}),
+                    },
+                ],
+            },
+            LaunchDraft::new(Some(1), "~".into(), None),
+        );
+        assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+        test_support::click(cx, GROK);
+        let initial = grok_read(&mut helm, cx);
+        answer_read(&mut helm, cx, initial, Some(false));
+        assert!(has_node(cx, "hook-setup-consent"));
+        if parked {
+            test_support::click(cx, "launcher-tabs-Command");
+            test_support::click(cx, "launcher-command-agent");
+            test_support::click(cx, "launcher-command-agent-option-Grok Build 2.x");
+            let declared = grok_read(&mut helm, cx);
+            answer_read(&mut helm, cx, declared, Some(false));
+            assert!(has_node(cx, "hook-setup-consent"));
+        }
+        let before = draft(cx);
+        test_support::click(cx, "launcher-search-row");
+        assert!(search_focused(cx));
+        search(cx, "tl:switch");
+        assert_eq!(draft(cx).tab, Tab::Agent);
+        assert_eq!(banner(cx).as_deref(), Some(OPENCODE_FROM_GUARDED));
+        assert!(!has_node(cx, "hook-setup-consent"));
+        if parked {
+            test_support::click(cx, "launcher-tabs-Command");
+            let renewed = grok_read(&mut helm, cx);
+            answer_read(&mut helm, cx, renewed, Some(false));
+            assert!(has_node(cx, "hook-setup-consent"));
+            test_support::click(cx, "prompt-cancel");
+            assert!(!has_node(cx, "hook-setup-consent"));
+            assert!(banner(cx).is_some());
+        }
+        test_support::click(cx, "launcher-escalation-undo");
+        assert_eq!(draft(cx), before);
+        if parked {
+            settle(cx);
+            assert!(
+                helm.commands().is_empty(),
+                "Command was cancelled and Agent is hidden"
+            );
+            assert!(search_focused(cx));
+            search(cx, "tl:reveal");
+            assert_eq!(draft(cx).tab, Tab::Agent);
+        }
+        let fresh = grok_read(&mut helm, cx);
+        answer_read(&mut helm, cx, fresh, Some(false));
+        assert!(has_node(cx, "hook-setup-consent"));
+        assert!(helm.commands().is_empty(), "no create or settings write");
+    }
+}
+
+/// Enter on a recent setup reveals Agent. Only the same agent inherits a
+/// parked question, and no launch may bypass the renewed offer.
+#[gpui::test]
+fn a_recent_setup_reveals_only_the_matching_parked_offer(cx: &mut TestAppContext) {
+    use super::recents_view_tests::{chosen, history, launched, new_in_tmp};
+    use super::view_tests::{GROK, answer_read, grok_read, has_node, recent_selected};
+
+    for agent in [LaunchHarness::GrokBuild, LaunchHarness::Codex] {
+        let mut app = cx.new_app();
+        let setup = chosen(agent, None, None, Some(LaunchPermission::Guarded));
+        let (mut helm, cx) = new_in_tmp(&mut app, &history(vec![launched("/tmp", &setup)]));
+        test_support::click(cx, GROK);
+        let read = grok_read(&mut helm, cx);
+        answer_read(&mut helm, cx, read, Some(false));
+        assert!(has_node(cx, "hook-setup-consent"));
+        test_support::click(cx, "launcher-tabs-Command");
+        test_support::click(cx, "launcher-search-row");
+        assert_eq!(draft(cx).tab, Tab::Command);
+        if agent == LaunchHarness::GrokBuild {
+            keys(cx, "down");
+            assert_eq!(recent_selected(cx, 0), Some(true));
+            keys(cx, "enter");
+            let fresh = grok_read(&mut helm, cx);
+            answer_read(&mut helm, cx, fresh, Some(false));
+            assert!(has_node(cx, "hook-setup-consent"));
+        } else {
+            // The empty pane filters by agent. Explicit search can pick another.
+            search(cx, "recent:codex");
+            assert!(!has_node(cx, "hook-setup-consent"));
+        }
+        assert_eq!(draft(cx).tab, Tab::Agent);
+        assert_eq!(draft(cx).agent.harness, Some(agent));
+        assert!(helm.commands().is_empty());
+    }
+}
+
+/// A template can reveal Agent long after the key that chose it. Input while
+/// the catalog loads keeps focus in search even when the offer returns.
+#[gpui::test]
+fn a_delayed_tab_return_respects_input_since_the_template_pick(cx: &mut TestAppContext) {
+    use super::view_tests::{GROK, answer_read, grok_read, has_node, search_focused};
+
+    let (mut helm, cx) = super::search_view_tests::launcher_with_these_templates(
+        cx,
+        CollectionState {
+            collection: Collection::Templates,
+            meta: test_support::meta(&["reveal"]),
+            entries: vec![KeyedEntry {
+                key: "reveal".into(),
+                value: json!({"name":"reveal","fields":{"kind":"agent"}}),
+            }],
+        },
+        LaunchDraft::new(Some(1), "~".into(), None),
+    );
+    let startup = helm.commands();
+    assert!(
+        startup
+            .iter()
+            .any(|command| command.path.ends_with("launch-catalog"))
+    );
+    test_support::click(cx, GROK);
+    let first = grok_read(&mut helm, cx);
+    // Setup shares the ordered reply lane with startup. Park the pending
+    // check so its original reply can arrive after the template applies.
+    test_support::click(cx, "launcher-tabs-Command");
+    test_support::click(cx, "launcher-search-row");
+    search(cx, "tl:reveal");
+    assert_eq!(draft(cx).tab, Tab::Command);
+    keys(cx, "left");
+    assert!(search_focused(cx));
+    for command in startup {
+        let rows = command.path.ends_with("launch-catalog").then(|| json!([]));
+        helm.reply(command.id, 200, rows);
+    }
+    settle(cx);
+    assert_eq!(draft(cx).tab, Tab::Agent);
+    let fresh = grok_read(&mut helm, cx);
+    answer_read(&mut helm, cx, first, Some(false));
+    assert!(!has_node(cx, "hook-setup-consent"));
+    answer_read(&mut helm, cx, fresh, Some(false));
+    assert!(has_node(cx, "hook-setup-consent"));
+    assert!(search_focused(cx));
+    assert!(helm.commands().is_empty());
+}
+
+/// The question still shows while setup saves, but the user already answered.
+/// Switching agents retires the launch. Undo after the save must neither
+/// repeat the question nor resume that launch.
+#[gpui::test]
+fn undo_after_setup_save_does_not_repeat_the_offer(cx: &mut TestAppContext) {
+    use super::view_tests::{GROK, answer_read, grok_read, has_node};
+
+    let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
+    assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+    test_support::click(cx, GROK);
+    let read = grok_read(&mut helm, cx);
+    answer_read(&mut helm, cx, read, Some(false));
+    test_support::click(cx, "prompt-confirm");
+    settle(cx);
+    let writes = helm.commands();
+    let [write] = writes.as_slice() else {
+        panic!("expected one setup write: {writes:?}");
+    };
+    assert_eq!(write.path, "/api/agent-hook-setup/grok");
+    assert_eq!(write.body, Some(json!({"enabled": true})));
+    assert!(has_node(cx, "hook-setup-consent"));
+    click_in_body(cx, "launcher-harness-OpenCode");
+    assert_eq!(banner(cx).as_deref(), Some(OPENCODE_FROM_GUARDED));
+    helm.reply(write.id, 204, None);
+    settle(cx);
+    assert!(helm.commands().is_empty());
+    test_support::click(cx, "launcher-escalation-undo");
+    settle(cx);
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::GrokBuild));
+    assert!(!has_node(cx, "hook-setup-consent"));
+    assert!(helm.commands().is_empty());
+}
+
+/// Undo isn't an explicit pick. A prefill never asked, and a cancelled or
+/// answered offer stays closed even if the one-off launch was refused.
+#[gpui::test]
+fn undo_never_turns_a_prefill_or_settled_offer_into_a_pick(cx: &mut TestAppContext) {
+    use super::view_tests::{GROK, answer_read, grok_read, has_node};
+
+    for answer in [None, Some("prompt-cancel"), Some("prompt-alternative-1")] {
+        let mut app = cx.new_app();
+        // No host, so Launch without leaves the launcher open for the switch.
+        let mut start = LaunchDraft::new(None, "~".into(), None);
+        if answer.is_none() {
+            start.choose_harness(LaunchHarness::GrokBuild, None, None);
+        }
+        let (mut helm, cx) = launcher_on(&mut app, start);
+        assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
+        if let Some(answer) = answer {
+            test_support::click(cx, GROK);
+            let read = grok_read(&mut helm, cx);
+            answer_read(&mut helm, cx, read, Some(false));
+            assert!(has_node(cx, "hook-setup-consent"));
+            assert_eq!(draft(cx).host, None);
+            test_support::click(cx, answer);
+            assert_eq!(
+                super::view_tests::shown_refusal(cx).is_some(),
+                answer == "prompt-alternative-1"
+            );
+        }
+        assert!(!has_node(cx, "hook-setup-consent"));
+        assert!(helm.commands().is_empty());
+        click_in_body(cx, "launcher-harness-OpenCode");
+        assert_eq!(banner(cx).as_deref(), Some(OPENCODE_FROM_GUARDED));
+        test_support::click(cx, "launcher-escalation-undo");
+        settle(cx);
+        assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::GrokBuild));
+        assert!(helm.commands().is_empty(), "{answer:?}");
+        assert!(!has_node(cx, "hook-setup-consent"));
+    }
 }
 
 /// Under reduced motion the permission control's outline stays while the banner shows, and goes when the banner does

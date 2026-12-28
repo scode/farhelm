@@ -105,6 +105,7 @@ impl Launcher {
         // A recent setup carries its place (R-RHA5A: recipe and place together): a new environment's
         // restores that recipe and place, and any other goes back to Existing host on the host whose history it came
         // from, as the old launcher's did, rather than filling a host's folder into an environment that cannot use it.
+        let previous_tab = self.draft.tab;
         self.draft.choose_placement(entry.target.clone());
         self.draft
             .restore_recent(&entry.selection, self.catalog.as_deref());
@@ -126,6 +127,11 @@ impl Launcher {
         self.drop_typed_model(window, cx);
         self.sync_fields(window, cx);
         self.changed(cx);
+        // Taking a setup can reveal an unanswered offer just before the
+        // same Enter launches. Only a surviving choice gets that check.
+        if self.draft.tab != previous_tab {
+            self.recheck_hook_on_return(crate::focus::Mark::take(cx), window, cx);
+        }
         Ok(())
     }
 }
