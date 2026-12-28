@@ -113,19 +113,21 @@ session-creation and agent-cli-launch parts cover launching them. Their alerts a
   ends its open turn (R-7SXR6). In Codex (Farhelm) Enter steers the open turn and Queue or Ctrl+Enter waits for a new
   one (R-H7VBZ). A message for the open turn comes back if that turn ends before it goes out. From a focused permission
   answer Escape only returns to the active form field or draft (R-N40W8). Otherwise Escape takes back the newest queued
-  prompt shown (into the editor, or, if the editor holds anything, its text, if any, into the prompt history). A newer
-  prompt of the user's own still on its way comes first. Escape takes it back if waiting and stops its turn if running.
-  Skip prompts already asked for on this attachment. With none, Escape stops the agent, whatever the editor holds and
-  also while a form waits, one action per fresh press (`Ctrl+C` and edge cases in detail). A stop or take-back
-  interrupted by a reconnect leaves a note if the refreshed session doesn't show that it worked. The note stays until
-  the user acts or the session shows otherwise. Nothing is retried (exceptions in R-A70GF). When Escape or Ctrl+C tries
-  to stop work while disconnected, say this press did not stop the agent. Send nothing and never retry it. Keep any
-  separate note about an earlier stop. The built-in `/clear` never touches waiting prompts (R-QHC43). These key actions
-  apply only to presses and repeats that dictation has not consumed under R-6VHWT. While a blocking form waits
-  (R-YC4WY), Enter keeps the draft and says why and Ctrl+C doesn't stop the turn. Escape puts an open form away first. A
-  child permission alone leaves root messages free to go out. Restart starts with an empty queue. The host warns about
-  each prompt the agent did not get or may not have got and keeps its text for Up, even across Restart, until a new
-  conversation opens or the oldest entries give way with a warning (128 prompts, 1 MiB encoded, exceptions in detail).
+  prompt shown (into the editor, or, if the editor holds anything, the prompt with its available attachments into the
+  prompt history). A newer prompt of the user's own still on its way comes first. Escape takes it back if waiting and
+  stops its turn if running. Skip prompts already asked for on this attachment. With none, Escape stops the agent,
+  whatever the editor holds and also while a form waits, one action per fresh press (`Ctrl+C` and edge cases in detail).
+  A stop or take-back interrupted by a reconnect leaves a note if the refreshed session doesn't show that it worked. The
+  note stays until the user acts or the session shows otherwise. Nothing is retried (exceptions in R-A70GF). When Escape
+  or Ctrl+C tries to stop work while disconnected, say this press did not stop the agent. Send nothing and never retry
+  it. Keep any separate note about an earlier stop. The built-in `/clear` never touches waiting prompts (R-QHC43). These
+  key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT. While a blocking form
+  waits (R-YC4WY), Enter keeps the draft and says why and Ctrl+C doesn't stop the turn. Escape puts an open form away
+  first. A child permission alone leaves root messages free to go out. Restart starts with an empty queue. The host
+  warns about each prompt the agent did not get or may not have got and keeps its text for Up, even across Restart,
+  until a new conversation opens or the oldest entries give way with a warning (128 prompts, 1 MiB encoded, exceptions
+  in detail). While a sent or returned message remains in history, Up restores its available files and recordings, even
+  files alone. It sets the draft and its files aside and sends nothing. Name each known missing file and count the rest.
   After a host reboot the app keeps the last queue it saw in memory for copying, with delivery marked unknown when the
   host cannot settle it.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
@@ -424,9 +426,10 @@ of an instruction the user changed. With no such line, a lone recording shows it
 show their count.
 
 This survives reattaching, a supervisor restart, and a prompt that comes back into the editor with its chips and is sent
-again. A prompt recalled from the prompt history has text alone (R-A70GF), so it shows in full. Prompts from earlier
-versions and prompts the agent replays show in full, since nothing says where their text came from. Farhelm never
-guesses from a file name or matching words. The agent receives the same text and files either way.
+again. A recalled prompt keeps the recordings and intact instruction ranges available for that message (R-A70GF).
+Without the ranges its text shows in full. Prompts from earlier versions and prompts the agent replays show in full,
+since nothing says where their text came from. Farhelm never guesses from a file name or matching words. The agent
+receives the same text and files either way.
 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_recording_copies_only_what_it_discloses,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::waiting_recordings_name_the_users_text_first,
@@ -799,15 +802,16 @@ the app never goes to the replacement run. The app gives it back or keeps its te
 uncertain (R-A70GF).
 
 When a run ends, fails, loses its session or is restarted, Farhelm warns about each message the agent didn't get or may
-not have got, including a launch's first message and any held for a clear. Each warning says which and how many files to
-add again. Several messages get one more line with both totals. Up recalls their full text, even after switching
-sessions, closing the app or restarting the supervisor. Nothing is resent. A successful `/clear` removes these messages
-(R-QHC43). Past 128 messages or 1 MiB encoded, the oldest go with a warning. See R-ACCKR for the limits on what counts
-as read, what text can be kept and what survives losing the supervisor or the host. A reboot can leave the host unable
-to name a message (R-8D35C). While the current UI session lasts (R-KD04V), keep the last queue the app saw for that
-session and run in memory. After a host reboot show the count and copyable text on the interrupted session, marking
-delivery unknown wherever the host cannot settle it. Tell the user to copy before restarting or replacing the session.
-Never resend from this copy. A message with only files counts in the warnings but has no text to recall.
+not have got, including a launch's first message and any held for a clear. Each warning identifies the message and
+counts its files. Only files missing on recall need adding again. Several messages get one more line with both totals.
+Up recalls their full text, even after switching sessions, closing the app or restarting the supervisor. Nothing is
+resent. A successful `/clear` removes these messages (R-QHC43). Past 128 messages or 1 MiB encoded, the oldest go with a
+warning. See R-ACCKR for the limits on what counts as read, what text can be kept and what survives losing the
+supervisor or the host. A reboot can leave the host unable to name a message (R-8D35C). While the current UI session
+lasts (R-KD04V), keep the last queue the app saw for that session and run in memory. After a host reboot show the count
+and copyable text on the interrupted session, marking delivery unknown wherever the host cannot settle it. Tell the user
+to copy before restarting or replacing the session. Never resend from this copy. A message with only files counts in the
+warnings and is recallable while its paths survive. A count alone gives no entry.
 
 A prompt waits while the agent starts, a permission request from the main agent waits or a blocking form waits. A linked
 child's permission request alone leaves steering, Queue and new turns available. Otherwise a message sent during a turn
@@ -826,9 +830,10 @@ Escape skips prompts already asked for on this attachment. It retracts the newes
 it is still the newest such prompt shown when pressed and still queued when the host gets the request. Its text and
 attachments come back in the editor, and a `/command` stays a prompt without opening a menu. It comes back into the
 editor only while the editor is empty (no text, attachments, upload or history walk under way). Otherwise what the user
-started is neither overwritten nor joined, and the prompt is named beside it and its text, if it has any, kept in the
-prompt history (Up), with a note saying how many attached files to add again. If the prompt shown queued already went to
-the agent, the press does nothing and never cancels the turn. A prompt the host refuses comes back the same way at once.
+started is neither overwritten nor joined, and the prompt is named beside it and kept with its files and recordings in
+the prompt history (Up). Name any missing file where known and count the rest. If the prompt shown queued already went
+to the agent, the press does nothing and never cancels the turn. A prompt the host refuses comes back the same way at
+once.
 
 Escape names the user's newest prompt still on its way and takes it back if it waits by then. In an empty editor Ctrl+C
 names the prompt on its way to the agent first, ahead of one expected to wait behind it. Either key stops the turn of
@@ -917,7 +922,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::escape_reaches_i
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_retracted_prompt_returns_with_its_attachments,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_retracted_command_prompt_comes_back_escaped_and_stays_a_prompt,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_retraction_meets_a_draft_typed_meanwhile,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_retraction_with_files_meeting_a_draft_says_to_attach_them_again,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_retraction_beside_a_draft_keeps_the_files_in_order,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::files_added_meanwhile_keep_a_retraction_out_of_the_editor,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_later_queue_listing_does_not_refuse_an_earlier_prompt,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_still_on_its_way_holds_no_second_stop_back,

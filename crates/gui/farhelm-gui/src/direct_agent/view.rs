@@ -79,17 +79,14 @@
 //!
 //! A prompt handed back (taken back, refused, or cut off as above) goes into the editor only when the editor is empty:
 //! no text, no chips, no upload under way, and no history walk, since the editor then shows an entry, not the draft the
-//! walk set aside. Otherwise its text goes to the prompt history and a note names it. The history keeps text alone, so
-//! its attachments do not come back, and a reminder row below the note says how many to attach again
-//! ([`DirectAgentView::put_back`]). A prompt that had only files leaves the history nothing to recall ([`recallable`]),
-//! so its note offers no Up.
+//! walk set aside. Otherwise Up recalls the returned message with its own files and recordings, even if it
+//! had no text. A separate row reports files a truncated recovery record cannot restore.
 //! The note counts the returned entries at draw time. Counts and warnings about possible
 //! delivery come before the quote since the note is cut to two lines ([`before_quote`]).
 //!
 //! The note over a prompt put back in the editor says it is back there, so it goes once that stops being true: when the
 //! editor is left with no text and no chips (typing, Ctrl+C, removing chips, or dispatching `/model` or `/effort`),
-//! when the user dispatches `/clear`, which empties it and leaves any chips to the next prompt, or when an edit or a
-//! paste over an entry ends a history walk with no chips, moving the draft that walk set aside to the
+//! when the user dispatches `/clear`, or when leaving a history walk moves the draft set aside to the
 //! prompt history. The closed status line replacing the editor also retires the note, even though the draft survives.
 //! While closed, keep the counts of other prompts and their files but omit the Up and re-attachment hints.
 //!
@@ -129,7 +126,7 @@
 //! Up on the editor's first line steps back through the prompt history (including the host's undelivered
 //! messages interleaved with the transcript by ID, then the drafts kept
 //! there and the prompts handed back that found the editor taken, then what the supervisor holds and what is still on
-//! its way, each only if it has text) and Down on its last line forward again, back to the draft the user left. A walk
+//! its way, each with nonblank text or chips) and Down on its last line forward again, back to the draft the user left. A walk
 //! whose entries have all gone (a held prompt taken back by another viewer, or dropped by a failed run) ends on either
 //! arrow, back to that draft. Leaving a walk any other way (sending the entry, running a built-in, Ctrl+C over it,
 //! typing or a paste that ends it) keeps that draft in the prompt history instead, as Ctrl+C keeps a draft it clears
@@ -137,8 +134,9 @@
 //! A prompt that went out comes back as a prompt, which Enter sends again until its leading name is edited, even when
 //! it reads as a built-in. A kept draft comes back with its own meaning (`slash::DraftKind`, R-51AQN). The draft,
 //! its attachments and the local prompt history outlive the view until the UI session resets (`drafts::PromptDrafts`).
-//! The recordings follow the chips. Their instruction ranges follow only this draft, so sending a history
-//! entry can carry the WAV but never hides the recalled text (R-04EA0).
+//! Each choice keeps its own recordings. Only intact instruction ranges in that choice's text can hide words
+//! behind a recording chip (R-04EA0).
+//! Adding or removing a chip edits the shown entry. An upload already under way follows the draft set aside (R-1S9PD).
 //!
 //! Editing a typed draft starting with `/` on one line opens the slash-command menu ([`slash`]), and
 //! while it is open the menu takes some of these keys first: Up and Down move its highlight instead of walking the
@@ -419,7 +417,7 @@ use farhelm_proto::direct_agent::{
     PromptEntry, Undelivered as UndeliveredPrompt, check_prompt_record,
 };
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -462,8 +460,8 @@ use super::slash::{self, DraftKind, Entry, Run, Shown, Slash, Target};
 use super::table::Align;
 use super::tally::{self, Stage};
 use super::transcript::{
-    Block, Layout, Mark, Operation, Row, RowStat, RowText, Span, Summary, TableRows, Timing, Tone,
-    Transcript, detail_rows, layout_lines, tool_word,
+    Block, Layout, Mark, Operation, RecallPrompt, Row, RowStat, RowText, Span, Summary, TableRows,
+    Timing, Tone, Transcript, detail_rows, layout_lines, tool_word,
 };
 use crate::actions::{self, THIS_PLATFORM};
 use crate::assets::TERMINAL_FONT;
@@ -1038,23 +1036,23 @@ pub(crate) fn slots_full() -> String {
 }
 
 /// Count the other prompts that came back once the lead prompt or the editor itself is gone.
-/// Without the original notice, the count itself has to say why they came back and how many files to attach again.
+/// Without the original notice, the count itself has to say why they came back.
 /// A form may open or a run may restart while the count stays, so decide whether to offer Up at draw time.
-fn others_unsent_text(more: Counts, hide_up: bool) -> String {
+fn others_unsent_text(more: Counts, closed: bool, dock_open: bool) -> String {
     let prompts = match more.count {
         1 => "1 prompt".to_owned(),
         count => format!("{count} prompts"),
     };
-    came_back_text(&prompts, more.why, more, hide_up)
+    let mut words = came_back_text(&prompts, more.why, more, closed || dock_open);
+    if closed && more.files > 0 {
+        words.pop();
+        words.push_str(&format!(" ({}).", files_text(more.files)));
+    }
+    words
 }
 
-/// The sentence on where `more`'s prompts are now, `subject` being how the note counts them and `reason` why they came
-/// back, if the note has to say it. The prompt history keeps text alone, so the words also say how many attachments the
-/// prompts carried, for the user to attach again.
-///
-/// Up has only the prompts with text ([`recallable`]). One that had only files must never be counted as in the history,
-/// or the user would press Up for it and be shown some other prompt (R-A70GF, R-F8PMQ). A form or the closed
-/// status line can also take the editor's place. Neither has the history shortcut.
+/// Count every returned prompt in history, including those with only chips. A form or the closed
+/// status line takes the editor's place, so neither can offer Up.
 fn came_back_text(
     subject: &str,
     reason: Option<HandedBack>,
@@ -1067,54 +1065,12 @@ fn came_back_text(
         None => String::new(),
     };
     let up = if hide_up { "" } else { " (Up)" };
-    let is = |count| if count == 1 { "is" } else { "are" };
-    let files = files_text(more.files);
-    match (more.with_text, more.count - more.with_text) {
-        (_, 0) => {
-            let place = match more.why {
-                Some(_) => format!("{} in", is(more.count)),
-                None => "came back to".to_owned(),
-            };
-            let lost = match (more.count, more.files) {
-                (_, 0) => String::new(),
-                (1, _) => format!(" without its {files}"),
-                (_, _) => format!(" without their {files}"),
-            };
-            format!("{subject}{reason} {place} the prompt history{up}{lost}.")
-        }
-        (0, _) => {
-            // For mixed reasons nothing else in the note says that these came back.
-            let came = if more.why.is_some() {
-                "had"
-            } else {
-                "came back with"
-            };
-            format!("{subject}{reason} {came} no text, only {files}.")
-        }
-        (text, bare) => {
-            // One file is a file-only prompt's own, since each of those has at least one.
-            let rest = if more.files == 1 {
-                format!("{bare} had only 1 file, which wasn't restored")
-            } else {
-                format!(
-                    "{bare} had no text. {} attached files weren't restored",
-                    more.files
-                )
-            };
-            format!(
-                "{subject}{reason} came back: {text} {} in the prompt history{up}, and {rest}.",
-                is(text)
-            )
-        }
-    }
-}
-
-/// Whether the prompt history has anything to show for a prompt or draft with this text: any text that isn't blank. A
-/// prompt sent with files alone has none, and a blank entry would look like an empty editor in the middle of a walk
-/// (R-F8PMQ). The history ([`DirectAgentView::history_entries`]) and the notes that say what Up recalls both ask here,
-/// so a note never offers an entry the history leaves out.
-fn recallable(text: &str) -> bool {
-    !text.trim().is_empty()
+    let place = match (more.why, more.count) {
+        (None, _) => "came back to",
+        (_, 1) => "is in",
+        _ => "are in",
+    };
+    format!("{subject}{reason} {place} the prompt history{up}.")
 }
 
 /// Why a prompt came back, in the words the notes counting prompts in the prompt history use.
@@ -1137,11 +1093,11 @@ fn files_text(files: usize) -> String {
 }
 
 /// The start of the note naming a prompt the user took back from the queue while the editor already held a draft (text,
-/// chips or an upload under way), which a restore must never overwrite or join (R-RBT5F): its text went to the prompt
+/// chips or an upload under way), which a restore must never overwrite or join (R-RBT5F): it went to the prompt
 /// history instead.
 pub(crate) const RETRACTED_NAMED_TEXT: &str = "Taken back from the queue";
 
-/// The start of the note naming a prompt the supervisor refused while the editor already held a new draft: its text
+/// The start of the note naming a prompt the supervisor refused while the editor already held a new draft: it
 /// went to the prompt history instead.
 pub(crate) const REFUSED_NAMED_TEXT: &str = "Rejected by the host";
 
@@ -1157,9 +1113,6 @@ pub(crate) const POSSIBLE_TEXT: &str = "This prompt may have reached the agent";
 /// The note is cut to two lines, so a count after the quote would be lost behind a long prompt, and with it that other
 /// prompts came back at all (R-A70GF). If only the other prompts carry a risk of duplicate delivery, put that warning
 /// first. Otherwise the quoted prompt's own warning can take up both lines in a narrow pane.
-///
-/// Up is offered only for the prompts that have text ([`recallable`]), and where some had only files the words say for
-/// how many it works, since it would show the user a different prompt in place of the others (R-A70GF).
 ///
 /// While `closed`, keep the file count but omit both actions until the editor returns.
 fn before_quote(
@@ -1179,7 +1132,6 @@ fn before_quote(
     };
     let others = more.count;
     let files = prompt.1.len() + more.files;
-    let with_text = usize::from(recallable(&prompt.0)) + more.with_text;
     let noun = if others == 1 { "prompt" } else { "prompts" };
     let opening = match (others, more.possible, lead) {
         (0, _, _) => words.to_owned(),
@@ -1197,7 +1149,7 @@ fn before_quote(
     };
     // For a prompt alone the other leads say nothing of Up, which leaves more of the quote in view. Beside a count, Up
     // tells where the others went.
-    let hints_up = (hints_up || others > 0) && with_text > 0;
+    let hints_up = hints_up || others > 0;
     let hint = if closed {
         match files {
             0 => String::new(),
@@ -1206,12 +1158,8 @@ fn before_quote(
         }
     } else if dock_open || !hints_up {
         String::new()
-    } else if with_text == others + 1 {
-        format!(" (Up recalls {})", if others == 0 { "it" } else { "them" })
-    } else if with_text == 1 {
-        " (Up recalls the one with text)".to_owned()
     } else {
-        format!(" (Up recalls the {with_text} with text)")
+        format!(" (Up recalls {})", if others == 0 { "it" } else { "them" })
     };
     format!("{opening}{hint}: ")
 }
@@ -1223,7 +1171,6 @@ struct RecoveryNote {
     skipped: Option<HostSentence>,
     sentence: HostSentence,
     quoted: bool,
-    reminder: Option<HostSentence>,
 }
 
 /// The missing command or setting can come back after a reconnect. Enter will check again.
@@ -1554,19 +1501,38 @@ pub type OpenDirectAgent =
 #[derive(Clone, Default)]
 pub(crate) struct SessionOutbox {
     outbox: Rc<RefCell<Outbox<Message>>>,
+    recall: Rc<RefCell<Recall>>,
     actions: Rc<RefCell<Actions>>,
 }
 
 impl SessionOutbox {
+    /// A late upload can be the first recoverable part of a displaced draft,
+    /// or arrive after the user sent the rest. Keep it in the exit check.
+    pub(crate) fn history_upload(&self, index: usize) {
+        let mut outbox = self.outbox.borrow_mut();
+        if !outbox.recovery_in_history.contains(&index) {
+            outbox.recovery_in_history.push(index);
+        }
+    }
+
     /// A prompt put back in the editor follows the editor's rules from then on.
     /// Its note can outlive an edit, and carries no additional recoverable text.
-    pub(crate) fn has_recovery(&self) -> bool {
+    /// Pass `include_files` for the exit check (R-WP6AH). For replacement, check the
+    /// saved text even after the draft moves into history (R-CR7XB).
+    pub(crate) fn has_recovery(&self, history: &[PromptDraft], include_files: bool) -> bool {
         let outbox = self.outbox.borrow();
-        !outbox.recovery_in_history.is_empty()
+        let recall = self.recall.borrow();
+        recall.needs_local_text
+            || (include_files && recall.needs_local_copy)
+            || outbox
+                .recovery_in_history
+                .iter()
+                .any(|&index| include_files || !history[index].draft.text.trim().is_empty())
             || outbox.entries.iter().any(|entry| {
                 entry.payload.place != Some(Place::Editor)
                     && entry.needs_local_copy()
-                    && recallable(&entry.payload.text)
+                    && (!entry.payload.text.trim().is_empty()
+                        || (include_files && !entry.payload.attachments.is_empty()))
             })
     }
 
@@ -1588,6 +1554,7 @@ enum Place {
 
 /// What the user actually submitted, before the host drops display-only fields.
 /// While a return awaits a draw, `place` stays unset and this is still the only copy.
+#[derive(Clone)]
 pub(crate) struct Message {
     text: String,
     /// The host paths it was sent with, which go back into the editor as chips if it is handed back.
@@ -1602,6 +1569,20 @@ pub(crate) struct Message {
 }
 
 impl Message {
+    /// Restore a submitted message with its literal meaning. Escaping the first word
+    /// can change byte offsets even when the instruction itself is untouched.
+    fn history_draft(&self) -> PromptDraft {
+        let (text, attachments) = self.handed();
+        let draft = slash::message(&text);
+        let mut recordings = self.recordings.clone();
+        follow_instructions(&mut recordings, &text, &draft.text);
+        PromptDraft {
+            draft,
+            attachments,
+            recordings,
+        }
+    }
+
     /// Keep only the part of a message the action note will quote once the
     /// outbox releases the submission. Escape it at display time like any other host text.
     fn label(&self) -> PromptLabel {
@@ -1622,33 +1603,165 @@ impl Message {
     }
 }
 
+/// Metadata for the current host history, independent of delivery. Keeping this beside
+/// the outbox lets a remounted view recover chip names without keeping a send pending.
+/// No entry here gives a prompt a place under Up. The host supplies that place.
+#[derive(Default)]
+struct Recall {
+    copies: HashMap<String, Message>,
+    /// A save can beat the first echo, and a dispatch removes the queue row
+    /// before adding its echo. Only a complete catch-up can end either gap by absence.
+    awaiting_echo: HashSet<String>,
+    missing: HashSet<String>,
+    dismissed: HashSet<String>,
+    needs_local_copy: bool,
+    needs_local_text: bool,
+}
+
+impl Recall {
+    /// Prefer the live submission while it exists. Without an ID a replay owns
+    /// only its wire fields, even if all the text and paths happen to match.
+    fn local<'a>(&'a self, id: &str, outbox: &'a Outbox<Message>) -> Option<&'a Message> {
+        outbox
+            .entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| &entry.payload)
+            .or_else(|| self.copies.get(id))
+    }
+
+    /// The host's text and ordered paths win whenever present. Only a nonzero
+    /// missing count permits substituting paths. Omitted text alone never means
+    /// the user submitted a file-only message.
+    fn message(&self, prompt: RecallPrompt<'_>, outbox: &Outbox<Message>) -> Option<Message> {
+        let local = prompt.id.and_then(|id| self.local(id, outbox));
+        let text = prompt
+            .text
+            .or_else(|| local.map(|copy| copy.text.as_str()))?;
+        let attachments = if prompt.missing_files == 0 {
+            prompt.attachments
+        } else {
+            &local
+                .filter(|copy| copy.attachments.len() == usize::from(prompt.missing_files))?
+                .attachments
+        };
+        let matching = local.filter(|copy| copy.attachments == attachments);
+        let names = matching.map_or_else(
+            || {
+                attachments
+                    .iter()
+                    .map(|path| HostText::from_host(chip_name(path)))
+                    .collect()
+            },
+            |copy| copy.names.clone(),
+        );
+        let mut recordings = prompt.recordings.to_vec();
+        if recordings.is_empty()
+            && let Some(copy) = matching
+        {
+            recordings.clone_from(&copy.recordings);
+            if copy.text != text {
+                forget_instructions(&mut recordings);
+            }
+        }
+        Some(Message {
+            text: text.to_owned(),
+            attachments: attachments.to_vec(),
+            recordings,
+            names,
+            place: None,
+        })
+    }
+
+    /// Preserve the bits the next representation can lack. The queue and echo
+    /// carry recordings but no chip labels. The undelivered list carries neither.
+    fn observe(&mut self, prompt: RecallPrompt<'_>, outbox: &Outbox<Message>, queued: bool) {
+        let Some(id) = prompt.id else { return };
+        if !queued {
+            self.awaiting_echo.remove(id);
+        }
+        // A plain row from another viewer needs no second copy. Keep its
+        // recording metadata when present, since the list doesn't carry it.
+        if prompt.recordings.is_empty() && self.local(id, outbox).is_none() {
+            return;
+        }
+        if let Some(message) = self.message(prompt, outbox) {
+            self.copies.insert(id.to_owned(), message);
+            if queued {
+                self.awaiting_echo.insert(id.to_owned());
+            }
+        } else {
+            self.copies.remove(id);
+        }
+    }
+
+    /// A trim can expose a list entry previously hidden by an echo. Recompute
+    /// omissions at the same boundaries that replace or shrink either source.
+    fn reconcile(&mut self, transcript: &Transcript, outbox: &Outbox<Message>, snapshot: bool) {
+        if snapshot {
+            self.awaiting_echo.clear();
+            for queued in transcript.held() {
+                self.observe(queued.into(), outbox, true);
+            }
+        }
+        let mut present = HashSet::new();
+        self.missing.clear();
+        self.needs_local_copy = false;
+        self.needs_local_text = false;
+        for prompt in transcript.recall_prompts() {
+            let Some(id) = prompt.id else { continue };
+            present.insert(id);
+            self.observe(prompt, outbox, false);
+            if prompt.text.is_none() {
+                if let Some(copy) = self.copies.get(id) {
+                    self.needs_local_copy = true;
+                    self.needs_local_text |= !copy.text.trim().is_empty();
+                } else if prompt.missing_files != 0 || !prompt.attachments.is_empty() {
+                    self.missing.insert(id.to_owned());
+                }
+            }
+        }
+        self.copies
+            .retain(|id, _| present.contains(id.as_str()) || self.awaiting_echo.contains(id));
+        self.dismissed.retain(|id| {
+            transcript
+                .undelivered()
+                .iter()
+                .any(|item| item.prompt_id == *id)
+        });
+    }
+
+    /// A refusal or confirmed retraction hands control back to the ordinary
+    /// outbox. Its copy, if any, follows the returned-message rules from here.
+    fn forget(&mut self, id: &str) {
+        self.copies.remove(id);
+        self.awaiting_echo.remove(id);
+    }
+}
+
 /// A prompt handed back to the user (R-A70GF, R-ATSYP): its text, and its attachments as the chips they would go back
 /// into the editor as, each a name and a host path. A prompt this view sent keeps the names its chips showed
-/// ([`Message::handed`]). The supervisor omits those names, so queue chips use the last path component.
-/// Recordings travel alongside this pair only until we know whether the prompt can go back into the editor.
+/// ([`Message::handed`]). Use the last path component only when the matching submission has no chip name (R-A70GF).
+/// The original message carries its recordings separately from the quote.
 type Handed = (String, Vec<(HostText, String)>);
 
 /// The prompts handed back beside another one, which did not go into the editor, as the note counts them
-/// ([`more_unsent_text`], [`before_quote`]). The prompt history has the text of those that had any.
+/// ([`more_unsent_text`], [`before_quote`]). History keeps their files too.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Counts {
     /// How many there are.
     pub(crate) count: usize,
-    /// How many of them have text, which Up recalls ([`recallable`]). The others had only files, so nothing of them is
-    /// in the prompt history, and the note must not send the user there for them (R-A70GF).
-    pub(crate) with_text: usize,
     /// Why they came back, when they all came back for the same reason; `None` for mixed reasons (or none at all).
     pub(crate) why: Option<HandedBack>,
     /// How many might have reached the agent. Mixed reasons leave `why` empty but still need a warning.
     pub(crate) possible: usize,
-    /// How many attachments they carried. The prompt history keeps text alone, so none of them comes back, and the
-    /// reminder row says how many to attach again.
+    /// Closed surfaces still count the original attachments.
     pub(crate) files: usize,
 }
 
 impl Counts {
-    /// Count one more prompt, handed back for `why`: its `text`, and how many attachments it had.
-    fn add(&mut self, why: HandedBack, text: &str, files: usize) {
+    /// Count a returned prompt and its files, preserving the risk of duplicate delivery.
+    fn add(&mut self, why: HandedBack, files: usize) {
         if self.count == 0 {
             self.why = Some(why);
         } else if self.why != Some(why) {
@@ -1656,7 +1769,6 @@ impl Counts {
         }
         self.count += 1;
         self.possible += usize::from(why == HandedBack::Possible);
-        self.with_text += usize::from(recallable(text));
         self.files += files;
     }
 }
@@ -1908,6 +2020,40 @@ fn follow_instructions(recordings: &mut [PromptRecording], old: &str, new: &str)
     }
 }
 
+/// Append to the receiving draft, even if the walk has moved it to history.
+/// Only the preamble itself can fold. The separating newline stays ordinary text.
+fn append_instruction(draft: &mut Kept, preamble: &str, record: &mut PromptRecording) {
+    let mut text = draft.text.clone();
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    let start = text.len();
+    text.push_str(preamble);
+    record.instruction = (!preamble.is_empty()).then_some(start..text.len());
+    // Even beside blank lines, a preamble can supply the first word.
+    // A dictated /clear must never leave the conversation (R-27FD6).
+    if draft.text.trim().is_empty() && !preamble.trim().is_empty() {
+        draft.kind = DraftKind::Message;
+    } else if text != draft.text {
+        draft.kind.edit(&draft.text, &text, None);
+    }
+    draft.text = text;
+    draft.reopen = false;
+}
+
+/// Wire indices count all chips. Removing a file shifts any recording after it.
+fn remove_recording(recordings: &mut Vec<PromptRecording>, index: usize) {
+    recordings.retain_mut(|record| {
+        if record.attachment == index {
+            return false;
+        }
+        if record.attachment > index {
+            record.attachment -= 1;
+        }
+        true
+    });
+}
+
 /// Replacing the draft can leave the chips in place. None of their text belongs to the replacement.
 fn forget_instructions(recordings: &mut [PromptRecording]) {
     for recording in recordings {
@@ -2114,30 +2260,55 @@ impl RenderedAsk {
     }
 }
 
+/// A position in the filtered list can change under a walk. An upload may make a
+/// blank draft visible, and a prompt can move from the queue to the transcript.
+/// Replays without IDs have only their position to go by.
+#[derive(Clone, PartialEq, Eq)]
+enum HistorySource {
+    Local(usize),
+    Prompt(String),
+}
+
+/// Adjacent equal choices collapse to one. Keep the winning source with its
+/// payload so an upload to a hidden duplicate never changes the editor.
+struct HistoryEntry {
+    source: Option<HistorySource>,
+    payload: PromptDraft,
+}
+
 /// A walk through the prompt history: the entry shown, and the draft to put back past the newest one.
 ///
 /// While a walk is under way the editor shows an entry, not the user's draft, so the draft set aside here is what the
-/// UI session keeps for the session ([`DirectAgentView::keep_draft`], R-F8PMQ). The chips are not set aside: they stay
-/// on the view, shared by every entry the walk shows, and are kept as they stand.
+/// UI session keeps for the session ([`DirectAgentView::keep_draft`], R-F8PMQ). Its chips can still
+/// be removed while closed, when the surface shows the kept draft rather than the editor.
 ///
 /// A walk outlives its editor being hidden: an inert surface, and a run that ended, failed or lost its session
 /// (R-0HQSX), stop drawing the editor without ending the walk, and nothing ends it while no key can reach the editor.
-/// That needs no unwinding, since keeping goes through the walk either way: the view's own changes that still come
-/// while the editor is hidden (an upload finishing after a failed setup) keep the draft set aside here, not the entry
-/// shown. An editor drawn again on this view (the surface shown again, a Restart's run that takes prompts) finds the
+/// The kept draft stays separate even if an upload for the shown entry finishes in the meantime.
+/// An editor drawn again on this view (the surface shown again, a Restart's run that takes prompts) finds the
 /// walk where it stood, still showing its entry. That entry may be gone from the history by then (a failed run drops
 /// what the host held), so the arrows must still be able to end the walk with no entry left to step to
 /// ([`DirectAgentView::browse`]).
 struct Browse {
     index: usize,
+    shown: Option<HistorySource>,
     /// Keep what Enter means with the text, even when the walk shows identical text.
-    draft: Kept,
+    draft: PromptDraft,
+    /// In attachment order. These ids belong to the view and never enter history.
+    chip_ids: Vec<usize>,
 }
 
 impl Browse {
-    /// The list can shrink while an entry is on screen. Either direction on an empty list must
-    /// miss, so the next arrow gets the user back to their draft.
-    fn step(mut self, older: bool, newest: usize) -> Self {
+    /// Follow the shown entry when the list shifts. If it vanished or never had
+    /// an ID, step from its old position. Either arrow on an empty list must
+    /// miss so the user can get back to their draft.
+    fn step(mut self, older: bool, entries: &[HistoryEntry]) -> Self {
+        if self.shown.is_some()
+            && let Some(index) = entries.iter().position(|entry| entry.source == self.shown)
+        {
+            self.index = index;
+        }
+        let newest = entries.len().saturating_sub(1);
         self.index = if older {
             self.index.min(newest).saturating_sub(1)
         } else {
@@ -2147,9 +2318,12 @@ impl Browse {
     }
 
     /// On a miss restore the whole draft without adding it to history or retiring its note.
-    fn show(self, entries: &[Kept]) -> (Kept, Option<Self>) {
+    fn show(mut self, entries: &[HistoryEntry]) -> (PromptDraft, Option<Self>) {
         match entries.get(self.index) {
-            Some(entry) => (entry.clone(), Some(self)),
+            Some(entry) => {
+                self.shown = entry.source.clone();
+                (entry.payload.clone(), Some(self))
+            }
             None => (self.draft, None),
         }
     }
@@ -2161,7 +2335,7 @@ enum HistoryExit {
     /// Kit applied an edit, including Undo or pasting a selection over itself.
     Edit,
     /// Ctrl+C saves the shown entry as well as any set-aside draft.
-    Interrupt,
+    Interrupt(Box<PromptDraft>),
     /// The prompt went out, taking the current chips with it.
     Sent,
     /// A dispatched /clear leaves any chips for the next prompt.
@@ -2173,24 +2347,25 @@ enum HistoryExit {
 impl HistoryExit {
     /// Take the walk once for the action that ended it. Ctrl+C saves the shown
     /// entry first so Up reaches the displaced draft first among kept entries.
-    /// History holds no chips, so even a draft with attachments adds no entry if it has no text.
-    /// Only an editor with neither text nor chips counts as empty (R-A70GF).
+    /// Reserve a stable history index even for a draft consisting only of pending uploads.
+    /// Until one lands there's nothing for Up to show there (R-1S9PD).
     fn apply(
         self,
         history: &mut Option<Browse>,
-        kept: &mut Vec<Kept>,
+        kept: &mut Vec<PromptDraft>,
         outbox: &mut Outbox<Message>,
         slash: &mut Slash,
-        has_chips: bool,
+        pending: bool,
         empty: bool,
-    ) {
+    ) -> Option<usize> {
         let walked = history.is_some();
+        let sent = matches!(self, Self::Sent);
         let retire = match self {
-            Self::Interrupt => {
+            Self::Interrupt(shown) => {
                 // A deliberate clear normally retires the draft. A failed send put back in
                 // the editor can still be recovered with Up after its notice disappears.
                 if !walked
-                    && recallable(&slash.draft.text)
+                    && shown.recallable()
                     && outbox
                         .entries
                         .iter()
@@ -2198,21 +2373,23 @@ impl HistoryExit {
                 {
                     outbox.recovery_in_history.push(kept.len());
                 }
-                kept.push(std::mem::take(&mut slash.draft));
-                !has_chips
+                kept.push(*shown);
+                slash.draft = Kept::default();
+                empty || walked
             }
             Self::Sent => {
                 slash.draft = Kept::default();
-                // The next send retires the note. Returned text in history must outlive it.
+                // The next send retires the note. Returned messages in history must outlive it.
                 outbox.entries.retain(|entry| {
                     if entry.returned().is_none() || entry.payload.place.is_none() {
                         return true;
                     }
                     if entry.payload.place != Some(Place::Editor) {
-                        if recallable(&entry.payload.text) {
+                        let draft = entry.payload.history_draft();
+                        if draft.recallable() {
                             outbox.recovery_in_history.push(kept.len());
+                            kept.push(draft);
                         }
-                        kept.push(slash::message(&entry.payload.text));
                     }
                     false
                 });
@@ -2221,31 +2398,39 @@ impl HistoryExit {
             // After /clear any chips belong to the next prompt. A setting keeps them on this one.
             Self::Clear | Self::Setting => {
                 slash.draft = Kept::default();
-                matches!(self, Self::Clear) || !has_chips
+                matches!(self, Self::Clear) || empty || walked
             }
-            // The recalled text can't belong to the returned prompt. Only its chips can remain.
-            Self::Edit => empty || (walked && !has_chips),
+            Self::Edit => empty || walked,
         };
+        let mut displaced = None;
         if let Some(walk) = history.take()
-            && !walk.draft.text.is_empty()
+            && (!walk.draft.is_empty() || pending)
         {
-            if recallable(&walk.draft.text) {
+            displaced = Some(kept.len());
+            if walk.draft.recallable() {
                 outbox.recovery_in_history.push(kept.len());
             }
             kept.push(walk.draft);
         }
         // Sent runs just after appending the submission. The new outbox entry now protects
         // these words until the host accounts for them, even if the connection drops.
-        if matches!(self, Self::Sent)
-            && let Some(sent) = outbox.entries.last().filter(|entry| entry.sending())
-        {
-            outbox
-                .recovery_in_history
-                .retain(|&index| kept[index].text != sent.payload.text);
+        if sent && let Some(sent) = outbox.entries.last().filter(|entry| entry.sending()) {
+            let submitted = sent.payload.history_draft();
+            outbox.recovery_in_history.retain(|&index| {
+                let saved = &kept[index];
+                // A typed slash word can contain invisible characters that recall spells out.
+                // Compare each spelling with its own instruction offsets.
+                let raw = saved.draft.text == sent.payload.text
+                    && saved.recordings == sent.payload.recordings;
+                let recalled = saved.draft.text == submitted.draft.text
+                    && saved.recordings == submitted.recordings;
+                saved.attachments != submitted.attachments || !(raw || recalled)
+            });
         }
         if retire {
             put_back_gone(outbox);
         }
+        displaced
     }
 }
 
@@ -2350,6 +2535,7 @@ pub struct DirectAgentView {
     waiting: drafts::Waiting,
     /// Shared with any later surface of this same session, even after a Restart.
     outbox: Rc<RefCell<Outbox<Message>>>,
+    recall: Rc<RefCell<Recall>>,
     /// An action note outlives this surface but never asks the pane to park it.
     actions: Rc<RefCell<Actions>>,
     /// What each render drew for Escape, Ctrl+C and Stop turn to act on, once that frame is on screen, not merely drawn
@@ -2411,8 +2597,7 @@ pub struct DirectAgentView {
     attachments: Entity<Attachments>,
     /// The completed attachments the next prompt carries, in upload order.
     chips: Vec<Chip>,
-    /// Like the chips these belong to the draft, even while history shows another entry.
-    /// Only stepping back to that draft can restore its ranges (R-04EA0).
+    /// Indexed into the chips currently in the editor. A walk owns a separate set.
     recordings: Vec<PromptRecording>,
     /// Never reuse an id in this view. A click from an older frame must still name the upload the button showed.
     next_chip_id: usize,
@@ -2527,6 +2712,11 @@ pub struct DirectAgentView {
     /// The activity line's animation, held while its dots are drawn moving (see "Motion" in the module docs).
     dots: Option<ticker::Pulsing>,
     card_scroll: ScrollHandle,
+    /// Where the missing-file reminder is scrolled to, for when a pane is too short for every name.
+    missing_scroll: ScrollHandle,
+    /// The most height that reminder may take with no request or form up, measured after each frame
+    /// ([`Self::fit_names`]). Zero until the first measurement, which leaves it its one line.
+    names_room: Pixels,
     frame: Option<HostColor>,
     /// The session's agent type is an experimental integration (`LaunchHarness::is_experimental`).
     experimental: bool,
@@ -2608,7 +2798,11 @@ impl DirectAgentView {
         // The text size shortcut steps while this surface is open, a session with no shell tab included.
         text_size::enroll(cx.weak_entity(), cx);
         let attachment_watch = cx.observe(&attachments, |_, _, cx| cx.notify());
-        let SessionOutbox { outbox, actions } = drafts::outbox(&target.session, cx);
+        let SessionOutbox {
+            outbox,
+            recall,
+            actions,
+        } = drafts::outbox(&target.session, cx);
         actions.borrow_mut().remount();
         let mut view = DirectAgentView {
             frame: chrome::frame_color(&target.session, cx),
@@ -2616,6 +2810,7 @@ impl DirectAgentView {
             agent: agent_origin(&target.session, cx),
             waiting: drafts::waiting(&target.session, cx),
             outbox,
+            recall,
             actions,
             target,
             hold: None,
@@ -2706,6 +2901,8 @@ impl DirectAgentView {
             reconnect_busy: None,
             dots: None,
             card_scroll: ScrollHandle::new(),
+            missing_scroll: ScrollHandle::new(),
+            names_room: px(0.),
             tunnels,
             clock: None,
             drawn_at: UNIX_EPOCH,
@@ -2869,6 +3066,12 @@ impl DirectAgentView {
     /// ([`Self::click_slash_entry`]).
     pub(super) fn connection(&self) -> u64 {
         self.connection
+    }
+
+    /// The missing-file reminder's scroll state, for tests that check what it shows.
+    #[cfg(test)]
+    pub(super) fn missing_scroll(&self) -> ScrollHandle {
+        self.missing_scroll.clone()
     }
 
     /// The current attachment's stamp, for tests whose premise is that two attachments share one: a stream a protocol
@@ -3161,6 +3364,16 @@ impl DirectAgentView {
     /// The attachment chips' host paths, for tests.
     #[cfg(test)]
     pub(crate) fn chips(&self) -> Vec<String> {
+        if self.closed().is_some()
+            && let Some(walk) = &self.history
+        {
+            return walk
+                .draft
+                .attachments
+                .iter()
+                .map(|(_, path)| path.clone())
+                .collect();
+        }
         self.chips.iter().map(|chip| chip.path.clone()).collect()
     }
 
@@ -3170,7 +3383,7 @@ impl DirectAgentView {
     pub(crate) fn history(&self, cx: &App) -> Vec<String> {
         self.history_entries(cx)
             .into_iter()
-            .map(|draft| draft.text)
+            .map(|entry| entry.payload.draft.text)
             .collect()
     }
 
@@ -3572,9 +3785,22 @@ impl DirectAgentView {
         match &output {
             DirectAgentOutput::UserPrompt {
                 prompt_id: Some(id),
-                ..
+                text,
+                attachments,
+                recordings,
             } => {
                 let mut outbox = self.outbox.borrow_mut();
+                self.recall.borrow_mut().observe(
+                    RecallPrompt {
+                        id: Some(id),
+                        text: Some(text),
+                        attachments,
+                        recordings,
+                        missing_files: 0,
+                    },
+                    &outbox,
+                    false,
+                );
                 if let Some(entry) = outbox.entries.iter().find(|entry| {
                     entry.id == *id && entry.take_back_kind() == Some(TakeBack::Sending)
                 }) {
@@ -3590,21 +3816,37 @@ impl DirectAgentView {
                 }
             }
             DirectAgentOutput::PromptRefused { prompt_id, .. } => {
+                self.recall.borrow_mut().forget(prompt_id);
                 self.outbox.borrow_mut().refused(prompt_id)
             }
             DirectAgentOutput::QueueUpdated { prompts, retracted } => {
                 let mut outbox = self.outbox.borrow_mut();
+                let mut recall = self.recall.borrow_mut();
                 for prompt in prompts {
+                    recall.observe(prompt.into(), &outbox, true);
                     outbox.queued(&prompt.prompt_id);
                 }
                 if let Some(id) = retracted {
+                    recall.forget(id);
                     outbox.retracted(id);
                 }
             }
             DirectAgentOutput::PromptsSaved {
                 prompt_ids,
                 accepted,
-            } => self.outbox.borrow_mut().saved(prompt_ids, *accepted),
+            } => {
+                let mut outbox = self.outbox.borrow_mut();
+                let mut recall = self.recall.borrow_mut();
+                for entry in &outbox.entries {
+                    if entry.awaiting_row() && prompt_ids.contains(&entry.id) {
+                        recall.awaiting_echo.insert(entry.id.clone());
+                        recall
+                            .copies
+                            .insert(entry.id.clone(), entry.payload.clone());
+                    }
+                }
+                outbox.saved(prompt_ids, *accepted);
+            }
             DirectAgentOutput::QuestionResponseRefused {
                 request_id,
                 submission_id,
@@ -3670,7 +3912,13 @@ impl DirectAgentView {
         {
             self.voice_generation = self.voice_generation.wrapping_add(1);
         }
+        let trimmed = self.transcript.trimmed_rows();
         self.transcript.apply(output);
+        if !snapshot && trimmed != self.transcript.trimmed_rows() {
+            self.recall
+                .borrow_mut()
+                .reconcile(&self.transcript, &self.outbox.borrow(), false);
+        }
         if !snapshot {
             self.actions.borrow_mut().settle(self.chat(), between_turns);
         }
@@ -3828,6 +4076,9 @@ impl DirectAgentView {
             if !last || !record.is_empty() || !self.transcript.remember(undelivered) {
                 return false;
             }
+            self.recall
+                .borrow_mut()
+                .reconcile(&self.transcript, &self.outbox.borrow(), false);
             self.outbox
                 .borrow_mut()
                 .listed(self.transcript.undelivered(), accepted);
@@ -3870,6 +4121,9 @@ impl DirectAgentView {
             .observe_initial(&ledger, Some(&parts.record), loss, cx);
         // An interrupted catch-up must not overwrite the last complete observation.
         self.remember_queue(self.transcript.held());
+        self.recall
+            .borrow_mut()
+            .reconcile(&self.transcript, &self.outbox.borrow(), true);
         let clearing = opening(self.unanswered.as_ref().map(|u| &u.change));
         // The snapshot ends take-backs and can drop their only copy. First let
         // the note account for the ones the host still shows as queued or sent.
@@ -4481,7 +4735,7 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.recordings.is_empty() && self.history.is_none() {
+        if !self.recordings.is_empty() {
             // Unmarking a composition can be the last edit before Enter. Keep its
             // text too, so retrying a refused send can't apply the shift twice.
             self.keep_draft(cx);
@@ -4551,11 +4805,7 @@ impl DirectAgentView {
         // A picked command can replace the filter on send. Keep the draft's ranges in its own
         // spelling if the send fails.
         let mut recordings = self.recordings.clone();
-        if self.history.is_some() {
-            forget_instructions(&mut recordings);
-        } else {
-            follow_instructions(&mut recordings, &state.text(cx), &text);
-        }
+        follow_instructions(&mut recordings, &state.text(cx), &text);
         // Random, so neither another window nor another app can pick the same one, and there is no counter to save.
         let id = uuid::Uuid::new_v4().to_string();
         let input = DirectAgentInput::SendPrompt {
@@ -4600,6 +4850,7 @@ impl DirectAgentView {
             steer_turn,
             self.transcript.meta().mid_turn_behavior,
         );
+        self.retire_missing_attachments();
         if dispatch && let Some(handle) = &self.handle {
             handle.input(attachment, vec![input]);
         }
@@ -4838,20 +5089,17 @@ impl DirectAgentView {
         else {
             return;
         };
+        let Some(message) = self
+            .recall
+            .borrow()
+            .message(prompt.into(), &self.outbox.borrow())
+        else {
+            return;
+        };
         let ask = self
             .outbox
             .borrow_mut()
-            .take_back_at(id, Some(now), || Message {
-                text: prompt.text.clone(),
-                attachments: prompt.attachments.clone(),
-                names: prompt
-                    .attachments
-                    .iter()
-                    .map(|path| HostText::from_host(chip_name(path)))
-                    .collect(),
-                recordings: prompt.recordings.clone(),
-                place: None,
-            });
+            .take_back_at(id, Some(now), || message);
         if ask {
             self.offline_warning = None;
             self.send_stop(StopTarget::Queued {
@@ -4875,7 +5123,7 @@ impl DirectAgentView {
                 self.sync_draft(cx);
                 self.invalidate_voice_steer();
                 state.set_text("", window, cx);
-                self.end_history_walk(HistoryExit::Interrupt, cx);
+                self.end_history_walk(HistoryExit::Interrupt(Box::new(self.shown_draft())), cx);
                 // set_text raises no edit. A menu left open here would take the next Escape
                 // even though the cleared editor has no rows for it to show.
                 self.follow_slash(false, window, cx);
@@ -5188,18 +5436,6 @@ impl DirectAgentView {
                 .composer
                 .as_ref()
                 .is_some_and(|composer| !composer.state.text(cx).is_empty())
-    }
-
-    /// Retire the note when chip removal leaves neither chips nor draft text. During a walk only
-    /// the set-aside text counts, even when the recalled entry fills the editor (R-A70GF).
-    fn retire_put_back_if_emptied(&mut self, cx: &App) {
-        let emptied = match &self.history {
-            Some(walk) => self.chips.is_empty() && walk.draft.text.is_empty(),
-            None => !self.has_draft(cx),
-        };
-        if emptied {
-            put_back_gone(&mut self.outbox.borrow_mut());
-        }
     }
 
     /// Both refusal and answering need the same question. IDs can survive a change of choices or a reconnect.
@@ -5624,57 +5860,94 @@ impl DirectAgentView {
         }
     }
 
+    /// A missing reminder follows its undelivered ID. A matching echo or local
+    /// fallback can already have provided everything the list itself omitted.
+    fn missing_attachments(&self) -> impl Iterator<Item = &UndeliveredPrompt> {
+        let recall = self.recall.borrow();
+        self.transcript.undelivered().iter().filter(move |item| {
+            recall.missing.contains(&item.prompt_id) && !recall.dismissed.contains(&item.prompt_id)
+        })
+    }
+
+    /// Sending acknowledges just the reminders on this list. A later loss
+    /// still deserves a warning, even when it carries an identical message.
+    fn retire_missing_attachments(&self) {
+        let mut recall = self.recall.borrow_mut();
+        let Recall {
+            dismissed, missing, ..
+        } = &mut *recall;
+        dismissed.extend(missing.iter().cloned());
+    }
+
     /// The prompt history, oldest first. Start with the host's conversation and undelivered messages,
     /// then the drafts the user cleared or a history walk left
     /// behind and the prompts handed back that found the editor taken, then the prompts the supervisor holds and those
-    /// on their way, with a repeat right after itself shown once. An entry without text, such as a prompt sent with
-    /// files alone, is left out ([`recallable`]) because a walk stopped on one looks like an empty editor (R-F8PMQ).
+    /// on their way, with a repeat right after itself shown once. A file alone makes a visible choice (R-F8PMQ).
     /// Each entry carries its kind. A submitted message never borrows the command of a kept draft with identical text.
-    fn history_entries(&self, cx: &App) -> Vec<Kept> {
+    fn history_entries(&self, cx: &App) -> Vec<HistoryEntry> {
         let outbox = self.outbox.borrow();
-        let mut entries: Vec<Kept> = self
+        let recall = self.recall.borrow();
+        let submitted = |id: Option<&str>, message: &Message| HistoryEntry {
+            source: id.map(|id| HistorySource::Prompt(id.to_owned())),
+            payload: message.history_draft(),
+        };
+        let recalled = |prompt: RecallPrompt<'_>| {
+            recall
+                .message(prompt, &outbox)
+                .map(|message| submitted(prompt.id, &message))
+        };
+        let mut entries: Vec<_> = self
             .transcript
-            .prompts_with_local(|id| {
-                outbox
-                    .entries
-                    .iter()
-                    .find(|entry| entry.id == id)
-                    .map(|entry| entry.payload.text.as_str())
-            })
-            .map(slash::message)
+            .recall_prompts()
+            .filter_map(recalled)
             .collect();
-        entries.extend_from_slice(drafts::prompt_history(&self.target.session, cx));
+        entries.extend(
+            drafts::prompt_history(&self.target.session, cx)
+                .iter()
+                .enumerate()
+                .map(|(index, draft)| HistoryEntry {
+                    source: Some(HistorySource::Local(index)),
+                    payload: draft.clone(),
+                }),
+        );
         // A snapshot can retain a local copy for an ID the host already shows.
         let local = outbox.entries.iter().filter(|entry| {
-            entry.payload.place != Some(Place::Editor) && !self.transcript.has_prompt(&entry.id)
+            entry.payload.place != Some(Place::Editor)
+                && !entry.listed()
+                && !self.transcript.has_prompt(&entry.id)
         });
         entries.extend(
             local
                 .clone()
                 .filter(|e| !e.sending())
-                .map(|e| slash::message(&e.payload.text)),
+                .map(|e| submitted(Some(&e.id), &e.payload)),
         );
         entries.extend(
             self.transcript
                 .held()
                 .iter()
-                .map(|held| slash::message(&held.text)),
+                .filter_map(|held| recalled(held.into())),
         );
         entries.extend(
             local
                 .filter(|e| e.sending())
-                .map(|e| slash::message(&e.payload.text)),
+                .map(|e| submitted(Some(&e.id), &e.payload)),
         );
         // Blank entries go first, so that the same prompt on either side of one still shows once.
-        entries.retain(|entry| recallable(&entry.text));
+        entries.retain(|entry| entry.payload.recallable());
         // A different description or menu state alone doesn't add a recall choice.
         // Keep the latest label and whether Enter should reopen the menu.
         // dedup_by drops the first argument, which here is the newer draft.
-        entries.dedup_by(|newer, older| {
-            if newer.text != older.text || !newer.kind.same_meaning(&older.kind) {
+        entries.dedup_by(|new, old| {
+            let (newer, older) = (&new.payload, &old.payload);
+            if newer.draft.text != older.draft.text
+                || !newer.draft.kind.same_meaning(&older.draft.kind)
+                || newer.attachments != older.attachments
+                || newer.recordings != older.recordings
+            {
                 return false;
             }
-            std::mem::swap(newer, older);
+            std::mem::swap(new, old);
             true
         });
         entries
@@ -5685,18 +5958,46 @@ impl DirectAgentView {
     /// the new text so the UI session keeps the right pick. Refusals and menu fills leave the walk alone.
     /// Call even outside a walk. The view still closes the menu after clearing the editor.
     fn end_history_walk(&mut self, exit: HistoryExit, cx: &mut Context<Self>) {
-        let empty = !self.has_draft(cx);
-        if self.history.is_some() {
+        let pending = self.attachments.read(cx).draft_uploads();
+        self.replace_draft(exit, pending, cx);
+    }
+
+    /// A newly accepted drop may have just joined the queue. Only earlier uploads
+    /// follow the draft the walk set aside.
+    fn replace_draft(&mut self, exit: HistoryExit, pending: usize, cx: &mut Context<Self>) {
+        if !matches!(exit, HistoryExit::Edit) {
             forget_instructions(&mut self.recordings);
         }
-        exit.apply(
+        let empty = !self.has_draft(cx);
+        // Each exit commits the shown choice. Even a command or Ctrl+C clears
+        // only text, leaving that choice's chips and pending slots in the editor.
+        let resume = self.history.as_ref().and_then(|walk| match walk.shown {
+            Some(HistorySource::Local(index)) => Some(index),
+            _ => None,
+        });
+        let displaced = exit.apply(
             &mut self.history,
             drafts::prompt_history_mut(&self.target.session, cx),
             &mut self.outbox.borrow_mut(),
             &mut self.slash,
-            !self.chips.is_empty(),
+            pending != 0,
             empty,
         );
+        if let Some(index) = displaced
+            && pending != 0
+        {
+            // A displaced recording can later follow its recalled owner back to an
+            // empty editor. Its original permission to auto-submit cannot follow it.
+            self.voice_generation = self.voice_generation.wrapping_add(1);
+            self.attachments
+                .update(cx, |queue, _| queue.displace(index, pending));
+        }
+        // Move the old draft's slots first. Otherwise they can claim the uploads
+        // the recalled entry just brought back to the editor.
+        if let Some(index) = resume {
+            self.attachments
+                .update(cx, |queue, _| queue.resume_uploads(index));
+        }
         self.keep_draft(cx);
     }
 
@@ -5718,19 +6019,22 @@ impl DirectAgentView {
         if entries.is_empty() && self.history.is_none() {
             return false;
         }
-        let newest = entries.len().saturating_sub(1);
         let walk = match self.history.take() {
-            Some(walk) => walk.step(older, newest),
+            Some(walk) => walk.step(older, &entries),
             None if older => {
                 self.keep_draft(cx);
                 Browse {
-                    index: newest,
-                    draft: std::mem::take(&mut self.slash.draft),
+                    index: entries.len() - 1,
+                    shown: None,
+                    draft: self.shown_draft(),
+                    chip_ids: self.chips.iter().map(|chip| chip.id).collect(),
                 }
             }
             None => return false,
         };
-        (self.slash.draft, self.history) = walk.show(&entries);
+        let (shown, history) = walk.show(&entries);
+        self.history = history;
+        self.show_draft(shown);
         if self.refusal == Some(ViewRefusal::Static(CHOICES_ROOM_TEXT)) {
             self.refusal = None;
         }
@@ -5742,21 +6046,15 @@ impl DirectAgentView {
         true
     }
 
-    /// Compare against the last kept draft before saving over it. Kit reports
-    /// marked text only on acceptance. Even a chip or menu change can be
-    /// the first save to see an edit (R-04EA0).
-    fn follow_draft_edit(&mut self, cx: &App) {
-        self.sync_draft(cx);
-        if self.history.is_none()
-            && !self.recordings.is_empty()
-            && let Some(composer) = &self.composer
-            && let Some(previous) = drafts::prompt_ref(&self.target.session, cx)
-        {
-            follow_instructions(
-                &mut self.recordings,
-                &previous.draft.text,
-                &composer.state.text(cx),
-            );
+    /// Install the same payload on remount and recall. Give every button a fresh
+    /// identity so a late press can never remove another choice's chip.
+    fn show_draft(&mut self, draft: PromptDraft) {
+        self.clear_answer_pick();
+        self.slash.draft = draft.draft;
+        self.recordings = draft.recordings;
+        self.chips.clear();
+        for (name, path) in draft.attachments {
+            self.add_chip(name, path);
         }
     }
 
@@ -5785,35 +6083,34 @@ impl DirectAgentView {
 
     /// Keep the user's draft and chips for the UI session ([`drafts::keep_prompt`]), so a view made again for the
     /// session opens on them. Called after every change, the user's and the view's own (`set_text` reports none), and
-    /// after every change to the pick. A walk always saves its set-aside draft, never the entry the
-    /// editor shows, with the chips as they stand now (R-F8PMQ). The view changes the shown entry without ending the
-    /// walk (Enter filling a recalled `/model` with its choices) and adds or removes chips mid-walk (an upload that
-    /// finishes, a chip's remove button), and each such change keeps the draft. Keeping the shown entry then left a
-    /// view made again opening on that entry, while Down past the newest entry put the user's own draft back on screen
-    /// only. An edit ends the walk before it keeps (`composer_changed`), so the edited entry becomes the draft. A prompt
-    /// handed back mid-walk never joins the set-aside draft: it goes to the prompt history (`put_back`).
+    /// after every change to the pick. A walk always saves the complete set-aside draft.
+    /// Even filling a recalled `/model` leaves that draft alone (R-F8PMQ).
     fn keep_draft(&mut self, cx: &mut App) {
-        self.follow_draft_edit(cx);
+        self.sync_draft(cx);
         self.keep_current_ranges(cx);
     }
 
     /// Save ranges already measured in the new text. Restoring a prompt and
     /// inserting a voice instruction both supply their own ranges.
     fn keep_current_ranges(&self, cx: &mut App) {
-        let draft = PromptDraft {
-            draft: self
-                .history
-                .as_ref()
-                .map_or(&self.slash.draft, |walk| &walk.draft)
-                .clone(),
+        let draft = self
+            .history
+            .as_ref()
+            .map_or_else(|| self.shown_draft(), |walk| walk.draft.clone());
+        drafts::keep_prompt(&self.target.session, draft, cx);
+    }
+
+    /// Snapshot the editor for Up or Ctrl+C, leaving button ids on this view.
+    fn shown_draft(&self) -> PromptDraft {
+        PromptDraft {
+            draft: self.slash.draft.clone(),
             recordings: self.recordings.clone(),
             attachments: self
                 .chips
                 .iter()
                 .map(|chip| (chip.name.clone(), chip.path.clone()))
                 .collect(),
-        };
-        drafts::keep_prompt(&self.target.session, draft, cx);
+        }
     }
 
     /// Kit can display marked text before reporting a change. Apply the same edit rule
@@ -5833,6 +6130,9 @@ impl DirectAgentView {
                 if let Some(ask) = &mut self.rendered_ask {
                     ask.pick = None;
                 }
+                // The kept copy may be a different prompt during a walk. Move ranges
+                // while we still have the previous spelling of this exact entry.
+                follow_instructions(&mut self.recordings, &draft.text, &text);
                 draft.kind.edit(&draft.text, &text, start);
                 draft.text = text.to_string();
                 draft.reopen = false;
@@ -6066,6 +6366,7 @@ impl DirectAgentView {
                     return;
                 }
                 self.refusal = None;
+                follow_instructions(&mut self.recordings, &self.slash.draft.text, &text);
                 state.set_text_at_end(text.clone(), window, cx);
                 self.slash.draft = Kept {
                     text,
@@ -6289,7 +6590,7 @@ impl DirectAgentView {
             reopen: false,
         };
         if self.history.is_some() || !state.text(cx).is_empty() {
-            drafts::prompt_history_mut(&self.target.session, cx).push(command);
+            drafts::prompt_history_mut(&self.target.session, cx).push(command.into());
             return;
         }
         // The chips stay, and with them which of them are recordings.
@@ -6307,9 +6608,7 @@ impl DirectAgentView {
     /// under way and no history walk, since the editor then shows an entry, not the draft the walk set aside. Text
     /// landing beside files added meanwhile would go out with them on the next Enter, as one prompt the user never
     /// wrote, and anything the user started is theirs (R-RBT5F). Otherwise the editor is left as the user
-    /// has it, the prompt's text goes to the prompt history, and a note names it. The prompt history keeps text alone,
-    /// so none of its attachments comes back: a prompt sent with only some would silently lose the rest.
-    /// The reminder counts the missing files directly from the entries.
+    /// has it. The outbox holds the entire choice for Up until the next submission moves it into local history.
     ///
     /// A prompt comes back as a message, even one that reads as a command.
     /// Put its text into the editor without raising a change that would open the menu.
@@ -6319,7 +6618,7 @@ impl DirectAgentView {
         let empty = self.history.is_none()
             && state.text(cx).is_empty()
             && self.chips.is_empty()
-            && self.attachments.read(cx).outstanding() == 0;
+            && self.attachments.read(cx).draft_uploads() == 0;
         let mut editor = None;
         for entry in &mut self.outbox.borrow_mut().entries {
             let Some(why) = entry.returned() else {
@@ -6335,14 +6634,17 @@ impl DirectAgentView {
                 && message.attachments.len() <= DIRECT_AGENT_MAX_ATTACHMENTS
             {
                 message.place = Some(Place::Editor);
-                editor = Some((message.handed(), message.recordings.clone()));
+                editor = Some(message.history_draft());
             } else {
                 message.place = Some(Place::History);
             }
         }
-        if let Some(((text, attachments), mut recordings)) = editor {
-            let draft = slash::message(&text);
-            follow_instructions(&mut recordings, &text, &draft.text);
+        if let Some(PromptDraft {
+            draft,
+            attachments,
+            recordings,
+        }) = editor
+        {
             self.recordings = recordings;
             state.set_text(draft.text.clone(), window, cx);
             // Restoring a message bypasses the editor's change notification.
@@ -6374,6 +6676,7 @@ impl DirectAgentView {
             Some(Target::Unhighlighted) | None => return true,
         };
         let text = entry.completion();
+        follow_instructions(&mut self.recordings, &self.slash.draft.text, &text);
         state.set_text_at_end(text.clone(), window, cx);
         self.slash.draft = Kept {
             text,
@@ -6464,7 +6767,7 @@ impl DirectAgentView {
     /// A recording needs an attachment slot. Say so before the user dictates into a full prompt, and on a kept
     /// recording's disabled Send.
     fn voice_slot(&self, cx: &App) -> Result<(), Refusal> {
-        if self.free_attachment_slots(cx) == 0 {
+        if self.free_attachment_slots(true, cx) == 0 {
             return Err(Refusal::Full);
         }
         Ok(())
@@ -6500,10 +6803,25 @@ impl DirectAgentView {
     }
 
     /// Count each file once, from admission through chip removal or submission.
-    fn free_attachment_slots(&self, cx: &App) -> usize {
+    fn free_attachment_slots(&self, voice: bool, cx: &App) -> usize {
+        if let Some(walk) = &self.history
+            && !voice
+        {
+            let pending = match walk.shown {
+                Some(HistorySource::Local(index)) => {
+                    self.attachments.read(cx).uploads_for(Some(index))
+                }
+                _ => 0,
+            };
+            return DIRECT_AGENT_MAX_ATTACHMENTS.saturating_sub(self.chips.len() + pending);
+        }
+        let chips = self
+            .history
+            .as_ref()
+            .map_or(self.chips.len(), |walk| walk.draft.attachments.len());
         DIRECT_AGENT_MAX_ATTACHMENTS
-            .saturating_sub(self.chips.len())
-            .saturating_sub(self.attachments.read(cx).outstanding())
+            .saturating_sub(chips)
+            .saturating_sub(self.attachments.read(cx).draft_uploads())
     }
 
     /// Take over the slot `offer` counted for this upload, even if the surface cannot send right now: an agent that
@@ -6533,25 +6851,88 @@ impl DirectAgentView {
                 recordings::not_sent(id, Undelivered::Switched, cx);
                 return;
             }
-            if self.chips.len() >= DIRECT_AGENT_MAX_ATTACHMENTS {
-                recordings::not_sent(id, Undelivered::Full, cx);
+        }
+        if uploaded.history.is_some() || self.history.is_some() {
+            let shown = uploaded.history.is_some_and(|index| {
+                self.history
+                    .as_ref()
+                    .is_some_and(|walk| walk.shown == Some(HistorySource::Local(index)))
+            });
+            let marked = shown
+                && self
+                    .composer
+                    .as_ref()
+                    .is_some_and(|composer| composer.state.holds_marked_text(window, cx));
+            let Some(draft) = drafts::append_attachment(
+                &self.target.session,
+                uploaded,
+                self.history.as_mut().map(|walk| &mut walk.draft),
+                cx,
+            ) else {
+                self.upload_full(uploaded, cx);
                 return;
+            };
+            // The editor holds a copy. Update it only while the walk still shows this
+            // very draft. Replacing all its text for a file would move the caret, and
+            // doing so for dictation during composition would discard marked text.
+            let mut instruction = None;
+            if let (Some(preamble), Some(duration_ms)) =
+                (uploaded.voice_preamble(), uploaded.voice_duration_ms())
+            {
+                let mut record = PromptRecording {
+                    attachment: draft.attachments.len() - 1,
+                    duration_ms,
+                    instruction: None,
+                };
+                if !marked {
+                    append_instruction(&mut draft.draft, preamble, &mut record);
+                }
+                if shown {
+                    instruction = Some((preamble, record.clone()));
+                }
+                draft.recordings.push(record);
             }
-            recordings::delivered(id, cx);
+            if shown {
+                self.add_chip(uploaded.name().clone(), uploaded.path().to_owned());
+                if let Some((preamble, mut record)) = instruction {
+                    if marked {
+                        self.refusal = Some(ViewRefusal::Static(
+                            "Audio attached without a preamble. Finish typing.",
+                        ));
+                    } else if let Some(composer) = &self.composer {
+                        // Tab can fill a command without ending the walk. Measure the
+                        // displayed instruction against that fill, not the stored text.
+                        append_instruction(&mut self.slash.draft, preamble, &mut record);
+                        composer
+                            .state
+                            .set_text(self.slash.draft.text.clone(), window, cx);
+                    }
+                    self.recordings.push(record);
+                }
+            } else if uploaded.history.is_none()
+                && let Some(walk) = &mut self.history
+            {
+                walk.chip_ids.push(self.next_chip_id);
+                self.next_chip_id += 1;
+                self.keep_current_ranges(cx);
+            }
+            if let Some(id) = uploaded.recording() {
+                recordings::delivered(id, cx);
+            }
+            cx.notify();
+            return;
         }
         if self.chips.len() >= DIRECT_AGENT_MAX_ATTACHMENTS {
-            self.refuse_attachment(
-                AttachmentRefusal::Limit(format!(
-                    "File uploaded but not attached. Limit {DIRECT_AGENT_MAX_ATTACHMENTS} per prompt."
-                )),
-                cx,
-            );
+            self.upload_full(uploaded, cx);
             return;
         }
         self.add_chip(uploaded.name().clone(), uploaded.path().to_owned());
+        if let Some(id) = uploaded.recording() {
+            recordings::delivered(id, cx);
+        }
         // Only the existing instructions need to follow edits. The new one
         // already has its offset in the draft after the append.
-        self.follow_draft_edit(cx);
+        self.sync_draft(cx);
         if let (Some(preamble), Some(duration_ms)) =
             (uploaded.voice_preamble(), uploaded.voice_duration_ms())
         {
@@ -6565,6 +6946,21 @@ impl DirectAgentView {
         }
         self.keep_current_ranges(cx);
         cx.notify();
+    }
+
+    /// The upload succeeded but its reserved slot is gone. A recording still has
+    /// its bar to retry from. An ordinary file needs an explicit warning.
+    fn upload_full(&mut self, uploaded: &Uploaded, cx: &mut Context<Self>) {
+        if let Some(id) = uploaded.recording() {
+            recordings::not_sent(id, Undelivered::Full, cx);
+        } else {
+            self.refuse_attachment(
+                AttachmentRefusal::Limit(format!(
+                    "File uploaded but not attached. Limit {DIRECT_AGENT_MAX_ATTACHMENTS} per prompt."
+                )),
+                cx,
+            );
+        }
     }
 
     /// A voice prompt is literal prompt text, even when the user configured "/clear". Go straight to
@@ -6595,30 +6991,6 @@ impl DirectAgentView {
         else {
             return;
         };
-        let mut append = |draft: &mut Kept| {
-            let mut text = draft.text.clone();
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            let start = text.len();
-            text.push_str(preamble);
-            record.instruction = (!preamble.is_empty()).then_some(start..text.len());
-            // Even beside blank lines, a preamble can supply the first word.
-            // A dictated /clear must never leave the conversation (R-27FD6).
-            if draft.text.trim().is_empty() && !preamble.trim().is_empty() {
-                draft.kind = DraftKind::Message;
-            } else if text != draft.text {
-                draft.kind.edit(&draft.text, &text, None);
-            }
-            draft.text = text;
-            draft.reopen = false;
-        };
-        if let Some(walk) = &mut self.history {
-            // The editor shows a recalled entry, not the user's draft. Leave the walk on that entry and update the
-            // actual draft, which Down and a remount must both recover.
-            append(&mut walk.draft);
-            return;
-        }
         if state.holds_marked_text(window, cx) {
             // Replacing Kit's text now would discard the input method's uncommitted edit.
             self.refusal = Some(ViewRefusal::Static(
@@ -6627,7 +6999,7 @@ impl DirectAgentView {
             return;
         }
         let empty = self.slash.draft.text.is_empty();
-        append(&mut self.slash.draft);
+        append_instruction(&mut self.slash.draft, preamble, record);
         let send = same_surface
             && (!self.steers()
                 || (self.voice_focused(window, cx)
@@ -6690,7 +7062,8 @@ impl DirectAgentView {
                 .update(cx, |attachments, cx| attachments.refuse(why, cx));
             return;
         }
-        let available = self.free_attachment_slots(cx);
+        let voice = matches!(&offered[..], [Offered::Recording(..)]);
+        let available = self.free_attachment_slots(voice, cx);
         let count = offered.len();
         if count > available {
             let files = if count == 1 { "file" } else { "files" };
@@ -6705,8 +7078,15 @@ impl DirectAgentView {
             self.refuse_attachment(AttachmentRefusal::Limit(words), cx);
             return;
         }
+        let pending = self.attachments.read(cx).draft_uploads();
         self.attachments
             .update(cx, |attachments, cx| attachments.attach(offered, cx));
+        // A batch refused in full (e.g. unsupported paths) edits nothing.
+        if !voice && self.history.is_some() && self.attachments.read(cx).draft_uploads() > pending {
+            self.clear_answer_pick();
+            self.replace_draft(HistoryExit::Edit, pending, cx);
+            cx.notify();
+        }
     }
 
     /// The editor's ordinary paste (its key or the Edit menu's Paste), which the editor hands over whole
@@ -7020,22 +7400,26 @@ impl DirectAgentView {
 
     /// Remove just the chip the user saw, if still there. The upload stays on the host (R-1S9PD).
     fn remove_chip(&mut self, id: usize, cx: &mut Context<Self>) {
+        if self.closed().is_some()
+            && let Some(walk) = &mut self.history
+        {
+            // The closed line shows the kept draft. Restart can bring the editor
+            // back on its recalled entry, with this change waiting behind Down.
+            if let Some(index) = walk.chip_ids.iter().position(|&chip| chip == id) {
+                walk.chip_ids.remove(index);
+                walk.draft.attachments.remove(index);
+                remove_recording(&mut walk.draft.recordings, index);
+                self.keep_current_ranges(cx);
+                cx.notify();
+            }
+            return;
+        }
         if let Some(index) = self.chips.iter().position(|chip| chip.id == id) {
             self.invalidate_voice_steer();
             self.clear_answer_pick();
             self.chips.remove(index);
-            // Wire indices count all chips, ordinary uploads included.
-            self.recordings.retain_mut(|record| {
-                if record.attachment == index {
-                    return false;
-                }
-                if record.attachment > index {
-                    record.attachment -= 1;
-                }
-                true
-            });
-            self.keep_draft(cx);
-            self.retire_put_back_if_emptied(cx);
+            remove_recording(&mut self.recordings, index);
+            self.end_history_walk(HistoryExit::Edit, cx);
             cx.notify();
         }
     }
@@ -10153,12 +10537,8 @@ impl DirectAgentView {
             });
             // Remounting keeps the draft's meaning even though it closes the menu.
             if let Some(draft) = drafts::prompt(&self.target.session, cx) {
-                self.slash.draft = draft.draft;
+                self.show_draft(draft);
                 state.set_text(self.slash.draft.text.clone(), window, cx);
-                self.recordings = draft.recordings;
-                for (name, path) in draft.attachments {
-                    self.add_chip(name, path);
-                }
             }
             // The first draw can come after the agent closed (`close_editor`).
             state.set_read_only(self.closed().is_some(), cx);
@@ -10291,6 +10671,19 @@ impl DirectAgentView {
     fn use_padding(&self) -> bool {
         (self.transcript.ask().is_none() && !self.dock_open())
             || self.composer.as_ref().is_some_and(|c| c.room_for_padding)
+    }
+
+    /// Give the missing-file reminder what the last frame left it and the transcript together, less the transcript's
+    /// floor. `spare` is the transcript's height above that floor, negative when it is below. The two trade height
+    /// one for one, so their sum doesn't depend on how it was split and one more frame settles it. Measuring it
+    /// accounts for whichever rows are up. A sum of their expected heights would go wrong with every new one.
+    fn fit_names(&mut self, spare: Pixels, cx: &mut Context<Self>) {
+        let room = self.missing_scroll.bounds().size.height + spare;
+        // The split changes how the two edges round, so a pixel's difference must not ask for frames forever.
+        if (room - self.names_room).abs() > px(1.) {
+            self.names_room = room;
+            cx.notify();
+        }
     }
 
     /// Leave the escaped copy beside the literal draft for as long as the editor shows hidden
@@ -10442,7 +10835,21 @@ impl DirectAgentView {
     /// Leave room for the editor and its warnings even when the chips wrap to 32 rows (R-1S9PD). The buttons are
     /// the list's tab stops. Tab reveals the button it reaches and the page keys scroll the list from there.
     fn chip_list(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.chips.is_empty() {
+        let buttons: Vec<_> = if self.closed().is_some()
+            && let Some(walk) = &self.history
+        {
+            walk.chip_ids
+                .iter()
+                .copied()
+                .zip(walk.draft.attachments.iter().map(|(name, _)| name))
+                .collect()
+        } else {
+            self.chips
+                .iter()
+                .map(|chip| (chip.id, &chip.name))
+                .collect()
+        };
+        if buttons.is_empty() {
             return None;
         }
         let scroll = scroll_handle(format!("{CHIPS_ID}-scroll"), window, cx);
@@ -10450,17 +10857,16 @@ impl DirectAgentView {
         // includes both 8 px pads, the borders, the gap and the ×, which stays outside the ellipsis.
         let measure = |text| compact_width(window, text);
         let controls = px(2. * (8. + 1.) + 4.) + measure("×".into());
-        let chips = self.chips.iter().map(|chip| {
-            let id = chip.id;
-            let label = HostSentence::new(ElementId::named_usize("direct-agent-chip-label", id))
-                .host(&chip.name);
+        let chips = buttons.into_iter().map(|(id, name)| {
+            let label =
+                HostSentence::new(ElementId::named_usize("direct-agent-chip-label", id)).host(name);
             let view = cx.weak_entity();
             let width = measure(label.accessible_name()).min(px(224.));
             let button = Button::new(
                 format!("{CHIP_ID}-{id}"),
                 HostSentence::new(ElementId::named_usize("direct-agent-chip-name", id))
                     .text("Remove attachment ")
-                    .host(&chip.name)
+                    .host(name)
                     .accessible_name(),
                 HoverHelp::tooltip("Remove attachment from the next prompt"),
                 Role::Button,
@@ -10851,7 +11257,7 @@ impl DirectAgentView {
         for (why, message, _, _) in entries {
             skipped += usize::from(why == HandedBack::SkippedConversation);
             if !lead.is_some_and(|(_, named, _, _)| std::ptr::eq(named, message)) {
-                counts.add(delivery(why), &message.text, message.attachments.len());
+                counts.add(delivery(why), message.attachments.len());
             }
         }
         let skipped = match skipped {
@@ -10864,27 +11270,33 @@ impl DirectAgentView {
                 "{n} prompts weren't sent because the conversation changed again."
             ))),
         };
-        let sentence = HostSentence::new(NOTE_ID);
-        let dock_open = self.dock_open();
-        // The lead's chips came back with it only if it went into the editor. All other
-        // files are missing, even those on messages with no text for the history.
-        let files = counts.files
-            + lead.map_or(0, |(_, message, place, _)| {
-                if place == Place::Editor {
-                    0
-                } else {
-                    message.attachments.len()
+        let mut sentence = HostSentence::new(NOTE_ID);
+        if closed {
+            let missing: usize = self
+                .missing_attachments()
+                .map(|entry| entry.attachments.len() + usize::from(entry.missing_files))
+                .sum();
+            if missing > 0 {
+                sentence = sentence.text(format!(
+                    "Missing from prompt history: {}.",
+                    files_text(missing)
+                ));
+                if lead.is_none() && counts.count == 0 {
+                    return Some(RecoveryNote {
+                        skipped,
+                        sentence,
+                        quoted: false,
+                    });
                 }
-            });
-        let reminder = (!closed && files > 0).then(|| {
-            HostSentence::new(MISSING_FILES_ID).text(format!("Re-attach {}.", files_text(files)))
-        });
+                sentence = sentence.text(" ");
+            }
+        }
+        let dock_open = self.dock_open();
         let Some((why, message, place, steer)) = lead else {
             return (counts.count > 0).then(|| RecoveryNote {
                 skipped,
-                sentence: sentence.text(others_unsent_text(counts, closed || dock_open)),
+                sentence: sentence.text(others_unsent_text(counts, closed, dock_open)),
                 quoted: false,
-                reminder,
             });
         };
         if place == Place::Editor {
@@ -10908,7 +11320,6 @@ impl DirectAgentView {
                     sentence.text(more_unsent_text(delivery(why), counts, closed || dock_open))
                 },
                 quoted: false,
-                reminder,
             });
         }
         let prompt = message.handed();
@@ -10917,7 +11328,6 @@ impl DirectAgentView {
             skipped,
             sentence: named_prompt(sentence.text(words), &prompt),
             quoted: true,
-            reminder,
         })
     }
 
@@ -11038,6 +11448,47 @@ impl DirectAgentView {
         Some(sentence)
     }
 
+    /// A truncated list can lack the message even when the host still knows its paths.
+    /// Without the message, don't offer to send those files on their own. Keep each name
+    /// escaped separately and count only the paths that neither side can supply.
+    fn missing_files(&self) -> Option<HostSentence> {
+        let mut names = Vec::new();
+        let mut unnamed = 0;
+        for entry in self.missing_attachments() {
+            names.extend(entry.attachments.iter());
+            unnamed += usize::from(entry.missing_files);
+        }
+        let count = names.len() + unnamed;
+        if count == 0 {
+            return None;
+        }
+        let line = HostSentence::new(MISSING_FILES_ID);
+        if names.is_empty() {
+            return Some(line.text(format!(
+                "Re-attach {unnamed} missing {}.",
+                if unnamed == 1 { "file" } else { "files" }
+            )));
+        }
+        let mut line = line.text(if count == 1 {
+            "Re-attach the missing file "
+        } else {
+            "Re-attach the missing files "
+        });
+        for (index, path) in names.iter().enumerate() {
+            if index > 0 {
+                line = line.text(", ");
+            }
+            line = line.host(&HostText::from_host(chip_name(path)));
+        }
+        if unnamed > 0 {
+            if names.len() > 1 {
+                line = line.text(",");
+            }
+            line = line.text(format!(" and {unnamed} more"));
+        }
+        Some(line.text("."))
+    }
+
     /// No warning can replace another or scroll away with the transcript (R-1S9PD, R-A70GF): the note about a prompt
     /// that may not have gone, its file reminder, the action note, the warning about a stop pressed while disconnected,
     /// the editor's refusal of a submission or command, an attachment refusal and a paste that came too late each get a
@@ -11045,8 +11496,12 @@ impl DirectAgentView {
     /// A quoted prompt or typed value can fill the pane, so limit those previews to two wrapped lines
     /// while keeping the whole line that names the prompt
     /// ([`with_prompt`]) in the sentence's escaped accessible name. What a note says beside the quote comes before it, so
-    /// a long quote can't push it past the cut ([`before_quote`]). The attachment count always gets its full row.
-    fn prompt_warnings(&self) -> Vec<AnyElement> {
+    /// a long quote can't push it past the cut ([`before_quote`]). The reminder shows every missing file
+    /// name while the pane has room. Many names could push out the editor or a request, so it is the first to give up
+    /// height, down to one line that scrolls. A request or a form takes it by shrinking the row. The transcript would
+    /// give up its last line first, so beside it the row is held to a measured height ([`Self::fit_names`]). It stays a
+    /// scroll stop either way, so wrapping never moves the Tab order (R-7Q1B1).
+    fn prompt_warnings(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         // Beside a permission request, the extra two-line note can push
         // the key hint into the first warning at maximum zoom. Tighten
         // the spacing across the notices without shrinking their type.
@@ -11080,9 +11535,52 @@ impl DirectAgentView {
                     .when(note.quoted, |row| row.line_clamp(2).text_ellipsis())
                     .into_any_element(),
             );
-            if let Some(reminder) = note.reminder {
-                rows.push(warning(MISSING_FILES_ROW_ID, reminder).into_any_element());
-            }
+        }
+        if !closed && let Some(reminder) = self.missing_files() {
+            // Keep the thumb outside the scrolling text. The permission bar and an open form shrink by the default
+            // factor of 1 beside this row. A far larger one here takes the whole deficit from the reminder before
+            // either of them loses a line.
+            let line = px(if compact { 14. } else { 17. });
+            let beside_reply = self.transcript.ask().is_none() && !self.dock_open();
+            let row = div()
+                .id(MISSING_FILES_ROW_ID)
+                .debug_selector(|| MISSING_FILES_ROW_ID.into())
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_shrink(1e12)
+                .min_h(line)
+                .when(beside_reply, |row| row.max_h(self.names_room.max(line)))
+                .child(
+                    div()
+                        .id("direct-agent-missing-files-scroller")
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.missing_scroll)
+                        .child(warning("direct-agent-missing-files-line", reminder)),
+                )
+                .child(crate::components::overflow_cue(
+                    &self.missing_scroll,
+                    theme::DARK.fg_dim,
+                ));
+            let row = if self.inert {
+                row
+            } else {
+                scroll_stop(
+                    row,
+                    &MISSING_FILES_ROW_ID.into(),
+                    &self.missing_scroll,
+                    Role::Region,
+                    "Missing attachments".into(),
+                    Ring {
+                        ink: Some(theme::DARK.accent),
+                        ..Ring::default()
+                    },
+                    window,
+                    cx,
+                )
+            };
+            rows.push(row.into_any_element());
         }
         if let Some(sentence) = action {
             rows.push(
@@ -11946,7 +12444,7 @@ impl Render for DirectAgentView {
         } else {
             0.
         };
-        let warnings = self.prompt_warnings();
+        let warnings = self.prompt_warnings(window, cx);
         // When a long call can take up the whole pane, leave room above the prompt area for one menu row (R-51AQN)
         // even before the first warning. Growing a short transcript when the menu opens or an offer is refused can
         // clamp a scrolled-up reader to the bottom. The room is kept across the transcript and the upload strip
@@ -11958,6 +12456,12 @@ impl Render for DirectAgentView {
                 .composer
                 .as_ref()
                 .is_some_and(|editor| editor.room_for_menu);
+        // A long list of missing files can fill the pane too. Only the plain editor needs the measurement
+        // (`prompt_warnings`).
+        let reminding = !asking
+            && !self.dock_open()
+            && self.closed().is_none()
+            && self.missing_files().is_some();
         // A kept recording can share the pane with either kind of question.
         let compact_kept = asking || self.dock_open();
         let kept = (voice.is_none() && !self.inert)
@@ -12187,6 +12691,35 @@ impl Render for DirectAgentView {
                     .flex_1()
                     .min_h_0()
                     .when(reserve, |area| area.min_h(px(slash::MENU_MIN_ROOM)))
+                    // The reminder leaves enough for one menu row, which can cover the upload strip but must not leave
+                    // the transcript without a line when the strip fills its slot. That is a limit on the reminder,
+                    // not a least height here: where even its one line doesn't leave this much, the transcript yields
+                    // before anything below it is pushed out. The odd pixel is for `fit_names`' tolerance.
+                    .when(reminding, |area| {
+                        let beside_strip = if strip.is_some() {
+                            17. + STRIP_ROOM
+                        } else {
+                            0.
+                        };
+                        let floor = px(slash::MENU_MIN_ROOM.max(beside_strip) + 1.);
+                        let view = cx.weak_entity();
+                        area.relative().child(
+                            canvas(
+                                |_, _, _| (),
+                                move |bounds, (), window, cx| {
+                                    window.defer(cx, move |_, cx| {
+                                        let _ = view.update(cx, |view, cx| {
+                                            view.fit_names(bounds.size.height - floor, cx);
+                                        });
+                                    });
+                                },
+                            )
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                        )
+                    })
                     // The form's share alone can't guarantee a visible transcript after
                     // the activity buttons wrap and warnings take their rows. Reserve
                     // one compact line here so only the scrollable form body yields.
@@ -12224,6 +12757,115 @@ impl Render for DirectAgentView {
 }
 
 #[cfg(test)]
+mod recall_tests {
+    use super::*;
+    use farhelm_proto::direct_agent::After;
+
+    /// The host drops labels and the list drops recordings. Use two files
+    /// so a mistaken match on just the recording path is observable.
+    fn submitted() -> Message {
+        Message {
+            text: "Listen".into(),
+            attachments: vec!["/one".into(), "/two".into()],
+            recordings: vec![PromptRecording {
+                attachment: 1,
+                duration_ms: 123,
+                instruction: Some(0..6),
+            }],
+            names: vec![HostText::from_host("notes"), HostText::from_host("speech")],
+            place: None,
+        }
+    }
+
+    /// A local label applies only to its exact ordered paths and ID. An
+    /// instruction needs the same text too, even if the replacement fits it.
+    #[test]
+    fn recording_and_label_follow_their_own_message() {
+        let mut recall = Recall::default();
+        let outbox = Outbox::default();
+        recall.copies.insert("a".into(), submitted());
+        let original = submitted();
+        let mut row = RecallPrompt {
+            id: Some("a"),
+            text: Some("Edited"),
+            attachments: &original.attachments,
+            recordings: &[],
+            missing_files: 0,
+        };
+        let changed = recall.message(row, &outbox).unwrap();
+        assert_eq!(changed.names, original.names);
+        assert_eq!(changed.recordings[0].instruction, None);
+        assert_eq!(changed.recordings[0].duration_ms, 123);
+        for id in [None, Some("b")] {
+            let other = recall.message(RecallPrompt { id, ..row }, &outbox).unwrap();
+            assert!(other.recordings.is_empty());
+            assert_eq!(other.names[1], HostText::from_host("two"));
+        }
+        let reversed = ["/two".to_string(), "/one".to_string()];
+        row.attachments = &reversed;
+        let other = recall.message(row, &outbox).unwrap();
+        assert!(other.recordings.is_empty());
+        assert_eq!(other.names[1], HostText::from_host("one"));
+    }
+
+    /// A save can leave no outstanding send while the host still has a
+    /// queued message. A later count alone can restore that exact copy,
+    /// but clearing the list must also retire its fallback and Quit warning.
+    #[test]
+    fn a_saved_queue_copy_expires_with_its_list_entry() {
+        let mut recall = Recall::default();
+        let mut outbox = Outbox::default();
+        let mut transcript = Transcript::default();
+        let message = submitted();
+        let queued = QueuedPrompt {
+            prompt_id: "a".into(),
+            text: message.text.clone(),
+            attachments: message.attachments.clone(),
+            recordings: message.recordings.clone(),
+            checkpoint_bytes: 1,
+        };
+        outbox.send(
+            "a".into(),
+            message.clone(),
+            PromptIntent::Default,
+            None,
+            MidTurnBehavior::default(),
+        );
+        recall.observe((&queued).into(), &outbox, true);
+        outbox.queued("a");
+        outbox.saved(&["a".into()], 1);
+        assert!(outbox.entries.is_empty());
+        recall.reconcile(&transcript, &outbox, false);
+        assert_eq!(
+            recall.message((&queued).into(), &outbox).unwrap().names,
+            message.names
+        );
+        let lost = UndeliveredPrompt {
+            prompt_id: "a".into(),
+            text: None,
+            attachments: Vec::new(),
+            missing_files: 2,
+            uncertain: true,
+            after: After::First,
+        };
+        assert!(transcript.remember(vec![lost.clone()]));
+        recall.reconcile(&transcript, &outbox, false);
+        assert!(recall.needs_local_copy);
+        assert!(recall.missing.is_empty());
+        assert_eq!(
+            recall
+                .message((&lost).into(), &outbox)
+                .unwrap()
+                .history_draft(),
+            message.history_draft()
+        );
+        recall.reconcile(&Transcript::default(), &outbox, true);
+        assert!(!recall.needs_local_copy);
+        assert!(recall.message((&lost).into(), &outbox).is_none());
+    }
+}
+
+#[cfg(test)]
 mod history_exit_tests {
     use super::*;
 
@@ -12256,7 +12898,9 @@ mod history_exit_tests {
     fn walk() -> Browse {
         Browse {
             index: 0,
-            draft: slash::message("/clear"),
+            shown: None,
+            draft: slash::message("/clear").into(),
+            chip_ids: vec![],
         }
     }
 
@@ -12265,13 +12909,19 @@ mod history_exit_tests {
     #[test]
     fn arrows_restore_the_whole_draft() {
         for (older, entries) in [
-            (false, vec![slash::message("old")]),
+            (
+                false,
+                vec![HistoryEntry {
+                    source: None,
+                    payload: slash::message("old").into(),
+                }],
+            ),
             (false, vec![]),
             (true, vec![]),
         ] {
             let draft = walk();
             let expected = draft.draft.clone();
-            let (restored, history) = draft.step(older, 0).show(&entries);
+            let (restored, history) = draft.step(older, &entries).show(&entries);
             assert!(history.is_none());
             assert_eq!(restored, expected);
         }
@@ -12285,7 +12935,7 @@ mod history_exit_tests {
         let mut slash = Slash::default();
         slash.draft.text = "/clear".into();
         let mut history = Some(walk());
-        HistoryExit::Interrupt.apply(
+        HistoryExit::Interrupt(Box::new(slash.draft.clone().into())).apply(
             &mut history,
             &mut kept,
             &mut Outbox::default(),
@@ -12307,7 +12957,8 @@ mod history_exit_tests {
                 Kept {
                     text: "/clear".into(),
                     ..Kept::default()
-                },
+                }
+                .into(),
                 walk().draft
             ]
         );
@@ -12354,18 +13005,17 @@ mod history_exit_tests {
     }
 
     /// Editing a recalled entry displaces the returned prompt, even on an identical paste.
-    /// Only a chip can keep it accurate. A setting leaves that chip in place, whereas
-    /// /clear gives it to the next prompt. Counts for other prompts survive either way.
+    /// Chips shown after an edit belong to the recalled entry. Counts for other
+    /// prompts survive whether or not the recalled entry has chips.
     #[test]
     fn only_the_part_of_the_notice_about_the_editor_retires() {
         for chips in [false, true] {
             for exit in [
                 HistoryExit::Edit,
                 HistoryExit::Setting,
-                HistoryExit::Interrupt,
+                HistoryExit::Interrupt(Box::new(slash::message("shown").into())),
                 HistoryExit::Clear,
             ] {
-                let retains = chips && !matches!(exit, HistoryExit::Clear);
                 let empty = !chips && !matches!(exit, HistoryExit::Edit);
                 let mut note = returned_pair(true);
                 let mut history = Some(walk());
@@ -12375,22 +13025,42 @@ mod history_exit_tests {
                     &mut kept,
                     &mut note,
                     &mut Slash::default(),
-                    chips,
+                    false,
                     empty,
                 );
                 assert!(history.is_none());
                 assert_eq!(kept.last(), Some(&walk().draft));
                 assert_eq!(note.recovery_in_history, [kept.len() - 1]);
-                if retains {
-                    assert_eq!(note.entries.len(), 2);
-                    assert_eq!(note.entries[0].payload.place, Some(Place::Editor));
-                } else {
-                    assert_eq!(note.entries.len(), 1);
-                    assert_eq!(note.entries[0].id, "second");
-                    assert_eq!(note.entries[0].payload.place, Some(Place::Count));
-                }
+                assert_eq!(note.entries.len(), 1);
+                assert_eq!(note.entries[0].id, "second");
+                assert_eq!(note.entries[0].payload.place, Some(Place::Count));
             }
         }
+    }
+
+    /// An upload can outlive both the walk and the editor. Its destination must
+    /// already be fixed before another draft gets added, even with nothing yet to show.
+    #[test]
+    fn pending_upload_reserves_its_own_history_entry() {
+        let mut draft = walk();
+        draft.draft = PromptDraft::default();
+        let mut kept = vec![PromptDraft::from(slash::message("earlier"))];
+        let index = HistoryExit::Edit.apply(
+            &mut Some(draft),
+            &mut kept,
+            &mut Outbox::default(),
+            &mut Slash::default(),
+            true,
+            false,
+        );
+        assert_eq!(index, Some(1));
+        assert!(!kept[1].recallable());
+        kept.push(slash::message("later").into());
+        kept[1]
+            .attachments
+            .push((HostText::from_host("file"), "/file".into()));
+        assert!(kept[1].recallable());
+        assert_eq!(kept[2].draft.text, "later");
     }
 
     /// Sending replaces the previous notice. An empty draft adds no blank history entry,
@@ -12399,8 +13069,9 @@ mod history_exit_tests {
     fn send_keeps_only_nonempty_text_with_valid_identity() {
         for text in ["", "/changed"] {
             let mut draft = walk();
-            draft.draft.kind.edit(&draft.draft.text, text, None);
-            draft.draft.text = text.into();
+            let word = &mut draft.draft.draft;
+            word.kind.edit(&word.text, text, None);
+            word.text = text.into();
             let mut kept = vec![];
             let mut note = returned_pair(false);
             HistoryExit::Sent.apply(
@@ -12418,10 +13089,10 @@ mod history_exit_tests {
             } else {
                 assert_eq!(
                     kept,
-                    [Kept {
+                    [PromptDraft::from(Kept {
                         text: text.into(),
                         ..Kept::default()
-                    }]
+                    })]
                 );
             }
         }

@@ -17,7 +17,8 @@ cut off. It also covers when the desktop asks before quitting and what happens t
   plain text; path-like text is still text.
 - R-PGWZB: Pasted or dropped files and images are uploaded to the session's host and their host-side path is inserted at
   the cursor (or shown, when the terminal can't take it: R-FSQB0), or in a directly integrated agent's session attached
-  to the next prompt as a removable chip (up to 32 per prompt, R-PRYFD).
+  as a removable chip to its own draft, kept separate from other messages during prompt recall (up to 32 per prompt,
+  R-PRYFD).
 - R-PRYFD: A directly integrated agent's prompt accepts at most 32 attachments, counting existing chips and outstanding
   uploads (those being checked or queued included); a drop or paste that exceeds the remaining slots is refused whole
   before uploading any file, with a visible warning that says how many files were refused and how many slots were free.
@@ -57,10 +58,10 @@ cut off. It also covers when the desktop asks before quitting and what happens t
 **Transfers and their failures**
 
 - R-FSQB0: An upload must not block typing in the terminal or prompt editor. When it finishes, the path goes at the
-  current cursor position or becomes a chip on the next prompt, even while the chat isn't shown. If the terminal's agent
-  reads waiting, its program has ended, it is unavailable or disconnected, or the user is on another session or tab, the
-  path is shown instead of typed and stays until dismissed, with a Copy button except while the terminal is dimmed as
-  unavailable.
+  current cursor position or becomes a chip on the receiving draft, even if set aside during recall or while the chat
+  isn't shown. If the terminal's agent reads waiting, its program has ended, it is unavailable or disconnected, or the
+  user is on another session or tab, the path is shown instead of typed and stays until dismissed, with a Copy button
+  except while the terminal is dimmed as unavailable.
 - R-EDBS2: Upload failures must be visible and an attachment must never disappear silently. The strip announces each
   failure, refusal or shown path politely, leaving upload progress silent. Dismiss clears the messages without hiding or
   cancelling an upload in progress. In a terminal or chat, later clicks in the same sequence on Dismiss reach nothing
@@ -119,8 +120,8 @@ pasted into a remote session's terminal puts the uploaded file's path at the cur
 the file.
 
 A directly integrated agent's session has no terminal input to type into: the uploaded file's host path becomes a chip
-above the prompt editor, removable until the prompt is sent, and the prompt carries it as an attachment rather than as
-typed text.
+shown when its draft is in the editor (R-1S9PD), removable until the prompt is sent, and the prompt carries it as an
+attachment rather than as typed text.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_pasted_file_is_uploaded_and_its_host_path_typed,
@@ -249,8 +250,8 @@ enforced_by: review
 ### R-FSQB0: Uploads never block typing
 
 For a typical screenshot the transfer is imperceptible; that is an expectation, not a measured requirement. In a
-directly integrated agent's session the prompt editor stays usable during the upload, and the chip appears when it
-completes.
+directly integrated agent's session the prompt editor stays usable during the upload, and completion adds the chip to
+its receiving draft (R-1S9PD), visible when that draft is shown.
 
 Waiting is the status the session row carries, ignoring the blocked mark (R-3N5WK). Running, idle and unknown don't
 withhold the path. A shell tab has no agent to wait. A path that was shown is not typed later. If the upload finished

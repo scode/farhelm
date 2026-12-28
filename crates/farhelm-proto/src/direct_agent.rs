@@ -598,7 +598,7 @@ pub struct Undelivered {
     pub prompt_id: String,
     pub text: Option<String>,
     pub attachments: Vec<String>,
-    /// When even the paths didn't fit, the viewer still needs to say how many files to add again.
+    /// When even the paths didn't fit, the viewer still needs to say how many files it can't restore.
     /// Keep the field order and omission of zero in sync with the checkpoint for `undelivered_bytes`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub missing_files: u8,

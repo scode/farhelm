@@ -801,3 +801,6 @@ cited rule; nothing here is a current rule.
   `efforts/direct-agent-experience.md`. That brief also expects cancellation to stay quiet during shutdown. Codex's
   report doesn't give the cause and the plan ruled out separate teardown tracking, so one that arrives before the exit
   can still warn. See plan `codex-model-confirm-and-notices`.
+- 2026-12-27 (R-ACCKR) The maintainer asked for Up to restore attachments. Advising the user to add every file again
+  could leave two copies on the same prompt. New warnings still count the files but advise adding only those missing on
+  recall. Keep stored warnings and the existing limits on the undelivered list. See plan `recall-prompt-attachments`.

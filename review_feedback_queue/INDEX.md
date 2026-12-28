@@ -271,9 +271,6 @@ consequences.
 - [`clear-empties-prompt-history.md`](clear-empties-prompt-history.md) — Starting over with `/clear` drops every earlier
   prompt from Up, so a user who wants to improve and resend the last request must write it again.
 
-- [`up-swaps-prompt-attachments.md`](up-swaps-prompt-attachments.md) — A prompt recalled with Up silently lacks the
-  files or voice recording it was sent with, and goes out with any files attached to the draft being written.
-
 - [`undelivered-prompt-unseen-from-list.md`](undelivered-prompt-unseen-from-list.md) — If a sent prompt is cut off or
   refused after you move to another session, the session list just shows that session as idle, so you take the work for
   done until you open it.
@@ -1327,10 +1324,6 @@ consequences.
 - [`restart-erases-waiting-question-unrecorded.md`](restart-erases-waiting-question-unrecorded.md) — Restarting a chat
   agent that is waiting on a question or approval removes the card and leaves no record of what was asked, and the agent
   then sits idle although the chat says the conversation continues.
-
-- [`returned-prompt-loses-its-files.md`](returned-prompt-loses-its-files.md) — When a prompt is taken back or refused
-  after you have started typing, only its words are kept: you are told how many files to attach again but not which,
-  though the app still has them.
 
 - [`queue-refusals-advise-pointless-waiting.md`](queue-refusals-advise-pointless-waiting.md) — When queued prompts hit a
   limit behind a permission request, Farhelm says to try again once the turn finishes, but nothing will finish until the

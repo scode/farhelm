@@ -182,7 +182,15 @@ fn a_reattach_past_the_intended_conversation_returns_both_messages(cx: &mut Test
                 assert!(h.read(|view, _| view.chips()).is_empty());
                 assert_eq!(h.history(), ["first", "second"]);
                 assert!(note.contains("first") && note.contains("1 other"), "{note}");
-                h.assert_missing_files("Re-attach 1 file.");
+                assert!(!h.has_element(super::super::view::MISSING_FILES_ID));
+                assert!(h.editor_focused());
+                keys(h.cx, "up up");
+                assert_eq!(h.draft_text(), "first");
+                assert_eq!(h.read(|v, _| v.chips()), ["/srv/notes"]);
+                keys(h.cx, "down down");
+                assert_eq!(h.draft_text(), "new draft");
+                assert!(h.read(|v, _| v.chips()).is_empty());
+                assert!(h.sent().is_empty());
             } else {
                 assert_eq!(h.draft_text(), "first");
                 assert_eq!(h.read(|view, _| view.chips()), ["/srv/notes"]);

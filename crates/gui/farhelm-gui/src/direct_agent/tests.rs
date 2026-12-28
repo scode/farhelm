@@ -158,7 +158,6 @@ pub(crate) fn opener(slot: Opened) -> OpenDirectAgent {
 fn more_text(lead: HandedBack, count: usize, why: HandedBack) -> String {
     let more = Counts {
         count,
-        with_text: count,
         why: Some(why),
         possible: if why == HandedBack::Possible {
             count
@@ -2350,7 +2349,7 @@ fn several_prompts_cut_off_by_a_reconnect_settle_against_the_snapshot(cx: &mut T
 }
 
 /// Why: the host refuses a prompt past its queue's bounds (R-ATSYP), and a refused prompt comes back only after a round
-/// trip, to the prompt history without its files if the user has typed since. The app checks the same bounds first,
+/// trip, to the prompt history if the user has typed since. The app checks the same bounds first,
 /// measuring as the host does, and keeps the draft as it is.
 ///
 /// Spec: during a turn with the host holding 15 prompts, a 16th goes out and a 17th is refused with the queue-full
@@ -2536,15 +2535,10 @@ fn holding_screenshots(snapshot: DirectAgentOutput) -> DirectAgentOutput {
     )
 }
 
-/// Why: the prompt history keeps text alone, so a taken-back prompt named beside a draft loses its attachments. Up and
-/// Enter would then send its text without the files it was written about, and the agent would never see them; the
-/// note has to say so, whichever way the editor was taken (R-ATSYP).
-///
-/// Spec: with the host holding `review these` with three files during a turn, Escape asks for it back and `new draft`
-/// is typed before the host confirms; the confirmation leaves `new draft` and no chips in the editor and a note naming
-/// `review these` that says to attach its 3 files again; Up brings back its text alone.
+/// The draft started before Escape's confirmation must stay separate. Up restores
+/// the queued message with all three files in order, even without a local send.
 #[gpui::test]
-fn a_retraction_with_files_meeting_a_draft_says_to_attach_them_again(cx: &mut TestAppContext) {
+fn a_retraction_beside_a_draft_keeps_the_files_in_order(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(holding_screenshots(snapshot(
         Vec::new(),
@@ -2566,13 +2560,23 @@ fn a_retraction_with_files_meeting_a_draft_says_to_attach_them_again(cx: &mut Te
         test_support::label(h.cx, NOTE_ID).as_deref(),
         Some("Taken back from the queue (Up recalls it): review these")
     );
-    h.assert_missing_files("Re-attach 3 files.");
+    assert!(!h.has_element(super::view::MISSING_FILES_ROW_ID));
     keys(h.cx, "up");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
         Some("review these")
     );
-    assert!(h.read(|view, _| view.chips().is_empty()));
+    let files = ["/srv/up/a.png", "/srv/up/b.png", "/srv/up/c.png"];
+    assert_eq!(h.read(|view, _| view.chips()), files);
+    assert!(
+        h.painted()
+            .1
+            .iter()
+            .any(|label| label == "Remove attachment b.png")
+    );
+    assert!(h.sent().is_empty());
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt_with("review these", &files)]);
 }
 
 /// Why: files added while a retraction waits are a draft too. A text-only prompt put back beside them would go out
@@ -2583,7 +2587,7 @@ fn a_retraction_with_files_meeting_a_draft_says_to_attach_them_again(cx: &mut Te
 /// Spec: with the host holding `queued` (no files) during a turn, Escape asks for it back, and a file attached before
 /// the host confirms leaves the editor with that one chip, no text, and a note naming `queued`; Up brings it back.
 /// With the host holding `review these` with three files instead, a file dropped before the confirmation whose upload
-/// stays under way leaves the editor empty with no chips and a note that says to attach its 3 files again.
+/// stays under way leaves the editor empty. Its completion during recall belongs to the draft Down restores.
 #[gpui::test]
 fn files_added_meanwhile_keep_a_retraction_out_of_the_editor(cx: &mut TestAppContext) {
     use super::view::RETRACTED_NAMED_TEXT;
@@ -2612,6 +2616,7 @@ fn files_added_meanwhile_keep_a_retraction_out_of_the_editor(cx: &mut TestAppCon
         );
         keys(h.cx, "up");
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("queued"));
+        assert!(h.read(|v, _| v.chips()).is_empty());
     }
 
     let mut app = cx.new_app();
@@ -2638,7 +2643,16 @@ fn files_added_meanwhile_keep_a_retraction_out_of_the_editor(cx: &mut TestAppCon
         test_support::label(h.cx, NOTE_ID).as_deref(),
         Some("Taken back from the queue (Up recalls it): review these")
     );
-    h.assert_missing_files("Re-attach 3 files.");
+    assert!(!h.has_element(super::view::MISSING_FILES_ROW_ID));
+    keys(h.cx, "up");
+    h.finish_upload(&real_file(), "/srv/late");
+    assert_eq!(
+        h.read(|view, _| view.chips()),
+        ["/srv/up/a.png", "/srv/up/b.png", "/srv/up/c.png"]
+    );
+    keys(h.cx, "down");
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/late"]);
+    assert!(h.sent().is_empty());
     app.quit();
 }
 
@@ -2966,13 +2980,12 @@ fn a_refused_prompt_comes_back_at_once(cx: &mut TestAppContext) {
 }
 
 /// Why: R-A70GF. Prompts can come back one at a time, each with a draw of its own, and there is one note. Were it to
-/// speak only for the last one, the earlier ones would sit in the prompt history with nothing to say they never ran, or
-/// which files went missing.
+/// speak only for the last one, the earlier ones would sit in the prompt history with nothing to say they never ran.
 ///
 /// Spec: each case starts during a turn, and a frame is drawn after every step.
 /// - `a`, `b` and `c` refused in turn with an empty editor: `a` is in the editor, and its note counts 2 more.
-/// - `a` and `b`, which carries a file, refused beside `draft`: the note names `a`, counts 1 more and asks for the 1
-///   file again. With the draft cleared, `c` refused goes into the editor, and its note counts both and that 1 file.
+/// - `a` and `b`, which carries a file, refused beside `draft`: the note names `a` and counts 1 more.
+///   With the draft cleared, `c` refused goes into the editor, and its note counts both.
 /// - `a` refused beside `draft`, the draft cleared, `b` refused: `b` is in the editor, and its note counts `a`.
 /// - `a` refused beside `draft`, then `b` cut off by a reattach: the note names `a` and says that 1 more came back, not
 ///   why, since the host rejected only `a`. With the draft cleared, the held prompt taken back goes into the editor
@@ -3036,7 +3049,6 @@ fn refusals_arriving_one_by_one_are_all_accounted_for(cx: &mut TestAppContext) {
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("c"));
         let both = Counts {
             count: 2,
-            with_text: 2,
             why: Some(refused),
             possible: 0,
             files: 1,
@@ -3108,7 +3120,6 @@ fn refusals_arriving_one_by_one_are_all_accounted_for(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("held"));
     let both = Counts {
         count: 2,
-        with_text: 2,
         why: None,
         possible: 0,
         files: 0,
@@ -3460,10 +3471,10 @@ fn a_later_echo_does_not_refuse_an_earlier_prompt(cx: &mut TestAppContext) {
     );
 }
 
-/// Several explicit refusals can arrive in the same batch. Only the first fits in the editor,
-/// so the note must say which files the user will need to attach again for the others.
+/// Only the first refusal fits in the editor. Up and Enter on the other
+/// must send its own file and leave the first message available intact.
 #[gpui::test]
-fn several_refused_prompts_with_files_say_which_files_to_attach_again(cx: &mut TestAppContext) {
+fn several_refused_prompts_keep_their_own_files(cx: &mut TestAppContext) {
     use super::view::REFUSED_TEXT;
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
@@ -3490,30 +3501,21 @@ fn several_refused_prompts_with_files_say_which_files_to_attach_again(cx: &mut T
     assert!(h.in_flight().is_empty());
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("a"));
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/a"]);
-    let more = super::view::more_unsent_text(
-        HandedBack::Refused,
-        Counts {
-            count: 1,
-            with_text: 1,
-            why: Some(HandedBack::Refused),
-            possible: 0,
-            files: 1,
-        },
-        false,
-    );
-    assert!(more.contains("without its 1 file"), "the premise: {more}");
-    h.assert_missing_files("Re-attach 1 file.");
+    assert!(!h.has_element(super::view::MISSING_FILES_ROW_ID));
     assert_eq!(
         test_support::label(h.cx, NOTE_ID),
-        Some(format!("{REFUSED_TEXT}{more}"))
+        Some(format!(
+            "{REFUSED_TEXT} 1 more is in the prompt history (Up)."
+        ))
     );
-    // The prompt history walks back from the newest prompt sent, so the handed-back one is reached a few presses in.
-    let mut walked = Vec::new();
-    for _ in 0..4 {
-        keys(h.cx, "up");
-        walked.extend(h.read(|view, cx| view.draft(cx)));
-    }
-    assert!(walked.iter().any(|draft| draft == "b"), "{walked:?}");
+    h.walk_up_to("b");
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/up/b"]);
+    assert!(h.sent().is_empty());
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt_with("b", &["/srv/up/b"])]);
+    assert!(!h.has_element(NOTE_ID));
+    h.walk_up_to("a");
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/up/a"]);
 }
 
 /// Simulate refusal overflow (R-1RGP7) by reconnecting with seventeen sends still unanswered. The first prompt stays in the
@@ -4503,7 +4505,7 @@ fn a_failed_setup_retires_the_put_back_note_even_with_a_chip(cx: &mut TestAppCon
 }
 
 /// A snapshot can close the editor a frame before replay ends. Both frames must count the other prompt and
-/// its missing file without suggesting Up. The history is still there, and Up works again on a new run.
+/// its file without suggesting Up. The history is still there, and Up works again on a new run.
 #[gpui::test]
 fn a_closed_snapshot_keeps_the_history_count_without_up_even_before_replay_ends(
     cx: &mut TestAppContext,
@@ -4524,8 +4526,7 @@ fn a_closed_snapshot_keeps_the_history_count_without_up_even_before_replay_ends(
     h.fake().drop_proven_link();
     settle(h.cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
-    let returned =
-        format!("{UNSENT_TEXT} 1 more is in the prompt history (Up) without its 1 file.");
+    let returned = format!("{UNSENT_TEXT} 1 more is in the prompt history (Up).");
     assert_eq!(test_support::label(h.cx, NOTE_ID), Some(returned.clone()));
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("first"));
     assert_eq!(h.history(), ["second"]);
@@ -4545,7 +4546,7 @@ fn a_closed_snapshot_keeps_the_history_count_without_up_even_before_replay_ends(
             snapshot(Vec::new(), None, Vec::new()),
         ),
     );
-    let count = "1 prompt, never sent, is in the prompt history without its 1 file.";
+    let count = "1 prompt, never sent, is in the prompt history (1 file).";
     for live in [false, true] {
         if live {
             h.fake().replay_complete();
@@ -4573,7 +4574,7 @@ fn a_closed_snapshot_keeps_the_history_count_without_up_even_before_replay_ends(
     assert!(h.has_element(COMPOSER_ID));
     assert_eq!(
         test_support::label(h.cx, NOTE_ID).as_deref(),
-        Some("1 prompt, never sent, is in the prompt history (Up) without its 1 file.")
+        Some("1 prompt, never sent, is in the prompt history (Up).")
     );
     h.choose();
     keys(h.cx, "up");
@@ -4880,85 +4881,80 @@ fn an_edit_to_a_walked_entry_retires_the_note_over_a_put_back_prompt(cx: &mut Te
     assert!(h.sent().is_empty(), "nothing is resent");
 }
 
-/// Why: a chip's remove button works during a history walk, while the editor shows an entry rather than the draft the
-/// walk set aside. Whether the put-back note stays depends on that draft, which Down brings back, not on the entry:
-/// with the put-back prompt's text still set aside, removing its last chip leaves that text to come back, and the note
-/// must stay over it.
-///
-/// Spec: `earlier` is typed and cleared into the prompt history; `look at this` sent with `Cargo.toml` and cut off by a
-/// reconnect comes back with its chip under the unconfirmed note. Up shows `earlier`; removing the chip keeps the note;
-/// Down brings `look at this` back, still under the note.
+/// The put-back note still describes the draft while browsing, even though
+/// the text-only entry on screen has none of its chips. Down restores both.
 #[gpui::test]
-fn removing_the_last_chip_mid_walk_keeps_the_note_while_the_set_aside_draft_has_text(
-    cx: &mut TestAppContext,
-) {
+fn a_walk_keeps_the_note_and_chips_with_the_put_back_draft(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
     h.clear_into_history("earlier");
     h.attach_file(real_file(), "/srv/up/Cargo.toml");
     h.put_back_by_a_reconnect("look at this");
-
     keys(h.cx, "up");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some("earlier"),
-        "the premise: Up walked to the earlier entry"
+        Some("earlier")
     );
-    // The first chip, sent with the prompt, was 0; the one put back is the next.
-    click(h.cx, "direct-agent-chip-1");
-    assert!(h.read(|view, _| view.chips().is_empty()));
+    assert!(h.read(|v, _| v.chips()).is_empty());
     assert_eq!(
         test_support::label(h.cx, NOTE_ID).as_deref(),
-        Some(UNSENT_TEXT),
-        "the set-aside draft still holds the put-back prompt's text"
+        Some(UNSENT_TEXT)
     );
-    keys(h.cx, "end down");
+    keys(h.cx, "down");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
         Some("look at this")
     );
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/up/Cargo.toml"]);
     assert_eq!(
         test_support::label(h.cx, NOTE_ID).as_deref(),
         Some(UNSENT_TEXT)
     );
 }
 
-/// Why: the companion of the test above for a put-back prompt of files alone. Its set-aside draft is empty, so removing
-/// its last chip during a walk leaves nothing of it for Down to bring back, and the note claiming it is in the editor
-/// must go though the editor shows an entry's text.
-///
-/// Spec: `earlier` is typed and cleared into the prompt history; `Cargo.toml` sent alone and cut off by a reconnect
-/// comes back as a chip under the unconfirmed note. Up shows `earlier`; removing the chip removes the note.
+/// Removing the recalled file empties the editor. A pending permission must wait
+/// out a fresh guard and Down must leave the edit alone. The returned file that
+/// used to occupy the editor is still available under Up, even with no text.
 #[gpui::test]
-fn removing_the_last_chip_of_a_files_only_put_back_mid_walk_retires_the_note(
-    cx: &mut TestAppContext,
-) {
+fn removing_the_last_recalled_chip_ends_the_walk_and_rearms_the_guard(cx: &mut TestAppContext) {
     let mut h = harness(cx);
+    let row = DirectAgentOutput::UserPrompt {
+        text: String::new(),
+        attachments: vec!["/srv/earlier.txt".into()],
+        recordings: Vec::new(),
+        prompt_id: Some("earlier".into()),
+    };
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
-    h.clear_into_history("earlier");
     h.attach_file(real_file(), "/srv/up/Cargo.toml");
-    h.put_back_by_a_reconnect("");
-    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
-
+    h.put_back_by_a_reconnect_to(
+        "",
+        snapshot(vec![row], turn_one(), vec![three_way_ask("r1", None)]),
+    );
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/up/Cargo.toml"]);
+    assert!(h.editor_focused());
     keys(h.cx, "up");
-    assert_eq!(
-        h.read(|view, cx| view.draft(cx)).as_deref(),
-        Some("earlier"),
-        "the premise: Up walked to the earlier entry"
-    );
-    assert_eq!(
-        test_support::label(h.cx, NOTE_ID).as_deref(),
-        Some(UNSENT_TEXT),
-        "the premise: the walk left the note"
-    );
-    click(h.cx, "direct-agent-chip-1");
-    assert!(h.read(|view, _| view.chips().is_empty()));
-    assert!(
-        !h.has_element(NOTE_ID),
-        "nothing of the put-back prompt is left"
-    );
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/earlier.txt"]);
+    assert!(h.has_element(NOTE_ID));
+    h.present();
+    advance(h.cx, ASK_GUARD);
+    assert_eq!(h.ask_look(), AskLook::Ready);
+    let nodes = test_support::frame(h.cx);
+    let chip = nodes
+        .iter()
+        .find(|node| node.label.as_deref() == Some("Remove attachment earlier.txt"))
+        .unwrap();
+    assert_eq!(chip.visible_bounds, chip.bounds);
+    h.click_at(chip.bounds.center());
+    assert!(h.read(|v, _| v.chips()).is_empty());
+    assert!(!h.has_element(NOTE_ID));
+    assert!(h.editor_focused());
+    keys(h.cx, "down");
+    assert!(h.read(|v, _| v.chips()).is_empty());
+    h.answers_only_after_a_new_guard("alt-1", "o-once");
+    keys(h.cx, "up");
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/up/Cargo.toml"]);
 }
 
 /// Why: an upload under way is the user's new offer, not part of the prompt put back, so it must not keep the note
@@ -5206,7 +5202,7 @@ fn a_refused_setting_change_keeps_the_note_over_a_put_back_prompt(cx: &mut TestA
 /// Why: a setting change recalled from the prompt history runs from mid-walk, where the put-back prompt is the draft
 /// the walk set aside. Dispatching it ends the walk and moves that draft to the prompt history (R-F8PMQ), so with no
 /// chips nothing in the editor is the prompt the note names, and the note must go (R-A70GF). Judging the set-aside
-/// draft instead, as a chip's removal mid-walk does, would keep a note over an editor that no longer holds the prompt.
+/// draft instead would keep a note over an editor that no longer holds the prompt.
 ///
 /// Spec: on an agent advertising settings, `/model carbon` is typed and cleared into the prompt history; `deploy it`
 /// cut off by a reconnect comes back under the unconfirmed note. Up shows `/model carbon` with the note still there;
@@ -5242,17 +5238,10 @@ fn a_setting_recalled_mid_walk_retires_the_note_over_a_put_back_prompt(cx: &mut 
     );
 }
 
-/// Why: the companion of the test above with the put-back prompt's chip still there. The chips are shared by every
-/// entry a walk shows and stay when a command runs, so after the recalled setting change goes out they are still the
-/// prompt the note names, and the note must stay (R-1S9PD, R-A70GF).
-///
-/// Spec: on an agent advertising settings, `/model carbon` is typed and cleared into the prompt history; `look at this`
-/// sent with `Cargo.toml` and cut off by a reconnect comes back with its chip under the unconfirmed note. Up shows
-/// `/model carbon`; Enter sends the model setting, empties the text, keeps the chip and keeps the note.
+/// A dispatched setting leaves its own chips in place. The put-back draft's
+/// file belongs with that draft in history, and the editor note must retire.
 #[gpui::test]
-fn a_setting_recalled_mid_walk_keeps_the_note_over_a_put_back_prompts_chips(
-    cx: &mut TestAppContext,
-) {
+fn a_recalled_setting_leaves_the_put_back_file_in_history(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(advertising(
         snapshot(Vec::new(), None, Vec::new()),
@@ -5272,12 +5261,10 @@ fn a_setting_recalled_mid_walk_keeps_the_note_over_a_put_back_prompts_chips(
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [set_config("model", "carbon")]);
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
-    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
-    assert_eq!(
-        test_support::label(h.cx, NOTE_ID).as_deref(),
-        Some(UNSENT_TEXT),
-        "the chip is still the prompt put back"
-    );
+    assert!(h.read(|v, _| v.chips()).is_empty());
+    assert!(!h.has_element(NOTE_ID));
+    h.walk_up_to("look at this");
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/up/Cargo.toml"]);
 }
 
 /// What the agent advertises for the paste tests below: one command whose name the escaping changes, so that a paste
@@ -5454,17 +5441,10 @@ fn a_changed_paste_over_a_walked_command_name_keeps_the_count_of_prompts_left_in
     a_paste_over_a_walked_command_name_keeps_the_count(cx, CHANGED_ENTRY);
 }
 
-/// Why: the chips stay through a walk and through the paste that ends it, and they are still the put-back prompt, which
-/// the next Enter would send with the pasted text; the note must stay over them, as it does for an edit that ends a
-/// walk (R-1S9PD, R-A70GF).
-///
-/// Spec: with the escaped command advertised and a prompt running it in the transcript, `look at this` sent with
-/// `Cargo.toml` and cut off by a reconnect comes back with its chip under the unconfirmed note. Up reaches the
-/// transcript's entry; select all and a paste of `/evil<U+202E>cmd new` keep the chip and the note.
+/// Pasting over an escaped command commits the edit. The file from the
+/// displaced draft must stay recoverable without following the pasted text.
 #[gpui::test]
-fn a_paste_over_a_walked_command_name_keeps_the_note_over_a_put_back_prompts_chips(
-    cx: &mut TestAppContext,
-) {
+fn a_paste_over_a_recalled_command_leaves_the_put_back_file_in_history(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(escaped_command_snapshot());
     h.choose();
@@ -5479,12 +5459,10 @@ fn a_paste_over_a_walked_command_name_keeps_the_note_over_a_put_back_prompts_chi
         Some(CHANGED_ENTRY),
         "the premise: the paste replaced the entry"
     );
-    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
-    assert_eq!(
-        test_support::label(h.cx, NOTE_ID).as_deref(),
-        Some(UNSENT_TEXT),
-        "the chip is still the prompt put back"
-    );
+    assert!(h.read(|v, _| v.chips()).is_empty());
+    assert!(!h.has_element(NOTE_ID));
+    h.walk_up_to("look at this");
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/up/Cargo.toml"]);
 }
 
 /// Why: R-A70GF. A prompt of attachments alone has empty text, and so does every other such prompt. A review found a
@@ -5877,14 +5855,8 @@ fn the_count_on_exit_includes_prompts_already_in_history(cx: &mut TestAppContext
     assert!(h.sent().is_empty(), "nothing is resent");
 }
 
-/// Why: R-A70GF, R-0HQSX. Once the agent takes no prompts there is no editor, so Up does nothing and no file can be
-/// attached. A note that quotes a returned prompt used to offer both all the same. The note outlives a Restart, which
-/// brings the editor back, and the offer is true again then.
-///
-/// Spec: `review these`, sent with a file, is refused beside the draft `draft`; the note offers Up and asks for the
-/// file again. The agent's exit keeps the file count without either offer. A Restart brings both offers back.
-/// Separately, `first` with a file and `second` are cut off by a Restart whose own session is lost: the note names
-/// `first` and counts one more, with neither offer.
+/// An exit replaces the editor and the Up hint with a file count. Restart
+/// restores the hint. A retained file never needs a reattachment reminder.
 #[gpui::test]
 fn a_note_quoting_a_prompt_offers_up_only_while_there_is_an_editor(cx: &mut TestAppContext) {
     let another_run = |phase| {
@@ -5904,7 +5876,7 @@ fn a_note_quoting_a_prompt_offers_up_only_while_there_is_an_editor(cx: &mut Test
         h.refuse("review these");
         let open = "Rejected by the host (Up recalls it): review these";
         assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(open));
-        h.assert_missing_files("Re-attach 1 file.");
+        assert!(!h.has_element(super::view::MISSING_FILES_ROW_ID));
         h.send(DirectAgentOutput::Exited {
             code: Some(0),
             signal: None,
@@ -5923,7 +5895,7 @@ fn a_note_quoting_a_prompt_offers_up_only_while_there_is_an_editor(cx: &mut Test
             "the premise: the editor is back"
         );
         assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(open));
-        h.assert_missing_files("Re-attach 1 file.");
+        assert!(!h.has_element(super::view::MISSING_FILES_ROW_ID));
         app.quit();
     }
     let mut h = harness(cx);
@@ -7263,9 +7235,8 @@ fn tab_completes_the_slash_menu_before_it_reaches_permission_answers(cx: &mut Te
     assert!(h.sent().is_empty());
 }
 
-/// Up used to recall the empty text of a file-only message, leaving an invisible
-/// history walk. An arrow in chat must leave the request alone. After Tab the
-/// arrows choose among the answers independently of history.
+/// A file-only recall gives Enter a message to send even while a permission
+/// waits. Only after Tab do arrows and Enter act on the answers.
 #[gpui::test]
 fn arrows_choose_the_answer_after_a_message_that_had_only_files(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -7288,8 +7259,12 @@ fn arrows_choose_the_answer_after_a_message_that_had_only_files(cx: &mut TestApp
     advance(h.cx, ASK_GUARD);
     keys(h.cx, "up");
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
-    keys(h.cx, "enter");
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/up/sent.txt"]);
     assert!(h.sent().is_empty());
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt_with("", &["/srv/up/sent.txt"])]);
+    h.present();
+    advance(h.cx, ASK_GUARD);
     tab_to_answers(&mut h);
     pick_answer(&mut h, "up", 0);
     pick_answer(&mut h, "down", 1);
@@ -11042,8 +11017,8 @@ fn a_walk_from_an_empty_editor_adds_no_blank_entry(cx: &mut TestAppContext) {
 /// where the user picked the agent's command (R-51AQN, R-QHC43).
 ///
 /// Spec: with `keep` sent and stopped, a chip attached and the agent's `clear` completed by Tab, Escape closes the
-/// menu; Up shows `keep` and Enter sends it again with the chip. Up twice then shows `/clear`, and Enter sends it to
-/// the agent as a prompt, starting no new conversation.
+/// menu. Up and Enter send `keep` alone. Up twice then shows `/clear` with its chip, and Enter sends
+/// both to the agent, starting no new conversation.
 #[gpui::test]
 fn a_set_aside_completed_agent_command_keeps_its_record_in_the_history(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -11061,7 +11036,7 @@ fn a_set_aside_completed_agent_command_keeps_its_record_in_the_history(cx: &mut 
         "the premise: Up recalled the prompt on its way"
     );
     keys(h.cx, "enter");
-    assert_eq!(h.sent(), [send_prompt_with("keep", &["/srv/keep"])]);
+    assert_eq!(h.sent(), [send_prompt("keep")]);
     keys(h.cx, "up up");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
@@ -11071,7 +11046,7 @@ fn a_set_aside_completed_agent_command_keeps_its_record_in_the_history(cx: &mut 
     keys(h.cx, "enter");
     assert_eq!(
         h.sent(),
-        [send_prompt("/clear")],
+        [send_prompt_with("/clear", &["/srv/keep"])],
         "it goes to the agent as the command Tab completed"
     );
 }
@@ -11133,7 +11108,7 @@ fn a_set_aside_draft_keeps_its_arrow_pick_in_the_history(cx: &mut TestAppContext
         "the premise: Up recalled the prompt on its way"
     );
     keys(h.cx, "enter");
-    assert_eq!(h.sent(), [send_prompt_with("keep", &["/srv/keep"])]);
+    assert_eq!(h.sent(), [send_prompt("keep")]);
     h.stop_newest();
     keys(h.cx, "up up");
     assert_eq!(
@@ -11143,7 +11118,7 @@ fn a_set_aside_draft_keeps_its_arrow_pick_in_the_history(cx: &mut TestAppContext
     );
     assert_eq!(h.read(|view, _| view.slash_pick()), Some(agent_clear_row()));
     keys(h.cx, "enter");
-    assert_eq!(h.sent(), [send_prompt("/clear")]);
+    assert_eq!(h.sent(), [send_prompt_with("/clear", &["/srv/keep"])]);
 }
 
 /// Why: stepping back out of a walk puts the set-aside draft back in the editor, so it must not also go to the
@@ -11238,15 +11213,11 @@ fn a_refused_built_in_keeps_the_walk_and_its_draft(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("mine"));
 }
 
-/// Why: a message sent with files alone has no text for Up to bring back. As an entry of its own it looked like an empty
-/// editor in the middle of a walk, and while a permission request waited, the arrows went on walking the history though
-/// the bar said they choose an answer (R-F8PMQ, R-N40W8). Every source of the history can hold such a message.
-///
-/// Spec: during a turn with `older` in the transcript, messages of one file without text, or with only blank text, are in
-/// the transcript, held by the host, on their way, and refused beside the draft `mine`. The prompt history holds only
-/// `older`: Up goes straight to it, a second Up stays there, and Down brings back `mine`.
+/// Every source of history can contain a file without text. Each Up must
+/// show the corresponding chip, including when a refusal and a pending send
+/// have identical text. Down returns to the draft without borrowing a file.
 #[gpui::test]
-fn up_passes_over_messages_that_had_only_files(cx: &mut TestAppContext) {
+fn up_recalls_file_only_messages_from_each_source(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let sent = |text: &str| DirectAgentOutput::UserPrompt {
         text: text.into(),
@@ -11256,7 +11227,7 @@ fn up_passes_over_messages_that_had_only_files(cx: &mut TestAppContext) {
     };
     h.attach(holding_prompts(
         snapshot(
-            vec![user_prompt("older"), sent(""), sent(" \n")],
+            vec![user_prompt("older"), sent(""), sent(" ")],
             turn_one(),
             Vec::new(),
         ),
@@ -11269,9 +11240,10 @@ fn up_passes_over_messages_that_had_only_files(cx: &mut TestAppContext) {
         }],
     ));
     h.choose();
-    for _ in 0..2 {
-        h.attach_file(real_file(), "/srv/up/Cargo.toml");
+    for path in ["/srv/returned", "/srv/pending"] {
+        h.attach_file(real_file(), path);
         keys(h.cx, "enter");
+        assert_eq!(h.sent(), [send_prompt_with("", &[path])]);
     }
     h.type_in("mine");
     h.refuse("");
@@ -11280,31 +11252,52 @@ fn up_passes_over_messages_that_had_only_files(cx: &mut TestAppContext) {
         h.has_element(NOTE_ID),
         "the premise: the refused one was handed back beside the draft"
     );
-    assert_eq!(h.history(), ["older"]);
-    for _ in 0..2 {
+    let files = [
+        "/srv/pending",
+        "/srv/up/held.txt",
+        "/srv/returned",
+        "/srv/up/sent.txt",
+        "/srv/up/sent.txt",
+    ];
+    for path in files {
         keys(h.cx, "up");
-        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("older"));
+        assert_eq!(h.read(|v, _| v.chips()), [path]);
+    }
+    keys(h.cx, "up");
+    assert_eq!(h.read(|v, cx| v.draft(cx)).as_deref(), Some("older"));
+    assert!(h.read(|v, _| v.chips()).is_empty());
+    for path in files.into_iter().rev() {
+        keys(h.cx, "down");
+        assert_eq!(h.read(|v, _| v.chips()), [path]);
     }
     keys(h.cx, "down");
+    assert!(h.read(|v, _| v.chips()).is_empty());
+    assert!(h.sent().is_empty());
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("mine"));
 }
 
-/// Why: a note that offers Up for a message of files alone sends the user to the prompt history for something it doesn't
-/// have, where they would take some other prompt for it (R-A70GF). The note and its file reminder are then the only word of
-/// that message, so they still have to say how many files to attach again, and still offer Up for the messages it does
-/// work for.
-///
-/// Spec: each case starts during a turn, with a frame drawn after every step.
-/// - A message of `Cargo.toml` alone, refused beside `draft`: the note names the file and asks for it again, without Up.
-///   `b` refused too: the note counts it and offers Up for the one with text, and Up shows `b`.
-/// - `a` refused in an empty editor, then a message of a file alone: the note says that 1 more had only 1 file. With `b`
-///   refused after that, it says which is in the prompt history and that the file did not come back. Once `a` is cleared
-///   from the editor, the count that stays says the same of both.
-/// - The words for two messages of a file alone that came back for different reasons say that they came back, since no
-///   reason in them does. With several files among prompts of both kinds, the words count the files without saying whose
-///   they are.
+/// A displaced file can be the only copy left in history. Check both loss
+/// predicates there (R-WP6AH, R-MSEN9).
 #[gpui::test]
-fn a_note_offers_up_only_for_the_messages_that_had_text(cx: &mut TestAppContext) {
+fn a_displaced_file_alone_guards_quit_but_not_replace(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![user_prompt("older")], None, Vec::new()));
+    h.choose();
+    h.attach_file(real_file(), "/srv/file");
+    keys(h.cx, "up");
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.read(|_, cx| crate::drafts::unfinished(cx)), ["s1"]);
+    assert!(!h.read(|_, cx| crate::drafts::replacement_loss("s1", cx)));
+    keys(h.cx, "up");
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/file"]);
+    assert!(h.sent().is_empty());
+}
+
+/// File-only messages used to disappear behind the count of other returns.
+/// A named return and a count must both offer Up for every recoverable message.
+/// Closing the editor still replaces the hint with a file count.
+#[gpui::test]
+fn a_note_offers_up_for_file_only_returns(cx: &mut TestAppContext) {
     use super::view::REFUSED_TEXT;
     let note = |h: &mut Harness| test_support::label(h.cx, NOTE_ID).expect("a note");
     {
@@ -11317,17 +11310,22 @@ fn a_note_offers_up_only_for_the_messages_that_had_text(cx: &mut TestAppContext)
         h.submit("b");
         h.type_in("draft");
         h.refuse("");
-        assert_eq!(note(&mut h), "Rejected by the host: Cargo.toml");
-        h.assert_missing_files("Re-attach 1 file.");
+        assert_eq!(
+            note(&mut h),
+            "Rejected by the host (Up recalls it): Cargo.toml"
+        );
+        assert!(!h.has_element(super::view::MISSING_FILES_ROW_ID));
         h.refuse("b");
         assert_eq!(
             note(&mut h),
             "Rejected by the host, and 1 other prompt came back \
-             (Up recalls the one with text): Cargo.toml"
+             (Up recalls them): Cargo.toml"
         );
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("draft"));
         keys(h.cx, "up");
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("b"));
+        keys(h.cx, "up");
+        assert_eq!(h.read(|v, _| v.chips()), ["/srv/up/Cargo.toml"]);
         h.send(DirectAgentOutput::Exited {
             code: Some(0),
             signal: None,
@@ -11357,50 +11355,18 @@ fn a_note_offers_up_only_for_the_messages_that_had_text(cx: &mut TestAppContext)
     h.refuse("");
     assert_eq!(
         note(&mut h),
-        format!("{REFUSED_TEXT} 1 more had no text, only 1 file.")
+        format!("{REFUSED_TEXT} 1 more is in the prompt history (Up).")
     );
     h.refuse("b");
     assert_eq!(
         note(&mut h),
-        format!(
-            "{REFUSED_TEXT} 2 more came back: 1 is in the prompt history (Up), and 1 had only 1 file, \
-             which wasn't restored."
-        )
+        format!("{REFUSED_TEXT} 2 more are in the prompt history (Up).")
     );
     keys(h.cx, "ctrl-c");
     h.present();
     assert_eq!(
         note(&mut h),
-        "2 prompts, rejected by the host, came back: 1 is in the prompt history (Up), and 1 had only 1 file, \
-         which wasn't restored."
-    );
-    assert_eq!(
-        super::view::more_unsent_text(
-            HandedBack::Retracted,
-            Counts {
-                count: 2,
-                with_text: 0,
-                why: None,
-                possible: 0,
-                files: 2
-            },
-            false
-        ),
-        " 2 more came back with no text, only 2 files."
-    );
-    assert_eq!(
-        super::view::more_unsent_text(
-            HandedBack::Refused,
-            Counts {
-                count: 3,
-                with_text: 2,
-                why: None,
-                possible: 0,
-                files: 4
-            },
-            true
-        ),
-        " 3 more came back: 2 are in the prompt history, and 1 had no text. 4 attached files weren't restored."
+        "2 prompts, rejected by the host, are in the prompt history (Up)."
     );
 }
 
@@ -11510,7 +11476,7 @@ fn a_setting_filled_during_a_walk_leaves_the_kept_draft_alone(cx: &mut TestAppCo
 ///
 /// Escape dismisses the menu over `/model` and Ctrl+C clears it. With a chip attached and `my long draft` typed, Up
 /// recalls `/model` and Enter adds a space. Typing `x` makes the draft `/model x`. Down leaves it there and a new view
-/// opens on `/model x` with the chip.
+/// opens on `/model x` without the chip. Up recovers the displaced draft with its file.
 #[gpui::test]
 fn an_edit_after_a_fill_during_a_walk_is_the_new_draft(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -11547,20 +11513,21 @@ fn an_edit_after_a_fill_during_a_walk_is_the_new_draft(cx: &mut TestAppContext) 
         h.read(|view, cx| view.draft(cx)).as_deref(),
         Some("/model x")
     );
-    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+    assert!(h.read(|v, _| v.chips()).is_empty());
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|v, cx| v.draft(cx)).as_deref(),
+        Some("my long draft")
+    );
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/keep"]);
 }
 
 /// Why: during a walk the editor shows an entry, not the draft the walk set aside. A gate review found that a prompt
 /// handed back meanwhile could put its file with that draft: Down showed the user's text with a file they never attached
 /// to it, a view made again opened on the same mix, and Enter would send the two as one prompt the user never wrote
 /// (R-RBT5F). A walk is an occupied editor, so the prompt stays out of it and gets a note, as it does beside any draft.
-/// This one had only a file, so the note must not send the user to the prompt history for it either (R-A70GF).
-///
-/// Spec: with `older` in the transcript and the host holding a prompt of one file and no text during a turn, Escape
-/// asks for it back, `my long draft` is typed, and Up shows `older`. The host's confirmation leaves the editor as it
-/// was, with no chip, and a note names the prompt by its file, `f.txt`, and says to attach its 1 file again without
-/// offering Up. Down brings back `my long draft` with no chip, the UI session keeps it without the file, and a view made
-/// again opens on it with no chip.
+/// The file-only queue entry remains available under Up. Walk past it before the confirmation so that
+/// its move from queue to local history cannot change the message shown. Down restores the draft intact.
 #[gpui::test]
 fn a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -11583,6 +11550,8 @@ fn a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft(cx: &mut T
     );
     h.type_in("my long draft");
     keys(h.cx, "up");
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/up/f.txt"]);
+    keys(h.cx, "up");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
         Some("older"),
@@ -11600,13 +11569,11 @@ fn a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft(cx: &mut T
     );
     assert_eq!(
         test_support::label(h.cx, NOTE_ID).as_deref(),
-        Some("Taken back from the queue: f.txt"),
-        "the note names the prompt without offering Up"
+        Some("Taken back from the queue (Up recalls it): f.txt")
     );
-    assert_eq!(
-        test_support::label(h.cx, super::view::MISSING_FILES_ID).as_deref(),
-        Some("Re-attach 1 file.")
-    );
+    assert!(!h.has_element(super::view::MISSING_FILES_ROW_ID));
+    keys(h.cx, "down");
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/up/f.txt"]);
     keys(h.cx, "down");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
@@ -11614,9 +11581,8 @@ fn a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft(cx: &mut T
         "Down brought the user's draft back"
     );
     assert!(h.read(|view, _| view.chips().is_empty()));
-    // The handed-back prompt left the history nothing to recall, so Up still goes to the one before it.
     keys(h.cx, "up");
-    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("older"));
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/up/f.txt"]);
     keys(h.cx, "down");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
@@ -11751,7 +11717,7 @@ fn a_late_upload_after_a_failed_setup_keeps_the_draft_a_walk_set_aside(cx: &mut 
 ///
 /// Spec: after the scenario of the test above (a walk onto the held `queued prompt`, a failed setup, a late upload's
 /// chip), Copy draft gets the set-aside text even while the editor holds the history entry. A replacement run
-/// on the same view starts and becomes ready. The editor shows `queued prompt` with the chip;
+/// on the same view starts and becomes ready. The editor shows `queued prompt` without the chip.
 /// Down brings back `my long draft` with the chip, and the UI session keeps `my long draft` with the chip.
 #[gpui::test]
 fn down_after_a_restart_brings_back_the_draft_a_failed_run_left_mid_walk(cx: &mut TestAppContext) {
@@ -11782,7 +11748,7 @@ fn down_after_a_restart_brings_back_the_draft_a_failed_run_left_mid_walk(cx: &mu
         Some("queued prompt"),
         "the premise: the editor comes back on the entry the walk showed"
     );
-    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+    assert!(h.read(|v, _| v.chips()).is_empty());
     keys(h.cx, "down");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
@@ -11813,6 +11779,7 @@ fn down_brings_back_the_draft_when_the_walked_held_prompt_goes(cx: &mut TestAppC
         queue(&["queued prompt"], 1),
     ));
     h.choose();
+    h.attach_file(real_file(), "/srv/mine");
     h.type_in("my long draft");
     keys(h.cx, "up");
     assert_eq!(
@@ -11825,13 +11792,18 @@ fn down_brings_back_the_draft_when_the_walked_held_prompt_goes(cx: &mut TestAppC
         h.read(|view, _| view.transcript().held().is_empty()),
         "the premise: the host holds nothing now"
     );
+    assert!(h.read(|v, _| v.chips()).is_empty());
     keys(h.cx, "down");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
         Some("my long draft"),
         "Down ended the walk and brought the user's draft back"
     );
-    assert_eq!(h.kept_draft(), Some(("my long draft".into(), Vec::new())));
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/mine"]);
+    assert_eq!(
+        h.kept_draft(),
+        Some(("my long draft".into(), vec!["/srv/mine".into()]))
+    );
     assert!(
         h.history().is_empty(),
         "stepping back put the draft in the editor, not the history"
@@ -12447,6 +12419,7 @@ fn voice_preserves_the_draft_set_aside_during_a_walk(cx: &mut TestAppContext) {
         h.read(|view, cx| view.draft(cx)).as_deref(),
         Some("previous")
     );
+    assert!(h.read(|v, _| v.chips()).is_empty());
     keys(h.cx, "down");
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
@@ -12590,13 +12563,13 @@ fn recalled_text_never_borrows_the_drafts_recording_range(cx: &mut TestAppContex
             h.type_in("!");
         }
         keys(h.cx, "enter");
+        assert_eq!(h.sent(), [send_prompt(if edit { "!Read" } else { "Read" })]);
+        keys(h.cx, "up up");
+        assert_eq!(h.read(|v, _| v.chips()), ["/srv/a.wav"]);
+        keys(h.cx, "enter");
         assert_eq!(
             h.sent(),
-            [recorded_prompt(
-                if edit { "!Read" } else { "Read" },
-                "/srv/a.wav",
-                None
-            )]
+            [recorded_prompt("Read", "/srv/a.wav", Some(0..4))]
         );
         app.quit();
     }
@@ -12677,8 +12650,8 @@ fn a_cut_off_recording_survives_handback_and_remount(cx: &mut TestAppContext) {
         h.sent(),
         [recorded_prompt("éRead", "/srv/a.wav", Some(2..6))]
     );
-    // The host's answer can lack the list. It still settles the send, and Up
-    // from the now empty draft must recover text alone.
+    // A matching echo can lack the recording list. It settles the send,
+    // but Up can still use the recording and range from that submission.
     h.send_ours(DirectAgentOutput::UserPrompt {
         text: "éRead".into(),
         attachments: vec!["/srv/a.wav".into()],
@@ -12689,7 +12662,10 @@ fn a_cut_off_recording_survives_handback_and_remount(cx: &mut TestAppContext) {
     keys(h.cx, "up");
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("éRead"));
     keys(h.cx, "enter");
-    assert_eq!(h.sent(), [send_prompt("éRead")]);
+    assert_eq!(
+        h.sent(),
+        [recorded_prompt("éRead", "/srv/a.wav", Some(2..6))]
+    );
 }
 
 /// A parked surface still receives upload completions. Even a return to the same live editor before the
@@ -22750,11 +22726,12 @@ fn an_uncertain_send_of_attachments_alone_is_named_by_its_file(cx: &mut TestAppC
     settle(h.cx);
     h.attach_after_eviction(snapshot(Vec::new(), None, Vec::new()));
     let note = test_support::label(h.cx, NOTE_ID).unwrap();
-    assert_eq!(note, format!("{POSSIBLE_TEXT}: Cargo.toml"));
-    h.assert_missing_files("Re-attach 1 file.");
-
-    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
-    assert!(h.read(|view, _| view.chips().is_empty()));
+    assert_eq!(note, format!("{POSSIBLE_TEXT} (Up recalls it): Cargo.toml"));
+    assert!(!h.has_element(super::view::MISSING_FILES_ROW_ID));
+    assert!(h.read(|v, _| v.chips()).is_empty());
+    h.choose();
+    keys(h.cx, "up");
+    assert_eq!(h.read(|v, _| v.chips()), ["/srv/up/Cargo-2.toml"]);
     assert!(h.sent().is_empty());
 }
 
@@ -30208,21 +30185,19 @@ fn hidden_clear_history_returns_to_the_draft() {
     });
 }
 
-/// Removing a chip while browsing saves the displaced draft again. Losing the hidden agent
-/// pick in that save would let Enter run Farhelm's `/clear` after switching sessions.
-///
-/// The new view must send the agent's /clear with just the remaining chip.
+/// Losing the hidden pick on remount would let Enter run Farhelm's `/clear`.
+/// Even while Up shows a queue entry with no chips, reopening must recover
+/// the agent command and both chips.
 #[test]
 fn hidden_clear_history_saves_the_pick_across_a_remount() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
         h.walk_from_hidden_clear();
-        click(h.cx, "direct-agent-chip-1");
-        assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+        assert!(h.read(|v, _| v.chips()).is_empty());
         assert!(h.sent().is_empty());
         h.remount();
         h.attach_with_queued_prompt_and_clear();
-        h.check_hidden_clear_after_history(&["/srv/keep"]);
+        h.check_hidden_clear_after_history(&["/srv/keep", "/srv/second"]);
     });
 }
 
@@ -30249,7 +30224,7 @@ fn a_history_walk_brings_the_pick_back_with_the_draft(cx: &mut TestAppContext) {
 }
 
 /// A message and the draft set aside for it can both read /cl. Up must give back the message
-/// without borrowing the draft's pick, so Enter sends /cl with the chip.
+/// without borrowing the draft's pick or chip, so Enter sends /cl alone.
 #[gpui::test]
 fn a_recalled_prompt_reading_like_the_draft_never_borrows_its_pick(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -30291,11 +30266,7 @@ fn a_recalled_prompt_reading_like_the_draft_never_borrows_its_pick(cx: &mut Test
     assert_eq!(h.read(|view, _| view.slash_pick()), None);
     assert!(h.editor_focused(), "the premise: Enter reaches the editor");
     keys(h.cx, "enter");
-    assert_eq!(
-        h.sent(),
-        [send_prompt_with("/cl", &["/srv/keep"])],
-        "it goes as a prompt"
-    );
+    assert_eq!(h.sent(), [send_prompt("/cl")], "it goes as a prompt");
     assert_eq!(h.read(|view, _| view.in_flight()), ["/cl", "/cl"]);
     assert!(!h.has_element(CLEAR_REFUSAL_ID));
 }
@@ -33511,6 +33482,13 @@ fn a_value_command_waits_for_a_ready_agent_rather_than_being_refused(cx: &mut Te
 // ---- Simultaneous prompt and attachment warnings --------------------------------------------------------------------
 
 impl Harness<'_> {
+    /// How far the missing-file reminder is scrolled, and how far it can be.
+    fn missing_scroll(&mut self) -> (gpui::Pixels, gpui::Pixels) {
+        self.present();
+        let scroll = self.read(|view, _| view.missing_scroll());
+        (scroll.offset().y, scroll.max_offset().y)
+    }
+
     /// Check the reminder separately so the count can't slip back into a clipped quote.
     fn assert_missing_files(&mut self, words: &str) {
         assert_eq!(
@@ -33581,6 +33559,7 @@ fn a_missing_file_fits_with_a_request_menu_and_recording() {
             keys(h.cx, "escape");
             h.refuse(&prompt);
             action_notes::with_refusal(&mut h);
+            let reminder = undelivered::long_missing_files(&mut h, 1..=2);
             h.minimum_pane();
             h.cx.update(|_, cx| text_size::step(30, cx));
             h.present();
@@ -33631,15 +33610,238 @@ fn a_missing_file_fits_with_a_request_menu_and_recording() {
             }
             let first = option_node(&nodes, 0);
             assert_eq!(first.bounds, first.visible_bounds);
-            check_warning(
-                &nodes,
-                MISSING_FILES_ROW_ID,
-                MISSING_FILES_ID,
-                "Re-attach 1 file.",
-                "Re-attach 1 file.",
+            h.assert_missing_files(&reminder);
+            let text = node_bounds(&nodes, MISSING_FILES_ID);
+            let row = node_bounds(&nodes, MISSING_FILES_ROW_ID);
+            assert!(
+                text.size.height > row.size.height,
+                "the names must overflow the scroll stop"
             );
         });
     }
+}
+
+/// The maintainer asked for a reminder that stays readable in a narrow pane (R-A70GF). Holding it to one line would
+/// hide the second file, so the user could send without it.
+///
+/// Spec: a narrow pane with room draws every name and has nothing to scroll. In a pane too short for a long list the
+/// transcript and the editor keep their place while the reminder scrolls, with a stop that Shift+Tab reaches before
+/// the transcript and the End key takes to the last name (R-7Q1B1).
+#[test]
+fn missing_file_names_wrap_until_the_pane_is_full() {
+    use super::view::{MISSING_FILES_ID, MISSING_FILES_ROW_ID, TRANSCRIPT_ID};
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+        h.choose();
+        undelivered::long_missing_files(&mut h, 1..=2);
+        h.cx.update(|_, cx| {
+            h.pane.update(cx, |pane, cx| {
+                pane.width = px(320.);
+                pane.height = px(560.);
+                cx.notify();
+            })
+        });
+        settle(h.cx);
+        let nodes = test_support::frame(h.cx);
+        let text = node_bounds(&nodes, MISSING_FILES_ID);
+        let row = node_bounds(&nodes, MISSING_FILES_ROW_ID);
+        assert!(
+            text.size.height > px(34.),
+            "the premise: the names wrap, {text:?}"
+        );
+        assert!(
+            text.top() >= row.top() && text.bottom() <= row.bottom(),
+            "{text:?} in {row:?}"
+        );
+        assert_eq!(h.missing_scroll().1, px(0.));
+
+        let label = undelivered::long_missing_files(&mut h, 3..=12);
+        h.minimum_pane();
+        h.assert_missing_files(&label);
+        let nodes = test_support::frame(h.cx);
+        let pane = node_bounds(&nodes, VIEW_ID);
+        let row = node_bounds(&nodes, MISSING_FILES_ROW_ID);
+        let transcript = node_bounds(&nodes, TRANSCRIPT_ID);
+        let composer = node_bounds(&nodes, COMPOSER_ID);
+        assert!(transcript.size.height >= px(super::slash::MENU_MIN_ROOM));
+        assert!(row.size.height > px(34.) && row.top() >= transcript.bottom());
+        assert!(composer.top() >= row.bottom() && composer.bottom() <= pane.bottom());
+
+        assert!(h.editor_focused());
+        test_support::follow(h.cx, &Rc::new(Cell::new(focus::TabReach::EveryControl)));
+        keys(h.cx, "shift-tab");
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(MISSING_FILES_ROW_ID)
+        );
+        let (top, hidden) = h.missing_scroll();
+        assert!(top == px(0.) && hidden > px(0.), "{top:?} of {hidden:?}");
+        keys(h.cx, "end");
+        h.present();
+        assert_eq!(h.missing_scroll().0, -hidden);
+        let text = node_bounds(&test_support::frame(h.cx), MISSING_FILES_ID);
+        assert!(text.bottom() <= row.bottom() + px(1.));
+        keys(h.cx, "tab");
+        assert!(h.editor_focused());
+    });
+}
+
+/// A recording takes much of a short pane, and re-attaching the named files brings up the upload strip. In either case
+/// a long reminder could otherwise take every line of the conversation, and with it the room the slash menu needs.
+///
+/// Spec: beside a kept recording, a full upload strip or both, a list too long to show leaves a compact line's height
+/// (17 px) of the transcript, the slash menu opens and the editor stays inside the pane. This holds in a pane with room
+/// for several lines of the list and in the smallest pane at the largest text size.
+#[test]
+fn a_long_reminder_leaves_a_reply_and_the_menu_beside_a_recording_or_uploads() {
+    use super::view::{MISSING_FILES_ROW_ID, TRANSCRIPT_ID};
+    for (kept, uploads, small) in [
+        (true, false, false),
+        (false, true, false),
+        (true, true, false),
+        (true, false, true),
+        (false, true, true),
+        (true, true, true),
+    ] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.attach(advertising(
+                snapshot(vec![long_reply(100)], None, Vec::new()),
+                settings(),
+            ));
+            h.choose();
+            undelivered::long_missing_files(&mut h, 1..=16);
+            h.minimum_pane();
+            if small {
+                h.cx.update(|_, cx| text_size::step(30, cx));
+            } else {
+                h.resize(560.);
+            }
+            let case = format!("kept {kept}, uploads {uploads}, small {small}");
+            // The recording bar takes the pointer, so a drop has to come before it.
+            if uploads {
+                h.fail_uploads(3);
+            }
+            if kept {
+                h.show_recording(Recording::Kept);
+            }
+            settle(h.cx);
+            assert!(
+                h.missing_scroll().1 > px(0.),
+                "the premise: the names overflow, {case}"
+            );
+            assert_eq!(h.has_element("voice-kept"), kept);
+            let nodes = test_support::frame(h.cx);
+            let pane = node_bounds(&nodes, VIEW_ID);
+            let transcript = node_bounds(&nodes, TRANSCRIPT_ID);
+            let row = node_bounds(&nodes, MISSING_FILES_ROW_ID);
+            let editor = node_bounds(&nodes, COMPOSER_ID);
+            let layout = format!("{case}: {transcript:?}, {row:?}, {editor:?} in {pane:?}");
+            assert!(transcript.size.height >= px(17.), "{layout}");
+            assert!(row.size.height >= px(17.), "{layout}");
+            assert!(small || row.size.height > px(18.), "{layout}");
+            assert!(editor.top() >= row.bottom(), "{layout}");
+            assert!(editor.bottom() <= pane.bottom(), "{layout}");
+            if uploads {
+                let strip = node_bounds(&nodes, STRIP_ID);
+                assert!(
+                    strip.size.height == px(super::slash::MENU_MIN_ROOM)
+                        && transcript.bottom() <= strip.top(),
+                    "{strip:?} beside {layout}"
+                );
+            }
+            assert!(h.editor_focused());
+            h.type_in("/");
+            settle(h.cx);
+            let menu = node_bounds(&test_support::frame(h.cx), super::slash::MENU_ID);
+            assert!(!menu.is_empty(), "no menu, {case}");
+        });
+    }
+}
+
+/// Each file the user attaches again becomes a chip, so a small pane is fullest just when the reminder is up. Room kept
+/// for the reply must not come out of the draft or the Queue button (R-P2FZ3, R-P8XKC).
+///
+/// Spec: in the smallest pane during a steerable turn, a kept recording, a full block of chips and a long list leave
+/// the editor and Queue whole at the largest text size. So they do at the default size, with an unsent prompt's note
+/// and a full upload strip as well.
+#[test]
+fn a_long_reminder_never_pushes_the_draft_or_queue_out() {
+    use super::view::{CHIPS_ID, MISSING_FILES_ROW_ID, NOTE_ROW_ID};
+    for largest in [true, false] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.attach(steering_turn());
+            h.choose();
+            if !largest {
+                let prompt = "review this change.".repeat(10);
+                h.submit(&prompt);
+                h.type_in("next");
+                h.refuse(&prompt);
+            }
+            undelivered::long_missing_files(&mut h, 1..=12);
+            for n in 0..12 {
+                h.attach_file(real_file(), &format!("/srv/up/{n}"));
+            }
+            h.minimum_pane();
+            if largest {
+                h.cx.update(|_, cx| text_size::step(30, cx));
+            } else {
+                h.fail_uploads(3);
+            }
+            h.show_recording(Recording::Kept);
+            settle(h.cx);
+            let nodes = test_support::frame(h.cx);
+            let pane = node_bounds(&nodes, VIEW_ID);
+            let chips = node_bounds(&nodes, CHIPS_ID);
+            assert!(chips.size.height > px(75.), "the premise: {chips:?}");
+            assert_eq!(h.has_element(STRIP_ID), !largest);
+            assert_eq!(h.has_element(NOTE_ROW_ID), !largest);
+            assert!(h.missing_scroll().1 > px(0.), "the premise: names overflow");
+            let mut edge = node_bounds(&nodes, MISSING_FILES_ROW_ID).bottom();
+            for id in [CHIPS_ID, COMPOSER_ID, "direct-agent-queue"] {
+                let row = node_bounds(&nodes, id);
+                assert!(
+                    !row.is_empty() && row.top() >= edge && row.bottom() <= pane.bottom(),
+                    "{id} {row:?} after {edge:?} in {pane:?}, largest {largest}"
+                );
+                edge = row.bottom();
+            }
+        });
+    }
+}
+
+/// The request is what the user has to read before answering, so a list of files must not take its lines (R-7Q1B1).
+///
+/// Spec: when a tall request and a long list can't both fit, the reminder is down to one line while the request's
+/// details still show several.
+#[test]
+fn a_long_reminder_gives_its_height_to_a_request() {
+    use super::view::MISSING_FILES_ROW_ID;
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(vec![long_reply(100)], turn_one(), Vec::new()));
+        h.choose();
+        undelivered::long_missing_files(&mut h, 1..=12);
+        let mut request = three_way_ask("r1", Some("t1"));
+        request.body = long_edit_body();
+        h.send(DirectAgentOutput::PermissionRequested(request));
+        h.cx.update(|_, cx| {
+            h.pane.update(cx, |pane, cx| {
+                pane.width = px(320.);
+                pane.height = px(420.);
+                cx.notify();
+            })
+        });
+        settle(h.cx);
+        let nodes = test_support::frame(h.cx);
+        let row = node_bounds(&nodes, MISSING_FILES_ROW_ID);
+        let details = node_bounds(&nodes, ASK_DETAILS_ID);
+        assert!(h.missing_scroll().1 > px(0.), "the premise: {row:?}");
+        assert!(row.size.height <= px(18.), "{row:?} beside {details:?}");
+        assert!(details.size.height > px(60.), "{details:?} beside {row:?}");
+    });
 }
 
 /// A reattach can leave a prompt named beside the user's new draft. That note used to hide a file refusal.
@@ -34087,6 +34289,9 @@ fn every_note_shows_its_count_however_long_the_quoted_prompt_is() {
         crate::launcher::view_tests::with_real_text_system(|cx| {
             let mut h = harness(cx);
             how.stage(&mut h, &long);
+            if !matches!(how, Unsettled::Ended | Unsettled::Failed) {
+                undelivered::missing_file(&mut h);
+            }
             let label = format!("{shown}{rest}{long}");
             for step in [0, 30] {
                 h.cx.update(|_, cx| {
@@ -34107,8 +34312,8 @@ fn every_note_shows_its_count_however_long_the_quoted_prompt_is() {
                         &nodes,
                         MISSING_FILES_ROW_ID,
                         MISSING_FILES_ID,
-                        "Re-attach 1 file.",
-                        "Re-attach 1 file.",
+                        "Re-attach 1 missing file.",
+                        "Re-attach 1 missing file.",
                     );
                     assert_eq!(main.bottom(), reminder.top());
                     assert!(reminder.bottom() <= node_bounds(&nodes, COMPOSER_ID).top());
