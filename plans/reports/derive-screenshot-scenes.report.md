@@ -67,3 +67,45 @@ comparison tooling and these two groups only.
 Opus High caught stale wording, a redundant check and a possible race while waiting for the account to load. The setup
 now waits for Create SSH key itself. No in-app wording changed, so I skipped the text review. The whole-stack spec
 review was clean at `402696bf`.
+
+### Landing
+
+The screenshot comparison tool now includes every reference picture in the golden manifest without a manual entry for
+each. The three Settings scenes that missed their subjects on a small window are repaired too. This is maintainer
+tooling, so nothing changes in the app.
+
+This was the only plan in the round. Since the work was based, main had gained only plan queue updates and this plan's
+report, so nothing could interact with it. The rebase had no conflicts and left the change exactly as delivered. I made
+no fixes.
+
+I skipped both landing reviews. The executor's final review against the product's rules had already covered this same
+change and was clean, after the problems its earlier code review found were fixed. The review comparing the change with
+what main gained had nothing to compare, because main had gained only plan queue updates and this plan's report. I still
+read the whole change myself and found no problems.
+
+Nothing is left over from this landing.
+
+I ran no new runtime tests, because the code is the same as the executor tested. I reused these runs:
+
+- the tool's 51 script tests, which all passed on the final code (`33942440-354b-4d68-af2e-c2700d56323d`)
+- the real app captures for the group with the Tensorlake scene, which passed on the final code
+  (`b3cf4a95-4340-4320-bd13-bd7e2b33bca2`)
+- the real app captures for the group with the Notifications and Permissions scenes, which passed one revision earlier
+  (`132b9984-3fc7-4fc1-b410-b9bf3490fc82`). The executor reports that the last revision changed only how the Tensorlake
+  group reaches Create SSH key, so I counted that run too.
+
+I loaded the committed scene list with the landed tool, and it gave 413 reference picture names, matching the report.
+The spec check reported no errors and 371 warnings, the same number as at the previous landing. The instruction, TODO,
+Markdown formatting and whitespace checks passed. Main now matches the tree I checked, apart from status changes in the
+plan queue.
+
+I skipped the Rust tests and linter because no Rust code changed. I didn't regenerate the reference pictures because
+neither they nor their manifest changed.
+
+```sh
+python3 -B scripts/spec-for check
+python3 scripts/check-agents-md.py
+python3 -B scripts/todo-picker.py check
+dprint check <changed-Markdown>
+git diff --check <base> <tip>
+```

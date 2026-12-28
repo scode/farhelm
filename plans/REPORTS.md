@@ -104,3 +104,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`handle-closed-license-output`](reports/handle-closed-license-output.report.md) landed 2026-12-27 in #7056: Exit normally when a reader closes farhelm-desktop --licenses output.
 - [`qualify-uninstall-link-removal`](reports/qualify-uninstall-link-removal.report.md) landed 2026-12-27 in #7055: Protect unrelated Terminal commands in Mac removal advice.
 - [`codex-model-confirm-and-notices`](reports/codex-model-confirm-and-notices.report.md) landed 2026-12-28 in #7058, #7061, #7062: Show the selected Codex model immediately, confirm switches for Restart, and handle startup notices
+- [`derive-screenshot-scenes`](reports/derive-screenshot-scenes.report.md) landed 2026-12-28 in #7065: Derive screenshot comparisons from the golden catalog and repair three app scenes.
