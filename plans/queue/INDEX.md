@@ -3,6 +3,5 @@
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
 - [in-flight 65d846] `prompt-setting-help.md` — Choose Model, Effort and Permissions in the prompt strip and by command.
-- [landing e081ee] `copy-unavailable-drafts.md` — Copy unfinished messages while a host is offline.
 - [complete] `claude-host-proof.md` — Test direct Claude launch and recovery without a real account.
 - [complete] `folder-choice-feedback.md` — Ignore clicks on replaced Folder choices and explain folders skipped by Browse.
