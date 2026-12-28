@@ -186,7 +186,9 @@ the test in R-8E0C9.
   on (exceptions in detail).
 - R-A06TZ: A scrollable region whose content holds nothing focusable gets its own tab stop with an accessible name.
 - R-HHRNV: On macOS, regions holding only buttons need no extra tab stop. Tab and Shift+Tab reach a destructive
-  question's enabled answer buttons even with Keyboard navigation off.
+  question's enabled answer buttons even with Keyboard navigation off. Once focus is inside the approval region, Tab and
+  Shift+Tab also reach its enabled buttons and waiting request headers with Keyboard navigation off, except while a
+  raised tunnel warning is open (R-EN4P4).
 
 ## Rules
 
@@ -991,9 +993,14 @@ test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_i
 ### R-HHRNV: Button-only regions on macOS
 
 A question is destructive if it offers a danger-tier answer. The default Tab order includes text fields, pop-ups and all
-enabled answers to a destructive question, including Cancel. Keyboard-only users reach other buttons with the system's
-Keyboard navigation setting or Option-Tab. For Tab from chat to permission answers, see R-N40W8.
+enabled answers to a destructive question, including Cancel. Once focus is inside the approval region, Tab and Shift+Tab
+also reach its enabled buttons and waiting request headers with Keyboard navigation off, except while a raised tunnel
+warning is open (R-EN4P4). Keyboard-only users reach other buttons with the system's Keyboard navigation setting or
+Option-Tab. For Tab from chat to permission answers, see R-N40W8.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::tab_skips_buttons_unless_every_control_is_reached_and_option_tab_reaches_them,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::restricted_tab_walks_the_card_and_waiting_headers_on_the_page,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::restricted_tab_wraps_over_a_dialog_and_keeps_paused_answers_inert,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_approval_shortcut_stops_at_the_tunnel_warning,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::tab_can_leave_delete_even_when_buttons_are_skipped

@@ -1,7 +1,8 @@
 //! Which controls a plain Tab reaches, read from the platform for the GUI's focus coordinator.
 //!
-//! On macOS, Tab follows the system's Keyboard navigation setting as it did in WebKit, with one exception for
-//! destructive questions (R-HHRNV). The GUI handles that exception because only it knows what each button does.
+//! On macOS, Tab follows the system's Keyboard navigation setting. The GUI handles the exceptions for
+//! destructive questions and walks within the approval region (R-HHRNV) because it knows where focus started
+//! and which buttons belong to each question.
 //! With Keyboard navigation on or Option held, Tab reaches every control. Linux always follows that order.
 //!
 //! The read lives in this binary rather than the GUI crate because it needs platform code, and the GUI crates carry no

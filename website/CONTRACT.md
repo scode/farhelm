@@ -118,7 +118,7 @@ parts = ["global","feedback-announcements-help"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/approve-agent-requests.md"
-parts = ["launch-agent-options","open-url-and-tunnels","agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","harness-cursor","harness-grok","harness-custom"]
+parts = ["launch-agent-options","open-url-and-tunnels","agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","harness-cursor","harness-grok","harness-custom","keyboard-focus"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/keyboard-shortcuts.mdx"
