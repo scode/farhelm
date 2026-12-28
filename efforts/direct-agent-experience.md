@@ -37,6 +37,173 @@ the experimental indication visible.
 Defer a general terminology pass until the Farhelm interface leaves experimental status. Revisit where to show
 **Terminal** then. This decision leaves defaults, CLI selectors and saved launches alone.
 
+## Open a web link from its label
+
+In a remote Codex session the agent gave me a Markdown link labelled “Open the TODO planning picker”. I had to click to
+expand the line, find the address and then Cmd-click that. In the Farhelm interface the desktop already has both
+strings. Let me point at the label, check the destination and Cmd-click there. Keep the reply compact. Apply this
+equally to Antigravity and Codex, without special treatment for pickers, instructions to the model or changes to the
+wire, terminal interface or tunnel service.
+
+### Interaction
+
+Use `[Open the picker](http://127.0.0.1:5173/example/)` in the Mac app connected to a remote Linux host as the
+acceptance example. Only the blue label occupies transcript space. Hover doesn't change layout or add a Tab stop. It
+underlines the label, shows the pointing hand and presents the actual host, port and full browser destination beside the
+pointer. Include the existing warnings when the text suggests another destination. On Mac for remote loopback include
+the session host, tunnel hint and local alternative. Never fetch a preview or visit the URL on hover. Opening the picker
+can consume a single-use link.
+
+| Gesture on a qualifying label            | Result                                                                                             |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Plain click after disclosure             | Open the disclosed address in the local browser, including loopback on this Mac.                   |
+| Click before the preview appears         | Show the address next to that one label. The user can then click the address.                      |
+| Mac Cmd-click alone on remote loopback   | Ask for first-tunnel consent when needed, then open through the session tunnel. No local fallback. |
+| Other primary clicks                     | Follow printed URL routing on that platform. Shift alone has no special meaning.                   |
+| Right-click, including Mac Control-click | Show destination and link actions. The press itself never navigates, copies or toggles the row.    |
+| Drag from or across a label              | Select as today. No opening, expansion or menu on primary release.                                 |
+
+There is no timer. In “Open the picker or read the docs”, clicking the picker before the preview appears reveals only
+the picker's address, even if both labels point to the same place. Never open later on that click. Once the preview is
+visible, a single Cmd-click on the label suffices. Pressing or releasing Cmd during a click that would switch between
+opening locally and tunnelling cancels the click.
+
+Keep the label's destination available to assistive technology even when the hover is absent. Ordinary selection and
+Copy table still copy displayed text. A hover or menu never adds a URL to the copied row. An explicit **Copy link**
+copies just the complete serialized browser URL via the tracked clipboard writer, even in the warned case below. No
+Markdown wrapper, tunnel rewrite or automatic copy. Keep these URLs out of telemetry, diagnostics, durable menu state
+and real fixtures.
+
+### Boundaries and implementation
+
+Plan one desktop change in two ordered, independently testable PRs. Neither depends on the prompt strip. Include the
+relevant spec summaries, detail, enforcement references, module docs and change history with each behavior change.
+
+**1. Hover and primary action.** Amend `CONTRACT/direct-agents.md` (R-Z6HX9) and the GUI direct agent contract
+(R-99F5K). They currently require even a modified click to expand a differing label and allow ordinary printed web
+addresses to open without disclosure. Limit the new exception to validated Markdown web labels. Carry over R-EAST9,
+R-47Y29, R-Z0J91 and the destination visibility and warning rules in `CONTRACT/terminal-links.md`. Keep PTY settings and
+OSC behavior unchanged.
+
+- Keep the existing simple inline parser in `direct_agent/transcript.rs`. In `view.rs` and `links.rs::linked` use the
+  span's target and the painted label's range. Classify once for prose and cells. Require one complete printed HTTP(S)
+  match spanning the entire destination and `web_target(raw, true)`. Check the original bytes before normalization.
+  Preserve host escaping and isolation, plain stretches, adjacency to escapes, literal/unfinished syntax, pipe
+  boundaries, row and cell budgets, excerpt and clipping checks. Account for hidden target bytes in bounded recognition
+  work. Charge each hidden target once against the 8192 UTF-16 unit row budget. Decline competing URL or path matches
+  that cross the label boundary (e.g. `[https://example.org](https://example.net).invalid/path`). Never extract a
+  smaller URL from a refused destination or scan the label for a second action. Never cross a cell or concatenate two
+  spans into a destination.
+- A literal URL or a label identical to its URL keeps printed behavior. A non-web or ineligible differing label,
+  shortened path, or label whose text itself needs shortening keeps its existing reveal rules. Never launch `file://` or
+  custom schemes. A cut-off table hit stays inert. Keep the existing safe handling of an expanded non-web target. On
+  mixed lines expand only the disclosure controls' targets. Qualifying web labels stay compact and live even then.
+  Separate accessible expansion from visible expansion in `markdown_line` and its caller. Keep the full spoken target
+  once. Check fold keys, cell measurement, hit offsets, selection and copying against the actual visible spelling.
+- Distinguish a labelled web hit from both `LinkTarget::Label` (toggle) and printed web text. Carry the exact raw URL
+  and displayed claim, not just a normalized address. Share the grid model's `link_disclosure.rs` warning calculation
+  with a bounded single-label entry point. `LinkDisclosure::printed` deliberately skips warnings. Reuse address
+  comparison, disguised text, userinfo, incomplete evidence and differing-middle presentation. Don't fabricate terminal
+  cells. Keep the original link occurrence distinct from duplicates, including when identical words now point elsewhere.
+  Do the expensive disclosure work on hover, never for every row per frame.
+- Extend `TranscriptLinks` hover, tunnel lookup, `place_disclosure` and `DisclosureView` to require this panel even for
+  ordinary external and local links with no tunnel hint. Close **both** printed-address shortcuts in `click_visibility`
+  and `pressed` for this case. In `capture_press` save the occurrence, route and last fully presented, uncovered
+  disclosure generation before layer dismissal. A scheduled paint doesn't count. Only the first click in a series can
+  act. Distinguish a valid hit with no preview yet (including a pending Mac locality check) from a stale or blocked
+  gesture. The former reveals on matching release even if the preview arrived meanwhile. Neither can open. Respect
+  Escape, cover, holdback and lookup failure. If the panel cannot fit, offer the inline address on a deliberate click
+  and the warned menu copy below. Keep the Mac loopback refusal explanation alongside any such reveal, including while
+  Farhelm is checking where the session runs. Showing an address never authorizes opening it.
+- Return distinct reveal, handled and cancelled outcomes from `released`. Consume the gesture once, including the
+  subsequent row click. Don't call `toggle_line` for a web reveal. Its source-text key would expand unrelated links and
+  duplicate rows. Keep a transient reveal per occurrence in the view, keyed by full session, reply item, logical line or
+  table row and cell, and source span. Check the original spelling and target on refresh. Drop it on replacement,
+  withdrawal, eviction from the transcript or reset. Invalidate the affected sentence, metrics, table layout, selection
+  and hits together, preserving the scroll anchor. Use `line_toggled` to prevent the new address taking the same click.
+  Render it once with the existing printed-address checks and copy it only as displayed. Keep the label live. A second
+  reveal is idempotent.
+- On release revalidate the same live session, occurrence, label, raw target, geometry, route and disclosure generation
+  against the drawn hit. Don't require an intentionally dismissed popover to still exist. Cancel stale presses, drags
+  and repeat clicks. Hold until pointer movement after a toggle, drawer change, table pan, layout change or sticky
+  header substitution. Invalidate stale presses and disclosures on reuse. Recompute hover under a resting pointer on
+  ordinary vertical scroll, output following and gap changes. Unrelated updates elsewhere shouldn't cancel a valid hit.
+  Keep inert surfaces inert. Share `Destination::admit`, the parsed browser opener and `Tunnels::open`. A Mac loopback
+  of unknown locality cannot open until known. Linux opens locally without a locality lookup or tunnel hint. A failed
+  lookup, untunnelable Cmd-click (including port zero or raw URL over 4096 bytes), cancelled consent or failed tunnel
+  must never open locally. Allow a fresh deliberate local click when the existing rules allow it.
+
+**2. Context menu.** Add link actions for the same labelled hits. Leave right-click elsewhere unchanged. Extend the
+pointer-menu cases in the layers contract (R-MRDFC) and check `CONTRACT/keyboard-focus.md` for menu placement, focus and
+dismissal. Use the shared menu and `Anchor::at_point` attached to the live transcript hit. Don't enable the text
+editor's context menu. Preserve draft, focus return, selection, normal scrolling and existing table keys.
+
+- Replace the passive hover with a menu containing the same full destination, warnings and applicable hint. Right-click
+  works without a prior hover. The menu provides its own disclosure. Show **Copy link** and **Open in browser**
+  (explicitly local on remote loopback). Offer **Tunnel and open** only in the Mac app for eligible remote loopback.
+  Never offer an alternate route for a refused tunnel. Allow copy while locality is unknown, withholding navigation
+  until known and shown. If disclosure cannot fit, allow only explicit copy with the destination accessible and a clear
+  indication that it cannot be displayed in full. Never silently truncate a destination and enable opening.
+- Put the escaped, isolated `DisclosureView` above the shared menu items. Don't use the shortened menu header as proof
+  of visibility. Measure the entire panel including commands and help. Keep Copy first. When even the warning and Copy
+  command can't fit, allow no action. If locality is pending, keep this menu copy-only and let the user reopen it after
+  the check. No late change to what an arrow key selects.
+- Keep early navigation and Enter in order. Bind Enter to the available choice in that menu and execute it once as soon
+  as its first frame shows the required information. Never wait for another host response, activate a hidden command or
+  replay a key into another menu or the editor. Escape, replacement or invalidation cancels pending activation. A
+  pointer action needs a separate press on a visible command. Use shared highlight, Enter, Escape, outside-click
+  consumption and focus restoration. No action from the release that opened it. Bind to the occurrence and session, keep
+  placement fixed, dismiss on losing the anchor or hit validity, and revalidate on activation. A changed hint or route
+  invalidates prior presentation. Reuse the same visibility and opening checks as above with an explicit route for menu
+  actions. Don't synthesize a mouse event. Close the menu before raising the existing consent dialog. A stale action
+  must neither write the clipboard nor contact the host.
+
+### Spec compliance
+
+Make these changes with the implementation. Reconcile summaries, details, enforcement and dated decision history.
+
+- PR 1 replaces the confirmed line toggle in R-Z6HX9 only for eligible web labels. Record the single-address reveal, the
+  mixed-line exception and inert clipped hits. In the GUI direct agent rules R-99F5K and R-NFHM0 distinguish printed
+  addresses from labels requiring presentation on every platform, including the cancellation and hover rules above.
+  Preserve source-based folds for everything else, including closing an open line from a clipped toggle label. File
+  clicks remain independent. Keep R-47Y29's refusal with explanation when revealing a Mac loopback address.
+- PR 2 adds the menu and explicit copy to those rules. Amend R-47Y29 in `CONTRACT/open-url-and-tunnels.md` to accept the
+  same full Mac disclosure in the menu instead of prior hover, including ordered keyboard activation (R-G9FHQ). Keep
+  known locality and unchanged disclosure for primary opening. In the layers contract add the link occurrence to R-MRDFC
+  and opt into R-7W585. Use `Popover::menu`, `guards_auto_close` and `close_auto` on subject loss (R-REG31). Retain the
+  anchor if it merely moves (R-2805S, R-SH3DN). Close normally on user dismissal or action. Take a fresh focus return
+  mark before consent. Leave the Antigravity guide correction for docs refresh.
+- Preserve the existing shared route and error handling (R-SZ05K, R-6D18Q, R-KJ5VF, R-0GZCQ). Treat text as untrusted in
+  every presentation (R-BN9KY, R-07RYQ). Clear hover, menu and accessible data together on withdrawal. Preserve normal
+  copy (R-NZ6AQ), clipboard ordering (R-KB6F9) and file checks (R-1JGRX). Use the shared warning quote limit (R-MFT3Y)
+  without shortening the actual browser address. No new outbound access, host or wire changes, stored state, replay
+  requirements, website requests or installer changes. Old and resumed replies use the same parser.
+
+### Evidence for delivery
+
+- Add grid-model tests comparing the same label and destination through both warning paths. Cover neutral text,
+  misleading host and path, lookalikes, credentials, control escapes and long inputs. In `direct_agent/view.rs` test raw
+  versus serialized URLs, query and fragment preservation, balanced punctuation, adjacent and mixed labels, code, equal
+  text, invalid schemes, escaped targets, line limits and incomplete streamed syntax.
+- Extend `direct_agent/tests.rs`. Keep the escaped-target reveal regression. Add the picker example from a synthetic
+  assistant reply through real hit testing with the Mac platform seam and fake helm/browser. Assert no expansion, zero
+  opens on hover, one tunnel request with exact original URL after consent and zero GUI browser opens for a tunnel.
+  Verify the single rewritten open at the embedded helm's native opener. Exercise existing tunnel, refusal, stale and
+  failed reads, local session, non-Mac, ordinary web, plain click, Shift, Cmd plus another modifier, double-click, drag
+  and cancelled consent. No test should fetch a real picker.
+- Test absent, covered, dismissed and oversized disclosures, duplicate labels and changed targets between hover, press
+  and release. Exercise a wrapped label, scrolling away and back, reconnect and session switch. In `tests/tables.rs`
+  include partial clipping, sticky heading occlusion, pan, resize, a reused row and regular selection versus Copy table.
+  Assert the menu's exact actions, keyboard activation, focus restoration, one tracked write, no hidden URL in normal
+  copy and no navigation from a stale menu.
+- Force a paint and a locality result between press and release. Check only the clicked occurrence expands among
+  identical labels, including on repeated lines. Try Cmd changes in both directions, Control-click, early Down and
+  Enter, held Enter, Escape before paint and loss of the menu over a draft. Assert no submission. Test the warned copy
+  with a long synthetic URL, superseding a pending file copy, and no write if the warning itself is covered.
+- Run affected grid, direct-agent, table, layer and tunnel tests through the recorder plus GUI, spec and text checks.
+  Compare a compact reply before and during hover and with the menu open at normal and narrow width. Demonstrate that a
+  local browser and a tunnel cannot both open for one gesture.
+
 ## Harness identity in the prompt strip
 
 I want to see which agent will take my prompt even before it reports settings. The same model can run under different
@@ -479,9 +646,9 @@ match.
 - In the attachment row, tool title and reply, shorten long paths in the middle to keep the filename visible. Preserve
   the full text on expansion. Don't infer that a relative path and a file URI refer to the same file.
 - Show Markdown quotes, emphasis, code and links readably, including the agent's quoted interpretation of a recording. A
-  compact label can disclose the full target. It can't open a hidden destination. Keep `file://` links inert. Preserve
-  existing checks on fully displayed web addresses and file paths, escaping and copy of visible text (R-Z6HX9). Keep
-  approval details exact throughout.
+  web label opens only after [destination disclosure](#open-a-web-link-from-its-label). Other compact labels still
+  reveal their targets. Keep `file://` links inert. Preserve existing checks on fully displayed web addresses and file
+  paths, escaping and copy of visible text (R-Z6HX9). Keep approval details exact throughout.
 
 ### Tables in replies
 

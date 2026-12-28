@@ -49,6 +49,11 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- **Open Markdown web links directly from the label in the Farhelm interface.** Show the actual destination on hover.
+  Let me Cmd-click a remote picker through a tunnel without expanding the line first. Include right-click actions and
+  preserve drag selection. Follow “Open a web link from its label”. Effort: `efforts/direct-agent-experience.md`. Plan:
+  `plans/queue/direct-agent-web-labels.md`.
+
 - **Show the harness first in the Farhelm prompt strip.** Put the green name over the elbow with the logo to its right
   on a tinted background, then Model in the same color as Effort and Permissions. Preserve effort spelling (`xhigh`).
   Follow “Harness identity in the prompt strip” and its mockup. Effort: `efforts/direct-agent-experience.md`. Plan:
