@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`settings-consent`](reports/settings-consent.report.md) landed 2026-12-26 in #6888: Keep explanations separate from consent.
 - [`replace-history`](reports/replace-history.report.md) landed 2026-12-26 in #6894: Explain conversation loss in Replace with.
 - [`visible-yolo`](reports/visible-yolo.report.md) landed 2026-12-26 in #6923: Show a switch to YOLO before launching.
 - [`resize-history`](reports/resize-history.report.md) landed 2026-12-26 in #6926: Keep terminal history when resizing.
