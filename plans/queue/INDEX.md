@@ -11,5 +11,5 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `direct-agent-web-labels.md` — Open Markdown web links from their labels in Farhelm replies, including Cmd-click through a tunnel on Mac.
 - [complete] `indent-work-summaries.md` — Indent work summaries and their expanded details so replies stand out.
 - [complete] `codex-context-meter.md` — Show context used in Codex sessions and retain the reading through supervisor updates.
-- [in-flight 608797] `conversation-recovery-messages.md` — Explain why a chat can't be restored and what Delete would remove.
+- [complete] `conversation-recovery-messages.md` — Explain why a chat can't be restored and what Delete would remove.
 - [complete] `delete-refusal-messages.md` — Distinguish an exited shell awaiting cleanup from an unreachable helper when Delete refuses.
