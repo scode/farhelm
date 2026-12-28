@@ -140,13 +140,17 @@ console.log("CLI", cli, "Deno", Deno.version.deno);
 
 // A zero exit from libtest also means no test matched. Require an actual pass for each peer.
 for (const backend of ["scripted", "sdk"]) {
+  const cases = ["joined_denial"];
+  if (backend === "scripted") cases.push("scripted_recovery", "scripted_gap", "scripted_limits", "scripted_lifetime");
   const result = await new Deno.Command("/client", {
-    args: ["--ignored", "--exact", "joined_denial", "--nocapture"],
+    args: ["--ignored", "--exact", ...cases, "--test-threads=1", "--nocapture"],
     clearEnv: true,
     env: { ...env, FH_PROOF_BACKEND: backend },
     stderr: "inherit",
   }).output();
   const report = new TextDecoder().decode(result.stdout);
   console.log(backend, report);
-  if (!result.success || !report.includes("test joined_denial ... ok")) throw new Error(backend + " denial failed");
+  if (!result.success || cases.some((name) => !report.includes(`test ${name} ... ok`))) {
+    throw new Error(backend + " proof failed");
+  }
 }

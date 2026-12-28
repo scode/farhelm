@@ -29,6 +29,14 @@ and attaches a replacement to the same host. Only the replacement denies the Wri
 one denial as a tool error. The file must be absent. The helper stays alive throughout. This says nothing about cold
 resume or a future supervisor driver.
 
+The scripted peer also holds a child decision through a split frame, input backpressure and lost receipts. It records
+effects independently so the client can distinguish a pipe write from an applied answer. The helper limits each line to
+8192 bytes before LF, four corrections to 4096 bytes total, receipts to the last four commands and snapshot state to 434
+bytes. These are fixture limits. An interrupt can bypass the correction budget but cannot overtake bytes already queued
+at the host. After journal eviction only a complete, current snapshot can restore the question. History stays
+incomplete. A stale answer cannot settle a withdrawn callback. A separate case kills the helper and checks that the
+session owner still has to stop a surviving descendant after host exit.
+
 The runner removes its temporary directory and container on exit and keeps the recorder's evidence. If interrupted use
 the exact names it printed with `podman rm --force --ignore <container>` and `rm -r -- <staging-directory>`. The pinned
 Ubuntu image stays in the shared Podman cache for the environment tests.

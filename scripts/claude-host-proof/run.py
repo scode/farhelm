@@ -52,11 +52,13 @@ def scripted(client: Path, home: Path) -> int:
         print("COULD NOT RUN: scripted recovery requires Deno", file=sys.stderr)
         return 77
     # libtest returns success for an empty selection too.
-    listed = subprocess.check_output([client, "--list", "--ignored", "--exact", "joined_denial"], text=True)
-    if "joined_denial: test" not in listed.splitlines():
-        raise ValueError("missing joined_denial test")
-    return record("scripted host denial", [
-        str(client), "--ignored", "--exact", "joined_denial", "--nocapture",
+    cases = ["joined_denial", "scripted_recovery", "scripted_limits", "scripted_gap", "scripted_lifetime"]
+    listed = subprocess.check_output([client, "--list", "--ignored"], text=True)
+    for case in cases:
+        if f"{case}: test" not in listed.splitlines():
+            raise ValueError(f"missing {case} test")
+    return record("scripted host recovery", [
+        str(client), "--ignored", "--exact", *cases, "--test-threads=1", "--nocapture",
     ], {
         "PATH": "/usr/bin:/bin", "HOME": str(home),
         "FH_PROOF_DENO": str(Path(runtime).resolve()), "FH_PROOF_DIR": str(HERE),
