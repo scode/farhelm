@@ -20,7 +20,6 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`remove-prompt-strip-exp`](reports/remove-prompt-strip-exp.report.md) landed 2026-12-27 in #7052: Remove `· exp` from the Farhelm prompt strip
 - [`qualify-uninstall-link-removal`](reports/qualify-uninstall-link-removal.report.md) landed 2026-12-27 in #7055: Protect unrelated Terminal commands in Mac removal advice.
 - [`codex-model-confirm-and-notices`](reports/codex-model-confirm-and-notices.report.md) landed 2026-12-28 in #7058, #7061, #7062: Show the selected Codex model immediately, confirm switches for Restart, and handle startup notices
-- [`keep-modal-window-controls`](reports/keep-modal-window-controls.report.md) landed 2026-12-28 in #7076: Keep the window title bar usable over dialogs.
 - [`contain-modal-input-focus`](reports/contain-modal-input-focus.report.md) landed 2026-12-28 in #7077: Keep input-method text inside the active dialog, question or menu.
 - [`scroll-dialog-messages`](reports/scroll-dialog-messages.report.md) landed 2026-12-28 in #7079: Make long dialog messages scrollable from the keyboard by default.
 - [`rank-usable-launcher-results`](reports/rank-usable-launcher-results.report.md) landed 2026-12-28 in #7081: Rank matching agents above unavailable folder choices in launcher search.
