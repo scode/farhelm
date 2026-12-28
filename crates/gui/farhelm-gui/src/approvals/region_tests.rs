@@ -12,6 +12,8 @@
 //! Several tests drive the region as a user does, where the old app's layout spec did: with the keyboard, the wheel and
 //! window resizes, with a dialog open, and in the real main window.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use farhelm_helm_client::Method;
@@ -1401,6 +1403,123 @@ fn on_copy_id(cx: &mut VisualTestContext, id: &str) {
     assert_eq!(focused_id(cx), Some(format!("approval-{id}-from-copy")));
 }
 
+/// Three short requests give us two distinct waiting headers and no intervening scroll stops.
+/// Inject the default Mac setting even on Linux so both platforms exercise the same walk.
+fn restricted_requests(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    test_support::follow(
+        cx,
+        &Rc::new(Cell::new(focus::TabReach::TextFieldsAndPopups)),
+    );
+    push(helm, &["first", "second", "third"].map(short_request), &[]);
+    settle(cx);
+    test_support::advance(cx, ARM_DELAY);
+    assert!(answers_presses(cx, "approval-first-answer-allow"));
+    assert!(answers_presses(cx, "approval-first-answer-deny"));
+}
+
+/// Check every stop along the way. Searching for just the last header would miss a skipped answer.
+#[track_caller]
+fn step_to(cx: &mut VisualTestContext, key: &str, target: &str) {
+    keys(cx, key);
+    assert_eq!(focused_id(cx).as_deref(), Some(target), "after {key}");
+}
+
+/// The card and its waiting list have the same order on the page and over a dialog.
+const REQUEST_STOPS: [&str; 5] = [
+    "approval-first-from-copy",
+    "approval-first-answer-allow",
+    "approval-first-answer-deny",
+    "approval-second-waiting",
+    "approval-third-waiting",
+];
+
+/// The shortcut lets the user walk the card, but it must leave the page's Tab order intact.
+/// Ordinary page buttons still get skipped on the way out. Option-Shift-Tab can enter from the page.
+#[gpui::test]
+fn restricted_tab_walks_the_card_and_waiting_headers_on_the_page(cx: &mut TestAppContext) {
+    let (mut helm, cx) = interrupted_window(cx);
+    restricted_requests(&mut helm, cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("session-card-restart"));
+    keys(cx, FOCUS_APPROVAL_CHORD);
+    on_copy_id(cx, "first");
+    for target in &REQUEST_STOPS[1..] {
+        step_to(cx, "tab", target);
+    }
+    keys(cx, "tab");
+    assert!(!test_support::focus_in(cx, "approval-region"));
+    let page = test_support::focused_handle(cx);
+    // The interrupted session is the last non-button stop on the page. Moving back to it
+    // from the page must skip even the waiting headers that were just reachable.
+    step_to(cx, "shift-tab", "session-interrupted-card");
+    keys(cx, "tab");
+    assert!(focused(cx, &page));
+    // Ordinary buttons can precede the first field. Approach the region from
+    // its immediate neighbor to test Option-Tab without assuming their order.
+    keys(cx, FOCUS_APPROVAL_CHORD);
+    on_copy_id(cx, "first");
+    keys(cx, "alt-shift-tab");
+    assert!(!test_support::focus_in(cx, "approval-region"));
+    step_to(cx, "alt-tab", "approval-first-from-copy");
+    tab_to(cx, "approval-third-waiting");
+    for target in REQUEST_STOPS.iter().rev().skip(1) {
+        step_to(cx, "shift-tab", target);
+    }
+    step_to(cx, "shift-tab", "session-interrupted-card");
+    assert!(helm.commands().is_empty());
+}
+
+/// A dialog underneath must neither take Tab from the cards nor send it there. Choosing a header
+/// moves focus to the new Copy ID, and its answers stay reachable throughout the accidental-press
+/// guard. The same Enter that does nothing during the pause must answer once the pause ends.
+#[gpui::test]
+fn restricted_tab_wraps_over_a_dialog_and_keeps_paused_answers_inert(cx: &mut TestAppContext) {
+    let (mut helm, cx) = interrupted_window(cx);
+    restricted_requests(&mut helm, cx);
+    cx.update(|window, cx| {
+        let mark = focus::Mark::take(cx);
+        crate::prompt::ask(
+            test_support::question("alpha"),
+            None,
+            &mark,
+            |_, _, _| panic!("deleted"),
+            window,
+            cx,
+        )
+    })
+    .expect("Delete opened");
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    step_to(cx, "tab", "prompt-cancel");
+    step_to(cx, "shift-tab", "prompt-confirm");
+    keys(cx, FOCUS_APPROVAL_CHORD);
+    on_copy_id(cx, "first");
+    for target in REQUEST_STOPS.iter().rev() {
+        step_to(cx, "shift-tab", target);
+    }
+    for target in &REQUEST_STOPS[1..] {
+        step_to(cx, "tab", target);
+    }
+    step_to(cx, "tab", "approval-first-from-copy");
+    step_to(cx, "shift-tab", "approval-third-waiting");
+    keys(cx, "enter");
+    settle(cx);
+    on_copy_id(cx, "third");
+    step_to(cx, "tab", "approval-third-answer-allow");
+    let deny = "approval-third-answer-deny";
+    step_to(cx, "tab", deny);
+    assert!(!answers_presses(cx, deny));
+    keys(cx, "enter");
+    assert!(any_open(cx));
+    assert!(helm.commands().is_empty());
+    test_support::advance(cx, ARM_DELAY);
+    assert!(answers_presses(cx, deny));
+    assert_eq!(focused_id(cx).as_deref(), Some(deny));
+    keys(cx, "enter");
+    let (_, body) = one_command(&mut helm, Method::Post, "/api/approvals/third");
+    assert_eq!(body, json!({"answer": "deny"}));
+    assert!(any_open(cx));
+}
+
 /// Keyboard answers, expiry racing an answer (410), and withdrawal without a reply all hand focus to the
 /// next Copy ID. Once only the late notice is left, the user gets the page control back, or Cancel if
 /// the shortcut was pressed on Delete. The next Enter must never delete the session.
@@ -1561,6 +1680,8 @@ fn raise_warning(cx: &mut VisualTestContext) -> layers::LayerId {
 
 /// The shortcut must not reach behind the trust decision, even if another layer covers the warning.
 /// A visible part of the card beside the warning still accepts clicks without taking focus.
+/// If focus lands on the card anyway, restricted Tab must go to the warning's scroll stop in
+/// either direction. Only Option-Tab reaches the warning's ordinary buttons in this mode.
 #[gpui::test]
 fn the_approval_shortcut_stops_at_the_tunnel_warning(cx: &mut TestAppContext) {
     let (mut helm, cx) = interrupted_window(cx);
@@ -1570,6 +1691,7 @@ fn the_approval_shortcut_stops_at_the_tunnel_warning(cx: &mut TestAppContext) {
     settle(cx);
     keys(cx, FOCUS_APPROVAL_CHORD);
     on_copy_id(cx, "first");
+    let copy = test_support::focused_handle(cx);
     keys(cx, "escape");
     assert_eq!(focused_id(cx).as_deref(), Some("session-card-restart"));
     let warning = raise_warning(cx);
@@ -1584,6 +1706,19 @@ fn the_approval_shortcut_stops_at_the_tunnel_warning(cx: &mut TestAppContext) {
         Some(expected)
     );
     assert!(focused(cx, &cancel));
+    test_support::follow(
+        cx,
+        &Rc::new(Cell::new(focus::TabReach::TextFieldsAndPopups)),
+    );
+    for key in ["tab", "shift-tab"] {
+        test_support::request_focus(cx, &copy);
+        on_copy_id(cx, "first");
+        step_to(cx, key, "prompt-body-stop");
+        step_to(cx, key, "prompt-body-stop");
+    }
+    step_to(cx, "alt-tab", "prompt-cancel");
+    step_to(cx, "alt-tab", "prompt-confirm");
+    step_to(cx, "alt-shift-tab", "prompt-cancel");
     let save = test_support::handle(cx);
     let (dialog, _, _) = test_support::open_dialog(cx, vec![("save", save.clone())], &save);
     assert!(test_support::is_open(cx, warning) && focused(cx, &save));

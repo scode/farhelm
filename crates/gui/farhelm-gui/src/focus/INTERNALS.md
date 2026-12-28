@@ -1,7 +1,6 @@
 # Keyboard and focus: internals
 
-Rules for changing the focus coordinator and the keymap themselves: how presses decide focus on each platform, the
-guards around closing layers, how the keystroke interceptor orders its work, and the GPUI traps behind them.
+Focus rules, dismissal guards, keystroke order and GPUI traps.
 
 ## Summary
 
@@ -102,11 +101,13 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::a_right_or_middle_press_on_the_p
 
 ### R-MC09V: Tab reach per platform
 
-On macOS check Keyboard navigation on each Tab or Shift+Tab. Off by default, it limits both to text fields, pop-ups and
-enabled answers to destructive questions (R-HHRNV). With it on, with Option held or on Linux, both reach every control.
-Chat handles Tab to permission answers first (R-7Q1B1).
+Read macOS Keyboard navigation on every Tab or Shift+Tab. Off by default, it limits both to text fields, pop-ups and
+enabled answers to destructive questions. A walk starting inside the approval region also reaches its buttons and
+waiting headers under R-HHRNV. With it on, with Option or on Linux, both reach all controls. Chat handles Tab to
+permission answers first (R-7Q1B1).
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::the_tab_setting_is_read_on_every_press,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::restricted_tab_walks_the_card_and_waiting_headers_on_the_page,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::tab_can_leave_delete_even_when_buttons_are_skipped,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::tab_skips_buttons_unless_every_control_is_reached_and_option_tab_reaches_them
 

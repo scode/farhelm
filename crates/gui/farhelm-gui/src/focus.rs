@@ -84,9 +84,9 @@
 //!   built against WebKitGTK but was released only for the Mac, so there is no shipped behavior to keep, and a click
 //!   follows the platform.
 //! - **Which controls Tab reaches** ([`TabReach`]). On macOS, Tab follows the system's Keyboard navigation setting
-//!   except for answers to destructive questions (R-HHRNV). With it off, Tab otherwise skips buttons, and
-//!   Option-Tab reaches every control; with it on, Tab reaches every control. Linux has no such setting, and Tab
-//!   reaches every control there. The desktop binary supplies how to read the setting ([`follow_tab_reach`]), and the
+//!   except for answers to destructive questions and walks inside the approval region (R-HHRNV). With it off,
+//!   Tab otherwise skips buttons. Option-Tab or turning the setting on reaches every control. Linux has no setting and
+//!   Tab reaches every control there. The desktop binary supplies how to read the setting ([`follow_tab_reach`]), and the
 //!   coordinator reads it on every Tab and Shift+Tab press, as WebKit follows the setting's change at once: the user
 //!   can flip it from the keyboard (Control-F7 by default) without leaving the app. The migration's orchestrator
 //!   decided this on 2026-11-13, under the rule that the GPUI app ports the old one rather than redesigning it: the Mac
@@ -156,7 +156,7 @@ pub enum TabReach {
     /// Every focusable control, buttons included: Linux, and macOS with the system's Keyboard navigation setting on.
     EveryControl,
     /// With Keyboard navigation off (the macOS default), Tab skips buttons except for
-    /// answers to destructive questions (R-HHRNV).
+    /// answers to destructive questions and walks within the approval region (R-HHRNV).
     TextFieldsAndPopups,
 }
 
@@ -2181,8 +2181,8 @@ fn apply_and_reveal(target: Move, window: &mut Window, cx: &mut App) {
 /// (R-FSJA7: every modal dialog keeps Tab within its controls, and R-KR9GC: inside a dialog or menu focus stays
 /// inside), except a popover that lets Tab through, whose controls Tab walks in the page's order ([`walk_through`]),
 /// and a walk starting in the approval region (R-EN4P4).
-/// With `every` false, ordinary buttons are skipped ([`TabReach::TextFieldsAndPopups`]). Option-Tab and
-/// [`TabReach::EveryControl`] pass `true`.
+/// With `every` false, skip ordinary buttons except on walks inside the approval region (R-HHRNV).
+/// Option-Tab and [`TabReach::EveryControl`] pass `true`.
 ///
 /// When no stop qualifies (a dialog of ordinary buttons only, with Tab reaching text fields only), focus stays where it
 /// was: moving it to the dialog itself would let a following Enter press the dialog's main action from a Cancel the
@@ -2208,14 +2208,17 @@ fn step(forward: bool, every: bool, window: &mut Window, cx: &mut App) {
 /// [`step`]'s focus move, without the scroll into view.
 fn walk(forward: bool, every: bool, window: &mut Window, cx: &mut App) {
     let mut trap = layers::trap(window, cx);
-    // A dialog's own Tab still skips the cards. Only a walk starting on a card borrows the
-    // region's boundary, and never under the raised warning (R-EN4P4).
+    // R-HHRNV: restricted Tab gets approval buttons only from inside the region. Check
+    // the destination too so leaving the cards doesn't admit page buttons.
+    let approval = layers::approval_container(window, cx).filter(|region| {
+        region.contains_focused(window, cx) && !layers::above_approval_region_open(window, cx)
+    });
+    // Over a dialog or menu, borrow the region's boundary. On the page the
+    // walk can leave as usual. A raised warning keeps its own trap (R-EN4P4).
     if trap.is_some()
-        && !layers::above_approval_region_open(window, cx)
-        && let Some(region) = layers::approval_container(window, cx)
-        && region.contains_focused(window, cx)
+        && let Some(region) = &approval
     {
-        trap = Some(region);
+        trap = Some(region.clone());
     }
     if let Some(through) = layers::tab_through(window, cx)
         && walk_through(&through, trap.as_ref(), forward, every, window, cx)
@@ -2239,7 +2242,13 @@ fn walk(forward: bool, every: bool, window: &mut Window, cx: &mut App) {
         let inside = trap
             .as_ref()
             .is_none_or(|trap| trap.contains_focused(window, cx));
-        if inside && (every || !skip_button(focused.as_ref(), window, cx)) {
+        if inside
+            && (every
+                || !skip_button(focused.as_ref(), window, cx)
+                || approval
+                    .as_ref()
+                    .is_some_and(|region| region.contains_focused(window, cx)))
+        {
             return;
         }
         if seen.contains(&focused) {
@@ -2343,7 +2352,8 @@ fn walk_through(
     true
 }
 
-/// Which buttons the restricted Mac Tab order skips, including when walking through a popover.
+/// Buttons the restricted Mac Tab order normally skips, including in popovers.
+/// [`walk`] makes an exception for stops within the starting approval region.
 fn skip_button(focused: Option<&FocusHandle>, window: &Window, cx: &App) -> bool {
     matches!(
         focused.and_then(|handle| control_kind(handle, window, cx)),

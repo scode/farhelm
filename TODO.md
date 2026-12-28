@@ -75,10 +75,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   prompt whose text remains in history. From plan `returned-prompt-missing-file-row`. Plan:
   `plans/queue/accurate-recall-hints.md`.
 
-- **Let Tab reach all approval controls on a default Mac.** Once focus enters the card, let Tab and Shift+Tab reach its
-  buttons and waiting request headers regardless of Keyboard navigation. Preserve the raised warning's focus order. From
-  plan `approval-card-focus-and-shortcut`. Plan: `plans/queue/tab-through-approval-requests.md`.
-
 - **Keep approval focus return off immediate Discard actions.** Mark kept recording Discard in the bar and banners and
   unsaved-changes Discard buttons by effect independent of color. Align the internal Settings example in R-XY93X. Limit
   this to existing safe returns under R-EN4P4. From plan `approval-card-focus-and-shortcut`. Plan:
