@@ -4,6 +4,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-28 (R-BTVHC) The maintainer kept Cancel as the starting answer on the two new-host confirmations in plan
+  `safe-approval-return`. Returning from an approval card to Cancel could lose writing still recoverable after Continue.
+  Back can restore a sandbox name, and a refusal can bring back an SSH destination and alias. The maintainer chose a
+  neutral destination for that return.
+
 - 2026-12-26 (R-TRBNN) The maintainer closed the gap that left SSH Remove showing progress forever on late failure.
   Confirmed Forget also hands off to the host row after 20 seconds and clears the earlier refusal. The maintainer
   adopted Q2 and Q3 in `product-council/decisions/2026-12-26-host-commands-do-not-wait-review.md`.

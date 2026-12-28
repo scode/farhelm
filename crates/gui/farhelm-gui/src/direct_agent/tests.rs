@@ -35,9 +35,9 @@ use farhelm_proto::direct_agent::{
 use farhelm_proto::ui_channel::CollectionState;
 use gpui::{
     AppContext as _, ClipboardEntry, ClipboardItem, ClipboardString, Context, Entity,
-    ExternalPaths, FileDropEvent, Image, ImageFormat, IntoElement, Modifiers, MouseButton,
-    ParentElement, Render, SharedString, Styled, TestAppContext, VisualTestContext, Window, div,
-    px,
+    ExternalPaths, FileDropEvent, Image, ImageFormat, InteractiveElement as _, IntoElement,
+    Modifiers, MouseButton, ParentElement, Render, SharedString, Styled, TestAppContext,
+    VisualTestContext, Window, div, px,
 };
 
 use super::transcript::{DrawerHead, FoldKey};
@@ -132,7 +132,12 @@ impl Render for Pane {
             } else {
                 pane.child(anchor.track())
             })
-            .child(test_support::button(AFTER_ID, &self.after));
+            .child(test_support::button(AFTER_ID, &self.after))
+            // The main window handles this shortcut above the surface. Exercise the same binding
+            // and the approval region's own choice of where to land.
+            .on_action(|_: &crate::actions::FocusApprovalCard, window, cx| {
+                focus::focus_approval_card(window, cx);
+            });
         root::wrap(content, &self.root, window, cx)
     }
 }

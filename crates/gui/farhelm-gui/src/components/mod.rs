@@ -728,16 +728,15 @@ fn focus_ring(insets: Edges<Pixels>, ink: theme::Token) -> Div {
         .border_color(theme::color(ink))
 }
 
-/// Make `stop`, the box drawn under `id`, a focus stop on `focus`, a handle its caller owns: a tab stop with `role` and
-/// `label` as its accessible role and name, and `ring` while the keyboard has put focus on it. It takes no keys. The
-/// ring, role and Tab reach every stop shares, scroll stops included ([`scroll_stop`] is this plus the scroll keys), so
-/// they cannot drift apart.
+/// Give a resting place a name, role and keyboard focus ring. The caller owns the handle.
+/// A regular stop participates in Tab and pointer focus. [`return_stop`] uses this same
+/// presentation on a non-Tab handle reached only through focus recovery.
 ///
 /// Use it for a stop that is a place for focus to rest rather than a region to scroll: a session pane's interrupted
 /// card, which is home while it shows (R-KE5VJ). When that card outgrows its area, the area around it scrolls
-/// ([`scroll_from_controls`], R-Q56DY). The handle is the caller's, made with
-/// `.tab_stop(true)`, because such a stop must be able to be home before it is first drawn: the pane makes the card
-/// home ([`focus::set_home`]) as it learns the card is to show, and a handle kept in the stop's element state would not
+/// ([`scroll_from_controls`], R-Q56DY). The handle is made with `.tab_stop(true)`, except for [`return_stop`]. It is the
+/// caller's because such a stop must be able to be home before it is first drawn: the pane makes the card home
+/// ([`focus::set_home`]) as it learns the card is to show, and a handle kept in the stop's element state would not
 /// exist until the card's first frame. Focus reaches it once a frame draws it, since the coordinator gives no focus to
 /// a home the frame on screen does not draw. Use [`scroll_stop`] instead for a region whose content scrolls and holds
 /// nothing focusable (R-A06TZ), whose handle is its own, or [`scroll_stop_on`] for
@@ -746,8 +745,8 @@ fn focus_ring(insets: Edges<Pixels>, ink: theme::Token) -> Div {
 /// It makes nothing focusable but `focus` and draws nothing focusable inside the stop. Controls the caller draws inside
 /// it (the card's buttons) keep their own stops, which come after it in Tab order, since GPUI orders Tab by paint
 /// order, and their own keys, since it takes none; its ring shows only while the stop itself holds focus. Like a scroll
-/// stop it counts as a text field for Tab reach (`focus::OnPress::Focus`, which also has a press of any mouse button on
-/// the stop's own space focus it), and it draws no hover help: the caller adds its own if it wants one.
+/// stop a regular stop counts as a text field for Tab reach (`focus::OnPress::Focus`, which also has a press of any
+/// mouse button on the stop's own space focus it), and it draws no hover help: the caller adds its own if it wants one.
 #[allow(
     clippy::too_many_arguments,
     reason = "one stop's parts, each drawn once; a struct would only repeat them"
@@ -762,8 +761,33 @@ pub(crate) fn focus_stop(
     window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
-    let press = focus::OnPress::Focus;
+    // A return-only stop uses the same visual and accessibility contract. Clicking it
+    // must not pull focus from a field inside it or add a new way to reach the stop.
+    let press = if focus.tab_stop {
+        focus::OnPress::Focus
+    } else {
+        focus::OnPress::KeepReturnStop
+    };
     stop_pressed(stop, id, focus, role, label, ring, press, window, cx)
+}
+
+/// A place for focus to rest when even the editor's input accepts Enter as submission.
+/// Keep the visible ring and accessible name of a focus stop without adding another Tab
+/// step or taking pointer focus from a child. The enclosing editor must leave Enter inert here.
+#[allow(clippy::too_many_arguments, reason = "same parts as focus_stop")]
+pub(crate) fn return_stop(
+    stop: Stateful<Div>,
+    id: &str,
+    focus: &FocusHandle,
+    role: Role,
+    label: SharedString,
+    ring: Ring,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    debug_assert!(!focus.tab_stop);
+    focus::card_fallback(focus, window, cx);
+    focus_stop(stop, id, focus, role, label, ring, window, cx)
 }
 
 /// [`focus_stop`] with the caller's choice of what a press on it does to focus.
@@ -782,7 +806,7 @@ fn stop_pressed(
     window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
-    debug_assert!(focus.tab_stop, "a focus stop's handle must be a tab stop");
+    debug_assert_eq!(focus.tab_stop, press != focus::OnPress::KeepReturnStop);
     let palette = theme::palette(cx);
     let ringed = focus::shows_ring(focus, window, cx);
     let stop = stop

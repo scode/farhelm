@@ -195,6 +195,13 @@ impl DialogFrame {
         self
     }
 
+    /// Call after `close` when the header would immediately drop an edit. A header that
+    /// asks first remains a valid return from an approval request.
+    pub(crate) fn close_discards(mut self, discards: bool) -> Self {
+        self.close = self.close.map(|close| close.discards(discards));
+        self
+    }
+
     /// A one-line summary under the title (the old `.dialog-summary`): app wording as a string, or a
     /// [`HostSentence`](crate::host_text::HostSentence) when it names a host value (the session a delete removes).
     pub fn summary(mut self, summary: impl Into<Line>) -> Self {

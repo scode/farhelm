@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-28 (R-DBKX9) The maintainer kept immediate dismissal for Rename, including group and quick-launch naming, in
+  plan `safe-approval-return`. Enter on the name saves it, so the field itself wouldn't be a safe place to return from
+  an approval card after skipping Cancel.
+
 - 2026-12-28 (R-MRDFC, R-7W585) The transcript web link menu stays at the pointer's opening position while its link
   remains live. A reply can disappear while the user is choosing a command. To keep Enter out of the draft in that case,
   extend the 2026-12-26 list of guarded menus to include this one. This follows from the maintainer's menu choices in
@@ -98,6 +102,11 @@ retired: R-3EVZS
   the hook already ran for exactly the closes the user aims at a layer.
 
 ## Presses on an approval card
+
+- 2026-12-28 (R-EN4P4) In plan `safe-approval-return` the maintainer chose to keep Enter from either discarding or
+  submitting edits when focus skips an exit that would lose them. The nearest button can be Save. On the page, Enter at
+  home can submit a direct agent's optional answer once the pause expires. The maintainer accepted the extra navigation
+  to get back to Cancel.
 
 - 2026-12-24 (R-EN4P4, R-YNWCW): the maintainer decided "Ignore stray input everywhere" ("a press counts only for what
   it began on, the second half of a double-click never answers a question, a menu closes if its items change, and a held

@@ -2,7 +2,7 @@
 summary = "The prompt: the one way to ask a question; answers act on the frozen value the question showed; centered, anchored and inline presentations; fallible answers."
 depends = ["crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/store"]
 implements = ["destructive-consent","keyboard-focus","desktop-chrome-and-ui","helm-connection"]
-implements_rules = ["R-2PHC8","R-2743Q","R-M0DN7","R-HGHZ2","R-W3WBW","R-G2CDR"]
+implements_rules = ["R-07RYQ","R-2PHC8","R-2743Q","R-M0DN7","R-HGHZ2","R-1QBY8","R-V6G9Y","R-W3WBW","R-G2CDR"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/prompt_tests.rs"
@@ -77,8 +77,8 @@ never on what is current when the answer arrives.
   fallback per R-GN61V).
 - R-DQ0GN: An option set on a question asked a way that ignores it fails a debug build.
 - R-0WP18: A question is centered over a veil, anchored beside its control, or inline in its owner, with the same rules.
-- R-BTVHC: Centered and anchored questions register Cancel as their layer's safe-return control, so returning focus from
-  an approval card never lands on an answer marked destructive.
+- R-BTVHC: Centered and anchored questions register Cancel for return from an approval card unless it drops unsaved
+  writing, in which case they supply a neutral destination (R-EN4P4).
 - R-4F46F: An inline question is not a layer; it takes focus unless the user moved on, and returns it inside its owner.
 - R-KB8RG: Escape on an inline question is Cancel and does not reach the owner's dialog.
 - R-930QX: Enter or Space on an inline question's answer other than Cancel acts only when the whole answer is in view in
@@ -344,14 +344,17 @@ test:crates/gui/farhelm-gui/src/prompt_tests.rs::the_yolo_question_does_not_open
 
 ### R-BTVHC: Returning to a question from an approval card
 
-Even when a question starts on its confirming answer (R-YNKQ8), focus returning from an approval card (R-EN4P4) goes to
-Cancel if the question's prior control is gone or destructive. Cancel stays focusable even while an answer is in flight.
-That keeps the return from reaching the question's container, where Enter can confirm it (R-JM7S7).
+Even when a question starts on its confirming answer (R-YNKQ8), focus returning from an approval card (R-EN4P4) uses the
+question’s safe-return control if its prior control is gone or destructive. Use Cancel unless it discards unsaved
+writing, in which case use a neutral destination where Enter neither submits nor discards it. Cancel stays focusable
+even while an answer is in flight. That keeps the return from reaching the question's container, where Enter can confirm
+it (R-JM7S7).
 
 An inline question has no layer of its own. In a dialog, its owner's layer supplies the safe-return control. On the
 page, focus goes home instead of back to a destructive answer (R-EN4P4).
 
 enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_expiring_over_delete_returns_to_cancel,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_card_skips_a_cancel_that_discards_writing,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::denying_add_host_over_replace_returns_home,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_dialog_over_inline_replace_returns_home,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_dialog_over_an_inline_question_uses_the_owners_safe_return,

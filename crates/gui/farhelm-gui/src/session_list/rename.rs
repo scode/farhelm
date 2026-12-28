@@ -79,15 +79,15 @@ use farhelm_helm_client::{ApiPath, Collections, Method, PathError};
 use farhelm_proto::session_requests::UpdateSessionGroup;
 use farhelm_proto::ui_channel::{Availability, Collection, SessionRow};
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity,
+    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
     WeakEntity, Window, div, px,
 };
 
 use crate::assets::{Icon, TERMINAL_FONT};
 use crate::components::{
-    Button, DialogFrame, HoverHelp, Role, TextInput, TextInputState, Tier, command_field,
-    command_icon_tile, key_chip, return_key_content,
+    Button, DialogFrame, HoverHelp, Ring, Role, TextInput, TextInputState, Tier, command_field,
+    command_icon_tile, key_chip, return_key_content, return_stop,
 };
 use crate::drafts::DraftInput;
 use crate::focus::{Mark, ReturnTo};
@@ -478,6 +478,9 @@ pub(crate) struct RenameEditor {
     /// The title field (one row that keeps pasted line feeds) over its draft: the raw title until the user edits it,
     /// their text after.
     title: DraftInput,
+    /// The field's wrapper can take focus from an approval card without saving on Enter.
+    /// Keep this out of the ordinary Tab order (R-SA17S).
+    card_return: FocusHandle,
     waiting: Option<WaitingRename>,
     /// Whether the subject is gone ([`Subject::unavailable`]), which turns Save off.
     unavailable: bool,
@@ -524,6 +527,7 @@ impl RenameEditor {
             subject,
             current: HostText::from_host(title),
             title: title_field,
+            card_return: cx.focus_handle(),
             waiting: None,
             unavailable,
             busy: false,
@@ -686,9 +690,12 @@ fn on_editor(
 }
 
 impl Render for RenameEditor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         let busy = self.title.draft().is_saving();
+        // A retyped name still belongs to the user. It will survive a push
+        // changing the stored name, but either exit would drop it.
+        let discards = !busy && self.title.draft().is_touched();
         let weak = cx.weak_entity();
         let (heading, field, help, unavailable) = match self.subject {
             Subject::Session { .. } => (
@@ -751,6 +758,7 @@ impl Render for RenameEditor {
             )
         });
         let field = div()
+            .id("rename-field")
             .debug_selector(|| "rename-field".into())
             .child(command_field(
                 TextInput::new(
@@ -762,6 +770,29 @@ impl Render for RenameEditor {
                 command_icon_tile(Icon::Edit, palette).debug_selector(|| "rename-pencil".into()),
                 shortcut,
             ));
+        // Enter saves from both the input and the dialog container, and the body can be absent.
+        // The field's wrapper is always drawn and has no action of its own.
+        // A mouse save can leave focus here while the request is out. Dropping the
+        // focused stop would let unrelated nearby controls take over mid-save.
+        let field = if discards || self.card_return.is_focused(window) {
+            return_stop(
+                field,
+                "rename-field",
+                &self.card_return,
+                Role::Group,
+                heading.into(),
+                Ring {
+                    inset_x: px(-3.),
+                    inset_y: px(-3.),
+                    radius: metrics::RADIUS_LG,
+                    ..Ring::default()
+                },
+                window,
+                cx,
+            )
+        } else {
+            field
+        };
         // The notices remain in the frame's scrolling body, independently of the field at the top.
         let context = session_context(&self.subject, palette, cx);
         // A save that never went out is news about the draft on screen, so it goes before the last one's refusal. It
@@ -841,6 +872,7 @@ impl Render for RenameEditor {
             Role::Button,
         )
         .tier(Tier::Neutral)
+        .discards(discards)
         .disabled(busy)
         .on_click(on_editor(weak.clone(), RenameEditor::cancel));
         let key_ink = if busy || self.unavailable {
@@ -879,7 +911,8 @@ impl Render for RenameEditor {
                         layers::dismiss(layer, window, cx);
                     }
                 },
-            );
+            )
+            .close_discards(discards);
         if has_body {
             frame.scroll_stop(body_label)
         } else {

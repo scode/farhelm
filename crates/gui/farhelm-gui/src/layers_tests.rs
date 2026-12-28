@@ -5357,6 +5357,253 @@ impl Installed {
     }
 }
 
+// ---- Returning to an editor with unsaved writing ------------------------------------------------------------------
+
+/// Enter on Cancel discards the draft. On Save or the container it submits the draft.
+/// The editor can lose Copy while a card holds focus. Keep its handle alive so only the
+/// drawn frame tells the coordinator whether it can still return to Copy.
+///
+/// The same layer also holds an outer editor, which registers its own resting place first. Every
+/// return below must reach this draft's, not the outer one.
+#[derive(Clone)]
+struct Draft {
+    outer: FocusHandle,
+    copy: FocusHandle,
+    copying_available: Rc<Cell<bool>>,
+    cancel: FocusHandle,
+    save: FocusHandle,
+    rest: FocusHandle,
+    discarded: Rc<Cell<bool>>,
+}
+
+impl Render for Draft {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let discarded = self.discarded.clone();
+        if self.copying_available.get() {
+            focus::card_replacement(&self.copy, window, cx);
+        }
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(crate::components::return_stop(
+                div().id("outer").w(px(20.)).h(px(28.)),
+                "outer",
+                &self.outer,
+                Role::Region,
+                "Outer editor".into(),
+                Default::default(),
+                window,
+                cx,
+            ))
+            .child(crate::components::return_stop(
+                div().id("draft").w(px(120.)).h(px(28.)).child("Draft"),
+                "draft",
+                &self.rest,
+                Role::Region,
+                "Draft".into(),
+                Default::default(),
+                window,
+                cx,
+            ))
+            .when(self.copying_available.get(), |row| {
+                row.child(button("copy", &self.copy))
+            })
+            .child(
+                button("cancel", &self.cancel)
+                    .discards(true)
+                    .on_click(move |_, _, _| discarded.set(true)),
+            )
+            .child(button("save", &self.save).on_click(|_, _, _| panic!("saved the draft")))
+    }
+}
+
+impl Draft {
+    /// Copy is a safe prior control and the layer's original default. Only the current editor
+    /// knows where to rest when Copy goes away.
+    fn open(cx: &mut VisualTestContext) -> (LayerId, Self) {
+        let draft = Self {
+            outer: cx.update(|_, cx| cx.focus_handle()),
+            copy: handle(cx),
+            copying_available: Rc::new(Cell::new(true)),
+            cancel: handle(cx),
+            save: handle(cx),
+            rest: cx.update(|_, cx| cx.focus_handle()),
+            discarded: Rc::new(Cell::new(false)),
+        };
+        let id = cx.update(|window, cx| {
+            let view = cx.new(|_| draft.clone());
+            let mark = Mark::take(cx);
+            layers::open_dialog(
+                Dialog {
+                    view: view.into(),
+                    container: cx.focus_handle(),
+                    start: draft.copy.clone(),
+                    subject: None,
+                    main_action: Some(Rc::new(|_, _| panic!("saved via the container"))),
+                    keeps_focus_on_empty_click: false,
+                    returns_to: focus::ReturnTo::Opener,
+                    on_dismiss: None,
+                    placement: DialogPlacement::Centered,
+                    dismiss_on_outside_press: false,
+                },
+                &mark,
+                window,
+                cx,
+            )
+            .expect("the editor opened")
+        });
+        settle(cx);
+        assert!(focused(cx, &draft.copy));
+        (id, draft)
+    }
+
+    /// A fresh Enter must be harmless even after the frame showing the new focus.
+    fn check_return(&self, cx: &mut VisualTestContext) {
+        assert!(focused(cx, &self.rest), "got {:?}", focused_id(cx));
+        redraw(cx);
+        assert!(cx.debug_bounds("draft-ring").is_some());
+        keys(cx, "enter");
+        assert!(!self.discarded.get());
+        assert!(focused(cx, &self.rest));
+    }
+}
+
+/// With the opening control gone, Save is closest to the card. Both ways back must reach
+/// the editor's neutral stop. It must never become an extra step in either Tab order.
+#[gpui::test]
+fn a_card_returns_to_the_current_editor_before_a_nearby_save(cx: &mut TestAppContext) {
+    for escape in [true, false] {
+        let mut app = cx.new_app();
+        let (cx, card, _, _) = card_over_page(&mut app);
+        cx.simulate_resize(gpui::size(px(1100.), px(280.)));
+        follow(
+            cx,
+            &Rc::new(Cell::new(focus::TabReach::TextFieldsAndPopups)),
+        );
+        let (_, draft) = Draft::open(cx);
+        keys(cx, "alt-tab");
+        assert!(focused(cx, &draft.cancel));
+        card.take_focus(cx);
+        draft.copying_available.set(false);
+        redraw(cx);
+        assert!(cx.debug_bounds("copy").is_none());
+        let cancel = center(cx, "cancel");
+        let save = center(cx, "save");
+        assert!(cancel.y == save.y && cancel.x < save.x && save.x < center(cx, "card-allow").x);
+        keys(cx, "tab");
+        assert!(focused(cx, &card.allow));
+        if escape {
+            keys(cx, "escape");
+            assert!(cx.debug_bounds("card").is_some());
+        } else {
+            card.disappear(cx);
+        }
+        draft.check_return(cx);
+        assert_eq!(card.answers.get(), 0);
+
+        // With only ordinary buttons left, restricted Tab has nowhere to go. Option-Tab
+        // must still wrap directly from Save to Cancel so the user can discard deliberately.
+        keys(cx, "tab");
+        assert!(focused(cx, &draft.rest));
+        request_focus(cx, &draft.save);
+        assert!(focused(cx, &draft.save));
+        keys(cx, "shift-tab");
+        assert!(focused(cx, &draft.save));
+        keys(cx, "alt-tab");
+        assert!(focused(cx, &draft.cancel));
+        keys(cx, "enter");
+        assert!(draft.discarded.get());
+    }
+}
+
+/// A named control that doesn't lose or submit writing still precedes the fallback.
+/// Simply ignoring every replacement would also pass the neighboring Save test.
+#[gpui::test]
+fn a_card_keeps_a_neutral_named_replacement(cx: &mut TestAppContext) {
+    let (cx, card, _, _) = card_over_page(cx);
+    let (editor, draft) = Draft::open(cx);
+    keys(cx, "tab");
+    assert!(focused(cx, &draft.cancel));
+    card.take_focus(cx);
+    let above = handle(cx);
+    let (cover, _, _) = open_dialog(cx, vec![("above", above.clone())], &above);
+    cx.update(|window, cx| layers::return_instead_to(editor, &draft.copy, window, cx));
+    card.shown.set(false);
+    redraw(cx);
+    assert!(focused(cx, &above));
+    cx.update(|window, cx| layers::close(cover, window, cx));
+    settle(cx);
+    assert!(focused(cx, &draft.copy));
+    keys(cx, "enter");
+    assert!(!draft.discarded.get());
+}
+
+/// A covering layer can name Save for a missing Copy. Even when that request survives the
+/// close for one more frame, it must yield to the editor's fallback on a card return.
+#[gpui::test]
+fn a_card_skips_a_named_save_when_the_prior_control_vanishes(cx: &mut TestAppContext) {
+    for already_undrawn in [true, false] {
+        let mut app = cx.new_app();
+        let (cx, card, _, _) = card_over_page(&mut app);
+        let (editor, draft) = Draft::open(cx);
+        card.take_focus(cx);
+        keys(cx, "tab");
+        assert!(focused(cx, &card.allow));
+        let above = handle(cx);
+        let (cover, _, _) = open_dialog(cx, vec![("above", above.clone())], &above);
+        cx.update(|window, cx| layers::return_instead_to(editor, &draft.save, window, cx));
+        draft.copying_available.set(false);
+        card.shown.set(!already_undrawn);
+        redraw(cx);
+        assert!(cx.debug_bounds("copy").is_none() && focused(cx, &above));
+        assert_eq!(cx.debug_bounds("card").is_none(), already_undrawn);
+        // Keep the last frame intact through close. In one order the opener
+        // disappears only when the window next draws.
+        cx.update(|window, cx| {
+            card.shown.set(false);
+            layers::close(cover, window, cx);
+        });
+        settle(cx);
+        assert!(!is_open(cx, cover) && is_open(cx, editor) && cx.debug_bounds("card").is_none());
+        draft.check_return(cx);
+        assert_eq!(card.answers.get(), 0);
+    }
+}
+
+/// The real shortcut must preserve a safe prior control. After a trip from Cancel, the
+/// editor gets focus only once the last request goes away, even with a fallback drawn.
+#[gpui::test]
+fn an_editor_waits_for_the_last_approval_card(cx: &mut TestAppContext) {
+    use crate::actions::FOCUS_APPROVAL_CHORD;
+    use crate::approvals::region_tests::{push, stop, waiting};
+    let mut snapshot = crate::session_list::menu_tests::snapshot(&[], false);
+    snapshot.push(waiting(&[]));
+    let (mut helm, cx) = crate::session_list::tests::open_main(cx, snapshot);
+    cx.simulate_resize(gpui::size(px(1400.), px(900.)));
+    let (_, draft) = Draft::open(cx);
+    push(&mut helm, &[stop("first", "box"), stop("last", "box")], &[]);
+    settle(cx);
+    assert!(focused(cx, &draft.copy));
+    keys(cx, FOCUS_APPROVAL_CHORD);
+    assert_eq!(focused_id(cx).as_deref(), Some("approval-first-from-copy"));
+    keys(cx, "escape");
+    assert!(focused(cx, &draft.copy));
+    keys(cx, "alt-tab");
+    assert!(focused(cx, &draft.cancel));
+    keys(cx, FOCUS_APPROVAL_CHORD);
+    assert_eq!(focused_id(cx).as_deref(), Some("approval-first-from-copy"));
+    push(&mut helm, &[stop("last", "box")], &["first"]);
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("approval-last-from-copy"));
+    push(&mut helm, &[], &["last"]);
+    settle(cx);
+    draft.check_return(cx);
+    assert!(helm.commands().is_empty());
+}
+
+// ---- Returning from a card to a question or menu ------------------------------------------------------------------
+
 /// Returning to Cancel unconditionally would lose the user's place too. After answering the card, the keyboard
 /// goes back to the link the user reached in the question, even though Delete is closer.
 #[gpui::test]

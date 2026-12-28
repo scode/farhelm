@@ -148,6 +148,7 @@ fn open_session<'a>(
                 remote(3, "bench-box", bench),
             ]),
             questions(pending),
+            crate::approvals::region_tests::waiting(&[]),
             // Without a first state the store ignores every later change to a collection.
             CollectionState {
                 collection: Collection::SshSignInCompletions,
@@ -214,6 +215,88 @@ fn add_run_focuses_the_sessions_question_while_setup_waits_for_it(cx: &mut TestA
         answer_focused(app.cx),
         "the separate master opened on its answer field while the run waits"
     );
+}
+
+/// Cancel is safe until there's an answer to lose. Once there is, a fresh Enter after
+/// leaving a card must neither send nor reveal the answer, nor cancel the sign-in.
+#[gpui::test]
+fn a_card_returns_to_the_ssh_question_without_sending_revealing_or_cancelling(
+    cx: &mut TestAppContext,
+) {
+    use crate::actions::FOCUS_APPROVAL_CHORD;
+    use crate::approvals::region_tests::{push, stop};
+    use crate::test_support::focus_in;
+
+    let first = startup_question(FIRST, 2, "Password:", false);
+    let mut app = open(cx, &[first], connecting(1, None));
+    assert!(answer_focused(app.cx));
+    let reach_cancel = |cx: &mut VisualTestContext| {
+        for _ in 0..6 {
+            if focused_id(cx).as_deref() == Some("ssh-sign-in-cancel") {
+                return;
+            }
+            keys(cx, "tab");
+        }
+        panic!("Tab did not reach Cancel");
+    };
+    let visit_card = |cx: &mut VisualTestContext| {
+        reach_cancel(cx);
+        keys(cx, FOCUS_APPROVAL_CHORD);
+        assert!(focus_in(cx, "approval-r-from-copy"));
+    };
+    push(&mut app.helm, &[stop("r", "box")], &[]);
+    settle(app.cx);
+    visit_card(app.cx);
+    keys(app.cx, "escape");
+    assert_eq!(focused_id(app.cx).as_deref(), Some("ssh-sign-in-cancel"));
+    keys(app.cx, "tab tab");
+    assert!(answer_focused(app.cx));
+    keys(app.cx, "m n p");
+
+    for escape in [true, false] {
+        visit_card(app.cx);
+        if escape {
+            keys(app.cx, "escape");
+        } else {
+            push(&mut app.helm, &[], &["r"]);
+            settle(app.cx);
+        }
+        assert_eq!(
+            focused_id(app.cx).as_deref(),
+            Some("ssh-sign-in-answer-row")
+        );
+        keys(app.cx, "enter");
+        assert_eq!(
+            label(app.cx, "ssh-sign-in-visibility").as_deref(),
+            Some("Show")
+        );
+        assert!(
+            app.helm
+                .commands()
+                .iter()
+                .all(|cmd| !cmd.path.contains("/ssh-questions/")
+                    && !cmd.path.contains("/approvals/"))
+        );
+    }
+
+    // Show deliberately, now that the card can't cover the button, to check the
+    // text itself survived both returns. Tab still reaches the real Cancel.
+    click(app.cx, "ssh-sign-in-visibility");
+    assert!(
+        frame(app.cx)
+            .into_iter()
+            .flat_map(|node| node.texts)
+            .any(|text| text.text.contains("mnp"))
+    );
+    reach_cancel(app.cx);
+    keys(app.cx, "enter");
+    let command = app
+        .helm
+        .commands()
+        .into_iter()
+        .find(|cmd| cmd.path == format!("/api/ssh-questions/{FIRST}"))
+        .expect("deliberate Cancel reached the helm");
+    assert_eq!(command.body, Some(json!({ "action": "cancel" })));
 }
 
 /// A startup question opens on its answer field before any key or click. Enter sends the exact question id, then

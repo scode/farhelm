@@ -445,7 +445,8 @@ impl<T: Clone + 'static> Question<T> {
     /// Cancel's button shown as `answer` instead of the default "Cancel" with generic help: the template editor's leave
     /// question says "Keep editing", and the old Stop, Replace and Restart questions said in Cancel's help what it
     /// keeps ("Cancel: keep the agent and terminal tabs running"). It still does what Cancel does, closing the question
-    /// and running nothing, and Escape still means it.
+    /// and running nothing, and Escape still means it. If that close drops writing, mark the answer with
+    /// `Answer::discard` so a return from an approval card leaves the question unanswered on Enter.
     pub fn cancel_answer(mut self, answer: Answer) -> Self {
         self.cancel = answer;
         self
@@ -859,6 +860,9 @@ pub struct Prompt<T: 'static> {
     words_shown: Option<Mark>,
     confirm_focus: FocusHandle,
     cancel_focus: FocusHandle,
+    /// When closing the question drops writing, neither Cancel nor the layer container (Enter confirms)
+    /// can take focus back from a card. Inline questions use their owner's return control instead.
+    neutral_return: Option<FocusHandle>,
     alternative_focus: Vec<FocusHandle>,
     /// The link's, made whether or not there is one, so an inline question can tell focus is on it ([`Prompt::close`]).
     link_focus: FocusHandle,
@@ -1180,6 +1184,34 @@ impl<T: Clone + 'static> Prompt<T> {
         cx.notify();
         true
     }
+
+    /// Ring the question itself on return when Cancel discards writing. The question can have no body,
+    /// and the anchored presentation has no visible title either. Keep the stop outside the scrolling
+    /// content so the full ring stays visible even in a short window.
+    fn with_return_stop(
+        &self,
+        content: impl IntoElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let Some(target) = &self.neutral_return else {
+            return content.into_any_element();
+        };
+        components::return_stop(
+            div().id("prompt-return").flex().flex_col().child(content),
+            "prompt-return",
+            target,
+            Role::Group,
+            self.question.title.accessible_text(),
+            components::Ring {
+                radius: metrics::RADIUS_MD,
+                ..Default::default()
+            },
+            window,
+            cx,
+        )
+        .into_any_element()
+    }
 }
 
 /// What a screen reader calls the scroll stop of a centered question's refusal.
@@ -1350,7 +1382,11 @@ impl<T: Clone + 'static> Render for Prompt<T> {
                         .gap(px(8.))
                         .children(answers.into_iter().map(Button::help_below)),
                 );
-            return scroll_from_controls(card, &self.text_scroll).into_any_element();
+            return self.with_return_stop(
+                scroll_from_controls(card, &self.text_scroll),
+                window,
+                cx,
+            );
         }
         let body = div()
             .flex()
@@ -1401,7 +1437,7 @@ impl<T: Clone + 'static> Render for Prompt<T> {
         if let Some(label) = &question.scroll_stop {
             frame = frame.scroll_stop(label.clone());
         }
-        frame.into_any_element()
+        self.with_return_stop(frame, window, cx)
     }
 }
 
@@ -2147,10 +2183,13 @@ fn ask_inner<T: Clone + 'static>(
             cx,
         ),
     }?;
-    // A question can start on Delete. Coming back from an approval card has a different default (R-EN4P4).
-    let cancel = prompt.read(cx).cancel_focus.clone();
-    layers::set_safe_return(layer, &cancel, window, cx);
     prompt.update(cx, |prompt, cx| {
+        // Even a question that starts on Cancel may need a different destination on return (R-BTVHC).
+        let target = prompt
+            .neutral_return
+            .as_ref()
+            .unwrap_or(&prompt.cancel_focus);
+        layers::set_safe_return(layer, target, window, cx);
         prompt.layer = Some(layer);
         // A stale menu click or a delayed refusal can open the question after
         // the push. Check once here as well as on subsequent notifications.
@@ -2188,6 +2227,8 @@ fn build<T: Clone + 'static>(
     );
     let confirm_focus = cx.focus_handle().tab_stop(true);
     let cancel_focus = cx.focus_handle().tab_stop(true);
+    let neutral_return =
+        (shown != Shown::Inline && question.cancel.discards).then(|| cx.focus_handle());
     let link_focus = cx.focus_handle().tab_stop(true);
     let alternative_focus: Vec<FocusHandle> = question
         .alternatives
@@ -2234,6 +2275,7 @@ fn build<T: Clone + 'static>(
         words_shown: None,
         confirm_focus,
         cancel_focus,
+        neutral_return,
         alternative_focus,
         link_focus,
         in_view,

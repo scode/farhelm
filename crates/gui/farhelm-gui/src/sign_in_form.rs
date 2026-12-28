@@ -28,6 +28,7 @@ pub(crate) type Handoff = Box<dyn FnOnce(bool, &mut App)>;
 pub(crate) struct SignInForm {
     question: SshQuestion,
     field: Option<TextInputState>,
+    answer_row: FocusHandle,
     cancel: FocusHandle,
     show: bool,
     sending: bool,
@@ -81,8 +82,12 @@ impl SignInForm {
         let field = (!question.notice).then(|| TextInputState::new_masked(window, cx));
         let input = field.as_ref().map(|field| {
             field.subscribe(window, cx, |this, event, window, cx| {
-                if matches!(event, TextInputEvent::Submitted { held: false }) {
-                    this.submit(false, window, cx);
+                match event {
+                    // The inline owner's header can cancel the answer too. Both need to
+                    // redraw when typing or erasing changes what Cancel would lose.
+                    TextInputEvent::Changed => cx.notify(),
+                    TextInputEvent::Submitted { held: false } => this.submit(false, window, cx),
+                    TextInputEvent::Submitted { held: true } => {}
                 }
             })
         });
@@ -105,6 +110,7 @@ impl SignInForm {
         Self {
             question,
             field,
+            answer_row: cx.focus_handle(),
             cancel: cx.focus_handle().tab_stop(true),
             show: false,
             sending: false,
@@ -148,6 +154,13 @@ impl SignInForm {
         self.field
             .as_ref()
             .map_or_else(|| self.cancel.clone(), |field| field.focus_handle(cx))
+    }
+
+    /// Whether cancelling this question would erase typing. Even spaces can be part of the answer.
+    pub(crate) fn has_answer(&self, cx: &App) -> bool {
+        self.field
+            .as_ref()
+            .is_some_and(|field| !field.text(cx).is_empty())
     }
 
     /// Escape and the button cancel a pending question by ID. Dismissing a timeout changes only the local view.
@@ -274,6 +287,7 @@ impl Render for SignInForm {
         } else {
             ("Cancel", "Cancel this SSH sign-in")
         };
+        let has_answer = self.has_answer(cx);
         let cancel = Button::new(
             "ssh-sign-in-cancel",
             label,
@@ -281,6 +295,7 @@ impl Render for SignInForm {
             Role::Button,
         )
         .focus(&self.cancel)
+        .discards(has_answer)
         .disabled(self.sending && expired.is_none())
         .on_click(move |_, window, cx| {
             let _ = weak.update(cx, |this, cx| this.cancel(window, cx));
@@ -302,10 +317,33 @@ impl Render for SignInForm {
             .on_click(move |_, window, cx| {
                 let _ = weak.update(cx, |this, cx| this.reveal(window, cx));
             });
+            // Enter in the field sends the answer. Enter on Show reveals it. The row
+            // itself takes neither action and stays out of ordinary Tab order.
+            let id = "ssh-sign-in-answer-row";
             div()
+                .id(id)
                 .flex()
                 .items_center()
                 .gap(px(8.))
+                // Send clears the answer without moving pointer users' focus. Keep the
+                // row available until they leave it, including while waiting for a reply.
+                .when(has_answer || self.answer_row.is_focused(window), |row| {
+                    crate::components::return_stop(
+                        row,
+                        id,
+                        &self.answer_row,
+                        Role::Group,
+                        "SSH sign-in answer".into(),
+                        crate::components::Ring {
+                            ink: None,
+                            inset_x: px(-3.),
+                            inset_y: px(-3.),
+                            radius: metrics::RADIUS_SM,
+                        },
+                        window,
+                        cx,
+                    )
+                })
                 .child(div().flex_1().min_w_0().child(TextInput::new(
                     "ssh-sign-in-answer",
                     field,

@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-28 (R-XY93X) In plan `safe-approval-return` the maintainer chose to judge exits by what they erase. In the
+  credential editor, either Cancel or ‹ Credentials can throw away a typed name or token just as Discard can on another
+  page. The user can still choose either exit deliberately.
+
 - 2026-12-26 (R-FD7CR) The launcher decides whether Enter can launch after a chip applies its choice. See the
   maintainer's decision on higher permissions under R-YPHS5 in the root history.
 

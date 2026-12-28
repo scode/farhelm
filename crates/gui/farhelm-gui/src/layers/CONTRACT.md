@@ -104,7 +104,8 @@ bell, the host rail's notices and downloads panels, status sounds).
   (R-P1QYF). Otherwise a focused terminal keeps it unless dictation consumes the key under R-6VHWT (exceptions in
   detail).
 - R-DBKX9: The topmost layer's dismissal hook decides each dismissal; an editor with a save in flight or an unsaved
-  draft stays (an unsaved draft asks first).
+  draft stays (an unsaved draft asks first). Rename, including group and quick-launch naming, can dismiss an unsaved
+  name without asking when no save is in flight.
 - R-6E7NY: A question drawn inline in a dialog takes Escape first while focus is in it, as its Cancel.
 - R-KB711: A dialog's Close control goes through the dismissal hook; a popover's outside press (unlike a dismissible
   dialog's veil) and closes by opener, anchor/subject loss, or reset do not.
@@ -167,6 +168,8 @@ bell, the host rail's notices and downloads panels, status sounds).
   warning. When Escape leaves the cards, a focused card control goes away without focus moving to another card
   (R-613A0), or a layer opened from a focused card control closes after that card has gone, focus returns to the topmost
   open dialog or menu, or with none open to where the user came from or home, never to a destructive control (detail).
+  When a return skips an editor’s discard action, focus lands on a field or neutral control where Enter neither submits
+  nor discards edits. If Enter at home would submit or discard the writing, use a neutral control in the same editor.
   When a dialog or warning opened from a card closes over a confirmation or menu, follow the same safe order (including
   R-BTVHC for inline questions), even if the card remains or never held focus, however opened or closed (R-DK175).
 - R-P1QYF: Escape on an approval card returns focus to where the user came from, or to a safe control or home when that
@@ -329,10 +332,12 @@ test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::a_held_escape_clo
 
 The topmost layer's dismissal hook (`Dialog::on_dismiss` or `Popover::on_dismiss`) decides each dismissal: an editor
 whose save is in flight stays open; an editor leaving an unsaved draft stays and asks first, then closes itself if the
-answer says to leave.
+answer says to leave. Rename, including group and quick-launch naming, can dismiss an unsaved name without asking when
+no save is in flight.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_can_ask_before_it_closes_and_each_answer_does_its_part,
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_card_leaves_an_edited_name_neither_saved_nor_discarded,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popovers_dismissal_hook_is_asked_by_escape_and_by_no_other_close
 
 ### R-6E7NY: Inline questions take Escape first
@@ -721,13 +726,18 @@ never reaches it. With a raised tunnel warning open (R-4PRNS), Tab from a card g
 
 When Escape leaves the cards (R-P1QYF), a focused card control goes away without focus moving to another card (R-613A0),
 or a layer opened from a focused card control closes after that card has gone, focus returns to the topmost focus-taking
-layer. Only controls still drawn inside it and not marked destructive (R-XY93X) qualify. Try the last control that had
-focus there (never the container itself), then a replacement named for a vanished control (R-RW94D), then the layer's
-safe-return control (Cancel for a question, R-BTVHC), then the closest qualifying control. Only if none qualifies does
-focus go to the container.
+layer. Only controls still drawn inside it and not marked destructive (R-XY93X) qualify. When skipping an editor’s
+discard action, only fields or neutral controls where Enter neither submits nor discards edits qualify, including for a
+named replacement or the nearest control. The editor must supply such a control.
+
+Try the last control that had focus there (never the container itself), then the neutral control the open editor
+supplies, then a replacement named for a vanished control (R-RW94D), then the layer's safe-return control (R-BTVHC for
+questions), then the closest qualifying control. A named replacement goes ahead of the editor's own control only if the
+editor marks it as neutral. Only if none qualifies does focus go to the container.
 
 With no such layer, focus returns to the page control the user came from, or home when that control is gone or
-destructive.
+destructive. When skipping a control that discards writing, use a neutral control in the same editor if Enter at home
+would submit or discard the writing.
 
 When a dialog or warning opened from a card closes over a confirmation or menu, follow the same safe order (including
 R-BTVHC for inline questions), even if the card remains or never held focus, however opened or closed (R-DK175).
@@ -750,6 +760,17 @@ test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_never_returns_to_a_dange
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_skips_a_danger_item_outside_the_tab_order,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::closing_a_layer_after_its_card_is_undrawn_returns_to_cancel,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::returning_from_a_card_uses_the_covered_dialogs_named_target,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_returns_to_the_current_editor_before_a_nearby_save,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_skips_a_named_save_when_the_prior_control_vanishes,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_card_keeps_a_neutral_named_replacement,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::an_editor_waits_for_the_last_approval_card,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_card_skips_discard_in_settings,
+test:crates/gui/farhelm-gui/src/hosts/add/tests.rs::a_question_leaves_focus_on_the_host_mark,
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::a_card_returns_to_the_ssh_question_without_sending_revealing_or_cancelling,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_card_skips_controls_that_clear_an_optional_answer,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_card_skips_decline_and_cancel_after_typing,
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_card_leaves_an_edited_name_neither_saved_nor_discarded,
+test:crates/gui/farhelm-gui/src/feedback/tests.rs::a_card_skips_both_exits_while_feedback_has_edits,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::an_expiring_tunnel_warning_returns_to_cancel_over_delete,
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_clicked_approval_card_leaves_a_machines_deletion_on_cancel,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_press_on_a_card_leaves_the_keyboard_where_it_was,
