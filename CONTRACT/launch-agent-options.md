@@ -134,7 +134,8 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 - R-XJ5AA: The `farhelm` command line has no YOLO override; a request from inside a session is an agent's and follows
   the agent rule.
 - R-1QBY8: The GUI answers a YOLO refusal with a prominent confirmation at the starting control, naming the host and
-  explaining the classification. A plain Replace's question can move between the session's row and the open session
+  explaining the classification. Scroll the question into view when it takes focus (R-V6G9Y) and keep the focused answer
+  in view when the question moves. A plain Replace's question can move between the session's row and the open session
   (cases in detail).
 - R-V6G9Y: The YOLO question is inline with no Close; answers read Cancel, guarded, permanent, one-time; Cancel has
   initial focus (exception in detail).
@@ -663,10 +664,10 @@ enforced_by: test:crates/farhelm/src/main.rs::the_yolo_override_is_refused_under
 
 ### R-1QBY8: The YOLO question
 
-The confirmation is shown with the control or surface that started the launch, scrolled into view, names the host and
-explains the launch's classification. A saved YOLO permission, an agent whose supported choices all count as YOLO,
-unverified custom flags, and a command asserted to be YOLO each get an explanation. Farhelm retries with the override
-only when the user confirms.
+The confirmation is shown with the control or surface that started the launch, scrolled into view when it takes focus
+(R-V6G9Y). It names the host and explains the launch's classification. A saved YOLO permission, an agent whose supported
+choices all count as YOLO, unverified custom flags, and a command asserted to be YOLO each get an explanation. Farhelm
+retries with the override only when the user confirms.
 
 A plain Replace's question has one place at a time. While the session is not open, that place is the session's row,
 whichever control asked, so the question is in view only while the sidebar lists that row. While the session is open, a
@@ -678,6 +679,7 @@ unless what the user did to move it puts focus elsewhere, as opening another ses
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::each_yolo_launch_gets_its_own_reason,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_yolo_question_that_takes_focus_scrolls_its_row_into_view,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_yolo_question_below_its_rows_last_line_is_scrolled_into_view_too,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_rows_yolo_question_shows_at_the_open_session_while_its_row_is_not_drawn,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_hidden_rows_yolo_question_shows_in_the_recovery_card,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_question_too_tall_for_the_recovery_card_keeps_its_focused_answer_in_view,

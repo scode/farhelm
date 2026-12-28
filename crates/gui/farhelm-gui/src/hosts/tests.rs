@@ -2024,7 +2024,8 @@ fn attention_explains_a_restored_sign_in_wait(cx: &mut TestAppContext) {
 
 /// The helm's fake Tailscale command exits successfully with a GUI error on stdout. Its test checks this
 /// fixture against the pushed diagnostic during a blocked retry. Follow both attention controls through
-/// to the clipboard so neither a second disclosure nor a retry can hide the original error.
+/// to the clipboard. Each click must bring the focused toggle and the whole diagnostic into view
+/// without further input, and a retry must leave the original error available to copy.
 #[test]
 fn attention_reveals_and_copies_only_the_chosen_hosts_connection_failure() {
     use crate::session_list::tests::{listing, open_main, preferences};
@@ -2032,7 +2033,10 @@ fn attention_reveals_and_copies_only_the_chosen_hosts_connection_failure() {
 
     // Hosts retains its scroll offset across visits. Begin each route in a fresh window and check
     // where a manual opening places the target before asking the attention list to reveal it.
-    for action in ["host-attention-details-40", "host-attention-open-40"] {
+    for (action, click_focuses) in ["host-attention-details-40", "host-attention-open-40"]
+        .into_iter()
+        .flat_map(|action| [(action, false), (action, true)])
+    {
         crate::launcher::view_tests::with_real_text_system(|cx| {
             let failure: ConnectionFailure = serde_json::from_str(include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -2075,22 +2079,37 @@ fn attention_reveals_and_copies_only_the_chosen_hosts_connection_failure() {
             );
             test_support::click(cx, "hosts-panel-toggle");
             test_support::settle(cx);
-            assert!(test_support::drawn(cx, action));
-            test_support::click(cx, action);
-            test_support::settle(cx);
-            let nodes = frame(cx);
+            // A Mac click leaves focus on the Hosts button. Losing focus on a disappearing
+            // attention button can otherwise supply an extra draw and hide a stalled reveal.
+            cx.update(|_, cx| crate::focus::set_click_focuses_controls(click_focuses, cx));
             assert_eq!(
                 test_support::focused_id(cx).as_deref(),
-                Some("host-menu-toggle-40")
+                Some("hosts-panel-toggle")
+            );
+            // Start recording before the click. Calling frame or focused_id afterwards would
+            // supply a redraw the app might never request while the user waits.
+            let before = frame(cx);
+            let button = node(&before, action).unwrap();
+            assert!(button.visible_bounds.contains(&button.bounds.center()));
+            test_support::click(cx, action);
+            test_support::settle(cx);
+            let nodes = cx.update(|window, _| window.driver_nodes().to_vec());
+            let panel = node(&nodes, "host-list").unwrap().visible_bounds;
+            let toggle = node(&nodes, "host-menu-toggle-40").unwrap();
+            for target in [toggle, node(&nodes, "host-failure-40").unwrap()] {
+                let bounds = target.bounds;
+                assert!(
+                    bounds.top() >= panel.top() && bounds.bottom() <= panel.bottom(),
+                    "{action} (click focuses: {click_focuses}) left {:?} at {bounds:?} outside {panel:?}",
+                    target.element_id
+                );
+            }
+            assert!(
+                toggle.flags.focused,
+                "{action} (click focuses: {click_focuses})"
             );
             assert!(!details_switch(&nodes));
             assert!(node(&nodes, "host-failure-41").is_none());
-            let panel = test_support::bounds(cx, "host-list");
-            let diagnostic = node(&nodes, "host-failure-40").unwrap();
-            assert!(
-                diagnostic.bounds.top() >= panel.top()
-                    && diagnostic.bounds.bottom() <= panel.bottom()
-            );
             let shown = label(&nodes, "host-failure-40");
             assert!(painted(&nodes).contains("Tailscale GUI"));
             for part in [

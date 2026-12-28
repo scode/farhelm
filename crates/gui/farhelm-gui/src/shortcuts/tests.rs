@@ -53,9 +53,6 @@ const CLOSE: &str = "keyboard-shortcuts-close";
 /// The `?` button's id.
 const HELP_BUTTON: &str = "app-help-toggle";
 
-/// The menu button shares the row, so the hint has to say which button takes M.
-const MARK_SESSION: &str = "Mark or unmark a session when its open button has focus";
-
 /// The real main view over the fake helm, shared with the other modules whose chords must open something from a
 /// focused terminal; [`MainWindow::terminal_live`] makes its terminal live.
 type Main<'a> = MainWindow<'a>;
@@ -132,7 +129,8 @@ fn owned(rows: &[(&str, &str, &str)]) -> Vec<(String, String, String)> {
 
 /// Check the whole table on both platforms (R-1W0T8, R-YHJA3, R-8SP9C, R-MV5XQ). The drift test below can
 /// catch a wrong chord but can't tell when a row disappears. In particular, both tables must explain where M
-/// works, and only the Mac table should advertise shortcuts for New and Settings.
+/// works and how to pass the row menu on the way to the next session. Only the Mac table should
+/// mention Option+Tab for reaching buttons with Keyboard navigation off or advertise New and Settings.
 #[test]
 fn each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone() {
     let none = Bindings::default();
@@ -162,7 +160,11 @@ fn each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone() {
             "Move focus between the session and the list",
             "Ctrl+Shift+B",
         ),
-        ("Sessions", MARK_SESSION, "M"),
+        (
+            "Sessions",
+            "Mark or unmark a session when its name has focus in the list. Press Tab until you reach the next session.",
+            "M",
+        ),
         ("Sessions", "Delete session", "Ctrl+Shift+Backspace"),
         ("Sessions", "Rename session", "Ctrl+Shift+L"),
         ("Sessions", "Focus approval dialog", "Ctrl+Shift+A"),
@@ -206,7 +208,11 @@ fn each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone() {
             "Move focus between the session and the list",
             "⌘B",
         ),
-        ("Sessions", MARK_SESSION, "M"),
+        (
+            "Sessions",
+            "Mark or unmark a session when its name has focus in the list. Press Option+Tab until you reach the next session. Tab also works when macOS Keyboard navigation is on.",
+            "M",
+        ),
         (
             "Sessions",
             "Delete session unless viewing an extra terminal tab",
@@ -581,7 +587,7 @@ fn every_chord_the_table_shows_runs_the_action_its_row_names(cx: &mut TestAppCon
 
     let (_, _, mark) = table(THIS_PLATFORM, &bindings)
         .into_iter()
-        .find(|(_, name, _)| name == MARK_SESSION)
+        .find(|(group, name, _)| group == "Sessions" && name.starts_with("Mark or unmark"))
         .expect("the Sessions group lists the mark key");
     main.terminal_live();
     keys(main.cx, actions::SESSION_LIST_FOCUS_CHORD);

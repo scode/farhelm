@@ -943,7 +943,9 @@ impl SessionList {
                 }),
             }
         }
-        cx.notify();
+        // Request the next pass after layout (R-6A4K7) so even an idle window
+        // scrolls using the height of the row with the question in it.
+        window.defer(cx, |window, _| window.refresh());
     }
 
     /// Scroll `key`'s row into view if it is listed and out of view: a press on a control of a row scrolled away
