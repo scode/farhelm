@@ -13,7 +13,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [landing b9c1d9] `route-conversation-pins.md` — Expose conversation pin rules to the supervisor store.
 - [complete] `route-launcher-search.md` — Expose search rules to the launcher view.
 - [in-flight 1f76f9] `contain-modal-input-focus.md` — Keep input-method text inside the active dialog, question or menu.
-- [in-flight 4579a9] `scroll-dialog-messages.md` — Make long dialog messages scrollable from the keyboard by default.
+- [complete] `scroll-dialog-messages.md` — Make long dialog messages scrollable from the keyboard by default.
 - [in-flight 198b10] `rank-usable-launcher-results.md` — Rank matching agents above unavailable folder choices in launcher search.
 - [complete] `explain-disconnected-stop.md` — Explain when Escape or Ctrl+C could not send Stop because chat was disconnected.
 - [in-flight 0ce7ad] `explain-queued-turn-waits.md` — Explain why messages are still queued and show when a take-back is pending.
