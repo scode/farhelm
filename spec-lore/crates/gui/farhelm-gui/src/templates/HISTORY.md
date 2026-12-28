@@ -28,6 +28,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-27 (R-4XYRN, R-AFV1Z, R-N3XR3) Comparing only the two ends of a direct sequence missed choices made by earlier
+  templates because the starting draft has no agent. In plan `surface-sequence-choice-loss` the maintainer confirmed
+  comparing the final automatic mode with every earlier effective agent permission (R-5RZZ4) and opening New before
+  submission on escalation. Undo still goes back to the start. The TODO also required showing surviving losses even when
+  the launcher never appears.
+
 - 2026-12-26 (R-RQRZR) The maintainer chose to keep typing inside a template sequence after an unexpected key. A keypad
   digit or arrow could otherwise send the next Enter to an agent waiting for permission. See the triage outcome for
   `stray-key-hands-sequence-to-agent.md` in #6855.

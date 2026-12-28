@@ -158,7 +158,7 @@ fn waiting_notices_explain_the_next_step() {
     use LaunchNotice::{
         EnvironmentUnknown, MayStillStart, NotStarted, ReplacementStarted, StillWaiting,
     };
-    use WaitingReason::{MoreChoices, Question, Refused};
+    use WaitingReason::{MoreChoices, Question, Refused, Review};
 
     for (kind, action, reason, named, unnamed, help) in [
         (
@@ -216,6 +216,14 @@ fn waiting_notices_explain_the_next_step() {
             "Finish choosing settings before starting “build”.",
             "Finish choosing settings before starting a new session.",
             "finish choosing settings",
+        ),
+        (
+            NotStarted,
+            Start,
+            Review,
+            "Review permissions before starting “build”.",
+            "Review permissions before starting a new session.",
+            "review the permission change",
         ),
         (
             MayStillStart,
@@ -359,6 +367,9 @@ fn every_window_notice_is_announced_in_its_own_words(cx: &mut TestAppContext) {
     );
     let posts = [
         Notice::ConnectionLost,
+        Notice::TemplateChoices(
+            "Launch sequence — Cleared model because a later template changed the setup.".into(),
+        ),
         waiting(LaunchNotice::NotStarted),
         waiting(LaunchNotice::MayStillStart),
         waiting(LaunchNotice::StillWaiting),

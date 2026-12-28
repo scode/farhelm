@@ -81,7 +81,7 @@ paths = [
   "crates/gui/farhelm-gui/src/launcher/view/search/start.rs",
   "crates/gui/farhelm-gui/src/launcher/view/hook_question.rs",
 ]
-open = ["crates/gui/farhelm-gui/src/templates/INTERNALS.md"]
+open = ["crates/gui/farhelm-gui/src/templates/INTERNALS.md","crates/gui/farhelm-gui/src/launcher/launch/INTERNALS.md"]
 
 [[trigger]]
 name = "cached-session-rows"

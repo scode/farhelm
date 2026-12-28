@@ -280,6 +280,11 @@ pub(super) fn show(
     )?;
     launcher.update(cx, |launcher, cx| {
         launcher.layer = Some(layer);
+        // A prepared form can wait behind Open launcher indefinitely.
+        // Start the warning's lifetime only after its dialog opens.
+        if let Some(warning) = launcher.pending_escalation.take() {
+            launcher.follow_escalation(true, Some(warning), None, cx);
+        }
         launcher.ask_pending_goal(mark, window, cx);
         // A launch the helm refused for YOLO comes back with its question, asked now that it can open in place.
         launcher.ask_pending_yolo(mark, window, cx);
@@ -358,6 +363,13 @@ pub enum Prepared {
     /// for when it comes back. If the draft's own check refuses it before anything is sent, the launcher is shown with
     /// that reason, as after a press.
     Launch { notice: Option<String> },
+    /// A direct sequence can be complete and still require review.
+    /// Keep that decision separate from the missing-fields hint.
+    Sequence {
+        notice: Option<String>,
+        escalation: Option<super::draft::Escalation>,
+        incomplete: Option<Note>,
+    },
     /// Show the launcher saying `note`, with `notice` under the agent choices: the templates need more choices, or
     /// did not apply.
     Show { note: Note, notice: Option<String> },
@@ -522,6 +534,48 @@ fn prepared(
                 Prepared::Launch { notice } => {
                     launcher.notice = notice;
                     launcher.start_or_wait_for_folder(mark, window, cx)
+                }
+                Prepared::Sequence {
+                    notice,
+                    escalation,
+                    incomplete,
+                } => {
+                    launcher.sequence_notice_on_command = launcher.draft.tab == Tab::Command;
+                    // A change to the hidden Agent draft says nothing about
+                    // the command's separate YOLO declaration.
+                    launcher.notice = notice;
+                    if escalation.is_some() {
+                        // Enter can arrive after opening New but before the
+                        // warning's first frame reaches the screen (R-2456G).
+                        launcher.launch_revision += 1;
+                    }
+                    launcher.pending_escalation = escalation;
+                    if incomplete.is_some() || launcher.pending_escalation.is_some() {
+                        if let Some(note) = incomplete {
+                            launcher.schedule_banner_expiry(cx);
+                            launcher.note = Some(note);
+                        }
+                        cx.notify();
+                        return false;
+                    }
+                    // A synchronous refusal or question still shows this form.
+                    // A queued preview, wake or submitted launch can finish
+                    // without ever drawing it. Report the edit now, once.
+                    let waiting = launcher.start_or_wait_for_folder(mark, window, cx);
+                    if (waiting || !launch::still_preparing(&cx.entity(), cx))
+                        && let Some(words) = launcher.notice.take()
+                    {
+                        let words = if launcher.sequence_notice_on_command {
+                            format!("Launch sequence (unused agent settings) — {words}")
+                        } else {
+                            format!("Launch sequence — {words}")
+                        };
+                        crate::notices::post(
+                            crate::notices::Notice::TemplateChoices(words.into()),
+                            cx,
+                        );
+                    }
+                    waiting
                 }
                 Prepared::Show { note, notice } => {
                     if matches!(note, Note::Banner(_)) {
@@ -893,6 +947,12 @@ pub(crate) struct Launcher {
     /// The permission-escalation banner while it shows (`escalation`): its own state, which edits other than an agent
     /// switch leave alone, unlike [`Self::note`].
     escalation: Option<escalation::EscalationBanner>,
+    /// Unseen sequences carry the comparison and Undo draft without
+    /// starting the banner's timer or arming a launch.
+    pending_escalation: Option<super::draft::Escalation>,
+    /// Ordinary notices belong to Agent. The first view of a sequence
+    /// ending on Command must also show what it dropped along the way.
+    sequence_notice_on_command: bool,
     /// How many escalation banners this launcher has shown, so each new one's motion plays afresh.
     escalation_generation: u64,
     /// Browse's last request and answer (`browse`).
@@ -1206,6 +1266,8 @@ impl Launcher {
             quick_launch_unseen: false,
             pressed_beside: None,
             escalation: None,
+            pending_escalation: None,
+            sequence_notice_on_command: false,
             escalation_generation: 0,
             browse: browse::Browse::default(),
             folder_wait: None,
@@ -1293,6 +1355,7 @@ impl Launcher {
 
     /// Every edit ends here. Retire the answers and warnings that belonged to the previous draft.
     fn changed(&mut self, cx: &mut Context<Self>) {
+        self.sequence_notice_on_command = false;
         self.pressed = false;
         self.forget_draft_refusal();
         // A choice press can leave the draft unchanged. The preview owns the pending
@@ -1807,6 +1870,8 @@ impl Launcher {
             || self.hook_inline(cx).is_some()
         {
             WaitingReason::Question
+        } else if self.pending_escalation.is_some() {
+            WaitingReason::Review
         } else if matches!(self.note, Some(Note::Banner(_))) {
             WaitingReason::MoreChoices
         } else {
@@ -3754,7 +3819,23 @@ impl Render for Launcher {
                 let model = self.model_row(palette, window, cx);
                 self.agent_fields(model, palette, window, cx)
             }
-            Tab::Command => self.command_fields(palette, cx),
+            Tab::Command => {
+                let mut fields = self.command_fields(palette, cx);
+                if self.sequence_notice_on_command
+                    && let Some(notice) = &self.notice
+                {
+                    fields.insert(
+                        0,
+                        choices::status_line(
+                            "launcher-choice-notice",
+                            format!("Agent tab — {notice}"),
+                            palette,
+                        )
+                        .into_any_element(),
+                    );
+                }
+                fields
+            }
         };
         let choices = div()
             .flex()

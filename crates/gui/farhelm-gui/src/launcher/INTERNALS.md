@@ -116,8 +116,8 @@ R-J3WHH; keep its own checks' authority over a prepared draft, R-AFV1Z) is state
 - R-T7TEN: Between harnesses compare effective permissions, except that an agent no longer offered counts with the
   permission the draft holds, or its own default while it holds none (detail); before the first harness only explicit
   choices trigger it.
-- R-T0FGA: Switching to or from a shell makes no escalation comparison; a template batch compares only the agents it
-  starts and ends on (R-4XYRN).
+- R-T0FGA: Switching to or from a shell makes no escalation comparison. A visible batch compares its starting and ending
+  agents. A direct sequence uses R-5RZZ4, skipping shell comparison points (R-4XYRN).
 - R-AVXBQ: Restart with identifies directly integrated agents by stream kind. The offer decides whether an ID is
   required. When it is, explain that Farhelm can't resume automatically and a failed restart may show the ID it tried.
   For Codex (Farhelm), even when the field is optional, require a saved root on this host in this folder and tell the
@@ -417,11 +417,12 @@ test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::a_retired_agents_o
 
 ### R-T0FGA: Shells skip escalation
 
-Why: a shell has no permission mode. A shell that a template batch passes through does not matter, since only the agents
-before the batch and after its last switch or default-permission reset are compared (R-4XYRN).
+A shell has no permission mode. For a batch in a visible launcher compare only the agents before the batch and after its
+last switch or default-permission reset (R-4XYRN). In a direct sequence a shell between agents leaves the earlier
+agents' permissions in the comparison (R-5RZZ4).
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_shell_in_the_middle_does_not_hide_a_reset,
-review
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::direct_sequence_compares_every_earlier_agent, review
 
 ### R-AVXBQ: Restart with for a directly integrated agent
 

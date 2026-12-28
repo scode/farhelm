@@ -30,7 +30,8 @@
 //!   changes a draft, and always against the model catalog the launcher read: in the launcher to its draft, each press
 //!   or completed sequence its own refusal unit; on the page to intrinsic defaults in a launcher prepared out of
 //!   sight while its catalog read runs (`launcher::view::prepare_unseen`).
-//! - **Launching or showing** (the page). When the templates together supply what their launch kind needs (the shared
+//! - **Launching or showing** (the page). A sequence that loosens permissions opens New for review before
+//!   submission. Otherwise, when the templates together supply what their launch kind needs (the shared
 //!   `stacked_quick_launch_eligible` fold), the draft is started without drawing the launcher, through its ordinary
 //!   submit path; otherwise New is shown with the draft and the banner the origin calls for ([`incomplete_banner`]). A
 //!   refusal opens the fresh draft with a reason. From the submit on, the outcome is the launcher's: success opens the
@@ -45,8 +46,8 @@
 //! that decision, even if the result opens in New. In an open launcher, batches wait for the catalog in order
 //! (`Launcher::apply_batch`) and use the ordinary defaults for hand edits when they apply.
 //!
-//! The banner New opens with goes about six seconds after the templates applied, or at the user's first edit (R-S53ZM,
-//! which the sequence's banner follows); the launcher keeps that deadline (`launcher::view::BANNER_SHOWS_FOR`).
+//! An incomplete setup's hint expires about six seconds after application or on the first edit (R-S53ZM).
+//! A permission warning has its own deadline, starting when New opens (R-2456G).
 //!
 //! A pick in the quick switcher's templates section ([`pick_from_switcher`]) does not go through [`dispatch`]: it opens
 //! New at once and applies the template there as a press in the open launcher does, never launching.
@@ -423,11 +424,21 @@ fn on_the_page(
     };
     let launches = stacked_quick_launch_eligible(templates.iter().map(|template| &template.fields));
     let finish = move |draft: &mut LaunchDraft, catalog: Catalog<'_>, cx: &App| {
-        match apply_from_store(draft, &templates, catalog, Base::Direct, cx) {
+        match apply_from_store(draft, &templates, catalog, Base::Direct(origin), cx) {
             // The draft is untouched, so New shows the same intrinsic defaults.
             Err(refusal) => Prepared::Show {
                 note: Note::Refusal(not_launched(&[Part::Host(refusal)])),
                 notice: None,
+            },
+            Ok(applied) if origin == Origin::Sequence => Prepared::Sequence {
+                notice: applied.notice.flatten(),
+                escalation: applied.escalation,
+                incomplete: (!launches).then(|| {
+                    Note::Banner(sentence(
+                        "quick-launch-banner",
+                        &incomplete_banner(origin, &templates),
+                    ))
+                }),
             },
             Ok(applied) if launches => Prepared::Launch {
                 notice: applied.notice.flatten(),
@@ -544,7 +555,7 @@ fn stored_templates(cx: &App) -> Vec<LaunchTemplate> {
 
 /// All direct origins share a base. Only edits in a launcher can draw defaults from the store.
 enum Base {
-    Direct,
+    Direct(Origin),
     Launcher,
 }
 
@@ -570,7 +581,7 @@ fn apply_from_store(
         |host| entry::default_folder(collections, entry::open_session(cx).as_ref(), host);
     let remembered;
     let defaults = match base {
-        Base::Direct => apply::Defaults::Direct,
+        Base::Direct(_) => apply::Defaults::Direct,
         Base::Launcher => {
             remembered = collections
                 .get::<Preferences>(PREFERENCES_KEY)
@@ -594,7 +605,11 @@ fn apply_from_store(
         defaults,
         known_recipes: &known_recipes,
     };
-    apply::apply(draft, templates, &context)
+    if matches!(base, Base::Direct(Origin::Sequence)) {
+        apply::apply_sequence(draft, templates, &context)
+    } else {
+        apply::apply(draft, templates, &context)
+    }
 }
 
 /// `parts` as a host sentence under `id`: the app's words as words, template names, values and the helm's words as host

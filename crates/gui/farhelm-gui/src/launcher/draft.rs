@@ -1224,7 +1224,8 @@ impl LaunchDraft {
         true
     }
 
-    /// Compare the Agent choices for a hand switch or a template switch or reset (R-5RZZ4).
+    /// Compare the Agent choices for a hand switch or an ordinary template switch or reset
+    /// (R-5RZZ4). Direct sequences supply their own comparison points to [`Self::escalation_from`].
     /// Search and templates can both switch agents from Command. Compare the permission
     /// the Agent tab kept, preserving the original tab for Undo. An agent Farhelm no longer offers
     /// counts with what its form shows: the permission the draft holds, or its own default while the draft holds none.
@@ -1232,14 +1233,8 @@ impl LaunchDraft {
     /// the next agent start with YOLO unannounced. Only the batch knows if a template named
     /// the final mode or reset it, so it filters direct choices and supplies its own reason.
     pub fn escalation_since(&self, before: &LaunchDraft) -> Option<Escalation> {
-        let harness = self.agent.harness?;
-        if harness.is_shell()
-            || before.agent.harness.is_some_and(LaunchHarness::is_shell)
-            || self.tab != Tab::Agent
-        {
-            return None;
-        }
         let from = match before.agent.harness {
+            Some(previous) if previous.is_shell() => return None,
             Some(previous) if previous.is_retired() => {
                 before.agent.permissions.or(previous.omitted_permission())
             }
@@ -1247,15 +1242,31 @@ impl LaunchDraft {
             None if before.agent.permissions_explicit => before.agent.permissions,
             None => None,
         };
+        self.escalation_from(from, before)
+    }
+
+    /// Name the most recent safer mode (R-5RZZ4). Pass candidates newest first. For a direct
+    /// sequence the mode that explains the warning can come from any earlier template, whereas
+    /// Undo always goes back to the draft before the whole sequence.
+    pub(crate) fn escalation_from(
+        &self,
+        modes: impl IntoIterator<Item = LaunchPermission>,
+        undo: &LaunchDraft,
+    ) -> Option<Escalation> {
+        let harness = self.agent.harness?;
+        if self.tab != Tab::Agent || harness.is_shell() {
+            return None;
+        }
         let to = harness.request_permission(self.agent.permissions);
-        // Before the user makes a choice, an unset baseline suppresses the
-        // banner. A displayed default alone is no escalation.
-        (danger(to) > danger(from)).then(|| Escalation {
-            before: from,
+        let from = modes
+            .into_iter()
+            .find(|mode| danger(to) > danger(Some(*mode)))?;
+        Some(Escalation {
+            before: Some(from),
             after: to,
             harness,
             reason: EscalationReason::Unsupported,
-            undo: Box::new(before.clone()),
+            undo: Box::new(undo.clone()),
         })
     }
 }
@@ -1929,23 +1940,27 @@ impl LaunchDraft {
 
 /// Facts the two ends of a template batch don't tell us. These last only for replay (R-N3XR3).
 #[derive(Default)]
-pub(crate) struct TemplateEdits {
-    /// Only the last assignment to each field decides whether its absence was deliberate.
-    pub cleared_model: bool,
-    pub cleared_effort: bool,
+pub(crate) struct TemplateEdits<'a> {
+    /// Compare against each field's last assignment in a direct sequence. A single snapshot
+    /// won't do because a template can set one choice after another has already been lost.
+    pub direct_sequence: bool,
+    /// An assignment to null deliberately clears the choice, including in an open launcher.
+    pub model: Option<&'a Option<String>>,
+    pub effort: Option<&'a Option<LaunchEffortValue>>,
     /// The last template assignment, including a reset (`Some(None)`). A later switch
     /// may drop a named mode, but a reset still means to use the agent's default.
     pub permission: Option<Option<LaunchPermission>>,
 }
 
-/// Explain the losses that survive a batch, even when it ends on the Command tab. A direct
-/// switch tells us which losses required an intervening edit. It can't tell us which settings
-/// a different program would accept.
+/// Explain the losses that survive a batch, even when it ends on the Command tab. In an open
+/// launcher, comparing against a switch straight from the initial agent to the final one tells
+/// us which losses required an intervening edit. A direct sequence starts without an agent,
+/// so compare with its last deliberate choice for each field instead.
 pub(crate) fn template_batch_notice(
     before: &LaunchDraft,
     after: &LaunchDraft,
-    edits: &TemplateEdits,
-    banner: bool,
+    edits: &TemplateEdits<'_>,
+    warned_from: Option<LaunchPermission>,
     catalog: Catalog<'_>,
 ) -> Option<String> {
     let agent = &after.agent;
@@ -1959,17 +1974,28 @@ pub(crate) fn template_batch_notice(
     );
     let mut deliberate = selection;
     let shown = agent.permissions.or(harness.omitted_permission());
-    let intentional = edits
-        .permission
-        .is_some_and(|mode| mode.is_none() || mode == shown);
-    if !before.agent.permissions_chosen || intentional || banner {
+    if edits.direct_sequence {
+        deliberate.model = edits.model.cloned().flatten();
+        deliberate.effort = edits.effort.cloned().flatten();
+        deliberate.permissions = edits.permission.flatten();
+    } else {
+        let intentional = edits
+            .permission
+            .is_some_and(|mode| mode.is_none() || mode == shown);
+        if !before.agent.permissions_chosen || intentional {
+            deliberate.permissions = None;
+        }
+        if edits.model.is_some_and(Option::is_none) {
+            deliberate.model = None;
+        }
+        if edits.effort.is_some_and(Option::is_none) {
+            deliberate.effort = None;
+        }
+    }
+    // A direct sequence can warn about a more recent default than
+    // the choice it dropped. In that case the user needs both names.
+    if warned_from.is_some() && (!edits.direct_sequence || warned_from == deliberate.permissions) {
         deliberate.permissions = None;
-    }
-    if edits.cleared_model {
-        deliberate.model = None;
-    }
-    if edits.cleared_effort {
-        deliberate.effort = None;
     }
     if harness.is_shell() {
         return shell_notice(&deliberate, harness);
@@ -1980,7 +2006,10 @@ pub(crate) fn template_batch_notice(
     let lost_model = deliberate.model.is_some() && agent.model.is_none();
     let lost_effort = deliberate.effort.is_some() && agent.effort_value().is_none();
     // Reconciliation (R-TZYXB) can drop a typed ID even if the new agent accepts that spelling.
-    let changed_agent = before.agent.harness != Some(harness) || changed_registration;
+    // A direct sequence starts empty. Comparing it to the final agent would blame
+    // every loss on that switch, even an effort lost on an earlier model change.
+    let changed_agent =
+        !edits.direct_sequence && (before.agent.harness != Some(harness) || changed_registration);
     let switch_model =
         lost_model && changed_agent && (direct.model.is_none() || changed_registration);
     let switch_effort =
@@ -1989,21 +2018,27 @@ pub(crate) fn template_batch_notice(
     if let Some(what) = cleared_choices(switch_model, switch_effort) {
         notices.push(format!("Cleared {what} when the agent changed."));
     }
+    let rejects_effort = |model: Option<&str>| {
+        let effort = deliberate
+            .effort
+            .as_ref()
+            .and_then(LaunchEffortValue::known);
+        effort.zip(catalog).is_some_and(|(effort, catalog)| {
+            !compatible_efforts(harness, model, catalog).contains(&effort)
+        })
+    };
     let model_rejected_effort = lost_effort
         && !switch_effort
+        && (!edits.direct_sequence || agent.model.is_some())
+        // An agent with no effort setting rejects it whatever the model is.
+        && harness.offers_effort()
         && !harness.uses_custom_catalog()
-        && catalog.is_some_and(|catalog| {
-            deliberate
-                .effort
-                .as_ref()
-                .and_then(LaunchEffortValue::known)
-                .is_some_and(|effort| {
-                    !compatible_efforts(harness, agent.model.as_deref(), catalog).contains(&effort)
-                })
-        });
+        && rejects_effort(agent.model.as_deref());
     if model_rejected_effort {
         notices.push(
-            if agent.model_owner.is_some() {
+            // Blaming a listed model suggests that another one would help. That's
+            // false when none of this agent's models takes the effort.
+            if agent.model_owner.is_some() || rejects_effort(None) {
                 CUSTOM_EFFORT_CLEARED
             } else {
                 EFFORT_CLEARED
@@ -2014,23 +2049,31 @@ pub(crate) fn template_batch_notice(
 
     // A model change can drop the effort before the only agent switch. Comparing
     // the ends tells us that an intervening edit caused the loss, not which edit.
+    let cause = if edits.direct_sequence {
+        "a later template changed the setup"
+    } else {
+        "an earlier template changed your settings"
+    };
     if let Some(what) = cleared_choices(
         lost_model && !switch_model,
         lost_effort && !switch_effort && !model_rejected_effort,
     ) {
-        notices.push(format!(
-            "Cleared {what} because an earlier template changed your settings."
-        ));
+        notices.push(format!("Cleared {what} because {cause}."));
     }
 
     if let Some(permission) = deliberate.permissions
         && Some(permission) != shown
     {
-        if !harness.offers_permission(permission) {
+        if warned_from.is_some() {
+            notices.push(format!(
+                "Also dropped the earlier permission choice ({}).",
+                permission_name(Some(permission))
+            ));
+        } else if !harness.offers_permission(permission) {
             notices.push(unavailable_permission(shown).to_owned());
         } else if shown != direct.permissions {
             notices.push(format!(
-                "Permissions switched to {} (this agent's default) because an earlier template changed your settings.",
+                "Permissions switched to {} (this agent's default) because {cause}.",
                 permission_name(shown)
             ));
         } else {

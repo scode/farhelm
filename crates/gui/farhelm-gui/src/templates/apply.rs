@@ -11,8 +11,8 @@
 //!
 //! - [`snapshot`] reads a [`LaunchDraft`] as the shared [`LauncherState`]. It is the one reader: Save as template
 //!   captures the launcher through it too (R-PQZPJ: the panel "shares the snapshot reader used for application").
-//! - [`apply`] takes one batch (one `tl:` pick, one shortcut press, one completed sequence) and applies all of it or
-//!   none of it. The fold decides; the replay only repeats what the fold accepted.
+//! - [`apply`] and [`apply_sequence`] share one all-or-nothing fold and replay. Only a sequence started outside
+//!   the launcher compares the final choices with earlier templates in the same batch.
 //! - Set the YOLO answer directly from the fold (R-4WMR6). Answering by hand speaks for both commands. A template
 //!   can leave one of them in place, so its answer alone can't tell us what to show.
 //! - Also set directly the few things that have no hand edit, namely the session name's kind, a retired container
@@ -172,7 +172,8 @@ pub fn snapshot(draft: &LaunchDraft, hosts: &[HostView]) -> LauncherState {
     }
 }
 
-/// What applying a batch did besides changing the draft, for the launcher's view to show beside the agent controls.
+/// What applying a batch did besides changing the draft. The launcher shows changes beside
+/// the Agent controls. A direct sequence can also need a notice without those controls in view.
 /// It follows the launcher's [`crate::launcher::draft::Edit`], with one difference the batch needs: a batch that made
 /// no edit to the agent controls (one that only sets a folder or a name, say) leaves their notice alone rather than
 /// clearing it.
@@ -208,9 +209,35 @@ pub fn apply(
     templates: &[LaunchTemplate],
     context: &Context<'_>,
 ) -> Result<Applied, String> {
+    apply_batch(draft, templates, context, false)
+}
+
+/// A sequence started outside New has no visible draft to compare against. Pass the intrinsic
+/// starting draft and [`Defaults::Direct`]. Report what earlier templates lost, but keep that
+/// starting draft for Undo (R-5RZZ4, R-2456G).
+pub fn apply_sequence(
+    draft: &mut LaunchDraft,
+    templates: &[LaunchTemplate],
+    context: &Context<'_>,
+) -> Result<Applied, String> {
+    apply_batch(draft, templates, context, true)
+}
+
+/// The comparison changes what the user sees after application. It must never affect which edits
+/// the fold accepts, the defaults they use or the order in which they reach the draft.
+fn apply_batch(
+    draft: &mut LaunchDraft,
+    templates: &[LaunchTemplate],
+    context: &Context<'_>,
+    direct_sequence: bool,
+) -> Result<Applied, String> {
     let cleaned = check(draft, templates, context)?;
     let before = draft.clone();
-    let mut edits = TemplateEdits::default();
+    let mut edits = TemplateEdits {
+        direct_sequence,
+        ..TemplateEdits::default()
+    };
+    let mut modes = Vec::new();
     let mut switched_agent = false;
     let mut touched_agent_controls = false;
     let mut automatic = None;
@@ -233,21 +260,25 @@ pub fn apply(
             || fields.effort.is_some()
             || fields.permissions.is_some()
             || fields.permission_flags.is_some();
-        if let Some(model) = &fields.model {
-            edits.cleared_model = model.is_none();
-        }
-        if let Some(effort) = &fields.effort {
-            edits.cleared_effort = effort.is_none();
-        }
-
         let switched = draft.agent.harness != harness || draft.agent.custom_agent != custom_agent;
         switched_agent |= switched;
         // The notice needs the last assignment even across a switch. The banner
         // below only treats a named mode as direct from the last switch onward.
-        if let Some(permission) = fields.permissions {
-            edits.permission = Some(permission);
+        edits.model = fields.model.as_ref().or(edits.model);
+        edits.effort = fields.effort.as_ref().or(edits.effort);
+        edits.permission = fields.permissions.or(edits.permission);
+        // Record only completed Agent edits. A shell has no mode and the intrinsic draft
+        // has no agent. Neither can supply a baseline or erase an earlier one.
+        if direct_sequence
+            && let Some(mode) = draft
+                .agent
+                .harness
+                .and_then(|h| h.request_permission(draft.agent.permissions))
+        {
+            modes.push(mode);
         }
-        // Keep the last automatic change on the Agent tab even if the batch ends on Command.
+        // An open launcher compares the last automatic change even if the batch ends on
+        // Command. A direct sequence compares only on a final Agent tab.
         // A named mode displaces it, until another switch or reset supplies a new comparison.
         if switched || fields.permissions.is_some() {
             automatic = match fields.permissions {
@@ -267,7 +298,11 @@ pub fn apply(
         draft.edit_prompt(last.applied.prompt.clone().unwrap_or_default());
     }
     let escalation = automatic.and_then(|(snapshot, reset)| {
-        let mut escalation = snapshot.escalation_since(&before)?;
+        let mut escalation = if direct_sequence {
+            draft.escalation_from(modes.into_iter().rev(), &before)?
+        } else {
+            snapshot.escalation_since(&before)?
+        };
         if reset {
             escalation.reason = EscalationReason::TemplateReset;
         } else if escalation
@@ -283,7 +318,7 @@ pub fn apply(
             &before,
             draft,
             &edits,
-            escalation.is_some(),
+            escalation.as_ref().and_then(|warning| warning.before),
             context.catalog,
         )
     });

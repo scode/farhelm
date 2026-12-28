@@ -18,6 +18,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-27 (R-T0FGA) The maintainer confirmed in plan `surface-sequence-choice-loss` that a direct sequence ending on
+  an agent compares the final automatic mode with every earlier effective agent permission (R-5RZZ4). Passing through a
+  shell leaves those permissions in the comparison. The two ends still suffice for a batch in an open launcher.
+
 - 2026-12-27 (R-AVXBQ) The generic advice to look for an ID in a continuation error could suggest that any such ID would
   work. The `direct-agent-codex` plan restricted Codex (Farhelm) to roots Farhelm captured on the same host in the same
   folder. The field explains this even when the user can leave it empty.

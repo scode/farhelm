@@ -18,9 +18,9 @@ use farhelm_proto::{
     Place, RestartOffer, SessionInfo, SessionLaunch,
 };
 
-use super::apply::{Applied, Context, apply, install_identity, snapshot};
+use super::apply::{Applied, Context, Defaults, apply, apply_sequence, install_identity, snapshot};
 use crate::hosts::offers::HostKind;
-use crate::launcher::draft::{LaunchDraft, Tab};
+use crate::launcher::draft::{EscalationReason, LaunchDraft, Tab};
 use crate::launcher::request::{Account, Preview, Recipes, Target};
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -117,6 +117,19 @@ impl Fixture {
         templates: &[LaunchTemplate],
     ) -> Result<Applied, String> {
         apply(draft, templates, &self.context())
+    }
+
+    /// Start with the same empty Agent choices as a sequence on the page. The fixture's
+    /// remembered Codex prefix would expose an accidental use of the ordinary launcher defaults.
+    fn sequence(&self, templates: &[LaunchTemplate]) -> (LaunchDraft, Applied) {
+        let mut draft = new_draft();
+        let context = Context {
+            defaults: Defaults::Direct,
+            ..self.context()
+        };
+        let applied = apply_sequence(&mut draft, templates, &context).unwrap();
+        assert!(draft.agent.wrapper.is_empty());
+        (draft, applied)
     }
 }
 
@@ -2274,6 +2287,325 @@ fn permission_reset() -> LaunchTemplate {
             ..TemplateFields::default()
         },
     )
+}
+
+/// A sequence has no visible starting agent. Even a model-inferred agent's default counts,
+/// and passing through a shell or explicitly picking YOLO before the last switch can't hide
+/// the most recent safer mode. Undo must still restore the whole intrinsic draft.
+#[test]
+fn direct_sequence_compares_every_earlier_agent() {
+    use LaunchHarness::{Bash, Codex, Goose, Pi};
+    use LaunchPermission::{Approve, Guarded, Yolo};
+    let fixture = Fixture::new();
+    let inferred = template(
+        "model",
+        TemplateFields {
+            model: Some(Some("gpt-6-luna".into())),
+            ..TemplateFields::default()
+        },
+    );
+    let (seed, _) = fixture.sequence(std::slice::from_ref(&inferred));
+    assert_eq!(seed.agent.harness, Some(Codex));
+    assert_eq!(
+        Codex.request_permission(seed.agent.permissions),
+        Some(Guarded)
+    );
+    for batch in [
+        vec![inferred, agent_template(Pi, None)],
+        vec![
+            agent_template(Codex, Some(Guarded)),
+            agent_template(Pi, None),
+        ],
+        vec![
+            agent_template(Goose, Some(Approve)),
+            agent_template(Codex, None),
+            agent_template(Bash, None),
+            agent_template(Goose, Some(Yolo)),
+            agent_template(Pi, None),
+        ],
+    ] {
+        let (draft, applied) = fixture.sequence(&batch);
+        assert_eq!(draft.agent.harness, Some(Pi));
+        let warning = applied.escalation.unwrap();
+        assert_eq!((warning.before, warning.after), (Some(Guarded), Some(Yolo)));
+        assert_eq!(warning.reason, EscalationReason::Unsupported);
+        assert_eq!(*warning.undo, new_draft());
+        assert_eq!(
+            applied.notice.flatten().as_deref(),
+            batch[0]
+                .fields
+                .model
+                .is_some()
+                .then_some("Cleared model because a later template changed the setup.")
+        );
+        let mut visible = new_draft();
+        assert!(
+            fixture
+                .apply(&mut visible, &batch)
+                .unwrap()
+                .escalation
+                .is_none()
+        );
+    }
+}
+
+/// A named mode on or after the last switch is deliberate. Resetting it, even to the
+/// same mode, makes the default automatic again. The banner explains the last cause.
+#[test]
+fn direct_sequence_respects_explicit_modes_and_resets() {
+    use LaunchHarness::{Bash, Codex, Goose, Omp};
+    use LaunchPermission::{Approve, Guarded, Yolo};
+    let fixture = Fixture::new();
+    let approve = agent_template(Goose, Some(Approve));
+    let mut batch = vec![
+        approve.clone(),
+        agent_template(Codex, None),
+        agent_template(Omp, None),
+    ];
+    let (_, applied) = fixture.sequence(&batch);
+    let warning = applied.escalation.unwrap();
+    assert_eq!(
+        (warning.before, warning.after),
+        (Some(Approve), Some(Guarded))
+    );
+    assert_eq!(warning.reason, EscalationReason::TemplateSequence);
+    batch.push(agent_template(Goose, Some(Yolo)));
+    let (_, applied) = fixture.sequence(&batch);
+    assert_eq!(applied.escalation, None);
+    assert_eq!(applied.notice, Some(None));
+    batch.push(permission_reset());
+    let (_, applied) = fixture.sequence(&batch);
+    let warning = applied.escalation.unwrap();
+    assert_eq!((warning.before, warning.after), (Some(Guarded), Some(Yolo)));
+    assert_eq!(warning.reason, EscalationReason::TemplateReset);
+    let mut explicit = permission_reset();
+    explicit.fields.permissions = Some(Some(Yolo));
+    batch.push(explicit);
+    assert_eq!(fixture.sequence(&batch).1.escalation, None);
+    let (_, shell) = fixture.sequence(&[approve, agent_template(Bash, None)]);
+    assert_eq!(shell.escalation, None);
+    assert!(
+        shell
+            .notice
+            .flatten()
+            .unwrap()
+            .contains("Bash starts a shell")
+    );
+    assert_eq!(
+        fixture
+            .sequence(&[agent_template(Goose, None)])
+            .1
+            .escalation,
+        None
+    );
+}
+
+/// The model can disappear before the template choosing effort even runs. Keep both
+/// losses through the round trip, cancelling each independently on replacement or clear.
+/// Don't blame the model when the final agent has no effort setting at all.
+#[test]
+fn direct_sequence_reports_only_surviving_losses() {
+    use LaunchHarness::{Claude, Codex, GrokBuild, OpenCode};
+    let fixture = Fixture::new();
+    let mut model = agent_template(Codex, None);
+    model.fields.model = Some(Some("gpt-6-luna".into()));
+    let mut effort = agent_template(Claude, None);
+    effort.fields.effort = Some(Some(LaunchEffort::High.into()));
+    let mut no_effort = agent_template(OpenCode, None);
+    no_effort.fields.model = Some(Some("opencode/glm-5.3".into()));
+    let (draft, applied) = fixture.sequence(&[effort.clone(), no_effort]);
+    assert_eq!(draft.agent.model.as_deref(), Some("opencode/glm-5.3"));
+    assert_eq!(
+        applied.notice.flatten().as_deref(),
+        Some("Cleared effort because a later template changed the setup.")
+    );
+    let mut batch = vec![
+        model.clone(),
+        effort,
+        agent_template(GrokBuild, None),
+        agent_template(Codex, None),
+    ];
+    let (draft, applied) = fixture.sequence(&batch);
+    assert_eq!((draft.agent.model, draft.agent.effort), (None, None));
+    assert_eq!(
+        applied.notice.flatten().as_deref(),
+        Some("Cleared model and effort because a later template changed the setup.")
+    );
+    assert_eq!(applied.escalation, None);
+    batch.push(model);
+    let (draft, applied) = fixture.sequence(&batch);
+    assert_eq!(draft.agent.model.as_deref(), Some("gpt-6-luna"));
+    assert_eq!(
+        applied.notice.flatten().as_deref(),
+        Some("Cleared effort because a later template changed the setup.")
+    );
+    for value in [None, Some(LaunchEffort::Low), Some(LaunchEffort::High)] {
+        let mut last = agent_template(Codex, None);
+        last.fields.effort = Some(value.map(Into::into));
+        batch.push(last);
+        let (draft, applied) = fixture.sequence(&batch);
+        assert_eq!(draft.agent.effort, value);
+        assert_eq!(applied.notice, Some(None));
+        batch.pop();
+    }
+}
+
+/// Blaming the model sends the user looking for another one, so it must be true that another one would help. A listed
+/// model takes the blame alone only when some other model of the agent offers the lost level. The same holds in an open
+/// launcher, which can still hold a level from an agent picked before the model list was read. No earlier template is to
+/// blame there.
+#[test]
+fn a_listed_model_takes_the_blame_only_when_another_takes_the_effort() {
+    use LaunchHarness::{Claude, Codex};
+    let mut fixture = Fixture::new();
+    let offers_max = |id: &str, harness| LaunchCatalogModel {
+        id: id.into(),
+        family: "other".into(),
+        latest: false,
+        harness,
+        efforts: vec![LaunchEffort::Max],
+    };
+    fixture.catalog.push(offers_max("claude-max", Claude));
+    let mut effort = agent_template(Claude, None);
+    effort.fields.effort = Some(Some(LaunchEffort::Max.into()));
+    let mut model = agent_template(Codex, None);
+    model.fields.model = Some(Some("gpt-6-luna".into()));
+    let only_model = template(
+        "model",
+        TemplateFields {
+            model: Some(Some("gpt-6-luna".into())),
+            ..TemplateFields::default()
+        },
+    );
+    for expected in [
+        "Cleared effort because that model or agent doesn't support it.",
+        "Cleared effort because that model doesn't support it.",
+    ] {
+        let (draft, applied) = fixture.sequence(&[effort.clone(), model.clone()]);
+        assert_eq!(draft.agent.model.as_deref(), Some("gpt-6-luna"));
+        assert_eq!(draft.agent.effort, None);
+        assert_eq!(applied.notice.flatten().as_deref(), Some(expected));
+
+        let mut draft = new_draft();
+        draft.choose_harness(Claude, None, None);
+        draft.choose_effort(Some(LaunchEffort::Max));
+        draft.choose_harness(Codex, None, None);
+        assert_eq!(draft.agent.effort, Some(LaunchEffort::Max));
+        let applied = fixture
+            .apply(&mut draft, std::slice::from_ref(&only_model))
+            .unwrap();
+        assert_eq!(draft.agent.effort, None);
+        assert_eq!(applied.notice.flatten().as_deref(), Some(expected));
+        // Only the second pass has a Codex model that takes the level.
+        fixture.catalog.push(offers_max("codex-max", Codex));
+    }
+}
+
+/// Losing a mode without crossing a danger group still needs a notice. A later
+/// explicit choice, a reset or a return to the requested mode cancels the loss.
+#[test]
+fn direct_sequence_reports_a_lost_approval_once() {
+    use LaunchHarness::{Codex, Goose};
+    use LaunchPermission::{Guarded, SmartApprove, Yolo};
+    let fixture = Fixture::new();
+    let mut batch = vec![
+        agent_template(Goose, Some(SmartApprove)),
+        agent_template(Codex, None),
+    ];
+    // An intervening default supplies the banner baseline, but it
+    // cannot stand in for the user's earlier choice in the notice.
+    let (_, warned) = fixture.sequence(&[
+        agent_template(Goose, Some(LaunchPermission::Approve)),
+        agent_template(Codex, None),
+        agent_template(LaunchHarness::Pi, None),
+    ]);
+    assert_eq!(warned.escalation.unwrap().before, Some(Guarded));
+    assert_eq!(
+        warned.notice.flatten().as_deref(),
+        Some("Also dropped the earlier permission choice (Approve).")
+    );
+    let (draft, applied) = fixture.sequence(&batch);
+    assert_eq!(draft.agent.permissions, Some(Guarded));
+    assert_eq!(applied.escalation, None);
+    assert_eq!(
+        applied.notice.flatten().as_deref(),
+        Some(
+            "Permissions switched to Guarded (this agent's default) because the previous mode isn't available."
+        )
+    );
+    for last in [
+        permission_reset(),
+        agent_template(Codex, Some(Yolo)),
+        agent_template(Goose, Some(SmartApprove)),
+    ] {
+        batch.push(last);
+        let (_, applied) = fixture.sequence(&batch);
+        assert_eq!(applied.escalation, None);
+        assert_eq!(applied.notice, Some(None));
+        batch.pop();
+    }
+}
+
+/// A final Command leaves the Agent settings dormant. Keep their loss visible without
+/// borrowing their escalation or overriding the command's own YOLO answer.
+#[test]
+fn direct_sequence_ending_on_command_keeps_its_own_answer() {
+    let fixture = Fixture::new();
+    let (draft, applied) = fixture.sequence(&[
+        agent_template(LaunchHarness::Codex, Some(LaunchPermission::Guarded)),
+        agent_template(LaunchHarness::Pi, None),
+        template(
+            "command",
+            TemplateFields {
+                kind: Some(LauncherKind::Command),
+                command: Some("echo hello".into()),
+                yolo: Some(false),
+                ..TemplateFields::default()
+            },
+        ),
+    ]);
+    assert_eq!(draft.tab, Tab::Command);
+    assert_eq!(draft.command.yolo, Some(false));
+    assert_eq!(applied.escalation, None);
+    assert!(
+        applied
+            .notice
+            .flatten()
+            .unwrap()
+            .contains("Permissions switched to YOLO")
+    );
+}
+
+/// An agent in a later template can't legitimize an ownerless permission. The earlier
+/// name must not leak into the draft used to show the refusal.
+#[test]
+fn direct_sequence_refuses_ownerless_permissions_atomically() {
+    let fixture = Fixture::new();
+    let context = Context {
+        defaults: Defaults::Direct,
+        ..fixture.context()
+    };
+    let mut draft = new_draft();
+    let mut permission = permission_reset();
+    permission.fields.permissions = Some(Some(LaunchPermission::Guarded));
+    let error = apply_sequence(
+        &mut draft,
+        &[
+            template(
+                "name",
+                TemplateFields {
+                    name: Some("example".into()),
+                    ..TemplateFields::default()
+                },
+            ),
+            permission,
+            agent_template(LaunchHarness::Codex, None),
+        ],
+        &context,
+    )
+    .unwrap_err();
+    assert!(error.contains("needs an agent type"), "{error}");
+    assert_eq!(draft, new_draft());
 }
 
 /// The last reset can itself escalate, even if an earlier template named a mode or
