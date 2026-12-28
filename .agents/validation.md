@@ -1364,10 +1364,10 @@ systemd or SSH substrate ran.
   command validation, the `{conversation}` slot and private configuration paths. Run them with
   `cargo nextest run -p farhelm --test e2e -E 'test(/^real_agent_capture::drift::/)'` when the drift test or persistent
   hook setup changes.
-- `python3 -B scripts/claude-host-proof/run.py` exercises one pending Write across host client replacement. Opt in
-  separately. Requires Linux x86_64, rootless Podman, Python 3.11+, Rust and setup access to npm and the pinned Ubuntu
-  image. The recorder captures both peers in a network-disabled container. No login or paid prompts. `--scripted-only`
-  uses a local Deno 2.x and no SDK. Run
+- `python3 -B scripts/claude-host-proof/run.py` exercises one pending Write across host client replacement. It also
+  checks trust and executable refusals before loading the SDK. Opt in separately. Requires Linux x86_64, rootless
+  Podman, Python 3.11+, Rust and setup access to npm and the pinned Ubuntu image. The recorder captures both peers in a
+  network-disabled container. No login or paid prompts. `--scripted-only` uses a local Deno 2.x and no SDK. Run
   `deno check --no-config --no-lock --no-npm --cached-only scripts/claude-host-proof/*.ts` after fixture changes. See
   `scripts/claude-host-proof/README.md` for limits.
 - `python3 -B scripts/run-harness-drift.py` — manual, opt-in Linux checks. The default `base` category checks agent

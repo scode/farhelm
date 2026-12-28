@@ -15,6 +15,11 @@ only loopback. The check for an unreachable nonlocal address precedes the versio
 project, home and config. The scripted peer checks the test protocol. Only the SDK peer can show what reached the
 provider through the real CLI. Both use the same launch shim, wrapper and host.
 
+Before the SDK import, the fixture refuses missing trust, unexpected directories and misplaced staged files. The runner
+checks a real helper refusal and uses an inert project module to test the gate separately. A synthetic version mismatch
+exercises the guard shared by preflight and SDK initialization. These checks establish only fixture policy. They do not
+test Claude's trust prompts, hooks or settings.
+
 For just the scripted peer use `python3 -B scripts/claude-host-proof/run.py --scripted-only` with Deno 2.x installed.
 That runs locally without Podman, the SDK or Claude. Both commands use the test recorder. An unavailable platform is
 unverified. An ignored test in the ordinary suite tells you nothing about either peer.

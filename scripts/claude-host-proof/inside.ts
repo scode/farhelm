@@ -1,3 +1,5 @@
+import { checkVersion, Refused, withStartup } from "./sdk.ts";
+
 // Only the pinned rootless container runs this program. Check the actual network namespace
 // before even asking the CLI for its version. No DNS request or outside service is needed.
 const interfaces = Array.from(Deno.readDirSync("/sys/class/net"), (entry) => entry.name);
@@ -30,9 +32,108 @@ const env = {
   FH_PROOF_SDK: "/stage/sdk/sdk.mjs",
   FH_PROOF_CLI: "/stage/claude",
 };
-const version = await new Deno.Command(env.FH_PROOF_CLI, { args: ["--version"], clearEnv: true, env }).output();
+
+/** Exercise the same gate that precedes the SDK import. Substitute a project module whose only
+ * effect is a marker. Run the positive control last so a cached import can't hide an early load.
+ * This tests the fixture's decision, independent of Claude's own settings and startup behavior. */
+async function startupChecks() {
+  const root = Deno.makeTempDirSync({ dir: "/tmp" });
+  try {
+    const project = root + "/project";
+    const home = root + "/home";
+    const config = root + "/config";
+    for (const path of [project, home, config]) Deno.mkdirSync(path);
+    const marker = root + "/loaded";
+    const module = project + "/marker.mjs";
+    Deno.writeTextFileSync(module, `Deno.writeTextFileSync(${JSON.stringify(marker)}, "loaded");`);
+    const load = () => import(module);
+    const trusted = { ...env, HOME: home, CLAUDE_CONFIG_DIR: config, FH_PROOF_TRUSTED_PROJECT: project };
+
+    /** An unrelated I/O error or an invalid positive control must fail the whole study. */
+    const refuse = async (reason: string, overrides: Record<string, string | undefined>, dir = project) => {
+      try {
+        await withStartup(dir, { ...trusted, ...overrides }, load);
+        throw new Error("admitted fixture despite " + reason);
+      } catch (error) {
+        if (!(error instanceof Refused) || error.message !== reason) throw error;
+      }
+      if (Array.from(Deno.readDirSync(root)).some((entry) => entry.name === "loaded")) {
+        throw new Error("project ran before refusal");
+      }
+    };
+    // Drive the real entry point too. The trusted joined case must create peer.json.
+    const refused = await new Deno.Command(env.FH_PROOF_DENO, {
+      args: [
+        "run",
+        "--no-config",
+        "--no-lock",
+        "--no-npm",
+        "--cached-only",
+        "-A",
+        "--import-map=/stage/sdk/imports.json",
+        "/fixture/helper.ts",
+        "sdk",
+        crypto.randomUUID(),
+        project,
+        "1",
+      ],
+      cwd: project,
+      clearEnv: true,
+      env: { ...env, HOME: home, CLAUDE_CONFIG_DIR: config },
+      stdin: "null",
+      signal: AbortSignal.timeout(15000),
+    }).output();
+    if (
+      refused.success || refused.stdout.length ||
+      !new TextDecoder().decode(refused.stderr).includes("untrusted project") ||
+      Array.from(Deno.readDirSync(project)).some((entry) => entry.name === "peer.json")
+    ) throw new Error("helper did not refuse untrusted startup cleanly");
+    await refuse("unisolated", { FH_PROOF_ISOLATED: undefined });
+    await refuse("wrong SDK", { FH_PROOF_SDK: module });
+    await refuse("missing profile", { CLAUDE_CONFIG_DIR: undefined });
+    await refuse("unexpected fixture layout", { CLAUDE_CONFIG_DIR: home });
+    Deno.symlinkSync(project, root + "/alias");
+    await refuse("unexpected fixture layout", {}, root + "/alias");
+    await refuse("untrusted project", { FH_PROOF_TRUSTED_PROJECT: undefined });
+    await refuse("untrusted project", { FH_PROOF_TRUSTED_PROJECT: "" });
+    await refuse("untrusted project", { FH_PROOF_TRUSTED_PROJECT: root });
+    await refuse("covers home", { FH_PROOF_TRUSTED_PROJECT: home }, home);
+    await refuse("covers home", { FH_PROOF_TRUSTED_PROJECT: root }, root);
+    await refuse("missing profile", { HOME: undefined });
+    await refuse("unexpected fixture layout", { HOME: config });
+    await refuse("missing CLI", { FH_PROOF_CLI: root + "/absent" });
+    await refuse("wrong CLI", { FH_PROOF_CLI: env.FH_PROOF_DENO });
+    await withStartup(project, trusted, load);
+    if (Deno.readTextFileSync(marker) !== "loaded") throw new Error("project marker control failed");
+    console.log(
+      "fixture refused missing, disabled and mismatched trust, home, ancestor, changed home, absent and wrong CLI",
+    );
+  } finally {
+    Deno.removeSync(root, { recursive: true });
+  }
+}
+await startupChecks();
+
+const version = await new Deno.Command(env.FH_PROOF_CLI, {
+  args: ["--version"],
+  clearEnv: true,
+  env: {
+    PATH: env.PATH,
+    HOME: env.HOME,
+    CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR,
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+  },
+}).output();
 const cli = new TextDecoder().decode(version.stdout).trim();
-if (!version.success || !cli.startsWith("2.1.354 ") || Deno.version.deno !== "2.9.10") {
+// Supply a synthetic mismatch to the same guard used after SDK initialization.
+try {
+  checkVersion("2.1.353");
+  throw new Error("accepted mismatched version");
+} catch (error) {
+  if (!(error instanceof Refused) || error.message !== "wrong CLI version") throw error;
+}
+checkVersion(cli.split(" ")[0]);
+if (!version.success || Deno.version.deno !== "2.9.10") {
   throw new Error("unexpected executable version");
 }
 console.log("CLI", cli, "Deno", Deno.version.deno);

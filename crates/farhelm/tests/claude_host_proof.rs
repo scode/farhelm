@@ -84,6 +84,7 @@ impl Fixture {
             "sdk" => {
                 assert_eq!(std::env::var("FH_PROOF_ISOLATED").as_deref(), Ok("1"));
                 env.push("FH_PROOF_ISOLATED=1".to_owned());
+                env.push(format!("FH_PROOF_TRUSTED_PROJECT={}", work.display()));
                 for key in ["FH_PROOF_SDK", "FH_PROOF_CLI"] {
                     env.push(format!("{key}={}", staged(key)));
                 }
