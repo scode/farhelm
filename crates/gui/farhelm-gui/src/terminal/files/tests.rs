@@ -27,10 +27,10 @@ use super::*;
 use crate::notices::{self, Notice};
 use crate::session;
 use crate::store::downloads::waiting;
-use crate::terminal::attached;
 use crate::terminal::attached::tests::{
     FITTED, Harness, frame, mouse_mode, output_before_redraw, resizes,
 };
+use crate::terminal::{attached, attachments};
 use crate::test_support::{self, advance, redraw, settle};
 use crate::theme;
 
@@ -1109,6 +1109,50 @@ fn a_closed_file_preview_says_to_hover_again_on_every_click(cx: &mut TestAppCont
         }
         app.quit();
     }
+}
+
+/// Dismissing upload messages can uncover a downloadable path. If its preview opens before the second press of a
+/// double-click, that press closes the preview without reaching the terminal. The preview must come back, and a fresh
+/// click must download at once instead of being told to move the pointer away (R-EDBS2, R-M5XPE).
+#[test]
+fn a_repeated_upload_dismiss_click_leaves_the_file_preview_usable() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        // Dismiss is at the right edge. Every row ends in the path so the button's height doesn't matter.
+        let line = format!(
+            "{:>width$}",
+            "/work/report.pdf",
+            width = usize::from(FITTED.0)
+        );
+        h.show(
+            (0..u64::from(FITTED.1))
+                .map(|n| row(n, &line, false))
+                .collect(),
+            None,
+        );
+        let owner = h.owner.clone();
+        h.choose(&owner);
+        h.fill_strip(3);
+        let at = test_support::center(h.cx, attachments::DISMISS_ID);
+        h.rest_on(at);
+        assert!(h.checks().is_empty(), "the strip covers the path");
+        h.nth_click_at(at, 1, Modifiers::none());
+        redraw(h.cx);
+        assert!(!test_support::drawn(h.cx, attachments::STRIP_ID));
+        h.checked(at, "/work/report.pdf", 10);
+        assert!(h.display_counts(), "the premise: the preview is on screen");
+
+        h.nth_click_at(at, 2, Modifiers::none());
+        redraw(h.cx);
+        test_support::show_next_frame(h.cx);
+        assert!(h.admitted().is_empty());
+        assert_eq!(h.refusal(), None);
+        assert!(h.display_counts(), "the preview came back");
+
+        h.click(at);
+        assert_eq!(h.refusal(), None);
+        assert_eq!(h.admitted(), ["/work/report.pdf"]);
+    });
 }
 
 /// A popover can take the hover where the dismissed preview used to be. The terminal holds the preview back

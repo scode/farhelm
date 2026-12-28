@@ -12337,7 +12337,7 @@ fn the_staged_file_hover_rests_on_a_staged_path_and_never_asks_the_host(cx: &mut
 impl Harness<'_> {
     /// Offer the terminal `count` files whose names aren't valid UTF-8, which leaves one line each on the attachment
     /// strip and uploads nothing, so a test gets a long strip without playing the transfers.
-    fn fill_strip(&mut self, count: usize) {
+    pub(in crate::terminal) fn fill_strip(&mut self, count: usize) {
         use std::os::unix::ffi::OsStringExt as _;
         let offered = (0..count)
             .map(|n| {
@@ -12660,6 +12660,119 @@ fn dismiss_takes_its_press_before_the_grid(cx: &mut TestAppContext) {
     assert!(!test_support::drawn(h.cx, attachments::STRIP_ID));
     assert!(h.focused(&owner));
     assert!(h.selection().is_none());
+}
+
+/// Dismiss uncovers the terminal before the second press of a double-click. The remaining clicks must neither copy
+/// the address under the button nor reach the browser or a program listening for the mouse. A fresh double-click at
+/// that very spot must still work, starting with its first press.
+#[test]
+fn repeated_clicks_on_upload_dismiss_leave_the_terminal_alone() {
+    use MouseEventKind::{Down, Up};
+
+    for reporting in ["off", "click"] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            // Dismiss is at the right edge. Give every row the same link so its height and padding don't decide
+            // which click we test. Several messages put the button clear of the padding below the grid.
+            let line = format!("{COVERED_URL:>width$}", width = usize::from(FITTED.0));
+            let rows = (0..FITTED.1)
+                .map(|row| serde_json::json!([row, text_row(&line, false)]))
+                .collect();
+            h.attach_below_history(Vec::new(), serde_json::Value::Array(rows));
+            h.fake().output(mouse_mode(reporting));
+            settle(h.cx);
+            h.link_click("both");
+            let owner = h.owner.clone();
+            h.choose(&owner);
+            h.fill_strip(3);
+            let at = test_support::center(h.cx, attachments::DISMISS_ID);
+            h.rest_on(at);
+            assert!(h.read(|owner, cx| owner.attachments().read(cx).covers(at)));
+            assert_eq!(h.hovered(), None);
+            h.set_clipboard("keep");
+            let writes = h.read(|_, cx| crate::components::clipboard_writes(cx));
+            assert_eq!(h.sent(), []);
+
+            h.hold_click(at, 1);
+            assert!(test_support::drawn(h.cx, attachments::DISMISS_ID));
+            h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+            settle(h.cx);
+            redraw(h.cx);
+            assert!(!test_support::drawn(h.cx, attachments::STRIP_ID));
+            assert!(h.focused(&owner));
+            let cell = h
+                .read(|owner, cx| owner.link_cell(at, cx))
+                .expect("Dismiss exposed a grid cell");
+            assert_eq!(h.hover_at(at).as_deref(), Some(COVERED_URL));
+            for count in [2, 3] {
+                if count == 3 {
+                    // Returning by keyboard hasn't started another click sequence.
+                    h.hide_terminal();
+                    settle(h.cx);
+                    redraw(h.cx);
+                    h.pane.update(h.cx, |pane, cx| {
+                        pane.owner = Some(owner.clone());
+                        cx.notify();
+                    });
+                    settle(h.cx);
+                    redraw(h.cx);
+                    assert_eq!(h.hover_at(at).as_deref(), Some(COVERED_URL));
+                }
+                h.hold_click(at, count);
+                assert_eq!(h.gestures(), (false, false, false), "press {count}");
+                h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+                settle(h.cx);
+                redraw(h.cx);
+                assert_eq!(h.selection(), None);
+                assert_eq!(h.clipboard().as_deref(), Some("keep"));
+                assert_eq!(
+                    h.read(|_, cx| crate::components::clipboard_writes(cx)),
+                    writes
+                );
+                assert_eq!(h.cx.opened_url(), None);
+                assert_eq!(h.sent(), [], "click {count}, reporting {reporting}");
+            }
+
+            h.nth_click_at(at, 1, Modifiers::none());
+            assert_eq!(h.cx.opened_url().as_deref(), Some(COVERED_URL));
+            if reporting == "click" {
+                assert_eq!(h.sent(), [report(Down, 0, cell), report(Up, 0, cell)]);
+            } else {
+                h.nth_click_at(at, 2, Modifiers::none());
+                assert!(h.selection().is_some());
+                assert_eq!(h.clipboard().as_deref(), Some(COVERED_URL));
+            }
+        });
+    }
+}
+
+/// After a keyboard tab switch the first press of a new double-click can
+/// land elsewhere. A retained terminal must let its second press select.
+#[test]
+fn a_fresh_click_while_the_terminal_is_hidden_ends_the_upload_dismiss_sequence() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach_showing("word");
+        h.fill_strip(3);
+        let dismiss = test_support::center(h.cx, attachments::DISMISS_ID);
+        h.nth_click_at(dismiss, 1, Modifiers::none());
+        redraw(h.cx);
+        assert!(!test_support::drawn(h.cx, attachments::STRIP_ID));
+        let at = h.at_cell(1, 0);
+        h.hide_terminal();
+        settle(h.cx);
+        redraw(h.cx);
+        h.nth_click_at(at, 1, Modifiers::none());
+        let owner = h.owner.clone();
+        h.pane.update(h.cx, |pane, cx| {
+            pane.owner = Some(owner);
+            cx.notify();
+        });
+        settle(h.cx);
+        redraw(h.cx);
+        h.nth_click_at(at, 2, Modifiers::none());
+        assert_eq!(h.clipboard().as_deref(), Some("word"));
+    });
 }
 
 /// Outside the buttons the strip covers rows the user may want to copy from, so a drag passes through it

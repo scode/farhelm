@@ -962,10 +962,9 @@ impl TranscriptLinks {
             })
     }
 
-    /// What keeps the rest of a double-click on that line from the rows under it
-    /// ([`disclosure::MessagePresses::guard`]).
-    pub(super) fn message_guard(&self) -> Option<gpui::Div> {
-        self.refusal_line.presses.guard()
+    /// Both the top line and the upload strip can uncover transcript rows.
+    pub(super) fn message_presses(&self) -> &disclosure::MessagePresses {
+        &self.refusal_line.presses
     }
 
     /// Whether the explanation is raised now: there is one, its link is still held back, and nothing lowered it.
@@ -1287,6 +1286,15 @@ impl TranscriptLinks {
         self.raise_refusal = false;
         if self.refusal.take().is_some() {
             cx.notify();
+        }
+    }
+
+    /// A repeated Dismiss click still closes the preview of a link it uncovered, because the layer manager acts on every
+    /// press outside a popover. Record it as a press so the preview comes back. Otherwise it would count as closed by
+    /// Escape, and the next independent click would be refused (R-EDBS2).
+    pub(super) fn press_absorbed(&mut self) {
+        if let Some(shown) = &mut self.disclosure {
+            shown.pressed = true;
         }
     }
 

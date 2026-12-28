@@ -23283,6 +23283,245 @@ fn a_new_upload_failure_scrolls_into_view_in_a_full_strip() {
     });
 }
 
+/// The strip takes space from the transcript. As soon as Dismiss goes away, the rest of the click sequence can
+/// land on a live link. A third press that travels a little could even copy the whole row over the clipboard.
+/// Neither gesture belongs to the reply. A new drag and an ordinary double-click there must still work immediately.
+#[test]
+fn repeated_upload_dismiss_clicks_neither_open_nor_copy_the_chat_row() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let url = format!("https://example.com/{}", "wrapped/".repeat(50));
+        h.reply_printing(&[&url]);
+        h.choose();
+
+        // Measure both layouts. The button can also cover the blank part of the address's last wrapped line.
+        h.fail_uploads(4);
+        h.present();
+        let button = test_support::bounds(h.cx, UPLOAD_DISMISS);
+        test_support::follow(h.cx, &Rc::new(Cell::new(focus::TabReach::EveryControl)));
+        keys(h.cx, "shift-tab");
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(UPLOAD_DISMISS)
+        );
+        keys(h.cx, "enter");
+        h.present();
+        assert!(!test_support::drawn(h.cx, STRIP_ID));
+        let at = points_across(button)
+            .into_iter()
+            .find(|at| h.read(|view, _| view.links.on_link(0, *at)))
+            .expect("a wrapped part of the address occupies the button's former place");
+        h.fail_uploads(4);
+        h.rest_on(at);
+        assert!(test_support::bounds(h.cx, UPLOAD_DISMISS).contains(&at));
+        let writes =
+            |h: &mut Harness<'_>| h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
+        let before = writes(&mut h);
+        h.click_at(at);
+        h.present();
+        assert!(!test_support::drawn(h.cx, STRIP_ID));
+        // A live rewrite invalidates the old row's hit targets. It
+        // doesn't start a new mouse sequence.
+        h.send(DirectAgentOutput::AssistantTextDelta {
+            item_id: "reply".into(),
+            revision: next_revision(),
+            replace: true,
+            observed_at_ms: None,
+            text: format!("updated {url}"),
+        });
+        h.present();
+        assert!(h.read(|view, _| view.links.on_link(0, at)));
+        test_support::click_again(h.cx, at);
+        assert_eq!(h.cx.opened_url(), None);
+
+        // A keyboard round trip between presses doesn't end it either.
+        hide_chat_over_file(&mut h, None);
+        h.show(true);
+        h.present();
+        assert!(h.read(|view, _| view.links.on_link(0, at)));
+        // A click alone leaves no selection in chat. Take the third press past the drag threshold.
+        let along = at - gpui::point(px(40.), px(0.));
+        h.cx.simulate_event(gpui::MouseDownEvent {
+            position: at,
+            button: MouseButton::Left,
+            modifiers: Modifiers::none(),
+            click_count: 3,
+            first_mouse: false,
+        });
+        assert_eq!(h.read(|view, _| view.pending_gestures()), (false, false));
+        h.cx.simulate_mouse_move(along, Some(MouseButton::Left), Modifiers::none());
+        h.cx.simulate_mouse_up(along, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        assert!(h.read(|view, _| view.selected_rows().is_none()));
+        assert_eq!(writes(&mut h), before);
+        assert_eq!(h.cx.opened_url(), None);
+
+        h.rest_on(at);
+        assert_eq!(drag_rows(&mut h, at, along), before + 1);
+        assert_eq!(h.clipboard_text(), Some(format!("updated {url}")));
+        h.rest_on(at);
+        h.click_at(at);
+        assert_eq!(h.cx.opened_url().as_deref(), Some(url.as_str()));
+        // The first click opens the link even if the guard never disarms.
+        // The second must reach the row too.
+        h.cx.simulate_event(gpui::MouseDownEvent {
+            position: at,
+            button: MouseButton::Left,
+            modifiers: Modifiers::none(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        assert!(h.read(|view, _| view.pending_gestures().1));
+        h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    });
+}
+
+/// A keyboard tab switch can hide the first press of an unrelated
+/// double-click from chat. Its second press must reach the link on return.
+#[test]
+fn a_fresh_click_while_chat_is_hidden_ends_the_upload_dismiss_sequence() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let url = "https://example.com/return";
+        let at = h.reply_printing(&[url])[0];
+        h.fail_uploads(4);
+        h.present();
+        let dismiss = test_support::center(h.cx, UPLOAD_DISMISS);
+        h.click_at(dismiss);
+        h.present();
+        assert!(!test_support::drawn(h.cx, STRIP_ID));
+        hide_chat_over_file(&mut h, None);
+        h.click_at(at);
+        assert_eq!(h.cx.opened_url(), None);
+        h.show(true);
+        h.rest_on(at);
+        h.present();
+        assert!(h.read(|view, _| view.links.on_link(0, at)));
+        test_support::click_again(h.cx, at);
+        assert_eq!(h.cx.opened_url().as_deref(), Some(url));
+    });
+}
+
+/// A transcript press clears a failed download in capture. The extra click
+/// on upload Dismiss must spare that explanation until a fresh press.
+#[test]
+fn repeated_upload_dismiss_clicks_keep_the_download_failure() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let file = h.reply_printing(&["notes/plan.md"]).remove(0);
+        let save = h.save_file_at(file);
+        h.fail(save, "connection reset");
+        h.fail_uploads(4);
+        h.present();
+        let at = test_support::center(h.cx, UPLOAD_DISMISS);
+        h.click_at(at);
+        h.present();
+        assert!(!test_support::drawn(h.cx, STRIP_ID));
+        let failure = test_support::label(h.cx, STATUS_LINE).expect("failed download");
+        test_support::click_again(h.cx, at);
+        assert_eq!(test_support::label(h.cx, STATUS_LINE), Some(failure));
+        h.click_at(at);
+        assert_eq!(test_support::label(h.cx, STATUS_LINE), None);
+    });
+}
+
+/// Dismiss can uncover a downloadable path. If its preview opens before the second press of a double-click, that press
+/// closes the preview without starting a download. The preview must come back, and a fresh click must download at once
+/// instead of being told to move the pointer away (R-EDBS2, R-M5XPE).
+#[test]
+fn a_repeated_upload_dismiss_click_leaves_the_chat_file_preview_usable() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        // A path long enough to wrap would be shortened and stop being a link. Repeat a short one over several lines.
+        h.reply_printing(&["plan.md"; 60]);
+        h.choose();
+
+        // Dismiss once from the keyboard to find where a path lies under the button.
+        h.fail_uploads(4);
+        h.present();
+        let button = test_support::bounds(h.cx, UPLOAD_DISMISS);
+        test_support::follow(h.cx, &Rc::new(Cell::new(focus::TabReach::EveryControl)));
+        keys(h.cx, "shift-tab");
+        keys(h.cx, "enter");
+        h.present();
+        assert!(!test_support::drawn(h.cx, STRIP_ID));
+        let at = points_across(button)
+            .into_iter()
+            .find(|at| h.read(|view, _| view.links.on_link(0, *at)))
+            .expect("a path occupies the button's former place");
+        h.fail_uploads(4);
+        h.rest_on(at);
+        assert!(test_support::bounds(h.cx, UPLOAD_DISMISS).contains(&at));
+
+        h.click_at(at);
+        assert!(!test_support::drawn(h.cx, STRIP_ID));
+        h.rest_on(at);
+        h.disclose_file("/work/plan.md");
+        assert_eq!(
+            h.hover_visibility(),
+            Ok(()),
+            "the premise: the preview is on screen"
+        );
+        test_support::click_again(h.cx, at);
+        h.present();
+        assert!(h.saves().is_empty());
+        assert_eq!(h.refusal(), None);
+        assert_eq!(h.hover_visibility(), Ok(()), "the preview came back");
+
+        h.click_at(at);
+        assert_eq!(h.refusal(), None);
+        assert_eq!(
+            h.saves(),
+            [("s1".to_owned(), "/work/plan.md".to_owned(), false)]
+        );
+    });
+}
+
+/// Dismiss can leave the new-lines button right under the pointer. The rest of a double-click must leave the
+/// reader where they were, even though the button takes presses ahead of the rows. A fresh click goes to the end.
+/// Enter on Dismiss has no pointer sequence to protect, so even a second press works in that case.
+#[test]
+fn repeated_upload_dismiss_clicks_leave_the_chat_scrolled_up() {
+    for keyboard in [false, true] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+            h.choose();
+            h.fail_upload();
+            h.wheel(100_000.);
+            h.present();
+            h.send(three_line_notice());
+            assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
+            let at = test_support::center(h.cx, UPLOAD_DISMISS);
+            h.rest_on(at);
+            if keyboard {
+                test_support::follow(h.cx, &Rc::new(Cell::new(focus::TabReach::EveryControl)));
+                keys(h.cx, "shift-tab");
+                assert_eq!(
+                    test_support::focused_id(h.cx).as_deref(),
+                    Some(UPLOAD_DISMISS)
+                );
+                keys(h.cx, "enter");
+            } else {
+                h.click_at(at);
+            }
+            h.present();
+            assert!(!test_support::drawn(h.cx, STRIP_ID));
+            assert!(test_support::bounds(h.cx, super::view::NEW_LINES_ID).contains(&at));
+            let (up, max) = h.scroll();
+            assert!(up > -max);
+            test_support::click_again(h.cx, at);
+            if !keyboard {
+                assert_eq!(h.scroll().0, up);
+                assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
+                h.click_at(at);
+            }
+            assert_eq!(h.scroll().0, -max);
+            assert_eq!(h.pill(), None);
+        });
+    }
+}
+
 /// Dismissing an error must leave the draft's outstanding file alone. The editor takes focus again as the button
 /// disappears and the file still becomes a chip when the host replies.
 #[gpui::test]

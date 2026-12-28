@@ -235,6 +235,9 @@ struct MovedOn {
     /// The count the latest press of the primary mouse button made, for [`press_began_after`]. Only that button's,
     /// since it alone clicks a control, and another button can go down and up while it is held.
     primary_press: u64,
+    /// The input count at the first press of the current mouse sequence.
+    /// Later clicks and intervening keys still advance the ordinary count.
+    click_sequence: u64,
     /// Whether a mouse button came up since the latest press of any kind. A click runs on a release, and other input may
     /// have come since its button went down, so the count alone can't say when the click began. Any button's release,
     /// because GPUI completes a held primary press on the first one that comes up.
@@ -383,6 +386,13 @@ impl Mark {
         Mark(installed::<MovedOn>(cx).map_or(0, |moved| moved.count))
     }
 
+    /// Identifies the current series of clicks, even for a tab that was
+    /// hidden when it began. Compare for equality only. A keyboard tab
+    /// switch needn't break a double-click, but a new pointer press does.
+    pub(crate) fn click_sequence(cx: &App) -> Self {
+        Mark(installed::<MovedOn>(cx).map_or(0, |moved| moved.click_sequence))
+    }
+
     /// The input mark used by the window-start exceptions. Welcome and the first announcement batch take it when
     /// they first see the UI session. SSH sign-in takes it when the window is made, before the initial snapshot can
     /// arrive. A key or click after the mark prevents an automatic open.
@@ -515,14 +525,17 @@ pub(crate) fn note_press(
 }
 
 /// Every click advances the count and retires the keyboard handoff guard. `focused` is what held focus as the press
-/// began, before any element handled it, kept for [`focus_as_the_press_began`]. `button` is the one that went down.
-fn note_click(button: MouseButton, focused: Option<FocusHandle>, cx: &mut App) {
+/// began, before any element handled it, kept for [`focus_as_the_press_began`].
+fn note_click(event: &MouseDownEvent, focused: Option<FocusHandle>, cx: &mut App) {
     let Some(moved) = installed_mut::<MovedOn>(cx) else {
         return;
     };
     moved.count += 1;
     moved.releasing = false;
-    if button == MouseButton::Left {
+    if event.click_count <= 1 {
+        moved.click_sequence = moved.count;
+    }
+    if event.button == MouseButton::Left {
         moved.primary_press = moved.count;
     }
     moved.press_began = focused.map(|handle| handle.downgrade());
@@ -1459,7 +1472,7 @@ pub fn root(element: Div, attachment: &Attachment) -> Div {
                             // Every press, a double click's second one too: the ring goes with any click.
                             note_input(false, window, cx);
                             let focused = window.focused(cx);
-                            note_click(event.button, focused, cx);
+                            note_click(event, focused, cx);
                             // The one place that tells the tooltip about a press, so a press on empty space, which no
                             // control hears, puts help away as well (R-MJM9P).
                             layers::pointer_pressed(window, cx);

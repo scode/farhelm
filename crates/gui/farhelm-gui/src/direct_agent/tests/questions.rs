@@ -2748,6 +2748,40 @@ fn a_form_hides_only_the_recall_hint() {
     }
 }
 
+/// When a long form takes the room freed by Dismiss, its Minimize button can move under the pointer.
+/// A double-click on the upload messages must leave the form open. The next click there can put it away.
+#[test]
+fn a_second_upload_dismiss_click_cannot_minimize_the_form() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = Harness::waiting(cx);
+        h.size_pane(720., 360.);
+        h.fail_uploads(4);
+        advance(h.cx, IDLE_AFTER);
+        let mut asked = batch("q1");
+        asked.message = vec!["A long line of explanation."; 60].join("\n");
+        h.ask_open(asked);
+
+        let at = test_support::center(h.cx, UPLOAD_DISMISS);
+        h.rest_on(at);
+        assert!(test_support::bounds(h.cx, UPLOAD_DISMISS).contains(&at));
+        h.click_at(at);
+        h.present();
+        assert!(!test_support::drawn(h.cx, STRIP_ID));
+        let minimize = h.control(MINIMIZE_ID).unwrap().visible_bounds;
+        assert!(
+            minimize.contains(&at),
+            "Minimize {minimize:?} must cover {at:?}"
+        );
+        test_support::click_again(h.cx, at);
+        assert!(h.dock_drawn());
+        assert!(h.sent().is_empty());
+
+        h.click_at(at);
+        assert!(!h.dock_drawn());
+        assert!(h.has_element(ANSWER_ID));
+    });
+}
+
 /// Why: a form with no room for its buttons can't be answered at all, and one that takes the whole pane hides what it
 /// asks about. A refused Enter whose reason is out of view looks like a dead key.
 ///

@@ -39,7 +39,7 @@ the test in R-8E0C9.
   R-N40W8, R-6DGH0), close no further tab (R-Z8SP5), cancel no further download (R-XWERQ), press no Discard, Continue or
   Send on a kept recording's bar or notice and no live Send or Cancel while opening the microphone or listening
   (R-3J7J9) and reach nothing under the file status line or refused-click explanation that the first click put away
-  (R-GJ3JZ).
+  (R-GJ3JZ) or the upload messages it dismissed in a terminal or chat (R-EDBS2).
 - R-V4P1S: New terminal immediately selects and focuses the opening tab. Its completion never takes the user back after
   a switch. Once the user has moved on, a later result moves no focus, opens no dialog and switches no session, except
   that a Replace whose source is still selected selects its replacement (still moving no focus), and that an open

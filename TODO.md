@@ -65,10 +65,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Keep repeated Dismiss clicks out of the session underneath.** Absorb follow-on clicks after the strip collapses in
-  terminal and chat so a double-click cannot select text or overwrite the clipboard. Accept the next independent click
-  immediately. From plan `file-transfer-errors-and-banners`. Plan: `plans/queue/absorb-upload-dismiss-clicks.md`.
-
 - **Reject command edits to implicit agent templates.** Enforce the launch-kind check in R-4BFBR regardless of field
   order or age. When the saved choices imply an agent, tell the caller to delete and recreate the template to add start
   or resume commands. Align the refusal advice in the rule and agent instructions. Leave application unchanged, allow

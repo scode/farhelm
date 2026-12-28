@@ -65,6 +65,7 @@ use gpui::{
     accesskit::Live, canvas, div, prelude::FluentBuilder as _, px, relative,
 };
 
+use super::disclosure::MessagePresses;
 use crate::components::{
     Button, HoverHelp, Ring, Role, SCROLLBAR_WIDTH, Tier, activates_a_button, copy_button,
     overflow_cue, scroll_from_controls, scroll_stop_on_axis,
@@ -405,6 +406,8 @@ pub(crate) struct Strip {
     bounds: Rc<Cell<Bounds<Pixels>>>,
     /// An inert surface has neither controls nor a stop. A drawn button mustn't keep a retired queue alive.
     owner: Option<WeakEntity<Attachments>>,
+    /// The surface keeps listening after the last message goes away.
+    presses: MessagePresses,
 }
 
 /// Where a [`Strip`] is drawn, which settles its size, its colors and what a press on it does.
@@ -458,9 +461,17 @@ impl RenderOnce for Strip {
                 Role::Button,
             )
             .tier(Tier::Neutral)
-            .on_click(move |_, _, cx| {
+            .on_click(move |event, _, cx| {
                 let _ = owner.update(cx, |attachments, cx| {
+                    let before = attachments.lines.len();
                     attachments.lines.retain(|line| line.number > through);
+                    // A stale button can outlive its messages. Only an
+                    // actual pointer dismissal owns the following clicks.
+                    if attachments.lines.len() < before
+                        && matches!(event, gpui::ClickEvent::Mouse(_))
+                    {
+                        self.presses.dismissed_by_pointer(cx);
+                    }
                     cx.notify();
                 });
             });
@@ -1819,8 +1830,12 @@ impl Attachments {
 
     /// The strip over a terminal ([`Place::Overlay`]), for the owner to draw in a box as large as the terminal; `None`
     /// when there is nothing to say. Withhold the owner while inert to draw only the messages.
-    pub(crate) fn strip_over(&self, owner: Option<WeakEntity<Self>>) -> Option<Strip> {
-        self.strip(Place::Overlay, owner)
+    pub(crate) fn strip_over(
+        &self,
+        owner: Option<WeakEntity<Self>>,
+        presses: &MessagePresses,
+    ) -> Option<Strip> {
+        self.strip(Place::Overlay, owner, presses)
     }
 
     /// The strip as a row in the owner's layout ([`Place::Row`]), at most `max_height` tall, for a direct agent's
@@ -1829,13 +1844,19 @@ impl Attachments {
         &self,
         max_height: Pixels,
         owner: Option<WeakEntity<Self>>,
+        presses: &MessagePresses,
     ) -> Option<Strip> {
-        self.strip(Place::Row { max_height }, owner)
+        self.strip(Place::Row { max_height }, owner, presses)
     }
 
     /// Snapshot the messages together with the actions for this frame. The scroll position and hit area belong to
     /// the terminal or chat and must survive a redraw.
-    fn strip(&self, place: Place, owner: Option<WeakEntity<Self>>) -> Option<Strip> {
+    fn strip(
+        &self,
+        place: Place,
+        owner: Option<WeakEntity<Self>>,
+        presses: &MessagePresses,
+    ) -> Option<Strip> {
         self.has_strip().then(|| Strip {
             busy: self.busy(),
             lines: self.lines.clone(),
@@ -1843,6 +1864,7 @@ impl Attachments {
             bounds: self.bounds.clone(),
             place,
             owner,
+            presses: presses.clone(),
         })
     }
 

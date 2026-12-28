@@ -333,16 +333,23 @@ fn message_line_in(
         .into_any_element()
 }
 
-/// The presses on the messages over the top of one terminal or transcript. A message's box is solid and covers whole
-/// rows, so a click there is meant for the message, a double-click included, although its first press already takes the
-/// message away ([`MessagePresses::guard`]).
+/// A terminal or transcript owns the rest of a click sequence after its
+/// top message or upload strip disappears. The messages themselves can't
+/// do this since the next press may land on newly exposed text.
 #[derive(Clone, Default)]
 pub(crate) struct MessagePresses {
-    /// Whether the last press put a message away, so that the next one may belong to the same double-click.
-    put_away: Rc<Cell<bool>>,
+    /// Capture at the root sees fresh presses even while this tab is hidden.
+    put_away: Rc<Cell<Option<crate::focus::Mark>>>,
 }
 
 impl MessagePresses {
+    /// A top line dismisses on press, an upload button on activation.
+    /// Only pointer dismissals have subsequent clicks to absorb.
+    pub(crate) fn dismissed_by_pointer(&self, cx: &App) {
+        self.put_away
+            .set(Some(crate::focus::Mark::click_sequence(cx)));
+    }
+
     /// `line`, a message, taking the presses that land on it: `put_away` clears it, and nothing underneath hears of the
     /// press or gets the hover. Focus stays where it is, and the wheel still scrolls the surface. The surface's own
     /// press handlers don't see such a press, so anything of theirs that it should do as well belongs in `put_away`.
@@ -354,14 +361,14 @@ impl MessagePresses {
         line: AnyElement,
         put_away: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        let pressed = self.put_away.clone();
+        let presses = self.clone();
         div()
             .block_mouse_except_scroll()
             .on_any_mouse_down(move |event, window, cx| {
                 cx.stop_propagation();
                 window.prevent_default();
                 if event.click_count <= 1 {
-                    pressed.set(true);
+                    presses.dismissed_by_pointer(cx);
                     put_away(event, window, cx);
                 }
             })
@@ -369,27 +376,28 @@ impl MessagePresses {
             .into_any_element()
     }
 
-    /// Once a press has put a message away, what keeps the rest of its double-click from the text that was under the
-    /// message. Draw it over the surface and below the messages. It hides nothing from the pointer, and the next single
-    /// press goes through and ends it.
-    ///
-    /// It stops the press only as it bubbles, so that the handlers that watch every press in the window still hear it.
-    pub(crate) fn guard(&self) -> Option<Div> {
-        let pressed = self.put_away.clone();
-        pressed.get().then(|| {
-            div()
-                .absolute()
-                .inset_0()
-                .on_any_mouse_down(move |event, window, cx| {
-                    // A frame drawn before the press that ended it can still be on screen for the press after.
-                    if pressed.get() && event.click_count > 1 {
-                        cx.stop_propagation();
-                        window.prevent_default();
-                    } else {
-                        pressed.set(false);
-                    }
-                })
-        })
+    /// Capture handlers that retire unrelated messages need the same
+    /// decision before the guard can stop the press in bubble.
+    pub(crate) fn absorbs(&self, event: &MouseDownEvent, cx: &App) -> bool {
+        event.click_count > 1 && self.put_away.get() == Some(crate::focus::Mark::click_sequence(cx))
+    }
+
+    /// Draw above everything the message can uncover, including chat's
+    /// new-lines button. Consult live state on every press since events
+    /// can arrive on either side of a dismissal before the next paint.
+    /// Window capture still sees the press. Stopping it in bubble keeps
+    /// the surface from starting a gesture for the release to finish.
+    pub(crate) fn guard(&self) -> Div {
+        let presses = self.clone();
+        div()
+            .absolute()
+            .inset_0()
+            .on_any_mouse_down(move |event, window, cx| {
+                if presses.absorbs(event, cx) {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                }
+            })
     }
 }
 
@@ -472,7 +480,7 @@ impl<T> Copy for RefusalOwner<T> {}
 pub(crate) struct RefusalLine {
     /// The raised copy, while the layer manager shows it.
     pill: Option<crate::layers::PillId>,
-    /// The presses on the ordinary line, and on the surface's other message in its place, the file links' status line.
+    /// The presses on the ordinary line, on the file links' status line in its place, and on the upload strip's Dismiss.
     pub(crate) presses: MessagePresses,
 }
 
