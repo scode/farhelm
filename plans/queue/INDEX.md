@@ -16,7 +16,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `accurate-recall-hints.md` — Show the Up hint for returned messages only when the editor can browse history.
 - [landing 1967cc] `invalidate-checkout-name-checks.md` — Reject stale checkout previews after a numbering reset, even on returning to the original destination.
 - [complete] `warn-on-command-tab-escalation.md` — Warn and offer Undo when a search pick from Command loosens the retained Agent permission.
-- [complete] `guard-recording-send.md` — Keep a double-click on Continue from sending or cancelling a recording.
+- [landing b069b1] `guard-recording-send.md` — Keep a double-click on Continue from sending or cancelling a recording.
 - [complete] `tab-through-approval-requests.md` — Let Tab and Shift+Tab reach approval controls on a Mac with Keyboard navigation off.
 - [complete] `skip-discard-on-card-return.md` — Skip immediate Discard actions when focus returns from an approval card.
 - [complete] `retain-covered-download-results.md` — Keep covered saves and undismissed failures in Downloads when the session view disappears.
