@@ -4,7 +4,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [complete] `visible-quit-warnings.md` — Warn only about unfinished input the user can find and would lose on exit or replacement. (after `recall-prompt-attachments.md`)
 - [in-flight 068510] `safe-approval-return.md` — Return safely from an approval request.
-- [landing 5bef61] `preserve-download-errors.md` — Keep download errors available.
 - [complete] `session-list-keys.md` — Use the session list from the keyboard.
 - [pending] `browse-launch-folders.md` — Browse folders in New.
 - [pending] `tunnel-field-labels.md` — Make tunnel settings easier to edit.

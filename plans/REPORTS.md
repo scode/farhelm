@@ -21,3 +21,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`helper-and-hook-guidance`](reports/helper-and-hook-guidance.report.md) landed 2026-12-28 in #7149: Explain which folder a helper will use.
 - [`explain-installed-hooks`](reports/explain-installed-hooks.report.md) landed 2026-12-28 in #7148: Correct the conversation tracking guides.
 - [`measure-codex-input`](reports/measure-codex-input.report.md) landed 2026-12-28 in #7159: Measure typing and scrolling in long Codex chats.
+- [`preserve-download-errors`](reports/preserve-download-errors.report.md) landed 2026-12-28 in #7158: Keep download errors available.
