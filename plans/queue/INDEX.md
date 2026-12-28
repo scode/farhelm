@@ -8,7 +8,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [landing a8aa55] `recheck-retained-resume-consent.md` — Require the YOLO answer to cover a retained resume command when Resume is restored.
 - [complete] `recall-prompt-attachments.md` — Recall sent and returned chat messages with their own files and recordings while keeping draft attachments separate.
 - [pending] `accurate-recall-hints.md` — Show the Up hint for returned messages only when the editor can browse history.
-- [complete] `warn-on-command-tab-escalation.md` — Warn and offer Undo when a search pick from Command loosens the retained Agent permission.
+- [landing 589ca4] `warn-on-command-tab-escalation.md` — Warn and offer Undo when a search pick from Command loosens the retained Agent permission.
 - [complete] `tab-through-approval-requests.md` — Let Tab and Shift+Tab reach approval controls on a Mac with Keyboard navigation off.
 - [complete] `skip-discard-on-card-return.md` — Skip immediate Discard actions when focus returns from an approval card.
 - [complete] `retain-covered-download-results.md` — Keep covered saves and undismissed failures in Downloads when the session view disappears.
