@@ -9,3 +9,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`indent-work-summaries`](reports/indent-work-summaries.report.md) landed 2026-12-28 in #7127: Indent work summaries and their expanded details so replies stand out.
 - [`card-dialog-safe-focus-return`](reports/card-dialog-safe-focus-return.report.md) landed 2026-12-28 in #7131: Return focus to a safe control when a dialog or warning opened from an approval card closes over a confirmation or menu.
 - [`direct-agent-web-labels`](reports/direct-agent-web-labels.report.md) landed 2026-12-28 in #7122, #7125: Open Markdown web links from their labels in Farhelm replies, including Cmd-click through a tunnel on Mac.
+- [`codex-context-meter`](reports/codex-context-meter.report.md) landed 2026-12-28 in #7128: Show context used in Codex sessions and retain the reading through supervisor updates.
