@@ -71,7 +71,8 @@ After each round:
   correct the script's view where it is wrong and say so in the record.
 - Look at every limit the members name, and at the ones they missed. If a member calls a limit necessary and the reason
   is only how the code works today, treat it as avoidable. If a member calls a limit small, check that against how
-  people really use Farhelm. Losing something the user made is never small.
+  people really use Farhelm. Losing something the user made is not small just because it's only text; weigh how much is
+  lost and how often.
 - A question where all three agree, all are confident and there is no avoidable limit that matters is finished,
   including after the first round.
 - For the rest, check any fact the members disagree about yourself. Write `debate-2.md` (then `debate-3.md`) in the run

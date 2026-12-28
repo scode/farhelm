@@ -72,9 +72,10 @@ you find one, first ask whether a better decision would remove it, and choose th
 nobody listed it.
 
 If an avoidable limit stays, say what removing it would take. Answer `avoidable` if a typical user would plausibly run
-into it and be bothered by it, and `small` if not. Losing something the user made is never small, and neither is
-something you call rare without a reason. With several limits, give the most serious answer: `avoidable`, then `small`,
-then `necessary`. `avoidable` sends the question to a person, `small` doesn't.
+into it and be bothered by it, and `small` if not. Losing something the user made is not small just because it's only
+text; weigh how much is lost and how often. Don't call something rare without a reason. With several limits, give the
+most serious answer: `avoidable`, then `small`, then `necessary`. `avoidable` sends the question to a person, `small`
+doesn't.
 
 The maintainer reads these answers without having seen the code. "As the user" and "Decision" must make sense to someone
 who uses Farhelm and has never read its source.
