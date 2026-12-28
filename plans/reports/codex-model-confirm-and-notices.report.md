@@ -77,3 +77,81 @@ Each draft received an independent Opus high review. The fixes include withdrawi
 punctuation in warnings and using the shared tracing test helper. The whole stack was reviewed against the specs,
 corrected and verified through two independent delta reviews. The last review required only a summary alignment,
 verified locally. Gemini 4 Neon high reviewed the combined wording. Both edits were applied and checked locally.
+
+### Landing
+
+This was the only plan in the round. Since the work was based, main had gained #7054 (remember maximizing the window on
+first launch), #7055 (clearer Mac manual removal steps), #7056 (exit quietly when a reader closes the desktop license
+output), and #7057 and #7059 (the agents' records tool). None of them touches Codex sessions, the prompt strip or saved
+session state. The rebase had no conflicts.
+
+I made one fix to the code. If a Codex (Farhelm) session had already ended when Farhelm was updated, and it was started
+under v0.48.0-rc.15 to rc.17, a model pick that Codex never confirmed stayed on the prompt strip for good. The strip
+either said “Checking” or showed the pick as if the next turn would use it. The pick is now dropped when the updated
+Farhelm takes the session over. This only affected what was shown. Restart already used the last confirmed model. No
+stable release has Codex (Farhelm), so only release candidate users could have seen it. A new test covers both cases.
+
+I also corrected one rule. It promised that an MCP server cancelled while a session is shutting down never causes a
+warning. Codex doesn't say why a server was cancelled, so Farhelm can only ignore those reports once Codex has exited.
+Before that, you could still see “didn't start” for a server that was merely being shut down.
+
+The rest were small: two outdated version ranges in code comments, and a rule that now names the test for paging through
+the menu's explanation.
+
+The reviews at landing:
+
+- Three fresh reviewers checked the whole change against the product's rules. Two of them found the ended session bug
+  and the wrong promise independently. The third found nothing.
+- Two more reviewers checked my corrections. They found no bug, but asked me to make the wording of two rules more
+  exact. I did that and checked it myself.
+- Another reviewer compared the work with what main had gained and looked for bugs. It found none.
+
+Two caveats from the executor's report are left:
+
+- The shutdown warning above. Your brief expected those cancellations to stay quiet, but the plan also ruled out
+  separate tracking of shutdown. The executor saw no such message when it tried a shutdown, so I kept the plan's design.
+  If the warning does show up in practice, Farhelm would need to track that a stop has begun. Nothing tracks this yet,
+  so it needs a TODO entry if you want it changed.
+- The website's Antigravity page still describes a status line under the editor, and nothing there explains the new
+  Codex labels. Both wait for a docs refresh, because code changes don't edit those pages.
+
+On the test worker (arm64 Linux) I ran all the unit tests for the desktop interface, the protocol and the supervisor.
+All 10,645 passed (`b9a4e383-0630-4637-809f-efa2276e465a`). One skipped its zsh check because zsh isn't installed there.
+It isn't related to this work. The 37 end-to-end tests for direct agents passed too, without runtime skips
+(`f6ab9810-efaf-43e3-a1ed-78efa89dbd8f`). Both ran on `474e536e`. Only the wording of the product's rules and their
+history changed after that.
+
+The new test fails with its fix taken out, as it should (`b65ef51d-8511-43c4-8e4d-eb9e2676d987`). I stopped an earlier
+run of the unit tests partway to make the two corrections, so I don't count it for anything.
+
+The Rust linter passed for the whole workspace before the corrections and for the supervisor after them. I allowed three
+style warnings that were already on main: an error type with one much larger case (`large_enum_variant`), a roundabout
+error check in a test (`err_expect`) and a needless copy in tests (`cloned_ref_to_slice_refs`). I left them because they
+are unrelated to this work. They have no TODO entry, so they need one if you want them fixed.
+
+I reused the executor's picture comparisons (`02bd8fb7-1ba9-44a0-9e40-cb6dea9a220f` and
+`e7360d46-d7fe-4451-b746-c7bdc85c2c42`), because neither the landing nor what main gained changes what those pictures
+show. I skipped live Codex turns because the tests above use a scripted Codex that controls the order and timing of its
+replies. I skipped the browser, installer and Mac tests because this work doesn't change what they cover.
+
+The spec check reported no errors and 371 warnings, the same as main before this plan. The formatting, whitespace,
+changelog, instruction, TODO and test delay checks passed. Main now matches the tree I checked, apart from status
+changes in the plan queue.
+
+```sh
+cargo nextest run --locked -p farhelm-gui -p farhelm-proto -p farhelm-supervisor --lib
+cargo nextest run --locked -p farhelm --test e2e -E 'test(/^direct_agents::/)'
+cargo nextest run --locked -p farhelm-supervisor --lib -E 'test(/an_ended_legacy_session_withdraws_its_pick/)'
+cargo clippy --all-targets -- -D warnings \
+  -A clippy::large-enum-variant -A clippy::err-expect -A clippy::cloned-ref-to-slice-refs
+cargo clippy -p farhelm-supervisor --all-targets -- -D warnings \
+  -A clippy::large-enum-variant -A clippy::err-expect -A clippy::cloned-ref-to-slice-refs
+python3 -B scripts/spec-for check --warnings
+python3 scripts/check-agents-md.py
+python3 -B scripts/todo-picker.py check
+python3 releasing/check-changelog.py format
+python -B scripts/check-test-sleeps.py
+dprint check <changed-Markdown>
+cargo fmt --all --check
+git diff --check <base> <tip>
+```
