@@ -546,6 +546,7 @@ fn discard_keeps_the_restart_id_and_save_releases_it(cx: &mut TestAppContext) {
     assert_eq!(add_draft(cx).id, "original-id");
     fill(cx, "custom-agent-id", "replacement");
     assert!(id_dot(cx));
+    assert_card_discard(cx, "custom-agent-discard-add-custom-agent", true);
     click(cx, "custom-agent-discard-add-custom-agent");
     assert_eq!(add_draft(cx).id, "original-id");
     assert_clean_add(cx);
@@ -5661,6 +5662,7 @@ fn a_refused_folder_stops_the_page_save_before_the_command(cx: &mut TestAppConte
             .contains("~/current")
     );
     assert_checkout_save_busy(&mut helm, cx);
+    assert_card_discard(cx, "checkout-folder-discard", true);
     into_view(cx, "checkout-folder-discard");
     click(cx, "checkout-folder-discard");
     assert_eq!(text(cx, Field::Folder), "~/current");
@@ -6280,8 +6282,20 @@ fn one_checkout_save_writes_both_changed_fields_in_order(cx: &mut TestAppContext
     assert!(!any_open(cx), "the waiting close went on");
 }
 
-/// A card can take focus from either of Settings' plain Discard buttons. Losing the card
-/// must leave the draft intact, and Enter in the close question must keep editing (R-EN4P4).
+/// Cover each button at the point where its fixture can actually reach it. A style or label
+/// alone can't tell us what the focus coordinator learned from this frame.
+pub(super) fn assert_card_discard(cx: &mut VisualTestContext, id: &str, discards: bool) {
+    reach(cx, id);
+    let handle = test_support::focused_handle(cx);
+    assert_eq!(
+        cx.update(|window, cx| focus::is_destructive(&handle, window, cx)),
+        discards,
+        "{id}"
+    );
+}
+
+/// A card can take focus from either of Settings' plain Discard buttons. Even with the card
+/// over Save, Enter must leave the draft intact and the save request unsent (R-EN4P4).
 #[gpui::test]
 fn a_card_skips_discard_in_settings(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
@@ -6292,14 +6306,16 @@ fn a_card_skips_discard_in_settings(cx: &mut TestAppContext) {
     );
     reach(cx, "ntfy-clear-token");
     keys(cx, "space");
-    // The opening page's switch is gone. Put the card at the rightmost footer button
-    // so Close is the nearest safe control to Allow.
-    let at = bounds(cx, "settings-footer-close").origin;
+    // The opening page's switch is gone. Save would win by proximity.
+    let at = bounds(cx, NOTIFICATIONS_SAVE).origin;
     let card = crate::layers_tests::install_card(cx, Rc::new(move |_| Some(at)));
-    reach(cx, NOTIFICATIONS_DISCARD);
+    assert_card_discard(cx, NOTIFICATIONS_DISCARD, true);
     card.take_focus(cx);
     keys(cx, "escape");
-    assert_eq!(focused_id(cx).as_deref(), Some("settings-footer-close"));
+    assert!(test_support::focus_in(cx, "settings-search-field"));
+    keys(cx, "enter");
+    assert!(test_support::focus_in(cx, "settings-search-field"));
+    assert!(sent(&mut helm).is_empty());
     assert_eq!(switch_on(cx, "ntfy-clear-token"), Some(true));
 
     click(cx, "settings-close");
@@ -8074,6 +8090,7 @@ fn the_blocked_criteria_field_shows_the_default_and_resets_to_it(cx: &mut TestAp
     fill(cx, "ntfy-blocked-criteria", "the build is red");
     assert!(!drawn(cx, "ntfy-default-criteria"));
     assert!(drawn(cx, "ntfy-criteria-reset"));
+    assert_card_discard(cx, "ntfy-criteria-reset", true);
     let (id, body) = save_ntfy(&mut helm, cx);
     assert_eq!(body["custom_blocked_criteria"], json!("the build is red"));
     let mut stored = ntfy("https://ntfy.sh", "alerts", "default", false);
@@ -8084,6 +8101,7 @@ fn the_blocked_criteria_field_shows_the_default_and_resets_to_it(cx: &mut TestAp
         drawn(cx, "ntfy-criteria-reset") && shown_default(cx).is_none(),
         "the premise: the stored criteria fill the field"
     );
+    assert_card_discard(cx, "ntfy-criteria-reset", false);
     into_view(cx, "ntfy-criteria-reset");
     click(cx, "ntfy-criteria-reset");
     assert!(shown_default(cx).is_some());

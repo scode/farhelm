@@ -67,7 +67,8 @@ fn voice_capture_rejects_the_approval_shortcut(cx: &mut TestAppContext) {
 }
 
 /// A dialog field lies outside the session pane. Keep its composition, then allow the
-/// shortcut after commit without closing Settings or dropping the unsaved preamble.
+/// shortcut after commit. Return to the field if it had focus, but skip Reset when Enter
+/// there would replace the same unsaved text.
 #[gpui::test]
 fn approval_shortcut_from_dialog(cx: &mut TestAppContext) {
     use crate::approvals::region_tests::{push, stop};
@@ -103,6 +104,24 @@ fn approval_shortcut_from_dialog(cx: &mut TestAppContext) {
         assert!(field.focus_handle(cx).is_focused(window));
         assert_eq!(field.text(cx).as_ref(), "Drafts");
     });
+
+    main.helm.commands();
+    super::tests::reach(main.cx, "settings-voice-reset");
+    keys(main.cx, actions::FOCUS_APPROVAL_CHORD);
+    assert!(crate::test_support::focus_in(
+        main.cx,
+        "approval-r-from-copy"
+    ));
+    push(&mut main.helm, &[], &["r"]);
+    settle(main.cx);
+    assert!(crate::test_support::focus_in(
+        main.cx,
+        "settings-search-field"
+    ));
+    keys(main.cx, "enter");
+    main.cx
+        .update(|_, cx| assert_eq!(field.text(cx).as_ref(), "Drafts"));
+    assert!(sent(&mut main.helm).is_empty());
 }
 
 /// A rebind takes Escape ahead of the dialog and frees the app-wide
@@ -225,8 +244,8 @@ fn only_a_clean_modifier_release_binds_its_side(cx: &mut TestAppContext) {
     assert!(!cx.update(|_, cx| actions::key_capture_armed(cx)));
 }
 
-/// Reset is a draft edit, so Discard can undo it. Save clears the
-/// override instead of pinning today's default wording.
+/// A card must skip Reset only while it would overwrite unsaved text. Once
+/// reset, Save clears the override instead of pinning today's default wording.
 #[gpui::test]
 fn reset_waits_for_save_before_clearing_the_override(cx: &mut TestAppContext) {
     let (mut helm, cx, _) = open_rail(
@@ -238,8 +257,12 @@ fn reset_waits_for_save_before_clearing_the_override(cx: &mut TestAppContext) {
     );
     open_settings(cx);
     click(cx, section_button(Section::Voice));
+    super::tests::assert_card_discard(cx, "settings-voice-reset", false);
+    fill(cx, voice::PREAMBLE, "Still writing.");
+    super::tests::assert_card_discard(cx, "settings-voice-reset", true);
     super::tests::into_view(cx, "settings-voice-reset");
     click(cx, "settings-voice-reset");
+    super::tests::assert_card_discard(cx, "settings-voice-reset", false);
     assert!(sent(&mut helm).is_empty());
     click(cx, "settings-footer-save-voice");
     assert_eq!(one_save(&mut helm).1, json!({"voice_preamble":null}));

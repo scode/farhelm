@@ -676,8 +676,7 @@ impl Editor {
             return;
         }
         self.base = base;
-        let draft = self.draft(cx);
-        if !draft.recipe_base().requires_size() && draft.size().is_err() {
+        if self.draft(cx).resets_size(base) {
             self.cpus
                 .state
                 .set_text(self.baseline.cpus.clone(), window, cx);
@@ -929,7 +928,12 @@ fn editor_group(heading: gpui::Div, contents: gpui::Div, in_settings: bool, cx: 
 }
 
 impl Render for Editor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Label stays editable on saved recipes too. Enter there leaves the draft alone
+        // in Settings and Add host, even with a partially typed size or tunnel.
+        if !self.busy() && self.asks_before_leaving(cx) {
+            crate::focus::card_fallback(&self.label.state.focus_handle(cx), window, cx);
+        }
         let palette = theme::palette(cx);
         let in_settings = self.host.has_back();
         // Mark the same text differences the editor uses to decide whether leaving needs an answer. Add host
@@ -1042,6 +1046,7 @@ impl Render for Editor {
                 "10–100 on Usage Credits",
             ));
 
+        let draft = self.draft(cx);
         let cards = {
             let weak = weak.clone();
             BASES
@@ -1061,6 +1066,7 @@ impl Render for Editor {
                         // Terminal section's described choices do.
                         group.option(
                             RadioOption::new(title, HoverHelp::tooltip(help), base)
+                                .discards(draft.resets_size(base))
                                 .description(help),
                         )
                     },
@@ -1181,7 +1187,10 @@ impl Render for Editor {
         let tunnels = self.tunnels.iter().enumerate().map(|(index, row)| {
             let key = row.key;
             let weak = weak.clone();
-            row.render(index, busy, cx, move |_, _, cx| {
+            // Loaded keys are the original indices. Removing a row changes only the visible
+            // numbering, and added rows have no saved counterpart.
+            let saved = self.baseline.tunnels.get(key as usize);
+            row.render(index, busy, saved, cx, move |_, _, cx| {
                 let _ = weak.update(cx, |editor, cx| editor.remove_tunnel(key, cx));
             })
         });
@@ -1250,7 +1259,7 @@ impl Render for Editor {
                 .id("recipe-users-group")
                 .debug_selector(|| "recipe-users-group".to_owned())
             });
-        let base = self.draft(cx).recipe_base();
+        let base = draft.recipe_base();
         let size_heading = if in_settings {
             crate::settings::card::heading("Size", Some("Tensorlake sandboxes only"), None, cx)
         } else {

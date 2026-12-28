@@ -1030,6 +1030,14 @@ impl NtfyAlerts {
                     Role::Button,
                 )
                 .tier(Tier::Neutral)
+                // Reset also erases a spacing edit that the helm would normalize on Save.
+                .discards(self.stored.as_ref().is_some_and(|stored| {
+                    self.form.value().criteria
+                        != stored
+                            .custom_blocked_criteria
+                            .as_deref()
+                            .unwrap_or_default()
+                }))
                 .disabled(self.locked())
                 .on_click(move |_, window, cx| {
                     let _ = weak.update(cx, |alerts, cx| {

@@ -431,10 +431,21 @@ impl Render for HostTunnelsSection {
             .child(super::help(INTRO, palette))
             .child(warning)
             .child(super::help(EFFECT, palette));
+        // Deleting an earlier row shifts the indices. Match by the remote port, which is
+        // unique in the stored list, so Remove on a later unchanged row stays safe.
+        let stored: Vec<_> = self
+            .listed(cx)
+            .and_then(|view| view.outbound_tunnels.as_deref())
+            .unwrap_or_default()
+            .iter()
+            .map(TunnelDraft::from)
+            .collect();
         let rows = self.rows.iter().enumerate().map(|(i, row)| {
             let weak = cx.weak_entity();
             let key = row.key;
-            row.render(i, self.saving, cx, move |_, _, cx| {
+            let port: &str = &row.sandbox_port.text(cx);
+            let saved = stored.iter().find(|mapping| mapping.sandbox_port == port);
+            row.render(i, self.saving, saved, cx, move |_, _, cx| {
                 let _ = weak.update(cx, |section, cx| section.remove(key, cx));
             })
             .into_any_element()

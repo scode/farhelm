@@ -156,18 +156,23 @@ impl Editor {
         !self.deleting && self.dirty(cx)
     }
 
+    /// Add host's header can discard the host draft behind a clean recipe. A pending save or
+    /// a leave question keeps both drafts open on that same press.
+    pub(crate) fn holds_dismissal(&self, cx: &App) -> bool {
+        self.saving || self.asks_before_leaving(cx)
+    }
+
     /// What the hosting dialog's dismissal hook answers for the editor (Escape and its close controls): stay, asking
     /// nothing, while a save is out; stay and ask the leave question when [`Editor::asks_before_leaving`]; and
     /// otherwise let the dialog close.
     pub(crate) fn dismissal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Dismissal {
-        if self.saving {
-            return Dismissal::Stay;
+        if !self.holds_dismissal(cx) {
+            return Dismissal::Close;
         }
-        if self.asks_before_leaving(cx) {
+        if !self.saving {
             self.ask_leave(Departure::Close, window, cx);
-            return Dismissal::Stay;
         }
-        Dismissal::Close
+        Dismissal::Stay
     }
 
     /// Go where `departure` leads, for the user's action at `mark`.

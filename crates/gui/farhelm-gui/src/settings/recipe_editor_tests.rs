@@ -858,17 +858,27 @@ fn each_base_card_shows_its_fields_and_keeps_every_bases_text(cx: &mut TestAppCo
     assert_eq!(body["recipe"]["size"]["cpus"], 3);
 }
 
-/// A partly typed size must neither block saving the container base nor leave the editor
-/// with unusable values when returning to a base that requires a size.
+/// Choosing a container base with a partly typed size restores the saved size so the
+/// hidden fields can't block Save. That also loses a valid CPU edit, so Enter after a
+/// card must leave the choice to the user. A choice that keeps the fields stays safe.
 #[gpui::test]
 fn hiding_an_invalid_size_restores_the_saved_fields(cx: &mut TestAppContext) {
     let mut recipe = with_credentials("rust-dev");
     recipe["size"]["disk_gb"] = json!(35);
     let (mut helm, cx) = show(cx, vec![recipe]);
     open_editor(&mut helm, cx, "recipe-edit-rust-dev");
+    type_into(cx, "recipe-cpus", "3");
+    assert_eq!(draft(cx).to_save().unwrap().size.unwrap().cpus, 3);
+    let container = "recipe-base-Container image";
+    super::tests::assert_card_discard(cx, container, false);
     type_into(cx, "recipe-disk", "0");
+    assert_eq!(draft(cx).disk_gb, "0");
     assert!(draft(cx).to_save().is_err());
-    choose(cx, "recipe-base-Container image");
+    super::tests::assert_card_discard(cx, "recipe-base-Your image", false);
+    assert_safe_recipe_return(cx, &mut helm, container);
+    reach(cx, container);
+    keys(cx, "enter");
+    assert_eq!(draft(cx).cpus, "2");
     type_into(cx, "recipe-container-reference", "ubuntu:24.04");
     type_into(cx, "recipe-container-user", "dev");
     assert_eq!(draft(cx).to_save().unwrap().size.unwrap().disk_gb, 35);
@@ -913,6 +923,45 @@ fn tunnel_rows_are_added_and_removed_by_row(cx: &mut TestAppContext) {
         label_of(cx, "recipe-editor-error").as_deref(),
         Some("Tunnel ports must be from 1 to 65535")
     );
+}
+
+/// A tunnel has no separate Save or confirmation. Once the user types into a row,
+/// returning from a card must let Enter keep that text until an explicit Remove.
+#[gpui::test]
+fn a_card_skips_remove_on_an_edited_recipe_tunnel(cx: &mut TestAppContext) {
+    let (mut helm, cx) = show(cx, vec![with_credentials("rust-dev")]);
+    open_editor(&mut helm, cx, "recipe-edit-rust-dev");
+    let remove = "recipe-tunnel-0-remove";
+    super::tests::assert_card_discard(cx, remove, false);
+    fill(cx, "recipe-tunnel-0-port", "8081");
+    assert_eq!(draft(cx).tunnels[0].port, "8081");
+    assert_safe_recipe_return(cx, &mut helm, remove);
+    reach(cx, remove);
+    keys(cx, "enter");
+    assert!(draft(cx).tunnels.is_empty());
+}
+
+/// Both ways out of an approval must skip a control that throws away writing.
+/// Put the card beside Save so geometry alone wouldn't keep Enter harmless.
+fn assert_safe_recipe_return(cx: &mut VisualTestContext, helm: &mut FakeHelm, control: &str) {
+    let before = draft(cx);
+    super::tests::assert_card_discard(cx, control, true);
+    let at = bounds(cx, "recipe-save").origin;
+    let card = crate::layers_tests::install_card(cx, std::rc::Rc::new(move |_| Some(at)));
+    for expires in [false, true] {
+        reach(cx, control);
+        card.take_focus(cx);
+        if expires {
+            card.disappear(cx);
+        } else {
+            keys(cx, "escape");
+        }
+        assert!(crate::test_support::focus_in(cx, "recipe-label"));
+        keys(cx, "enter");
+        assert_eq!(draft(cx), before);
+        assert!(sent(helm).is_empty());
+        assert_eq!(card.answers.get(), 0);
+    }
 }
 
 // ---- Switching sections --------------------------------------------------------------------------------------------

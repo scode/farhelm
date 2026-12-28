@@ -92,8 +92,8 @@ use farhelm_proto::provisioning::{PlanSteps, ProbeReply};
 use farhelm_proto::ui_channel::{HostView, SshQuestion, SshQuestionTarget};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window, div,
-    px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    WeakEntity, Window, div, px,
 };
 use serde::Deserialize as _;
 use serde::de::IgnoredAny;
@@ -731,6 +731,9 @@ pub(crate) struct AddHostDialog {
     /// The control that opened the dialog, which gets focus back when it closes, also from the setup confirmation that
     /// takes its place, and when a refused setup reopens it.
     opener: FocusHandle,
+    /// Enter in either form's fields or on the container can start a probe.
+    /// The header mark stays visible even when a recipe hides those fields.
+    card_return: FocusHandle,
     /// The mark taken at the last Add (at the opening until then): the setup confirmation opens only through it, so it
     /// never opens once the user has moved on since pressing Add ([`super::setup`]'s module docs).
     probe_mark: Mark,
@@ -845,6 +848,7 @@ impl AddHostDialog {
         AddHostDialog {
             key,
             opener,
+            card_return: cx.focus_handle(),
             probe_mark: Mark::take(cx),
             destination,
             alias,
@@ -1603,10 +1607,37 @@ impl Render for AddHostDialog {
                 cx,
             )
         });
-        // The kind choice, above whatever the chosen kind draws. An add that began as an agent's request (its reopen
-        // after a refused setup included) asks for an SSH destination, so it has none, as in the old dialog; and the
-        // recipe editor, while open, hides it, as the old one replaced the whole body.
         let editor = self.recipe_editor(cx);
+        // The SSH fields live on the dialog even when hidden. The sandbox
+        // form is dropped as soon as the user switches back to SSH.
+        let sandbox_name = match &self.body {
+            Body::Ssh => false,
+            Body::Environment(form) => !form.read(cx).name_typed().is_empty(),
+        };
+        let sign_in = self.sign_in.as_ref().and_then(|s| s.form.as_ref());
+        let answering = sign_in.is_some();
+        let expired = sign_in.is_some_and(|(_, form)| form.read(cx).expired(cx));
+        // Follow dismissal's order. Cancelling sign-in keeps the host fields,
+        // and an unsaved recipe asks first. A clean recipe lets Close drop
+        // everything behind it. A refused setup also reopens with unsaved text.
+        let discards = if let Some((_, form)) = sign_in {
+            form.read(cx).has_answer(cx)
+        } else {
+            // The agent's prefilled values are its request. Only changes
+            // to them are the user's writing.
+            let destination = self.destination.draft().value();
+            let alias = self.alias.draft().value();
+            let ssh = match &self.agent {
+                Some(request) => destination != &request.destination || alias != &request.alias,
+                None => !destination.is_empty() || !alias.is_empty(),
+            };
+            (ssh || sandbox_name)
+                && !editor
+                    .as_ref()
+                    .is_some_and(|editor| editor.read(cx).holds_dismissal(cx))
+        };
+        // Hide the chooser for agent adds, including on reopen (R-M0M1Z, R-PF3M9).
+        // An embedded recipe editor takes over the whole body.
         let kinds = (!self.from_agent && editor.is_none()).then(|| {
             let chooser = weak.clone();
             let mut strip = TabStrip::new(
@@ -1614,11 +1645,14 @@ impl Render for AddHostDialog {
                 "Host kind",
                 HoverHelp::tooltip(environment_ui::HOST_KIND_HELP),
             )
-            .tab(TabOption::new(
-                "SSH",
-                HoverHelp::tooltip("Connect to a remote machine over SSH"),
-                Kind::Ssh,
-            ));
+            .tab(
+                TabOption::new(
+                    "SSH",
+                    HoverHelp::tooltip("Connect to a remote machine over SSH"),
+                    Kind::Ssh,
+                )
+                .discards(sandbox_name && !busy),
+            );
             for ui in environment_ui::RUNS_ON
                 .into_iter()
                 .filter_map(StandaloneUi::for_provider)
@@ -1654,16 +1688,8 @@ impl Render for AddHostDialog {
             Role::Button,
         )
         .tier(Tier::Neutral)
+        .discards(discards)
         .on_click(dismiss(weak.clone()));
-        let expired = self
-            .sign_in
-            .as_ref()
-            .and_then(|s| s.form.as_ref())
-            .is_some_and(|(_, form)| form.read(cx).expired(cx));
-        let answering = self
-            .sign_in
-            .as_ref()
-            .is_some_and(|sign_in| sign_in.form.is_some());
         let add_weak = weak.clone();
         let (main, summary, icon) = match &self.body {
             Body::Environment(form) => (
@@ -1714,9 +1740,33 @@ impl Render for AddHostDialog {
                 }
             }
         };
+        // A sign-in question supplies its own return inside the answer form. One can arrive while focus
+        // rests here. Dropping the stop then would move focus to a nearby control, where Enter could act.
+        let mark = host_mark(icon, HostColor::Default, px(TILE_MARK), palette);
+        let tile = if (discards && !answering) || self.card_return.is_focused(window) {
+            let id = "add-host-return";
+            crate::components::return_stop(
+                div().id(id).size(px(TILE_MARK)).child(mark),
+                id,
+                &self.card_return,
+                Role::Region,
+                "Add host".into(),
+                crate::components::Ring {
+                    inset_x: px(-4.),
+                    inset_y: px(-4.),
+                    radius: metrics::RADIUS_SM,
+                    ..Default::default()
+                },
+                window,
+                cx,
+            )
+            .into_any_element()
+        } else {
+            mark.into_any_element()
+        };
         frame
             .summary(summary)
-            .tile(host_mark(icon, HostColor::Default, px(TILE_MARK), palette))
+            .tile(tile)
             .width(px(WIDTH))
             .close(
                 if expired {
@@ -1736,6 +1786,7 @@ impl Render for AddHostDialog {
                 false,
                 dismiss(weak),
             )
+            .close_discards(discards)
     }
 }
 

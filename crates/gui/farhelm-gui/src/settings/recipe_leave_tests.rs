@@ -209,6 +209,9 @@ fn every_way_out_asks_first_and_keep_editing_stays(cx: &mut TestAppContext) {
             any_open(cx) && drawn(cx, "recipe-editor"),
             "{how:?}: nothing left"
         );
+        if matches!(how, Leave::Press("recipe-back")) {
+            super::tests::assert_card_discard(cx, "prompt-alternative-0", true);
+        }
         if matches!(how, Leave::Escape) {
             keys(cx, "escape");
         } else {

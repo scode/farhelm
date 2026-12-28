@@ -490,6 +490,8 @@ impl CheckoutField {
             Role::Button,
         )
         .tier(Tier::Neutral)
+        // A successful clear replaces even an unsaved folder. Only a refusal keeps it.
+        .discards(self.edit_state() == super::editing::EditState::Dirty)
         .busy(!self.loaded || self.needs_review() || self.input.draft().is_saving())
         .on_click(move |_, window, cx| {
             let _ = field.update(cx, |field, cx| {

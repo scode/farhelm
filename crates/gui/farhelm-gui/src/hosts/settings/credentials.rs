@@ -448,6 +448,15 @@ impl HostCredentialsSection {
                 .is_some_and(|stored| stored != self.drafted())
     }
 
+    /// A close can lose typing even when the selection matches storage. None keeps the URL
+    /// for a switch back to API endpoint, and the saved choice omits surrounding whitespace.
+    pub(super) fn has_url_edits(&self) -> bool {
+        Agent::ALL.into_iter().any(|agent| {
+            let url = &self.agent(agent).url;
+            url.draft().is_touched() && url.draft().value() != url.stored().unwrap_or_default()
+        })
+    }
+
     /// The selection the drafts describe, for tests that check what a push or a choice left without reading the
     /// controls' painted text.
     #[cfg(test)]

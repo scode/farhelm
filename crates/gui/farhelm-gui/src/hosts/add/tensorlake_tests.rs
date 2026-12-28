@@ -9,8 +9,10 @@ use farhelm_proto::ui_channel::{Collection, CollectionChanges, CollectionState, 
 use gpui::{App, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
-use super::tests::{destination, dialog_key, open_dialog, open_rail_with, type_text, work};
-use crate::hosts::tests::start_work;
+use super::tests::{
+    destination, dialog_key, interrupt_exit, open_dialog, open_rail_with, type_text, work,
+};
+use crate::hosts::tests::{start_work, walk_back_to};
 use crate::operations::{OpKey, Work};
 use crate::test_support::{
     any_open, click, focus_in, focused_id, frame, keys, label, meta, one_command, settle,
@@ -96,7 +98,7 @@ fn sandbox_form(cx: &App) -> gpui::Entity<super::TensorlakeForm> {
 
 /// The open dialog's sandbox name as typed.
 fn sandbox_name(cx: &mut VisualTestContext) -> String {
-    cx.update(|_, cx| sandbox_form(cx).read(cx).name_typed())
+    cx.update(|_, cx| sandbox_form(cx).read(cx).name_typed().to_owned())
 }
 
 /// Whether the control `id` is drawn, from a fresh frame.
@@ -872,6 +874,85 @@ fn filled_form(
     let (mut helm, cx, _) = open_rail_with(cx, snapshot);
     fill_form(cx, &mut helm, create_without_asking);
     (helm, cx)
+}
+
+/// The Name field submits on Enter. A return from either exit must keep
+/// the draft without asking the helm to prepare a creation offer.
+#[gpui::test]
+fn a_card_keeps_the_sandbox_name(cx: &mut TestAppContext) {
+    let (mut helm, cx) = filled_form(cx, false, Vec::new());
+    assert_eq!(sandbox_name(cx), "gpubox");
+    assert_eq!(pressable(cx, "add-tensorlake-continue"), Some(true));
+    for exit in ["add-host-cancel", "add-host-close"] {
+        interrupt_exit(cx, &mut helm, exit, "add-host-return");
+        assert_eq!(sandbox_name(cx), "gpubox");
+        assert_eq!(recipe_shown(cx).as_deref(), Some("rust-dev"));
+    }
+    // A clean embedded editor allows dismissal of the whole dialog.
+    // Once the recipe itself has edits, Close asks before losing anything.
+    click(cx, "add-tensorlake-recipe");
+    click(cx, "add-tensorlake-recipe-option-__new__");
+    let (credentials, _) = one_command(&mut helm, Method::Get, "/api/credentials");
+    helm.reply(credentials, 200, Some(json!([])));
+    settle(cx);
+    assert!(focus_in(cx, "recipe-name"));
+    let name = crate::test_support::focused_handle(cx);
+    interrupt_exit(cx, &mut helm, "add-host-close", "add-host-return");
+    crate::test_support::request_focus(cx, &name);
+    assert!(focus_in(cx, "recipe-name"));
+    type_text(cx, "another");
+    walk_back_to(cx, "add-host-close");
+    let close = crate::test_support::focused_handle(cx);
+    assert!(!cx.update(|window, cx| crate::focus::is_destructive(&close, window, cx)));
+    keys(cx, "enter");
+    assert_eq!(
+        question_title(cx).as_deref(),
+        Some("Save these changes before leaving?")
+    );
+    assert!(helm.commands().is_empty());
+}
+
+/// The SSH tab can have focus with the sandbox still selected. During
+/// a probe a switch does nothing. After a refusal it drops the name.
+#[gpui::test]
+fn a_card_skips_the_ssh_tab_after_a_refused_probe(cx: &mut TestAppContext) {
+    let (mut helm, cx) = filled_form(cx, false, Vec::new());
+    let (probe, _) = continue_to_probe(cx, &mut helm);
+    click(cx, SSH_TAB);
+    assert_eq!(focused_id(cx).as_deref(), Some(SSH_TAB));
+    let tab = crate::test_support::focused_handle(cx);
+    assert!(!cx.update(|window, cx| crate::focus::is_destructive(&tab, window, cx)));
+    helm.reply(probe, 409, Some(json!("name taken")));
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some(SSH_TAB));
+    assert!(cx.update(|window, cx| crate::focus::is_destructive(&tab, window, cx)));
+    let card = super::tests::card_over_add(cx);
+    card.take_focus(cx);
+    card.disappear(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("add-host-return"));
+    keys(cx, "enter");
+    assert_eq!(sandbox_name(cx), "gpubox");
+    assert!(helm.commands().is_empty());
+    assert_eq!(card.answers.get(), 0);
+}
+
+/// Cancel retires the offer and Create can spend money. Return to neither,
+/// and let a deliberate Back recover the same name and recipe.
+#[gpui::test]
+fn a_card_keeps_the_sandbox_offer(cx: &mut TestAppContext) {
+    let (mut helm, cx) = filled_form(cx, false, Vec::new());
+    confirm_plan(cx, &mut helm, "probe-1");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    interrupt_exit(cx, &mut helm, "prompt-cancel", "prompt-return");
+    walk_back_to(cx, "prompt-alternative-0");
+    keys(cx, "enter");
+    assert!(focus_in(cx, "add-tensorlake-name"));
+    assert_eq!(sandbox_name(cx), "gpubox");
+    assert_eq!(recipe_shown(cx).as_deref(), Some("rust-dev"));
+    walk_back_to(cx, "add-host-cancel");
+    keys(cx, "enter");
+    assert!(!any_open(cx));
+    assert!(helm.commands().is_empty());
 }
 
 /// A later catalog update can make a previously valid selection unusable. The disabled option explains why, and
