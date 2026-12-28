@@ -4,7 +4,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [in-flight ec3476] `bind-held-prompts-to-clear.md` — Return held messages when a reconnect skips the conversation opened by /clear.
 - [in-flight b398c8] `reopen-bare-command-choices.md` — Let Enter reopen /model and /effort choices after Escape.
-- [pending] `remember-skipped-tracking.md` — Explain skipped conversation tracking after reopening a session.
+- [in-flight f21a9a] `remember-skipped-tracking.md` — Explain skipped conversation tracking after reopening a session.
 - [pending] `reveal-composing-line.md` — Keep the active composition line visible without disrupting manual scrolling.
 - [pending] `retire-adopted-host-warnings.md` — Clear the previous machine’s setup and Update warnings on Adopt.
 - [pending] `report-ssh-output-before-exit.md` — Explain early host output on direct and container SSH session failures.
