@@ -5,7 +5,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `accurate-recall-hints.md` — Show the Up hint for returned messages only when the editor can browse history.
 - [complete] `card-dialog-safe-focus-return.md` — Return focus to a safe control when a dialog or warning opened from an approval card closes over a confirmation or menu. (after `skip-discard-on-card-return.md`)
 - [complete] `direct-agent-web-labels.md` — Open Markdown web links from their labels in Farhelm replies, including Cmd-click through a tunnel on Mac.
-- [landing 5a66b1] `indent-work-summaries.md` — Indent work summaries and their expanded details so replies stand out.
 - [complete] `codex-context-meter.md` — Show context used in Codex sessions and retain the reading through supervisor updates.
 - [complete] `conversation-recovery-messages.md` — Explain why a chat can't be restored and what Delete would remove.
 - [complete] `delete-refusal-messages.md` — Distinguish an exited shell awaiting cleanup from an unreachable helper when Delete refuses.
