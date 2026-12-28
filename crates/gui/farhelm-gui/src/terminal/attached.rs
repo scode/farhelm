@@ -2836,10 +2836,10 @@ impl Render for AttachedTerminal {
             )),
             (None, None) => None,
         };
-        let attachment_strip = self
-            .attachments
-            .read(cx)
-            .strip_over((!self.inert).then(|| self.attachments.downgrade()));
+        let attachment_strip = self.attachments.read(cx).strip_over(
+            (!self.inert).then(|| self.attachments.downgrade()),
+            &self.refusal_line.presses,
+        );
         let bottom = match voice {
             Some(voice) => Some(voice.children(attachment_strip).into_any_element()),
             // Outside the grid's element, as the overlay below is, so that the terminal's key context doesn't reach the
@@ -2906,6 +2906,11 @@ impl Render for AttachedTerminal {
                 // Any press in the terminal puts the drag-copy notice away, the scrollbar's too, which the bar keeps
                 // from the bubble phase.
                 owner.drag_notice_pressed(window, cx);
+                // Recorded here because a repeated Dismiss click never reaches `press`, but still closes the preview
+                // of a link it uncovered. The preview must come back for the next independent click (R-EDBS2).
+                if let Some(shown) = &mut owner.disclosure {
+                    shown.pressed = true;
+                }
                 owner.press_visibility = if event.button == MouseButton::Left {
                     owner
                         .pressed_link(event.position, cx)
@@ -3054,9 +3059,10 @@ impl Render for AttachedTerminal {
                     // inset shadow lay beneath the terminal's content.
                     .children(self.frame.map(|color| host_frame(color, cx)))
                     .child(body)
-                    .children(self.refusal_line.presses.guard())
                     .children(overlay)
-                    .children(bottom),
+                    .children(bottom)
+                    // The recording bar can move into the strip's place too.
+                    .child(self.refusal_line.presses.guard()),
             )
             .children(placeholder)
             // Over the screen and the frame, and after the grid's area in Tab's order (see the module docs).
@@ -4654,9 +4660,6 @@ impl AttachedTerminal {
         self.clear_refusal(window, cx);
         // So does a failed download's line ([`FileLinks::pressed`]).
         self.files.update(cx, |files, cx| files.pressed(cx));
-        if let Some(shown) = &mut self.disclosure {
-            shown.pressed = true;
-        }
         if self.attachments.read(cx).covers(event.position) {
             self.strip_press = Some(event.clone());
             return;

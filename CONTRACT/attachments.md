@@ -63,9 +63,11 @@ cut off. It also covers when the desktop asks before quitting and what happens t
   unavailable.
 - R-EDBS2: Upload failures must be visible and an attachment must never disappear silently. The strip announces each
   failure, refusal or shown path politely, leaving upload progress silent. Dismiss clears the messages without hiding or
-  cancelling an upload in progress. If an ordinary file upload fails while the terminal or chat isn't shown or is dimmed
-  under the unreachable-host card, a notice that stays until dismissed names the file and, if titled, the session, and
-  says why the upload failed and whether the file may have been uploaded.
+  cancelling an upload in progress. In a terminal or chat, later clicks in the same sequence on Dismiss reach nothing
+  the strip uncovered. The next independent click works immediately (R-6V6DF). If an ordinary file upload fails while
+  the terminal or chat isn't shown or is dimmed under the unreachable-host card, a notice that stays until dismissed
+  names the file and, if titled, the session, and says why the upload failed and whether the file may have been
+  uploaded.
 - R-DYVZK: File uploads continue in order across session and tab switches. Each interruption except Quit (detail) is
   reported once in the terminal or chat shown for its session, or else in a notice that stays until dismissed, naming
   the file and, if titled, the session. Both reports say whether the upload was sent. A dictated recording is kept
@@ -273,10 +275,11 @@ test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_shell_tab_of_a_
 ### R-EDBS2: Failures are visible
 
 Each failure, refusal or shown path in a terminal's or a directly integrated agent's upload strip is announced politely
-when it appears. Dismissing them doesn't cancel or hide an upload in progress. The `Attaching …` line is not announced.
-A line drawn anew, because the user came back to its tab or its session, it moved to another terminal of its session or
-the window reconnected to the helm, may be announced again. A refusal shown beside a directly integrated agent's prompt
-instead of in the strip (R-PRYFD, R-1S9PD) is readable but not announced.
+when it appears. Dismissing them doesn't cancel or hide an upload in progress. In a terminal or chat, later clicks in
+the same sequence on Dismiss reach nothing the strip uncovered. The next independent click works immediately (R-6V6DF).
+The `Attaching …` line is not announced. A line drawn anew, because the user came back to its tab or its session, it
+moved to another terminal of its session or the window reconnected to the helm, may be announced again. A refusal shown
+beside a directly integrated agent's prompt instead of in the strip (R-PRYFD, R-1S9PD) is readable but not announced.
 
 A failure reported in a notice is never repeated in the strip. A failure the strip already showed stays there when the
 user leaves. A dictated recording's failure is shown with the recording instead (R-MC1DX).
@@ -286,6 +289,14 @@ test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::each_failure_says
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::copy_takes_the_raw_path_and_leaves_focus_alone,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::tab_reveals_copy_and_dismiss_leaves_the_upload_running,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::dismiss_spares_a_path_that_has_not_been_drawn,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::repeated_clicks_on_upload_dismiss_leave_the_terminal_alone,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_fresh_click_while_the_terminal_is_hidden_ends_the_upload_dismiss_sequence,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_repeated_upload_dismiss_click_leaves_the_file_preview_usable,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::repeated_upload_dismiss_clicks_neither_open_nor_copy_the_chat_row,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_fresh_click_while_chat_is_hidden_ends_the_upload_dismiss_sequence,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::repeated_upload_dismiss_clicks_keep_the_download_failure,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_repeated_upload_dismiss_click_leaves_the_chat_file_preview_usable,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::repeated_upload_dismiss_clicks_leave_the_chat_scrolled_up,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::dismiss_leaves_the_upload_and_returns_to_the_editor,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::with_no_helm_client_a_paste_fails_visibly,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::an_offer_that_uploads_nothing_keeps_the_earlier_lines,

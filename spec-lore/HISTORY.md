@@ -2261,6 +2261,9 @@ retired: R-976QA
   put it away. This applies the maintainer's decision to ignore stray input, and is one more exception to a fresh press
   after a dismissal counting as ordinary input. Without it the second click acted on the text that the message had
   covered. Source: triage outcome `top-message-click-acts-underneath.md`, executed by plan `terminal-links-open-whole`.
+- 2026-12-28 (R-6V6DF, R-EDBS2): the plan extended the same protection to Dismiss on upload messages in terminals and
+  chats. The second click could select text and replace the clipboard after the strip disappeared. The next independent
+  click still works immediately. Source: plan `absorb-upload-dismiss-clicks`.
 - 2026-12-24 (R-R42A3): the gap in what an approval card tells a screen reader shrank. Values that wrap, the text inside
   the command, wrapper and message boxes, and the reason an answer was refused are now read out, because each is drawn
   as a host sentence, which has an accessible name. That came with the fix for right-to-left text (R-V21EK). The rest of

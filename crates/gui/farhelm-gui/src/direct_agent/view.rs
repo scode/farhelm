@@ -11645,6 +11645,12 @@ impl Render for DirectAgentView {
             // Before the layer manager closes a file display on the press, record whether the display was fully
             // visible.
             .capture_any_mouse_down(cx.listener(|view, event: &MouseDownEvent, window, cx| {
+                // A repeated Dismiss click must leave an unrelated file
+                // failure or refused link explanation on screen.
+                if view.links.message_presses().absorbs(event, cx) {
+                    view.links.press_absorbed();
+                    return;
+                }
                 view.links
                     .capture_press(event.button, event.position, window, cx)
             }))
@@ -12021,6 +12027,7 @@ impl Render for DirectAgentView {
         let strip = self.attachments.read(cx).strip_in_flow(
             px(STRIP_ROOM),
             (!self.inert).then(|| self.attachments.downgrade()),
+            self.links.message_presses(),
         );
         let view = cx.weak_entity();
         // Fit the editor and the set's hidden tabs after the frame. Kit's notify must land outside
@@ -12179,7 +12186,6 @@ impl Render for DirectAgentView {
                                 cx.weak_entity(),
                             ))
                             .children(disclosure_anchor)
-                            .children(self.links.message_guard())
                             .children(link_message)
                             .children(pill),
                     )
@@ -12188,6 +12194,9 @@ impl Render for DirectAgentView {
             .child(prompt_area)
             .children(ended)
             .children(standalone)
+            // A tall form can reclaim the strip's share of the minimum
+            // height, moving its controls under Dismiss too.
+            .child(self.links.message_presses().guard())
             .children(card)
             .children(self.inert.then(|| chrome::inert_scrim(cx)))
             .child(measure)
